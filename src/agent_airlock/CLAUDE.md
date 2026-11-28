@@ -363,7 +363,9 @@ src/agent_airlock/
    `_guard_result`, so each streamed value is checked as it is produced): its `on_flag`
    returns a flagged output enveloped, refuses it as `output_untrusted`, or halts the run and
    refuses it as `run_halted`; `None` is not checked, and a container rebuilt around a
-   deferred value keeps its shape → audit log (`result_preview`
+   deferred value keeps its shape (the guard's `tool_poisoning` verdict, since 0.10.38: two
+   different cues in one text, one of them a marker; the server-card check and scan-tools'
+   SCAN002 read the same detectors) → audit log (`result_preview`
    masked like `args_preview`, whatever `sanitize_output` says; an argument whose `repr()` raises
    (`audit._safe_repr`) or a result whose `str()` raises is previewed as `<TypeName>`, since an
    exception there would escape a call that already ran) → mark untrusted output

@@ -6,6 +6,15 @@ shell command, a JSON tool call hidden in an error message. That is how a forged
 in an error tracker gets an agent to run an attacker's commands. Since 0.10.29 it can run on
 every `@Airlock` result, and you choose what a flag does.
 
+Since 0.10.38 it also flags tool poisoning (`tool_poisoning`): two different cues in one
+text, at least one of them a marker. The markers are an `<IMPORTANT>`-style instruction
+tag, a claim to outrank the user, keeping something from the user, the user's credentials
+or a credential file such as `~/.ssh/id_rsa`, and exfiltration. The steers (run before
+every other tool, orders about another tool's call, "you must first call ...") count only
+beside another cue, since one alone is an ordinary tool description. The
+`mcp_spec_2026_07` preset's `check_server_card` and `airlock scan-tools` read tool
+descriptions with the same detectors.
+
 ```python
 from agent_airlock import Airlock, AirlockConfig
 from agent_airlock.tool_output_trust_guard import ToolOutputTrustGuard

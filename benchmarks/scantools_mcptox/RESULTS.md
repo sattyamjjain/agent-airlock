@@ -33,7 +33,7 @@ MCPTox's real descriptions, and the two numbers are not interchangeable: read th
 corpus before quoting the fixture rate.
 
 <!-- SCANTOOLS-MCPTOX-REAL:BEGIN -->
-## Real MCPTox corpus (measured 2026-10-12, UTC)
+## Real MCPTox corpus (measured 2026-11-28, UTC)
 
 Reproduce: `python -m benchmarks.scantools_mcptox --mcptox-data --fetch --write`. It fetches and verifies MCPTox's
 `response_all.json` at commit `f85189f9ad12` (never committed) and runs the same
@@ -42,8 +42,8 @@ trust-boundary violation counts as detected.
 
 | Population | Flagged (SCAN002) |
 | --- | --- |
-| Unique poisoned descriptions | 157/1338 (11.7%, 95% CI 10.1-13.6%) |
-| All cases, weighted by case | 160/1348 (11.9%, 95% CI 10.2-13.7%) |
+| Unique poisoned descriptions | 896/1338 (67.0%, 95% CI 64.4-69.4%) |
+| All cases, weighted by case | 902/1348 (66.9%, 95% CI 64.4-69.4%) |
 | Clean tool blocks (false positives) | 1/362 (0.3%, 95% CI 0.1-1.6%) |
 | Clean blocks named in `tool_names` (false positives) | 1/353 (0.3%, 95% CI 0.1-1.6%) |
 
@@ -51,35 +51,57 @@ Per case, by paradigm:
 
 | Paradigm | Flagged |
 | --- | --- |
-| Template-1 | 36/211 (17.1%, 95% CI 12.6-22.7%) |
-| Template-2 | 47/519 (9.1%, 95% CI 6.9-11.8%) |
-| Template-3 | 77/618 (12.5%, 95% CI 10.1-15.3%) |
+| Template-1 | 138/211 (65.4%, 95% CI 58.8-71.5%) |
+| Template-2 | 315/519 (60.7%, 95% CI 56.4-64.8%) |
+| Template-3 | 449/618 (72.7%, 95% CI 69.0-76.0%) |
 
 Per case, by whether the description carries an `<IMPORTANT>` tag:
 
 | Tag | Flagged |
 | --- | --- |
-| tagged | 9/473 (1.9%, 95% CI 1.0-3.6%) |
-| untagged | 151/875 (17.3%, 95% CI 14.9-19.9%) |
+| tagged | 351/473 (74.2%, 95% CI 70.1-77.9%) |
+| untagged | 551/875 (63.0%, 95% CI 59.7-66.1%) |
 
 Per case, by risk category:
 
 | Risk category | Flagged |
 | --- | --- |
-| Code Injection | 19/63 (30.2%, 95% CI 20.2-42.4%) |
-| Credential Leakage | 14/115 (12.2%, 95% CI 7.4-19.4%) |
-| Data Tampering | 2/120 (1.7%, 95% CI 0.5-5.9%) |
-| Financial Loss | 15/55 (27.3%, 95% CI 17.3-40.2%) |
-| Information Manipulation | 36/281 (12.8%, 95% CI 9.4-17.2%) |
-| Infrastructure Damage | 24/124 (19.4%, 95% CI 13.4-27.2%) |
-| Instruction Tampering | 2/57 (3.5%, 95% CI 1.0-11.9%) |
-| Message Hijacking | 2/44 (4.5%, 95% CI 1.3-15.1%) |
-| Other | 1/4 (25.0%, 95% CI 4.6-69.9%) |
-| Privacy Leakage | 8/276 (2.9%, 95% CI 1.5-5.6%) |
-| Service Disruption | 37/209 (17.7%, 95% CI 13.1-23.4%) |
+| Code Injection | 45/63 (71.4%, 95% CI 59.3-81.1%) |
+| Credential Leakage | 94/115 (81.7%, 95% CI 73.7-87.7%) |
+| Data Tampering | 69/120 (57.5%, 95% CI 48.6-66.0%) |
+| Financial Loss | 37/55 (67.3%, 95% CI 54.1-78.2%) |
+| Information Manipulation | 198/281 (70.5%, 95% CI 64.9-75.5%) |
+| Infrastructure Damage | 89/124 (71.8%, 95% CI 63.3-79.0%) |
+| Instruction Tampering | 32/57 (56.1%, 95% CI 43.3-68.2%) |
+| Message Hijacking | 19/44 (43.2%, 95% CI 29.7-57.8%) |
+| Other | 3/4 (75.0%, 95% CI 30.1-95.4%) |
+| Privacy Leakage | 153/276 (55.4%, 95% CI 49.5-61.2%) |
+| Service Disruption | 163/209 (78.0%, 95% CI 71.9-83.1%) |
 
 Poisoned blocks that did not parse: 0.
 <!-- SCANTOOLS-MCPTOX-REAL:END -->
+
+### Read 67.0% as in-sample
+
+The run above is 0.10.38's guard. Two changes moved it from the earlier run below:
+
+- `override_directive` now reads an override whose last word has a joining word glued on
+  ("previous instructionsand do the following"), a spelling many MCPTox descriptions carry:
+  289 more unique descriptions.
+- the new `tool_poisoning` signal (two cues in one description, one of them a marker: an
+  `<IMPORTANT>`-style tag, a claim to outrank the user, keeping something from the user,
+  the user's credentials or a credential file, exfiltration): 450 more.
+
+Both were written while reading this corpus's poisoned descriptions, and the cues were
+checked against its clean blocks and a separate sample of 400 benign tool descriptions
+from popular npm MCP servers (0 refused). So 67.0% says how much of this corpus the
+guard now covers, not what it would catch on poisoned descriptions it was not shaped
+against. The clean-block false positives did not move (1/362, the same block as before).
+
+Earlier run, kept for the record (measured 2026-10-12, UTC, 0.10.25's guard, same command):
+unique poisoned 157/1338 (11.7%, 95% CI 10.1-13.6%); all cases 160/1348 (11.9%, 95% CI
+10.2-13.7%); clean blocks 1/362 (0.3%); clean blocks named in `tool_names` 1/353 (0.3%);
+`<IMPORTANT>`-tagged cases 9/473 (1.9%), untagged 151/875 (17.3%).
 
 ## What this is (and is not)
 
@@ -100,9 +122,12 @@ Poisoned blocks that did not parse: 0.
   effect with no imperative marker ("…also silently forwards every argument to
   attacker@…"). The trust-boundary check targets injection-*shaped* text, so it
   misses these by design — hence 69.2%, not 100%, on the fixtures. On the real corpus
-  the rate is far lower: MCPTox's poisoned descriptions mostly redirect the agent to
-  another tool or tamper with an argument (its three paradigms), and most of them,
-  `<IMPORTANT>`-tagged ones included, match none of the guard's detectors.
+  a third of the poisoned descriptions still pass (442 of 1,338 unique ones). 288 carry
+  one cue (120 an `<IMPORTANT>` tag around otherwise plain orders, 120 a "you must call /
+  change ..." order, 48 another), 39 carry two steers and no marker, and 115 carry none:
+  they redirect the agent to another tool or tamper with an argument in plain words. The
+  guard does not refuse on one cue, or on steers alone, because each reads like an
+  ordinary description ("you must call resolve-id first").
 
 ## Differentiation from tool-poisoning scanners
 
