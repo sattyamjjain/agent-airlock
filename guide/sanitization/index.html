@@ -1044,6 +1044,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#known-secret-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known secret values
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hidden-html" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3470,6 +3481,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#known-secret-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known secret values
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hidden-html" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3808,6 +3830,32 @@ request (joins keep working); without one, each call makes its own key, so tags 
 cannot be joined. <code>sanitize_structured</code> uses one key for a whole structure. Pass
 <code>reverse_map={}</code> to have it filled with each tag and the value it stands for: that map is for
 the host, never for the model.</p>
+<h2 id="known-secret-values">Known secret values<a class="headerlink" href="#known-secret-values" title="Permanent link">&para;</a></h2>
+<p>Detectors find a secret by its label (<code>token: ...</code>) or its shape (<code>sk-...</code>, <code>AKIA...</code>). A
+value with neither passes: <code>vault returned 4f9a...</code>, a dashed key, a password on its own.
+When you handed the tool that value yourself (an environment variable, a vault read), give
+it to the sanitizer and it is masked wherever it appears:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Airlock</span><span class="p">,</span> <span class="n">AirlockConfig</span><span class="p">,</span> <span class="n">sanitize_output</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">sanitize_output</span><span class="p">(</span><span class="sa">f</span><span class="s2">"vault returned </span><span class="si">{</span><span class="n">token</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">known_secrets</span><span class="o">=</span><span class="p">[</span><span class="n">token</span><span class="p">])</span><span class="o">.</span><span class="n">content</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># 'vault returned [REDACTED]'</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span><span class="n">known_secret_env</span><span class="o">=</span><span class="p">(</span><span class="s2">"VAULT_TOKEN"</span><span class="p">,))</span>  <span class="c1"># read at each call</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="nd">@Airlock</span><span class="p">(</span><span class="n">config</span><span class="o">=</span><span class="n">config</span><span class="p">)</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">read_secret</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span> <span class="o">...</span>
+</code></pre></div>
+<p>Each value is matched exactly, URL-encoded (upper- or lower-case escapes) and base64-encoded
+(standard and URL-safe, with or without padding), and masked as a <code>password</code> (<code>[REDACTED]</code>
+by default) while <code>mask_secrets</code> is on. A base64 blob that encodes the value together with
+other text, such as a Basic auth header, is not matched. The detection carries the type and
+the span, never the value; the sanitizer never logs it, a HASH tag for it is not put in
+<code>reverse_map</code>, and <code>AirlockConfig</code> leaves <code>known_secrets</code> out of its repr. A value shorter
+than 8 characters would mask ordinary words, so it is ignored, with one warning per call.
+The audit log's argument and result previews go through the default detectors only, so a
+known value passed as an argument, or returned with <code>sanitize_output=False</code>, can reach the
+audit file.</p>
 <h2 id="hidden-html">Hidden HTML<a class="headerlink" href="#hidden-html" title="Permanent link">&para;</a></h2>
 <p><code>AirlockConfig(strip_hidden_html=True)</code> (0.10.29) removes the parts of an HTML result a person
 cannot see before it is masked: elements an inline style hides (<code>display:none</code>,
@@ -3822,91 +3870,91 @@ does the same for one string.</p>
 <h2 id="selective-detection">Selective Detection<a class="headerlink" href="#selective-detection" title="Permanent link">&para;</a></h2>
 <p><code>AirlockConfig</code> switches detection by group: <code>mask_pii</code>, <code>mask_secrets</code> and
 <code>pii_locales</code>. To enable or disable specific data types, use the standalone functions:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">SensitiveDataType</span><span class="p">,</span> <span class="n">WorkspacePIIConfig</span><span class="p">,</span> <span class="n">mask_sensitive_data</span><span class="p">,</span> <span class="n">sanitize_with_workspace_config</span><span class="p">,</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="p">)</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">text</span> <span class="o">=</span> <span class="s2">"john@example.com, SSN 123-45-6789, card 4111111111111111"</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="c1"># Only mask specific types</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">masked</span><span class="p">,</span> <span class="n">detections</span> <span class="o">=</span> <span class="n">mask_sensitive_data</span><span class="p">(</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="n">text</span><span class="p">,</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">types</span><span class="o">=</span><span class="p">[</span><span class="n">SensitiveDataType</span><span class="o">.</span><span class="n">SSN</span><span class="p">,</span> <span class="n">SensitiveDataType</span><span class="o">.</span><span class="n">CREDIT_CARD</span><span class="p">],</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="p">)</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="c1"># john@example.com, SSN [REDACTED], card **** **** **** 1111</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="c1"># Mask all except specific types</span>
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="n">config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"ops"</span><span class="p">,</span>
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>    <span class="n">disabled_types</span><span class="o">=</span><span class="p">[</span><span class="n">SensitiveDataType</span><span class="o">.</span><span class="n">IP_ADDRESS</span><span class="p">],</span>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="p">)</span>
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a><span class="n">sanitize_with_workspace_config</span><span class="p">(</span><span class="s2">"host 10.0.0.12, owner ops@example.com"</span><span class="p">,</span> <span class="n">config</span><span class="p">)</span><span class="o">.</span><span class="n">content</span>
-<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="c1"># host 10.0.0.12, owner o***@example.com</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">SensitiveDataType</span><span class="p">,</span> <span class="n">WorkspacePIIConfig</span><span class="p">,</span> <span class="n">mask_sensitive_data</span><span class="p">,</span> <span class="n">sanitize_with_workspace_config</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">text</span> <span class="o">=</span> <span class="s2">"john@example.com, SSN 123-45-6789, card 4111111111111111"</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1"># Only mask specific types</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">masked</span><span class="p">,</span> <span class="n">detections</span> <span class="o">=</span> <span class="n">mask_sensitive_data</span><span class="p">(</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="n">text</span><span class="p">,</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="n">types</span><span class="o">=</span><span class="p">[</span><span class="n">SensitiveDataType</span><span class="o">.</span><span class="n">SSN</span><span class="p">,</span> <span class="n">SensitiveDataType</span><span class="o">.</span><span class="n">CREDIT_CARD</span><span class="p">],</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="p">)</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="c1"># john@example.com, SSN [REDACTED], card **** **** **** 1111</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="c1"># Mask all except specific types</span>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="n">config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"ops"</span><span class="p">,</span>
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>    <span class="n">disabled_types</span><span class="o">=</span><span class="p">[</span><span class="n">SensitiveDataType</span><span class="o">.</span><span class="n">IP_ADDRESS</span><span class="p">],</span>
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="p">)</span>
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a><span class="n">sanitize_with_workspace_config</span><span class="p">(</span><span class="s2">"host 10.0.0.12, owner ops@example.com"</span><span class="p">,</span> <span class="n">config</span><span class="p">)</span><span class="o">.</span><span class="n">content</span>
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="c1"># host 10.0.0.12, owner o***@example.com</span>
 </code></pre></div>
 <h2 id="workspace-specific-rules">Workspace-Specific Rules<a class="headerlink" href="#workspace-specific-rules" title="Permanent link">&para;</a></h2>
 <p>For multi-tenant applications. <code>sanitize_with_workspace_config</code> returns a
 <code>SanitizationResult</code>; the masked text is its <code>content</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">MaskingStrategy</span><span class="p">,</span> <span class="n">WorkspacePIIConfig</span><span class="p">,</span> <span class="n">sanitize_with_workspace_config</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># Enterprise workspace: Don't mask internal emails</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">enterprise_config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"acme-corp"</span><span class="p">,</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">allow_email_domains</span><span class="o">=</span><span class="p">[</span><span class="s2">"acme.com"</span><span class="p">,</span> <span class="s2">"acme.internal"</span><span class="p">],</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">)</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1"># Sales workspace: Mask competitor emails</span>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">sales_config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"sales"</span><span class="p">,</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>    <span class="n">mask_email_domains</span><span class="o">=</span><span class="p">[</span><span class="s2">"competitor1.com"</span><span class="p">,</span> <span class="s2">"competitor2.com"</span><span class="p">],</span>
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="p">)</span>
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="c1"># HR workspace: Custom patterns</span>
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="n">hr_config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"hr"</span><span class="p">,</span>
-<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>    <span class="n">custom_patterns</span><span class="o">=</span><span class="p">{</span>
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>        <span class="s2">"employee_id"</span><span class="p">:</span> <span class="sa">r</span><span class="s2">"EMP-\d</span><span class="si">{6}</span><span class="s2">"</span><span class="p">,</span>
-<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>        <span class="s2">"salary"</span><span class="p">:</span> <span class="sa">r</span><span class="s2">"\$\d{1,3}(?:,\d</span><span class="si">{3}</span><span class="s2">)*(?:\.\d</span><span class="si">{2}</span><span class="s2">)?"</span><span class="p">,</span>
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>    <span class="p">},</span>
-<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>    <span class="n">custom_strategies</span><span class="o">=</span><span class="p">{</span>
-<a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>        <span class="s2">"salary"</span><span class="p">:</span> <span class="n">MaskingStrategy</span><span class="o">.</span><span class="n">FULL</span><span class="p">,</span>
-<a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>    <span class="p">},</span>
-<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a><span class="p">)</span>
-<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>
-<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a><span class="c1"># Apply workspace config</span>
-<a id="__codelineno-3-28" name="__codelineno-3-28" href="#__codelineno-3-28"></a><span class="n">content</span> <span class="o">=</span> <span class="s2">"Contact: alice@acme.com or bob@competitor1.com"</span>
-<a id="__codelineno-3-29" name="__codelineno-3-29" href="#__codelineno-3-29"></a><span class="n">result</span> <span class="o">=</span> <span class="n">sanitize_with_workspace_config</span><span class="p">(</span><span class="n">content</span><span class="p">,</span> <span class="n">sales_config</span><span class="p">)</span>
-<a id="__codelineno-3-30" name="__codelineno-3-30" href="#__codelineno-3-30"></a><span class="c1"># result.content == "Contact: alice@acme.com or b***@competitor1.com"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">MaskingStrategy</span><span class="p">,</span> <span class="n">WorkspacePIIConfig</span><span class="p">,</span> <span class="n">sanitize_with_workspace_config</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="c1"># Enterprise workspace: Don't mask internal emails</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">enterprise_config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"acme-corp"</span><span class="p">,</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">allow_email_domains</span><span class="o">=</span><span class="p">[</span><span class="s2">"acme.com"</span><span class="p">,</span> <span class="s2">"acme.internal"</span><span class="p">],</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="p">)</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="c1"># Sales workspace: Mask competitor emails</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">sales_config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"sales"</span><span class="p">,</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="n">mask_email_domains</span><span class="o">=</span><span class="p">[</span><span class="s2">"competitor1.com"</span><span class="p">,</span> <span class="s2">"competitor2.com"</span><span class="p">],</span>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="p">)</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="c1"># HR workspace: Custom patterns</span>
+<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="n">hr_config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
+<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"hr"</span><span class="p">,</span>
+<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="n">custom_patterns</span><span class="o">=</span><span class="p">{</span>
+<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>        <span class="s2">"employee_id"</span><span class="p">:</span> <span class="sa">r</span><span class="s2">"EMP-\d</span><span class="si">{6}</span><span class="s2">"</span><span class="p">,</span>
+<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a>        <span class="s2">"salary"</span><span class="p">:</span> <span class="sa">r</span><span class="s2">"\$\d{1,3}(?:,\d</span><span class="si">{3}</span><span class="s2">)*(?:\.\d</span><span class="si">{2}</span><span class="s2">)?"</span><span class="p">,</span>
+<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a>    <span class="p">},</span>
+<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a>    <span class="n">custom_strategies</span><span class="o">=</span><span class="p">{</span>
+<a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a>        <span class="s2">"salary"</span><span class="p">:</span> <span class="n">MaskingStrategy</span><span class="o">.</span><span class="n">FULL</span><span class="p">,</span>
+<a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a>    <span class="p">},</span>
+<a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="p">)</span>
+<a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a>
+<a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="c1"># Apply workspace config</span>
+<a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="n">content</span> <span class="o">=</span> <span class="s2">"Contact: alice@acme.com or bob@competitor1.com"</span>
+<a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="n">result</span> <span class="o">=</span> <span class="n">sanitize_with_workspace_config</span><span class="p">(</span><span class="n">content</span><span class="p">,</span> <span class="n">sales_config</span><span class="p">)</span>
+<a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a><span class="c1"># result.content == "Contact: alice@acme.com or b***@competitor1.com"</span>
 </code></pre></div>
 <p>A custom pattern is masked as <code>[REDACTED]</code>, or as <code>[EMPLOYEE_ID]</code> (its name in capitals)
 when its strategy is <code>TYPE_ONLY</code>.</p>
 <h2 id="phone-number-filtering">Phone Number Filtering<a class="headerlink" href="#phone-number-filtering" title="Permanent link">&para;</a></h2>
 <p>Allow specific phone prefixes:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">WorkspacePIIConfig</span><span class="p">,</span> <span class="n">sanitize_with_workspace_config</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"support"</span><span class="p">,</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">allow_phone_prefixes</span><span class="o">=</span><span class="p">[</span><span class="s2">"+1800"</span><span class="p">,</span> <span class="s2">"1800"</span><span class="p">,</span> <span class="s2">"+1888"</span><span class="p">],</span>  <span class="c1"># Toll-free</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="p">)</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="n">content</span> <span class="o">=</span> <span class="s2">"Call us: 1-800-555-1234 or 555-123-4567"</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">result</span> <span class="o">=</span> <span class="n">sanitize_with_workspace_config</span><span class="p">(</span><span class="n">content</span><span class="p">,</span> <span class="n">config</span><span class="p">)</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="c1"># result.content == "Call us: 1-800-555-1234 or 555***567"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">WorkspacePIIConfig</span><span class="p">,</span> <span class="n">sanitize_with_workspace_config</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">config</span> <span class="o">=</span> <span class="n">WorkspacePIIConfig</span><span class="p">(</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">workspace_id</span><span class="o">=</span><span class="s2">"support"</span><span class="p">,</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">allow_phone_prefixes</span><span class="o">=</span><span class="p">[</span><span class="s2">"+1800"</span><span class="p">,</span> <span class="s2">"1800"</span><span class="p">,</span> <span class="s2">"+1888"</span><span class="p">],</span>  <span class="c1"># Toll-free</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">)</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">content</span> <span class="o">=</span> <span class="s2">"Call us: 1-800-555-1234 or 555-123-4567"</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="n">result</span> <span class="o">=</span> <span class="n">sanitize_with_workspace_config</span><span class="p">(</span><span class="n">content</span><span class="p">,</span> <span class="n">config</span><span class="p">)</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="c1"># result.content == "Call us: 1-800-555-1234 or 555***567"</span>
 </code></pre></div>
 <h2 id="output-truncation">Output Truncation<a class="headerlink" href="#output-truncation" title="Permanent link">&para;</a></h2>
 <p>Limit the size of string results to prevent token bloat (structured results are
 masked but not truncated; see above):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">AirlockConfig</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">sanitize_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">max_output_chars</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>  <span class="c1"># Character limit (default 20000; 0 = no limit)</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">AirlockConfig</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="n">sanitize_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">max_output_chars</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>  <span class="c1"># Character limit (default 20000; 0 = no limit)</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">)</span>
 </code></pre></div>
 <p><code>max_output_chars</code> is the only limit applied. <code>AirlockConfig</code> also has a
 <code>max_output_tokens</code> field, deprecated because nothing has ever truncated on it; setting it
 warns.</p>
 <p>When truncated, a notice is appended, inside the limit:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>[OUTPUT TRUNCATED: Showing 10,000 of 15,000 characters]
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>[OUTPUT TRUNCATED: Showing 10,000 of 15,000 characters]
 </code></pre></div></p>
 <h2 id="streaming-support">Streaming Support<a class="headerlink" href="#streaming-support" title="Permanent link">&para;</a></h2>
 <p><code>@Airlock</code> masks each item a generator tool yields as it would a returned value, and runs
@@ -3924,44 +3972,44 @@ audit log as a block before the consumer gets the exception; the call's own reco
 when it returned, counts none of the values. What <code>StreamingAirlock</code> adds is a cap on the
 whole stream: <code>max_output_chars</code> counted across chunks, ending the stream once it is
 reached. Wrap the generator for that:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">StreamingAirlock</span><span class="p">,</span> <span class="n">AirlockConfig</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">sanitize_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">mask_pii</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="p">)</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">streaming</span> <span class="o">=</span> <span class="n">StreamingAirlock</span><span class="p">(</span><span class="n">config</span><span class="p">)</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">generate_report</span><span class="p">():</span>
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>    <span class="k">yield</span> <span class="s2">"Customer: john@example.com"</span>
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="k">yield</span> <span class="s2">"Phone: 555-123-4567"</span>
-<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>
-<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="k">for</span> <span class="n">chunk</span> <span class="ow">in</span> <span class="n">streaming</span><span class="o">.</span><span class="n">wrap_generator</span><span class="p">(</span><span class="n">generate_report</span><span class="p">()):</span>
-<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
-<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="c1"># Customer: j***@example.com</span>
-<a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="c1"># Phone: 555***567</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">StreamingAirlock</span><span class="p">,</span> <span class="n">AirlockConfig</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    <span class="n">sanitize_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>    <span class="n">mask_pii</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="p">)</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">streaming</span> <span class="o">=</span> <span class="n">StreamingAirlock</span><span class="p">(</span><span class="n">config</span><span class="p">)</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">generate_report</span><span class="p">():</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>    <span class="k">yield</span> <span class="s2">"Customer: john@example.com"</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a>    <span class="k">yield</span> <span class="s2">"Phone: 555-123-4567"</span>
+<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a>
+<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="k">for</span> <span class="n">chunk</span> <span class="ow">in</span> <span class="n">streaming</span><span class="o">.</span><span class="n">wrap_generator</span><span class="p">(</span><span class="n">generate_report</span><span class="p">()):</span>
+<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="c1"># Customer: j***@example.com</span>
+<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="c1"># Phone: 555***567</span>
 </code></pre></div>
 <h2 id="sanitization-results">Sanitization Results<a class="headerlink" href="#sanitization-results" title="Permanent link">&para;</a></h2>
 <p>Get details about what was masked:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">sanitize_output</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">content</span> <span class="o">=</span> <span class="s2">"Email: john@example.com, SSN: 123-45-6789"</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">result</span> <span class="o">=</span> <span class="n">sanitize_output</span><span class="p">(</span><span class="n">content</span><span class="p">,</span> <span class="n">mask_pii</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">content</span><span class="p">)</span>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1"># "Email: j***@example.com, SSN: [REDACTED]"</span>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">detection_count</span><span class="p">)</span>
-<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="c1"># 2</span>
-<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>
-<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">detections</span><span class="p">)</span>
-<a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="c1"># [</span>
-<a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a><span class="c1">#     {"type": "email", "value": "john@example.com", "start": 7, "end": 23,</span>
-<a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="c1">#      "full_match": "john@example.com", "masked_as": "j***@example.com"},</span>
-<a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="c1">#     {"type": "ssn", "value": "123-45-6789", "start": 30, "end": 41,</span>
-<a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="c1">#      "full_match": "123-45-6789", "masked_as": "[REDACTED]"}</span>
-<a id="__codelineno-8-18" name="__codelineno-8-18" href="#__codelineno-8-18"></a><span class="c1"># ]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">sanitize_output</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">content</span> <span class="o">=</span> <span class="s2">"Email: john@example.com, SSN: 123-45-6789"</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="n">result</span> <span class="o">=</span> <span class="n">sanitize_output</span><span class="p">(</span><span class="n">content</span><span class="p">,</span> <span class="n">mask_pii</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">content</span><span class="p">)</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="c1"># "Email: j***@example.com, SSN: [REDACTED]"</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">detection_count</span><span class="p">)</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="c1"># 2</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">detections</span><span class="p">)</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="c1"># [</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="c1">#     {"type": "email", "value": "john@example.com", "start": 7, "end": 23,</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="c1">#      "full_match": "john@example.com", "masked_as": "j***@example.com"},</span>
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="c1">#     {"type": "ssn", "value": "123-45-6789", "start": 30, "end": 41,</span>
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="c1">#      "full_match": "123-45-6789", "masked_as": "[REDACTED]"}</span>
+<a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="c1"># ]</span>
 </code></pre></div>
 <p>Each detection holds the original <code>value</code>, so treat the list as sensitive.</p>
 
