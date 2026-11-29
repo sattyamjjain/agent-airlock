@@ -187,7 +187,11 @@ preset, and
   (`DEFAULT_ROW_FIELDS`) have their mapping keys checked as names, refused by position
   (`data.keys[0]`), and their values unread but under a configured statement or fragment name
   (`data.sql`; never the alias rules, a `stateFilter` column is data). The constructor's `_role` check raises when a configured
-  name would be read as another kind.
+  name would be read as another kind. Since 0.10.38 `_dangerous_hit` also refuses a `qident`
+  at a table's place that `_reads_as_path` (a path character or a DuckDB file suffix), each
+  part of a dotted name included: DuckDB reads an unmatched quoted name as a file. The
+  docstring and docs page point at DuckDB's engine control first; two tests drive a real
+  DuckDB, so CI's `test` job installs `duckdb` and runs that file in its no-skip step.
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A

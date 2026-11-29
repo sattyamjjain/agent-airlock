@@ -349,7 +349,11 @@ src/agent_airlock/
    ending with a `sanitizer._SECRET_LABEL` label masked whole (`_labelled_secret`), since
    value-by-value reading never sees the key (page cursors such as `nextPageToken` are
    excluded, `_PAGE_CURSOR_WORDS`; a PASSWORD or BEARER_TOKEN detection's span is the value
-   alone, `_LABELLED_TYPES`, so the label stays); an MCP tool result (a pydantic model with `content` and
+   alone, `_LABELLED_TYPES`, so the label stays; since 0.10.38 `AirlockConfig.known_secrets`
+   and the values of `known_secret_env` variables, prepared once per call by
+   `sanitizer._config_known_secrets`, are masked as PASSWORD wherever they appear exactly,
+   URL- or base64-encoded, with `mask_secrets` on; their detections carry no value); an MCP
+   tool result (a pydantic model with `content` and
    `structured_content` / `structuredContent`) is rebuilt with `model_copy`, its text
    blocks, structured content and `_meta` masked (`_mask_mcp_result`); any other object,
    top-level or nested, is returned as-is and its detections reported as not masked, or

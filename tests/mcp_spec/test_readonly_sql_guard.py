@@ -842,3 +842,89 @@ class TestDuckDBAndClickHouseFileReads:
     def test_a_fragment_calling_one_is_refused_too(self) -> None:
         decision = ReadOnlySQLGuard().evaluate({"where": "x = read_text('/etc/passwd')"})
         assert decision.verdict is V.DENY_DANGEROUS_FUNCTION
+
+    # 0.10.38: DuckDB reads a quoted name that matches no table as a file (a replacement
+    # scan). On 017ea662 every query below but the first was allowed; DuckDB 2.0.1 answered
+    # all of them from the file except the bracket one (a ParserException there).
+    QUOTED_PATHS = [
+        "SELECT * FROM '{d}/creds.csv'",
+        'SELECT * FROM "{d}/creds.csv"',
+        'SELECT key FROM "{d}/creds.csv" AS t',
+        'SELECT * FROM "{d}/*.csv"',
+        "SELECT * FROM `{d}/creds.csv`",
+        'SELECT * FROM users JOIN "{d}/creds.csv" ON true',
+        'SELECT * FROM users, "{d}/creds.csv"',
+        "SELECT * FROM [{d}/creds.csv]",
+    ]
+
+    @pytest.mark.parametrize("query", QUOTED_PATHS)
+    def test_a_quoted_path_where_a_table_stands_is_refused(self, query: str) -> None:
+        decision = ReadOnlySQLGuard().evaluate({"query": query.format(d="/tmp/x")})
+        assert decision.verdict is V.DENY_DANGEROUS_FUNCTION
+        assert "/tmp/x" not in decision.detail
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            'SELECT * FROM "creds.csv"',
+            'SELECT * FROM "events.PARQUET"',
+            'SELECT * FROM "s3://bucket/key"',
+            'SELECT * FROM "~/notes"',
+            'SELECT * FROM "C:\\data\\x"',
+            'SELECT * FROM "main"."/tmp/x/creds.csv"',
+            'SELECT * FROM a LEFT JOIN "logs.json.gz" ON true',
+        ],
+    )
+    def test_a_suffix_scheme_home_or_dotted_part_counts_too(self, query: str) -> None:
+        decision = ReadOnlySQLGuard().evaluate({"query": query})
+        assert decision.verdict is V.DENY_DANGEROUS_FUNCTION
+        assert decision.matched_pattern == 'FROM "..."'
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            'SELECT * FROM "Order Items"',
+            'SELECT * FROM "dbo"."orders"',
+            'SELECT "a/b" FROM t',
+            "SELECT * FROM t WHERE name = 'x.csv'",
+            "SELECT * FROM [Order Details]",
+            'SELECT * FROM t AS "x.csv"',
+            'SELECT * FROM t JOIN u ON t.id = u."a/b"',
+        ],
+    )
+    def test_a_quoted_name_that_is_a_name_still_passes(self, query: str) -> None:
+        assert ReadOnlySQLGuard().evaluate({"query": query}).allowed is True
+
+    def test_duckdb_reads_nothing_the_guard_admits(self, tmp_path: Path) -> None:
+        duckdb = pytest.importorskip("duckdb")
+        (tmp_path / "creds.csv").write_text("key,secret\nAKIAEXAMPLE,x\n")
+        con = duckdb.connect()
+        con.execute("CREATE TABLE users (id INTEGER)")
+        con.execute("INSERT INTO users VALUES (1)")
+        answered = 0
+        for template in self.QUOTED_PATHS:
+            query = template.format(d=tmp_path)
+            try:
+                rows = con.execute(query).fetchall()
+            except duckdb.Error:
+                continue  # this DuckDB cannot read it (backticks before 2.0, brackets)
+            assert any("AKIAEXAMPLE" in row for row in rows), query
+            answered += 1
+            assert ReadOnlySQLGuard().evaluate({"query": query}).allowed is False, query
+        assert answered >= 6
+
+    def test_duckdb_engine_control_refuses_both_spellings(self, tmp_path: Path) -> None:
+        # The docs point at this control: the guard is a second line, not the first.
+        duckdb = pytest.importorskip("duckdb")
+        (tmp_path / "creds.csv").write_text("key,secret\nAKIAEXAMPLE,x\n")
+        con = duckdb.connect()
+        con.execute("SET enable_external_access = false")
+        con.execute("SET lock_configuration = true")
+        for query in (
+            f'SELECT * FROM "{tmp_path}/creds.csv"',
+            f"SELECT * FROM read_csv('{tmp_path}/creds.csv')",
+        ):
+            with pytest.raises(duckdb.PermissionException):
+                con.execute(query)
+        with pytest.raises(duckdb.Error):
+            con.execute("SET enable_external_access = true")

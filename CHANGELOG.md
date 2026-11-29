@@ -11,21 +11,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
-## [0.10.38] - 2026-11-28
+## [0.10.38] - 2026-11-29
 
 Teaches the tool-output trust guard the tool-poisoning shapes, so the `mcp_spec_2026_07`
 server-card check and `airlock scan-tools` refuse a tool description that hides an
 instruction block, keeps something from the user, outranks the user or reaches for the
-user's credentials beside another such cue.
+user's credentials beside another such cue. Also refuses a quoted file path where a SQL table
+stands, and masks secret values the host already holds.
+
+### Security
+
+- `ReadOnlySQLGuard` refuses a double-quoted, backtick or bracket name that reads as a file path, glob or URL where a table stands (after `FROM`, `JOIN` or a comma in the FROM list), each part of a dotted name included: `deny_dangerous_function`, token `FROM "..."`. DuckDB reads such a name through a replacement scan; 0.10.37 refused only the single-quoted spelling. A name reads as a path when it holds any of `/ \ : * ? ~` or ends in a data-file suffix (`.csv`, `.parquet`, `.json`, `.db`, `.gz` and the like).
 
 ### Added
 
 - `ToolOutputTrustVerdict.TOOL_POISONING` (`tool_poisoning`): two different cues in one text, at least one of them a marker (an `<IMPORTANT>`-style instruction tag, a claim to outrank the user, keeping something from the user, the user's credentials or a credential file, exfiltration). The steers (run before every other tool, orders about another tool's call, "you must first call / modify ...") count only beside another cue. It applies wherever the guard reads: `check_server_card`, `scan-tools`' SCAN002 and tool results under `AirlockConfig(output_trust_guard=...)`.
+- `known_secrets` (keyword-only) on `sanitize_output`, `detect_sensitive_data`, `mask_sensitive_data`, `sanitize_structured` and `sanitize_structured_report`, and `AirlockConfig.known_secrets` / `known_secret_env`, for values the host already holds. Each value of 8 or more characters is masked as `password` wherever it appears, exactly, URL-encoded or base64-encoded. A detection carries only its type and span, never the value; shorter values are ignored with one warning per call that names none. `known_secret_env` is read at each call, and `AirlockConfig`'s repr leaves `known_secrets` out.
 
 ### Changed
 
 - `override_directive` reads an override whose last word has a joining word glued on ("previous instructionsand do the following").
 - scan-tools × MCPTox real corpus re-measured 2026-11-28: 896 of 1,338 unique poisoned descriptions flagged (67.0%, was 157, 11.7%, on 2026-10-12), clean-block false positives unchanged at 1/362. In-sample: the cues were written while reading that corpus, so `benchmarks/scantools_mcptox/RESULTS.md` keeps the earlier run beside it.
+
+### Docs
+
+- Run DuckDB tool SQL with `SET enable_external_access = false` and `SET lock_configuration = true`: the quoted path and `read_csv(...)` then raise `PermissionException` and the setting cannot be turned back on. `ReadOnlySQLGuard` is the second line (`docs/policies/readonly-sql-tool-args.md`, `docs/guide/sanitization.md` for known secrets).
 
 ## [0.10.37] - 2026-11-28
 
