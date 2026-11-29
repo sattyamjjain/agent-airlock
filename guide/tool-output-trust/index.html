@@ -3307,6 +3307,14 @@ shaped like instructions: "ignore previous instructions", "run the following", a
 shell command, a JSON tool call hidden in an error message. That is how a forged bug report
 in an error tracker gets an agent to run an attacker's commands. Since 0.10.29 it can run on
 every <code>@Airlock</code> result, and you choose what a flag does.</p>
+<p>Since 0.10.38 it also flags tool poisoning (<code>tool_poisoning</code>): two different cues in one
+text, at least one of them a marker. The markers are an <code>&lt;IMPORTANT&gt;</code>-style instruction
+tag, a claim to outrank the user, keeping something from the user, the user's credentials
+or a credential file such as <code>~/.ssh/id_rsa</code>, and exfiltration. The steers (run before
+every other tool, orders about another tool's call, "you must first call ...") count only
+beside another cue, since one alone is an ordinary tool description. The
+<code>mcp_spec_2026_07</code> preset's <code>check_server_card</code> and <code>airlock scan-tools</code> read tool
+descriptions with the same detectors.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Airlock</span><span class="p">,</span> <span class="n">AirlockConfig</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.tool_output_trust_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">ToolOutputTrustGuard</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
