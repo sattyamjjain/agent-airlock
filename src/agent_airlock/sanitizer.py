@@ -869,7 +869,7 @@ def _known_secret_detections(content: str, forms: _KnownSecretForms) -> list[dic
             "type": SensitiveDataType.PASSWORD.value,
             "start": match.start(),
             "end": match.end(),
-            "known_secret": True,
+            "known_secret": True,  # nosec B105 - a flag on the detection, not a password
         }
         for match in forms.pattern.finditer(content)
     ]
