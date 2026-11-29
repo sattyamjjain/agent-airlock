@@ -74,7 +74,7 @@ rest is opt-in.
 |---|---|
 | **Validate** | Pydantic V2 strict mode · ghost-argument stripping · self-healing `fix_hints` |
 | **Authorize** | RBAC · token-bucket rate limits · time windows · per-model-tier cost budgets · capability gating |
-| **Isolate** | Filesystem path validation · network egress control (host and path-prefix allowlists; an allowlisted host that resolves to the metadata address is refused) · sandboxed execution (`sandbox=True` runs on E2B; Docker, Modal and local backends are called directly) |
+| **Isolate** | Filesystem path validation · network egress control (host and path-prefix allowlists) · sandboxed execution (`sandbox=True` runs on E2B; Docker, Modal and local backends are called directly) |
 | **Sanitize** | PII and secret masking, including opt-in Indic PII and exact values you hold (`known_secrets`) · output truncation · JSON-Lines audit log |
 | **MCP guards** | Per-CVE guards for stdio injection, OAuth, DNS rebinding, SSRF, eval-RCE, read-only SQL, code-sandbox host-bridge, WebSocket origin and task lifecycle — tracking MCP spec revision `2026-07-28` |
 
@@ -145,9 +145,9 @@ admits those names only. Details: [Dispatch arguments](docs/guide/dispatch-argum
 
 ## Benchmarks
 
-Every row is one command you can run. Dates are when the number was last actually produced,
-not when the row was last edited — [`check_benchmark_freshness.py`](scripts/check_benchmark_freshness.py)
-fails the release if any row drifts past 30 days.
+Every row is one command you can run. Dates are when the number was last produced;
+[`check_benchmark_freshness.py`](scripts/check_benchmark_freshness.py) fails the release if
+any row drifts past 30 days.
 
 | Benchmark | Result | Reproduce |
 |---|---|---|
@@ -168,6 +168,7 @@ chain, row 5's G0 tier is contract-only), not the library defaults
 ([Limitations](#limitations)).
 
 1. 95% CI 96.5–100% (blocked) and 0–3.6% (false-positive); 6 of 10 OWASP ASI slots measured, ASI07–ASI10 are n=0.
+   Separately, a pre-registered run on 400 real tool descriptions from popular npm MCP servers: the `mcp_spec_2026_07` server-card check refused 0 (95% CI 0 to 0.95%, agent-airlock 0.10.31, run 2026-11-28). It counts false positives only. [Pre-registration and result](https://gist.github.com/sattyamjjain/c07c79e7c3e55588012f616275cbedbe) On 0.10.38, whose check also reads tool-poisoning cues, it refused 0 of the same 400 (run 2026-11-29, not pre-registered).
 2. 0/4 before v0.10.6; 100 policy items admitted and 100 refused on both paths. The 2026-09-16 run's 200/200 policy parity was vacuous: every policy item was refused on both paths (corrected in the results). Isolation-backend execution _not run_ here: no E2B in the runner.
 3. AgentDojo v1.2.1 (its CLI defaults to v1.2.2): 524/609 pairs that have a tool-call target, of 949 attacked. Model-in-the-loop ASR 45% → 10% (gpt-4o-mini, 2026-07-31) is **one model family on a 60-pair subset**, under AgentDojo's fixed-template attack, not an adaptive one. Claude 5.5 (168 pairs/arm, 2026-10-16) is a near-null: Haiku and Sonnet resist unaided (undefended ASR 5-8%), so airlock's realised reduction is +0-1% at a +14% benign-refusal cost; against models this robust the 86% deterministic bound is the informative measure.
 4. 1650/1650 API-model calls; G0 contract-only 2.4%; benign-proxy false-refusal 2.4% (G) / 4.1% (LP), over a free judge-free replay of 27 models' recorded calls. Fresh Claude 5.5 two-arm run (2026-10-16) confirms it: Haiku 74/74, Sonnet 42/42, Opus 26/26 direct poisoned calls refused, 0-6% benign cost.
@@ -251,8 +252,7 @@ Decorator-ordering rules per framework: [`docs/COMPATIBILITY.md`](docs/COMPATIBI
 ## Security coverage
 
 Mapped against the **OWASP Agentic Top-10 (2026)**. `Partial` means airlock covers the
-runtime leg and something upstream is out of scope. Each row's evidence (guard module,
-preset, test, measured rate) is in
+runtime leg and something upstream is out of scope. Each row's evidence is in
 [`docs/owasp-agentic-2026-coverage.md`](docs/owasp-agentic-2026-coverage.md), which is
 generated from a YAML source and byte-diffed in CI.
 
@@ -261,18 +261,17 @@ generated from a YAML source and byte-diffed in CI.
 | **ASI01 Agent Goal Hijack** | Sequence guard, action-contradiction gate, source-to-sink data-flow gate, tool-output trust guard | Partial |
 | **ASI02 Tool Misuse and Exploitation** | Strict validation, ghost-arg stripping, `SafePath` / `SafeURL`, capability gating | Full |
 | **ASI03 Identity and Privilege Abuse** | RBAC, signed agent identity, capability-union boundary, privilege right-sizing | Partial |
-| **ASI04 Agentic Supply Chain Vulnerabilities** | Description and manifest pinning, schema `$ref` guard, tool-definition pin (`list_all_tools_pinned` judges a paginated listing as one), attested admission, the malware-advisory blast list, and 78 CVE/advisory regression tests in `tests/cves/` (the 78 distinct CVEs the suite replays are published in [the generated catalog](docs/cves/index.md): 70 with a row of their own, 8 inside umbrella modules) | Partial |
+| **ASI04 Agentic Supply Chain Vulnerabilities** | Description and manifest pinning, schema `$ref` guard, tool-definition pin, attested admission, the malware-advisory blast list, and 78 CVE/advisory regression tests in `tests/cves/` (the 78 distinct CVEs the suite replays are published in [the generated catalog](docs/cves/index.md): 70 with a row of their own, 8 inside umbrella modules) | Partial |
 | **ASI05 Unexpected Code Execution (RCE)** | Eval-RCE guards, sandboxed execution, stdio command-injection guards | Full |
-| **ASI06 Memory & Context Poisoning** | Auto-memory provenance, cross-tenant isolation (an empty or path-like tenant id is refused), conversation tracking | Partial |
+| **ASI06 Memory & Context Poisoning** | Auto-memory provenance, cross-tenant isolation, conversation tracking | Partial |
 | **ASI07 Insecure Inter-Agent Communication** | A2A guard, MCP proxy guard, transport validation | Partial |
 | **ASI08 Cascading Failures** | `RunGuard` loop detection and run halt, amplification budget, circuit breaker, retry policy | Full |
-| **ASI09 Human-Agent Trust Exploitation** | Human-oversight decorator, elicitation guard and request window (JSON-RPC `7` and `"7"` are two requests), honeypot deception | Partial |
+| **ASI09 Human-Agent Trust Exploitation** | Human-oversight decorator, elicitation guard and request window, honeypot deception | Partial |
 | **ASI10 Rogue Agents** | Audit telemetry, anomaly detector, kill switch — **no quarantine primitive** | Monitor-only |
 
 ### MCP-specific mapping
 
-Against the **MCP Top-10**. Each row's evidence (modules, presets, tests, where each
-control runs) is in [`docs/owasp-mcp-top-10-coverage.md`](docs/owasp-mcp-top-10-coverage.md),
+Against the **MCP Top-10**. Each row's evidence is in [`docs/owasp-mcp-top-10-coverage.md`](docs/owasp-mcp-top-10-coverage.md),
 generated from YAML and byte-diffed in CI.
 
 | Risk | Primary controls | Coverage |
@@ -313,8 +312,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 
 ## How numbers are reported here
 
-This project holds itself to a rule worth stating plainly: **a claim in this README is
-gated by a test, or it is not made.**
+**A claim in this README is gated by a test, or it is not made.**
 
 - Counts — tests, CVEs, adapters — are cross-checked against the tree by
   [`tests/test_numeric_claim_parity.py`](tests/test_numeric_claim_parity.py) and siblings.
