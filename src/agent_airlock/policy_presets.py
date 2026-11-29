@@ -5503,7 +5503,9 @@ def mcp_spec_2026_07_defaults(*, expected_issuer: str | None = None) -> dict[str
       reuses the shipped :class:`~agent_airlock.tool_output_trust_guard.ToolOutputTrustGuard`
       (the same guard behind :func:`untrusted_tool_output_defaults`) to classify
       each tool description as **untrusted output** and **blocks** the card when a
-      description carries injected instructions.
+      description carries injected instructions. Since 0.10.38 that includes the
+      tool-poisoning shapes (``tool_poisoning``: an ``<IMPORTANT>`` block, keeping
+      something from the user, the user's credentials, beside another such cue).
 
     Args:
         expected_issuer: The authorization server issuer identifier to bind the

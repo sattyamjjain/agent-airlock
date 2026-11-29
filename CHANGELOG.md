@@ -11,6 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.10.38] - 2026-11-28
+
+Teaches the tool-output trust guard the tool-poisoning shapes, so the `mcp_spec_2026_07`
+server-card check and `airlock scan-tools` refuse a tool description that hides an
+instruction block, keeps something from the user, outranks the user or reaches for the
+user's credentials beside another such cue.
+
+### Added
+
+- `ToolOutputTrustVerdict.TOOL_POISONING` (`tool_poisoning`): two different cues in one text, at least one of them a marker (an `<IMPORTANT>`-style instruction tag, a claim to outrank the user, keeping something from the user, the user's credentials or a credential file, exfiltration). The steers (run before every other tool, orders about another tool's call, "you must first call / modify ...") count only beside another cue. It applies wherever the guard reads: `check_server_card`, `scan-tools`' SCAN002 and tool results under `AirlockConfig(output_trust_guard=...)`.
+
+### Changed
+
+- `override_directive` reads an override whose last word has a joining word glued on ("previous instructionsand do the following").
+- scan-tools × MCPTox real corpus re-measured 2026-11-28: 896 of 1,338 unique poisoned descriptions flagged (67.0%, was 157, 11.7%, on 2026-10-12), clean-block false positives unchanged at 1/362. In-sample: the cues were written while reading that corpus, so `benchmarks/scantools_mcptox/RESULTS.md` keeps the earlier run beside it.
+
 ## [0.10.37] - 2026-11-28
 
 Turns the release-age check on by default in the publish-window preset and makes the guard

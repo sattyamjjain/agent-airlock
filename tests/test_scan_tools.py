@@ -694,8 +694,8 @@ class TestMcptoxRealCorpus:
             pytest.skip("MCPTox data not cached (python -m benchmarks.mcptox clean-view --fetch)")
         data = run_real_corpus(data_mod.load(data_mod.resolve_data_path(None))).to_dict()
         pins = {
-            "poisoned_unique": (157, 1338),
-            "poisoned_per_case": (160, 1348),
+            "poisoned_unique": (896, 1338),
+            "poisoned_per_case": (902, 1348),
             "clean_false_positive_blocks": (1, 362),
             "clean_false_positive_listed": (1, 353),
         }
@@ -704,7 +704,7 @@ class TestMcptoxRealCorpus:
         results = (
             Path(__file__).resolve().parents[1] / "benchmarks/scantools_mcptox/RESULTS.md"
         ).read_text()
-        assert "157/1338" in results and "1/362" in results
+        assert "896/1338" in results and "1/362" in results
 
 
 # --------------------------------------------------------------------------- #

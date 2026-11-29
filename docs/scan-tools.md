@@ -161,10 +161,12 @@ in its released data, 1,312 in the paper's version 1; top reported attack succes
 `declarative_side_effect` fixtures (a malicious side effect stated with no
 imperative marker) are honest misses, which is why coverage is 69.2%, not 100%.
 
-On MCPTox's **real** poisoned descriptions the same check flags far fewer: **157 of
-1,338 unique descriptions (11.7%)**, with 1 false positive in 362 clean tool blocks
-(measured 2026-10-12 with `python -m benchmarks.scantools_mcptox --mcptox-data --fetch`).
-Quote the fixture rate only beside that one. See
+On MCPTox's **real** poisoned descriptions the same check flags **896 of 1,338 unique
+descriptions (67.0%)**, with 1 false positive in 362 clean tool blocks (measured
+2026-11-28 with `python -m benchmarks.scantools_mcptox --mcptox-data --fetch`). That is
+in-sample: 0.10.38's tool-poisoning cues were written while reading this corpus, and the
+2026-10-12 run, before them, flagged 157 (11.7%). Quote the fixture rate only beside the
+real one. See
 [`benchmarks/scantools_mcptox/RESULTS.md`](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/scantools_mcptox/RESULTS.md).
 
 ## Programmatic use

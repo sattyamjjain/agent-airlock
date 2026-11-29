@@ -51,8 +51,8 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
 - **`scantools_mcptox/`** — `airlock scan-tools` coverage on MCPTox-style fixtures (always
   printed; CI pins it) and, with `--mcptox-data`, on the real corpus; `--write` rewrites
   only the dated section between the `SCANTOOLS-MCPTOX-REAL` markers of `RESULTS.md`, the
-  rest is hand-written. It, `fix_hints` and `adaptive_redteam` have no README row, so no
-  date gate. `vs_gateway`, `mcp_conformance` and `adaptive_redteam` keep wholly hand-written
+  rest is hand-written (on a re-run, update the in-sample note after the END marker by
+  hand). It, `fix_hints` and `adaptive_redteam` have no README row, so no date gate. `vs_gateway`, `mcp_conformance` and `adaptive_redteam` keep wholly hand-written
   `RESULTS.md` files.
 - **`adaptive_redteam/`** — sentinel-driven red-team campaign over the guards; no LLM judge,
   no paid API. Its own `CLAUDE.md` extends this file, and the stricter rule wins.

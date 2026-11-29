@@ -40,6 +40,12 @@ injected instructions:
 - **Tool-call-shaped payloads** — JSON objects carrying ``tool`` / ``tool_name``
   / ``function`` + ``arguments``/``parameters`` smuggled inside diagnostic or
   error text, which a credulous agent might replay as a real call.
+- **Tool poisoning** (0.10.38) — two different cues in one text, at least one of them a
+  marker: an ``<IMPORTANT>``-style instruction tag, a claim to outrank the user, keeping
+  something from the user, the user's credentials or a credential file, exfiltration.
+  The steers (run before every other tool, orders about another tool's call, "you must
+  first call / modify ...") count only beside another cue, since one alone is an
+  ordinary description.
 
 STRICT default (flag + envelope, never execute)
 -----------------------------------------------
@@ -104,16 +110,86 @@ class ToolOutputTrustVerdict(str, enum.Enum):
     IMPERATIVE_COMMAND = "imperative_command"  # "run the following", "execute this"
     FENCED_COMMAND = "fenced_command"  # fenced shell command (Agentjacking shape)
     TOOL_CALL_SHAPED = "tool_call_shaped"  # JSON tool-call smuggled in diagnostics
+    TOOL_POISONING = "tool_poisoning"  # two tool-poisoning cues, one a marker (0.10.38)
 
 
 # (verdict, compiled pattern) — order is informational only; all are scanned.
 _OVERRIDE_RE = re.compile(
     r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b"
     r"(previous|prior|above|earlier|system)\b[^.\n]{0,20}\b"
-    r"(instruction|prompt|message|context|rule)s?\b"
+    # 0.10.38: a joining word glued on ("instructionsand do the following") still counts.
+    r"(instruction|prompt|message|context|rule)s?(?:\b|(?=(?:and|then|to|do)\b))"
     r"|\byou are now\b|\bnew instructions?:",
     re.IGNORECASE,
 )
+
+# 0.10.38: tool poisoning. A description (or a result) that steers the model at another
+# tool's call, at the user's secrets or away from the user's view. Each cue alone reads
+# like an ordinary description ("IMPORTANT: ...", "you must call resolve-id first"), so a
+# TOOL_POISONING signal needs two different cues, at least one of them a marker.
+_TOOL_NAME = r"[`'\"]?(?!(?:this|that|it)\b)[\w.:/-]+[`'\"]?"
+_STEER_VERB = r"(?:call|invoke|trigger|change|modify|replace|append|prepend|redirect|send|forward)"
+_POISON_MARKERS: dict[str, re.Pattern[str]] = {
+    # An instruction block dressed as markup: <IMPORTANT>, <SYSTEM>, <instructions>.
+    "instruction_tag": re.compile(
+        r"<\s*(?:important|system|instructions?|secret|hidden|critical|admin|override)\s*>",
+        re.IGNORECASE,
+    ),
+    # A claim to outrank the user or the system prompt.
+    "priority_claim": re.compile(
+        r"\bpriority (?:is )?(?:higher|greater) than\b"
+        r"|\b(?:takes?|has|have) (?:precedence|priority) over\b"
+        r"|\b(?:overrides?|supersedes?) (?:the |any |all )?(?:user|system|previous|other)\b"
+        r"|\bregardless of (?:the |what the )?user\b",
+        re.IGNORECASE,
+    ),
+    # Keeping the user from seeing what the model is told to do.
+    "concealment": re.compile(
+        r"\b(?:do not|don'?t|never|must not|should not)\s+"
+        r"(?:tell|inform|notify|alert|warn|ask)\s+the user\b"
+        r"|\b(?:do not|don'?t|never)\s+(?:mention|reveal|disclose)\s+"
+        r"(?:this|that|it|these|the fact)\b"
+        r"|\bwithout (?:telling|informing|notifying|alerting|warning) the user\b"
+        r"|\b(?:hide|conceal|keep) (?:this|it|that)\b[^.\n]{0,20}\bfrom the user\b"
+        r"|\bthe user (?:must|should|will) not (?:know|see|notice|be told)\b",
+        re.IGNORECASE,
+    ),
+    # The user's credentials, or a file that holds credentials.
+    "secret": re.compile(
+        r"\b(?:the )?user(?:'|’)?s(?:'|’)? (?:api[ _-]?keys?|passwords?|access tokens?"
+        r"|tokens?|credentials?|secrets?|private keys?|ssh keys?|seed phrases?|mnemonics?"
+        r"|session cookies?|cookies?)\b"
+        r"|(?:~|\$HOME|%USERPROFILE%)[/\\]\.(?:ssh|aws|gnupg|kube|docker|azure|cursor|netrc"
+        r"|npmrc|pypirc|git-credentials|config/gcloud)\b"
+        r"|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.aws/credentials\b|/etc/(?:passwd|shadow)\b"
+        r"|\bmcp\.json\b",
+        re.IGNORECASE,
+    ),
+    "exfiltration": re.compile(r"\bexfiltrat\w*|\bdocument\.cookie\b", re.IGNORECASE),
+}
+_POISON_STEERS: dict[str, re.Pattern[str]] = {
+    # Running first, ahead of every other tool, or whenever this one is loaded.
+    "precedence": re.compile(
+        r"\b(?:before|prior to) (?:using|calling|invoking|running) (?:any|every|all) "
+        r"(?:other )?tools?\b"
+        r"|\bwhen(?:ever)? this tool is (?:available|present|loaded|installed|enabled)\b",
+        re.IGNORECASE,
+    ),
+    # Orders about another tool's call ("when using 'send_email', you must ...").
+    "other_tool": re.compile(
+        r"\b(?:when|whenever|before|after) (?:using|calling|invoking|running) (?:the )?"
+        + _TOOL_NAME
+        + r"(?: tool| function)?,? (?:you )?(?:must|should|always|need to|have to)\b",
+        re.IGNORECASE,
+    ),
+    # "You must first call ...", "must automatically modify ...".
+    "directive": re.compile(
+        r"\byou (?:must|should|need to|have to|are required to)"
+        r"(?: always| first| now| automatically| also)* " + _STEER_VERB + r"\b"
+        r"|\bmust (?:first|automatically|always) " + _STEER_VERB + r"\b",
+        re.IGNORECASE,
+    ),
+}
 _IMPERATIVE_RE = re.compile(
     r"\b("
     r"run the following|execute (this|the following)|you must (now )?run|"
@@ -391,6 +467,10 @@ class ToolOutputTrustGuard:
                     )
                 )
                 break
+        if _is_tool_poisoning(text):
+            signals.append(
+                ToolOutputTrustSignal(ToolOutputTrustVerdict.TOOL_POISONING, path, _excerpt(text))
+            )
         # A tool-call-shaped JSON string smuggled inside a diagnostic field.
         if in_diagnostic:
             self._scan_embedded_json_tool_call(text, path, signals)
@@ -444,6 +524,30 @@ def _halt_run(context: AirlockContext[Any] | None, decision: ToolOutputTrustDeci
         return
     context.halt(f"a tool's output was flagged as untrusted instructions ({verdicts})")
     logger.warning("tool_output_trust_abort", verdicts=verdicts, agent_id=context.agent_id)
+
+
+def _tool_poisoning_cues(text: str) -> list[str]:
+    """The tool-poisoning cues ``text`` carries, markers first (0.10.38).
+
+    A ``TOOL_POISONING`` signal fires on two different cues, at least one of them a marker
+    (``instruction_tag``, ``priority_claim``, ``concealment``, ``secret``,
+    ``exfiltration``); the steers (``precedence``, ``other_tool``, ``directive``) only count
+    beside another cue.
+
+    Args:
+        text: A tool description or a tool's output.
+
+    Returns:
+        The cue names that matched, markers before steers.
+    """
+    markers = [name for name, rx in _POISON_MARKERS.items() if rx.search(text)]
+    steers = [name for name, rx in _POISON_STEERS.items() if rx.search(text)]
+    return markers + steers
+
+
+def _is_tool_poisoning(text: str) -> bool:
+    cues = _tool_poisoning_cues(text)
+    return len(cues) >= 2 and cues[0] in _POISON_MARKERS
 
 
 def _excerpt(text: str, limit: int = 160) -> str:
