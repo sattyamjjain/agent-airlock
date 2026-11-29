@@ -187,6 +187,37 @@ cannot be joined. `sanitize_structured` uses one key for a whole structure. Pass
 `reverse_map={}` to have it filled with each tag and the value it stands for: that map is for
 the host, never for the model.
 
+## Known secret values
+
+Detectors find a secret by its label (`token: ...`) or its shape (`sk-...`, `AKIA...`). A
+value with neither passes: `vault returned 4f9a...`, a dashed key, a password on its own.
+When you handed the tool that value yourself (an environment variable, a vault read), give
+it to the sanitizer and it is masked wherever it appears:
+
+```python
+from agent_airlock import Airlock, AirlockConfig, sanitize_output
+
+sanitize_output(f"vault returned {token}", known_secrets=[token]).content
+# 'vault returned [REDACTED]'
+
+config = AirlockConfig(known_secret_env=("VAULT_TOKEN",))  # read at each call
+
+
+@Airlock(config=config)
+def read_secret(path: str) -> str: ...
+```
+
+Each value is matched exactly, URL-encoded (upper- or lower-case escapes) and base64-encoded
+(standard and URL-safe, with or without padding), and masked as a `password` (`[REDACTED]`
+by default) while `mask_secrets` is on. A base64 blob that encodes the value together with
+other text, such as a Basic auth header, is not matched. The detection carries the type and
+the span, never the value; the sanitizer never logs it, a HASH tag for it is not put in
+`reverse_map`, and `AirlockConfig` leaves `known_secrets` out of its repr. A value shorter
+than 8 characters would mask ordinary words, so it is ignored, with one warning per call.
+The audit log's argument and result previews go through the default detectors only, so a
+known value passed as an argument, or returned with `sanitize_output=False`, can reach the
+audit file.
+
 ## Hidden HTML
 
 `AirlockConfig(strip_hidden_html=True)` (0.10.29) removes the parts of an HTML result a person

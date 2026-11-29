@@ -32,7 +32,7 @@ from typing import Any, TypeVar
 
 from ._log import structlog
 from .config import AirlockConfig
-from .sanitizer import sanitize_output
+from .sanitizer import _config_known_secrets, sanitize_output
 
 logger = structlog.get_logger("agent-airlock.streaming")
 
@@ -140,6 +140,7 @@ class StreamingAirlock:
             mask_secrets=self.config.mask_secrets,
             max_chars=None,  # Don't truncate individual chunks
             pii_locales=self.config.pii_locales or None,
+            known_secrets=_config_known_secrets(self.config),
         )
 
         self._state.sanitized_count += result.detection_count

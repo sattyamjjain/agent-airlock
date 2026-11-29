@@ -18,6 +18,11 @@ def sanitize_output(
     max_chars: int | None = None,
     mask_config: dict[SensitiveDataType, MaskingStrategy] | None = None,
     pii_locales: list[str] | None = None,
+    *,
+    strip_hidden_html: bool = False,
+    hash_key: bytes | None = None,
+    reverse_map: dict[str, str] | None = None,
+    known_secrets: Iterable[str] | None = None,
 ) -> SanitizationResult:
     """
     Sanitize content by masking sensitive data.
@@ -30,6 +35,8 @@ def sanitize_output(
         max_chars: Truncate the masked text to this many characters
         mask_config: A masking strategy per data type, in place of the defaults
         pii_locales: Extra PII locales to detect, e.g. ["in"] for India-specific types
+        known_secrets: Values you already hold (V0.10.38), masked wherever they appear,
+            exactly, URL-encoded or base64-encoded, while mask_secrets is on
 
     Returns:
         SanitizationResult with masked content and detections

@@ -6,15 +6,20 @@ sensitive data leakage back to LLMs and control output costs.
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 from ._log import structlog
 
@@ -762,10 +767,120 @@ def _cookie_detections(content: str) -> list[dict[str, Any]]:
     return found
 
 
+#: The fewest characters a known secret value may have (0.10.38): a shorter one would mask
+#: ordinary words and numbers wherever they appear.
+KNOWN_SECRET_MIN_CHARS = 8
+
+_PERCENT_ESCAPE = re.compile(r"%[0-9A-F]{2}")
+
+
+class _KnownSecretForms(tuple[str, ...]):
+    """Every form of the host's known secret values that is masked, longest first (0.10.38).
+
+    A tuple of the forms (each value as given, URL-encoded with upper- and lower-case
+    escapes, and base64 and URL-safe base64 with and without padding), so it can be passed
+    on wherever ``known_secrets`` is taken without warning again. ``pattern`` matches any
+    of them. Its repr shows how many forms it holds, never one of them.
+    """
+
+    pattern: re.Pattern[str] | None
+
+    def __new__(cls, forms: Iterable[str]) -> _KnownSecretForms:
+        ordered = sorted(set(forms), key=lambda form: (-len(form), form))
+        made = super().__new__(cls, ordered)
+        made.pattern = re.compile("|".join(map(re.escape, ordered))) if ordered else None
+        return made
+
+    def __repr__(self) -> str:
+        return f"<{len(self)} known secret form(s)>"
+
+
+def _encoded_forms(value: str) -> set[str]:
+    raw = value.encode("utf-8")
+    forms = {value}
+    for encoded in (quote(value, safe=""), quote_plus(value, safe="")):
+        forms.add(encoded)
+        forms.add(_PERCENT_ESCAPE.sub(lambda m: m.group(0).lower(), encoded))
+    for b64 in (base64.b64encode(raw), base64.urlsafe_b64encode(raw)):
+        text = b64.decode("ascii")
+        forms.add(text)
+        forms.add(text.rstrip("="))
+    return {form for form in forms if len(form) >= KNOWN_SECRET_MIN_CHARS}
+
+
+def _known_secret_forms(values: Iterable[str] | None) -> _KnownSecretForms | None:
+    """The forms to mask for ``values``, or None when there are none.
+
+    A value shorter than :data:`KNOWN_SECRET_MIN_CHARS` is ignored, with one warning for the
+    whole call that counts them and names none. An already prepared set passes as it is.
+
+    Raises:
+        TypeError: ``values`` is a single string, or holds something that is not one.
+    """
+    if values is None:
+        return None
+    if isinstance(values, _KnownSecretForms):
+        return values or None
+    if isinstance(values, str | bytes):
+        raise TypeError("known_secrets must be an iterable of str values, not one string")
+    forms: set[str] = set()
+    short = 0
+    for value in values:
+        if not isinstance(value, str):
+            raise TypeError(f"known_secrets values must be str; got {type(value).__name__}")
+        if len(value) < KNOWN_SECRET_MIN_CHARS:
+            short += 1
+            continue
+        forms |= _encoded_forms(value)
+    if short:
+        warnings.warn(
+            f"known_secrets: {short} value(s) shorter than {KNOWN_SECRET_MIN_CHARS} "
+            "characters were ignored",
+            UserWarning,
+            stacklevel=3,
+        )
+    return _KnownSecretForms(forms) if forms else None
+
+
+def _config_known_secrets(config: Any) -> _KnownSecretForms | None:
+    """The known secret forms an ``AirlockConfig`` asks for on this call (0.10.38), or None.
+
+    Its ``known_secrets`` plus the current value of each ``known_secret_env`` variable that
+    is set, prepared once, so a value too short to mask warns once per call however many
+    strings the result holds. None when ``mask_secrets`` is off. Never logged.
+    """
+    if not getattr(config, "mask_secrets", True):
+        return None
+    values = list(getattr(config, "known_secrets", ()) or ())
+    for name in getattr(config, "known_secret_env", ()) or ():
+        value = os.environ.get(name)
+        if value:
+            values.append(value)
+    return _known_secret_forms(values) if values else None
+
+
+def _known_secret_detections(content: str, forms: _KnownSecretForms) -> list[dict[str, Any]]:
+    """PASSWORD detections for each place a known secret form appears (0.10.38). They carry
+    the type and span and ``known_secret``, never the value."""
+    if forms.pattern is None:
+        return []
+    return [
+        {
+            "type": SensitiveDataType.PASSWORD.value,
+            "start": match.start(),
+            "end": match.end(),
+            "known_secret": True,
+        }
+        for match in forms.pattern.finditer(content)
+    ]
+
+
 def detect_sensitive_data(
     content: str,
     types: list[SensitiveDataType] | None = None,
     pii_locales: list[str] | None = None,
+    *,
+    known_secrets: Iterable[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Detect sensitive data in content.
 
@@ -778,10 +893,19 @@ def detect_sensitive_data(
             filtered against the common-noun allowlist. Locale-gating is
             additive and does NOT change behavior for callers that pass
             ``types`` explicitly without the locale flag.
+        known_secrets: 0.10.38. Values the host already holds (an environment variable it
+            handed a tool, a vault read), found wherever they appear exactly, URL-encoded
+            or base64-encoded, whatever ``types`` says. Each is a ``password`` detection
+            with ``known_secret: True`` and no ``value`` or ``full_match``. Values shorter
+            than :data:`KNOWN_SECRET_MIN_CHARS` are ignored with one warning.
 
     Returns:
         List of detection dictionaries with type, value, and position.
+
+    Raises:
+        TypeError: ``known_secrets`` is one string, or holds something that is not one.
     """
+    forms = _known_secret_forms(known_secrets)
     types = types or list(SensitiveDataType)
     locales = _normalize_pii_locales(pii_locales)
     indic_gate = "in" in locales
@@ -842,6 +966,9 @@ def detect_sensitive_data(
                     "full_match": match.group(0),
                 }
             )
+
+    if forms is not None:
+        detections.extend(_known_secret_detections(content, forms))
 
     # Sort by position
     detections.sort(key=lambda d: d["start"])
@@ -931,8 +1058,14 @@ def merge_overlapping_detections(
         entry = dict(primary)
         entry["start"] = start
         entry["end"] = end
-        entry["value"] = content[start:end]
-        entry["full_match"] = content[start:end]
+        if any(m.get("known_secret") for m in cluster):
+            # 0.10.38: a cluster holding a known secret carries no text at all.
+            entry.pop("value", None)
+            entry.pop("full_match", None)
+            entry["known_secret"] = True
+        else:
+            entry["value"] = content[start:end]
+            entry["full_match"] = content[start:end]
         entry["members"] = sorted({m["type"] for m in cluster})
         entry["absorbed"] = sorted({m["type"] for m in cluster if m["type"] != primary["type"]})
         merged.append(entry)
@@ -1001,6 +1134,7 @@ def mask_sensitive_data(
     *,
     hash_key: bytes | None = None,
     reverse_map: dict[str, str] | None = None,
+    known_secrets: Iterable[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Mask sensitive data in content.
 
@@ -1016,13 +1150,17 @@ def mask_sensitive_data(
             for the whole request; one key is made for this call when None.
         reverse_map: When given, each HASH tag is recorded in it against the value it
             stands for. It is for the host, which can join tags back to values; never
-            pass it, or anything built from it, to the model.
+            pass it, or anything built from it, to the model. A known secret's tag is
+            never recorded: the host already holds the value.
+        known_secrets: 0.10.38, as for :func:`detect_sensitive_data`.
 
     Returns:
         Tuple of (masked_content, list of detections).
     """
     mask_config = mask_config or DEFAULT_MASK_CONFIG
-    detections = detect_sensitive_data(content, types, pii_locales=pii_locales)
+    detections = detect_sensitive_data(
+        content, types, pii_locales=pii_locales, known_secrets=known_secrets
+    )
 
     if not detections:
         return content, []
@@ -1041,11 +1179,13 @@ def mask_sensitive_data(
 
         # A labelled type's span is its value alone (``_LABELLED_TYPES``), so every
         # detection is masked the same way and the label is never in the span.
-        masked_value = _mask_value(detection["value"], data_type, strategy, key)
+        value = content[detection["start"] : detection["end"]]
+        masked_value = _mask_value(value, data_type, strategy, key)
         replacement = masked_value
         detection["masked_as"] = replacement
-        if reverse_map is not None and strategy == MaskingStrategy.HASH:
-            reverse_map[masked_value] = detection["value"]
+        known = bool(detection.get("known_secret"))
+        if reverse_map is not None and strategy == MaskingStrategy.HASH and not known:
+            reverse_map[masked_value] = value
 
         spans.append((detection["start"], detection["end"], replacement))
 
@@ -1140,12 +1280,12 @@ def _count_detections(text: str, options: dict[str, Any]) -> int:
     them does not change what is found, only how it would be masked.
     """
     pii_locales = options.get("pii_locales")
-    types = _types_to_mask(
-        bool(options.get("mask_pii", True)), bool(options.get("mask_secrets", True)), pii_locales
-    )
+    mask_secrets = bool(options.get("mask_secrets", True))
+    types = _types_to_mask(bool(options.get("mask_pii", True)), mask_secrets, pii_locales)
     if not types or not text:
         return 0
-    detections = detect_sensitive_data(text, types, pii_locales=pii_locales)
+    known = options.get("known_secrets") if mask_secrets else None
+    detections = detect_sensitive_data(text, types, pii_locales=pii_locales, known_secrets=known)
     if not detections:
         return 0
     return len(merge_overlapping_detections(text, detections))
@@ -1162,6 +1302,7 @@ def sanitize_output(
     strip_hidden_html: bool = False,
     hash_key: bytes | None = None,
     reverse_map: dict[str, str] | None = None,
+    known_secrets: Iterable[str] | None = None,
 ) -> SanitizationResult:
     """Sanitize output content.
 
@@ -1188,10 +1329,19 @@ def sanitize_output(
             (:func:`mask_sensitive_data`).
         reverse_map: V0.10.29. Filled with each HASH tag and the value it stands for,
             for the host only (:func:`mask_sensitive_data`).
+        known_secrets: 0.10.38. Values the host already holds, masked with the PASSWORD
+            strategy wherever they appear exactly, URL-encoded or base64-encoded, whatever
+            they look like; applied with ``mask_secrets``. Each detection carries the type
+            and span, never the value, and nothing logs one. Values shorter than
+            :data:`KNOWN_SECRET_MIN_CHARS` are ignored with one warning per call.
 
     Returns:
         SanitizationResult with sanitized content and metadata.
+
+    Raises:
+        TypeError: ``known_secrets`` is one string, or holds something that is not one.
     """
+    forms = _known_secret_forms(known_secrets) if mask_secrets else None
     # Convert to string
     if isinstance(content, str):
         text = content
@@ -1222,6 +1372,7 @@ def sanitize_output(
             pii_locales=pii_locales,
             hash_key=hash_key,
             reverse_map=reverse_map,
+            known_secrets=forms,
         )
 
         if detections:
@@ -1475,6 +1626,7 @@ def sanitize_structured(
     pii_locales: list[str] | None = None,
     strip_hidden_html: bool = False,
     hash_key: bytes | None = None,
+    known_secrets: Iterable[str] | None = None,
 ) -> tuple[Any, int]:
     """Mask sensitive data in every string inside a dict, list, tuple or set.
 
@@ -1499,6 +1651,8 @@ def sanitize_structured(
         strip_hidden_html: As for :func:`sanitize_output`, for each string (V0.10.29).
         hash_key: As for :func:`sanitize_output`. One key covers the whole structure, so
             a value repeated in two leaves gets one HASH tag.
+        known_secrets: As for :func:`sanitize_output` (0.10.38), with one warning for the
+            whole structure.
 
     Returns:
         ``(sanitized, detection_count)``. ``value`` itself comes back when nothing was
@@ -1512,6 +1666,7 @@ def sanitize_structured(
         pii_locales=pii_locales,
         strip_hidden_html=strip_hidden_html,
         hash_key=hash_key,
+        known_secrets=known_secrets,
     )
     if report.unmasked:
         logger.warning("structured_sensitive_data_unmasked", detections=report.unmasked)
@@ -1529,6 +1684,7 @@ def sanitize_structured_report(
     pii_locales: list[str] | None = None,
     strip_hidden_html: bool = False,
     hash_key: bytes | None = None,
+    known_secrets: Iterable[str] | None = None,
 ) -> StructuredSanitization:
     """:func:`sanitize_structured`, also reporting what it found and could not mask.
 
@@ -1549,6 +1705,8 @@ def sanitize_structured_report(
         strip_hidden_html: As for :func:`sanitize_output`, for each string (V0.10.29).
         hash_key: As for :func:`sanitize_output`; one is made for the whole structure
             when None, so a value repeated in two leaves gets one HASH tag.
+        known_secrets: As for :func:`sanitize_output` (0.10.38); prepared once, so a short
+            value warns once for the whole structure.
 
     Returns:
         The masked structure, the number of values masked, and the values found in
@@ -1561,6 +1719,7 @@ def sanitize_structured_report(
         "pii_locales": pii_locales,
         "strip_hidden_html": strip_hidden_html,
         "hash_key": hash_key if hash_key is not None else secrets.token_bytes(32),
+        "known_secrets": _known_secret_forms(known_secrets) if mask_secrets else None,
     }
     walker = _StructureMasker(options)
     masked, count = walker.walk(value)

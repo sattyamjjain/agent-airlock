@@ -143,7 +143,12 @@ from .policy import (
     SecurityPolicy,
     ViolationType,
 )
-from .sanitizer import _rebuild_like, sanitize_output, sanitize_structured_report
+from .sanitizer import (
+    _config_known_secrets,
+    _rebuild_like,
+    sanitize_output,
+    sanitize_structured_report,
+)
 from .self_heal import (
     AirlockResponse,
     BlockReason,
@@ -915,6 +920,9 @@ def _sanitize_tool_output(
         "pii_locales": config.pii_locales or None,
         "strip_hidden_html": config.strip_hidden_html,
     }
+    known = _config_known_secrets(config)
+    if known is not None:
+        options["known_secrets"] = known
     if isinstance(result, str):
         max_chars = config.max_output_chars if config.max_output_chars > 0 else None
         sanitization = sanitize_output(result, max_chars=max_chars, **options)

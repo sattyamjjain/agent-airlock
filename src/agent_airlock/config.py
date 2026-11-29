@@ -120,6 +120,14 @@ class AirlockConfig:
             stop a hook that has already run.
         startup_hook_allowlist: ``{file name: sha256}`` of the startup hooks you know. A
             ``.pth`` file's digest covers that file only, not the modules it imports.
+        known_secrets: Values the host already holds (V0.10.38): an environment variable it
+            handed a tool, a vault read. With ``mask_secrets`` on, each is masked wherever it
+            appears in a result, exactly, URL-encoded or base64-encoded, whatever it looks
+            like. Values shorter than 8 characters are ignored with a warning. Left out of
+            the repr, and never logged.
+        known_secret_env: Names of environment variables whose current values join
+            ``known_secrets`` at each call (V0.10.38), read with ``os.environ.get``; a name
+            that is not set is skipped.
     """
 
     # V0.4.0: New explicit unknown args handling
@@ -221,6 +229,12 @@ class AirlockConfig:
     startup_hook_check: CheckMode = "warn"
     startup_hook_allowlist: dict[str, str] = field(default_factory=dict)
 
+    # V0.10.38 values the host already holds, masked in every result wherever they appear
+    # (exactly, URL-encoded or base64-encoded), and environment variables whose values join
+    # them at each call. Applied by sanitize_output with mask_secrets; never in the repr.
+    known_secrets: tuple[str, ...] = field(default=(), repr=False)
+    known_secret_env: tuple[str, ...] = ()
+
     def __post_init__(self) -> None:
         """Apply environment variable overrides after initialization."""
         # E2B API key: a key given to the constructor (or from_toml) wins; E2B_API_KEY is
@@ -291,6 +305,8 @@ class AirlockConfig:
 
         self._validate_call_time_checks()
         self._validate_output_trust_guard()
+        self.known_secrets = _str_tuple("known_secrets", self.known_secrets)
+        self.known_secret_env = _str_tuple("known_secret_env", self.known_secret_env)
         self._warn_on_settings_not_applied()
 
     def _validate_output_trust_guard(self) -> None:
@@ -566,6 +582,19 @@ class AirlockConfig:
 # Settings AirlockConfig stores but that nothing has ever applied, and what to use instead.
 # Deprecated for removal in v1.0.0; each warns when set to anything but its default (see
 # _warn_on_settings_not_applied).
+def _str_tuple(name: str, value: object) -> tuple[str, ...]:
+    """``value`` as a tuple of str, or a TypeError naming the field (never a value)."""
+    if isinstance(value, str | bytes) or not isinstance(value, list | tuple | frozenset | set):
+        raise TypeError(
+            f"AirlockConfig.{name} must be a tuple or list of str; got {type(value).__name__}"
+        )
+    items = tuple(value)
+    for item in items:
+        if not isinstance(item, str):
+            raise TypeError(f"AirlockConfig.{name} items must be str; got {type(item).__name__}")
+    return items
+
+
 _NOT_APPLIED: dict[str, str] = {
     "max_output_tokens": "nothing counts tokens in tool output; use max_output_chars",
     "audit_otel_enabled": "nothing exports audit events from it; build an OTelAuditExporter",
