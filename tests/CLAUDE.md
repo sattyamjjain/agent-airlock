@@ -97,7 +97,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
 <!-- AUTO-MANAGED: dependencies -->
 ## Key Dependencies
 
-CI's `test` job installs `.[dev,redis,mcp,crypto]`, because the redis-backed,
+CI's `test` job installs `.[dev,redis,mcp,crypto]`, plus `duckdb` (no extra; 0.10.38, for
+`tests/mcp_spec/test_readonly_sql_guard.py`'s two DuckDB tests), because the redis-backed,
 FastMCP-backed, Ed25519-identity and attested-admission modules skip without them
 (`pytest.importorskip`). `[crypto]` joined in 0.10.26: `cryptography` had arrived only
 transitively, through `mcp`'s `pyjwt[crypto]` and FastMCP's `authlib`. `[mcp]` resolves to

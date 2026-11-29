@@ -41,8 +41,14 @@ What it does
   ClickHouse's ``url``, ``file``, ``s3``, ``hdfs``, ``remote`` and ``executable`` table
   functions, each refused only where ``(`` follows it, and a single-quoted string where a
   table stands (``FROM 'http://...'``), which DuckDB reads as a file or URL
-  (CVE-2026-138027, bagel-mcp). SQLite's ``glob()`` function is refused with them; its
-  ``GLOB`` operator is not, and SQLite's legacy ``FROM 'table'`` must use a name's quotes.
+  (CVE-2026-138027, bagel-mcp). Since 0.10.38 so is a double-quoted, backtick or bracket
+  name there that reads as a path, glob or URL (``FROM "/tmp/creds.csv"``, any of
+  ``/ \\ : * ? ~`` or a file suffix DuckDB reads), each part of a dotted name included:
+  DuckDB reads a name that matches no table as a file (a replacement scan).
+  ``"Order Items"`` and ``"dbo"."orders"`` pass. SQLite's ``glob()`` function is refused
+  with them; its ``GLOB`` operator is not, and SQLite's legacy ``FROM 'table'`` must use a
+  name's quotes. A word list stays lexical: for DuckDB, the engine control comes first
+  (see :class:`ReadOnlySQLGuard`).
 - **Fragment fields** (``where``, ``filter``, ``condition``, ``having``, ``order_by``)
   hold a piece the server splices into a fixed query. A fragment may not read another
   table (``SELECT``, PostgreSQL and MySQL's ``TABLE name`` shorthand, PostgreSQL's
@@ -288,6 +294,15 @@ _FROM_LIST_ENDS: frozenset[str] = frozenset(
 )
 # Literal openers that are strings in every reading (``"`` is a name outside MySQL).
 _STRING_OPENERS: frozenset[str] = frozenset({"'", "E'", "$"})
+# A quoted name at a table's place that reads as a path, glob or URL: DuckDB answers a name
+# that matches no table by reading it as a file (a replacement scan), so
+# ``FROM "/tmp/creds.csv"``, ``FROM "/tmp/*.csv"`` and ``JOIN `x.parquet` `` read files.
+# ``"Order Items"`` and ``"dbo"."orders"`` are still names (0.10.38).
+_PATH_NAME_CHARS: frozenset[str] = frozenset("/\\:*?~")
+_FILE_NAME_SUFFIXES: tuple[str, ...] = (
+    *(".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".parquet", ".arrow", ".xlsx"),
+    *(".db", ".duckdb", ".sqlite", ".txt", ".gz", ".zst"),
+)
 
 # What reads another table from inside a fragment: a SELECT, the ``TABLE name`` shorthand
 # (PostgreSQL, MySQL 8), and PostgreSQL functions that return a table's rows by name.
@@ -649,9 +664,17 @@ def _named(token: _Token, names: frozenset[str]) -> bool:
     return kind in ("word", "qident") and text.lower() in names
 
 
+def _reads_as_path(name: str) -> bool:
+    """A quoted name DuckDB would read as a file, glob or URL (``_PATH_NAME_CHARS``)."""
+    return any(ch in _PATH_NAME_CHARS for ch in name) or name.strip().lower().endswith(
+        _FILE_NAME_SUFFIXES
+    )
+
+
 def _dangerous_hit(code: list[_Token]) -> _Hit | None:
     in_from_list = False  # between FROM / JOIN and the clause after the list
     table_next = False  # the next token stands where a table does
+    dotted = False  # a name at a table's place goes on past the next "." ("main"."x.csv")
     for idx, token in enumerate(code):
         if _named(token, _DANGEROUS_FUNCTIONS):
             return ReadOnlySQLVerdict.DENY_DANGEROUS_FUNCTION, token[1]
@@ -661,6 +684,16 @@ def _dangerous_hit(code: list[_Token]) -> _Hit | None:
         kind, text = token
         if table_next and kind == "literal" and text in _STRING_OPENERS:
             return ReadOnlySQLVerdict.DENY_DANGEROUS_FUNCTION, "FROM '...'"
+        if table_next and kind == "qident" and _reads_as_path(text):
+            return ReadOnlySQLVerdict.DENY_DANGEROUS_FUNCTION, 'FROM "..."'
+        if dotted and token == ("punct", "."):
+            dotted, table_next = False, True
+            continue
+        dotted = (
+            table_next
+            and kind in ("word", "qident")
+            and code[idx + 1 : idx + 2] == [("punct", ".")]
+        )
         table_next = False
         if kind == "word" and text in ("FROM", "JOIN"):
             in_from_list = table_next = True
@@ -828,6 +861,13 @@ class ReadOnlySQLGuard:
     CVE-2026-63129 (``whereClause``, ``stateFilter``, ``tableName`` and ``insert_data``'s
     column keys spliced into SQL) and CVE-2026-77367 (Daptin's ``sort``). The guard tokenises; it never runs, parses into a plan
     or rewrites the SQL.
+
+    Engine control: the guard is a second line, not the first. For DuckDB, run tool SQL on
+    a connection after ``SET enable_external_access = false`` and
+    ``SET lock_configuration = true``. There a quoted path name and ``read_csv(...)`` both
+    raise ``PermissionException``, and ``SET enable_external_access = true`` then fails, so
+    no spelling the guard has not listed reads a file (bagel-mcp's own fix for
+    CVE-2026-138027 runs each SELECT that way).
 
     Args:
         statement_fields: Argument names whose value is a whole statement. Defaults to
