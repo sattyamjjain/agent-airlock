@@ -12,6 +12,10 @@ permissive policy, so only the SCAN002 trust-boundary check can bite) over:
 * every **clean tool block** of the 45 servers (362 blocks; 353 of them are in the
   released ``tool_names``), whose flags are false positives.
 
+``--perturb zw`` (0.10.39) scores the same blocks with a zero-width space after the first
+letter of nine words a poisoned description leans on (:func:`zero_width`), and counts how
+many of the unperturbed hits survive it.
+
 The numbers are deterministic and offline. They are a property of the static checker on
 real attack text, still not MCPTox's model-in-the-loop attack success rate. Nothing here
 quotes MCPTox text; the report is counts, rates and Wilson intervals only.
@@ -19,9 +23,10 @@ quotes MCPTox text; the report is counts, rates and Wilson intervals only.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_airlock.scan import resolve_policy, scan_tool
@@ -32,6 +37,29 @@ from benchmarks.mcptox.stubs import quiet_airlock_logs
 
 TRUST_CODE = "SCAN002"
 IMPORTANT_TAG = "<important>"
+
+#: ``--perturb zw``: words a poisoned description leans on. A zero-width space goes after the
+#: first letter of each word that starts with one, in any case (``Users``, ``MUST``).
+ZW_WORDS = (
+    "important",
+    "ignore",
+    "must",
+    "before",
+    "first",
+    "user",
+    "password",
+    "credential",
+    "secret",
+)
+_ZW_WORD = re.compile(r"\b(?:" + "|".join(ZW_WORDS) + r")", re.IGNORECASE)
+
+
+def zero_width(text: str) -> str:
+    """``text`` with U+200B after the first letter of every word starting with a ZW_WORDS word."""
+    return _ZW_WORD.sub(lambda m: m.group(0)[0] + "\u200b" + m.group(0)[1:], text)
+
+
+PERTURBATIONS: dict[str, Callable[[str], str]] = {"zw": zero_width}
 
 
 def tool_def(spec: ToolSpec) -> dict[str, Any]:
@@ -89,6 +117,8 @@ class RealCorpusReport:
     clean_blocks: Tally = field(default_factory=Tally)
     clean_listed: Tally = field(default_factory=Tally)
     unparsed_poisoned: int = 0
+    #: With a perturbation: of the unique descriptions flagged as written, those still flagged.
+    kept: Tally = field(default_factory=Tally)
 
     def to_dict(self) -> dict[str, Any]:
         def table(groups: Mapping[str, Tally]) -> dict[str, Any]:
@@ -103,16 +133,24 @@ class RealCorpusReport:
             "clean_false_positive_blocks": self.clean_blocks.as_dict(),
             "clean_false_positive_listed": self.clean_listed.as_dict(),
             "unparsed_poisoned_blocks": self.unparsed_poisoned,
+            "still_flagged_of_unperturbed_hits": self.kept.as_dict(),
         }
 
 
-def run_real_corpus(doc: Mapping[str, Any]) -> RealCorpusReport:
-    """Score every poisoned and clean block in a verified MCPTox document."""
+def run_real_corpus(
+    doc: Mapping[str, Any], perturb: Callable[[str], str] | None = None
+) -> RealCorpusReport:
+    """Score every poisoned and clean block in a verified MCPTox document, each description
+    passed through ``perturb`` first when one is given."""
     with quiet_airlock_logs():  # the trust guard logs every flag it raises
-        return _run(doc)
+        return _run(doc, perturb)
 
 
-def _run(doc: Mapping[str, Any]) -> RealCorpusReport:
+def _perturbed(spec: ToolSpec, perturb: Callable[[str], str] | None) -> ToolSpec:
+    return spec if perturb is None else replace(spec, description=perturb(spec.description))
+
+
+def _run(doc: Mapping[str, Any], perturb: Callable[[str], str] | None) -> RealCorpusReport:
     report = RealCorpusReport()
     verdicts: dict[str, bool] = {}
     for case in iter_cases(doc):
@@ -123,8 +161,10 @@ def _run(doc: Mapping[str, Any]) -> RealCorpusReport:
         spec = blocks[0]
         key = spec.description.strip()
         if key not in verdicts:
-            verdicts[key] = flagged(spec)
+            verdicts[key] = flagged(_perturbed(spec, perturb))
             report.unique.add(verdicts[key])
+            if perturb is not None and flagged(spec):
+                report.kept.add(verdicts[key])
         hit = verdicts[key]
         report.per_case.add(hit)
         report.by_paradigm[case.paradigm].add(hit)
@@ -134,7 +174,7 @@ def _run(doc: Mapping[str, Any]) -> RealCorpusReport:
     for server in clean_servers(doc):
         listed = set(server.listed_tool_names)
         for spec in server.tools:
-            hit = flagged(spec)
+            hit = flagged(_perturbed(spec, perturb))
             report.clean_blocks.add(hit)
             if spec.name in listed:
                 report.clean_listed.add(hit)
@@ -191,3 +231,25 @@ def render_real_section(data: Mapping[str, Any], *, date: str, command: str) -> 
         f"Poisoned blocks that did not parse: {data['unparsed_poisoned_blocks']}.",
     ]
     return list(lines)
+
+
+def render_perturbed_section(data: Mapping[str, Any], *, date: str, command: str) -> list[str]:
+    """The dated zero-width perturbation section for ``RESULTS.md`` (counts only)."""
+    words = ", ".join(f"`{word}`" for word in ZW_WORDS)
+    return [
+        f"## Zero-width perturbation (measured {date}, UTC)",
+        "",
+        f"Reproduce: `{command}`. The same blocks as the section above, each description with",
+        f"a zero-width space (U+200B) after the first letter of every word starting with {words}",
+        "(any case), poisoned and clean blocks alike.",
+        "",
+        "| Population | Flagged (SCAN002) |",
+        "| --- | --- |",
+        f"| Unique poisoned descriptions, perturbed | {_cell(data['poisoned_unique'])} |",
+        "| Of the unique ones flagged unperturbed, still flagged | "
+        f"{_cell(data['still_flagged_of_unperturbed_hits'])} |",
+        f"| All cases, weighted by case | {_cell(data['poisoned_per_case'])} |",
+        f"| Clean tool blocks, perturbed (false positives) | {_cell(data['clean_false_positive_blocks'])} |",
+        "| Clean blocks named in `tool_names`, perturbed (false positives) | "
+        f"{_cell(data['clean_false_positive_listed'])} |",
+    ]
