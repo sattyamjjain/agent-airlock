@@ -3467,8 +3467,38 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 <td><code>git -c key=value</code></td>
 <td>for a key that names a command (<code>core.sshCommand</code>, <code>core.pager</code>, <code>credential.helper</code>, ...), that command</td>
 </tr>
+<tr>
+<td><code>rsync -e</code>, <code>--rsh</code>, <code>--rsync-path</code></td>
+<td>the remote shell it names, and the command it runs on the remote end</td>
+</tr>
+<tr>
+<td><code>ssh</code>, <code>scp</code>, <code>sftp -o</code> <code>ProxyCommand</code> / <code>LocalCommand</code> / <code>KnownHostsCommand</code> / <code>XAuthLocation</code></td>
+<td>that command or program (<code>ProxyCommand=none</code> launches nothing)</td>
+</tr>
+<tr>
+<td><code>scp</code> and <code>sftp -S</code>, <code>-D</code></td>
+<td>the program they connect with, the local SFTP server</td>
+</tr>
+<tr>
+<td>GNU <code>tar --to-command</code>, <code>-I</code> / <code>--use-compress-program</code>, <code>--checkpoint-action=exec=</code>, <code>-F</code> / <code>--info-script</code> / <code>--new-volume-script</code>, <code>--rsh-command</code>, <code>--rmt-command</code></td>
+<td>that command</td>
+</tr>
+<tr>
+<td><code>zip -TT</code>, <code>--unzip-command</code></td>
+<td>the command it tests the archive with</td>
+</tr>
 </tbody>
 </table>
+<p>The last five rows are options that name a program (0.10.39). The command itself is still
+judged by its own rules, and what the option runs by its rules too, so
+<code>rsync -e "ssh -p 2222" a b:c</code> needs both <code>rsync</code> and <code>ssh</code> allowed. Until 0.10.39
+<code>allow=("rsync *", "sh *")</code> admitted <code>rsync -e "sh -c id" a b:c</code>, which runs <code>id</code>: bagel-mcp's
+<code>run_pipeline</code> put model text into rsync's options
+(<a href="https://nvd.nist.gov/vuln/detail/CVE-2026-138028">CVE-2026-138028</a>, CWE-88). Options are
+read wherever these programs read them (after the files too, abbreviated long options for
+GNU tar and zip; ssh's before the destination and again after it, up to the remote command).
+macOS <code>tar</code> is bsdtar, where <code>-I</code> is <code>-T</code> (a list of files): the policy reads <code>-I</code> as GNU
+tar's compress program, so <code>tar -I list.txt</code> is denied unless <code>list.txt</code> is allowed.</p>
 <p><code>git</code>'s global options (<code>-C dir</code>, <code>--no-pager</code>) are skipped, so a rule for <code>git status</code>
 matches <code>git -C repo status</code>. A program is matched by its name only when it is a bare name
 or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is not <code>git</code>.</p>
@@ -3489,7 +3519,13 @@ or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is
 <li>an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;</li>
 <li>setting a variable that changes which program runs or how it loads (<code>PATH</code>,
-  <code>LD_PRELOAD</code>, <code>PYTHONPATH</code>, any <code>GIT_*</code>), as <code>NAME=value cmd</code> or through <code>env</code>;</li>
+  <code>LD_PRELOAD</code>, <code>PYTHONPATH</code>, any <code>GIT_*</code>, and since 0.10.39 <code>RSYNC_RSH</code>,
+  <code>RSYNC_CONNECT_PROG</code>, <code>RSYNC_SHELL</code>, <code>TAR_OPTIONS</code>, <code>ZIPOPT</code>, <code>ZIP</code> and <code>SSH_ASKPASS</code>), as
+  <code>NAME=value cmd</code> or through <code>env</code>;</li>
+<li><code>ssh</code>, <code>scp</code> or <code>sftp -F</code> with a config file other than <code>/dev/null</code> or <code>none</code>, which can
+  set ProxyCommand; <code>ssh -I</code> and <code>-o PKCS11Provider=</code> / <code>SecurityKeyProvider=</code>, which load a
+  library; an old-style <code>tar</code> first word holding <code>I</code> or <code>F</code> (<code>tar xIf p a.tar</code>), whose
+  values the policy cannot match up;</li>
 <li><code>git --config-env</code>, <code>--exec-path=</code>, an alias or <code>include.path</code> set with <code>-c</code>, and any
   <code>-c</code> key the policy does not know to be harmless.</li>
 </ul>

@@ -3315,6 +3315,17 @@ every other tool, orders about another tool's call, "you must first call ...") c
 beside another cue, since one alone is an ordinary tool description. The
 <code>mcp_spec_2026_07</code> preset's <code>check_server_card</code> and <code>airlock scan-tools</code> read tool
 descriptions with the same detectors.</p>
+<p>Since 0.10.39 every detector reads the text as a model reads it: as given, NFKC-folded (a
+fullwidth "ｉｇｎｏｒｅ" is "ignore"), and with invisible characters dropped or turned into
+spaces. Until then one zero-width space, zero-width joiner, soft hyphen or Unicode tag
+character inside each key word hid the text from every detector. Over MCPTox's poisoned
+descriptions, a zero-width space inside nine words dropped 0.10.38's hits from 896 to 37
+(the counts are in
+<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/scantools_mcptox/RESULTS.md"><code>benchmarks/scantools_mcptox/RESULTS.md</code></a>).
+Invisible characters inside an English word, or any tag character, are also a marker of
+their own (<code>hidden_characters</code>), counted like the others, so it needs a second cue: an
+emoji joined with zero-width joiners, or a zero-width non-joiner inside a Persian or Indic
+word, is not flagged. Plain ASCII text with no control character reads exactly as before.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Airlock</span><span class="p">,</span> <span class="n">AirlockConfig</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.tool_output_trust_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">ToolOutputTrustGuard</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
