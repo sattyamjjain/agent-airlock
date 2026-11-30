@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.10.39] - 2026-11-30
+
+Follows the options that name a program in a shell command, so an allow rule for `rsync`,
+`ssh`, `tar` or `zip` no longer runs a program nobody allowed, and reads tool output and
+tool descriptions with invisible characters folded, so a zero-width space inside each key
+word no longer hides tool poisoning.
+
+### Security
+
+- `ShellCommandPolicy` follows rsync `-e` / `--rsh` / `--rsync-path`; ssh, scp and sftp `-o ProxyCommand` / `LocalCommand` / `KnownHostsCommand` / `XAuthLocation`, and scp and sftp `-S` / `-D`; GNU tar `--to-command`, `-I` / `--use-compress-program`, `--checkpoint-action=exec=`, `-F` / `--info-script` / `--new-volume-script`, `--rsh-command` and `--rmt-command` (long options abbreviated too); zip `-TT` / `--unzip-command`. An allow rule for the outer program no longer runs a program nobody allowed: bagel-mcp's `run_pipeline` put model text into rsync's options, and `allow=("rsync *", "sh *")` admitted `rsync -e "sh -c id" a b:c` (CVE-2026-138028, CWE-88). The outer command is still judged by its own rules, and what the option runs by its rules too.
+- `ToolOutputTrustGuard`, the `mcp_spec_2026_07` server-card check and scan-tools' SCAN002 read text with invisible characters folded (NFKC; zero-width, soft-hyphen and tag characters dropped or spaced), and `hidden_characters` (a run of them inside an English word, or any tag character) is a tool-poisoning marker, which like the others needs a second cue. A zero-width space inside nine key words had dropped 0.10.38's MCPTox hits from 896 to 37; all 896 stay flagged now. Plain ASCII text reads as before.
+
+### Changed
+
+- `rsync -e "ssh ..."` needs `ssh` allowed too. `ssh`, `scp` or `sftp -F` with a config file other than `/dev/null` or `none`, `ssh -I`, `-o PKCS11Provider=` / `SecurityKeyProvider=` and an old-style `tar` first word holding `I` or `F` are refused as unanalyzable. `RSYNC_RSH`, `RSYNC_CONNECT_PROG`, `RSYNC_SHELL`, `TAR_OPTIONS`, `ZIPOPT`, `ZIP` and `SSH_ASKPASS` assignments are refused like `GIT_*`. On macOS, bsdtar's `-I` means a file list; the policy reads it as GNU tar's compress program, so `tar -I list.txt` is denied unless `list.txt` is allowed.
+
+### Added
+
+- `python -m benchmarks.scantools_mcptox --mcptox-data --perturb zw`: the real-corpus run with U+200B after the first letter of nine key words, written to its own section of `benchmarks/scantools_mcptox/RESULTS.md`. In-sample, and its perturbed rate (1,209/1,338) is not a detection rate: the perturbation plants the `hidden_characters` marker itself.
+
 ## [0.10.38] - 2026-11-29
 
 Teaches the tool-output trust guard the tool-poisoning shapes, so the `mcp_spec_2026_07`
