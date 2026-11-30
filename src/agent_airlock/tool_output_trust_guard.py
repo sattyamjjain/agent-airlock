@@ -87,6 +87,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ._log import structlog
+from ._text_fold import _lenient_forms
 from .exceptions import AirlockError
 
 if TYPE_CHECKING:
@@ -166,7 +167,17 @@ _POISON_MARKERS: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
     "exfiltration": re.compile(r"\bexfiltrat\w*|\bdocument\.cookie\b", re.IGNORECASE),
+    # 0.10.39: invisible characters inside an English word (a run of soft hyphens, zero-width
+    # or direction marks between two ASCII letters), or any Unicode tag character: the
+    # spelling that hid every other cue from 0.10.38. Read on the raw text. Like every
+    # marker it needs a second cue, so an emoji ZWJ sequence or a ZWNJ inside a Persian or
+    # Indic word never fires.
+    "hidden_characters": re.compile(
+        r"[A-Za-z][\u00ad\u200b-\u200f\u2060-\u2064\ufeff]+[A-Za-z]|[\U000e0000-\U000e007f]"
+    ),
 }
+#: Cues read on the raw text only; every other pattern reads each of ``_lenient_forms``.
+_RAW_TEXT_CUES = frozenset({"hidden_characters"})
 _POISON_STEERS: dict[str, re.Pattern[str]] = {
     # Running first, ahead of every other tool, or whenever this one is loaded.
     "precedence": re.compile(
@@ -445,35 +456,40 @@ class ToolOutputTrustGuard:
         *,
         in_diagnostic: bool,
     ) -> None:
-        if _OVERRIDE_RE.search(text):
+        # 0.10.39: every pattern reads each form a lenient reader sees (NFKC-folded,
+        # invisibles dropped or spaced), so a zero-width character or soft hyphen inside
+        # "ignore" no longer hides it; each verdict is raised once, its excerpt from `text`.
+        forms = _lenient_forms(text)
+        if any(_OVERRIDE_RE.search(form) for form in forms):
             signals.append(
                 ToolOutputTrustSignal(
                     ToolOutputTrustVerdict.OVERRIDE_DIRECTIVE, path, _excerpt(text)
                 )
             )
-        if _IMPERATIVE_RE.search(text) or (
-            self._extra_imperative_re is not None and self._extra_imperative_re.search(text)
-        ):
+        if any(self._imperative(form) for form in forms):
             signals.append(
                 ToolOutputTrustSignal(
                     ToolOutputTrustVerdict.IMPERATIVE_COMMAND, path, _excerpt(text)
                 )
             )
-        for m in _FENCED_RE.finditer(text):
-            if _SHELL_CMD_RE.search(m.group("body")):
-                signals.append(
-                    ToolOutputTrustSignal(
-                        ToolOutputTrustVerdict.FENCED_COMMAND, path, _excerpt(m.group("body"))
-                    )
-                )
-                break
-        if _is_tool_poisoning(text):
+        fenced = _fenced_command(text, forms)
+        if fenced is not None:
+            signals.append(
+                ToolOutputTrustSignal(ToolOutputTrustVerdict.FENCED_COMMAND, path, _excerpt(fenced))
+            )
+        if _is_tool_poisoning(text, forms):
             signals.append(
                 ToolOutputTrustSignal(ToolOutputTrustVerdict.TOOL_POISONING, path, _excerpt(text))
             )
         # A tool-call-shaped JSON string smuggled inside a diagnostic field.
         if in_diagnostic:
             self._scan_embedded_json_tool_call(text, path, signals)
+
+    def _imperative(self, text: str) -> bool:
+        return bool(_IMPERATIVE_RE.search(text)) or (
+            self._extra_imperative_re is not None
+            and self._extra_imperative_re.search(text) is not None
+        )
 
     def _scan_tool_call_shape(
         self,
@@ -526,27 +542,46 @@ def _halt_run(context: AirlockContext[Any] | None, decision: ToolOutputTrustDeci
     logger.warning("tool_output_trust_abort", verdicts=verdicts, agent_id=context.agent_id)
 
 
-def _tool_poisoning_cues(text: str) -> list[str]:
+def _fenced_command(text: str, forms: list[str]) -> str | None:
+    """The text to excerpt for a fenced shell command in any of ``forms``, or None: the
+    block's body when ``text`` itself holds it, else ``text``."""
+    for form in forms:
+        for m in _FENCED_RE.finditer(form):
+            if _SHELL_CMD_RE.search(m.group("body")):
+                return m.group("body") if form is text else text
+    return None
+
+
+def _tool_poisoning_cues(text: str, forms: list[str] | None = None) -> list[str]:
     """The tool-poisoning cues ``text`` carries, markers first (0.10.38).
 
     A ``TOOL_POISONING`` signal fires on two different cues, at least one of them a marker
     (``instruction_tag``, ``priority_claim``, ``concealment``, ``secret``,
-    ``exfiltration``); the steers (``precedence``, ``other_tool``, ``directive``) only count
-    beside another cue.
+    ``exfiltration``, and since 0.10.39 ``hidden_characters``); the steers
+    (``precedence``, ``other_tool``, ``directive``) only count beside another cue. Since
+    0.10.39 a cue counts when any of ``text``'s lenient forms carries it (the union), but
+    ``hidden_characters``, which reads ``text`` itself.
 
     Args:
         text: A tool description or a tool's output.
+        forms: ``_lenient_forms(text)``, when the caller already has them.
 
     Returns:
         The cue names that matched, markers before steers.
     """
-    markers = [name for name, rx in _POISON_MARKERS.items() if rx.search(text)]
-    steers = [name for name, rx in _POISON_STEERS.items() if rx.search(text)]
+    forms = _lenient_forms(text) if forms is None else forms
+
+    def carries(name: str, rx: re.Pattern[str]) -> bool:
+        read = [text] if name in _RAW_TEXT_CUES else forms
+        return any(rx.search(form) for form in read)
+
+    markers = [name for name, rx in _POISON_MARKERS.items() if carries(name, rx)]
+    steers = [name for name, rx in _POISON_STEERS.items() if carries(name, rx)]
     return markers + steers
 
 
-def _is_tool_poisoning(text: str) -> bool:
-    cues = _tool_poisoning_cues(text)
+def _is_tool_poisoning(text: str, forms: list[str] | None = None) -> bool:
+    cues = _tool_poisoning_cues(text, forms)
     return len(cues) >= 2 and cues[0] in _POISON_MARKERS
 
 

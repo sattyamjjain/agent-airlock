@@ -65,6 +65,9 @@ src/agent_airlock/
 │                      spellings, `;` path parameters when asked); imports nothing, shared
 │                      by `network.py` (step 5), `mcp_spec/oidc_publish_window_guard.py` and
 │                      `mcp_spec/oauth.py`
+├── _text_fold.py      `_lenient_forms` / `_visible` (V0.10.39): text as a lenient reader sees
+│                      it (NFKC, invisibles dropped or spaced); imports nothing, shared by
+│                      `tool_output_trust_guard.py` and `mcp_spec/oauth_state_entropy_guard.py`
 │
 ├── VALIDATION   validator.py, unknown_args.py, safe_types.py, self_heal.py, handles.py
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
@@ -214,7 +217,11 @@ src/agent_airlock/
      `shell_command_policy`): `command_args` split by a POSIX quoting scanner (`_Line`;
      shlex returns a quoted `';'` and the operator alike; a run of operator characters is
      split as bash's lexer splits it, `_OPERATORS`), each command followed through
-     the wrappers in `_WRAPPERS` / `_shell` / `_Interpreter` and git's `-c` keys; deny or
+     the wrappers in `_WRAPPERS` / `_shell` / `_Interpreter`, git's `-c` keys and (0.10.39,
+     CVE-2026-138028) the options that name a program, `_LAUNCHING_OPTIONS` (rsync `-e`,
+     ssh / scp / sftp `-o ProxyCommand`, tar `-I`, zip `-TT` ...; read in `_normalized`, so
+     the outer command stays a leaf, never in `_Rule._matches_at`, which uses `_rule_words`
+     to drop git's global options only); deny or
      ask rules match anywhere, allow rules only an innermost command; what cannot be
      followed (substitution where a shell performs it, single-quoted text being text, but
      any marker in a heredoc line or the words of a `_RUNS_ARGUMENTS_AS_SHELL` program;
@@ -369,7 +376,9 @@ src/agent_airlock/
    refuses it as `run_halted`; `None` is not checked, and a container rebuilt around a
    deferred value keeps its shape (the guard's `tool_poisoning` verdict, since 0.10.38: two
    different cues in one text, one of them a marker; the server-card check and scan-tools'
-   SCAN002 read the same detectors) → audit log (`result_preview`
+   SCAN002 read the same detectors; since 0.10.39 every pattern reads each
+   `_text_fold._lenient_forms` form, and `hidden_characters`, a marker, reads the raw
+   text) → audit log (`result_preview`
    masked like `args_preview`, whatever `sanitize_output` says; an argument whose `repr()` raises
    (`audit._safe_repr`) or a result whose `str()` raises is previewed as `<TypeName>`, since an
    exception there would escape a call that already ran) → mark untrusted output

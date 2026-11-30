@@ -73,7 +73,6 @@ import json
 import math
 import re
 import time
-import unicodedata
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
@@ -81,6 +80,13 @@ from typing import Any, Literal
 from urllib.parse import unquote, unquote_plus
 
 from .._log import structlog
+
+# Moved to _text_fold in 0.10.39, where the tool-output trust guard folds with them too;
+# the names stay importable from here.
+from .._text_fold import _ASCII_CONTROLS as _ASCII_CONTROLS
+from .._text_fold import _WHITESPACE_CONTROLS as _WHITESPACE_CONTROLS
+from .._text_fold import _invisible as _invisible
+from .._text_fold import _lenient_forms, _unique, _visible
 from ..exceptions import AirlockError
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.oauth_state_entropy_guard")
@@ -166,48 +172,6 @@ class _Finding:
     decoder: str | None = None
     excerpt: str | None = None
     matches: tuple[str, ...] = ()
-
-
-#: ASCII control characters other than the whitespace ones a phrase may contain.
-_ASCII_CONTROLS = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
-
-#: Whitespace control characters, which separate words rather than hide inside them.
-_WHITESPACE_CONTROLS = frozenset("\t\n\r\x0b\x0c")
-
-
-def _invisible(char: str) -> bool:
-    """An undecodable byte (U+FFFD), a format character, or a non-whitespace control."""
-    if char == "�":
-        return True
-    category = unicodedata.category(char)
-    return category == "Cf" or (category == "Cc" and char not in _WHITESPACE_CONTROLS)
-
-
-def _unique(texts: list[str]) -> list[str]:
-    return list(dict.fromkeys(texts))
-
-
-def _lenient_forms(text: str) -> list[str]:
-    """``text``, and what a lenient reader sees: NFKC-folded, invisibles dropped or spaced.
-
-    One undecodable byte or zero-width character inside "ignore" broke the trigger
-    pattern, while a consumer that drops it (or a model reading it) still sees the word.
-    """
-    if text.isascii():
-        if not _ASCII_CONTROLS.search(text):
-            return [text]
-        return _unique([text, _ASCII_CONTROLS.sub("", text), _ASCII_CONTROLS.sub(" ", text)])
-    folded = unicodedata.normalize("NFKC", text)
-    dropped = "".join(c for c in folded if not _invisible(c))
-    spaced = "".join(" " if _invisible(c) else c for c in folded)
-    return _unique([text, folded, dropped, spaced])
-
-
-def _visible(text: str) -> str:
-    """``text`` with its invisible characters dropped (the lenient reader's text)."""
-    if text.isascii():
-        return _ASCII_CONTROLS.sub("", text)
-    return "".join(c for c in unicodedata.normalize("NFKC", text) if not _invisible(c))
 
 
 def _scan(text: str) -> tuple[str, ...]:
