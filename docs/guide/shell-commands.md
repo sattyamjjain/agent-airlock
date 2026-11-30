@@ -64,6 +64,22 @@ Wrappers are followed to the command they launch, and both are judged:
 | `sh -c`, `bash -c`, `zsh -c` and the other shells; `watch` | the line they run |
 | `python -m mod` | `mod`, as a command |
 | `git -c key=value` | for a key that names a command (`core.sshCommand`, `core.pager`, `credential.helper`, ...), that command |
+| `rsync -e`, `--rsh`, `--rsync-path` | the remote shell it names, and the command it runs on the remote end |
+| `ssh`, `scp`, `sftp -o` `ProxyCommand` / `LocalCommand` / `KnownHostsCommand` / `XAuthLocation` | that command or program (`ProxyCommand=none` launches nothing) |
+| `scp` and `sftp -S`, `-D` | the program they connect with, the local SFTP server |
+| GNU `tar --to-command`, `-I` / `--use-compress-program`, `--checkpoint-action=exec=`, `-F` / `--info-script` / `--new-volume-script`, `--rsh-command`, `--rmt-command` | that command |
+| `zip -TT`, `--unzip-command` | the command it tests the archive with |
+
+The last five rows are options that name a program (0.10.39). The command itself is still
+judged by its own rules, and what the option runs by its rules too, so
+`rsync -e "ssh -p 2222" a b:c` needs both `rsync` and `ssh` allowed. Until 0.10.39
+`allow=("rsync *", "sh *")` admitted `rsync -e "sh -c id" a b:c`, which runs `id`: bagel-mcp's
+`run_pipeline` put model text into rsync's options
+([CVE-2026-138028](https://nvd.nist.gov/vuln/detail/CVE-2026-138028), CWE-88). Options are
+read wherever these programs read them (after the files too, abbreviated long options for
+GNU tar and zip; ssh's before the destination and again after it, up to the remote command).
+macOS `tar` is bsdtar, where `-I` is `-T` (a list of files): the policy reads `-I` as GNU
+tar's compress program, so `tar -I list.txt` is denied unless `list.txt` is allowed.
 
 `git`'s global options (`-C dir`, `--no-pager`) are skipped, so a rule for `git status`
 matches `git -C repo status`. A program is matched by its name only when it is a bare name
@@ -86,7 +102,13 @@ What the policy cannot follow is refused, whatever the rules say:
 - an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;
 - setting a variable that changes which program runs or how it loads (`PATH`,
-  `LD_PRELOAD`, `PYTHONPATH`, any `GIT_*`), as `NAME=value cmd` or through `env`;
+  `LD_PRELOAD`, `PYTHONPATH`, any `GIT_*`, and since 0.10.39 `RSYNC_RSH`,
+  `RSYNC_CONNECT_PROG`, `RSYNC_SHELL`, `TAR_OPTIONS`, `ZIPOPT`, `ZIP` and `SSH_ASKPASS`), as
+  `NAME=value cmd` or through `env`;
+- `ssh`, `scp` or `sftp -F` with a config file other than `/dev/null` or `none`, which can
+  set ProxyCommand; `ssh -I` and `-o PKCS11Provider=` / `SecurityKeyProvider=`, which load a
+  library; an old-style `tar` first word holding `I` or `F` (`tar xIf p a.tar`), whose
+  values the policy cannot match up;
 - `git --config-env`, `--exec-path=`, an alias or `include.path` set with `-c`, and any
   `-c` key the policy does not know to be harmless.
 

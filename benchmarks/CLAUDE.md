@@ -52,8 +52,11 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   printed; CI pins it) and, with `--mcptox-data`, on the real corpus; `--write` rewrites
   only the dated section between the `SCANTOOLS-MCPTOX-REAL` markers of `RESULTS.md`, the
   rest is hand-written (on a re-run, update the in-sample note after the END marker by
-  hand). It, `fix_hints` and `adaptive_redteam` have no README row, so no date gate. `vs_gateway`, `mcp_conformance` and `adaptive_redteam` keep wholly hand-written
-  `RESULTS.md` files.
+  hand). `--perturb zw` (0.10.39) scores the corpus with U+200B inside nine key words and
+  writes its own `SCANTOOLS-MCPTOX-ZW` pair; the 0.10.38 column beside it was measured by
+  running this code against the 0.10.38 wheel, so it is hand-kept. It, `fix_hints` and
+  `adaptive_redteam` have no README row, so no date gate. `vs_gateway`, `mcp_conformance`
+  and `adaptive_redteam` keep wholly hand-written `RESULTS.md` files.
 - **`adaptive_redteam/`** — sentinel-driven red-team campaign over the guards; no LLM judge,
   no paid API. Its own `CLAUDE.md` extends this file, and the stricter rule wins.
   `python -m benchmarks.adaptive_redteam` is `run_session.main` (`--guard`, `--seed`,

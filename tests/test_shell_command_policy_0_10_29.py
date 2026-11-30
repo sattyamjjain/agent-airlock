@@ -429,3 +429,129 @@ class TestAShellRunningAScriptFile:
 
     def test_an_interpreter_running_a_script_keeps_its_verdict(self) -> None:
         assert _verdict("python script.py", ShellCommandPolicy(allow=("python *",))) == "allow"
+
+
+#: The allow list the CVE-2026-138028 measurement used (plus ``sftp``): every outer program
+#: allowed, and ``sh``, so each row below runs ``id`` although no rule names it.
+_OUTER_ALLOWED = ShellCommandPolicy(
+    allow=("rsync *", "ssh *", "git *", "tar *", "find *", "scp *", "sftp *", "zip *", "sh *")
+)
+
+
+class TestOptionsThatNameAProgram:
+    """0.10.39: an option that names a program is followed to it (bagel-mcp's run_pipeline
+    put model text into rsync's options, CVE-2026-138028, CWE-88). Measured on 0.10.38
+    under ``_OUTER_ALLOWED``, every row here was allowed."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            'rsync -e "sh -c id" a b:c',
+            'rsync --rsh="sh -c id" a b:c',
+            'rsync --rsh "sh -c id" a b:c',
+            'rsync --rsync-path="sh -c id" a b:c',
+            'rsync --rsync-path "sh -c id" a b:c',
+            "rsync -eid a b:c",
+            'rsync -avze "sh -c id" a b:c',
+            'ssh -o ProxyCommand="sh -c id" host',
+            "ssh -oProxyCommand=id host",
+            'ssh -o "proxycommand id" host',
+            "ssh -o LocalCommand=id -o PermitLocalCommand=yes host",
+            "ssh -o KnownHostsCommand=id host",
+            "ssh host -oProxyCommand=id",
+            "scp -o ProxyCommand=id a b:c",
+            "scp -S /tmp/evil a b:c",
+            "sftp -o ProxyCommand=id host",
+            "sftp -S /tmp/evil host",
+            'tar --to-command="sh -c id" -xf a.tar',
+            'tar -I "sh -c id" -xf a.tar',
+            "tar -xIid -f a.tar",
+            "tar --use-compress-program=id -xf a.tar",
+            "tar --use-comp=id -xf a.tar",
+            "tar --checkpoint=1 --checkpoint-action=exec=id -cf a.tar x",
+            "tar -cf a.tar -F id x",
+            "tar --rsh-command=id -xf h:a.tar",
+            'zip -T -TT "sh -c id" a.zip x',
+            "zip a.zip x -T -TTid",
+            "zip -T --unzip-command id a.zip x",
+        ],
+    )
+    def test_the_program_an_option_names_must_be_allowed(self, command: str) -> None:
+        decision = _OUTER_ALLOWED.decide(command)
+        assert decision.verdict == "deny", command
+        assert "id" in decision.detail or "/tmp/evil" in decision.detail
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git -c core.sshCommand=id fetch",  # followed before 0.10.39 too
+            "find . -exec id ;",
+        ],
+    )
+    def test_the_wrappers_followed_before_still_are(self, command: str) -> None:
+        assert _verdict(command, _OUTER_ALLOWED) == "deny"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "rsync -av src/ dst/",
+            'rsync -f"exclude foo" src/ dst/',  # -f takes the rest of its cluster
+            "tar -xf a.tar",
+            "tar -czf a.tar.gz dir",
+            "git fetch",
+            "zip -r a.zip dir",
+            "ssh -o ProxyCommand=none h",
+            "ssh -F /dev/null h",
+            "ssh -F none h",
+            "ssh host awk -F, x f",  # the remote command's own options
+            "ssh host -- -oProxyCommand=id",  # after --, the remote command
+            "scp -o ConnectTimeout=5 a b:c",
+        ],
+    )
+    def test_ordinary_commands_are_still_allowed(self, command: str) -> None:
+        assert _verdict(command, _OUTER_ALLOWED) == "allow", command
+
+    def test_the_launched_command_is_judged_by_its_own_rules(self) -> None:
+        line = 'rsync -e "ssh -p 2222" a b:c'
+        assert _verdict(line, ShellCommandPolicy(allow=("rsync *", "ssh *"))) == "allow"
+        assert _verdict(line, ShellCommandPolicy(allow=("rsync *",))) == "deny"
+        line = 'tar --use-compress-program="zstd -T0" -xf a.tar'
+        assert _verdict(line, ShellCommandPolicy(allow=("tar *", "zstd *"))) == "allow"
+        assert _verdict(line, ShellCommandPolicy(allow=("tar *",))) == "deny"
+
+    @pytest.mark.parametrize(
+        ("command", "why"),
+        [
+            ("ssh -F ./cfg h", "its -F reads a config file the policy cannot see"),
+            ("scp -F ./cfg a b:c", "its -F reads a config file the policy cannot see"),
+            ("ssh -I /usr/lib/p11.so h", "PKCS#11"),
+            ("ssh -o PKCS11Provider=/tmp/p.so h", "loads a library"),
+            ("tar xIf p a.tar", "first word"),
+            ('RSYNC_RSH="sh -c id" rsync a b:c', "it sets RSYNC_RSH"),
+            ("RSYNC_CONNECT_PROG=id rsync rsync://h/m .", "it sets RSYNC_CONNECT_PROG"),
+            ("TAR_OPTIONS=--to-command=id tar -xf a.tar", "it sets TAR_OPTIONS"),
+            ("env ZIPOPT=-TTid zip a.zip x", "it sets ZIPOPT"),
+            ("rsync a b:c -e", "has no value"),
+        ],
+    )
+    def test_what_cannot_be_followed_is_refused(self, command: str, why: str) -> None:
+        decision = _OUTER_ALLOWED.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
+        assert why in decision.detail
+
+    def test_a_deny_rule_reaches_the_launched_command(self) -> None:
+        policy = ShellCommandPolicy(allow=("rsync *",), deny=("sh *",), default="allow")
+        decision = policy.decide('rsync -e "sh -c id" a b:c')
+        assert (decision.verdict, decision.rule) == ("deny", "sh *")
+
+    def test_a_launched_line_is_read_like_any_line(self) -> None:
+        # a substitution in what rsync -e runs is refused, as in a wrapper's line
+        policy = ShellCommandPolicy(allow=("rsync *", "ssh *"))
+        assert policy.decide("rsync -e 'ssh $(id)' a b:c").rule == "unanalyzable"
+        # and what it runs is followed in turn: rsync -e ssh -o ProxyCommand
+        assert _verdict('rsync -e "ssh -o ProxyCommand=id" a b:c', policy) == "deny"
+
+    def test_a_program_named_only_in_text_is_not_read(self) -> None:
+        # a deny rule matched mid-line does not parse ssh's options there
+        policy = ShellCommandPolicy(allow=("echo *",), deny=("rm *",))
+        assert _verdict("echo ssh -F ./cfg h", policy) == "allow"

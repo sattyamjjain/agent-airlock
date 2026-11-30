@@ -15,6 +15,18 @@ beside another cue, since one alone is an ordinary tool description. The
 `mcp_spec_2026_07` preset's `check_server_card` and `airlock scan-tools` read tool
 descriptions with the same detectors.
 
+Since 0.10.39 every detector reads the text as a model reads it: as given, NFKC-folded (a
+fullwidth "ｉｇｎｏｒｅ" is "ignore"), and with invisible characters dropped or turned into
+spaces. Until then one zero-width space, zero-width joiner, soft hyphen or Unicode tag
+character inside each key word hid the text from every detector. Over MCPTox's poisoned
+descriptions, a zero-width space inside nine words dropped 0.10.38's hits from 896 to 37
+(the counts are in
+[`benchmarks/scantools_mcptox/RESULTS.md`](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/scantools_mcptox/RESULTS.md)).
+Invisible characters inside an English word, or any tag character, are also a marker of
+their own (`hidden_characters`), counted like the others, so it needs a second cue: an
+emoji joined with zero-width joiners, or a zero-width non-joiner inside a Persian or Indic
+word, is not flagged. Plain ASCII text with no control character reads exactly as before.
+
 ```python
 from agent_airlock import Airlock, AirlockConfig
 from agent_airlock.tool_output_trust_guard import ToolOutputTrustGuard

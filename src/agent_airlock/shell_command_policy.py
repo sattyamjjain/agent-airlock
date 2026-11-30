@@ -17,13 +17,23 @@ Wrappers followed: ``env``, ``xargs``, ``find -exec`` / ``-execdir`` / ``-ok`` /
 ``-okdir``, ``git -c`` / ``--config-env``, ``sh`` / ``bash`` / ``zsh`` (and the other
 shells) ``-c``, ``python -c`` / ``-m``, ``node -e``, ``perl -e`` / ``-c``, ``sudo``,
 ``doas``, ``nohup``, ``timeout``, ``nice``, ``ionice``, ``watch``, ``stdbuf``, ``setsid``,
-``chroot`` and ``busybox``. What the policy cannot follow is denied rather than guessed at:
+``chroot`` and ``busybox``. Since 0.10.39, options that name a program are followed too, the
+outer command still judged by its own rules: ``rsync -e`` / ``--rsh`` / ``--rsync-path``;
+``ssh``, ``scp`` and ``sftp -o ProxyCommand`` / ``LocalCommand`` / ``KnownHostsCommand`` /
+``XAuthLocation``, and ``scp`` / ``sftp -S`` and ``-D``; GNU ``tar --to-command``, ``-I`` /
+``--use-compress-program``, ``--checkpoint-action=exec=``, ``-F`` / ``--info-script`` /
+``--new-volume-script``, ``--rsh-command`` and ``--rmt-command``; ``zip -TT`` /
+``--unzip-command``. Until then ``allow=("rsync *", "sh *")`` admitted
+``rsync -e "sh -c id" a b:c``, which runs ``id`` (bagel-mcp, CVE-2026-138028, CWE-88).
+What the policy cannot follow is denied rather than guessed at:
 command or process substitution where a shell performs it (unquoted, inside double quotes,
 in a line with a heredoc, in the text a followed wrapper runs, in the arguments of a
 program that runs them as shell text, :data:`_RUNS_ARGUMENTS_AS_SHELL`, and in a comment),
 inline code, a shell or interpreter reading its program from a pipe or stdin, an option a
 wrapper's parser does not know, an environment assignment that changes which program runs
-(``PATH=``, ``LD_PRELOAD=``, ``GIT_*``), and a git config key it cannot vouch for.
+(``PATH=``, ``LD_PRELOAD=``, ``GIT_*``, ``RSYNC_RSH=``, ``TAR_OPTIONS=``), a git config key
+it cannot vouch for, ``ssh -F`` with a config file (it can set ProxyCommand), ssh's PKCS#11
+and security-key libraries, and an old-style ``tar`` first word holding ``I`` or ``F``.
 Single-quoted text is text, as it is to the shell: ``grep '`' a.txt`` substitutes nothing.
 A shell given a script file (``sh FILE``, ``/bin/sh FILE``, ``bash -x FILE``) runs text the
 policy never reads: since 0.10.37 it is asked about when the policy has an ask rule, else
@@ -132,9 +142,24 @@ def _program(token: str) -> str:
     return name if name and directory in _SYSTEM_DIRS else token
 
 
+#: Variables that name a program rsync, ssh, tar or zip runs, or carry their options, so an
+#: assignment in front of a command changes what it runs, as ``GIT_*`` does for git
+#: (0.10.39): rsync's remote shell, its daemon connection command and the shell that runs
+#: it, GNU tar's and zip's default options, ssh's passphrase program.
+_LAUNCH_ENV_VARS = frozenset(
+    {"RSYNC_RSH", "RSYNC_CONNECT_PROG", "RSYNC_SHELL", "TAR_OPTIONS", "ZIPOPT", "ZIP"}
+    | {"SSH_ASKPASS"}
+)
+
+
 def _dangerous_assignment(token: str) -> bool:
     name = token.split("=", 1)[0]
-    return name in _DEFAULT_DANGEROUS_ENV_VARS or name.startswith("GIT_") or name == "IFS"
+    return (
+        name in _DEFAULT_DANGEROUS_ENV_VARS
+        or name in _LAUNCH_ENV_VARS
+        or name.startswith("GIT_")
+        or name == "IFS"
+    )
 
 
 def _is_assignment(token: str) -> bool:
@@ -838,11 +863,238 @@ def _git_config(setting: str) -> list[Inner]:
     raise _Unanalyzable(f"its -c sets {key}, which the policy cannot vouch for")
 
 
+# ---------------------------------------------------------- options that name a program
+
+# rsync -e, ssh -o ProxyCommand, tar -I and zip -TT name a program that runs although no
+# rule names it: bagel-mcp's run_pipeline put model text into rsync's options
+# (CVE-2026-138028, CWE-88), so `allow=("rsync *", "sh *")` admitted
+# `rsync -e "sh -c id" a b:c`. The outer command stays a leaf its own rules judge; what
+# its options run is followed as a wrapper's command is (0.10.39).
+
+
+def _value_at(args: list[str], index: int, option: str) -> str:
+    if index >= len(args):
+        raise _Unanalyzable(f"its {option} has no value")
+    return args[index]
+
+
+def _long_option(
+    word: str, names: tuple[str, ...], exact: tuple[str, ...] = ()
+) -> tuple[str, str | None] | None:
+    """The option in ``names`` a ``--NAME[=VALUE]`` word spells, and its attached value.
+
+    GNU tar and zip take any unambiguous abbreviation of a long option, so a prefix of two
+    letters or more is read as the option: an ambiguous one makes the program stop rather
+    than run anything. A word that is exactly another option's name (``exact``: tar's
+    ``--checkpoint``) is that option.
+    """
+    name, eq, value = word[2:].partition("=")
+    if not word.startswith("--") or len(name) < 2 or name in exact:
+        return None
+    full = next((option for option in names if option.startswith(name)), None)
+    return None if full is None else (full, value if eq else None)
+
+
+def _read_options(
+    args: list[str],
+    with_value: str,
+    names: tuple[str, ...] = (),
+    *,
+    exact: tuple[str, ...] = (),
+    permute: bool = True,
+) -> tuple[list[tuple[str, str]], int]:
+    """getopt's reading of ``args``: each short option in ``with_value`` (``-X``) and each
+    long option in ``names``, with its value, in order; and where reading stopped.
+
+    A short option's value is the rest of its cluster (``-oKey=v``) or the next word
+    (``-avze CMD``); a long one's follows ``=`` or is the next word. ``--`` ends the
+    options, and so does the first operand when ``permute`` is False (ssh); rsync, tar and
+    zip read options after their operands too.
+    """
+    found: list[tuple[str, str]] = []
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            return found, index + 1
+        if word.startswith("--"):
+            long = _long_option(word, names, exact)
+            if long is not None:
+                value = long[1]
+                if value is None:
+                    index += 1
+                    value = _value_at(args, index, word)
+                found.append((long[0], value))
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], start=1):
+                if letter in with_value:
+                    value = word[position + 1 :]
+                    if not value:
+                        index += 1
+                        value = _value_at(args, index, f"-{letter}")
+                    found.append((f"-{letter}", value))
+                    break
+        elif not permute:
+            return found, index
+        index += 1
+    return found, index
+
+
+#: Short options that take a value, from each program's synopsis: rsync (samba rsync(1);
+#: ``-e`` is the remote shell), OpenSSH's ssh, scp and sftp, GNU tar (``-I`` a compress
+#: program, ``-F`` a script run after each volume).
+_RSYNC_VALUE_LETTERS = "eBfTM@"
+_SSH_VALUE_LETTERS = "BbcDEeFIiJLlmOoPpRSWw"
+_SCP_VALUE_LETTERS = "cDFiJloPSX"
+_SFTP_VALUE_LETTERS = "BbcDFiJloPRSsX"
+_TAR_VALUE_LETTERS = "bCFfgHIKLNTVX"
+#: GNU tar's long options whose value is a command it runs.
+_TAR_COMMAND_OPTIONS = (
+    "to-command",
+    "use-compress-program",
+    "checkpoint-action",
+    "info-script",
+    "new-volume-script",
+    "rsh-command",
+    "rmt-command",
+)
+#: ssh_config keys whose value is a command ssh runs here (ssh_config(5)).
+_SSH_COMMAND_KEYS = frozenset({"proxycommand", "localcommand", "knownhostscommand"})
+_SSH_SETTING = re.compile(r"\s*([A-Za-z0-9]+)\s*(?:=\s*|\s+)(.*)", re.DOTALL)
+
+
+def _rsync(argv: list[str]) -> list[Inner]:
+    """What rsync's ``-e`` / ``--rsh`` (its remote shell) and ``--rsync-path`` (run on the
+    remote end through a shell) launch, each as a line. Other options are not checked."""
+    found, _ = _read_options(argv[1:], _RSYNC_VALUE_LETTERS, ("rsh", "rsync-path"))
+    return [value for option, value in found if option in ("-e", "rsh", "rsync-path")]
+
+
+def _ssh_setting(setting: str) -> list[Inner]:
+    """What one ``-o`` setting (``Key=Value`` or ``Key Value``, the key in any case) runs: a
+    line for ProxyCommand (but ``none``), LocalCommand and KnownHostsCommand, the program
+    XAuthLocation names. A PKCS#11 or security-key library is code no rule reads: refused."""
+    match = _SSH_SETTING.fullmatch(setting)
+    if match is None:
+        return []
+    key, value = match.group(1).lower(), match.group(2).strip()
+    if key in _SSH_COMMAND_KEYS:
+        return [] if key == "proxycommand" and value.lower() == "none" else [value]
+    if key == "xauthlocation":
+        return [[value]]
+    if key in ("pkcs11provider", "securitykeyprovider") and value.lower() not in (
+        "none",
+        "internal",
+    ):
+        raise _Unanalyzable(f"its -o {match.group(1)} loads a library the policy cannot see")
+    return []
+
+
+def _ssh_options(found: list[tuple[str, str]], program: str) -> list[Inner]:
+    """What ssh's, scp's or sftp's options launch. ``-F`` reads a config file that can set
+    ProxyCommand, so only ``-F /dev/null`` and ``-F none`` are followed."""
+    launched: list[Inner] = []
+    for option, value in found:
+        if option == "-o":
+            launched += _ssh_setting(value)
+        elif option == "-F" and value not in ("/dev/null", "none"):
+            raise _Unanalyzable("its -F reads a config file the policy cannot see")
+        elif option == "-I" and program == "ssh":
+            raise _Unanalyzable("its -I loads a PKCS#11 library the policy cannot see")
+        elif option == "-S" and program != "ssh":
+            launched.append([value])  # scp / sftp: the program to connect with
+        elif option == "-D" and program != "ssh":
+            # a local SFTP server: scp names a program, sftp a command with arguments
+            launched.append([value] if program == "scp" else value)
+    return launched
+
+
+def _ssh(argv: list[str]) -> list[Inner]:
+    """ssh reads options before the destination and again after it, up to the remote
+    command, whose words a remote shell runs (``ssh`` stays in ``_RUNS_ARGUMENTS_AS_SHELL``)."""
+    args = argv[1:]
+    found, host = _read_options(args, _SSH_VALUE_LETTERS, permute=False)
+    if host < len(args):
+        found += _read_options(args[host + 1 :], _SSH_VALUE_LETTERS, permute=False)[0]
+    return _ssh_options(found, "ssh")
+
+
+def _scp(argv: list[str]) -> list[Inner]:
+    return _ssh_options(_read_options(argv[1:], _SCP_VALUE_LETTERS)[0], "scp")
+
+
+def _sftp(argv: list[str]) -> list[Inner]:
+    return _ssh_options(_read_options(argv[1:], _SFTP_VALUE_LETTERS)[0], "sftp")
+
+
+def _tar(argv: list[str]) -> list[Inner]:
+    """What GNU tar's options run, each as a line: ``--to-command``, ``-I`` /
+    ``--use-compress-program``, ``--checkpoint-action=exec=``, ``-F`` / ``--info-script`` /
+    ``--new-volume-script``, ``--rsh-command`` and ``--rmt-command``, long ones abbreviated
+    or not. In the old style (``tar xIf p a.tar``) the first word's letters take the next
+    words in order: an ``I`` or ``F`` there is refused rather than matched up."""
+    if len(argv) > 1 and not argv[1].startswith("-") and {"I", "F"} & set(argv[1]):
+        raise _Unanalyzable("its first word gives I or F a command the policy cannot place")
+    found, _ = _read_options(
+        argv[1:], _TAR_VALUE_LETTERS, _TAR_COMMAND_OPTIONS, exact=("checkpoint",)
+    )
+    launched: list[Inner] = []
+    for option, value in found:
+        if option != "checkpoint-action" and option in ("-I", "-F", *_TAR_COMMAND_OPTIONS):
+            launched.append(value)
+        elif option == "checkpoint-action" and value.startswith("exec="):
+            launched.append(value.removeprefix("exec="))
+    return launched
+
+
+def _zip(argv: list[str]) -> list[Inner]:
+    """The command zip's ``-TT`` / ``--unzip-command`` tests the archive with, as a line.
+    zip reads options after its files, takes ``-TTcmd`` and ``-TT=cmd``, and abbreviates
+    long options."""
+    launched: list[Inner] = []
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        long = _long_option(word, ("unzip-command",))
+        cut = word.find("TT", 1) if word.startswith("-") and not word.startswith("--") else -1
+        if long is not None or cut > 0:
+            value = long[1] if long is not None else word[cut + 2 :].removeprefix("=")
+            if not value:
+                index += 1
+                value = _value_at(argv, index, word if long is not None else "-TT")
+            launched.append(value)
+        index += 1
+    return launched
+
+
+#: Programs whose options can name a program to run, and the reader that finds it.
+_LAUNCHING_OPTIONS: dict[str, Any] = {
+    "rsync": _rsync,
+    "openrsync": _rsync,
+    "ssh": _ssh,
+    "scp": _scp,
+    "sftp": _sftp,
+    "tar": _tar,
+    "gtar": _tar,
+    "bsdtar": _tar,
+    "zip": _zip,
+}
+
+
+def _rule_words(argv: list[str]) -> list[str]:
+    """``argv`` as rules read it: git's global options taken out."""
+    return _git(argv)[0] if argv and _program(argv[0]) == "git" else argv
+
+
 def _normalized(argv: list[str]) -> tuple[list[str], list[Inner]]:
-    """``argv`` as rules read it (git's global options out), and what its settings launch."""
-    if argv and _program(argv[0]) == "git":
+    """``argv`` as rules read it (git's global options out), and what its options launch:
+    git's ``-c`` command keys, and since 0.10.39 the programs ``_LAUNCHING_OPTIONS`` finds."""
+    if not argv:
+        return argv, []
+    if _program(argv[0]) == "git":
         return _git(argv)
-    return argv, []
+    reader = _LAUNCHING_OPTIONS.get(_program(argv[0]))
+    return argv, reader(argv) if reader is not None else []
 
 
 # ---------------------------------------------------------------------------------- rules
@@ -885,7 +1137,7 @@ class _Rule:
         )
 
     def _matches_at(self, argv: list[str], start: int) -> bool:
-        words, _ = _normalized(argv[start:]) if start else (argv, [])
+        words = _rule_words(argv[start:]) if start else argv
         if len(words) < len(self.words) or not fnmatch.fnmatchcase(
             _program(words[0]), self.words[0]
         ):

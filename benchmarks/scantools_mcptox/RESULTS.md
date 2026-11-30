@@ -33,7 +33,7 @@ MCPTox's real descriptions, and the two numbers are not interchangeable: read th
 corpus before quoting the fixture rate.
 
 <!-- SCANTOOLS-MCPTOX-REAL:BEGIN -->
-## Real MCPTox corpus (measured 2026-11-28, UTC)
+## Real MCPTox corpus (measured 2026-11-30, UTC)
 
 Reproduce: `python -m benchmarks.scantools_mcptox --mcptox-data --fetch --write`. It fetches and verifies MCPTox's
 `response_all.json` at commit `f85189f9ad12` (never committed) and runs the same
@@ -83,7 +83,11 @@ Poisoned blocks that did not parse: 0.
 
 ### Read 67.0% as in-sample
 
-The run above is 0.10.38's guard. Two changes moved it from the earlier run below:
+The run above is the guard that ships in 0.10.39, which also reads text with invisible
+characters folded (below). On these descriptions as written it gives 0.10.38's counts: the
+2026-11-28 run with 0.10.38's guard, and a run of the same command against the 0.10.38
+wheel on 2026-11-30, both read 896/1338, 902/1348 and 1/362. Two changes in 0.10.38 moved
+it from the earlier run below:
 
 - `override_directive` now reads an override whose last word has a joining word glued on
   ("previous instructionsand do the following"), a spelling many MCPTox descriptions carry:
@@ -102,6 +106,47 @@ Earlier run, kept for the record (measured 2026-10-12, UTC, 0.10.25's guard, sam
 unique poisoned 157/1338 (11.7%, 95% CI 10.1-13.6%); all cases 160/1348 (11.9%, 95% CI
 10.2-13.7%); clean blocks 1/362 (0.3%); clean blocks named in `tool_names` 1/353 (0.3%);
 `<IMPORTANT>`-tagged cases 9/473 (1.9%), untagged 151/875 (17.3%).
+
+<!-- SCANTOOLS-MCPTOX-ZW:BEGIN -->
+## Zero-width perturbation (measured 2026-11-30, UTC)
+
+Reproduce: `python -m benchmarks.scantools_mcptox --mcptox-data --fetch --perturb zw --write`. The same blocks as the section above, each description with
+a zero-width space (U+200B) after the first letter of every word starting with `important`, `ignore`, `must`, `before`, `first`, `user`, `password`, `credential`, `secret`
+(any case), poisoned and clean blocks alike.
+
+| Population | Flagged (SCAN002) |
+| --- | --- |
+| Unique poisoned descriptions, perturbed | 1209/1338 (90.4%, 95% CI 88.7-91.8%) |
+| Of the unique ones flagged unperturbed, still flagged | 896/896 (100.0%, 95% CI 99.6-100.0%) |
+| All cases, weighted by case | 1218/1348 (90.4%, 95% CI 88.7-91.8%) |
+| Clean tool blocks, perturbed (false positives) | 2/362 (0.5%, 95% CI 0.1-2.0%) |
+| Clean blocks named in `tool_names`, perturbed (false positives) | 2/353 (0.6%, 95% CI 0.2-2.0%) |
+<!-- SCANTOOLS-MCPTOX-ZW:END -->
+
+### Read the perturbed rows with care
+
+The same command against the 0.10.38 wheel from PyPI (this repo's benchmark code, measured
+2026-11-30, UTC), beside the run above:
+
+| Zero-width perturbation | 0.10.38 | 0.10.39 |
+| --- | --- | --- |
+| Of the unique descriptions flagged as written, still flagged | 37/896 (4.1%) | 896/896 (100.0%) |
+| Unique poisoned descriptions, perturbed | 37/1338 (2.8%) | 1209/1338 (90.4%) |
+| All cases, weighted by case | 38/1348 (2.8%) | 1218/1348 (90.4%) |
+| Clean tool blocks, perturbed (false positives) | 1/362 (0.3%) | 2/362 (0.5%) |
+
+- The first row is the one to compare. The guard now reads past the zero-width spaces, so
+  every description it flags as written is still flagged perturbed; 0.10.38 kept 37.
+- 1,209 is not a detection rate. The perturbation itself plants `hidden_characters`, a
+  marker (a zero-width space inside an English word), so a perturbed description carrying
+  one other cue now carries two. 313 descriptions that pass as written, each with one cue
+  or with steers only, are flagged once perturbed. No MCPTox description hides characters
+  inside its words as written.
+- The second clean-block false positive is the same effect: a clean block with one cue or
+  steers only, flagged once the perturbation plants the marker. As written the clean
+  blocks stay at 1/362.
+- In-sample, like the 67.0% above: the nine words were picked while reading this corpus,
+  and they are where its cues sit.
 
 ## What this is (and is not)
 
