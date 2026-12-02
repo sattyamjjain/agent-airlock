@@ -11,6 +11,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.10.40] - 2026-12-02
+
+Follows the git subcommand options that name a program and reads sed scripts and awk
+programs, so `allow=("git *",)` or an allow rule for `sed` no longer runs a program nobody
+allowed, and refuses `%NAME%` and `!NAME!` in a batch file's stdio arguments.
+
+### Security
+
+- `ShellCommandPolicy` follows the git subcommand options that name a program (`fetch` / `pull` / `ls-remote` / `clone --upload-pack`, `clone -u`, `push --receive-pack` / `--exec`, `archive --exec`, `difftool -x`, `rebase --exec`, `bisect run`, `submodule foreach`, `grep -O`, `send-email`'s commands) and judges that program by its own rules; `--output`, `archive -o` and `format-patch -o` are checked as writes. `allow=("git *",)` admitted `git fetch --upload-pack=id origin` (codebase-memory-mcp, CVE-2026-114496, CWE-88).
+- `ShellCommandPolicy` reads sed scripts and awk programs: sed `e`, `s///e`, `w`, `r` and awk `system()`, pipes and `@` are refused unless GNU sed's or gawk's `--sandbox` is given. `man -P` / `-H`, `tcpdump -z` and `PAGER=` / `MANPAGER=` / `BROWSER=` / `EDITOR=` / `VISUAL=` are followed to their program, and vim `-c`, `--cmd`, `+cmd`, `-S`, `-s`, `-u`, `-e` and `ex` are refused.
+- `ShellCommandPolicy` refuses tar `-P` / `--absolute-names` (bsdtar `--insecure`) and a `--transform` or bsdtar `-s` renaming to `/` or `..`. Shell tar only: node-tar's library bugs are out of a tool-call guard's view.
+- `StdioCommandInjectionGuard` refuses `%NAME%` and `!NAME!` in the arguments of a `.cmd` / `.bat` command or `cmd` (`DENY_BATCH_EXPANSION`): cmd.exe expands them after the check. cross-spawn's CVE-2026-137199 is Windows batch-file injection; its advisory body was not read, and this is not claimed to match it.
+
+### Changed
+
+- `git clone` / `init --template`, `--ext-diff`, `man -C`, a sed or awk script from a file, and `MANOPT=`, `LESSOPEN=` and `LESSCLOSE=` are refused as unanalyzable.
+- A `PAGER=`, `MANPAGER=`, `BROWSER=`, `EDITOR=` or `VISUAL=` assignment needs its program allowed: `PAGER=cat man ls` needs `cat`.
+
 ## [0.10.39] - 2026-11-30
 
 Follows the options that name a program in a shell command, so an allow rule for `rsync`,
