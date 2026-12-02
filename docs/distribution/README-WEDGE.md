@@ -19,12 +19,12 @@ per-argument angle).
 One factual sentence, reused verbatim across every list:
 
 > **agent-airlock** — in-process least-privilege decorator for AI tool calls;
-> strict argument validation, PII masking, per-CVE presets, 12,022 tests.
+> strict argument validation, PII masking, per-CVE presets, 12,301 tests.
 
 > [!NOTE]
 > **Refresh the test count** to the current README **TEST-BADGE** value at the
 > moment you submit each PR (badge is regenerated every release). As of v0.10.29
-> it is **12,022**.
+> it is **12,301**.
 
 ## PyPI description (already on-message)
 
