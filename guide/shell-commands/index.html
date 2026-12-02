@@ -3487,6 +3487,22 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 <td><code>zip -TT</code>, <code>--unzip-command</code></td>
 <td>the command it tests the archive with</td>
 </tr>
+<tr>
+<td><code>git fetch</code> / <code>pull</code> / <code>ls-remote</code> / <code>clone --upload-pack</code> (<code>clone -u</code>), <code>push --receive-pack</code> / <code>--exec</code>, <code>archive --exec</code>, <code>difftool -x</code> / <code>--extcmd</code>, <code>rebase --exec</code> / <code>-x</code>, <code>bisect run</code>, <code>submodule foreach</code>, <code>grep -O</code>, <code>send-email --to-cmd</code> / <code>--cc-cmd</code> / <code>--header-cmd</code> / <code>--sendmail-cmd</code></td>
+<td>that command</td>
+</tr>
+<tr>
+<td><code>git clone -c</code> / <code>--config</code></td>
+<td>as <code>git -c</code></td>
+</tr>
+<tr>
+<td><code>man -P</code> / <code>--pager</code>, <code>-H</code> / <code>--html</code> (attached); <code>tcpdump -z</code></td>
+<td>the pager, browser or rotation program</td>
+</tr>
+<tr>
+<td><code>PAGER=</code>, <code>MANPAGER=</code>, <code>BROWSER=</code>, <code>EDITOR=</code>, <code>VISUAL=</code> in front of a command</td>
+<td>the program the variable names</td>
+</tr>
 </tbody>
 </table>
 <p>The last five rows are options that name a program (0.10.39). The command itself is still
@@ -3499,6 +3515,39 @@ read wherever these programs read them (after the files too, abbreviated long op
 GNU tar and zip; ssh's before the destination and again after it, up to the remote command).
 macOS <code>tar</code> is bsdtar, where <code>-I</code> is <code>-T</code> (a list of files): the policy reads <code>-I</code> as GNU
 tar's compress program, so <code>tar -I list.txt</code> is denied unless <code>list.txt</code> is allowed.</p>
+<p>The rows after those are 0.10.40's. A git subcommand's own options can name a program:
+codebase-memory-mcp put model text into git's options
+(<a href="https://nvd.nist.gov/vuln/detail/CVE-2026-114496">CVE-2026-114496</a>, CWE-88), and
+<code>git fetch --upload-pack=id origin</code> runs <code>id</code>, so until 0.10.40 <code>allow=("git *",)</code> admitted
+it. git's abbreviations (<code>--upl=</code>) and options after the operands are read too. A file a
+git option names is checked as a redirection's target is (<code>redirect_deny</code>,
+<code>redirect_allow</code>): <code>--output</code> on <code>diff</code>, <code>log</code>, <code>show</code> and <code>format-patch</code>, <code>archive -o</code>, and
+<code>format-patch -o DIR</code>, read as a file in <code>DIR</code>. So <code>git diff --output=~/.bashrc main</code> is
+denied and <code>git diff --output=/tmp/x main</code> is allowed, as <code>git diff main &gt; /tmp/x</code> is.
+<code>PAGER=cat man ls</code> needs <code>cat</code> allowed. sed, awk, man, tcpdump and vim run commands from
+their scripts or options in the same way, and are read for them:</p>
+<ul>
+<li>sed: a script with <code>e</code>, <code>s///e</code>, <code>w</code>, <code>W</code>, <code>s///w</code>, <code>r</code> or <code>R</code>, a script from a file
+  (<code>-f</code>) and one the policy cannot read are refused, unless <code>--sandbox</code> is given (GNU sed
+  rejects those commands itself then). The script is every <code>-e</code>, else the first operand;
+  BSD sed's <code>-i ''</code> suffix is read as BSD sed reads it;</li>
+<li>awk: <code>system()</code>, a pipe (<code>print | "cmd"</code>, <code>"cmd" | getline</code>, gawk's <code>|&amp;</code>) and gawk's <code>@</code>
+  are refused, and so are <code>-f</code>, <code>-i</code>, <code>-l</code>, <code>-E</code> and mawk's <code>-W exec</code>, whose code the
+  policy cannot see. A file <code>print &gt;</code> names as a string is checked as a write; one named
+  by an expression is refused. <code>gawk --sandbox</code> clears the refusals, for <code>gawk</code> only: BWK
+  awk, macOS's <code>awk</code>, ignores an option it does not know and runs the program;</li>
+<li>vim, vi, nvim and the rest of the family: <code>-c</code>, <code>--cmd</code>, <code>+cmd</code>, <code>-S</code>, <code>-s</code>,
+  <code>--remote-send</code>, <code>--remote-expr</code> and nvim's <code>-l</code> run editor commands, and <code>-u</code> / <code>-U</code>
+  load a vimrc, so each is refused (<code>+</code>, <code>+N</code>, <code>+/pattern</code> and <code>-u NONE</code> are not); <code>-e</code>,
+  <code>-E</code> and <code>ex</code> read commands from stdin and are refused too. Keys piped into a plain
+  <code>vim</code> are not read: the policy does not see stdin;</li>
+<li>tar: <code>-P</code> / <code>--absolute-names</code> (bsdtar <code>--insecure</code>) in any mode, and a <code>--transform</code> or
+  bsdtar <code>-s</code> renaming that starts with <code>/</code> or holds a <code>..</code> segment, let a member land
+  outside the directory: refused. This is shell tar only; node-tar's library bugs are out
+  of a tool-call guard's view.</li>
+</ul>
+<p><code>git diff</code> with no <code>--no-ext-diff</code> still runs a <code>diff.external</code> program set in config; it
+stays allowed, or every <code>git diff</code> would be refused. <code>--ext-diff</code> is refused.</p>
 <p><code>git</code>'s global options (<code>-C dir</code>, <code>--no-pager</code>) are skipped, so a rule for <code>git status</code>
 matches <code>git -C repo status</code>. A program is matched by its name only when it is a bare name
 or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is not <code>git</code>.</p>
@@ -3519,15 +3568,18 @@ or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is
 <li>an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;</li>
 <li>setting a variable that changes which program runs or how it loads (<code>PATH</code>,
-  <code>LD_PRELOAD</code>, <code>PYTHONPATH</code>, any <code>GIT_*</code>, and since 0.10.39 <code>RSYNC_RSH</code>,
-  <code>RSYNC_CONNECT_PROG</code>, <code>RSYNC_SHELL</code>, <code>TAR_OPTIONS</code>, <code>ZIPOPT</code>, <code>ZIP</code> and <code>SSH_ASKPASS</code>), as
-  <code>NAME=value cmd</code> or through <code>env</code>;</li>
+  <code>LD_PRELOAD</code>, <code>PYTHONPATH</code>, any <code>GIT_*</code>, since 0.10.39 <code>RSYNC_RSH</code>,
+  <code>RSYNC_CONNECT_PROG</code>, <code>RSYNC_SHELL</code>, <code>TAR_OPTIONS</code>, <code>ZIPOPT</code>, <code>ZIP</code> and <code>SSH_ASKPASS</code>, and
+  since 0.10.40 <code>MANOPT</code>, <code>LESSOPEN</code> and <code>LESSCLOSE</code>), as <code>NAME=value cmd</code> or through <code>env</code>;</li>
 <li><code>ssh</code>, <code>scp</code> or <code>sftp -F</code> with a config file other than <code>/dev/null</code> or <code>none</code>, which can
   set ProxyCommand; <code>ssh -I</code> and <code>-o PKCS11Provider=</code> / <code>SecurityKeyProvider=</code>, which load a
   library; an old-style <code>tar</code> first word holding <code>I</code> or <code>F</code> (<code>tar xIf p a.tar</code>), whose
   values the policy cannot match up;</li>
-<li><code>git --config-env</code>, <code>--exec-path=</code>, an alias or <code>include.path</code> set with <code>-c</code>, and any
-  <code>-c</code> key the policy does not know to be harmless.</li>
+<li><code>git --config-env</code>, <code>--exec-path=</code>, an alias or <code>include.path</code> set with <code>-c</code> (or
+  <code>clone -c</code>), and any <code>-c</code> key the policy does not know to be harmless; <code>git clone</code> /
+  <code>init --template</code>, whose hooks the policy cannot see, and <code>--ext-diff</code> (0.10.40);</li>
+<li>the sed, awk, vim and tar forms in the list above (0.10.40), and <code>man -C</code>, a man-db
+  config that can define the pager.</li>
 </ul>
 <p>A script file is held, not followed: <code>sh FILE</code>, <code>/bin/sh FILE</code>, <code>bash -x FILE</code> and
 <code>bash -- FILE</code> run text the policy never reads. Since 0.10.37 such a command is asked about

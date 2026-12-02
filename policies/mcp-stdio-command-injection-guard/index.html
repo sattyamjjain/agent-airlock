@@ -3288,6 +3288,16 @@ an injection path. The guard denies on:</p>
    allowlist disables it.</li>
 <li><strong>A stop-parsing token</strong> (<code>--%</code>) as a whole element of <code>command</code> or
    <code>args</code> (CVE-2026-19591).</li>
+<li><strong>A cmd.exe expansion in a batch file's arguments</strong> (since 0.10.40):
+   when the command is a <code>.cmd</code> or <code>.bat</code> file (any case, trailing dots and
+   spaces dropped, as Windows drops them) or <code>cmd</code> / <code>cmd.exe</code> itself, an
+   element holding <code>%NAME%</code>, <code>%NAME:~a,b%</code>, <code>%NAME:x=y%</code> or <code>!NAME!</code>.
+   cmd.exe expands them after the guard has looked, so <code>%PATH:~0,1%calc</code>
+   can build a metacharacter the scan never saw. A lone <code>%</code> (<code>100%</code>,
+   <code>50% off</code>) is text. cross-spawn's CVE-2026-137199 is Windows batch-file
+   injection; its advisory body was not read, so this check is not claimed
+   to match it. The command is read by the name it is given: a bare <code>npx</code>
+   that Windows resolves to <code>npx.cmd</code> is not recognised.</li>
 </ol>
 <p><code>command</code> and <code>args</code> may each be a single string or a list of strings,
 and both shapes are checked. A single string is a shell-form command
@@ -3342,6 +3352,10 @@ family for chain-friendly composition.</p>
 <tr>
 <td><code>DENY_UNINSPECTABLE</code></td>
 <td>a <code>command</code> or <code>args</code> the guard cannot read: a non-string argv element (nested list, bytes) or a <code>command</code> that is neither a string nor a list (since 0.10.24)</td>
+</tr>
+<tr>
+<td><code>DENY_BATCH_EXPANSION</code></td>
+<td>the command is a batch file or <code>cmd</code>, and an element holds a <code>%NAME%</code> or <code>!NAME!</code> expansion; the detail says to pass the value through <code>env</code> (since 0.10.40)</td>
 </tr>
 </tbody>
 </table>
