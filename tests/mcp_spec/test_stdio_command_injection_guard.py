@@ -139,3 +139,58 @@ class TestBadConstruction:
     def test_non_frozenset_extra_metachars_rejected(self) -> None:
         with pytest.raises(TypeError, match="frozenset"):
             StdioCommandInjectionGuard(extra_metachars={"#"})  # type: ignore[arg-type]
+
+
+class TestBatchExpansion:
+    """v0.10.40: a batch file's arguments go through cmd.exe, which expands ``%NAME%`` and
+    ``!NAME!`` after the guard has read them, so a substring expansion can build a
+    metacharacter the scan never saw. cross-spawn's CVE-2026-137199 is Windows batch-file
+    injection; its advisory body was not read, and this is not claimed to match it."""
+
+    @pytest.mark.parametrize(
+        ("command", "arg"),
+        [
+            ("run.cmd", "%COMSPEC%"),
+            ("run.cmd", "%PATH:~0,1%calc"),
+            ("run.cmd", "%PATH:a=b%"),
+            ("run.cmd", "!X!"),
+            ("run.cmd", "x%=ExitCode%"),
+            ("RUN.CMD", "%COMSPEC%"),
+            ("run.bat", "%COMSPEC%"),
+            ("C:\\tools\\run.bat", "%COMSPEC%"),
+            ("run.cmd. ", "%COMSPEC%"),  # Windows drops trailing dots and spaces
+            ("cmd", "%COMSPEC%"),
+            ("cmd.exe", "%COMSPEC%"),
+            ('"C:\\Program Files\\x\\run.cmd"', "%COMSPEC%"),
+        ],
+    )
+    def test_an_expansion_in_a_batch_files_argument_is_refused(
+        self, command: str, arg: str
+    ) -> None:
+        decision = StdioCommandInjectionGuard().evaluate({"command": command, "args": [arg]})
+        assert not decision.allowed
+        assert decision.verdict is StdioCommandInjectionVerdict.DENY_BATCH_EXPANSION
+        assert "pass the value through env" in decision.detail
+        assert decision.matched_metachar in ("%", "!")
+
+    def test_a_list_command_is_read_by_its_program(self) -> None:
+        guard = StdioCommandInjectionGuard()
+        decision = guard.evaluate({"command": ["cmd", "/c", "run.bat", "%PATH:~0,1%calc"]})
+        assert decision.verdict is StdioCommandInjectionVerdict.DENY_BATCH_EXPANSION
+        decision = guard.evaluate({"command": ["node", "x.js", "%PATH%"]})
+        assert decision.allowed
+
+    @pytest.mark.parametrize("arg", ["100%", "50% off", "50% to 60%", "Hello! World!", "%%", "a"])
+    def test_a_lone_percent_or_bang_is_text(self, arg: str) -> None:
+        decision = StdioCommandInjectionGuard().evaluate({"command": "run.cmd", "args": [arg]})
+        assert decision.allowed, arg
+
+    @pytest.mark.parametrize("command", ["run.exe", "node", "python", "run.cmd.exe", "batch"])
+    def test_a_command_that_is_not_a_batch_file_is_unchanged(self, command: str) -> None:
+        for arg in ("%PATH%", "%PATH:~0,1%calc", "!X!"):
+            decision = StdioCommandInjectionGuard().evaluate({"command": command, "args": [arg]})
+            assert decision.allowed, (command, arg)
+
+    def test_a_metachar_is_still_reported_as_one(self) -> None:
+        decision = StdioCommandInjectionGuard().evaluate({"command": "run.cmd", "args": ["a&calc"]})
+        assert decision.verdict is StdioCommandInjectionVerdict.DENY_SHELL_METACHAR

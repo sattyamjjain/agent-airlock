@@ -68,6 +68,10 @@ src/agent_airlock/
 ├── _text_fold.py      `_lenient_forms` / `_visible` (V0.10.39): text as a lenient reader sees
 │                      it (NFKC, invisibles dropped or spaced); imports nothing, shared by
 │                      `tool_output_trust_guard.py` and `mcp_spec/oauth_state_entropy_guard.py`
+├── _filter_scripts.py `sed_commands` / `awk_effects` / `substitution_replacements`
+│                      (V0.10.40): what a sed script or awk program runs, writes or reads,
+│                      and a tar renaming's replacements; imports nothing, read by
+│                      `shell_command_policy.py`; an unreadable script raises `ValueError`
 │
 ├── VALIDATION   validator.py, unknown_args.py, safe_types.py, self_heal.py, handles.py
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
@@ -221,7 +225,12 @@ src/agent_airlock/
      CVE-2026-138028) the options that name a program, `_LAUNCHING_OPTIONS` (rsync `-e`,
      ssh / scp / sftp `-o ProxyCommand`, tar `-I`, zip `-TT` ...; read in `_normalized`, so
      the outer command stays a leaf, never in `_Rule._matches_at`, which uses `_rule_words`
-     to drop git's global options only); deny or
+     to drop git's global options only), and (0.10.40, CVE-2026-114496) a git subcommand's
+     own options (`_git_subcommand`: `--upload-pack`, `rebase --exec`, `bisect run`, ...),
+     sed / awk scripts, `man -P`, `tcpdump -z`, vim's `-c` and tar's `-P` (readers return a
+     `_Found`, whose `writes`, `--output` and `print >` targets, join `_Walk.writes`), and a
+     `_FOLLOWED_ENV_VARS` assignment (`PAGER=`, `EDITOR=`) is followed to its program (so
+     `_segments` keeps leading assignments and `_Walk.command` strips them); deny or
      ask rules match anywhere, allow rules only an innermost command; what cannot be
      followed (substitution where a shell performs it, single-quoted text being text, but
      any marker in a heredoc line or the words of a `_RUNS_ARGUMENTS_AS_SHELL` program;
