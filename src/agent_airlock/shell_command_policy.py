@@ -25,15 +25,34 @@ outer command still judged by its own rules: ``rsync -e`` / ``--rsh`` / ``--rsyn
 ``--new-volume-script``, ``--rsh-command`` and ``--rmt-command``; ``zip -TT`` /
 ``--unzip-command``. Until then ``allow=("rsync *", "sh *")`` admitted
 ``rsync -e "sh -c id" a b:c``, which runs ``id`` (bagel-mcp, CVE-2026-138028, CWE-88).
+Since 0.10.40 a git subcommand's own options are followed as well (codebase-memory-mcp,
+CVE-2026-114496: ``allow=("git *",)`` admitted ``git fetch --upload-pack=id origin``):
+``fetch`` / ``pull`` / ``ls-remote`` / ``clone --upload-pack`` and ``clone -u``,
+``push --receive-pack`` / ``--exec``, ``archive --exec``, ``difftool -x`` / ``--extcmd``,
+``rebase --exec`` / ``-x``, ``bisect run``, ``submodule foreach``, ``grep -O``,
+``send-email``'s ``--*-cmd`` and a ``--smtp-server`` path, and ``clone -c`` / ``--config``
+as ``git -c``; ``--output``, ``archive -o`` and ``format-patch -o`` go to the redirect
+check as writes. So are ``man -P`` / ``-H``, ``tcpdump -z`` and a ``PAGER=`` /
+``MANPAGER=`` / ``BROWSER=`` / ``EDITOR=`` / ``VISUAL=`` assignment, and the scripts of
+sed and awk are read (``_filter_scripts``): ``e``, ``s///e``, ``w``, ``r`` and awk's
+``system()``, pipes and ``@`` are refused unless GNU sed's or gawk's ``--sandbox`` is
+given, and a file ``print >`` names is a write. A ``git diff`` with no ``--no-ext-diff``
+still runs a ``diff.external`` set in config: it stays allowed, or every ``git diff`` would
+be refused.
 What the policy cannot follow is denied rather than guessed at:
 command or process substitution where a shell performs it (unquoted, inside double quotes,
 in a line with a heredoc, in the text a followed wrapper runs, in the arguments of a
 program that runs them as shell text, :data:`_RUNS_ARGUMENTS_AS_SHELL`, and in a comment),
 inline code, a shell or interpreter reading its program from a pipe or stdin, an option a
 wrapper's parser does not know, an environment assignment that changes which program runs
-(``PATH=``, ``LD_PRELOAD=``, ``GIT_*``, ``RSYNC_RSH=``, ``TAR_OPTIONS=``), a git config key
-it cannot vouch for, ``ssh -F`` with a config file (it can set ProxyCommand), ssh's PKCS#11
-and security-key libraries, and an old-style ``tar`` first word holding ``I`` or ``F``.
+(``PATH=``, ``LD_PRELOAD=``, ``GIT_*``, ``RSYNC_RSH=``, ``TAR_OPTIONS=``, ``MANOPT=``,
+``LESSOPEN=``), a git config key it cannot vouch for, ``ssh -F`` with a config file (it can
+set ProxyCommand), ssh's PKCS#11 and security-key libraries, an old-style ``tar`` first
+word holding ``I`` or ``F``, and since 0.10.40 ``git clone`` / ``init --template`` and
+``--ext-diff``, ``man -C``, a sed or awk script from a file or one it cannot read, vim's
+``-c`` / ``--cmd`` / ``+cmd`` / ``-S`` / ``-s`` / ``-u`` / ``-e`` and ``ex``, and tar's
+``-P`` / ``--absolute-names`` and a ``--transform`` or bsdtar ``-s`` renaming to ``/`` or
+``..``.
 Single-quoted text is text, as it is to the shell: ``grep '`' a.txt`` substitutes nothing.
 A shell given a script file (``sh FILE``, ``/bin/sh FILE``, ``bash -x FILE``) runs text the
 policy never reads: since 0.10.37 it is asked about when the policy has an ask rule, else
@@ -68,6 +87,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
@@ -149,7 +169,14 @@ def _program(token: str) -> str:
 _LAUNCH_ENV_VARS = frozenset(
     {"RSYNC_RSH", "RSYNC_CONNECT_PROG", "RSYNC_SHELL", "TAR_OPTIONS", "ZIPOPT", "ZIP"}
     | {"SSH_ASKPASS"}
+    # man's default options (they can carry -P), and less's input preprocessor (0.10.40)
+    | {"MANOPT", "LESSOPEN", "LESSCLOSE"}
 )
+#: Variables whose value is a program many tools run (man and git page through ``PAGER``,
+#: ``git commit`` opens ``EDITOR``, ``man -H`` starts ``BROWSER``). An assignment in front
+#: of a command is followed to that program as a line, judged by its own rules
+#: (0.10.40): ``PAGER=cat man ls`` needs ``cat`` allowed, ``MANPAGER=id man ls`` is denied.
+_FOLLOWED_ENV_VARS = frozenset({"PAGER", "MANPAGER", "BROWSER", "EDITOR", "VISUAL"})
 
 
 def _dangerous_assignment(token: str) -> bool:
@@ -321,9 +348,10 @@ class _Line:
 
 def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
     """The commands of a shell line: split at ``;`` ``&&`` ``||`` ``|`` ``&``, newlines and
-    parentheses, with redirections and leading ``NAME=value`` words taken out. Each
-    redirection that writes is recorded on ``walk.writes`` with its target, a redirection
-    with no command (``ls; >/etc/passwd``) included."""
+    parentheses, with redirections taken out. Leading ``NAME=value`` words stay, for
+    :meth:`_Walk.command` to refuse or follow (:func:`_command_words`). Each redirection
+    that writes is recorded on ``walk.writes`` with its target, a redirection with no
+    command (``ls; >/etc/passwd``) included."""
     scanned = _Line.scan(line)
     if scanned.heredoc:
         # `cat <<EOF` then `'`id`'` runs id: the shell reads the body, not this scanner.
@@ -351,7 +379,7 @@ def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
             current.append(text)
     _record_writes(current, writes, walk)
     segments.append(current)
-    return [_command_words(segment) for segment in segments if segment]
+    return [segment for segment in segments if segment]
 
 
 def _record_writes(segment: list[str], writes: list[tuple[str, str]], walk: _Walk | None) -> None:
@@ -362,13 +390,18 @@ def _record_writes(segment: list[str], writes: list[tuple[str, str]], walk: _Wal
     walk.writes += [_Write(operator, target, program) for operator, target in writes]
 
 
-def _command_words(segment: list[str]) -> list[str]:
+def _command_words(segment: list[str], followed: list[Inner] | None = None) -> list[str]:
     """``segment`` without its leading ``NAME=value`` words, refusing one that changes
-    which program runs or how it loads."""
+    which program runs or how it loads. The value of a :data:`_FOLLOWED_ENV_VARS` one
+    (``PAGER=less``) goes on ``followed``, a line to judge; with no ``followed`` it is
+    dropped, for callers that only look for a command."""
     index = 0
     while index < len(segment) and _is_assignment(segment[index]):
+        name, _, value = segment[index].partition("=")
         if _dangerous_assignment(segment[index]):
-            raise _Unanalyzable(f"it sets {segment[index].split('=', 1)[0]}")
+            raise _Unanalyzable(f"it sets {name}")
+        if name in _FOLLOWED_ENV_VARS and value and followed is not None:
+            followed.append(value)
         index += 1
     return segment[index:]
 
@@ -521,8 +554,10 @@ def _env(argv: list[str]) -> list[Inner]:
             index += 1
         else:
             raise _Unanalyzable(f"it passes {name}, an option the policy does not know")
-    rest = _command_words(args[index:])  # NAME=value words, a dangerous one refused
-    return [rest] if rest else []
+    # NAME=value words stay, for the walk to refuse or follow; with no command after
+    # them env prints its environment and is the command judged.
+    rest = args[index:]
+    return [rest] if _command_words(rest) else []
 
 
 def _option_value(args: list[str], index: int) -> tuple[str, int]:
@@ -891,7 +926,7 @@ def _long_option(
     name, eq, value = word[2:].partition("=")
     if not word.startswith("--") or len(name) < 2 or name in exact:
         return None
-    full = next((option for option in names if option.startswith(name)), None)
+    full = name if name in names else next((o for o in names if o.startswith(name)), None)
     return None if full is None else (full, value if eq else None)
 
 
@@ -902,14 +937,18 @@ def _read_options(
     *,
     exact: tuple[str, ...] = (),
     permute: bool = True,
+    optional: str = "",
+    optional_names: tuple[str, ...] = (),
 ) -> tuple[list[tuple[str, str]], int]:
     """getopt's reading of ``args``: each short option in ``with_value`` (``-X``) and each
     long option in ``names``, with its value, in order; and where reading stopped.
 
     A short option's value is the rest of its cluster (``-oKey=v``) or the next word
-    (``-avze CMD``); a long one's follows ``=`` or is the next word. ``--`` ends the
-    options, and so does the first operand when ``permute`` is False (ssh); rsync, tar and
-    zip read options after their operands too.
+    (``-avze CMD``); a long one's follows ``=`` or is the next word. An option whose value
+    is optional (``optional``, ``optional_names``: ``man -Hfirefox``, ``--html=firefox``)
+    takes only an attached one, ``""`` without. ``--`` ends the options, and so does the
+    first operand when ``permute`` is False (ssh); rsync, tar and zip read options after
+    their operands too.
     """
     found: list[tuple[str, str]] = []
     index = 0
@@ -918,15 +957,20 @@ def _read_options(
         if word == "--":
             return found, index + 1
         if word.startswith("--"):
-            long = _long_option(word, names, exact)
+            long = _long_option(word, (*names, *optional_names), exact)
             if long is not None:
                 value = long[1]
-                if value is None:
+                if value is None and long[0] in optional_names:
+                    value = ""
+                elif value is None:
                     index += 1
                     value = _value_at(args, index, word)
                 found.append((long[0], value))
         elif word.startswith("-") and len(word) > 1:
             for position, letter in enumerate(word[1:], start=1):
+                if letter in optional:
+                    found.append((f"-{letter}", word[position + 1 :]))
+                    break
                 if letter in with_value:
                     value = word[position + 1 :]
                     if not value:
@@ -1027,16 +1071,54 @@ def _sftp(argv: list[str]) -> list[Inner]:
     return _ssh_options(_read_options(argv[1:], _SFTP_VALUE_LETTERS)[0], "sftp")
 
 
+#: bsdtar's short options that take a value (libarchive bsdtar(1)): ``-s`` is its name
+#: substitution, where GNU tar's ``-s`` is ``--same-order``.
+_BSDTAR_VALUE_LETTERS = "bCfITXs"
+#: GNU tar's and bsdtar's long options that keep a member's leading ``/`` and ``..``.
+_TAR_UNCONTAINED = ("absolute-names", "absolute-paths", "insecure")
+
+
+def _short_flags(args: list[str], with_value: str) -> set[str]:
+    """The short options getopt reads as flags in ``args``, up to ``--``: each cluster's
+    letters before one that takes a value (whose value is the rest, or the next word)."""
+    flags: set[str] = set()
+    index = 0
+    while index < len(args) and args[index] != "--":
+        word = args[index]
+        if word.startswith("-") and not word.startswith("--"):
+            for position, letter in enumerate(word[1:], start=1):
+                if letter in with_value:
+                    index += 0 if word[position + 1 :] else 1
+                    break
+                flags.add(letter)
+        index += 1
+    return flags
+
+
 def _tar(argv: list[str]) -> list[Inner]:
     """What GNU tar's options run, each as a line: ``--to-command``, ``-I`` /
     ``--use-compress-program``, ``--checkpoint-action=exec=``, ``-F`` / ``--info-script`` /
     ``--new-volume-script``, ``--rsh-command`` and ``--rmt-command``, long ones abbreviated
     or not. In the old style (``tar xIf p a.tar``) the first word's letters take the next
-    words in order: an ``I`` or ``F`` there is refused rather than matched up."""
-    if len(argv) > 1 and not argv[1].startswith("-") and {"I", "F"} & set(argv[1]):
+    words in order: an ``I`` or ``F`` there is refused rather than matched up.
+
+    Since 0.10.40 the options that let a member leave the directory are refused too:
+    ``-P`` / ``--absolute-names`` (bsdtar ``--absolute-paths`` / ``--insecure``), in any
+    mode, and a ``--transform`` (GNU) or ``-s`` (bsdtar, and ``tar``, which may be
+    bsdtar) whose replacement starts with ``/`` or holds a ``..`` segment."""
+    program = _program(argv[0])
+    first = argv[1] if len(argv) > 1 and not argv[1].startswith("-") else ""
+    if {"I", "F"} & set(first):
         raise _Unanalyzable("its first word gives I or F a command the policy cannot place")
+    if "P" in first:
+        raise _Unanalyzable(_TAR_ABSOLUTE)
+    if "s" in first and program != "gtar":
+        raise _Unanalyzable("its first word gives s, bsdtar's renaming, a pattern it cannot place")
     found, _ = _read_options(
-        argv[1:], _TAR_VALUE_LETTERS, _TAR_COMMAND_OPTIONS, exact=("checkpoint",)
+        argv[1:],
+        _TAR_VALUE_LETTERS,
+        (*_TAR_COMMAND_OPTIONS, "transform", "xform"),
+        exact=("checkpoint",),
     )
     launched: list[Inner] = []
     for option, value in found:
@@ -1044,7 +1126,35 @@ def _tar(argv: list[str]) -> list[Inner]:
             launched.append(value)
         elif option == "checkpoint-action" and value.startswith("exec="):
             launched.append(value.removeprefix("exec="))
+        elif option in ("transform", "xform"):
+            _refuse_escaping(value, option)
+    flags = _short_flags(argv[1:], _TAR_VALUE_LETTERS)
+    if program != "gtar":  # read again as bsdtar reads it: `tar` may be bsdtar
+        for option, value in _read_options(argv[1:], _BSDTAR_VALUE_LETTERS)[0]:
+            if option == "-s":  # unreadable: bsdtar refuses it, GNU reads a flag
+                _refuse_escaping(value, option, strict=program == "bsdtar")
+        flags |= _short_flags(argv[1:], _BSDTAR_VALUE_LETTERS)
+    words = argv[1 : argv.index("--")] if "--" in argv else argv[1:]
+    if "P" in flags or any(_long_option(w, _TAR_UNCONTAINED) for w in words):
+        raise _Unanalyzable(_TAR_ABSOLUTE)
     return launched
+
+
+_TAR_ABSOLUTE = "its -P keeps a member's leading / and .., so it can write outside the directory"
+
+
+def _refuse_escaping(expression: str, option: str, *, strict: bool = True) -> None:
+    """Refuse a tar renaming whose replacement starts with ``/`` or holds a ``..`` segment,
+    and (``strict``) one that cannot be read."""
+    shown = option if option.startswith("-") else f"--{option}"
+    try:
+        replacements = substitution_replacements(expression, leading_s=option != "-s")
+    except ValueError as exc:
+        if not strict:
+            return
+        raise _Unanalyzable(f"its {shown} expression cannot be read") from exc
+    if any(r.startswith("/") or ".." in r.split("/") for r in replacements):
+        raise _Unanalyzable(f"its {shown} can rename a member to an absolute path or ..")
 
 
 def _zip(argv: list[str]) -> list[Inner]:
@@ -1067,6 +1177,401 @@ def _zip(argv: list[str]) -> list[Inner]:
     return launched
 
 
+# ------------------------------------------- git subcommands and filters that run commands
+
+# A git subcommand's own options can name a program git runs or a file it writes:
+# codebase-memory-mcp put model text into git's options (CVE-2026-114496, CWE-88), and
+# `git fetch --upload-pack=id origin` runs `id`, as Anthropic's mcp-server-git did with
+# CVE-2025-68144. sed, awk, man, tcpdump and vim run commands the same way, from their
+# scripts or options (0.10.40). The outer command stays a leaf its own rules judge.
+
+
+@dataclass
+class _Found:
+    """What one command's options launch (lines or argvs), and the files they name to
+    write, each as ``(option, target)`` for the redirect check."""
+
+    launched: list[Inner] = field(default_factory=list)
+    writes: list[tuple[str, str]] = field(default_factory=list)
+
+
+#: Per subcommand: its short options that take a value (so a cluster reads as git's
+#: parse-options reads it), and the options that name a program it runs (``line``, run by
+#: a shell; ``program``, a path), a config setting (``config``, judged as ``git -c``), a
+#: template directory (``template``, refused), a file it writes (``write``) or a directory
+#: it writes patches into (``directory``). Spellings from ``git <subcommand> -h`` (git
+#: 2.56.1); ``ls-remote -u`` is from older gits (2.56.1 says "unknown switch").
+_GIT_SUBCOMMANDS: dict[str, tuple[str, dict[str, str]]] = {
+    "fetch": ("jo", {"upload-pack": "line"}),
+    "pull": ("sXo", {"upload-pack": "line"}),
+    "ls-remote": ("ou", {"upload-pack": "line", "exec": "line", "-u": "line"}),
+    "clone": (
+        "jobuc",
+        {"upload-pack": "line", "-u": "line", "config": "config", "-c": "config"}
+        | {"template": "template"},
+    ),
+    "init": ("b", {"template": "template"}),
+    "init-db": ("b", {"template": "template"}),
+    "push": ("o", {"receive-pack": "line", "exec": "line"}),
+    "archive": ("o", {"exec": "line", "output": "write", "-o": "write"}),
+    "difftool": ("tx", {"extcmd": "line", "-x": "line"}),
+    "rebase": ("xsX", {"exec": "line", "-x": "line"}),
+    "format-patch": (
+        "ov",
+        {"output-directory": "directory", "-o": "directory"} | {"output": "write"},
+    ),
+    "send-email": (
+        "",
+        {"sendmail-cmd": "line", "to-cmd": "line", "cc-cmd": "line", "header-cmd": "line"}
+        | {"smtp-server": "program"},
+    ),
+}
+#: Subcommands that take diff options, whose ``--output`` is the file the diff goes to.
+_GIT_DIFF_COMMANDS = frozenset(
+    {"diff", "diff-tree", "diff-index", "diff-files", "log", "show", "whatchanged"}
+)
+
+
+def _as_line(words: list[str]) -> str:
+    """``words`` as git runs them through a shell: the first read as shell text, the rest
+    passed as arguments (``bisect run``, ``submodule foreach``)."""
+    return " ".join([words[0], *(shlex.quote(word) for word in words[1:])])
+
+
+def _git_subcommand(words: list[str]) -> _Found:
+    """What ``git SUBCOMMAND ...`` (global options already out) runs or writes through its
+    own options: ``--upload-pack`` / ``-u``, ``--receive-pack`` / ``--exec``,
+    ``difftool -x``, ``rebase --exec``, ``bisect run``, ``submodule foreach``, ``grep -O``,
+    ``send-email``'s commands, ``clone -c``; ``--output`` and ``format-patch -o`` are
+    writes. ``--template`` and ``--ext-diff`` are refused."""
+    found = _Found()
+    if len(words) < 2:
+        return found
+    sub, args = words[1], words[2:]
+    _refuse_ext_diff(args)
+    if sub == "bisect":
+        if args[:1] == ["run"] and len(args) > 1:
+            found.launched.append(_as_line(args[1:]))
+        return found
+    if sub == "submodule":
+        found.launched += _submodule_foreach(args)
+        return found
+    if sub == "grep":
+        pagers, _ = _read_options(
+            args, "ABCefm", optional="O", optional_names=("open-files-in-pager",)
+        )
+        found.launched += [
+            value for option, value in pagers if value and option in ("-O", "open-files-in-pager")
+        ]
+        return found
+    spec = _GIT_SUBCOMMANDS.get(sub)
+    if spec is None and sub in _GIT_DIFF_COMMANDS:
+        spec = ("", {"output": "write"})
+    if spec is None:
+        return found
+    letters, kinds = spec
+    names = tuple(name for name in kinds if not name.startswith("-"))
+    for option, value in _read_options(args, letters, names)[0]:
+        kind = kinds.get(option)
+        shown = option if option.startswith("-") else f"--{option}"
+        if kind == "line":
+            found.launched.append(value)
+        elif kind == "program" and value.startswith("/"):
+            found.launched.append([value])  # a sendmail-like program, not a host
+        elif kind == "config":
+            found.launched += _git_config(value)
+        elif kind == "template" and value:
+            raise _Unanalyzable("its --template installs hooks the policy cannot see")
+        elif kind == "write":
+            found.writes.append((shown, value))
+        elif kind == "directory":
+            found.writes.append((shown, posixpath.join(value, "0001.patch")))
+    return found
+
+
+def _refuse_ext_diff(args: list[str]) -> None:
+    """Refuse ``--ext-diff`` (the last of it and ``--no-ext-diff`` wins): it runs the
+    ``diff.external`` program set in config, which no rule reads. A plain ``git diff``
+    also runs it when config sets one; that stays allowed, or every ``git diff`` would be
+    refused."""
+    on = False
+    for word in args:
+        if word == "--":
+            break
+        if word == "--no-ext-diff":
+            on = False
+        elif _long_option(word, ("ext-diff",)) is not None:
+            on = True
+    if on:
+        raise _Unanalyzable("its --ext-diff runs the diff.external program set in config")
+
+
+def _submodule_foreach(args: list[str]) -> list[Inner]:
+    """The command ``git submodule [--quiet] foreach [--recursive] CMD...`` runs."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        index += 1
+    if args[index : index + 1] != ["foreach"]:
+        return []
+    index += 1
+    while index < len(args) and args[index] in ("--recursive", "-q", "--quiet", "--"):
+        index += 1
+    return [_as_line(args[index:])] if index < len(args) else []
+
+
+def _sed(argv: list[str]) -> list[Inner]:
+    """Refuse a sed script that runs a command (``e``, ``s///e``), writes a file (``w``,
+    ``W``, ``s///w``) or reads one (``r``, ``R``), or that the policy cannot see (``-f``)
+    or read. ``--sandbox`` (GNU sed rejects all of those itself) clears it.
+
+    The script is every ``-e`` value, else the first operand. BSD sed's ``-i`` takes the
+    next word as its suffix (``sed -i '' SCRIPT``) and its ``-l`` is a flag, so the word a
+    GNU reading would skip is read too, and refused only when it reads as a script."""
+    args = argv[1:]
+    expressions: list[str] = []
+    operands: list[str] = []
+    lenient: list[str] = []  # a script only under BSD sed's reading
+    script_file = sandbox = bare_suffix = False
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            operands += args[index + 1 :]
+            break
+        if word.startswith("--"):
+            long = _long_option(word, _SED_LONG)
+            name, value = long if long is not None else ("", None)
+            if name in ("expression", "file", "line-length") and value is None:
+                index += 1
+                value = _value_at(args, index, word)
+            if name == "expression" and value is not None:
+                expressions.append(value)
+            script_file = script_file or name == "file"
+            sandbox = sandbox or name == "sandbox"
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], start=1):
+                rest = word[position + 1 :]
+                if letter in "efl":
+                    value = rest
+                    if not value:
+                        index += 1
+                        value = _value_at(args, index, f"-{letter}")
+                    if letter == "e":
+                        expressions.append(value)
+                    elif letter == "f":
+                        script_file = True
+                    elif not value.isdigit():
+                        lenient.append(value)
+                    break
+                if letter in "iI":
+                    bare_suffix = bare_suffix or not rest
+                    break
+        else:
+            operands.append(word)
+        index += 1
+    if sandbox:
+        return []
+    if script_file:
+        raise _Unanalyzable("its -f reads a sed script the policy cannot see")
+    if expressions:
+        _sed_refuse("\n".join(expressions), strict=True)
+    elif bare_suffix and len(operands) > 1 and operands[0][:1] in ("", "."):
+        _sed_refuse(operands[1], strict=True)
+        lenient.append(operands[0])
+    elif operands:
+        _sed_refuse(operands[0], strict=True)
+    for text in lenient:
+        _sed_refuse(text, strict=False)
+    return []
+
+
+_SED_LONG = ("expression", "file", "sandbox", "line-length", "in-place")
+
+
+def _sed_refuse(script: str, *, strict: bool) -> None:
+    try:
+        found = sed_commands(script)
+    except ValueError as exc:
+        if strict:
+            raise _Unanalyzable(f"its sed script cannot be read ({exc})") from exc
+        return
+    if "e" in found:
+        raise _Unanalyzable("it runs a command from its script (sed e)")
+    if found & {"w", "W"}:
+        raise _Unanalyzable("it writes a file from its script (sed w)")
+    if found & {"r", "R"}:
+        raise _Unanalyzable("it reads a file from its script (sed r)")
+
+
+#: gawk's long options (also spelled ``-W name``, as mawk spells its own), and those of
+#: them that take a value.
+_AWK_LONG = (
+    *("field-separator", "assign", "file", "source", "include", "load", "exec", "sandbox"),
+    *("dump-variables", "debug", "lint", "profile", "pretty-print"),
+)
+_AWK_LONG_VALUES = frozenset(_AWK_LONG[:7])
+
+
+def _awk(argv: list[str]) -> _Found:
+    """Refuse an awk program that runs a command (``system()``, a pipe, gawk's ``|&``) or
+    loads code (gawk's ``@``, ``-f``, ``-i``, ``-l``, ``-E``, mawk's ``-W exec``); a file
+    ``print >`` names is a write. gawk's ``--sandbox`` (``-S``, ``-W sandbox``) clears it:
+    only for ``gawk``, since BWK awk (macOS) ignores an option it does not know and runs
+    the program anyway. With ``-e`` / ``--source``, another awk may read the first operand
+    as the program, so it is read too."""
+    args = argv[1:]
+    texts: list[str] = []
+    operands: list[str] = []
+    unseen: list[str] = []
+    sandbox = False
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            operands += args[index + 1 :]
+            break
+        if word.startswith("--") or word.startswith("-W"):
+            spelled = word
+            if not word.startswith("--"):
+                if not word[2:]:
+                    index += 1
+                spelled = "--" + (word[2:] or _value_at(args, index, "-W"))
+            long = _long_option(spelled, _AWK_LONG)
+            name, value = long if long is not None else ("", None)
+            if name in _AWK_LONG_VALUES and value is None:
+                index += 1
+                value = _value_at(args, index, spelled)
+            if name == "source" and value is not None:
+                texts.append(value)
+            elif name in ("file", "include", "load", "exec"):
+                unseen.append(f"--{name}")
+            sandbox = sandbox or name == "sandbox"
+        elif word.startswith("-") and len(word) > 1:
+            for position, letter in enumerate(word[1:], start=1):
+                if letter in "FvfeilE":
+                    value = word[position + 1 :]
+                    if not value:
+                        index += 1
+                        value = _value_at(args, index, f"-{letter}")
+                    if letter == "e":
+                        texts.append(value)
+                    elif letter in "filE":
+                        unseen.append(f"-{letter}")
+                    break
+                if letter in "dDopL":
+                    break  # an optional value, attached
+                sandbox = sandbox or letter == "S"
+        else:
+            operands.append(word)
+        index += 1
+    found = _Found()
+    if sandbox and _program(argv[0]) == "gawk":
+        return found
+    if unseen:
+        raise _Unanalyzable(f"its {unseen[0]} runs awk code the policy cannot see")
+    for text in texts or operands[:1]:
+        _awk_read(text, found, strict=True)
+    if texts and _program(argv[0]) != "gawk":
+        for text in operands[:1]:
+            _awk_read(text, found, strict=False)
+    return found
+
+
+def _awk_read(program: str, found: _Found, *, strict: bool) -> None:
+    try:
+        effects = awk_effects(program)
+    except ValueError as exc:
+        if strict:
+            raise _Unanalyzable(f"its awk program cannot be read ({exc})") from exc
+        return
+    if effects.runs is not None:
+        raise _Unanalyzable(f"it runs inline code (awk {effects.runs})")
+    if effects.unplaced:
+        raise _Unanalyzable("it writes to a file it names only when it runs (awk print >)")
+    found.writes += [("print >", target) for target in effects.writes]
+
+
+def _man(argv: list[str]) -> list[Inner]:
+    """What man's ``-P`` / ``--pager`` and ``-H`` / ``--html`` (man-db: the browser,
+    attached only) run, each as a line. ``-C`` / ``--config-file`` reads a man-db config,
+    which can define the pager: refused."""
+    found, _ = _read_options(
+        argv[1:],
+        "CLMPRSEemprs",
+        ("pager", "config-file"),
+        optional="HTX",
+        optional_names=("html",),
+    )
+    launched: list[Inner] = []
+    for option, value in found:
+        if option in ("-P", "pager") or (option in ("-H", "html") and value):
+            launched.append(value)
+        elif option in ("-C", "config-file"):
+            raise _Unanalyzable("its -C reads a config file the policy cannot see")
+    return launched
+
+
+def _tcpdump(argv: list[str]) -> list[Inner]:
+    """The program tcpdump's ``-z`` runs on each rotated file (an argv: tcpdump execs it).
+    macOS tcpdump's ``-k`` takes only an attached value."""
+    found, _ = _read_options(argv[1:], "BCEFGMQTVWZcijmrswyz", optional="k")
+    return [[value] for option, value in found if option == "-z"]
+
+
+#: vim, Neovim and vi's family, which run editor commands from their options.
+_VIM_PROGRAMS = (
+    *("vim", "vi", "nvi", "nvim", "view", "gvim", "gview", "rvim", "rview", "evim", "eview"),
+    *("vimdiff", "gvimdiff", "ex"),
+)
+
+
+def _vim(argv: list[str]) -> list[Inner]:
+    """Refuse the options that run editor commands (``-c``, ``--cmd``, ``+cmd``, ``-S``,
+    ``-s``, ``--remote-send``, ``--remote-expr``, Neovim's ``-l``), load a vimrc other than
+    ``NONE`` (``-u``, ``-U``) or read commands from stdin (``-e``, ``-E``, ``ex``).
+    ``+``, ``+N`` and ``+/pattern`` only move the cursor. Keys piped into a plain ``vim``
+    are not read: the policy does not see stdin."""
+    program = _program(argv[0])
+    if program == "ex":
+        raise _Unanalyzable("it reads editor commands from stdin (ex)")
+    args = argv[1:]
+    index = 0
+    while index < len(args) and args[index] != "--":
+        word = args[index]
+        if word.startswith("+"):
+            command = word[1:]
+            if command and not command.isdigit() and not command.startswith("/"):
+                raise _Unanalyzable("it runs editor commands (+cmd)")
+        elif word.split("=", 1)[0] in ("--cmd", "--remote-send", "--remote-expr"):
+            raise _Unanalyzable(f"it runs editor commands ({word.split('=', 1)[0]})")
+        elif word.startswith("-") and not word.startswith("--"):
+            index += _vim_cluster(word, args, index, program)
+        index += 1
+    return []
+
+
+def _vim_cluster(word: str, args: list[str], index: int, program: str) -> int:
+    """Read one short-option cluster; the number of following words its value took."""
+    for position, letter in enumerate(word[1:], start=1):
+        rest = word[position + 1 :]
+        if letter in "cSs":
+            raise _Unanalyzable(f"it runs editor commands (-{letter})")
+        if letter in "eE":
+            raise _Unanalyzable(f"it reads editor commands from stdin (-{letter})")
+        if letter == "l" and program == "nvim":
+            raise _Unanalyzable("it runs a Lua script (nvim -l)")
+        if letter in "uU":
+            value = rest or _value_at(args, index + 1, f"-{letter}")
+            if value not in ("NONE", "NORC", "DEFAULTS"):
+                raise _Unanalyzable(f"its -{letter} loads a vimrc the policy cannot see")
+            return 0 if rest else 1
+        if letter in "TtqiwW":
+            return 0 if rest else 1
+        if letter in "VoOp":
+            return 0  # an optional value, attached
+    return 0
+
+
 #: Programs whose options can name a program to run, and the reader that finds it.
 _LAUNCHING_OPTIONS: dict[str, Any] = {
     "rsync": _rsync,
@@ -1078,6 +1583,12 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
     "gtar": _tar,
     "bsdtar": _tar,
     "zip": _zip,
+    "sed": _sed,
+    "gsed": _sed,
+    **dict.fromkeys(("awk", "gawk", "mawk", "nawk"), _awk),
+    "man": _man,
+    "tcpdump": _tcpdump,
+    **dict.fromkeys(_VIM_PROGRAMS, _vim),
 }
 
 
@@ -1086,15 +1597,21 @@ def _rule_words(argv: list[str]) -> list[str]:
     return _git(argv)[0] if argv and _program(argv[0]) == "git" else argv
 
 
-def _normalized(argv: list[str]) -> tuple[list[str], list[Inner]]:
-    """``argv`` as rules read it (git's global options out), and what its options launch:
-    git's ``-c`` command keys, and since 0.10.39 the programs ``_LAUNCHING_OPTIONS`` finds."""
+def _normalized(argv: list[str]) -> tuple[list[str], _Found]:
+    """``argv`` as rules read it (git's global options out), and what its options launch
+    or write: git's ``-c`` command keys, since 0.10.39 the programs
+    ``_LAUNCHING_OPTIONS`` finds, and since 0.10.40 a git subcommand's own options."""
     if not argv:
-        return argv, []
+        return argv, _Found()
     if _program(argv[0]) == "git":
-        return _git(argv)
+        words, launched = _git(argv)
+        found = _git_subcommand(words)
+        return words, _Found([*launched, *found.launched], found.writes)
     reader = _LAUNCHING_OPTIONS.get(_program(argv[0]))
-    return argv, reader(argv) if reader is not None else []
+    if reader is None:
+        return argv, _Found()
+    result = reader(argv)
+    return argv, result if isinstance(result, _Found) else _Found(list(result))
 
 
 # ---------------------------------------------------------------------------------- rules
@@ -1448,7 +1965,7 @@ class _Walk:
             segments = [list(command)]
         else:
             raise _Unanalyzable(f"it is a {type(command).__name__}, not text or an argv list")
-        if not any(segments):
+        if not any(_command_words(segment) for segment in segments):
             raise _Unanalyzable("it is empty")
         for segment in segments:
             walk.command(segment, 0)
@@ -1457,20 +1974,25 @@ class _Walk:
     def command(self, argv: list[str], depth: int, fed: bool = False) -> None:
         if depth > _MAX_DEPTH:
             raise _Unanalyzable("its wrappers nest too deep")
-        argv = _command_words(argv)
-        if not argv:
-            return
-        argv, launched = _normalized(argv)
-        self.everything.append(argv)
-        wrapper = _wrapper(_program(argv[0]))
-        inner = wrapper(argv) if wrapper is not None else []
-        if not inner:
-            _refuse_shell_text(argv)
-            self.leaves.append(argv)
-            self.fed.append(fed)
-            if wrapper is _shell:
-                self.scripts.append((argv, _script_operand(argv)))
-        feeds = fed or wrapper in (_xargs, _find)
+        launched: list[Inner] = []  # what PAGER= and the like name, then what options run
+        argv = _command_words(argv, launched)
+        inner: list[Inner] = []
+        feeds = fed
+        if argv:
+            argv, found = _normalized(argv)
+            launched += found.launched
+            program = _program(argv[0])
+            self.writes += [_Write(option, target, program) for option, target in found.writes]
+            self.everything.append(argv)
+            wrapper = _wrapper(program)
+            inner = wrapper(argv) if wrapper is not None else []
+            if not inner:
+                _refuse_shell_text(argv)
+                self.leaves.append(argv)
+                self.fed.append(fed)
+                if wrapper is _shell:
+                    self.scripts.append((argv, _script_operand(argv)))
+            feeds = fed or wrapper in (_xargs, _find)
         for item in [*inner, *launched]:
             for segment in _segments(item, self) if isinstance(item, str) else [item]:
                 self.command(segment, depth + 1, feeds)

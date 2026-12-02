@@ -555,3 +555,466 @@ class TestOptionsThatNameAProgram:
         # a deny rule matched mid-line does not parse ssh's options there
         policy = ShellCommandPolicy(allow=("echo *",), deny=("rm *",))
         assert _verdict("echo ssh -F ./cfg h", policy) == "allow"
+
+
+class TestGitSubcommandOptions:
+    """0.10.40: a git subcommand's own options that name a program are followed to it, a
+    file they name is checked as a write, and what cannot be followed is refused.
+    codebase-memory-mcp put model text into git's options (CVE-2026-114496, CWE-88);
+    Anthropic's mcp-server-git had the same shape (CVE-2025-68144). Measured on 0.10.39
+    under ``allow=("git *",)``, every deny row here was allowed."""
+
+    GIT = ShellCommandPolicy(allow=("git *",))
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git ls-remote --upload-pack=id origin",
+            "git ls-remote --exec=id origin",  # a hidden alias git 2.56.1 still runs
+            "git ls-remote -u id origin",  # older gits; 2.56.1 says "unknown switch"
+            "git fetch --upload-pack id origin",
+            "git fetch --upload-pack=id origin",
+            "git fetch --upl=id origin",  # parse-options takes an abbreviation
+            "git fetch origin --upload-pack=id",  # and options after operands
+            "git pull --upload-pack=id origin",
+            "git clone -u id https://x/y",
+            "git clone -uid https://x/y",
+            "git clone -qu id https://x/y",
+            "git clone --upload-pack=id https://x/y",
+            "git clone --config core.sshCommand=id https://x/y",
+            "git clone -c core.sshCommand=id https://x/y",
+            "git push --receive-pack=id origin",
+            "git push --exec=id origin",
+            "git archive --remote=x --exec=id HEAD",
+            "git difftool -x id HEAD",
+            "git difftool --extcmd=id HEAD",
+            "git rebase --exec id main",
+            "git rebase -x id main",
+            "git rebase --exec=id main",
+            "git bisect run id",
+            "git submodule foreach id",
+            "git submodule --quiet foreach --recursive id",
+            "git grep -Oid pattern",
+            "git grep --open-files-in-pager=id pattern",
+            "git send-email --to-cmd=id x.patch",
+            "git send-email --sendmail-cmd id x.patch",
+            "git -C repo fetch --upload-pack=id origin",  # past git's global options
+        ],
+    )
+    def test_the_program_an_option_names_must_be_allowed(self, command: str) -> None:
+        decision = self.GIT.decide(command)
+        assert decision.verdict == "deny", command
+        assert "`id`" in decision.detail, decision.detail
+
+    def test_each_repeated_option_is_followed(self) -> None:
+        policy = ShellCommandPolicy(allow=("git *", "true"))
+        assert policy.decide("git rebase -x true main").verdict == "allow"
+        assert "`id`" in policy.decide("git rebase -x true -x id main").detail
+
+    def test_a_sendmail_program_is_followed_but_a_host_is_not(self) -> None:
+        assert "/tmp/evil" in self.GIT.decide("git send-email --smtp-server=/tmp/evil x").detail
+        assert _verdict("git send-email --smtp-server=smtp.example.com x", self.GIT) == "allow"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git diff --output=/etc/passwd main",
+            "git diff --output ~/.bashrc main",
+            "git log -p --output=/etc/x",
+            "git show --output=/dev/sda HEAD",
+            "git format-patch --output=/etc/x -1",
+            "git format-patch -o ~/.ssh -1",  # writes ~/.ssh/0001-*.patch
+            "git format-patch --output-directory=/etc -1",
+            "git archive -o /etc/x.tar HEAD",
+            "git archive --output=/usr/x.tar HEAD",
+        ],
+    )
+    def test_a_file_an_option_names_is_checked_as_a_write(self, command: str) -> None:
+        decision = self.GIT.decide(command)
+        assert decision.verdict == "deny", command
+        assert decision.rule.startswith("redirect "), decision.rule
+
+    def test_an_output_file_meets_the_redirect_settings_a_redirection_meets(self) -> None:
+        line = "git diff --output=/tmp/pwn main"
+        assert _verdict(line, self.GIT) == "allow"  # as `git diff main > /tmp/pwn` is
+        assert _verdict("git diff main > /tmp/pwn", self.GIT) == "allow"
+        strict = ShellCommandPolicy(allow=("git *",), redirect_deny=("/tmp/*",))
+        assert strict.decide(line).rule == "redirect /tmp/*"
+        assert _verdict("git diff --output=/dev/null main", self.GIT) == "allow"
+
+    @pytest.mark.parametrize(
+        ("command", "why"),
+        [
+            ("git clone --template=/tmp/t https://x/y", "its --template installs hooks"),
+            ("git clone --template /tmp/t https://x/y", "its --template installs hooks"),
+            ("git init --template=/tmp/t", "its --template installs hooks"),
+            ("git log --ext-diff -p", "diff.external"),
+            ("git show --ext-diff HEAD", "diff.external"),
+            ("git diff --ext-diff main", "diff.external"),
+            ("git diff --no-ext-diff --ext-diff main", "diff.external"),  # the last wins
+            ("git clone -c core.hooksPath=/tmp/h https://x/y", "cannot vouch for"),
+            ("git clone -c alias.x=!id https://x/y", "alias"),
+        ],
+    )
+    def test_what_cannot_be_followed_is_refused(self, command: str, why: str) -> None:
+        decision = self.GIT.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
+        assert why in decision.detail
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "git fetch origin",
+            "git fetch -u origin",  # fetch's -u is --update-head-ok
+            "git fetch -o opt origin",
+            "git push -u origin main",  # push's -u is --set-upstream
+            "git diff main",
+            "git diff --no-ext-diff main",
+            "git log --ext-diff --no-ext-diff -p",
+            "git diff --output-indicator-new=+ main",
+            "git rebase main",
+            "git bisect start",
+            "git bisect good HEAD",
+            "git clone https://x/y",
+            "git clone -c user.name=a https://x/y",
+            "git clone --template= https://x/y",  # no template at all
+            "git submodule update --init",
+            "git grep -n pattern",
+            "git commit -m 'rebase -x id'",
+        ],
+    )
+    def test_ordinary_commands_are_still_allowed(self, command: str) -> None:
+        assert _verdict(command, self.GIT) == "allow", command
+
+    def test_the_launched_command_is_judged_by_its_own_rules(self) -> None:
+        line = 'git rebase -x "make test" main'
+        assert _verdict(line, ShellCommandPolicy(allow=("git *", "make *"))) == "allow"
+        assert _verdict(line, self.GIT) == "deny"
+        line = "git bisect run make check"
+        assert _verdict(line, ShellCommandPolicy(allow=("git *", "make *"))) == "allow"
+        assert _verdict(line, self.GIT) == "deny"
+        assert _verdict("git submodule foreach 'git pull'", self.GIT) == "allow"
+        # bisect run hands its first word to a shell as text: `make; id` is two commands
+        make = ShellCommandPolicy(allow=("git *", "make"))
+        assert "`id`" in make.decide("git bisect run 'make; id'").detail
+
+    def test_a_deny_rule_reaches_the_launched_command(self) -> None:
+        policy = ShellCommandPolicy(allow=("git *",), deny=("rm *",), default="allow")
+        decision = policy.decide("git rebase -x 'rm -rf /' main")
+        assert (decision.verdict, decision.rule) == ("deny", "rm *")
+
+    def test_a_rule_still_reads_the_subcommand_after_global_options(self) -> None:
+        policy = ShellCommandPolicy(allow=("git fetch *",))
+        assert _verdict("git -C repo fetch origin", policy) == "allow"
+        assert _verdict("git -C repo fetch --upload-pack=id origin", policy) == "deny"
+
+
+#: The allow list of the 2 Dec 2026 measurement on 0.10.39 (04bd771), plus the family
+#: names: each outer program allowed, so every deny row below ran `id`, wrote or read a
+#: file although no rule names it.
+_FILTERS = ShellCommandPolicy(
+    allow=(
+        *("git *", "sed *", "gsed *", "awk *", "gawk *", "mawk *", "man *", "tcpdump *"),
+        *("vim *", "vi *", "nvim *", "ex *", "tar *", "bsdtar *", "gtar *", "env *"),
+    )
+)
+
+
+class TestFiltersThatRunCommands:
+    """0.10.40: sed, awk, man, tcpdump and vim run commands from their scripts or options
+    (no CVE of their own: the CVE-2026-114496 class). A script or option that runs one is
+    followed to it or refused; ``sed --sandbox`` and ``gawk --sandbox`` clear the refusals."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "sed '1e id' f",
+            "sed 's/a/b/e' f",
+            "sed -n 's/a/b/ep' f",
+            "sed -e p -e '1e id' f",
+            "sed --expression='1e id' f",
+            "sed -ne '$!e id' f",
+            "gsed 'e' f",  # runs the pattern space
+            "sed 's/[/]/x/e' f",  # a / in brackets does not end the regex
+            "sed -i 's/a/b/e' f",
+            "sed 'w /tmp/x' f",
+            "sed 's/a/b/w /tmp/x' f",
+            "sed '/x/W out' f",
+            "sed 'r /etc/shadow' f",
+            "sed '1R /etc/shadow' f",
+            "sed -i '' 'w /tmp/x' f",  # BSD sed: '' is the suffix, the next word the script
+            "sed -f script.sed f",
+            "sed --file=script.sed f",
+            "sed 'b x; e id' f",  # a label ends at ;
+            "sed 's/a/b/' -e '1e id' f",
+            "busybox sed '1e id' f",
+            "awk 'BEGIN{system(\"id\")}'",
+            "awk 'BEGIN { system (\"id\") }'",
+            "awk 'BEGIN{print | \"id\"}'",
+            "awk 'BEGIN{\"id\" | getline x}'",
+            "gawk 'BEGIN{\"id\" |& getline}'",
+            "gawk '@load \"x\"; BEGIN{}'",
+            'gawk \'BEGIN{f="system"; @f("id")}\'',
+            "awk -f prog.awk f",
+            "gawk -i lib.awk 'BEGIN{}'",
+            "mawk -W exec prog.awk",
+            "awk -e 'BEGIN{system(\"id\")}'",
+            "awk --sandbox 'BEGIN{system(\"id\")}'",  # BWK awk ignores --sandbox
+            "awk -S 'BEGIN{system(\"id\")}'",
+            "awk '{print > $1\".txt\"}' f",  # a file named only when awk runs
+            "man -P id ls",
+            "man -Pid ls",
+            "man --pager=id ls",
+            "man --pager id ls",
+            "man -Hid ls",
+            "man --html=id ls",
+            "man -C ./man.conf ls",
+            "MANPAGER=id man ls",
+            "PAGER=id man ls",
+            "env MANPAGER=id man ls",
+            "BROWSER=id man -H ls",
+            "MANOPT=-Pid man ls",
+            "LESSOPEN='|id %s' man ls",
+            "tcpdump -z id -w x.pcap",
+            "tcpdump -C 1 -zid -w x.pcap",
+            "tcpdump -w x.pcap -G 60 -z id",
+            "vim -c '!id' f",
+            "vim -c ':call system(\"id\")' f",
+            "vim -c 'lua os.execute(\"id\")' f",  # not only ! runs a command
+            "vim '+!id' f",
+            "vim --cmd '!id' f",
+            "vim -S session.vim f",
+            "vim -s keys.txt f",
+            "vim -u /tmp/vimrc f",
+            "vim -es f",
+            "nvim -l x.lua",
+            "ex f",
+            "vi -c '!id' f",
+            "tar -xPf a.tar",
+        ],
+    )
+    def test_a_filter_that_runs_a_command_is_refused_or_followed(self, command: str) -> None:
+        assert _verdict(command, _FILTERS) == "deny", command
+
+    @pytest.mark.parametrize(
+        ("command", "why"),
+        [
+            ("sed '1e id' f", "it runs a command from its script (sed e)"),
+            ("sed 'w /tmp/x' f", "it writes a file from its script (sed w)"),
+            ("sed 'r /etc/shadow' f", "it reads a file from its script (sed r)"),
+            ("sed -f s.sed f", "its -f reads a sed script the policy cannot see"),
+            ("sed 's/a/b/q' f", "its sed script cannot be read"),
+            ("awk 'BEGIN{system(\"id\")}'", "it runs inline code (awk system())"),
+            ("awk 'BEGIN{print | \"id\"}'", "it runs inline code (awk |)"),
+            ("awk -f p.awk", "its -f runs awk code the policy cannot see"),
+            ("awk 'BEGIN{print \"x}'", "its awk program cannot be read"),
+            ("man -C ./c ls", "its -C reads a config file the policy cannot see"),
+            ("vim -c '!id' f", "it runs editor commands (-c)"),
+            ("vim -u ./rc f", "its -u loads a vimrc the policy cannot see"),
+            ("ex f", "it reads editor commands from stdin (ex)"),
+        ],
+    )
+    def test_the_refusal_says_why(self, command: str, why: str) -> None:
+        decision = _FILTERS.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
+        assert why in decision.detail
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "sed -n 1p f",
+            "sed 's/a/b/' f",
+            "sed -E 's/(a|b)/c/g' f",
+            "sed -i 's/a/b/' README.md",
+            "sed -i.bak 's/a/b/' f",
+            "sed -i '' 's/a/b/' f",
+            "sed -ie 's/a/b/' f",  # -i's suffix is "e"
+            "sed '/^#/d;s/x/y/' f",
+            "sed '1a e id' f",  # text to append, not a command
+            "sed -n '/start/,/end/{p}' f",
+            "sed 'y/abc/xyz/' f",
+            "sed --sandbox 's/a/b/' f",
+            "sed --sandbox '1e id' f",  # GNU sed refuses e itself
+            "gsed --sa 'w x' f",
+            "awk '{print $1}' f",
+            "awk -F, '{print $2}' f",
+            "awk '/a|b/ {print}' f",
+            "awk '$1 > 5 {print}' f",
+            "awk '{print ($1 > 5)}' f",
+            "awk '{print > \"out.txt\"}' f",
+            "awk '{print > \"/dev/stderr\"}' f",
+            "awk 'a || b' f",
+            "awk -v x=1 '{print x / 2}' f",
+            "awk '{n++} END {print n}' f",
+            "gawk --sandbox '{print}' f",
+            "gawk --sandbox 'BEGIN{system(\"id\")}'",
+            "gawk -S 'BEGIN{print | \"id\"}'",
+            "gawk -W sandbox -f prog.awk f",
+            "man ls",
+            "man 1 ls",
+            "man -k printf",
+            "tcpdump -i lo",
+            "tcpdump -c 10 -w x.pcap port 80",
+            "vim f",
+            "vim +10 f",
+            "vim + f",
+            "vim +/pattern f",
+            "vim -u NONE f",
+            "vim -R f",
+            "vim -d a b",
+            "vim -Tscreen f",
+            "tar -xf a.tar",
+        ],
+    )
+    def test_ordinary_commands_are_still_allowed(self, command: str) -> None:
+        assert _verdict(command, _FILTERS) == "allow", command
+
+    def test_an_awk_output_file_is_checked_as_a_write(self) -> None:
+        decision = _FILTERS.decide("awk '{print > \"/etc/passwd\"}' f")
+        assert (decision.verdict, decision.rule) == ("deny", "redirect /etc/*")
+
+    def test_a_program_variable_is_judged_as_the_program_it_names(self) -> None:
+        assert _verdict("PAGER=cat man ls", ShellCommandPolicy(allow=("man *", "cat"))) == "allow"
+        assert _verdict("PAGER=cat man ls", ShellCommandPolicy(allow=("man *",))) == "deny"
+        assert _verdict("PAGER= man ls", ShellCommandPolicy(allow=("man *",))) == "allow"
+        assert "`id`" in ShellCommandPolicy(allow=("git *",)).decide("EDITOR=id git commit").detail
+        # set for the commands after it, when the shell has it exported already
+        assert _verdict("ls; PAGER=id", ShellCommandPolicy(allow=("ls",))) == "deny"
+        assert _verdict("PAGER=id", ShellCommandPolicy(allow=("ls",))) == "deny"
+
+    def test_a_launched_pager_is_judged_by_its_own_rules(self) -> None:
+        line = 'man -P "less -R" ls'
+        assert _verdict(line, ShellCommandPolicy(allow=("man *", "less *"))) == "allow"
+        assert _verdict(line, ShellCommandPolicy(allow=("man *",))) == "deny"
+        assert (
+            _verdict("tcpdump -z gzip -C 1 -w x", ShellCommandPolicy(allow=("tcpdump *", "gzip")))
+            == "allow"
+        )
+
+
+class TestTarContainment:
+    """0.10.40: the shell tar options that let a member leave the directory are refused
+    (node-tar's 2 Dec 2026 advisories, GHSA-mhqm-9wj8-w7r4 and others, are bugs inside the
+    library, out of a tool-call guard's view; this is shell tar only)."""
+
+    @pytest.mark.parametrize(
+        ("command", "why"),
+        [
+            ("tar -xPf a.tar", "its -P keeps"),
+            ("tar -x -P -f a.tar", "its -P keeps"),
+            ("tar xPf a.tar", "its -P keeps"),
+            ("tar --absolute-names -xf a.tar", "its -P keeps"),
+            ("tar --abs -xf a.tar", "its -P keeps"),
+            ("bsdtar --insecure -xf a.tar", "its -P keeps"),
+            ("tar -cPf a.tar /etc/hosts", "its -P keeps"),
+            ("tar --transform='s,^,/,' -xf a.tar", "absolute path or .."),
+            ("tar --xform 's,^,../,' -xf a.tar", "absolute path or .."),
+            ("tar --transform='s/a/b/;s,x,a/../..,' -xf a.tar", "absolute path or .."),
+            ("tar -s ',^,../,' -xf a.tar", "absolute path or .."),  # bsdtar's -s
+            ("bsdtar -s ',^,/,' -xf a.tar", "absolute path or .."),
+            ("bsdtar -s 'garbage' -xf a.tar", "cannot be read"),
+            ("tar --transform=garbage -xf a.tar", "cannot be read"),
+            ("tar xsf ',^,/,' a.tar", "renaming"),
+        ],
+    )
+    def test_an_option_that_leaves_the_directory_is_refused(self, command: str, why: str) -> None:
+        decision = _FILTERS.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
+        assert why in decision.detail
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "tar -xf a.tar",
+            "tar -czf a.tgz dir",
+            "tar xzf a.tgz",
+            "tar --transform='s,^,pkg/,' -czf a.tgz dir",
+            "tar -xsf a.tar",  # GNU tar's -s is --same-order
+            "gtar xsf a.tar",
+            "tar -xf a.tar -- -P",  # after --, a member name
+        ],
+    )
+    def test_ordinary_extraction_is_still_allowed(self, command: str) -> None:
+        assert _verdict(command, _FILTERS) == "allow", command
+
+
+class TestFilterScriptReaders:
+    """The readers behind the filter refusals (``_filter_scripts``), as GNU sed 4.10 and
+    awk read the same text."""
+
+    @pytest.mark.parametrize(
+        ("script", "found"),
+        [
+            ("1e id", {"e"}),
+            ("s/a/b/ge", {"e"}),
+            ("s|a|b|;e", {"e"}),
+            ("w /tmp/x", {"w"}),
+            ("s/a/b/w f", {"w"}),
+            ("r foo", {"r"}),
+            ("b x; e id\n:x", {"e"}),
+            ("1a foo; e id", set()),
+            ("/a/Ip;$!N", set()),
+            ("0,/a/s//Q/", set()),
+            ("1~2p;2,+1d;/x/,~4p", set()),
+            ("{p};p", set()),
+            ("y/ab/cd/;p", set()),
+            ("s/[/]/x/", set()),
+            ("p # e id", set()),
+        ],
+    )
+    def test_sed_commands(self, script: str, found: set[str]) -> None:
+        from agent_airlock._filter_scripts import sed_commands
+
+        assert sed_commands(script) == found
+
+    @pytest.mark.parametrize("script", ["{p}p", "s/a/b", "s/a/b/q", "k", "1,", "\\", "s/[a/b/"])
+    def test_a_sed_script_gnu_sed_refuses_raises(self, script: str) -> None:
+        from agent_airlock._filter_scripts import sed_commands
+
+        with pytest.raises(ValueError):
+            sed_commands(script)
+
+    @pytest.mark.parametrize(
+        ("program", "runs", "writes", "unplaced"),
+        [
+            ('BEGIN{system("id")}', "system()", (), False),
+            ('{print | "id"}', "|", (), False),
+            ('"id" | getline', "|", (), False),
+            ("{print $1}", None, (), False),
+            ("/a|b/ {print}", None, (), False),
+            ("$1 > 5 {print}", None, (), False),
+            ('{print > "out.txt"}', None, ("out.txt",), False),
+            ('{print >> "f"; y = a > b}', None, ("f",), False),
+            ('{print $1 > $2".txt"}', None, (), True),
+            ('{printf("%d", x) > "/dev/stderr"}', None, ("/dev/stderr",), False),
+            ("{x = a / b / c}", None, (), False),
+            ('@include "x"', "@", (), False),
+            ("# system(1)\n{print}", None, (), False),
+            ('{print "system(1) | x"}', None, (), False),
+        ],
+    )
+    def test_awk_effects(
+        self, program: str, runs: str | None, writes: tuple[str, ...], unplaced: bool
+    ) -> None:
+        from agent_airlock._filter_scripts import AwkEffects, awk_effects
+
+        assert awk_effects(program) == AwkEffects(runs, writes, unplaced)
+
+    @pytest.mark.parametrize("program", ['{print "x}', "/abc", '{print "a\nb"}'])
+    def test_an_unterminated_awk_program_raises(self, program: str) -> None:
+        from agent_airlock._filter_scripts import awk_effects
+
+        with pytest.raises(ValueError):
+            awk_effects(program)
+
+    def test_substitution_replacements(self) -> None:
+        from agent_airlock._filter_scripts import substitution_replacements as replacements
+
+        assert replacements("s,^,/,", leading_s=True) == ["/"]
+        assert replacements("s,^,../,;s/a/b/g", leading_s=True) == ["../", "b"]
+        assert replacements("s/a/\\/x/", leading_s=True) == ["/x"]
+        assert replacements("/^/\\//", leading_s=False) == ["/"]
+        assert replacements("s/(a)/\\1/", leading_s=True) == ["\\1"]
+        for bad, leading_s in [("x/a/b/", True), ("s/a", True), ("", True), ("/a/b/c d", False)]:
+            with pytest.raises(ValueError):
+                replacements(bad, leading_s=leading_s)
