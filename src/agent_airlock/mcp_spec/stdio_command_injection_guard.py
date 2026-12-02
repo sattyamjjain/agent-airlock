@@ -14,7 +14,25 @@ injection path. This guard fails-closed on:
    cwd allowlist), OR
 4. A ``command`` or ``args`` the guard cannot read: anything but a
    string or a sequence of strings (v0.10.24; such a field used to be
-   skipped, so nothing in it was checked).
+   skipped, so nothing in it was checked), OR
+5. A ``%NAME%`` or ``!NAME!`` expansion in an element when the command is
+   a Windows batch file (``.cmd`` / ``.bat``) or ``cmd`` itself (v0.10.40,
+   below).
+
+Batch-file expansion (v0.10.40)
+-------------------------------
+Windows runs a ``.cmd`` or ``.bat`` file through ``cmd.exe``, which expands
+``%NAME%`` (and ``!NAME!`` under delayed expansion) in the arguments after
+this guard has read them. Substring and substitution forms
+(``%PATH:~0,1%``, ``%NAME:a=b%``) can build a metacharacter the metachar
+scan never saw, so ``run.cmd`` given ``%COMSPEC%`` or ``%PATH:~0,1%calc``
+was allowed. For a batch target such an element is refused
+(``DENY_BATCH_EXPANSION``); a lone ``%`` (``100%``, ``50% off``) is not an
+expansion. cross-spawn's CVE-2026-137199 (GHSA-ghv9-86vm-4v8m) is Windows
+batch-file command injection; its advisory body was not read, so this check
+is not claimed to match it. The check keys on the command as given: a bare
+``npx`` that Windows resolves to ``npx.cmd`` through ``PATHEXT`` is not
+recognised.
 
 Stop-parsing tokens (CVE-2026-19591)
 ------------------------------------
@@ -70,6 +88,7 @@ from __future__ import annotations
 
 import enum
 import os
+import re
 import shlex
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -102,6 +121,14 @@ DEFAULT_SHELL_METACHARS: frozenset[str] = frozenset(
 # See the module docstring and CVE-2026-19591.
 DEFAULT_STOP_PARSING_TOKENS: frozenset[str] = frozenset({"--%"})
 
+#: ``cmd.exe``'s expansions: ``%NAME%`` (``%NAME:~a,b%`` and ``%NAME:x=y%`` included) and,
+#: under delayed expansion, ``!NAME!``. A name starts with no whitespace, so ``50% to 60%``
+#: and ``Hello! World!`` are text.
+_BATCH_EXPANSION = re.compile(r"%[^%\s:]+(?::[^%]*)?%|![^!\s:]+(?::[^!]*)?!")
+#: Programs that read their arguments through ``cmd.exe``.
+_BATCH_SUFFIXES = (".cmd", ".bat")
+_BATCH_SHELLS = frozenset({"cmd", "cmd.exe"})
+
 
 class StdioCommandInjectionVerdict(str, enum.Enum):
     """Stable reason codes for :class:`StdioCommandInjectionDecision`."""
@@ -116,6 +143,7 @@ class StdioCommandInjectionVerdict(str, enum.Enum):
     # is part of the public wire contract (``decision.verdict.value``).
     DENY_STOP_PARSING_TOKEN = "deny_stop_parsing_token"  # nosec B105
     DENY_UNINSPECTABLE = "deny_uninspectable"
+    DENY_BATCH_EXPANSION = "deny_batch_expansion"
 
 
 @dataclass(frozen=True)
@@ -311,6 +339,28 @@ class StdioCommandInjectionGuard:
                     matched_path=None,
                 )
 
+        # 1b) A batch file's arguments go through cmd.exe, which expands %NAME% and
+        #     !NAME! after this check: refuse an expansion there (v0.10.40).
+        if _runs_through_cmd(args):
+            for value in self._argv_strings(args):
+                match = _BATCH_EXPANSION.search(value)
+                if match is not None:
+                    logger.warning(
+                        "stdio_command_injection_batch_expansion",
+                        expansion=match.group(0)[0],
+                    )
+                    return StdioCommandInjectionDecision(
+                        allowed=False,
+                        verdict=StdioCommandInjectionVerdict.DENY_BATCH_EXPANSION,
+                        detail=(
+                            f"argv element holds the cmd.exe expansion {match.group(0)!r} and "
+                            f"the command is a batch file: cmd.exe expands this after the "
+                            f"check; pass the value through env"
+                        ),
+                        matched_metachar=match.group(0)[0],
+                        matched_path=None,
+                    )
+
         # 2) If the operator opted into the traversal check, inspect
         #    each argv element that looks like a path.
         if self._cwd_allowlist:
@@ -424,6 +474,21 @@ def _unreadable_argv_field(args: Mapping[str, Any]) -> tuple[str, object] | None
             continue
         return key, value
     return None
+
+
+def _runs_through_cmd(args: Mapping[str, Any]) -> bool:
+    """Whether the command is a batch file or ``cmd`` itself, by the name of its program:
+    the first element of a list ``command``, or a string ``command`` whole and as its first
+    shell word. Windows drops a name's trailing dots and spaces, and ignores case."""
+    command = args.get("command")
+    head = command[0] if isinstance(command, (list, tuple)) and command else command
+    if not isinstance(head, str):
+        return False
+    for spelled in {head, *_shell_tokens(head)[:1]}:
+        name = re.split(r"[\\/]", spelled.strip().strip('"'))[-1].rstrip(". ").lower()
+        if name in _BATCH_SHELLS or name.endswith(_BATCH_SUFFIXES):
+            return True
+    return False
 
 
 def _shell_tokens(line: str) -> list[str]:
