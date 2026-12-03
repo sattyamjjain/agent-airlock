@@ -80,7 +80,7 @@ rest is opt-in.
 
 ### Irreversible actions
 
-These stop a call that passes validation but should not run yet, or should not run twice.
+These stop a call that passes validation but should not run yet, or twice.
 
 - `SecurityPolicy(escalate_tools=..., approver=...)` asks your approver before a matching
   tool runs, and the approval covers that call's exact arguments only. A denial, no answer
@@ -109,10 +109,10 @@ Both run before any argument is read:
   never from tool arguments. It warns by default; `token_audience_mode="deny"` refuses a
   token issued to another application, the bug in
   [CVE-2026-115413](https://github.com/awslabs/mcp/security/advisories/GHSA-4prq-p2x5-w9fh).
-- **Startup hooks.** On by default (`startup_hook_check="warn"`): once per process, it lists
-  the interpreter's executable `.pth` lines and `sitecustomize` / `usercustomize`, passes
-  setuptools', virtualenv's and the interpreter's own, and warns about the rest; `"deny"`
-  refuses the calls its config guards while one is not allowlisted.
+- **Startup hooks.** On by default (`startup_hook_check="warn"`): once per process, it warns
+  about each executable `.pth` line and `sitecustomize` / `usercustomize` except
+  setuptools', virtualenv's and the interpreter's own; `"deny"` refuses the calls its config
+  guards while one is not allowlisted.
 
 Details: [Token audience and startup hooks](docs/guide/token-audience-and-startup-hooks.md).
 
@@ -120,8 +120,8 @@ Details: [Token audience and startup hooks](docs/guide/token-audience-and-startu
 
 [Nine MCP server CVEs](docs/guide/shell-and-installer-arguments.md#the-cves) share one shape:
 a string argument of an ordinary tool reaches a shell or a package installer on the server.
-`ToolArgSinkGuard`, off by default, reads those arguments on the call path, before they reach
-a server that builds a command line:
+`ToolArgSinkGuard`, off by default, reads those arguments on the call path, before the server
+sees them:
 
 ```python
 from agent_airlock import Airlock, SecurityPolicy, ToolArgSinkGuard
@@ -134,10 +134,10 @@ def check_issue(repo: str, version: str = "1.4.4") -> str:
     return f"checked {repo}"
 ```
 
-`repo="x; id"` is refused, and so is a `version` that is not a bare PEP 440 or npm semver
-version. Details: [Shell and installer arguments](docs/guide/shell-and-installer-arguments.md).
+`repo="x; id"` is refused, as is a `version` that is not bare PEP 440 or npm semver.
+Details: [Shell and installer arguments](docs/guide/shell-and-installer-arguments.md).
 
-`dispatch_args` covers an argument that names a function the tool then calls. Agno's
+`dispatch_args` covers an argument that names a function the tool calls. Agno's
 PandasTools passed `read_pickle` to `getattr(pandas, ...)` that way
 ([CVE-2026-119050](https://nvd.nist.gov/vuln/detail/CVE-2026-119050)): no shell syntax for the
 check above to see. `ToolArgSinkGuard(dispatch_args={"operation": ("head", "describe")})`
@@ -196,6 +196,8 @@ that airlock blocks (row 6 above).
 - A ledger approval binds to the tool and argument digest, not to an agent
   ([guide](docs/guide/bound-approvals.md#what-this-does-not-do)).
 - The startup-hook check reports hooks that already ran; it cannot stop them.
+- `SSRFEgressGuard` admits only http(s) and ws(s) by default and checks addresses once:
+  connect to its `checked_ips`, or a re-resolving client can be rebound ([details](docs/getting-started/configuration.md#ssrfegressguard-schemes-and-the-addresses-it-checked)).
 - No benchmark row uses an adaptive attacker ([`BENCHMARK.md`](BENCHMARK.md)).
 - ASI10 Rogue Agents is monitor-only, with no quarantine primitive
   ([coverage](docs/owasp-agentic-2026-coverage.md)).

@@ -26,12 +26,25 @@ recognise but the OS resolver / HTTP client happily connects to:
 
 This guard closes the class. It DENIES by default and FAILS CLOSED: every
 candidate target is reduced to its canonical IP(s) — decoding the alternate
-encodings above and **resolving hostnames via DNS at check time** (so a
-rebind that flips a record to loopback is caught at connect time, not just at
-parse time) — and any IP in a loopback / link-local / metadata / unspecified
-range, or an RFC1918 private range not on the operator allow-list, is refused
-*before* the fetch executes. A hostname that cannot be resolved is refused
-(fail-closed) unless the operator opts out.
+encodings above and **resolving hostnames via DNS at check time** — and any IP in a
+loopback / link-local / metadata / unspecified range, or an RFC1918 private range not
+on the operator allow-list, is refused *before* the fetch executes. A hostname that
+cannot be resolved, or resolves to no address, is refused (fail-closed) unless the
+operator opts out.
+
+Two rules since 0.10.41:
+
+- **Web schemes only.** A URL whose scheme is not ``http``, ``https``, ``ws`` or ``wss``
+  is refused (``DENY_SCHEME``) unless ``allow_schemes`` names it. ``gopher://``,
+  ``dict://``, ``ldap://``, ``ftp://`` and ``tftp://`` name a host like a web URL and
+  reach a service an address check knows nothing about: anymd's ``read_pdf`` checked
+  neither address nor scheme (CVE-2026-75519, CWE-918). A scheme with no host
+  (``file:``, ``netdoc:``, ``jar:``) stays ``DENY_NO_HOST``.
+- **The check covers the addresses it checked, nothing else.** An allowed decision lists
+  them in ``checked_ips``. A client that resolves the name again before it connects can
+  get another answer (DNS rebinding: a public address for the check, 127.0.0.1 for the
+  fetch), and this guard cannot see that lookup. Connect to one of ``checked_ips``, or
+  hand them to the client's resolver.
 
 Composition
 -----------
@@ -50,6 +63,7 @@ from __future__ import annotations
 
 import enum
 import ipaddress
+import re
 import socket
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -57,7 +71,11 @@ from urllib.parse import urlparse
 
 from ._log import structlog
 from .exceptions import AirlockError
-from .network import authority_has_differential, is_blocked_ipv6_range
+from .network import (
+    _normalized_schemes,
+    authority_has_differential,
+    is_blocked_ipv6_range,
+)
 from .safe_types import _CANONICAL_METADATA_IPS
 
 logger = structlog.get_logger("agent-airlock.ssrf_egress_guard")
@@ -97,6 +115,7 @@ class SSRFEgressVerdict(str, enum.Enum):
     DENY_UNRESOLVABLE = "deny_unresolvable"
     DENY_NO_HOST = "deny_no_host"
     DENY_MALFORMED_AUTHORITY = "deny_malformed_authority"
+    DENY_SCHEME = "deny_scheme"
 
 
 @dataclass(frozen=True)
@@ -110,14 +129,22 @@ class SSRFEgressDecision:
         allowed: True iff the target is safe to fetch. False = fail-closed.
         verdict: A stable :class:`SSRFEgressVerdict` value.
         host: The literal host extracted from the URL (as written).
-        resolved_ip: The canonical IP the host reduced to that tripped the
-            rule (``None`` when allowed or no host).
+        resolved_ip: On a denial, the canonical IP that tripped the rule; on an
+            allowed IP literal, that IP; ``None`` for an allowed host name, a refused
+            scheme or no host.
         encoding: How ``host`` encoded that IP (``"hex_ipv4"`` /
             ``"decimal_ipv4"`` / ``"octal_ipv4"`` / ``"short_ipv4"`` /
             ``"canonical"`` / ``"dns"``), or ``None``.
         explain: A 3-line audit trace (rule / resolved IP / encoding) on a
             denial — so every deny is explainable.
         fix_hints: Operator/LLM-actionable remediation hints.
+        checked_ips: On an allow, every canonical address the guard checked (V0.10.41):
+            the IP literal, or each address the host name resolved to. Connect to one
+            of these, or pass them to the client's resolver: a client that resolves
+            the name again can be handed another address (DNS rebinding) that this
+            check never saw. Empty on a denial, and on an allow that checked no
+            address (``deny_on_resolution_failure=False`` admitting a host that did not
+            resolve, or an allowlisted name that did not resolve).
     """
 
     allowed: bool
@@ -127,6 +154,7 @@ class SSRFEgressDecision:
     encoding: str | None = None
     explain: list[str] = field(default_factory=list)
     fix_hints: list[str] = field(default_factory=list)
+    checked_ips: tuple[str, ...] = ()
 
 
 class SSRFEgressBlocked(AirlockError):
@@ -244,8 +272,10 @@ def _blocked_reason(ip: _IPv4 | _IPv6) -> tuple[SSRFEgressVerdict, str] | None:
     return None
 
 
-# URL-ish argument detection for the recursive arg scan.
-_URL_SCHEMES = ("http://", "https://", "ws://", "wss://", "ftp://", "gopher://")
+#: A string the recursive argument scan checks: it starts with a scheme and ``//``, the
+#: scheme possibly wrapping another (``jar:http://``). Until 0.10.41 the scan read six
+#: schemes only, so ``dict://`` or ``ldap://`` in an argument was never checked at all.
+_URL_SHAPED = re.compile(r"[a-z][a-z0-9+.-]*:(?:[a-z][a-z0-9+.-]*:)*//", re.IGNORECASE)
 
 
 class SSRFEgressGuard:
@@ -265,12 +295,26 @@ class SSRFEgressGuard:
         resolver: Hostname → list-of-IP-strings resolver. Defaults to the
             system resolver. Inject a stub to test DNS-rebinding handling.
         deny_on_resolution_failure: When True (default), a hostname that
-            cannot be resolved is refused (fail-closed). Set False to allow
-            unresolvable hosts through to the client's own error handling.
+            cannot be resolved, or resolves to no address, is refused (fail-closed).
+            Set False to allow unresolvable hosts through to the client's own error
+            handling; such an allow carries no ``checked_ips``.
         advisory: Advisory / CVE id surfaced in deny ``fix_hints``.
+        allow_schemes: The URL schemes :meth:`check_url` admits (V0.10.41),
+            case-insensitive. ``None`` (default) admits ``http``, ``https``, ``ws`` and
+            ``wss``; a value replaces that set, so ``("ftp",)`` admits ``ftp`` and
+            refuses ``http``. Name every scheme the tool needs. A bare host or a
+            ``//host`` target has no scheme and is not judged by this list.
+
+    Rebinding: the guard resolves a host name when it checks it, and an allowed
+    decision lists what it checked in ``checked_ips``. Connect to one of those
+    addresses (or give them to your HTTP client's resolver). A client that resolves
+    the name again after the allow can be handed another address, and nothing this
+    guard checked covers it. An allow from :meth:`check` carries no ``checked_ips``;
+    call :meth:`check_url` on the URL you fetch.
 
     Raises:
-        TypeError: ``allow_internal_hosts`` is a bare ``str``.
+        TypeError: ``allow_internal_hosts`` or ``allow_schemes`` is a bare ``str``, or
+            ``allow_schemes`` holds something that is not a ``str``.
     """
 
     def __init__(
@@ -280,6 +324,7 @@ class SSRFEgressGuard:
         resolver: Resolver | None = None,
         deny_on_resolution_failure: bool = True,
         advisory: str | None = "CVE-2026-47390",
+        allow_schemes: Iterable[str] | None = None,
     ) -> None:
         if isinstance(allow_internal_hosts, str):
             raise TypeError(
@@ -289,6 +334,7 @@ class SSRFEgressGuard:
         self._allow_hosts: frozenset[str] = frozenset(
             h.strip().lower() for h in (allow_internal_hosts or ())
         )
+        self._allow_schemes = _normalized_schemes(allow_schemes, field_name="allow_schemes")
         self._resolver = resolver or _default_resolver
         self._deny_on_resolution_failure = deny_on_resolution_failure
         self._advisory = advisory
@@ -297,6 +343,11 @@ class SSRFEgressGuard:
     def allow_internal_hosts(self) -> frozenset[str]:
         """The normalized internal-host allow-list."""
         return self._allow_hosts
+
+    @property
+    def allow_schemes(self) -> frozenset[str]:
+        """The URL schemes :meth:`check_url` admits, lower-cased."""
+        return self._allow_schemes
 
     def check_url(self, url: str) -> SSRFEgressDecision:
         """Decide whether ``url`` is a safe outbound target.
@@ -327,7 +378,7 @@ class SSRFEgressGuard:
                     "character in the host."
                 ),
             )
-        host = self._extract_host(url)
+        scheme, host = self._split_target(url)
         if not host:
             return SSRFEgressDecision(
                 allowed=False,
@@ -340,6 +391,10 @@ class SSRFEgressGuard:
                 ],
                 fix_hints=self._hints("Provide an explicit http(s) URL with a host."),
             )
+        # Before the allowlist and before any lookup: gopher:// to an allowlisted internal
+        # host is the request this rule exists to refuse (CVE-2026-75519 class).
+        if scheme is not None and scheme not in self._allow_schemes:
+            return self._deny_scheme(url, host, scheme)
 
         host_l = host.strip().lower()
         # Explicit operator escape hatch — the written host is trusted. The hatch is for
@@ -348,14 +403,14 @@ class SSRFEgressGuard:
         # it); a *name* on the allowlist is resolved first and refused if any address is
         # the metadata address (CVE-2026-120492 class).
         if host_l in self._allow_hosts:
-            if _decode_literal_ip(host) is None:
-                metadata = self._allowlisted_host_resolves_to_metadata(host)
-                if metadata is not None:
-                    return metadata
+            literal_ip = _decode_literal_ip(host)
+            if literal_ip is None:
+                return self._allowlisted_name(host)
             return SSRFEgressDecision(
                 allowed=True,
                 verdict=SSRFEgressVerdict.ALLOW_HOST_ALLOWLISTED,
                 host=host,
+                checked_ips=(str(literal_ip[0]),),
             )
 
         literal = _decode_literal_ip(host)
@@ -373,23 +428,8 @@ class SSRFEgressGuard:
             # ValueError covers UnicodeError, which the IDNA codec raises for an empty or
             # over-long label (``a..b.example``): no resolver can answer for such a host,
             # so it takes the unresolvable branch instead of escaping as an exception.
-            if not self._deny_on_resolution_failure:
-                return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW, host=host)
-            return SSRFEgressDecision(
-                allowed=False,
-                verdict=SSRFEgressVerdict.DENY_UNRESOLVABLE,
-                host=host,
-                encoding="dns",
-                explain=[
-                    "rule=unresolvable: host did not resolve; failing closed",
-                    f"resolved_ip=<none> (host {host!r}, error {exc})",
-                    "encoding=dns",
-                ],
-                fix_hints=self._hints(
-                    f"{host!r} could not be resolved; an SSRF guard refuses "
-                    "unverifiable targets by default.",
-                ),
-            )
+            return self._unresolvable(host, f"error {exc}")
+        checked: list[str] = []
         for addr in addrs:
             # A resolved address is canonical, but a rebind could hand back an
             # alternate encoding too — decode defensively.
@@ -397,23 +437,59 @@ class SSRFEgressGuard:
             if decoded is None:
                 continue
             ip, _enc = decoded
-            if str(ip) in self._allow_hosts:
-                continue
-            blocked = _blocked_reason(ip)
-            if blocked is not None:
-                verdict, reason = blocked
-                return self._deny(host, ip, "dns", verdict, reason)
-        return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW, host=host)
+            if str(ip) not in self._allow_hosts:
+                blocked = _blocked_reason(ip)
+                if blocked is not None:
+                    verdict, reason = blocked
+                    return self._deny(host, ip, "dns", verdict, reason)
+            checked.append(str(ip))
+        if not checked:
+            # An empty answer, or none an address: nothing was checked, so an allow would
+            # cover whatever the client's own lookup returns. Until 0.10.41 this allowed.
+            return self._unresolvable(host, "it resolved to no address")
+        return SSRFEgressDecision(
+            allowed=True,
+            verdict=SSRFEgressVerdict.ALLOW,
+            host=host,
+            checked_ips=tuple(dict.fromkeys(checked)),
+        )
+
+    def _unresolvable(self, host: str, why: str) -> SSRFEgressDecision:
+        """``DENY_UNRESOLVABLE``, or an allow that checked nothing when the operator opted out."""
+        if not self._deny_on_resolution_failure:
+            return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW, host=host)
+        return SSRFEgressDecision(
+            allowed=False,
+            verdict=SSRFEgressVerdict.DENY_UNRESOLVABLE,
+            host=host,
+            encoding="dns",
+            explain=[
+                "rule=unresolvable: host did not resolve; failing closed",
+                f"resolved_ip=<none> (host {host!r}, {why})",
+                "encoding=dns",
+            ],
+            fix_hints=self._hints(
+                f"{host!r} could not be resolved; an SSRF guard refuses "
+                "unverifiable targets by default.",
+            ),
+        )
 
     def _decide_ip(self, host: str, ip: _IPv4 | _IPv6, encoding: str) -> SSRFEgressDecision:
         if str(ip) in self._allow_hosts:
             return SSRFEgressDecision(
-                allowed=True, verdict=SSRFEgressVerdict.ALLOW_HOST_ALLOWLISTED, host=host
+                allowed=True,
+                verdict=SSRFEgressVerdict.ALLOW_HOST_ALLOWLISTED,
+                host=host,
+                checked_ips=(str(ip),),
             )
         blocked = _blocked_reason(ip)
         if blocked is None:
             return SSRFEgressDecision(
-                allowed=True, verdict=SSRFEgressVerdict.ALLOW, host=host, resolved_ip=str(ip)
+                allowed=True,
+                verdict=SSRFEgressVerdict.ALLOW,
+                host=host,
+                resolved_ip=str(ip),
+                checked_ips=(str(ip),),
             )
         verdict, reason = blocked
         return self._deny(host, ip, encoding, verdict, reason)
@@ -426,7 +502,10 @@ class SSRFEgressGuard:
                 (values may nest dicts / lists). ``None`` = nothing to check.
 
         Returns:
-            The first denying :class:`SSRFEgressDecision`, else an allow.
+            The first denying :class:`SSRFEgressDecision`, else an allow. A value is
+            checked when it starts with a scheme and ``//`` (any scheme since 0.10.41).
+            The allow carries no ``checked_ips``: to pin the addresses for a fetch, call
+            :meth:`check_url` on the URL you fetch.
         """
         if args is None:
             return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW)
@@ -444,25 +523,59 @@ class SSRFEgressGuard:
 
     # -- internals --------------------------------------------------------
 
-    def _extract_host(self, url: str) -> str | None:
+    def _split_target(self, url: str) -> tuple[str | None, str | None]:
+        """``(scheme, host)`` of ``url``: the scheme lower-cased, ``None`` when there is none.
+
+        A target with no ``://`` is a bare ``host[:port][/path]`` (``//`` is prepended, so
+        ``localhost:8080`` is not read as the scheme ``localhost``) and has no scheme, nor
+        has a scheme-relative ``//host``. Scheme and host come from one parse.
+        """
         url = url.strip()
         if "://" not in url and not url.startswith("//"):
-            # Treat a bare host[:port][/path] as a host.
             url = "//" + url
         try:
             parsed = urlparse(url)
+            host = parsed.hostname
         except ValueError:
-            return None
-        return parsed.hostname
+            return None, None
+        return (parsed.scheme or None), host
 
-    def _allowlisted_host_resolves_to_metadata(self, host: str) -> SSRFEgressDecision | None:
-        """For a *name* on the allowlist, refuse if it resolves to the metadata address.
+    def _extract_host(self, url: str) -> str | None:
+        return self._split_target(url)[1]
 
-        Returns a ``DENY_METADATA`` decision when any resolved address is the cloud
-        metadata address (IPv4 IMDS or the IPv6 ``fd00:ec2::254``); ``None`` when every
-        address is something else (the caller then keeps ``ALLOW_HOST_ALLOWLISTED`` — the
-        escape hatch is for private ranges). A resolution failure keeps the allow, with an
-        explain line, since the hatch named this host explicitly.
+    def _deny_scheme(self, url: str, host: str, scheme: str) -> SSRFEgressDecision:
+        admitted = ", ".join(sorted(self._allow_schemes)) or "none"
+        logger.warning(
+            "ssrf_egress_scheme_blocked", scheme=scheme, host=host, advisory=self._advisory
+        )
+        return SSRFEgressDecision(
+            allowed=False,
+            verdict=SSRFEgressVerdict.DENY_SCHEME,
+            host=host,
+            explain=[
+                f"rule=deny_scheme: scheme {scheme!r} is not one this guard admits "
+                f"(allow_schemes: {admitted}) — egress denied",
+                f"target={url!r}",
+                "encoding=n/a",
+            ],
+            fix_hints=self._hints(
+                f"{scheme}:// is not a web scheme. A fetch tool that follows it reaches a "
+                "service an address check knows nothing about (gopher:// and dict:// "
+                "write raw bytes to Redis or memcached); anymd's read_pdf checked neither "
+                "address nor scheme (CVE-2026-75519). Use an http(s) URL.",
+                f"If this tool must speak {scheme}, pass allow_schemes with every scheme "
+                "it needs; the address checks still apply.",
+            ),
+        )
+
+    def _allowlisted_name(self, host: str) -> SSRFEgressDecision:
+        """The decision for a host *name* on the allowlist (the written host is trusted).
+
+        Refused (``DENY_METADATA``) when any resolved address is the cloud metadata
+        address (IPv4 IMDS or the IPv6 ``fd00:ec2::254``): the escape hatch is for private
+        ranges. Otherwise ``ALLOW_HOST_ALLOWLISTED`` with the resolved addresses in
+        ``checked_ips``. A resolution failure keeps the allow, with an explain line and no
+        ``checked_ips``, since the hatch named this host explicitly.
         """
         try:
             addrs = self._resolver(host)
@@ -477,11 +590,13 @@ class SSRFEgressGuard:
                     "encoding=dns",
                 ],
             )
+        checked: list[str] = []
         for addr in addrs:
             decoded = _decode_literal_ip(addr)
             if decoded is None:
                 continue
             ip, _enc = decoded
+            checked.append(str(ip))
             if _is_metadata_ip(ip):
                 logger.warning(
                     "ssrf_egress_allowlisted_host_rebind_metadata",
@@ -507,7 +622,12 @@ class SSRFEgressGuard:
                         "fixed non-metadata address."
                     ),
                 )
-        return None
+        return SSRFEgressDecision(
+            allowed=True,
+            verdict=SSRFEgressVerdict.ALLOW_HOST_ALLOWLISTED,
+            host=host,
+            checked_ips=tuple(dict.fromkeys(checked)),
+        )
 
     def _deny(
         self,
@@ -557,7 +677,7 @@ def _iter_url_candidates(value: object) -> list[str]:
     def _walk(v: object) -> None:
         if isinstance(v, str):
             low = v.strip().lower()
-            if any(low.startswith(s) for s in _URL_SCHEMES):
+            if _URL_SHAPED.match(low):
                 out.append(v.strip())
         elif isinstance(v, Mapping):
             for sub in v.values():

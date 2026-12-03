@@ -91,7 +91,7 @@ from ._filter_scripts import awk_effects, sed_commands, substitution_replacement
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
-from .safe_types import PERSISTENCE_DENY_PATTERNS
+from .safe_types import AGENT_CONFIG_DENY_PATTERNS, PERSISTENCE_DENY_PATTERNS
 
 __all__ = ["ShellCommandDecision", "ShellCommandPolicy", "ShellVerdict"]
 
@@ -416,12 +416,17 @@ def _anywhere(pattern: str) -> tuple[str, ...]:
     return (pattern, f"*/{pattern}")
 
 
-#: Where a redirection may not write: devices, system configuration and binaries, and the
-#: places that start a program again with nobody asking, which ``SafePath`` refuses too
+#: Where a redirection may not write: devices, system configuration and binaries, the
+#: places that start a program again with nobody asking, and the files a coding agent, an
+#: IDE or git reads as something to run, which ``SafePath`` refuses too
 #: (``safe_types.PERSISTENCE_DENY_PATTERNS``: shell start files, cron, launchd, systemd,
-#: sshd's keys, Python's startup hooks). Globs, matched whatever the case (``*`` crosses
-#: ``/``) against the target after ``posixpath.normpath``. Until 0.10.36 the last group was
-#: five names under ``~``: ``~/.zprofile`` and ``/root/.bashrc`` were written.
+#: sshd's keys, Python's startup hooks; ``safe_types.AGENT_CONFIG_DENY_PATTERNS``:
+#: ``.mcp.json``, ``.claude/settings.json``, ``.vscode/tasks.json``, ``~/.gitconfig``, and
+#: since 0.10.41 ``.git/hooks/*``, ``.git/config`` and ``.husky/*``). Globs, matched whatever
+#: the case (``*`` crosses ``/``) against the target after ``posixpath.normpath``. Until
+#: 0.10.36 the persistence group was five names under ``~``: ``~/.zprofile`` and
+#: ``/root/.bashrc`` were written. Until 0.10.41 the agent-config group was missing, so
+#: ``git diff --output=.git/hooks/pre-commit`` and ``> .mcp.json`` were written.
 _DEFAULT_REDIRECT_DENY: tuple[str, ...] = tuple(
     dict.fromkeys(
         (
@@ -430,6 +435,7 @@ _DEFAULT_REDIRECT_DENY: tuple[str, ...] = tuple(
             *("~/.ssh/*", "~/.bashrc", "~/.bash_profile", "~/.profile", "~/.zshrc"),
             *(".ssh/*", "*/.ssh/*"),
             *(glob for pattern in PERSISTENCE_DENY_PATTERNS for glob in _anywhere(pattern)),
+            *(glob for pattern in AGENT_CONFIG_DENY_PATTERNS for glob in _anywhere(pattern)),
         )
     )
 )
@@ -1704,7 +1710,8 @@ class ShellCommandPolicy:
         tools: Tool-name globs the policy applies to; empty applies it to every tool that
             has one of ``command_args``.
         redirect_deny: Globs of paths a redirection may not write to (``> /dev/sda``,
-            ``>> /etc/passwd``), checked after the deny rules and whatever ``default`` is.
+            ``>> /etc/passwd``, ``> .git/hooks/pre-commit``), checked after the deny rules
+            and whatever ``default`` is.
             A target the shell decides when it runs (a ``$`` value, a glob, ``~user``) is
             asked about when the policy has an ask rule, else denied (with ``default="deny"``
             a ``$`` one is denied either way: no allow rule admits an expanded line). ``()``

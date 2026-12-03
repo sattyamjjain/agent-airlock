@@ -60,6 +60,36 @@ mapping or a pydantic model of one.
 - `admitted` names the tools a client may expose. `validate_listing` raises
   `ToolListingDriftError` instead.
 
+## Tool names across servers
+
+Pins are keyed by bare name, and a client that merges several servers into one namespace
+calls a tool by name: when two servers list `read_file`, one answers for both. Docker MCP
+Gateway before 0.43.1 did not scope tool names per server
+([CVE-2026-76097](https://www.cve.org/CVERecord?id=CVE-2026-76097), CWE-862).
+`check_tool_name_collisions` takes `{server_name: listing}`, each listing in any shape
+`check_listing` reads, and refuses every name two servers both list. Names are compared after
+NFKC, case folding and reading `-` as `_`, so `Read-File` collides with `read_file`.
+
+```python
+from agent_airlock.mcp_spec.tool_definition_pin_guard import check_tool_name_collisions
+
+decision = check_tool_name_collisions(
+    {"files": {"tools": [{"name": "read_file"}]}, "notes": {"tools": [{"name": "Read-File"}]}}
+)
+decision.allowed  # False
+decision.refused  # (("files", "read_file"), ("notes", "Read-File"))
+```
+
+- Every copy of a colliding name is refused, whichever server listed it first; `admitted`
+  holds the `(server, name)` pairs left, and `admitted_names(server)` one server's.
+- A server whose listing, or a tool name in it, cannot be read is in `unreadable`, and none
+  of its tools is admitted. Input that is not a mapping with `str` keys is refused whole.
+- One server listing a name twice is `check_listing`'s duplicate, not a collision here.
+- `validate_tool_name_collisions` raises `ToolNameCollisionError` instead, its message naming
+  every server that lists the name.
+
+Check names across servers before approving tools from more than one.
+
 ## On the client
 
 Call `admit_tools_list(guard, result)` on every listing: the first one, and every one

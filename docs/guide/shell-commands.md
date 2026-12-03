@@ -25,7 +25,7 @@ def run_shell(command: str) -> str:
 | ask | `git push`, `git commit`, `sudo`, `doas` |
 | deny | a recursive `rm`, a force push (`--force`, `-f`, a `+refspec`), `find -delete`, `rg --pre` |
 | refused whatever the rules say | a shell or interpreter reading its program from a pipe (`curl ... \| sh`), and the rest of what the policy cannot follow (below) |
-| denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`), the `redirect_deny` default (below) |
+| denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), the `redirect_deny` default (below) |
 
 Anything else gets `default`, `ask` in the preset: the policy's approver decides, and with
 no approver registered the call is refused. `rg --pre` is denied because it runs a command
@@ -94,6 +94,13 @@ git option names is checked as a redirection's target is (`redirect_deny`,
 `redirect_allow`): `--output` on `diff`, `log`, `show` and `format-patch`, `archive -o`, and
 `format-patch -o DIR`, read as a file in `DIR`. So `git diff --output=~/.bashrc main` is
 denied and `git diff --output=/tmp/x main` is allowed, as `git diff main > /tmp/x` is.
+Since 0.10.41 `redirect_deny` also holds the files git and coding agents run from, in any
+directory: `.git/hooks/*`, `.git/config` (`core.hooksPath`, `core.fsmonitor` and
+`core.sshCommand` name programs) and husky's `.husky/*`, with the rest of `SafePath`'s
+agent-config list (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`,
+`~/.gitconfig`). Until then `allow=("git *",)` admitted
+`git diff --output=.git/hooks/pre-commit main` and `git format-patch -o .git/hooks HEAD~1`,
+and with `echo` allowed, `echo x > .mcp.json` was written.
 `PAGER=cat man ls` needs `cat` allowed. sed, awk, man, tcpdump and vim run commands from
 their scripts or options in the same way, and are read for them:
 
@@ -197,7 +204,7 @@ could not be followed. The decision record's layer is `2.77:shell_command`.
 | `default` | `"deny"` | the verdict for an innermost command no rule names |
 | `command_args` | `("command", "cmd")` | the arguments holding the command: a string is a shell line, a list of strings one command's argv |
 | `tools` | `()` | tool-name globs to apply it to; empty means every tool with one of `command_args` |
-| `redirect_deny` | `/dev/*`, `/etc/*`, `/boot/*`, `/sys/*`, `/proc/*`, `/bin/*`, `/sbin/*`, `/usr/*`, `/lib/*`, `/lib64/*`, `/var/spool/cron/*`, `~/.ssh/*` and `.ssh/*` anywhere, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and the places `SafePath` refuses because they start a program again (shell start files, cron, launchd, systemd, `authorized_keys`, Python startup hooks), in any directory | globs (`*` crosses `/`, matched whatever the case) of paths a redirection may not write; `()` turns the redirection check off |
+| `redirect_deny` | `/dev/*`, `/etc/*`, `/boot/*`, `/sys/*`, `/proc/*`, `/bin/*`, `/sbin/*`, `/usr/*`, `/lib/*`, `/lib64/*`, `/var/spool/cron/*`, `~/.ssh/*` and `.ssh/*` anywhere, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and the places `SafePath` refuses because they start a program again (shell start files, cron, launchd, systemd, `authorized_keys`, Python startup hooks) or a coding agent, an IDE or git runs from (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`, `~/.gitconfig`, `.git/hooks/*`, `.git/config`, `.husky/*`), in any directory | globs (`*` crosses `/`, matched whatever the case) of paths a redirection may not write; `()` turns the redirection check off |
 | `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
 
 ## With the argument screen

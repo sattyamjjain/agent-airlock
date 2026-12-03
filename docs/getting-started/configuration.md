@@ -158,6 +158,8 @@ resolve_hostnames = true          # default: resolve an admitted name, refuse in
 deny_on_resolution_failure = true # default: refuse a name that does not resolve
 # Optional path scope: only these scheme://host[:port]/path/ prefixes (default: no scope)
 allowed_url_prefixes = ["https://api.company.com/v1/tools/"]
+# Schemes a URL may use; the default (absent) is http, https, ws and wss (V0.10.41)
+allowed_schemes = ["https"]
 
 # V0.3.0 Honeypot
 [airlock.honeypot]
@@ -235,6 +237,12 @@ resolves to is private, loopback, link-local or a cloud metadata address
 (`http://169.254.169.254.nip.io/` included), or when it does not resolve. Only names the
 policy would admit are looked up, so a name it refuses is never sent to DNS.
 
+Since 0.10.41 it refuses a URL whose scheme is not `http`, `https`, `ws` or `wss`
+(`scheme_not_allowed`) before any host check: `gopher://api.example.com:70/` reaches
+whatever listens on that port, however trusted the host is
+([CVE-2026-75519](https://www.cve.org/CVERecord?id=CVE-2026-75519)'s class).
+`allowed_schemes=["https", "sftp"]` replaces the set, so name every scheme the tool needs.
+
 That lookup adds the resolver's latency to each call with a hostname URL. An allowlisted
 name that resolves to an internal service needs `allow_private_ips=True`, and a test that
 allowlists a made-up name needs `resolver=` (a function from a hostname to its addresses) or
@@ -273,6 +281,30 @@ config = AirlockConfig(
 def fetch(url: str) -> str:
     return url
 ```
+
+### `SSRFEgressGuard`: schemes and the addresses it checked
+
+`SSRFEgressGuard` makes the same address checks as a standalone guard (`check_url(url)`,
+`check(args)`, or the `ssrf_egress_guard_defaults()` preset), for a tool that fetches on
+its own. Since 0.10.41:
+
+- It refuses a URL whose scheme is not `http`, `https`, `ws` or `wss` (`deny_scheme`),
+  before any lookup and before `allow_internal_hosts`. `gopher://`, `dict://`, `ldap://`,
+  `ftp://` and `tftp://` name a host the way a web URL does and reach a service the address
+  check knows nothing about: anymd's `read_pdf` checked neither
+  ([CVE-2026-75519](https://www.cve.org/CVERecord?id=CVE-2026-75519)).
+  `allow_schemes=("https", "ftp")` replaces the set, and the address checks still apply to
+  what it admits. A scheme with no host (`file:///`, `netdoc:`, `jar:`) stays
+  `deny_no_host`, and a bare host or `//host` has no scheme to judge. `check(args)` checks
+  any argument that starts `scheme://`, where until 0.10.41 it read six schemes.
+- An allowed decision lists the addresses it checked in `checked_ips`. The guard resolves a
+  name when it checks it, and your HTTP client resolves it again when it connects: a name
+  whose record changes in between (DNS rebinding) passes the check and reaches the new
+  address. Connect to one of `checked_ips`, or give them to your client's resolver while it
+  keeps the URL's host for TLS; this library ships no such transport. `checked_ips` is empty
+  when nothing was checked (`deny_on_resolution_failure=False` admitting a name that did not
+  resolve) and on an allow from `check(args)`, so call `check_url` on the URL you fetch. A
+  name that resolves to no address is `deny_unresolvable`; until 0.10.41 it was allowed.
 
 ### What the call-path checks cannot see
 

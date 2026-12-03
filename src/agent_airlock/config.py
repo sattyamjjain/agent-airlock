@@ -676,6 +676,14 @@ def _parse_capability_policy(data: dict[str, Any]) -> CapabilityPolicy:
     )
 
 
+def _toml_schemes(raw: Any) -> Any:
+    """``allowed_schemes`` from TOML: absent is ``None``, an array a list. A bare string is
+    passed through so ``EndpointPolicy`` refuses it, rather than split into letters."""
+    if raw is None or isinstance(raw, str):
+        return raw
+    return list(raw)
+
+
 def _parse_endpoint_policies(data: dict[str, Any]) -> dict[str, EndpointPolicy]:
     """Parse per-tool endpoint policies from TOML data (V0.4.1)."""
     from .network import EndpointPolicy
@@ -691,6 +699,7 @@ def _parse_endpoint_policies(data: dict[str, Any]) -> dict[str, EndpointPolicy]:
                 resolve_hostnames=bool(tool_data.get("resolve_hostnames", True)),
                 deny_on_resolution_failure=bool(tool_data.get("deny_on_resolution_failure", True)),
                 allowed_url_prefixes=list(tool_data.get("allowed_url_prefixes", [])),
+                allowed_schemes=_toml_schemes(tool_data.get("allowed_schemes")),
             )
     return policies
 

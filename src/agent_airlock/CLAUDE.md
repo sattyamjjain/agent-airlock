@@ -239,7 +239,9 @@ src/agent_airlock/
      `_segments` records each writing redirection on `_Walk.writes`, wrapper lines
      included; a target `redirect_deny` names and `redirect_allow` does not is denied
      whatever `default` is (the default list is system paths plus every
-     `safe_types.PERSISTENCE_DENY_PATTERNS` entry, matched whatever the case since 0.10.36), an
+     `safe_types.PERSISTENCE_DENY_PATTERNS` entry, matched whatever the case since 0.10.36,
+     and since 0.10.41 every `AGENT_CONFIG_DENY_PATTERNS` one, `.git/hooks/*`, `.git/config`
+     and `.husky/*` among them, each through `_anywhere`), an
      undecided one, `$` / glob / brace / `~user`, asked about
      with an ask rule else denied (a `$` one is denied under `default="deny"` even with an ask
      rule, since no allow rule admits an expanded line); `redirect_deny=()` turns it off),
@@ -273,7 +275,9 @@ src/agent_airlock/
      or a call with no agent id is refused. Only then is each use metered
      (`check_and_use`). A refusal is `capability_denied` with `violation_type`
      `lease_scope`, and names no lease target
-5. Endpoint policy validation: every IP a host stands for (`metadata_ip_candidates`:
+5. Endpoint policy validation: since 0.10.41 a scheme `EndpointPolicy.allowed_schemes` does
+   not name (default `network._WEB_SCHEMES`: http, https, ws, wss, which `SSRFEgressGuard`
+   shares) is refused first (`scheme_not_allowed`); then every IP a host stands for (`metadata_ip_candidates`:
    decimal, hex, octal, short and IPv6-transition forms) meets the private and metadata
    checks (`_is_private_ip` counts `100.64.0.0/10`, multicast and IPv6 site-local as private
    since 0.10.36, and `SafeURL`'s literal and post-resolution checks count site-local since

@@ -132,6 +132,32 @@ class NetworkPolicy:
     allowed_private_ips: list[str] = field(default_factory=list)
 
 
+#: The URL schemes an :class:`EndpointPolicy` and ``SSRFEgressGuard`` admit when not told
+#: otherwise (V0.10.41): the web's, plain and over TLS, and WebSocket's, which opens as an
+#: HTTP request. ``gopher://``, ``dict://``, ``ldap://``, ``ftp://`` and ``tftp://`` name a
+#: host the way a web URL does and reach whatever service listens there (CVE-2026-75519).
+_WEB_SCHEMES = frozenset({"http", "https", "ws", "wss"})
+
+
+def _normalized_schemes(schemes: Iterable[str] | None, *, field_name: str) -> frozenset[str]:
+    """``schemes`` lower-cased, ``ftp:`` and ``ftp://`` read as ``ftp``; ``None`` is
+    :data:`_WEB_SCHEMES`.
+
+    Raises:
+        TypeError: ``schemes`` is a bare ``str``, or holds something that is not a ``str``.
+    """
+    if schemes is None:
+        return _WEB_SCHEMES
+    if isinstance(schemes, str):
+        raise TypeError(f"{field_name} must be an iterable of str, not a bare str: {schemes!r}")
+    names: set[str] = set()
+    for scheme in schemes:
+        if not isinstance(scheme, str):
+            raise TypeError(f"{field_name} must hold str, not {type(scheme).__name__}: {scheme!r}")
+        names.add(scheme.strip().lower().removesuffix("//").removesuffix(":"))
+    return frozenset(names)
+
+
 @dataclass
 class EndpointPolicy:
     """Per-tool URL endpoint allowlist.
@@ -186,6 +212,16 @@ class EndpointPolicy:
     path at a segment boundary (``/v1/tools/`` admits ``/v1/tools/run``, not
     ``/v1/toolsx``). A path holding ``%2f``, ``%5c``, a backslash or ``%00`` is refused
     outright, since no single reading of it exists (CVE-2026-120492)."""
+    allowed_schemes: list[str] | None = None
+    """The schemes a URL may use (V0.10.41), compared case-insensitively. ``None`` (the
+    default) admits ``http``, ``https``, ``ws`` and ``wss``; a list replaces that set, so
+    name every scheme the tool needs. Any other scheme is refused (``scheme_not_allowed``)
+    before the host is judged: ``gopher://`` or ``dict://`` to an allowlisted host reaches
+    whatever listens on the port it names (CVE-2026-75519's class). A scheme-relative
+    ``//host`` has no scheme and is not judged by this list."""
+
+    def __post_init__(self) -> None:
+        _normalized_schemes(self.allowed_schemes, field_name="allowed_schemes")
 
 
 # Cloud metadata IPs/hosts to block. Until V0.10.36 this list lacked Alibaba Cloud's address
@@ -328,7 +364,9 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
     """Validate a URL against an endpoint policy.
 
     Checks in order:
-    1. Parse URL and extract hostname; refuse a parser-differential authority
+    1. Parse URL and extract hostname; refuse a parser-differential authority, and (since
+       0.10.41) a scheme ``allowed_schemes`` does not name (by default not ``http``,
+       ``https``, ``ws`` or ``wss``)
     2. Check blocked patterns
     3. Check metadata URL and private IP blocking, on every IP the host could stand for:
        until 0.10.29 only the literal string was compared, so ``http://2130706433/``,
@@ -355,6 +393,19 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
         validate_endpoint("https://evil.com/steal", policy)  # Raises
     """
     hostname = _endpoint_hostname(url)
+
+    # Before any host check: an allowed host does not make gopher:// to it safe (V0.10.41).
+    scheme = _url_scheme_host_port(url)[0]
+    allowed_schemes = _normalized_schemes(policy.allowed_schemes, field_name="allowed_schemes")
+    if scheme and scheme not in allowed_schemes:
+        _refuse_endpoint(
+            url,
+            hostname,
+            "scheme_not_allowed",
+            f"URL scheme {scheme!r} is not allowed (allowed: "
+            f"{', '.join(sorted(allowed_schemes)) or 'none'})",
+            scheme=scheme,
+        )
 
     # ``metadata.google.internal.`` is the same host. Only the deny lists read it without the
     # dot (V0.10.36): an allowlist entry still has to match the host as written.
