@@ -877,6 +877,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#ssrfegressguard-schemes-and-the-addresses-it-checked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SSRFEgressGuard: schemes and the addresses it checked
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-the-call-path-checks-cannot-see" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3520,6 +3531,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#ssrfegressguard-schemes-and-the-addresses-it-checked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SSRFEgressGuard: schemes and the addresses it checked
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#what-the-call-path-checks-cannot-see" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3803,15 +3825,17 @@ setting: they belong to <code>SecurityPolicy(rate_limits=...)</code>.</p>
 <a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a><span class="n">deny_on_resolution_failure</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="c1"># default: refuse a name that does not resolve</span>
 <a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a><span class="c1"># Optional path scope: only these scheme://host[:port]/path/ prefixes (default: no scope)</span>
 <a id="__codelineno-4-35" name="__codelineno-4-35" href="#__codelineno-4-35"></a><span class="n">allowed_url_prefixes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"https://api.company.com/v1/tools/"</span><span class="p">]</span>
-<a id="__codelineno-4-36" name="__codelineno-4-36" href="#__codelineno-4-36"></a>
-<a id="__codelineno-4-37" name="__codelineno-4-37" href="#__codelineno-4-37"></a><span class="c1"># V0.3.0 Honeypot</span>
-<a id="__codelineno-4-38" name="__codelineno-4-38" href="#__codelineno-4-38"></a><span class="k">[airlock.honeypot]</span>
-<a id="__codelineno-4-39" name="__codelineno-4-39" href="#__codelineno-4-39"></a><span class="n">strategy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"honeypot"</span>
-<a id="__codelineno-4-40" name="__codelineno-4-40" href="#__codelineno-4-40"></a><span class="n">fake_delay_ms</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span>
-<a id="__codelineno-4-41" name="__codelineno-4-41" href="#__codelineno-4-41"></a>
-<a id="__codelineno-4-42" name="__codelineno-4-42" href="#__codelineno-4-42"></a><span class="c1"># V0.10.27 startup hooks you know, by file name</span>
-<a id="__codelineno-4-43" name="__codelineno-4-43" href="#__codelineno-4-43"></a><span class="k">[airlock.startup_hook_allowlist]</span>
-<a id="__codelineno-4-44" name="__codelineno-4-44" href="#__codelineno-4-44"></a><span class="s2">"distutils-precedence.pth"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;the file's sha256, 64 hex characters&gt;"</span>
+<a id="__codelineno-4-36" name="__codelineno-4-36" href="#__codelineno-4-36"></a><span class="c1"># Schemes a URL may use; the default (absent) is http, https, ws and wss (V0.10.41)</span>
+<a id="__codelineno-4-37" name="__codelineno-4-37" href="#__codelineno-4-37"></a><span class="n">allowed_schemes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"https"</span><span class="p">]</span>
+<a id="__codelineno-4-38" name="__codelineno-4-38" href="#__codelineno-4-38"></a>
+<a id="__codelineno-4-39" name="__codelineno-4-39" href="#__codelineno-4-39"></a><span class="c1"># V0.3.0 Honeypot</span>
+<a id="__codelineno-4-40" name="__codelineno-4-40" href="#__codelineno-4-40"></a><span class="k">[airlock.honeypot]</span>
+<a id="__codelineno-4-41" name="__codelineno-4-41" href="#__codelineno-4-41"></a><span class="n">strategy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"honeypot"</span>
+<a id="__codelineno-4-42" name="__codelineno-4-42" href="#__codelineno-4-42"></a><span class="n">fake_delay_ms</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">100</span>
+<a id="__codelineno-4-43" name="__codelineno-4-43" href="#__codelineno-4-43"></a>
+<a id="__codelineno-4-44" name="__codelineno-4-44" href="#__codelineno-4-44"></a><span class="c1"># V0.10.27 startup hooks you know, by file name</span>
+<a id="__codelineno-4-45" name="__codelineno-4-45" href="#__codelineno-4-45"></a><span class="k">[airlock.startup_hook_allowlist]</span>
+<a id="__codelineno-4-46" name="__codelineno-4-46" href="#__codelineno-4-46"></a><span class="s2">"distutils-precedence.pth"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;the file's sha256, 64 hex characters&gt;"</span>
 </code></pre></div>
 <p>The token-audience and startup-hook keys are described in
 <a href="../../guide/token-audience-and-startup-hooks/">Token audience and startup hooks</a>.</p>
@@ -3868,6 +3892,11 @@ the blocked patterns and <code>allowed_endpoints</code> is then resolved, and re
 resolves to is private, loopback, link-local or a cloud metadata address
 (<code>http://169.254.169.254.nip.io/</code> included), or when it does not resolve. Only names the
 policy would admit are looked up, so a name it refuses is never sent to DNS.</p>
+<p>Since 0.10.41 it refuses a URL whose scheme is not <code>http</code>, <code>https</code>, <code>ws</code> or <code>wss</code>
+(<code>scheme_not_allowed</code>) before any host check: <code>gopher://api.example.com:70/</code> reaches
+whatever listens on that port, however trusted the host is
+(<a href="https://www.cve.org/CVERecord?id=CVE-2026-75519">CVE-2026-75519</a>'s class).
+<code>allowed_schemes=["https", "sftp"]</code> replaces the set, so name every scheme the tool needs.</p>
 <p>That lookup adds the resolver's latency to each call with a hostname URL. An allowlisted
 name that resolves to an internal service needs <code>allow_private_ips=True</code>, and a test that
 allowlists a made-up name needs <code>resolver=</code> (a function from a hostname to its addresses) or
@@ -3902,6 +3931,29 @@ exempt an address from it; <code>allowed_private_ips</code> does (a local egress
 <a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="k">def</span><span class="w"> </span><span class="nf">fetch</span><span class="p">(</span><span class="n">url</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>    <span class="k">return</span> <span class="n">url</span>
 </code></pre></div>
+<h3 id="ssrfegressguard-schemes-and-the-addresses-it-checked"><code>SSRFEgressGuard</code>: schemes and the addresses it checked<a class="headerlink" href="#ssrfegressguard-schemes-and-the-addresses-it-checked" title="Permanent link">&para;</a></h3>
+<p><code>SSRFEgressGuard</code> makes the same address checks as a standalone guard (<code>check_url(url)</code>,
+<code>check(args)</code>, or the <code>ssrf_egress_guard_defaults()</code> preset), for a tool that fetches on
+its own. Since 0.10.41:</p>
+<ul>
+<li>It refuses a URL whose scheme is not <code>http</code>, <code>https</code>, <code>ws</code> or <code>wss</code> (<code>deny_scheme</code>),
+  before any lookup and before <code>allow_internal_hosts</code>. <code>gopher://</code>, <code>dict://</code>, <code>ldap://</code>,
+  <code>ftp://</code> and <code>tftp://</code> name a host the way a web URL does and reach a service the address
+  check knows nothing about: anymd's <code>read_pdf</code> checked neither
+  (<a href="https://www.cve.org/CVERecord?id=CVE-2026-75519">CVE-2026-75519</a>).
+  <code>allow_schemes=("https", "ftp")</code> replaces the set, and the address checks still apply to
+  what it admits. A scheme with no host (<code>file:///</code>, <code>netdoc:</code>, <code>jar:</code>) stays
+  <code>deny_no_host</code>, and a bare host or <code>//host</code> has no scheme to judge. <code>check(args)</code> checks
+  any argument that starts <code>scheme://</code>, where until 0.10.41 it read six schemes.</li>
+<li>An allowed decision lists the addresses it checked in <code>checked_ips</code>. The guard resolves a
+  name when it checks it, and your HTTP client resolves it again when it connects: a name
+  whose record changes in between (DNS rebinding) passes the check and reaches the new
+  address. Connect to one of <code>checked_ips</code>, or give them to your client's resolver while it
+  keeps the URL's host for TLS; this library ships no such transport. <code>checked_ips</code> is empty
+  when nothing was checked (<code>deny_on_resolution_failure=False</code> admitting a name that did not
+  resolve) and on an allow from <code>check(args)</code>, so call <code>check_url</code> on the URL you fetch. A
+  name that resolves to no address is <code>deny_unresolvable</code>; until 0.10.41 it was allowed.</li>
+</ul>
 <h3 id="what-the-call-path-checks-cannot-see">What the call-path checks cannot see<a class="headerlink" href="#what-the-call-path-checks-cannot-see" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Step 5 reads the URLs in the tool's arguments, once, before the tool runs. A redirect the

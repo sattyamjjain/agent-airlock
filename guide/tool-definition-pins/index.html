@@ -1414,6 +1414,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tool-names-across-servers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tool names across servers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#on-the-client" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3304,6 +3315,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tool-names-across-servers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tool names across servers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#on-the-client" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3408,14 +3430,40 @@ mapping or a pydantic model of one.</p>
 <li><code>admitted</code> names the tools a client may expose. <code>validate_listing</code> raises
   <code>ToolListingDriftError</code> instead.</li>
 </ul>
+<h2 id="tool-names-across-servers">Tool names across servers<a class="headerlink" href="#tool-names-across-servers" title="Permanent link">&para;</a></h2>
+<p>Pins are keyed by bare name, and a client that merges several servers into one namespace
+calls a tool by name: when two servers list <code>read_file</code>, one answers for both. Docker MCP
+Gateway before 0.43.1 did not scope tool names per server
+(<a href="https://www.cve.org/CVERecord?id=CVE-2026-76097">CVE-2026-76097</a>, CWE-862).
+<code>check_tool_name_collisions</code> takes <code>{server_name: listing}</code>, each listing in any shape
+<code>check_listing</code> reads, and refuses every name two servers both list. Names are compared after
+NFKC, case folding and reading <code>-</code> as <code>_</code>, so <code>Read-File</code> collides with <code>read_file</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp_spec.tool_definition_pin_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_tool_name_collisions</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">decision</span> <span class="o">=</span> <span class="n">check_tool_name_collisions</span><span class="p">(</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="p">{</span><span class="s2">"files"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"tools"</span><span class="p">:</span> <span class="p">[{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"read_file"</span><span class="p">}]},</span> <span class="s2">"notes"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"tools"</span><span class="p">:</span> <span class="p">[{</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"Read-File"</span><span class="p">}]}}</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">)</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">decision</span><span class="o">.</span><span class="n">allowed</span>  <span class="c1"># False</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">decision</span><span class="o">.</span><span class="n">refused</span>  <span class="c1"># (("files", "read_file"), ("notes", "Read-File"))</span>
+</code></pre></div>
+<ul>
+<li>Every copy of a colliding name is refused, whichever server listed it first; <code>admitted</code>
+  holds the <code>(server, name)</code> pairs left, and <code>admitted_names(server)</code> one server's.</li>
+<li>A server whose listing, or a tool name in it, cannot be read is in <code>unreadable</code>, and none
+  of its tools is admitted. Input that is not a mapping with <code>str</code> keys is refused whole.</li>
+<li>One server listing a name twice is <code>check_listing</code>'s duplicate, not a collision here.</li>
+<li><code>validate_tool_name_collisions</code> raises <code>ToolNameCollisionError</code> instead, its message naming
+  every server that lists the name.</li>
+</ul>
+<p>Check names across servers before approving tools from more than one.</p>
 <h2 id="on-the-client">On the client<a class="headerlink" href="#on-the-client" title="Permanent link">&para;</a></h2>
 <p>Call <code>admit_tools_list(guard, result)</code> on every listing: the first one, and every one
 after, whether or not the server sent <code>notifications/tools/list_changed</code>. A new listing is
 a ceiling to check against the pins, not a refresh to adopt.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp_spec.tool_definition_pin_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">list_tools_pinned</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">)</span>  <span class="c1"># raises ToolListingDriftError on drift</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">,</span> <span class="n">on_drift</span><span class="o">=</span><span class="s2">"filter"</span><span class="p">)</span>  <span class="c1"># keeps the rest</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp_spec.tool_definition_pin_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">list_tools_pinned</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">)</span>  <span class="c1"># raises ToolListingDriftError on drift</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">,</span> <span class="n">on_drift</span><span class="o">=</span><span class="s2">"filter"</span><span class="p">)</span>  <span class="c1"># keeps the rest</span>
 </code></pre></div>
 <p><code>list_tools_pinned</code> calls <code>session.list_tools()</code> (an MCP <code>ClientSession</code> or a FastMCP
 <code>Client</code>) and returns the result in its own shape. With <code>on_drift="filter"</code>, the tools the
@@ -3424,10 +3472,10 @@ guard's <code>enforce</code> off, the listing comes back unchanged.</p>
 <p>A paginated server lists one page per call, and <code>list_tools_pinned</code> checks each page on its
 own. A tool listed on two pages reads as clean twice, and <code>missing</code> counts the tools on the
 other pages. For a server that paginates, use <code>list_all_tools_pinned</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp_spec.tool_definition_pin_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">list_all_tools_pinned</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_all_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">)</span>  <span class="c1"># reads every page, judges them once</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_all_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">,</span> <span class="n">on_drift</span><span class="o">=</span><span class="s2">"filter"</span><span class="p">,</span> <span class="n">max_pages</span><span class="o">=</span><span class="mi">20</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp_spec.tool_definition_pin_guard</span><span class="w"> </span><span class="kn">import</span> <span class="n">list_all_tools_pinned</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_all_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">)</span>  <span class="c1"># reads every page, judges them once</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">tools</span> <span class="o">=</span> <span class="k">await</span> <span class="n">list_all_tools_pinned</span><span class="p">(</span><span class="n">session</span><span class="p">,</span> <span class="n">guard</span><span class="p">,</span> <span class="n">on_drift</span><span class="o">=</span><span class="s2">"filter"</span><span class="p">,</span> <span class="n">max_pages</span><span class="o">=</span><span class="mi">20</span><span class="p">)</span>
 </code></pre></div>
 <p>It follows each cursor, collects the tools and runs <code>admit_tools_list</code> once on all of them,
 so a tool on two pages is a duplicate, and <code>missing</code> covers the whole listing. The result
@@ -3475,18 +3523,18 @@ at a repeated cursor with only a warning, and version 2 returns page 1 and drops
 Version 2's page call takes no cursor either, so on a server that pages it raises. Pass
 <code>client.session</code> instead.</p>
 <h2 id="on-a-fastmcp-server">On a FastMCP server<a class="headerlink" href="#on-a-fastmcp-server" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_secure_mcp_server</span><span class="p">,</span> <span class="n">tool_definitions</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">guard</span> <span class="o">=</span> <span class="n">ToolDefinitionPinGuard</span><span class="p">()</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">mcp</span><span class="p">,</span> <span class="n">secure</span> <span class="o">=</span> <span class="n">create_secure_mcp_server</span><span class="p">(</span><span class="s2">"Reports"</span><span class="p">,</span> <span class="n">pin_guard</span><span class="o">=</span><span class="n">guard</span><span class="p">)</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="nd">@secure</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="k">def</span><span class="w"> </span><span class="nf">send_report</span><span class="p">(</span><span class="n">recipient</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    <span class="o">...</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="c1"># At review time: approve what the server serves, and store guard.pins.</span>
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="k">for</span> <span class="n">definition</span> <span class="ow">in</span> <span class="k">await</span> <span class="n">tool_definitions</span><span class="p">(</span><span class="n">mcp</span><span class="p">):</span>
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>    <span class="n">guard</span><span class="o">.</span><span class="n">approve</span><span class="p">(</span><span class="n">definition</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.mcp</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_secure_mcp_server</span><span class="p">,</span> <span class="n">tool_definitions</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">guard</span> <span class="o">=</span> <span class="n">ToolDefinitionPinGuard</span><span class="p">()</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">mcp</span><span class="p">,</span> <span class="n">secure</span> <span class="o">=</span> <span class="n">create_secure_mcp_server</span><span class="p">(</span><span class="s2">"Reports"</span><span class="p">,</span> <span class="n">pin_guard</span><span class="o">=</span><span class="n">guard</span><span class="p">)</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="nd">@secure</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="k">def</span><span class="w"> </span><span class="nf">send_report</span><span class="p">(</span><span class="n">recipient</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="o">...</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="c1"># At review time: approve what the server serves, and store guard.pins.</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="k">for</span> <span class="n">definition</span> <span class="ow">in</span> <span class="k">await</span> <span class="n">tool_definitions</span><span class="p">(</span><span class="n">mcp</span><span class="p">):</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="n">guard</span><span class="o">.</span><span class="n">approve</span><span class="p">(</span><span class="n">definition</span><span class="p">)</span>
 </code></pre></div>
 <p>With <code>pin_guard</code> set, the server:</p>
 <ul>

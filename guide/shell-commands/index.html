@@ -3408,7 +3408,7 @@ since <code>env</code> is harmless on its own.</p>
 </tr>
 <tr>
 <td>denied by where it writes</td>
-<td>a redirection to a device or system path (<code>cat /dev/zero &gt; /dev/sda</code>, <code>ls &gt; /etc/cron.d/x</code>), the <code>redirect_deny</code> default (below)</td>
+<td>a redirection to a device or system path (<code>cat /dev/zero &gt; /dev/sda</code>, <code>ls &gt; /etc/cron.d/x</code>) or to a file git or a coding agent runs from (<code>git diff --output=.git/hooks/pre-commit</code>), the <code>redirect_deny</code> default (below)</td>
 </tr>
 </tbody>
 </table>
@@ -3524,6 +3524,13 @@ git option names is checked as a redirection's target is (<code>redirect_deny</c
 <code>redirect_allow</code>): <code>--output</code> on <code>diff</code>, <code>log</code>, <code>show</code> and <code>format-patch</code>, <code>archive -o</code>, and
 <code>format-patch -o DIR</code>, read as a file in <code>DIR</code>. So <code>git diff --output=~/.bashrc main</code> is
 denied and <code>git diff --output=/tmp/x main</code> is allowed, as <code>git diff main &gt; /tmp/x</code> is.
+Since 0.10.41 <code>redirect_deny</code> also holds the files git and coding agents run from, in any
+directory: <code>.git/hooks/*</code>, <code>.git/config</code> (<code>core.hooksPath</code>, <code>core.fsmonitor</code> and
+<code>core.sshCommand</code> name programs) and husky's <code>.husky/*</code>, with the rest of <code>SafePath</code>'s
+agent-config list (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>,
+<code>~/.gitconfig</code>). Until then <code>allow=("git *",)</code> admitted
+<code>git diff --output=.git/hooks/pre-commit main</code> and <code>git format-patch -o .git/hooks HEAD~1</code>,
+and with <code>echo</code> allowed, <code>echo x &gt; .mcp.json</code> was written.
 <code>PAGER=cat man ls</code> needs <code>cat</code> allowed. sed, awk, man, tcpdump and vim run commands from
 their scripts or options in the same way, and are read for them:</p>
 <ul>
@@ -3642,7 +3649,7 @@ could not be followed. The decision record's layer is <code>2.77:shell_command</
 </tr>
 <tr>
 <td><code>redirect_deny</code></td>
-<td><code>/dev/*</code>, <code>/etc/*</code>, <code>/boot/*</code>, <code>/sys/*</code>, <code>/proc/*</code>, <code>/bin/*</code>, <code>/sbin/*</code>, <code>/usr/*</code>, <code>/lib/*</code>, <code>/lib64/*</code>, <code>/var/spool/cron/*</code>, <code>~/.ssh/*</code> and <code>.ssh/*</code> anywhere, <code>~/.bashrc</code>, <code>~/.bash_profile</code>, <code>~/.profile</code>, <code>~/.zshrc</code>, and the places <code>SafePath</code> refuses because they start a program again (shell start files, cron, launchd, systemd, <code>authorized_keys</code>, Python startup hooks), in any directory</td>
+<td><code>/dev/*</code>, <code>/etc/*</code>, <code>/boot/*</code>, <code>/sys/*</code>, <code>/proc/*</code>, <code>/bin/*</code>, <code>/sbin/*</code>, <code>/usr/*</code>, <code>/lib/*</code>, <code>/lib64/*</code>, <code>/var/spool/cron/*</code>, <code>~/.ssh/*</code> and <code>.ssh/*</code> anywhere, <code>~/.bashrc</code>, <code>~/.bash_profile</code>, <code>~/.profile</code>, <code>~/.zshrc</code>, and the places <code>SafePath</code> refuses because they start a program again (shell start files, cron, launchd, systemd, <code>authorized_keys</code>, Python startup hooks) or a coding agent, an IDE or git runs from (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>, <code>~/.gitconfig</code>, <code>.git/hooks/*</code>, <code>.git/config</code>, <code>.husky/*</code>), in any directory</td>
 <td>globs (<code>*</code> crosses <code>/</code>, matched whatever the case) of paths a redirection may not write; <code>()</code> turns the redirection check off</td>
 </tr>
 <tr>
