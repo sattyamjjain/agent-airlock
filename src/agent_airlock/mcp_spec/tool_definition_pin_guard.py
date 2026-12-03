@@ -60,6 +60,16 @@ is a duplicate rather than two clean pages (the shape of
 modelcontextprotocol/python-sdk#3813, there a resource template overwritten by its
 duplicate).
 
+Tool names across servers (0.10.41)
+-----------------------------------
+:func:`check_tool_name_collisions` takes ``{server_name: listing}`` and refuses every tool
+name that two servers both list, compared after NFKC, case folding and reading ``-`` as
+``_``. A client or gateway that merges servers into one namespace calls a tool by name, so
+one server's ``read_file`` answers for another's: Docker MCP Gateway before 0.43.1 did not
+scope tool names per server (CVE-2026-76097, CWE-862,
+https://www.cve.org/CVERecord?id=CVE-2026-76097). Pins are keyed by bare name too, so check
+the names across servers before approving tools from more than one.
+
 What this does not do
 ---------------------
 It does not tell you whether the *original* definition was honest — that is
@@ -75,6 +85,7 @@ import hashlib
 import inspect
 import json
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -91,10 +102,15 @@ __all__ = [
     "ToolDefinitionPinGuard",
     "ToolListingDecision",
     "ToolListingDriftError",
+    "ToolNameCollision",
+    "ToolNameCollisionDecision",
+    "ToolNameCollisionError",
     "admit_tools_list",
     "canonical_digest",
+    "check_tool_name_collisions",
     "list_all_tools_pinned",
     "list_tools_pinned",
+    "validate_tool_name_collisions",
 ]
 
 #: The fields each pin version covers. ``name`` identifies the pin; the rest are the
@@ -866,3 +882,175 @@ async def list_all_tools_pinned(
     first, tools = await _read_every_page(page_call or session.list_tools, max_pages)
     listing = tools if page_call else _as_one_listing(first, tools)
     return admit_tools_list(guard, listing, on_drift=on_drift)
+
+
+# ------------------------------------------------------------ tool names across servers
+
+
+def _collision_key(name: str) -> str:
+    """``name`` as two servers' tools are compared: NFKC, case-folded, ``-`` read as ``_``."""
+    return unicodedata.normalize("NFKC", name).casefold().replace("-", "_")
+
+
+@dataclass(frozen=True)
+class ToolNameCollision:
+    """One tool name more than one server lists (V0.10.41).
+
+    Attributes:
+        key: The name as compared: NFKC, case-folded, ``-`` read as ``_``.
+        listed: Every ``(server, name)`` pair that lists it, each name as its server spells
+            it, in the order the servers were given.
+    """
+
+    key: str
+    listed: tuple[tuple[str, str], ...]
+
+    @property
+    def servers(self) -> tuple[str, ...]:
+        """The servers that list the name, each once."""
+        return tuple(dict.fromkeys(server for server, _ in self.listed))
+
+
+@dataclass(frozen=True)
+class ToolNameCollisionDecision:
+    """One decision about the tool names of several servers together (V0.10.41).
+
+    Attributes:
+        allowed: No name is listed by two servers and every listing could be read.
+        collisions: Each name two or more servers list, by :func:`_collision_key`.
+        admitted: The ``(server, name)`` pairs a client may expose: every tool of a readable
+            listing whose name no other server lists.
+        refused: The ``(server, name)`` pairs of every colliding tool, all servers' copies.
+        unreadable: Servers whose listing, or a tool in it, has no readable name. None of
+            their tools is admitted: an unreadable name may be the one that shadows.
+        detail: Why the input could not be judged at all, when it could not.
+    """
+
+    allowed: bool
+    collisions: tuple[ToolNameCollision, ...] = ()
+    admitted: frozenset[tuple[str, str]] = frozenset()
+    refused: tuple[tuple[str, str], ...] = ()
+    unreadable: tuple[str, ...] = ()
+    detail: str = ""
+
+    def admitted_names(self, server: str) -> frozenset[str]:
+        """The names :attr:`admitted` holds for ``server``."""
+        return frozenset(name for owner, name in self.admitted if owner == server)
+
+    @property
+    def explain(self) -> list[str]:
+        """One line per collision naming every server that lists it, then the unreadable."""
+        lines = [
+            f"tool name {collision.key!r} is listed by "
+            + ", ".join(f"{server!r} (as {name!r})" for server, name in collision.listed)
+            for collision in self.collisions
+        ]
+        lines += [
+            f"server {server!r}: its listing, or a tool name in it, cannot be read"
+            for server in self.unreadable
+        ]
+        return lines or ([self.detail] if self.detail else [])
+
+    @property
+    def audit_event(self) -> dict[str, Any]:
+        """A flat mapping for the structured audit log."""
+        return {
+            "event": "mcp_tool_name_collision",
+            "allowed": self.allowed,
+            "collisions": [
+                {"key": collision.key, "servers": list(collision.servers)}
+                for collision in self.collisions
+            ],
+            "unreadable": list(self.unreadable),
+            "detail": self.detail,
+        }
+
+
+class ToolNameCollisionError(AirlockError):
+    """Raised when two servers list the same tool name, or a listing cannot be read.
+
+    Attributes:
+        decision: The decision that triggered the refusal.
+    """
+
+    def __init__(self, decision: ToolNameCollisionDecision) -> None:
+        self.decision = decision
+        super().__init__("tool names refused: " + "; ".join(decision.explain or ["unknown"]))
+
+
+def check_tool_name_collisions(listings: Any) -> ToolNameCollisionDecision:
+    """Refuse every tool name that two MCP servers both list (V0.10.41).
+
+    A client that merges several servers' tools into one namespace calls a tool by name, so
+    when two servers list ``read_file`` one of them answers for both: Docker MCP Gateway
+    before 0.43.1 did not scope tool names per server (CVE-2026-76097, CWE-862). Names are
+    compared after NFKC, case folding and reading ``-`` as ``_``, so ``Read-File`` collides
+    with ``read_file``. Every copy of a colliding name is refused, whichever server listed
+    it first: which one the client would have kept is not something to guess.
+
+    This judges names across servers only. :meth:`ToolDefinitionPinGuard.check_listing`
+    still judges each server's own listing (pins, and a name listed twice in it).
+
+    Args:
+        listings: ``{server_name: listing}``, each listing in any shape
+            :meth:`ToolDefinitionPinGuard.check_listing` reads (a ``tools/list`` result
+            mapping, an object with ``.tools`` such as the SDK's ``ListToolsResult``, or the
+            list of tools), each tool a mapping or a pydantic model of one.
+
+    Returns:
+        The decision. Anything but a mapping with ``str`` keys is refused whole, with
+        ``detail`` saying why.
+    """
+    if not isinstance(listings, Mapping):
+        return ToolNameCollisionDecision(
+            allowed=False,
+            detail=f"expected a mapping of server name to tools/list result, not {type(listings).__name__}",
+        )
+    pairs: list[tuple[str, str]] = []
+    unreadable: list[str] = []
+    for server, listing in listings.items():
+        if not isinstance(server, str):
+            return ToolNameCollisionDecision(
+                allowed=False, detail=f"a server name must be a str, not {type(server).__name__}"
+            )
+        items = _listing_items(listing)
+        names = [] if items is None else [_tool_name(item) for item in items]
+        if items is None or None in names:
+            unreadable.append(server)
+            continue
+        pairs += [(server, name) for name in names if name is not None]
+    by_key: dict[str, list[tuple[str, str]]] = {}
+    for server, name in pairs:
+        by_key.setdefault(_collision_key(name), []).append((server, name))
+    collisions = tuple(
+        ToolNameCollision(key=key, listed=tuple(listed))
+        for key, listed in sorted(by_key.items())
+        if len({server for server, _ in listed}) > 1
+    )
+    refused = tuple(pair for collision in collisions for pair in collision.listed)
+    return ToolNameCollisionDecision(
+        allowed=not collisions and not unreadable,
+        collisions=collisions,
+        admitted=frozenset(pairs) - frozenset(refused),
+        refused=refused,
+        unreadable=tuple(unreadable),
+    )
+
+
+def validate_tool_name_collisions(listings: Any) -> ToolNameCollisionDecision:
+    """:func:`check_tool_name_collisions`, raising when it refuses.
+
+    Raises:
+        ToolNameCollisionError: Two servers list one name, or a listing cannot be read.
+    """
+    decision = check_tool_name_collisions(listings)
+    if not decision.allowed:
+        raise ToolNameCollisionError(decision)
+    return decision
+
+
+def _tool_name(item: Any) -> str | None:
+    """A listed tool's name, or ``None`` when it has no non-empty ``str`` name."""
+    definition = _definition(item)
+    name = definition.get("name") if isinstance(definition, Mapping) else None
+    return name if isinstance(name, str) and name else None
