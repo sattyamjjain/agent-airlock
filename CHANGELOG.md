@@ -11,6 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.10.41] - 2026-12-03
+
+Refuses non-web URL schemes in the SSRF guard and the call path's endpoint check, reports
+which addresses an SSRF allow covers, refuses writes into git hook directories, and adds a
+check for a tool name two MCP servers both list.
+
+### Security
+
+- `SSRFEgressGuard.check_url` refuses a URL whose scheme is not `http`, `https`, `ws` or `wss` (`DENY_SCHEME`), before any lookup and before `allow_internal_hosts`; `allow_schemes=` replaces the set. On 0.10.40 `gopher://`, `dict://`, `ftp://`, `ldap://` and `tftp://` URLs were allowed when their host resolved public: anymd before 2.4.1 fetched a `read_pdf` URL source with no address or scheme check (CVE-2026-75519, CWE-918). `EndpointPolicy` (step 5) refuses such a scheme too (`scheme_not_allowed`, `allowed_schemes`), where it admitted `gopher://` to an allowlisted host.
+- `SSRFEgressGuard` reports the addresses an allow covers (`checked_ips`). A caller that connects to one of them is not rebound by a second lookup, which the guard cannot see. A host name that resolves to no address is `deny_unresolvable`; 0.10.40 allowed it with nothing checked.
+- `ShellCommandPolicy`'s `redirect_deny` default holds `.git/hooks/*`, `.git/config` and `.husky/*` in any directory, and the rest of `AGENT_CONFIG_DENY_PATTERNS` (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`, `~/.gitconfig`). `allow=("git *",)` admitted `git diff --output=.git/hooks/pre-commit main` and `git format-patch -o .git/hooks HEAD~1`.
+
+### Added
+
+- `SSRFEgressDecision.checked_ips`, `SSRFEgressGuard(allow_schemes=...)`, `SSRFEgressVerdict.DENY_SCHEME` and `EndpointPolicy.allowed_schemes` (TOML `allowed_schemes`).
+- `check_tool_name_collisions` and `validate_tool_name_collisions` (`ToolNameCollisionError`) in `mcp_spec.tool_definition_pin_guard`: given `{server_name: tools/list result}`, they refuse every tool name two servers both list, compared after NFKC, case folding and `-` read as `_` (Docker MCP Gateway before 0.43.1, CVE-2026-76097, CWE-862).
+
+### Changed
+
+- `SSRFEgressGuard.check(args)` checks any argument that starts `scheme://`, where it read six schemes, so an argument such as `s3://bucket/key` is refused unless `allow_schemes` names it.
+- `AGENT_CONFIG_DENY_PATTERNS` gains `.git/hooks/*`, `.git/config` and `.husky/*`, so `SafePath` also refuses `.husky/*` (it already refused `.git/*`).
+
 ## [0.10.40] - 2026-12-02
 
 Follows the git subcommand options that name a program and reads sed scripts and awk
