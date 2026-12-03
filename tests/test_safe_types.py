@@ -264,6 +264,8 @@ _AGENT_CONFIG_PATHS = [
     "C:\\repo\\.vscode\\tasks.json",
     "/home/u/.gitconfig",
     "/home/u/.config/git/config",
+    "/repo/.husky/pre-commit",
+    ".husky/pre-push",
 ]
 
 # Names that only look like the ones above.

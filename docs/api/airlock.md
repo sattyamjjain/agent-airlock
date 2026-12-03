@@ -372,7 +372,8 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
 - `AGENT_CONFIG_DENY_PATTERNS`: files a coding agent or IDE reads as something to run.
   `.mcp.json`, `~/.claude.json`, `.claude/settings.json`, `.claude/settings.local.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/tasks.json`, `~/.gitconfig` and
-  `~/.config/git/config`.
+  `~/.config/git/config`, and since 0.10.41 a repository's `.git/hooks/*`, `.git/config` and
+  husky's `.husky/*`. `ShellCommandPolicy`'s `redirect_deny` default holds this list too.
 
 Both lists match whatever the case, since macOS and Windows file systems ignore it by
 default, so `/Users/u/library/launchagents/x.plist` is refused too. The older patterns

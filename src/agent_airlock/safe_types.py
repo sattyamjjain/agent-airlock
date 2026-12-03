@@ -150,7 +150,9 @@ PERSISTENCE_DENY_PATTERNS = [
 # is named in its vendor's docs: Claude Code (.mcp.json, .claude/settings.json,
 # .claude/settings.local.json, ~/.claude.json), Cursor (.cursor/mcp.json), VS Code
 # (.vscode/mcp.json, .vscode/tasks.json) and git (~/.gitconfig, ~/.config/git/config).
-# Matched whatever the case, like the persistence list.
+# Since 0.10.41 also a repository's own: git runs .git/hooks/* on commit, merge and
+# checkout, .git/config can name a program (core.hooksPath, core.fsmonitor, core.sshCommand)
+# and husky keeps its hooks in .husky/. Matched whatever the case, like the persistence list.
 AGENT_CONFIG_DENY_PATTERNS = [
     ".mcp.json",
     ".claude.json",
@@ -161,6 +163,11 @@ AGENT_CONFIG_DENY_PATTERNS = [
     ".vscode/tasks.json",
     ".gitconfig",
     ".config/git/config",
+    ".git/hooks/*",
+    "*/.git/hooks/*",
+    ".git/config",
+    ".husky/*",
+    "*/.husky/*",
 ]
 
 # The patterns matched whatever the case. The older defaults keep their case-sensitive
