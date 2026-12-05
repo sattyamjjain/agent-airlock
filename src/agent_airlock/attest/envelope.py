@@ -1,8 +1,9 @@
 """DSSE-style attestation envelope (v0.5.8+).
 
-The envelope shape mirrors the in-toto / DSSE format closely enough
-that v0.5.9 can drop in a real Sigstore Fulcio signer without
-breaking on-disk artefacts:
+The shape borrows from in-toto (``_type``, ``subject``, ``predicate``) and DSSE (a list of
+``{"keyid", "sig"}`` signatures) without being either byte for byte: the signed bytes are
+:func:`canonical_payload_bytes`, not DSSE's PAE encoding, so in-toto and Sigstore tooling
+cannot verify one. A signer is swapped without changing the shape:
 
 .. code-block:: json
 
