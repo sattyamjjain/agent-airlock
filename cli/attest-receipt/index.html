@@ -484,17 +484,18 @@
   
   
   
-    <li class="md-tabs__item">
-      <a href="../../SECURITY/" class="md-tabs__link">
-        
-  
-  
     
+    
+      <li class="md-tabs__item">
+        <a href="../../SECURITY/" class="md-tabs__link">
+          
+  
   
   Security
 
-      </a>
-    </li>
+        </a>
+      </li>
+    
   
 
       
@@ -1354,6 +1355,34 @@
     
   
     OAuth metadata binding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/post-quantum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-quantum signatures and checks
   
 
     
@@ -2894,6 +2923,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Signing keys">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hmac-keys-are-shared-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HMAC keys are shared secrets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ml-dsa-keys-verify-with-the-public-half" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ML-DSA keys verify with the public half
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#from-python" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From Python
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3169,9 +3237,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../SECURITY/" class="md-nav__link">
+    
+    
+    
+    
+      
+      
         
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
@@ -3185,7 +3271,79 @@
   
   
 
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Security
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Best practices
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../security/cryptography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cryptography
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -3301,6 +3459,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Signing keys">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hmac-keys-are-shared-secrets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HMAC keys are shared secrets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ml-dsa-keys-verify-with-the-public-half" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ML-DSA keys verify with the public half
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#from-python" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From Python
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3347,7 +3544,7 @@
 
 <h1 id="airlock-attest-receipt-signed-evidence-that-a-run-was-gated"><code>airlock attest receipt</code> — signed evidence that a run was gated<a class="headerlink" href="#airlock-attest-receipt-signed-evidence-that-a-run-was-gated" title="Permanent link">&para;</a></h1>
 <p><strong>Landed in v0.6.0.</strong> Implementation <code>src/agent_airlock/attest/</code>; CLI
-<code>src/agent_airlock/cli/attest.py</code>.</p>
+<code>src/agent_airlock/cli/attest.py</code>. ML-DSA signing landed in 0.11.0.</p>
 <p>A receipt is a small signed JSON document asserting: <em>this run, against this policy
 bundle, over these inputs, on this model, produced these verdicts.</em> It exists so a
 claim about a past run can be checked by someone who was not there.</p>
@@ -3356,7 +3553,7 @@ claim about a past run can be checked by someone who was not there.</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span>--policy-bundle-hash<span class="w"> </span>abc123<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span>--inputs-hash<span class="w"> </span>def456<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span>--model-id<span class="w"> </span>claude-opus-5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span>--kms-stub<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span>--mldsa-private-key<span class="w"> </span>key.pem<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span>--output<span class="w"> </span>receipt.json
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="go">OK: receipt written to receipt.json</span>
 </code></pre></div>
@@ -3366,7 +3563,7 @@ claim about a past run can be checked by someone who was not there.</p>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"policy_bundle_hash"</span><span class="p">:</span><span class="w"> </span><span class="s2">"abc123"</span><span class="p">,</span>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run_7a5b2fdcde234f0c9c06d001be1359e2"</span><span class="p">,</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"schema_version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="nt">"signature"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"keyid"</span><span class="p">:</span><span class="w"> </span><span class="s2">"kms-stub"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sig"</span><span class="p">:</span><span class="w"> </span><span class="s2">"4a2cec1f03…"</span><span class="w"> </span><span class="p">},</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="nt">"signature"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"keyid"</span><span class="p">:</span><span class="w"> </span><span class="s2">"mldsa65:d57adaf8af683a75"</span><span class="p">,</span><span class="w"> </span><span class="nt">"sig"</span><span class="p">:</span><span class="w"> </span><span class="s2">"4a2cec1f03…"</span><span class="w"> </span><span class="p">},</span>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span><span class="nt">"ts"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-09-12T16:05:49Z"</span><span class="p">,</span>
 <a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span><span class="nt">"verdicts"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
 <a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="p">}</span>
@@ -3392,6 +3589,10 @@ claim about a past run can be checked by someone who was not there.</p>
 <td>model the run used (<strong>required</strong>)</td>
 </tr>
 <tr>
+<td>one key flag</td>
+<td>exactly one of the signing flags below (<strong>required</strong> since 0.11.0)</td>
+</tr>
+<tr>
 <td><code>--run-id</code></td>
 <td>defaults to a random id</td>
 </tr>
@@ -3413,52 +3614,156 @@ claim about a past run can be checked by someone who was not there.</p>
 </tr>
 </tbody>
 </table>
+<p>A receipt holds one signature, so <code>emit</code> refuses two key flags.</p>
 <h2 id="verify">Verify<a class="headerlink" href="#verify" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>receipt<span class="w"> </span>verify<span class="w"> </span>receipt.json<span class="w"> </span>--kms-stub
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="go">OK: receipt run_7a5b2fdcde234f0c9c06d001be1359e2 verified by 'kms-stub'</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>receipt<span class="w"> </span>verify<span class="w"> </span>receipt.json<span class="w"> </span>--mldsa-public-key<span class="w"> </span>pub.pem
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="go">OK: receipt run_7a5b2fdcde234f0c9c06d001be1359e2 verified by 'mldsa65:d57adaf8af683a75'</span>
 </code></pre></div>
-<p><code>airlock attest verify &lt;envelope&gt;</code> is the sibling for DSSE attestation envelopes, and
-takes the same key flags.</p>
+<p><code>airlock attest verify &lt;envelope&gt;</code> is the sibling for attestation envelopes and takes the
+same key flags. An envelope can carry several signatures, so it also takes
+<code>--require any|all</code>: <code>any</code> (the default) accepts one valid signature from any key you
+pass, <code>all</code> needs a valid signature for every key you pass. Pass both keys of a
+dual-signed envelope with <code>--require all</code> and a copy with one signature removed is
+refused; under <code>any</code> it would pass on the signature that is left.</p>
 <h2 id="signing-keys">Signing keys<a class="headerlink" href="#signing-keys" title="Permanent link">&para;</a></h2>
-<p>All four subcommands share one key-selection surface:</p>
+<p>The three subcommands (<code>attest verify</code>, <code>attest receipt emit</code>, <code>attest receipt verify</code>)
+share one key-selection surface:</p>
 <table>
 <thead>
 <tr>
 <th>flag</th>
-<th>source</th>
+<th>key</th>
+<th>used by</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>--key-file PATH</code></td>
-<td>key bytes from a file</td>
+<td>HMAC-SHA256 key bytes from a file, at least 32 bytes</td>
+<td>all three</td>
 </tr>
 <tr>
 <td><code>--env-var NAME</code></td>
-<td>key bytes from an environment variable</td>
+<td>HMAC-SHA256 key from an environment variable, at least 32 bytes as UTF-8</td>
+<td>all three</td>
 </tr>
 <tr>
 <td><code>--kms-stub</code></td>
-<td>the dev-only stub</td>
+<td>the dev-only HMAC stub, whose key is in the source code</td>
+<td>all three</td>
 </tr>
 <tr>
 <td><code>--keyid NAME</code></td>
-<td>override the keyid recorded in the signature</td>
+<td>the keyid recorded for the <code>--key-file</code> / <code>--env-var</code> key</td>
+<td>all three</td>
+</tr>
+<tr>
+<td><code>--mldsa-private-key PATH</code></td>
+<td>an ML-DSA private key, PKCS#8 PEM</td>
+<td><code>receipt emit</code></td>
+</tr>
+<tr>
+<td><code>--mldsa-public-key PATH</code></td>
+<td>an ML-DSA public key, SPKI PEM</td>
+<td>both verify commands</td>
 </tr>
 </tbody>
 </table>
+<p>Since 0.11.0 there is no default key: a command given no key flag exits 2 and names the
+flags. Until then it fell back to the <code>--kms-stub</code> key without saying so, and anyone can
+sign with that key. <code>--keyid</code> with no <code>--key-file</code> or <code>--env-var</code> also exits 2: the stub's
+keyid is fixed and an ML-DSA keyid is derived from the public key.</p>
+<p>Exit codes: <code>0</code> verified or written; <code>1</code> with a <code>FAIL:</code> line when a signature does not
+verify, an input file is missing or malformed, or a key cannot be used (too short, an unset
+variable, not ML-DSA, ML-DSA unavailable); <code>2</code> for a missing or contradictory flag.</p>
+<h3 id="hmac-keys-are-shared-secrets">HMAC keys are shared secrets<a class="headerlink" href="#hmac-keys-are-shared-secrets" title="Permanent link">&para;</a></h3>
+<p><code>--key-file</code>, <code>--env-var</code> and <code>--kms-stub</code> are HMAC-SHA256. Verifying an HMAC signature
+takes the same key that made it, so <strong>anyone who can verify a receipt can also forge
+one</strong>: verification proves possession of the shared key, not authorship. The
+<code>--kms-stub</code> key is public, so a stub signature proves nothing at all. There is no KMS and
+no Sigstore Fulcio implementation in this package; <code>KMSStubSigner</code> is named "stub"
+because it is one.</p>
+<h3 id="ml-dsa-keys-verify-with-the-public-half">ML-DSA keys verify with the public half<a class="headerlink" href="#ml-dsa-keys-verify-with-the-public-half" title="Permanent link">&para;</a></h3>
+<p><code>--mldsa-private-key</code> signs with ML-DSA, the lattice-based signature scheme NIST
+standardised as FIPS 204 (parameter sets ML-DSA-44, 65 and 87; the key decides which).
+A verifier needs only the public key, so you can hand <code>pub.pem</code> to an auditor who can
+then check receipts without being able to make one. The keyid is <code>mldsa65:</code> (or
+<code>mldsa44:</code> / <code>mldsa87:</code>) followed by the first 16 hex characters of SHA-256 over the raw
+public key, and a key is only ever tried against a signature carrying its own keyid.</p>
+<p>ML-DSA needs <code>pip install "agent-airlock[crypto]"</code>, which installs <code>cryptography&gt;=48</code>.
+The PyPI wheels of those releases include ML-DSA; a <code>cryptography</code> built against an older
+OpenSSL does not, and then the ML-DSA flags exit 1 with an error saying what to install.
+<code>airlock</code> checks by signing and verifying once, not by version number.</p>
+<p>Generate a key pair with OpenSSL 3.5 or newer:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="gp">$ </span>openssl<span class="w"> </span>genpkey<span class="w"> </span>-algorithm<span class="w"> </span>ML-DSA-65<span class="w"> </span>-provparam<span class="w"> </span>ml-dsa.output_formats<span class="o">=</span>seed-only<span class="w"> </span>-out<span class="w"> </span>key.pem
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="gp">$ </span>openssl<span class="w"> </span>pkey<span class="w"> </span>-in<span class="w"> </span>key.pem<span class="w"> </span>-pubout<span class="w"> </span>-out<span class="w"> </span>pub.pem
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="gp">$ </span>chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>key.pem
+</code></pre></div>
+<p><code>-provparam ml-dsa.output_formats=seed-only</code> matters: by default OpenSSL writes the seed
+and the expanded private key together, a form <code>cryptography</code> does not load. An existing key
+converts with <code>openssl pkey -in old.pem -provparam ml-dsa.output_formats=seed-only -out key.pem</code>.
+The public key needs no conversion.</p>
+<p>Or with Python and <code>cryptography</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cryptography.hazmat.primitives</span><span class="w"> </span><span class="kn">import</span> <span class="n">serialization</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cryptography.hazmat.primitives.asymmetric</span><span class="w"> </span><span class="kn">import</span> <span class="n">mldsa</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">key</span> <span class="o">=</span> <span class="n">mldsa</span><span class="o">.</span><span class="n">MLDSA65PrivateKey</span><span class="o">.</span><span class="n">generate</span><span class="p">()</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="n">Path</span><span class="p">(</span><span class="s2">"key.pem"</span><span class="p">)</span><span class="o">.</span><span class="n">write_bytes</span><span class="p">(</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="n">key</span><span class="o">.</span><span class="n">private_bytes</span><span class="p">(</span>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>        <span class="n">serialization</span><span class="o">.</span><span class="n">Encoding</span><span class="o">.</span><span class="n">PEM</span><span class="p">,</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>        <span class="n">serialization</span><span class="o">.</span><span class="n">PrivateFormat</span><span class="o">.</span><span class="n">PKCS8</span><span class="p">,</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>        <span class="n">serialization</span><span class="o">.</span><span class="n">NoEncryption</span><span class="p">(),</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="p">)</span>
+<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="p">)</span>
+<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="n">Path</span><span class="p">(</span><span class="s2">"key.pem"</span><span class="p">)</span><span class="o">.</span><span class="n">chmod</span><span class="p">(</span><span class="mo">0o600</span><span class="p">)</span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="n">Path</span><span class="p">(</span><span class="s2">"pub.pem"</span><span class="p">)</span><span class="o">.</span><span class="n">write_bytes</span><span class="p">(</span>
+<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="n">key</span><span class="o">.</span><span class="n">public_key</span><span class="p">()</span><span class="o">.</span><span class="n">public_bytes</span><span class="p">(</span>
+<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>        <span class="n">serialization</span><span class="o">.</span><span class="n">Encoding</span><span class="o">.</span><span class="n">PEM</span><span class="p">,</span>
+<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>        <span class="n">serialization</span><span class="o">.</span><span class="n">PublicFormat</span><span class="o">.</span><span class="n">SubjectPublicKeyInfo</span><span class="p">,</span>
+<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>    <span class="p">)</span>
+<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="p">)</span>
+</code></pre></div>
+<p>The private key file must be unencrypted PKCS#8; keep it readable only by the account
+that signs.</p>
+<p><strong>Size.</strong> An ML-DSA signature is much larger than an HMAC tag, and receipts store it as
+hex: ML-DSA-65's 3,309-byte signature is 6,618 hex characters, against 64 for
+HMAC-SHA256 (ML-DSA-44: 2,420 bytes, 4,840 characters; ML-DSA-87: 4,627 bytes, 9,254
+characters). The receipt above, with no verdicts, is 344 bytes signed with HMAC and 6,914
+bytes signed with ML-DSA-65. The public key is 1,952 bytes for ML-DSA-65 (a 2,726-byte PEM file).</p>
+<h3 id="from-python">From Python<a class="headerlink" href="#from-python" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.attest</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>    <span class="n">FileSigner</span><span class="p">,</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>    <span class="n">MLDSAVerifier</span><span class="p">,</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    <span class="n">receipt_from_json</span><span class="p">,</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    <span class="n">verify_envelope</span><span class="p">,</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>    <span class="n">verify_receipt</span><span class="p">,</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="p">)</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="n">auditor</span> <span class="o">=</span> <span class="n">MLDSAVerifier</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="s2">"pub.pem"</span><span class="p">))</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="n">receipt</span> <span class="o">=</span> <span class="n">receipt_from_json</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="s2">"receipt.json"</span><span class="p">)</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">))</span>
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="n">verify_receipt</span><span class="p">(</span><span class="n">receipt</span><span class="p">,</span> <span class="p">[</span><span class="n">auditor</span><span class="p">])</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a><span class="c1"># A dual-signed envelope: every key must have a valid signature on it.</span>
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="n">hmac_key</span> <span class="o">=</span> <span class="n">FileSigner</span><span class="p">(</span><span class="n">keyid</span><span class="o">=</span><span class="s2">"ops-hmac"</span><span class="p">,</span> <span class="n">key_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"hmac.key"</span><span class="p">))</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a><span class="n">verify_envelope</span><span class="p">(</span><span class="n">envelope</span><span class="p">,</span> <span class="p">[</span><span class="n">hmac_key</span><span class="p">,</span> <span class="n">auditor</span><span class="p">],</span> <span class="n">require</span><span class="o">=</span><span class="s2">"all"</span><span class="p">)</span>
+</code></pre></div>
+<p><code>MLDSASigner(Path("key.pem"))</code> signs. <code>verify_envelope</code> and <code>verify_receipt</code> raise
+<code>AttestationVerificationError</code> / <code>ReceiptVerificationError</code> on a refusal, and an unusable
+key raises <code>AttestationKeyError</code> when the signer or verifier is built (ML-DSA) or first
+used (HMAC).</p>
 <h2 id="honest-scope-read-this-before-relying-on-a-receipt">Honest scope — read this before relying on a receipt<a class="headerlink" href="#honest-scope-read-this-before-relying-on-a-receipt" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Every shipped signer is HMAC-SHA256, including <code>--kms-stub</code>.</strong> There is no KMS
-  and no Sigstore Fulcio implementation in this package. <code>KMSStubSigner</code> is named
-  "stub" because it is one: it exercises the envelope shape, the CLI and the verify
-  flow end to end, and it is not a KMS.</li>
-</ul>
-<p>A symmetric HMAC means <strong>anyone who can verify a receipt can also forge one</strong> —
-  verification proves possession of the shared key, not authorship. For evidence that
-  survives a hostile reader you need an asymmetric signer, which means substituting
-  your own <code>Signer</code>. The protocol is small and the swap changes no envelope shape.</p>
-<ul>
+<li>
+<p><strong>A signature says who signed, not that the content is true.</strong> An ML-DSA signature
+  shows the holder of the private key signed these bytes. How the verifier came to trust
+  <code>pub.pem</code> is up to you: the keyid is a fingerprint for picking a key, not a trust
+  anchor, and nothing here handles key distribution, rotation or revocation. An HMAC
+  signature shows only that someone held the shared key.</p>
+</li>
 <li>
 <p>A receipt records <strong>hashes you supply</strong>. Nothing checks that
   <code>--policy-bundle-hash</code> is the bundle that actually gated the run, or that
@@ -3468,9 +3773,16 @@ takes the same key flags.</p>
   bundle hash reproducible.</p>
 </li>
 <li>
+<p><code>ts</code> is the signer's own clock. No timestamp authority countersigns it.</p>
+</li>
+<li>
 <p><code>verdicts</code> is whatever <code>--verdicts-json</code> contained, or empty. The operator feeds
   them in; there is no in-process collector that harvests them automatically, and no
   sliding-window store behind them. Both remain unbuilt.</p>
+</li>
+<li>
+<p>The envelope and receipt formats are airlock's own. They borrow field names from
+  in-toto and DSSE, but in-toto and Sigstore tooling cannot verify them.</p>
 </li>
 </ul>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>

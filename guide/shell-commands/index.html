@@ -484,17 +484,18 @@
   
   
   
-    <li class="md-tabs__item">
-      <a href="../../SECURITY/" class="md-tabs__link">
-        
-  
-  
     
+    
+      <li class="md-tabs__item">
+        <a href="../../SECURITY/" class="md-tabs__link">
+          
+  
   
   Security
 
-      </a>
-    </li>
+        </a>
+      </li>
+    
   
 
       
@@ -1134,6 +1135,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#quantum-vulnerable-key-generation-and-key-exchange" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quantum-vulnerable key generation and key exchange
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#settings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1470,6 +1482,34 @@
     
   
     OAuth metadata binding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../post-quantum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-quantum signatures and checks
   
 
     
@@ -3180,9 +3220,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../SECURITY/" class="md-nav__link">
+    
+    
+    
+    
+      
+      
         
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
@@ -3196,7 +3254,79 @@
   
   
 
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Security
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Best practices
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../security/cryptography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cryptography
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -3308,6 +3438,17 @@
     <span class="md-ellipsis">
       
         Rules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#quantum-vulnerable-key-generation-and-key-exchange" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quantum-vulnerable key generation and key exchange
       
     </span>
   </a>
@@ -3473,7 +3614,7 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 </tr>
 <tr>
 <td><code>ssh</code>, <code>scp</code>, <code>sftp -o</code> <code>ProxyCommand</code> / <code>LocalCommand</code> / <code>KnownHostsCommand</code> / <code>XAuthLocation</code></td>
-<td>that command or program (<code>ProxyCommand=none</code> launches nothing)</td>
+<td>that command or program (<code>ProxyCommand=none</code> launches nothing). The keyword is read as ssh reads it: in any case, after whitespace or one <code>=</code>, and with a quoted part (<code>-o 'Proxy"Command" x'</code>, since 0.11.0). With <code>quantum_vulnerable</code> set, <code>KexAlgorithms</code> is read too (below)</td>
 </tr>
 <tr>
 <td><code>scp</code> and <code>sftp -S</code>, <code>-D</code></td>
@@ -3617,6 +3758,101 @@ since the shell decides its words later: an <code>ask</code> rule naming it, or 
 <p>The refusal names the program, never the rule or the whole command: <code>policy_violation</code>
 with <code>violation_type</code> <code>shell_command_denied</code>, or <code>shell_command_unanalyzable</code> saying what
 could not be followed. The decision record's layer is <code>2.77:shell_command</code>.</p>
+<h2 id="quantum-vulnerable-key-generation-and-key-exchange">Quantum-vulnerable key generation and key exchange<a class="headerlink" href="#quantum-vulnerable-key-generation-and-key-exchange" title="Permanent link">&para;</a></h2>
+<p>Since 0.11.0, <code>quantum_vulnerable="ask"</code> or <code>"deny"</code> reads the commands that generate a
+classical key, one that Shor's algorithm on a large enough quantum computer breaks (RSA,
+DSA, ECDSA, Ed25519, Diffie-Hellman), or that make ssh negotiate a classical key exchange.
+Left at <code>None</code>, the default, nothing is read and no verdict changes.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span><span class="p">,</span> <span class="n">ShellCommandPolicy</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.policy_presets</span><span class="w"> </span><span class="kn">import</span> <span class="n">shell_command_defaults</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">shell</span> <span class="o">=</span> <span class="n">ShellCommandPolicy</span><span class="p">(</span><span class="n">allow</span><span class="o">=</span><span class="p">(</span><span class="s2">"git status"</span><span class="p">,</span> <span class="s2">"ls"</span><span class="p">),</span> <span class="n">default</span><span class="o">=</span><span class="s2">"ask"</span><span class="p">,</span> <span class="n">quantum_vulnerable</span><span class="o">=</span><span class="s2">"deny"</span><span class="p">)</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span><span class="n">shell_command_policy</span><span class="o">=</span><span class="n">shell</span><span class="p">)</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">preset</span> <span class="o">=</span> <span class="n">shell_command_defaults</span><span class="p">(</span><span class="n">quantum_vulnerable</span><span class="o">=</span><span class="s2">"ask"</span><span class="p">)[</span><span class="s2">"policy"</span><span class="p">]</span>
+</code></pre></div>
+<p>What counts:</p>
+<table>
+<thead>
+<tr>
+<th>Program</th>
+<th>Counts</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ssh-keygen</code></td>
+<td>generating a key with no <code>-t</code> (its default type is ed25519) or with a <code>-t</code> that is not post-quantum (OpenSSH 10.5 offers <code>mldsa44-ed25519</code>); <code>-A</code>, which generates every default host key type, classical ones included; <code>-M generate</code>, Diffie-Hellman group-exchange parameters. A mode option (<code>-l</code>, <code>-y</code>, <code>-p</code>, <code>-e</code>, <code>-i</code>, <code>-c</code>, <code>-B</code>, <code>-D</code>, <code>-F</code>, <code>-H</code>, <code>-K</code>, <code>-R</code>, <code>-r</code>, <code>-s</code>, <code>-L</code>, <code>-k</code>, <code>-Q</code>, <code>-Y</code>, <code>-M screen</code>) generates nothing</td>
+</tr>
+<tr>
+<td><code>openssl</code></td>
+<td><code>genrsa</code> and <code>gendsa</code>; <code>dhparam</code> with a size or <code>-2</code>, <code>-3</code>, <code>-5</code>; <code>ecparam -genkey</code> and <code>dsaparam -genkey</code>; <code>genpkey -algorithm</code> naming anything but ML-DSA, ML-KEM or SLH-DSA, and <code>genpkey -paramfile</code>; <code>req</code> creating a request or certificate (<code>-new</code>, <code>-newkey</code>, <code>-precert</code>, or <code>-x509</code> or <code>-CA</code> without <code>-in</code>) without <code>-key</code>, when <code>-newkey</code> names such an algorithm or is absent (OpenSSL then generates RSA)</td>
+</tr>
+<tr>
+<td><code>ssh</code>, <code>scp</code>, <code>sftp</code></td>
+<td><code>-o KexAlgorithms</code> whose first algorithm is not post-quantum, as a plain list or a <code>^</code> list (which puts its algorithms first); a <code>-</code> list that removes a post-quantum one (<code>-mlkem*</code>). A <code>+</code> list appends to the defaults and does not count</td>
+</tr>
+</tbody>
+</table>
+<p>A name counts as post-quantum when it names ML-DSA, ML-KEM or SLH-DSA, in any spelling
+(<code>ML-DSA-65</code>, <code>mldsa65</code>, <code>mldsa44-ed25519</code>, <code>X25519MLKEM768</code>); for ssh's key exchange, when
+it is <code>mlkem768x25519-sha256</code>, <code>mlkem768nistp256-sha256</code>, <code>sntrup761x25519-sha512</code> or
+<code>sntrup761x25519-sha512@openssh.com</code>. ssh uses the first algorithm in its list that the
+server also offers (RFC 4253, section 7.1), so
+<code>KexAlgorithms=curve25519-sha256,mlkem768x25519-sha256</code> negotiates curve25519 with any
+server that has it, and counts.</p>
+<p>Options are read as each program reads them: ssh-keygen's clustered short options
+(<code>-qt rsa</code>, <code>-trsa</code>); OpenSSL's <code>-name</code>, <code>--name</code> and <code>-name=value</code>; ssh's <code>-o Key=Value</code>,
+<code>-oKey=Value</code> and <code>-o "Key Value"</code>, with the keyword read as ssh reads it (above) and the
+value as ssh splits it. Every command the policy follows is read: through wrappers
+(<code>sudo env ssh-keygen -t rsa</code>), a shell's <code>-c</code> line, <code>find -exec</code>, and the program
+<code>rsync -e</code> or a <code>git -c core.sshCommand</code> names. These programs are read by their file name
+in any directory (<code>/opt/homebrew/opt/openssl@3/bin/openssl</code>), and <code>openssl3</code> as <code>openssl</code>.</p>
+<p>What is not known before the command runs counts too:</p>
+<ul>
+<li>a <code>$</code> value, a glob or a brace expansion where the algorithm is read: the <code>-t</code> value,
+  <code>-algorithm</code>, <code>-newkey</code>, the openssl command, an <code>-o</code> setting or its <code>KexAlgorithms</code>
+  value (<code>ssh-keygen -t "$T"</code>);</li>
+<li>a word where the program reads options that the shell can turn into options:
+  <code>ssh-keygen -t mldsa44-ed25519 $EXTRA</code>, <code>ssh $SSH_OPTS host</code>, and <code>ssh "$HOST" uptime</code>,
+  since <code>$HOST</code> could start with <code>-o</code>;</li>
+<li>a command <code>xargs</code> adds words to (<code>xargs ssh-keygen</code>, <code>xargs ssh host</code>), unless an option
+  already settles it (<code>xargs -n1 ssh-keygen -lf</code> only prints fingerprints);</li>
+<li>options that cannot be read (<code>ssh-keygen -t</code> with no value, <code>ssh -o KexAlgorithms</code> with
+  none, or a plain list with a glob, which ssh 10.5 refuses anyway; in a <code>-</code> list a glob is
+  a pattern and is matched), <code>openssl</code> with no command (LibreSSL
+  reads commands from stdin), and an ssh <code>-F</code> config file, which can set <code>KexAlgorithms</code>
+  (the policy already refuses <code>-F</code> for <code>ssh</code> itself as unanalyzable).</li>
+</ul>
+<p>A command the policy cannot follow at all stays refused as unanalyzable, as before.</p>
+<p><code>"deny"</code> is checked after the deny rules and the redirection check, and refuses whatever the
+allow and ask rules say: <code>shell_command_denied</code>, the decision's rule <code>quantum_vulnerable</code>.
+<code>"ask"</code> makes the verdict at least ask, over an allow rule too: the policy's approver
+decides, and with none registered the call is refused as <code>escalation_required</code>. A command
+the rest of the policy denies stays denied. The detail names the program and the kind of
+algorithm, never the other arguments: <code>ssh-keygen generates a classical rsa key
+(quantum-vulnerable)</code>.</p>
+<p>OpenSSH's and OpenSSL's defaults are classical, so <code>"deny"</code> refuses most key generation:
+<code>ssh-keygen</code> with no <code>-t</code>, <code>openssl req -new</code> without <code>-key</code>. What passes is
+<code>ssh-keygen -t mldsa44-ed25519</code> (where the installed OpenSSH offers it) and
+<code>openssl genpkey -algorithm ML-DSA-65</code> (OpenSSL 3.5 or newer).</p>
+<p>What it does not see:</p>
+<ul>
+<li>What a connection negotiates. It reads the command line only: a server that offers no
+  post-quantum key exchange still gets a classical one, and <code>~/.ssh/config</code>,
+  <code>/etc/ssh/ssh_config</code> and an OpenSSL config file are not read.</li>
+<li>A program an unknown wrapper runs (<code>strace ssh-keygen -t rsa</code>, <code>sshpass -p x ssh ...</code>,
+  <code>autossh</code>): like the other option readers, it reads the commands the policy follows.
+  <code>man ssh-keygen</code> and <code>echo openssl genrsa</code> are not counted either. Add a deny or ask rule
+  for <code>ssh-keygen</code> or <code>openssl</code>, which match anywhere in a line, if that matters.</li>
+<li>Other programs that make keys (<code>gpg</code>, <code>step</code>, <code>cfssl</code>, <code>age-keygen</code>), a TLS client's
+  groups (<code>openssl s_client -groups</code>, <code>curl</code>), <code>sshd</code>, and code an interpreter runs.</li>
+<li>ssh's signature settings (<code>HostKeyAlgorithms</code>, <code>PubkeyAcceptedAlgorithms</code>): a recorded
+  session can be decrypted later through a classical key exchange, not through a classical
+  signature.</li>
+<li>An algorithm given by its OID (<code>openssl genpkey -algorithm 2.16.840.1.101.3.4.3.18</code>):
+  only names are read, so it counts as classical.</li>
+</ul>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3656,6 +3892,11 @@ could not be followed. The decision record's layer is <code>2.77:shell_command</
 <td><code>redirect_allow</code></td>
 <td><code>/dev/null</code>, <code>/dev/stdout</code>, <code>/dev/stderr</code>, <code>/dev/tty</code>, <code>/dev/fd/*</code></td>
 <td>globs under <code>redirect_deny</code> a redirection may still write</td>
+</tr>
+<tr>
+<td><code>quantum_vulnerable</code></td>
+<td><code>None</code></td>
+<td><code>"ask"</code> or <code>"deny"</code> a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); <code>None</code> reads nothing. In the policy digest only when set</td>
 </tr>
 </tbody>
 </table>

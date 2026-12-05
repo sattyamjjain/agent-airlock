@@ -484,17 +484,18 @@
   
   
   
-    <li class="md-tabs__item">
-      <a href="../../SECURITY/" class="md-tabs__link">
-        
-  
-  
     
+    
+      <li class="md-tabs__item">
+        <a href="../../SECURITY/" class="md-tabs__link">
+          
+  
   
   Security
 
-      </a>
-    </li>
+        </a>
+      </li>
+    
   
 
       
@@ -1459,6 +1460,34 @@
     
   
     OAuth metadata binding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../post-quantum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-quantum signatures and checks
   
 
     
@@ -3169,9 +3198,27 @@
   
   
   
-    <li class="md-nav__item">
-      <a href="../../SECURITY/" class="md-nav__link">
+    
+    
+    
+    
+      
+      
         
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
   
   
   <span class="md-ellipsis">
@@ -3185,7 +3232,79 @@
   
   
 
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Security
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Best practices
+  
+
+    
+  </span>
+  
+  
+
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../security/cryptography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cryptography
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
     </li>
   
 
@@ -3435,6 +3554,10 @@ parent)</code> says what it could not prove. The rules:</p>
 <td>on if the parent's is, at a threshold no higher</td>
 </tr>
 <tr>
+<td><code>require_pq_key_exchange</code></td>
+<td>on if the parent's is (0.11.0)</td>
+</tr>
+<tr>
 <td>escalations</td>
 <td>every parent rule is kept; the child's approver, channel and ledger are the parent's or none; no standing grant admits what the parent's do not</td>
 </tr>
@@ -3471,7 +3594,10 @@ budget) and the child's. That check is step 2.1, layer <code>2.1:delegation_ceil
 decision record; a refusal there names the policy <code>DelegationCeiling</code>. An escalation on a
 ceiling goes to that policy's approver.</p>
 <p>The ceiling applies the policy's tool lists, identity, time windows, rate limits,
-escalations, re-authorization and call budget. Its other fields (shell commands, data flow,
+escalations, re-authorization and call budget, and (step 2.2, since 0.11.0) its
+<code>require_pq_key_exchange</code>: a call in the child's run needs the host's post-quantum
+transport declaration whenever a policy on the chain asks for it, whatever the tool's own
+policy says. Its other fields (shell commands, data flow,
 capabilities, the guards) must be the parent's, and the tool's own policy applies them as
 before.</p>
 <p>The lease is single-use. Entering it spends it, whatever comes of the entry, and checks
