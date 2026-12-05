@@ -164,6 +164,7 @@ class MCPAirlock:
         config: AirlockConfig | None = None,
         policy: SecurityPolicy | None = None,
         report_progress: bool = False,
+        tool_origin: str | None = None,
     ) -> None:
         """Initialize the MCP Airlock decorator.
 
@@ -175,11 +176,24 @@ class MCPAirlock:
                 of 100) at the start and end of each call, through the tool's
                 FastMCP ``Context``. A client receives them only when it asked for
                 progress; from a sync tool they are sent on FastMCP 3.x and later.
+            tool_origin: V0.12.0. Where the tool comes from (``"mcp:<server name>"``), for
+                each call's audit and decision records when the host declares no
+                ``tool_origin`` on the call's context metadata. ``secure_tool`` and
+                ``create_secure_mcp_server`` set it from the server's name.
+
+        Raises:
+            TypeError: ``tool_origin`` is not a string.
         """
+        if tool_origin is not None and not isinstance(tool_origin, str):
+            raise TypeError(f"tool_origin must be a str, got {type(tool_origin).__name__}")
         self.sandbox = sandbox
         self.config = config or DEFAULT_CONFIG
         self.policy = policy
         self.report_progress = report_progress
+        self.tool_origin = tool_origin
+        # V0.12.0: looks up the definition the tool is pinned at, at call time (a pin can
+        # be approved after registration); set by create_secure_mcp_server(pin_guard=...).
+        self._definition_digest: Callable[[], str | None] | None = None
 
     def __call__(self, func: Callable[P, R]) -> Callable[P, R]:
         """Apply the decorator to a function."""
@@ -193,6 +207,8 @@ class MCPAirlock:
             policy=self.policy,
             return_dict=False,  # MCP tools should return direct values
         )
+        airlock._tool_origin = self.tool_origin
+        airlock._tool_definition_digest = self._definition_digest
 
         # Wrap with Airlock first
         airlocked_func = airlock(func)
@@ -286,18 +302,70 @@ def secure_tool(
         name: Optional tool name (defaults to function name).
         description: Optional tool description (defaults to docstring).
 
+    Each call's audit and decision records name the server as the tool's origin,
+    ``"mcp:<mcp.name>"`` (V0.12.0), unless the host declares ``tool_origin`` on the call's
+    context metadata.
+
     Returns:
         Decorator function.
     """
+    return _secure_tool(
+        mcp,
+        sandbox=sandbox,
+        config=config,
+        policy=policy,
+        name=name,
+        description=description,
+        tool_origin=_server_origin(mcp),
+        pin_guard=None,
+    )
+
+
+def _server_origin(mcp: Any) -> str | None:
+    """``"mcp:<name>"`` for a server whose ``name`` is a non-empty string, else None."""
+    try:
+        name = getattr(mcp, "name", None)
+    except Exception:  # noqa: BLE001 - a server whose name cannot be read is not named
+        return None
+    return f"mcp:{name}" if isinstance(name, str) and name else None
+
+
+def _pinned_digest(guard: ToolDefinitionPinGuard, tool_name: str) -> Callable[[], str | None]:
+    """A lookup of the definition ``tool_name`` is pinned at in ``guard``, at call time, as
+    ``"v<pin version>:<digest>"``; None while it has no pin."""
+
+    def lookup() -> str | None:
+        pin = guard.pins.get(tool_name)
+        return f"v{pin[1]}:{pin[0]}" if pin is not None else None
+
+    return lookup
+
+
+def _secure_tool(
+    mcp: Any,
+    *,
+    sandbox: bool,
+    config: AirlockConfig | None,
+    policy: SecurityPolicy | None,
+    name: str | None,
+    description: str | None,
+    tool_origin: str | None,
+    pin_guard: ToolDefinitionPinGuard | None,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """:func:`secure_tool`'s work, with the origin and the pin guard its records name."""
 
     def decorator(func: Callable[P, R]) -> Callable[P, R]:
         # Apply MCPAirlock first
-        secured = MCPAirlock(
+        airlock = MCPAirlock(
             sandbox=sandbox,
             config=config,
             policy=policy,
             report_progress=True,
-        )(func)
+            tool_origin=tool_origin,
+        )
+        if pin_guard is not None:
+            airlock._definition_digest = _pinned_digest(pin_guard, name or func.__name__)
+        secured = airlock(func)
 
         # Then register with MCP
         tool_kwargs: dict[str, Any] = {}
@@ -473,7 +541,13 @@ def create_secure_mcp_server(
             (:class:`~agent_airlock.mcp_spec.tool_definition_pin_guard.ToolDefinitionPinGuard`).
             The server refuses to start while one of its tools is unpinned or drifted, and
             afterwards lists only the tools the pins admit and refuses a call of any other.
-            With the guard's ``enforce`` off it only logs.
+            With the guard's ``enforce`` off it only logs. Since 0.12.0 each call's audit
+            and decision records carry the definition its tool is pinned at, as
+            ``tool_definition_digest`` (``"v<pin version>:<digest>"``), looked up when the
+            call is recorded; a tool with no pin has none.
+
+    Each call's records name the server as the tool's origin, ``"mcp:<name>"``
+    (V0.12.0), unless the host declares ``tool_origin`` on the call's context metadata.
 
     Returns:
         Tuple of (FastMCP instance, secure_tool decorator).
@@ -497,6 +571,7 @@ def create_secure_mcp_server(
             lifespan=_tool_pin_lifespan(pin_guard),
         )
     config = config or DEFAULT_CONFIG
+    origin = f"mcp:{name}" if isinstance(name, str) and name else _server_origin(mcp)
 
     def make_secure_tool(
         func: Callable[P, R] | None = None,
@@ -510,13 +585,15 @@ def create_secure_mcp_server(
         effective_policy = policy or default_policy
 
         def decorator(fn: Callable[P, R]) -> Callable[P, R]:
-            return secure_tool(
+            return _secure_tool(
                 mcp,
                 sandbox=sandbox,
                 config=config,
                 policy=effective_policy,
                 name=tool_name,
                 description=tool_description,
+                tool_origin=origin,
+                pin_guard=pin_guard,
             )(fn)
 
         if func is None:

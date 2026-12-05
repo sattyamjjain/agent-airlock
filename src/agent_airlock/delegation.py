@@ -48,6 +48,7 @@ __all__ = [
     "DelegationLease",
     "DelegationRefused",
     "ceiling_chain",
+    "delegation_agents",
     "glob_covers",
     "issue_delegation",
     "narrow_policy",
@@ -588,6 +589,7 @@ class DelegationLease:
         child._flow = parent._flow
         child._run_state = parent._run_state
         child._ceiling = (*self._chain, self.policy)
+        child._delegation_agents = _child_agents(parent, self.agent_id)
         return child
 
     def __enter__(self) -> AirlockContext[Any]:
@@ -621,6 +623,30 @@ class DelegationLease:
 
     async def __aexit__(self, *exc_info: Any) -> None:
         self.__exit__(*exc_info)
+
+
+def _child_agents(parent: AirlockContext[Any], child_agent: str | None) -> tuple[str, ...]:
+    """The agent ids of a child run's delegation chain, root to leaf (V0.12.0).
+
+    The parent's own chain when it was itself delegated, else its agent id alone, then the
+    child's. An agent with no id is left out rather than named.
+    """
+    agents = parent._delegation_agents
+    if not agents and parent.agent_id:
+        agents = (parent.agent_id,)
+    return (*agents, child_agent) if child_agent else agents
+
+
+def delegation_agents(context: AirlockContext[Any]) -> tuple[str, ...]:
+    """The agent ids of the delegation chain a call in ``context`` was made through, root
+    to leaf (V0.12.0): its run's, else that of the context set around the call, as
+    :func:`ceiling_chain` reads both. Empty for a call in no delegated run."""
+    if context._delegation_agents:
+        return context._delegation_agents
+    ambient = get_current_context()
+    if ambient is not None and ambient is not context:
+        return ambient._delegation_agents
+    return ()
 
 
 def _parent_chain(

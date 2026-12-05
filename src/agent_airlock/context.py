@@ -133,6 +133,14 @@ class AirlockContext(Generic[T]):
     # run was started from a DelegationLease). Every call in the run must pass each policy
     # on it at step 2.1; shared like _flow.
     _ceiling: tuple[SecurityPolicy, ...] = field(default=(), repr=False)
+    # V0.12.0: the agent ids of the run's delegation chain, root to leaf (empty unless the
+    # run was started from a DelegationLease), for the audit and decision records; shared
+    # like _ceiling.
+    _delegation_agents: tuple[str, ...] = field(default=(), repr=False)
+    # V0.12.0: one entry per approval fact on this call (an approver's answer, a ledger
+    # claim, a standing grant), in the order they happened, for the audit and decision
+    # records. Per call: never shared with the run or a with_metadata() clone.
+    _approvals: list[dict[str, Any]] = field(default_factory=list, repr=False)
     # V0.10.29: the rate tokens this call took at steps 2 and 2.1, given back when a later
     # gate or the approver refuses the call, or it is replayed, so only calls that run
     # spend one.
@@ -207,6 +215,7 @@ class AirlockContext(Generic[T]):
         clone._flow = self._flow
         clone._run_state = self._run_state
         clone._ceiling = self._ceiling
+        clone._delegation_agents = self._delegation_agents
         return clone
 
     @property

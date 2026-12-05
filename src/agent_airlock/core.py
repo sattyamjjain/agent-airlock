@@ -119,7 +119,7 @@ from .cost_tracking import (
     get_global_tracker,
 )
 from .data_flow import DataFlowPolicy, TaintEntry, flow_tags, output_provenance
-from .delegation import ceiling_chain
+from .delegation import ceiling_chain, delegation_agents
 from .effect_guard import EffectTicket, get_reversibility
 from .exceptions import AirlockError
 from .filesystem import PathValidationError, validate_path
@@ -359,6 +359,7 @@ def _decision_details(
     policy: SecurityPolicy | None,
     call: _BoundCall,
     refusal: AirlockResponse | None,
+    attribution: Mapping[str, Any] | None = None,
 ) -> dict[str, object]:
     """What a decision entry records: digests of what was decided on, and the verdict.
 
@@ -367,6 +368,10 @@ def _decision_details(
     state the policy judged it by (identity, call metadata, the policy). ``rule_id`` and
     ``layer`` name the refusal and the call-path step it came from. An absent value is
     named (``no_policy``, ``not_evaluated``, ``no_refusal``, ``unreadable``), never left out.
+
+    ``attribution`` (V0.12.0, ``Airlock._attribution``) adds ``approvals``, ``tool_origin``,
+    ``tool_definition_digest`` and ``delegation_chain``, each only when the call has it, so
+    the entry of a call with none of them, and its record hash, are as before.
     """
     if policy is not None:
         policy_digest = policy._compute_policy_digest()
@@ -391,7 +396,7 @@ def _decision_details(
         unserializable = unserializable_arguments(call.arguments)
     except Exception:  # noqa: BLE001 - arguments that do not bind are unread here
         unserializable = []
-    return {
+    details: dict[str, object] = {
         "entry": "decision",
         "policy_digest": policy_digest,
         "args_digest": caller["args_digest"],
@@ -404,6 +409,10 @@ def _decision_details(
         "rule_id": _refusal_rule(refusal),
         "layer": "no_refusal" if refusal is None else context._refused_at or "unnamed",
     }
+    for key, value in (attribution or {}).items():
+        if value:
+            details[key] = value
+    return details
 
 
 def _decision_unrecorded(func_name: str) -> AirlockResponse:
@@ -1722,6 +1731,7 @@ def _share_run_state(context: AirlockContext[Any]) -> AirlockContext[Any] | None
     context._flow = run._flow
     context._run_state = run._run_state
     context._ceiling = run._ceiling
+    context._delegation_agents = run._delegation_agents
     context.metadata = {**run.metadata, **context.metadata}
     return run
 
@@ -1746,6 +1756,51 @@ def _call_metadata(context: AirlockContext[Any], key: str) -> Any:
         return value
     ambient = get_current_context()
     return ambient.metadata.get(key) if ambient is not None else None
+
+
+#: How much of an attribution string (a tool origin, a definition digest, an approver's
+#: name) the audit and decision records keep.
+_ATTRIBUTION_CHARS = 200
+
+
+def _attribution_text(value: Any) -> str | None:
+    """``value`` cut to :data:`_ATTRIBUTION_CHARS` when it is a non-empty string, else None."""
+    if not isinstance(value, str) or not value:
+        return None
+    return value[:_ATTRIBUTION_CHARS]
+
+
+def _declared(context: AirlockContext[Any] | None, key: str) -> str | None:
+    """An attribution the host declared on the call's context metadata (``_call_metadata``),
+    never a tool argument: a string, cut to length; anything else is not read."""
+    if context is None:
+        return None
+    return _attribution_text(_call_metadata(context, key))
+
+
+def _record_answer(
+    context: AirlockContext[Any],
+    escalation: PolicyEscalation,
+    request: Any,
+    verdict: str,
+    approver: Any = None,
+) -> None:
+    """Record what the approver did with ``request`` on the call's context (V0.12.0).
+
+    ``args_digest`` is the digest the approver was shown, taken from the request, so it
+    still names those arguments after step 2.76 or step 3 rebinds them
+    (``_BoundCall.replace``). ``approver`` is the answer's own field, never filled in.
+    """
+    context._approvals.append(
+        {
+            "via": "approver",
+            "verdict": verdict,
+            "approver": _attribution_text(approver),
+            "request_id": request.request_id,
+            "args_digest": request.args_digest,
+            "rule": escalation.rule,
+        }
+    )
 
 
 def _token_count_tag(value: Any) -> int | None:
@@ -1973,6 +2028,44 @@ class Airlock:
         self.config = config or DEFAULT_CONFIG
         self.policy = policy
         self.return_dict = return_dict
+        # V0.12.0: where the tool came from and the definition it was pinned at, for the
+        # audit and decision records when the host declares neither on context metadata.
+        # Set by the FastMCP integration (``mcp/__init__.py``); the digest is looked up at
+        # call time, since a pin can be approved after the tool is registered.
+        self._tool_origin: str | None = None
+        self._tool_definition_digest: Callable[[], str | None] | None = None
+
+    def _attribution(self, context: AirlockContext[Any] | None) -> dict[str, Any]:
+        """The attribution keywords of a call's audit record (V0.12.0): its approvals,
+        tool origin, definition digest and delegation chain, each None when absent.
+
+        Origin and digest are the host's declaration on context metadata first
+        (``_call_metadata``, never a tool argument), else what this decorator was given.
+        Read when a record is written, so it never raises: the call may already have run.
+        """
+        return {
+            "approvals": (
+                [dict(entry) for entry in context._approvals] if context is not None else None
+            ),
+            "tool_origin": (
+                _declared(context, "tool_origin") or _attribution_text(self._tool_origin)
+            ),
+            "tool_definition_digest": (
+                _declared(context, "tool_definition_digest") or self._pinned_definition()
+            ),
+            "delegation_chain": (list(delegation_agents(context)) if context is not None else None),
+        }
+
+    def _pinned_definition(self) -> str | None:
+        """The pinned definition digest this decorator's lookup gives, or None."""
+        lookup = self._tool_definition_digest
+        if lookup is None:
+            return None
+        try:
+            return _attribution_text(lookup())
+        except Exception as exc:  # noqa: BLE001 - attribution never fails a call
+            logger.warning("tool_definition_digest_unreadable", error_type=type(exc).__name__)
+            return None
 
     @overload
     def __call__(self, func: Callable[P, R]) -> Callable[P, R | dict[str, Any]]: ...
@@ -2057,6 +2150,7 @@ class Airlock:
                 honeypot=True,
                 rule_id=refusal.rule_id,
                 policy_layer=refusal.policy_layer,
+                **self._attribution(context),
             )
 
         def _pre_execution(
@@ -2566,6 +2660,7 @@ class Airlock:
                     amplification=context._amplification if context else None,
                     rule_id=response.rule_id,
                     policy_layer=response.policy_layer,
+                    **self._attribution(context),
                 )
                 return response
 
@@ -2628,6 +2723,7 @@ class Airlock:
                 stripped_args=context._stripped_args if context else None,
                 requested_args=context._requested_args if context else None,
                 provenance=context._provenance if context else None,
+                **self._attribution(context),
             )
 
             # V0.8.6 camouflage-resistant guard: tool output flowing back
@@ -2680,7 +2776,13 @@ class Airlock:
             )
             policy = resolved_policy or context._resolved_policy
             details = _decision_details(
-                func_name, context, self.policy is not None, policy, call, refusal
+                func_name,
+                context,
+                self.policy is not None,
+                policy,
+                call,
+                refusal,
+                self._attribution(context),
             )
             try:
                 context._decision = log.append(
@@ -2766,6 +2868,7 @@ class Airlock:
                 agent_id=context.agent_id,
                 session_id=context.session_id,
                 effect="replayed",
+                **self._attribution(context),
             )
             return record.result
 
@@ -2834,6 +2937,7 @@ class Airlock:
                 requested_args=context._requested_args if context else None,
                 rule_id=response.rule_id,
                 policy_layer=response.policy_layer,
+                **self._attribution(context),
             )
 
             return response.to_dict()
@@ -2913,6 +3017,7 @@ class Airlock:
                         amplification=context._amplification,
                         rule_id=error_response.rule_id,
                         policy_layer=error_response.policy_layer,
+                        **self._attribution(context),
                     )
                     return error_response.to_dict()
 
@@ -3015,6 +3120,7 @@ class Airlock:
                         amplification=context._amplification,
                         rule_id=response.rule_id,
                         policy_layer=response.policy_layer,
+                        **self._attribution(context),
                     )
                     return response.to_dict()
                 except Exception as e:
@@ -3132,6 +3238,7 @@ class Airlock:
                         amplification=context._amplification,
                         rule_id=error_response.rule_id,
                         policy_layer=error_response.policy_layer,
+                        **self._attribution(context),
                     )
                     return error_response.to_dict()
 
@@ -3224,6 +3331,7 @@ class Airlock:
                         amplification=context._amplification,
                         rule_id=response.rule_id,
                         policy_layer=response.policy_layer,
+                        **self._attribution(context),
                     )
                     return response.to_dict()
                 except Exception as e:
@@ -4083,7 +4191,7 @@ class Airlock:
 
         request = self._oversight_request(policy, func_name, escalation, context, call)
         outcome = yield _ApprovalAsk(approver, request, request.timeout_seconds)
-        refusal = self._read_approval(func_name, escalation, request, outcome)
+        refusal = self._read_approval(func_name, escalation, request, outcome, context)
         if refusal is not None:
             return self._escalation_refused(func_name, escalation, refusal)
         call.approval = (request.args_digest, escalation)
@@ -4133,6 +4241,9 @@ class Airlock:
         grant = policy.standing_grant_for(func_name, call.arguments)
         if grant is not None:
             context._standing_grant = grant.grant_id
+            context._approvals.append(
+                {"via": "standing_grant", "grant_id": grant.grant_id, "rule": escalation.rule}
+            )
             logger.info(
                 "escalation_standing_grant",
                 tool=func_name,
@@ -4151,6 +4262,7 @@ class Airlock:
             return False
         if claimed is not True:
             return False
+        context._approvals.append({"via": "ledger", "claim_id": call_id, "rule": escalation.rule})
         logger.info(
             "escalation_ledger_claimed", tool=func_name, rule=escalation.rule, call_id=call_id
         )
@@ -4279,11 +4391,18 @@ class Airlock:
         escalation: PolicyEscalation,
         request: Any,
         outcome: _ApproverOutcome,
+        context: AirlockContext[Any],
     ) -> AirlockResponse | None:
-        """The refusal for what the approver did, or None for a readable ``GRANT``."""
+        """The refusal for what the approver did, or None for a readable ``GRANT``.
+
+        What the approver did is recorded on ``context`` for the audit and decision records
+        (V0.12.0): ``timeout`` when its deadline passed with no answer, ``indeterminate``
+        when its answer could not be read as a decision about this call.
+        """
         from .oversight import OversightResponse, OversightVerdict
 
         if outcome.kind == "timeout":
+            _record_answer(context, escalation, request, "timeout")
             logger.info("escalation_timeout", tool=func_name, rule=escalation.rule)
             logger.warning("policy_indeterminate", function=func_name, source="approver_timeout")
             return handle_escalation(
@@ -4294,6 +4413,7 @@ class Airlock:
                 detail=f"no answer within {request.timeout_seconds:g}s",
             )
         if outcome.kind == "raised":
+            _record_answer(context, escalation, request, "indeterminate")
             exc = outcome.error
             # An approver that raises is an approval that did not happen.
             logger.warning(
@@ -4315,6 +4435,13 @@ class Airlock:
             answer.verdict, OversightVerdict
         ):
             verdict = answer.verdict if isinstance(answer, OversightResponse) else None
+            _record_answer(
+                context,
+                escalation,
+                request,
+                "indeterminate",
+                answer.approver if isinstance(answer, OversightResponse) else None,
+            )
             return self._indeterminate(
                 func_name,
                 escalation,
@@ -4323,7 +4450,7 @@ class Airlock:
                 detail="the approver's answer is not an OversightResponse with an "
                 "OversightVerdict verdict",
             )
-        return self._read_verdict(func_name, escalation, request, answer)
+        return self._read_verdict(func_name, escalation, request, answer, context)
 
     def _indeterminate(
         self,
@@ -4356,13 +4483,19 @@ class Airlock:
         escalation: PolicyEscalation,
         request: Any,
         answer: Any,
+        context: AirlockContext[Any],
     ) -> AirlockResponse | None:
-        """The refusal for a readable ``OversightResponse``, or None when it grants."""
+        """The refusal for a readable ``OversightResponse``, or None when it grants.
+
+        The verdict and the answer's ``approver`` are recorded on ``context`` (V0.12.0);
+        an answer naming another request or other arguments as ``indeterminate``.
+        """
         from .oversight import OversightVerdict
 
         # Same protocol fault the oversight decorator enforces: an approver that does
         # not echo the request_id is not answering *this* request, so it cannot grant it.
         if answer.request_id != request.request_id:
+            _record_answer(context, escalation, request, "indeterminate", answer.approver)
             logger.warning(
                 "escalation_request_id_mismatch",
                 tool=func_name,
@@ -4382,6 +4515,7 @@ class Airlock:
             )
         # V0.10.29: a decision bound to other arguments is not a decision about this call.
         if answer.args_digest is not None and answer.args_digest != request.args_digest:
+            _record_answer(context, escalation, request, "indeterminate", answer.approver)
             logger.warning(
                 "escalation_args_digest_mismatch",
                 tool=func_name,
@@ -4396,6 +4530,7 @@ class Airlock:
             )
 
         if answer.verdict is OversightVerdict.GRANT:
+            _record_answer(context, escalation, request, "grant", answer.approver)
             logger.info(
                 "escalation_granted",
                 tool=func_name,
@@ -4406,6 +4541,13 @@ class Airlock:
 
         outcome: Literal["denied", "timeout"] = (
             "timeout" if answer.verdict is OversightVerdict.TIMEOUT else "denied"
+        )
+        _record_answer(
+            context,
+            escalation,
+            request,
+            "timeout" if outcome == "timeout" else "deny",
+            answer.approver,
         )
         # Literal event names, so a search of the source finds the line that logs each.
         if outcome == "timeout":
