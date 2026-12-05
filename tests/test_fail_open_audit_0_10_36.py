@@ -371,7 +371,7 @@ class TestAClearanceFetchThatFailsIsAMissingClearance:
             def __exit__(self, *exc: object) -> None:
                 return None
 
-            def read(self) -> bytes:
+            def read(self, size: int = -1) -> bytes:
                 raise error
 
         monkeypatch.setattr(

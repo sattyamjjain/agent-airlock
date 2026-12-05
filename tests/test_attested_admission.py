@@ -16,7 +16,10 @@ Coverage matrix:
 - Subject-mismatch (clearance ``sub`` != dispatched ``server_id``)
   denies under ENFORCE, warns under WARN.
 - RSA-PSS trust roots verify in addition to the Ed25519 default.
-- JWKS-shaped trust roots verify (OKP / RSA).
+- JWKS-shaped trust roots verify (OKP; RSA and AKP since 0.11.0), the key chosen by
+  ``kid``.
+- ML-DSA-44/65/87 trust roots (0.11.0), the header ``alg`` bound to the pinned key,
+  and NIST ACVP sigVer known answers through the same backend call.
 - The audit receipt fingerprint matches the SHA-256 of the raw bytes.
 """
 
@@ -25,6 +28,7 @@ from __future__ import annotations
 import base64
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -33,7 +37,7 @@ import pytest
 # cryptography is not importable so a base-install CI matrix still runs
 # the rest of the suite cleanly.
 cryptography = pytest.importorskip("cryptography")
-
+from cryptography.exceptions import InvalidSignature  # noqa: E402
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: E402
     Ed25519PrivateKey,
@@ -52,6 +56,7 @@ from agent_airlock.mcp_spec.attested_admission import (  # noqa: E402
     MalformedClearance,
     MissingClearance,
     TrustRoot,
+    TrustRootError,
     admit_server_tool,
     admit_tool,
     verify_clearance,
@@ -740,3 +745,268 @@ class TestMCPProxyGuardIntegration:
                 server_id="srv-alpha",
                 tool_name="read",
             )
+
+
+# ---------------------------------------------------------------------------
+# 0.11.0: ML-DSA trust roots, the header alg bound to the key, JWKS key choice
+# ---------------------------------------------------------------------------
+
+_FIXTURES = Path(__file__).parent / "fixtures" / "mldsa"
+_MLDSA_NAMES = ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
+
+
+@pytest.fixture
+def mldsa_module() -> Any:
+    """``cryptography``'s ML-DSA module; CI's no-skip step turns a skip here red."""
+    return pytest.importorskip("cryptography.hazmat.primitives.asymmetric.mldsa")
+
+
+def _mldsa_private(mldsa_module: Any, alg: str) -> Any:
+    digits = alg.rsplit("-", 1)[1]
+    return getattr(mldsa_module, f"MLDSA{digits}PrivateKey").generate()
+
+
+def _sign_jws(
+    priv: Any,
+    header: dict[str, Any],
+    payload: dict[str, Any] | None = None,
+    *,
+    context: bytes | None = None,
+) -> bytes:
+    body = payload or {
+        "iss": "https://mcp.example.com",
+        "sub": "srv-alpha",
+        "iat": _now_unix(),
+        "tools": ["read"],
+    }
+    h_b64 = _b64url(json.dumps(header, separators=(",", ":")).encode())
+    p_b64 = _b64url(json.dumps(body, separators=(",", ":")).encode())
+    signing_input = f"{h_b64}.{p_b64}".encode("ascii")
+    sig = priv.sign(signing_input, context) if context else priv.sign(signing_input)
+    return f"{h_b64}.{p_b64}.{_b64url(sig)}".encode("ascii")
+
+
+def _spki_pem(public_key: Any) -> bytes:
+    return public_key.public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+
+
+def _cfg(root: TrustRoot, blob: bytes = b"", mode: str = "ENFORCE") -> AttestedAdmissionConfig:
+    return AttestedAdmissionConfig(
+        trust_root=root,
+        enforcement_mode=mode,  # type: ignore[arg-type]
+        fetcher=lambda _u, _p: blob,
+    )
+
+
+def _admit(root: TrustRoot, blob: bytes, mode: str = "ENFORCE") -> AdmissionDecision:
+    return admit_server_tool(
+        server_url="https://mcp.example.com",
+        server_id="srv-alpha",
+        tool_name="read",
+        cfg=_cfg(root, blob, mode),
+    )
+
+
+class TestMLDSATrustRoot:
+    @pytest.mark.parametrize("alg", _MLDSA_NAMES)
+    def test_a_clearance_signed_with_each_parameter_set_admits(
+        self, mldsa_module: Any, alg: str
+    ) -> None:
+        priv = _mldsa_private(mldsa_module, alg)
+        root = TrustRoot(key_id=f"op-{alg}", mldsa_pem=_spki_pem(priv.public_key()))
+        blob = _sign_jws(priv, {"alg": alg, "typ": "MCP-CLEARANCE"})
+        clearance = verify_clearance(blob, _cfg(root))
+        assert clearance.allowed_tools == frozenset({"read"})
+        decision = _admit(root, blob)
+        assert decision.admitted is True
+        assert decision.verdict.verdict == "allow"
+
+    def test_a_tampered_payload_is_refused(self, mldsa_module: Any) -> None:
+        priv = _mldsa_private(mldsa_module, "ML-DSA-65")
+        root = TrustRoot(key_id="k", mldsa_pem=_spki_pem(priv.public_key()))
+        head, _, sig = _sign_jws(priv, {"alg": "ML-DSA-65"}).decode().split(".")
+        forged = _b64url(
+            json.dumps(
+                {"iss": "x", "sub": "srv-alpha", "iat": _now_unix(), "tools": ["read", "write"]}
+            ).encode()
+        )
+        with pytest.raises(InvalidClearanceSignature):
+            verify_clearance(f"{head}.{forged}.{sig}".encode(), _cfg(root))
+
+    def test_a_44_signature_under_a_65_root_is_refused(self, mldsa_module: Any) -> None:
+        signer = _mldsa_private(mldsa_module, "ML-DSA-44")
+        pinned = _mldsa_private(mldsa_module, "ML-DSA-65")
+        root = TrustRoot(key_id="k", mldsa_pem=_spki_pem(pinned.public_key()))
+        with pytest.raises(MalformedClearance, match="does not match"):
+            verify_clearance(_sign_jws(signer, {"alg": "ML-DSA-44"}), _cfg(root))
+        with pytest.raises(InvalidClearanceSignature):
+            verify_clearance(_sign_jws(signer, {"alg": "ML-DSA-65"}), _cfg(root))
+
+    def test_a_signature_under_a_non_empty_context_is_refused(self, mldsa_module: Any) -> None:
+        """RFC 9964 signs with the empty context; any other context must not verify."""
+        priv = _mldsa_private(mldsa_module, "ML-DSA-65")
+        root = TrustRoot(key_id="k", mldsa_pem=_spki_pem(priv.public_key()))
+        blob = _sign_jws(priv, {"alg": "ML-DSA-65"}, context=b"mcp-clearance")
+        with pytest.raises(InvalidClearanceSignature):
+            verify_clearance(blob, _cfg(root))
+
+    def test_an_ml_dsa_key_in_ed25519_pem_is_refused(self, mldsa_module: Any) -> None:
+        priv = _mldsa_private(mldsa_module, "ML-DSA-65")
+        root = TrustRoot(key_id="k", ed25519_pem=_spki_pem(priv.public_key()))
+        with pytest.raises(TrustRootError, match="ed25519_pem holds a ML-DSA-65 key"):
+            verify_clearance(_sign_jws(priv, {"alg": "ML-DSA-65"}), _cfg(root))
+
+    def test_a_backend_without_ml_dsa_refuses_with_a_receipt(
+        self, mldsa_module: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock import _pq
+
+        priv = _mldsa_private(mldsa_module, "ML-DSA-65")
+        root = TrustRoot(key_id="k", mldsa_pem=_spki_pem(priv.public_key()))
+        blob = _sign_jws(priv, {"alg": "ML-DSA-65"})
+        monkeypatch.setattr(_pq, "mldsa_available", lambda: False)
+        with pytest.raises(TrustRootError, match="ML-DSA is unavailable"):
+            verify_clearance(blob, _cfg(root))
+        refused = _admit(root, blob)
+        assert refused.admitted is False and refused.verdict.verdict == "block"
+        warned = _admit(root, blob, mode="WARN")
+        assert warned.admitted is True and warned.verdict.verdict == "warn"
+
+
+class TestJWSAlgBinding:
+    @pytest.mark.parametrize("alg", ["EdDSA", "Ed25519"])
+    def test_both_ed25519_names_are_accepted(
+        self, ed25519_keypair: tuple[Ed25519PrivateKey, bytes], alg: str
+    ) -> None:
+        priv, pem = ed25519_keypair
+        root = TrustRoot(key_id="k", ed25519_pem=pem)
+        assert verify_clearance(_sign_jws(priv, {"alg": alg}), _cfg(root)).server_id == "srv-alpha"
+
+    @pytest.mark.parametrize(
+        "header",
+        [{"alg": "PS256"}, {"alg": "ML-DSA-65"}, {"alg": "none"}, {"alg": ""}, {"alg": 7}, {}],
+    )
+    def test_a_header_that_does_not_name_the_key_is_refused(
+        self, ed25519_keypair: tuple[Ed25519PrivateKey, bytes], header: dict[str, Any]
+    ) -> None:
+        priv, pem = ed25519_keypair
+        root = TrustRoot(key_id="k", ed25519_pem=pem)
+        with pytest.raises(MalformedClearance):
+            verify_clearance(_sign_jws(priv, header), _cfg(root))
+        assert _admit(root, _sign_jws(priv, header)).admitted is False
+
+    def test_an_rsa_root_needs_ps256(self) -> None:
+        priv = rsa_generate(public_exponent=65537, key_size=2048)
+        root = TrustRoot(key_id="k", rsa_pem=_spki_pem(priv.public_key()))
+        payload = {"iss": "i", "sub": "srv-alpha", "iat": _now_unix(), "tools": ["read"]}
+        good = _rsa_sign_clearance(payload, priv)
+        assert verify_clearance(good, _cfg(root)).server_id == "srv-alpha"
+        head, body, sig = good.decode().split(".")
+        relabelled = _b64url(json.dumps({"alg": "RS256"}).encode())
+        with pytest.raises(MalformedClearance):
+            verify_clearance(f"{relabelled}.{body}.{sig}".encode(), _cfg(root))
+
+
+class TestJWKSKeySelection:
+    def _okp(self, priv: Ed25519PrivateKey, kid: str) -> dict[str, Any]:
+        raw = priv.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw
+        )
+        return {"kty": "OKP", "crv": "Ed25519", "x": _b64url(raw), "kid": kid}
+
+    def _akp(self, priv: Any, alg: str, kid: str) -> dict[str, Any]:
+        return {
+            "kty": "AKP",
+            "alg": alg,
+            "pub": _b64url(priv.public_key().public_bytes_raw()),
+            "kid": kid,
+        }
+
+    def test_an_akp_key_is_chosen_by_kid_beside_an_okp_key(self, mldsa_module: Any) -> None:
+        ed = Ed25519PrivateKey.generate()
+        ml = _mldsa_private(mldsa_module, "ML-DSA-65")
+        jwks = {"keys": [self._okp(ed, "ed-1"), self._akp(ml, "ML-DSA-65", "ml-1")]}
+        root = TrustRoot(key_id="k", jwks=jwks)
+        assert verify_clearance(_sign_jws(ml, {"alg": "ML-DSA-65", "kid": "ml-1"}), _cfg(root))
+        assert verify_clearance(_sign_jws(ed, {"alg": "EdDSA", "kid": "ed-1"}), _cfg(root))
+        with pytest.raises(InvalidClearanceSignature):
+            verify_clearance(_sign_jws(ed, {"alg": "ML-DSA-65", "kid": "ml-1"}), _cfg(root))
+
+    def test_no_kid_with_two_usable_keys_is_refused(self, mldsa_module: Any) -> None:
+        ed = Ed25519PrivateKey.generate()
+        ml = _mldsa_private(mldsa_module, "ML-DSA-65")
+        root = TrustRoot(
+            key_id="k", jwks={"keys": [self._okp(ed, "a"), self._akp(ml, "ML-DSA-65", "b")]}
+        )
+        with pytest.raises(TrustRootError, match="2 keys"):
+            verify_clearance(_sign_jws(ed, {"alg": "EdDSA"}), _cfg(root))
+
+    def test_an_unknown_kty_is_skipped(self) -> None:
+        ed = Ed25519PrivateKey.generate()
+        jwks = {"keys": [{"kty": "EC", "crv": "P-256", "x": "AA", "y": "AA"}, self._okp(ed, "a")]}
+        root = TrustRoot(key_id="k", jwks=jwks)
+        assert verify_clearance(_sign_jws(ed, {"alg": "EdDSA"}), _cfg(root))
+
+    def test_an_encryption_key_is_not_used(self) -> None:
+        ed = Ed25519PrivateKey.generate()
+        root = TrustRoot(key_id="k", jwks={"keys": [{**self._okp(ed, "a"), "use": "enc"}]})
+        with pytest.raises(TrustRootError, match="no key"):
+            verify_clearance(_sign_jws(ed, {"alg": "EdDSA"}), _cfg(root))
+
+    def test_a_kid_no_key_has_is_refused(self) -> None:
+        ed = Ed25519PrivateKey.generate()
+        root = TrustRoot(key_id="k", jwks={"keys": [self._okp(ed, "a")]})
+        with pytest.raises(TrustRootError, match="kid 'b'"):
+            verify_clearance(_sign_jws(ed, {"alg": "EdDSA", "kid": "b"}), _cfg(root))
+
+    def test_an_akp_key_of_the_wrong_length_is_refused(self, mldsa_module: Any) -> None:
+        ml = _mldsa_private(mldsa_module, "ML-DSA-65")
+        entry = self._akp(ml, "ML-DSA-65", "a")
+        entry["pub"] = _b64url(ml.public_key().public_bytes_raw()[:-1])
+        with pytest.raises(TrustRootError):
+            verify_clearance(
+                _sign_jws(ml, {"alg": "ML-DSA-65"}),
+                _cfg(TrustRoot(key_id="k", jwks={"keys": [entry]})),
+            )
+
+    def test_an_akp_alg_the_header_does_not_repeat_is_refused(self, mldsa_module: Any) -> None:
+        ml = _mldsa_private(mldsa_module, "ML-DSA-44")
+        root = TrustRoot(key_id="k", jwks={"keys": [self._akp(ml, "ML-DSA-44", "a")]})
+        with pytest.raises(MalformedClearance):
+            verify_clearance(_sign_jws(ml, {"alg": "ML-DSA-65"}), _cfg(root))
+
+    def test_a_non_string_kid_is_refused(self) -> None:
+        ed = Ed25519PrivateKey.generate()
+        root = TrustRoot(key_id="k", jwks={"keys": [self._okp(ed, "a")]})
+        with pytest.raises(MalformedClearance, match="kid"):
+            verify_clearance(_sign_jws(ed, {"alg": "EdDSA", "kid": 1}), _cfg(root))
+
+
+class TestMLDSAKnownAnswers:
+    """NIST ACVP ML-DSA sigVer vectors through the same backend call the verifier makes.
+
+    A clearance round trip only shows the backend agrees with itself; these cases were
+    produced by NIST's ACVP server (provenance in the fixture file).
+    """
+
+    def test_every_case_verifies_as_nist_says(self, mldsa_module: Any) -> None:
+        doc = json.loads((_FIXTURES / "acvp_sigver_external_pure.json").read_text())
+        assert {c["parameterSet"] for c in doc["cases"]} == set(_MLDSA_NAMES)
+        from agent_airlock._pq import mldsa_public_key_from_raw
+
+        for case in doc["cases"]:
+            key = mldsa_public_key_from_raw(case["parameterSet"], bytes.fromhex(case["pk"]))
+            message, context = bytes.fromhex(case["message"]), bytes.fromhex(case["context"])
+            signature = bytes.fromhex(case["signature"])
+            try:
+                if context:
+                    key.verify(signature, message, context)
+                else:
+                    key.verify(signature, message)
+                verified = True
+            except (InvalidSignature, ValueError):
+                verified = False
+            assert verified is case["testPassed"], (case["parameterSet"], case["tcId"])
