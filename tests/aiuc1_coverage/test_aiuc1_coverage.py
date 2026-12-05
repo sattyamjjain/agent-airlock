@@ -303,11 +303,23 @@ class TestEvidenceExists:
         assert checked >= 5  # the regex reads the sentences it is meant to
 
     def test_the_recipe_names_real_settings(self) -> None:
-        owners: dict[str, Any] = {"AirlockConfig": AirlockConfig, "SecurityPolicy": SecurityPolicy}
+        from agent_airlock import AirlockContext
+        from agent_airlock.cli.__main__ import _COMMANDS
+
+        owners: dict[str, Any] = {
+            "AirlockConfig": AirlockConfig,
+            "SecurityPolicy": SecurityPolicy,
+            "AirlockContext": AirlockContext,
+        }
         default = AirlockConfig()
         for setting, _artifact, controls in EVIDENCE_RECIPE:
-            match = re.search(r"`(AirlockConfig|SecurityPolicy)\((.*)\)`", setting)
-            assert match, setting
+            commands = re.findall(r"`airlock ([\w-]+)[^`]*`", setting)
+            for command in commands:
+                assert command in _COMMANDS, f"no `airlock {command}` command"
+            match = re.search(r"`(AirlockConfig|SecurityPolicy|AirlockContext)\((.*)\)`", setting)
+            assert match or commands, setting
+            if match is None:
+                continue
             fields = {f.name for f in dataclasses.fields(owners[match.group(1)])}
             for name in re.findall(r"(\w+)=", match.group(2)):
                 assert name in fields, f"{match.group(1)} has no {name}"

@@ -374,8 +374,20 @@ EVIDENCE_RECIPE: tuple[tuple[str, str, str], ...] = (
     (
         "`SecurityPolicy(escalate_tools=..., approver=...)`",
         "approval holds, where a matching call waits for the approver, bound to its "
-        "argument digest, and is refused on a denial or a timeout",
+        "argument digest, and is refused on a denial or a timeout; since 0.12.0 the "
+        "record keeps each approver's verdict and the name the approver gave",
         "D003.4, C005.2, C007.2",
+    ),
+    (
+        "`AirlockContext(metadata={'tool_origin': ...})`, or the FastMCP integration",
+        "the server a call went to and, with a `pin_guard`, the pinned tool definition "
+        "digest, written to the audit record (0.12.0)",
+        "D003.3, E015.2",
+    ),
+    (
+        "`airlock audit summarize` and `airlock conformance export --profile aiuc-1`",
+        "counts over a review window, and one bundle of the logs keyed by AIUC-1 control (0.12.0)",
+        "D003.5, E015.1",
     ),
     (
         "`SecurityPolicy(default_deny=True, allowed_tools=[...])`",
