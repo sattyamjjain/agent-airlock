@@ -1,0 +1,364 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "crypto/algorithm/ed25519",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.3.101.112"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/identity.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/attested_admission.py"
+          }
+        ]
+      },
+      "name": "Ed25519",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/hmac-sha-256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "tag"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "primitive": "mac"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.2.9"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/attest/signer.py"
+          },
+          {
+            "location": "src/agent_airlock/conformance/decision_log.py"
+          },
+          {
+            "location": "src/agent_airlock/integrations/claude_auto_memory.py"
+          },
+          {
+            "location": "src/agent_airlock/integrations/langgraph.py"
+          },
+          {
+            "location": "src/agent_airlock/kill_switch/signer.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/manifest_only_mode.py"
+          },
+          {
+            "location": "src/agent_airlock/pack/signer.py"
+          },
+          {
+            "location": "src/agent_airlock/sanitizer.py"
+          },
+          {
+            "location": "src/agent_airlock/trace_redaction.py"
+          }
+        ]
+      },
+      "name": "HMAC-SHA-256",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ml-dsa-44",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "nistQuantumSecurityLevel": 2,
+          "parameterSetIdentifier": "44",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.3.17"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/_pq.py"
+          }
+        ]
+      },
+      "name": "ML-DSA-44",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ml-dsa-65",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "nistQuantumSecurityLevel": 3,
+          "parameterSetIdentifier": "65",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.3.18"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/_pq.py"
+          }
+        ]
+      },
+      "name": "ML-DSA-65",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/ml-dsa-87",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "nistQuantumSecurityLevel": 5,
+          "parameterSetIdentifier": "87",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.3.19"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/_pq.py"
+          }
+        ]
+      },
+      "name": "ML-DSA-87",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/os-csprng",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "generate"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "primitive": "drbg"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/delegation.py"
+          },
+          {
+            "location": "src/agent_airlock/done_receipt_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/handles.py"
+          },
+          {
+            "location": "src/agent_airlock/integrations/langgraph.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_proxy_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/oauth.py"
+          },
+          {
+            "location": "src/agent_airlock/sanitizer.py"
+          }
+        ]
+      },
+      "name": "OS CSPRNG",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/rsa-pss",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "nistQuantumSecurityLevel": 0,
+          "primitive": "signature"
+        },
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.1.10"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/mcp_spec/attested_admission.py"
+          }
+        ]
+      },
+      "name": "RSA-PSS",
+      "type": "cryptographic-asset"
+    },
+    {
+      "bom-ref": "crypto/algorithm/sha-256",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "parameterSetIdentifier": "256",
+          "primitive": "hash"
+        },
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.1"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/approvals.py"
+          },
+          {
+            "location": "src/agent_airlock/attest/envelope.py"
+          },
+          {
+            "location": "src/agent_airlock/attest/receipt.py"
+          },
+          {
+            "location": "src/agent_airlock/conformance/decision_log.py"
+          },
+          {
+            "location": "src/agent_airlock/corpus/__init__.py"
+          },
+          {
+            "location": "src/agent_airlock/effect_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/honeypot.py"
+          },
+          {
+            "location": "src/agent_airlock/identity.py"
+          },
+          {
+            "location": "src/agent_airlock/integrations/claude_auto_memory.py"
+          },
+          {
+            "location": "src/agent_airlock/integrations/langgraph.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp/cimd.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/attested_admission.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/manifest_only_mode.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/oauth.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/reasoning_replay_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/session_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/supply_chain.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/tool_definition_pin_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/zero_click_config_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/pack/lock.py"
+          },
+          {
+            "location": "src/agent_airlock/pack/manifest.py"
+          },
+          {
+            "location": "src/agent_airlock/policy.py"
+          },
+          {
+            "location": "src/agent_airlock/policy_compiler/cache.py"
+          },
+          {
+            "location": "src/agent_airlock/policy_compiler/prompt.py"
+          },
+          {
+            "location": "src/agent_airlock/runtime/startup_hooks.py"
+          },
+          {
+            "location": "src/agent_airlock/sequence_guard.py"
+          },
+          {
+            "location": "src/agent_airlock/trace_redaction.py"
+          }
+        ]
+      },
+      "name": "SHA-256",
+      "type": "cryptographic-asset"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "crypto/algorithm/ed25519",
+        "crypto/algorithm/hmac-sha-256",
+        "crypto/algorithm/ml-dsa-44",
+        "crypto/algorithm/ml-dsa-65",
+        "crypto/algorithm/ml-dsa-87",
+        "crypto/algorithm/os-csprng",
+        "crypto/algorithm/rsa-pss",
+        "crypto/algorithm/sha-256"
+      ],
+      "ref": "agent-airlock"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "agent-airlock",
+      "name": "agent-airlock",
+      "purl": "pkg:pypi/agent-airlock",
+      "type": "library"
+    }
+  },
+  "specVersion": "1.6",
+  "version": 1
+}
