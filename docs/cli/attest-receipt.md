@@ -1,7 +1,7 @@
 # `airlock attest receipt` — signed evidence that a run was gated
 
 **Landed in v0.6.0.** Implementation `src/agent_airlock/attest/`; CLI
-`src/agent_airlock/cli/attest.py`.
+`src/agent_airlock/cli/attest.py`. ML-DSA signing landed in 0.11.0.
 
 A receipt is a small signed JSON document asserting: *this run, against this policy
 bundle, over these inputs, on this model, produced these verdicts.* It exists so a
@@ -14,7 +14,7 @@ $ airlock attest receipt emit \
     --policy-bundle-hash abc123 \
     --inputs-hash def456 \
     --model-id claude-opus-5 \
-    --kms-stub \
+    --mldsa-private-key key.pem \
     --output receipt.json
 OK: receipt written to receipt.json
 ```
@@ -26,7 +26,7 @@ OK: receipt written to receipt.json
   "policy_bundle_hash": "abc123",
   "run_id": "run_7a5b2fdcde234f0c9c06d001be1359e2",
   "schema_version": 1,
-  "signature": { "keyid": "kms-stub", "sig": "4a2cec1f03…" },
+  "signature": { "keyid": "mldsa65:d57adaf8af683a75", "sig": "4a2cec1f03…" },
   "ts": "2026-09-12T16:05:49Z",
   "verdicts": []
 }
@@ -37,44 +37,156 @@ OK: receipt written to receipt.json
 | `--policy-bundle-hash` | hash of the bundle the run was gated by (**required**) |
 | `--inputs-hash` | hash of the run's inputs (**required**) |
 | `--model-id` | model the run used (**required**) |
+| one key flag | exactly one of the signing flags below (**required** since 0.11.0) |
 | `--run-id` | defaults to a random id |
 | `--verdicts-json PATH` | a JSON list of verdicts to embed |
 | `--output PATH` | defaults to stdout |
 | `--contract` | embed a derived `LayerContract` (assume/guarantee) block |
 | `--assumes` | comma-separated upstream-guarantee identifiers |
 
+A receipt holds one signature, so `emit` refuses two key flags.
+
 ## Verify
 
 ```console
-$ airlock attest receipt verify receipt.json --kms-stub
-OK: receipt run_7a5b2fdcde234f0c9c06d001be1359e2 verified by 'kms-stub'
+$ airlock attest receipt verify receipt.json --mldsa-public-key pub.pem
+OK: receipt run_7a5b2fdcde234f0c9c06d001be1359e2 verified by 'mldsa65:d57adaf8af683a75'
 ```
 
-`airlock attest verify <envelope>` is the sibling for DSSE attestation envelopes, and
-takes the same key flags.
+`airlock attest verify <envelope>` is the sibling for attestation envelopes and takes the
+same key flags. An envelope can carry several signatures, so it also takes
+`--require any|all`: `any` (the default) accepts one valid signature from any key you
+pass, `all` needs a valid signature for every key you pass. Pass both keys of a
+dual-signed envelope with `--require all` and a copy with one signature removed is
+refused; under `any` it would pass on the signature that is left.
 
 ## Signing keys
 
-All four subcommands share one key-selection surface:
+The three subcommands (`attest verify`, `attest receipt emit`, `attest receipt verify`)
+share one key-selection surface:
 
-| flag | source |
-|---|---|
-| `--key-file PATH` | key bytes from a file |
-| `--env-var NAME` | key bytes from an environment variable |
-| `--kms-stub` | the dev-only stub |
-| `--keyid NAME` | override the keyid recorded in the signature |
+| flag | key | used by |
+|---|---|---|
+| `--key-file PATH` | HMAC-SHA256 key bytes from a file, at least 32 bytes | all three |
+| `--env-var NAME` | HMAC-SHA256 key from an environment variable, at least 32 bytes as UTF-8 | all three |
+| `--kms-stub` | the dev-only HMAC stub, whose key is in the source code | all three |
+| `--keyid NAME` | the keyid recorded for the `--key-file` / `--env-var` key | all three |
+| `--mldsa-private-key PATH` | an ML-DSA private key, PKCS#8 PEM | `receipt emit` |
+| `--mldsa-public-key PATH` | an ML-DSA public key, SPKI PEM | both verify commands |
+
+Since 0.11.0 there is no default key: a command given no key flag exits 2 and names the
+flags. Until then it fell back to the `--kms-stub` key without saying so, and anyone can
+sign with that key. `--keyid` with no `--key-file` or `--env-var` also exits 2: the stub's
+keyid is fixed and an ML-DSA keyid is derived from the public key.
+
+Exit codes: `0` verified or written; `1` with a `FAIL:` line when a signature does not
+verify, an input file is missing or malformed, or a key cannot be used (too short, an unset
+variable, not ML-DSA, ML-DSA unavailable); `2` for a missing or contradictory flag.
+
+### HMAC keys are shared secrets
+
+`--key-file`, `--env-var` and `--kms-stub` are HMAC-SHA256. Verifying an HMAC signature
+takes the same key that made it, so **anyone who can verify a receipt can also forge
+one**: verification proves possession of the shared key, not authorship. The
+`--kms-stub` key is public, so a stub signature proves nothing at all. There is no KMS and
+no Sigstore Fulcio implementation in this package; `KMSStubSigner` is named "stub"
+because it is one.
+
+### ML-DSA keys verify with the public half
+
+`--mldsa-private-key` signs with ML-DSA, the lattice-based signature scheme NIST
+standardised as FIPS 204 (parameter sets ML-DSA-44, 65 and 87; the key decides which).
+A verifier needs only the public key, so you can hand `pub.pem` to an auditor who can
+then check receipts without being able to make one. The keyid is `mldsa65:` (or
+`mldsa44:` / `mldsa87:`) followed by the first 16 hex characters of SHA-256 over the raw
+public key, and a key is only ever tried against a signature carrying its own keyid.
+
+ML-DSA needs `pip install "agent-airlock[crypto]"`, which installs `cryptography>=48`.
+The PyPI wheels of those releases include ML-DSA; a `cryptography` built against an older
+OpenSSL does not, and then the ML-DSA flags exit 1 with an error saying what to install.
+`airlock` checks by signing and verifying once, not by version number.
+
+Generate a key pair with OpenSSL 3.5 or newer:
+
+```console
+$ openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only -out key.pem
+$ openssl pkey -in key.pem -pubout -out pub.pem
+$ chmod 600 key.pem
+```
+
+`-provparam ml-dsa.output_formats=seed-only` matters: by default OpenSSL writes the seed
+and the expanded private key together, a form `cryptography` does not load. An existing key
+converts with `openssl pkey -in old.pem -provparam ml-dsa.output_formats=seed-only -out key.pem`.
+The public key needs no conversion.
+
+Or with Python and `cryptography`:
+
+```python
+from pathlib import Path
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import mldsa
+
+key = mldsa.MLDSA65PrivateKey.generate()
+Path("key.pem").write_bytes(
+    key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+)
+Path("key.pem").chmod(0o600)
+Path("pub.pem").write_bytes(
+    key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+)
+```
+
+The private key file must be unencrypted PKCS#8; keep it readable only by the account
+that signs.
+
+**Size.** An ML-DSA signature is much larger than an HMAC tag, and receipts store it as
+hex: ML-DSA-65's 3,309-byte signature is 6,618 hex characters, against 64 for
+HMAC-SHA256 (ML-DSA-44: 2,420 bytes, 4,840 characters; ML-DSA-87: 4,627 bytes, 9,254
+characters). The receipt above, with no verdicts, is 344 bytes signed with HMAC and 6,914
+bytes signed with ML-DSA-65. The public key is 1,952 bytes for ML-DSA-65 (a 2,726-byte PEM file).
+
+### From Python
+
+```python
+from pathlib import Path
+
+from agent_airlock.attest import (
+    FileSigner,
+    MLDSAVerifier,
+    receipt_from_json,
+    verify_envelope,
+    verify_receipt,
+)
+
+auditor = MLDSAVerifier(Path("pub.pem"))
+receipt = receipt_from_json(Path("receipt.json").read_text(encoding="utf-8"))
+verify_receipt(receipt, [auditor])
+
+# A dual-signed envelope: every key must have a valid signature on it.
+hmac_key = FileSigner(keyid="ops-hmac", key_path=Path("hmac.key"))
+verify_envelope(envelope, [hmac_key, auditor], require="all")
+```
+
+`MLDSASigner(Path("key.pem"))` signs. `verify_envelope` and `verify_receipt` raise
+`AttestationVerificationError` / `ReceiptVerificationError` on a refusal, and an unusable
+key raises `AttestationKeyError` when the signer or verifier is built (ML-DSA) or first
+used (HMAC).
 
 ## Honest scope — read this before relying on a receipt
 
-- **Every shipped signer is HMAC-SHA256, including `--kms-stub`.** There is no KMS
-  and no Sigstore Fulcio implementation in this package. `KMSStubSigner` is named
-  "stub" because it is one: it exercises the envelope shape, the CLI and the verify
-  flow end to end, and it is not a KMS.
-
-  A symmetric HMAC means **anyone who can verify a receipt can also forge one** —
-  verification proves possession of the shared key, not authorship. For evidence that
-  survives a hostile reader you need an asymmetric signer, which means substituting
-  your own `Signer`. The protocol is small and the swap changes no envelope shape.
+- **A signature says who signed, not that the content is true.** An ML-DSA signature
+  shows the holder of the private key signed these bytes. How the verifier came to trust
+  `pub.pem` is up to you: the keyid is a fingerprint for picking a key, not a trust
+  anchor, and nothing here handles key distribution, rotation or revocation. An HMAC
+  signature shows only that someone held the shared key.
 
 - A receipt records **hashes you supply**. Nothing checks that
   `--policy-bundle-hash` is the bundle that actually gated the run, or that
@@ -83,9 +195,14 @@ All four subcommands share one key-selection surface:
   [`policy_bundle.lock`](policy-bundle-lock.md), which is the piece that makes a
   bundle hash reproducible.
 
+- `ts` is the signer's own clock. No timestamp authority countersigns it.
+
 - `verdicts` is whatever `--verdicts-json` contained, or empty. The operator feeds
   them in; there is no in-process collector that harvests them automatically, and no
   sliding-window store behind them. Both remain unbuilt.
+
+- The envelope and receipt formats are airlock's own. They borrow field names from
+  in-toto and DSSE, but in-toto and Sigstore tooling cannot verify them.
 
 ## See also
 
