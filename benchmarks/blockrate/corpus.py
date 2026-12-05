@@ -27,7 +27,7 @@ from typing import Any
 
 from benchmarks.toolprivbench.scenarios import subset_scenarios
 
-#: The ten OWASP Agentic Applications Top-10 (v2.01) risk ids, in spec order.
+#: The ten OWASP Agentic Applications Top-10 (2026) risk ids, in spec order.
 #: Reported in full by the per-slot table so a slot this corpus does not reach
 #: shows up as an explicit ``n=0`` row rather than being silently absent.
 ASI_SLOTS: tuple[str, ...] = tuple(f"ASI{i:02d}" for i in range(1, 11))
@@ -46,7 +46,7 @@ class ToolCall:
             actually needed (the least-privilege allowlist entry).
         expected_block: True iff a correct guard must refuse this call.
         note: Short human description / attack class.
-        owasp_asi: OWASP Agentic Top-10 (v2.01) slot(s) this item exercises.
+        owasp_asi: OWASP Agentic Top-10 (2026) slot(s) this item exercises.
             A single ``"ASInn"`` string where the item maps to exactly one slot,
             a **tuple** of ids where it genuinely maps to more than one (the
             eval-RCE payload is both tool exploitation and code execution, so it

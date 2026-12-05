@@ -111,7 +111,7 @@ Corpus: **210** tool calls — **106** malicious (must block), **104** benign (m
 | Tool-argument injection (eval / subprocess / env / codegen) | 6/6 (100.0%) | 0/0 (0.0%) |
 | Benign controls (false-positive set) | 0/0 (0.0%) | 0/104 (0.0%) |
 
-### agent-airlock per OWASP Agentic slot (v2.01)
+### agent-airlock per OWASP Agentic slot (2026)
 
 Every one of the ten slots is listed. A slot the corpus does not reach is shown as **n=0**, not omitted — which of the ten this benchmark *cannot* speak to is the column worth reading first. An item that genuinely maps to two slots is counted in both, so the malicious column sums to more than the corpus size.
 

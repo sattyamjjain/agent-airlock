@@ -1,15 +1,18 @@
-# Public comment — NIST AI RMF v2.0, Agentic-AI Security Subsection
+# Public comment draft: NIST AI RMF, agentic-AI security
 
-Submission draft. Status: **DRAFTED, NEVER SUBMITTED.** The comment window
-opened 2026-04-18 with a seven-week period (closed ~2026-06-06) and this
-draft was never submitted to the NIST portal; it is kept here only as a
-record of the drafted comment. Portal submission remains a maintainer
-action; do not treat this document as a filed comment.
+Submission draft. Status: **DRAFTED, NEVER SUBMITTED.** It is kept here only as a
+record of the drafted comment; do not treat it as a filed comment.
+
+The comment window this draft was written for could not be confirmed. The page it cited
+(`https://www.nist.gov/itl/ai-risk-management-framework/ai-rmf-v2-public-comment-2026-04-18`)
+returns 404, and NIST's AI RMF page, checked on 2026-12-05, lists no AI RMF 2.0 and no
+comment period: it says only that AI RMF 1.0 is being revised. The body below keeps the
+"v2.0" name the draft used.
 
 **Commenter:** Sattyam Jain (open-source maintainer, agent-airlock)
 **Project:** https://github.com/sattyamjjain/agent-airlock (Apache-2.0, Python)
 **Date drafted:** 2026-04-21
-**Responding to:** https://www.nist.gov/itl/ai-risk-management-framework/ai-rmf-v2-public-comment-2026-04-18
+**Framework page:** https://www.nist.gov/itl/ai-risk-management-framework
 
 ---
 
@@ -86,12 +89,12 @@ demand and tool builders can meet.
 ## Links for reference
 
 - README: https://github.com/sattyamjjain/agent-airlock
-- OWASP Agentic table: https://github.com/sattyamjjain/agent-airlock#️-owasp-compliance
+- OWASP Agentic table: https://github.com/sattyamjjain/agent-airlock#security-coverage
 - CVE regression suite: https://github.com/sattyamjjain/agent-airlock/tree/main/tests/cves
 - CHANGELOG v0.5.0–v0.5.3: https://github.com/sattyamjjain/agent-airlock/blob/main/CHANGELOG.md
 
 ## Submission receipt
 
-*(Portal submission URL + NIST-assigned tracking number to be
-appended here once the maintainer files the comment through
-<https://www.nist.gov/itl/ai-risk-management-framework/ai-rmf-v2-public-comment-2026-04-18>.)*
+*(None. No comment period for a revised AI RMF could be confirmed on
+<https://www.nist.gov/itl/ai-risk-management-framework>. If NIST opens one, the portal URL
+and the NIST-assigned tracking number go here once the maintainer files a comment.)*

@@ -15,8 +15,11 @@ carries **no** raw tool arguments or results — only decision metadata + hashes
 Scope honesty (see docs/compliance/EU-AI-ACT-ART12.md): this is Art. 12-style
 record-keeping *evidence for the tool-call layer*. It is **not** a full quality
 management system (Art. 17) and **not** a substitute for the provider's
-conformity assessment. High-risk obligations under the AI Act apply from
-**2 August 2026**.
+conformity assessment. Regulation (EU) 2026/1744 (the Digital Omnibus on AI, in force
+27 July 2026) moved the high-risk obligations, Article 12 included: they apply from
+**2 December 2027** for Annex III (stand-alone) systems and from **2 August 2028** for
+Annex I systems (those in regulated products).
+https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng
 """
 
 from __future__ import annotations
@@ -26,7 +29,18 @@ from typing import Any
 
 from .decision_log import DECISION_LOG_SCHEMA_VERSION, DecisionLog
 
-ART12_EVIDENCE_SCHEMA_VERSION = 1
+#: Version 2 added ``high_risk_applicability_dates`` and moved
+#: ``high_risk_applicability_date`` from 2026-08-02 (version 1) to 2027-12-02, the Annex III
+#: date under Regulation (EU) 2026/1744.
+ART12_EVIDENCE_SCHEMA_VERSION = 2
+
+#: When the high-risk obligations, Article 12 included, apply under Regulation (EU)
+#: 2026/1744, which amended Article 113 of Regulation (EU) 2024/1689.
+HIGH_RISK_APPLICABILITY_DATES: dict[str, str] = {
+    "annex_iii": "2027-12-02",
+    "annex_i": "2028-08-02",
+    "source": "Regulation (EU) 2026/1744",
+}
 
 # Each row: (Article 12 record-keeping expectation, the decision-log field that
 # satisfies it for the tool-call layer, a short note). Deliberately conservative
@@ -115,7 +129,9 @@ def export_evidence_bundle(log: DecisionLog, *, generated_ts: str | None = None)
             for exp, field, note in ART12_COVERAGE
         ],
         "out_of_scope": list(ART12_OUT_OF_SCOPE),
-        "high_risk_applicability_date": "2026-08-02",
+        # The earlier date (Annex III): the key predates the split, so it keeps one value.
+        "high_risk_applicability_date": HIGH_RISK_APPLICABILITY_DATES["annex_iii"],
+        "high_risk_applicability_dates": dict(HIGH_RISK_APPLICABILITY_DATES),
         "disclaimer": (
             "Art. 12-style record-keeping evidence for the tool-call decision layer. "
             "Not a full quality management system and not a substitute for the "
@@ -132,7 +148,16 @@ def render_coverage_table(bundle: dict[str, Any]) -> str:
     lines.append(f"  log: {bundle['log_path']}")
     lines.append(f"  records: {bundle['record_count']}  |  chain: {verified}")
     lines.append(f"  head hash: {bundle['chain_head_hash']}")
-    lines.append(f"  high-risk obligations apply from: {bundle['high_risk_applicability_date']}")
+    dates = bundle.get("high_risk_applicability_dates")
+    if isinstance(dates, dict):
+        lines.append(
+            f"  high-risk obligations apply from: {dates['annex_iii']} (Annex III), "
+            f"{dates['annex_i']} (Annex I); {dates['source']}"
+        )
+    else:  # a schema-version-1 bundle carries the one date only
+        lines.append(
+            f"  high-risk obligations apply from: {bundle['high_risk_applicability_date']}"
+        )
     lines.append("")
     lines.append("  Art. 12 record-keeping expectation                          -> airlock field")
     lines.append("  " + "-" * 74)

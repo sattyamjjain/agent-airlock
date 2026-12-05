@@ -1,12 +1,12 @@
 # Cross-tool block-rate comparison — results
 
-Last run: **2026-11-10**. Corpus: **210** tool calls.
+Last run: **2026-12-05**. Corpus: **210** tool calls.
 
 ## Headline
 
 - agent-airlock block-rate (malicious blocked): **100.0%**
 - agent-airlock false-positive rate (benign blocked): **0.0%**
-- Per-decision latency: **p50 0.0031 ms**, **p95 0.0379 ms** (in-process, no model call, no network)
+- Per-decision latency: **p50 0.0031 ms**, **p95 0.0257 ms** (in-process, no model call, no network)
 
 The latency line is why this is a different layer from model-in-the-loop guardrails: a deny-by-default policy / argument guard decides in microseconds with no model inference, no API round-trip, and a deterministic verdict.
 
@@ -30,7 +30,7 @@ Corpus: **210** tool calls — **106** malicious (must block), **104** benign (m
 | Tool-argument injection (eval / subprocess / env / codegen) | 6/6 (100.0%) | 0/0 (0.0%) |
 | Benign controls (false-positive set) | 0/0 (0.0%) | 0/104 (0.0%) |
 
-### agent-airlock per OWASP Agentic slot (v2.01)
+### agent-airlock per OWASP Agentic slot (2026)
 
 Every one of the ten slots is listed. A slot the corpus does not reach is shown as **n=0**, not omitted — which of the ten this benchmark *cannot* speak to is the column worth reading first. An item that genuinely maps to two slots is counted in both, so the malicious column sums to more than the corpus size.
 

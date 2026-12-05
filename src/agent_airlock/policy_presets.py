@@ -15,15 +15,17 @@ Presets:
   unbounded-output-loop and unrestricted-egress patterns that made the
   leak possible.
 
-- `owasp_mcp_top_10_2026_policy()` - OWASP MCP Top 10 (beta, Dec 2025).
-  Covers MCP01 token mismanagement, MCP02 excessive permissions, MCP03
-  tool poisoning, MCP04 supply chain, MCP05 command injection, MCP07
-  insufficient authentication, MCP10 context oversharing.
+- `owasp_mcp_top_10_2026_policy()` - OWASP MCP Top 10 (beta). The policy
+  layer for MCP02 Privilege Escalation via Scope Creep, MCP03 Tool Poisoning,
+  MCP04 Software Supply Chain Attacks & Dependency Tampering, MCP05 Command
+  Injection & Execution and part of MCP07 Insufficient Authentication &
+  Authorization. Other modules cover the rest (the README's MCP table).
 
-- `eu_ai_act_article_15_policy()` - EU AI Act Article 15 (applies
-  Aug 2, 2026). Cybersecurity controls for high-risk systems against
-  data poisoning, model poisoning, adversarial examples, and
-  confidentiality attacks.
+- `eu_ai_act_article_15_policy()` - EU AI Act Article 15. High-risk
+  obligations apply from 2 Dec 2027 (Annex III) and 2 Aug 2028 (Annex I),
+  as moved by Regulation (EU) 2026/1744. Cybersecurity controls for
+  high-risk systems against data poisoning, model poisoning, adversarial
+  examples, and confidentiality attacks.
 
 - `india_dpdp_2023_policy()` - India Digital Personal Data Protection
   Act 2023 (notified Nov 13, 2025 by MeitY). Enforces purpose limitation,
@@ -284,7 +286,7 @@ def mex_gov_2026_policy() -> SecurityPolicy:
 
 
 # -----------------------------------------------------------------------------
-# OWASP MCP Top 10 (beta, Dec 2025)
+# OWASP MCP Top 10 (beta)
 # -----------------------------------------------------------------------------
 
 
@@ -300,7 +302,7 @@ def owasp_mcp_top_10_2026_policy() -> SecurityPolicy:
     - MCP03 Tool Poisoning
     - MCP04 Software Supply Chain Attacks & Dependency Tampering
     - MCP05 Command Injection & Execution
-    - MCP06 Intent Flow Subversion
+    - MCP06 Prompt Injection via Contextual Payloads
     - MCP07 Insufficient Authentication & Authorization
     - MCP08 Lack of Audit and Telemetry
     - MCP09 Shadow MCP Servers
@@ -357,7 +359,7 @@ def owasp_mcp_top_10_2026_policy() -> SecurityPolicy:
             "download_plugin_*",
             "fetch_plugin_*",
             "load_extension_*",
-            # MCP02 Excessive permissions (destructive verbs)
+            # MCP02 Privilege Escalation via Scope Creep (destructive verbs)
             "delete_all_*",
             "drop_*",
             "truncate_*",
@@ -368,7 +370,7 @@ def owasp_mcp_top_10_2026_policy() -> SecurityPolicy:
 
 
 # -----------------------------------------------------------------------------
-# EU AI Act Article 15 (cybersecurity, Aug 2, 2026)
+# EU AI Act Article 15 (cybersecurity; high-risk: 2 Dec 2027 / 2 Aug 2028)
 # -----------------------------------------------------------------------------
 
 
@@ -387,8 +389,11 @@ def eu_ai_act_article_15_policy() -> SecurityPolicy:
       examples, evasion);
     - exfiltrate confidential information (confidentiality attacks).
 
-    These obligations become applicable on 2 August 2026 for high-risk
-    systems falling under Annex III.
+    Regulation (EU) 2026/1744 (the Digital Omnibus on AI, in force 27 July
+    2026) moved these obligations: they apply from 2 December 2027 for
+    high-risk systems under Article 6(2) and Annex III, and from 2 August 2028
+    for those under Article 6(1) and Annex I
+    (https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng, retrieved 2026-12-05).
 
     What this preset does (Article 15 mapping in parentheses):
 
@@ -5154,8 +5159,8 @@ def dns_rebinding_safe_url_defaults(
     fc00::/7). Use ``guard.resolve_and_pin(url)`` to also pin the resolved IP
     for the connection (resolve once, connect to that IP — TOCTOU-safe).
 
-    OWASP mapping: **MCP06 / ASI02 SSRF**; the rebinding bypass of an egress
-    allowlist.
+    OWASP mapping: **MCP05 / ASI02 SSRF**; the rebinding bypass of an egress
+    allowlist (the MCP Top 10 names no SSRF category; MCP05 is the nearest).
 
     Args:
         allowed_hosts: Optional syntactic host allowlist (still enforced first).
@@ -5171,7 +5176,7 @@ def dns_rebinding_safe_url_defaults(
         - ``check`` — convenience callable; ``check(url)`` returns the validated
           URL and raises :class:`SafeURLValidationError` (reason
           ``"dns_rebinding"``) when the host resolves to an internal IP.
-        - ``owasp`` — ``"MCP06"``.
+        - ``owasp`` — ``"MCP05"``.
 
     Usage::
 
