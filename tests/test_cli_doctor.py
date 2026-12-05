@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
+import importlib
+import json
+import ssl
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
+from agent_airlock import _pq
 from agent_airlock.cli.doctor import (
+    CryptoEnvironment,
     DoctorReport,
     DoctorScanner,
     Issue,
+    crypto_environment,
     doctor,
+    main,
 )
+
+# The module, not the function: agent_airlock.cli re-exports `doctor` under the same name.
+doctor_module = importlib.import_module("agent_airlock.cli.doctor")
 
 
 class TestIssue:
@@ -372,3 +383,136 @@ def my_tool(x: int) -> int:
             report = scanner.scan()
 
             assert report.unprotected_tools == 1
+
+
+class TestCryptoEnvironment:
+    """0.11.0: an always-on report of the interpreter's cryptography, exit code untouched."""
+
+    _KEYS = {
+        "python_version",
+        "cryptography_version",
+        "mldsa_available",
+        "ssl_openssl_version",
+        "ssl_openssl_3_5_or_newer",
+        "ssl_hybrid_pq_key_exchange",
+        "ssl_hybrid_pq_key_exchange_note",
+    }
+
+    @staticmethod
+    def _openssl(monkeypatch: pytest.MonkeyPatch, version: str, info: tuple[int, ...]) -> None:
+        monkeypatch.setattr(ssl, "OPENSSL_VERSION", version)
+        monkeypatch.setattr(ssl, "OPENSSL_VERSION_INFO", info)
+
+    def test_text_report_ends_with_the_section(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        doctor(path=str(tmp_path), output_format="text")
+        out = capsys.readouterr().out
+
+        assert "Airlock Doctor Report" in out
+        assert out.index("Airlock Doctor Report") < out.index("=== Crypto environment ===")
+        assert f"Python: {sys.version_info.major}.{sys.version_info.minor}." in out
+        assert "ML-DSA in cryptography's backend:" in out
+        assert f"ssl module links: {ssl.OPENSSL_VERSION}" in out
+
+    def test_json_report_has_an_environment_object(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        doctor(path=str(tmp_path), output_format="json")
+        data = json.loads(capsys.readouterr().out)
+
+        assert {"files_scanned", "issues", "has_errors", "has_warnings"} <= set(data)
+        assert set(data["environment"]) == self._KEYS
+        assert data["environment"]["ssl_openssl_version"] == ssl.OPENSSL_VERSION
+        assert isinstance(data["environment"]["mldsa_available"], bool)
+
+    def test_the_wording_flips_with_the_probe_and_the_openssl_version(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(doctor_module, "mldsa_available", lambda: False)
+        self._openssl(monkeypatch, "OpenSSL 3.0.15 3 Sep 2024", (3, 0, 0, 15, 0))
+        doctor(path=str(tmp_path), output_format="text")
+        old = capsys.readouterr().out
+
+        monkeypatch.setattr(doctor_module, "mldsa_available", lambda: True)
+        self._openssl(monkeypatch, "OpenSSL 3.5.0 8 Apr 2025", (3, 5, 0, 0, 0))
+        doctor(path=str(tmp_path), output_format="text")
+        new = capsys.readouterr().out
+
+        assert "ML-DSA in cryptography's backend: no (" in old
+        assert "cryptography>=48" in old
+        assert "does not offer the X25519MLKEM768 hybrid key exchange" in old
+        assert "(OpenSSL older than 3.5)" in old
+        assert "ML-DSA in cryptography's backend: yes" in new
+        assert (
+            "offers the X25519MLKEM768 hybrid key exchange by default on outbound TLS "
+            "(OpenSSL 3.5+) unless a system crypto policy overrides it"
+        ) in new
+
+    def test_json_flags_follow_the_openssl_version(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(doctor_module, "mldsa_available", lambda: False)
+        self._openssl(monkeypatch, "OpenSSL 3.4.1 11 Feb 2025", (3, 4, 0, 1, 0))
+        old = crypto_environment().to_dict()
+        self._openssl(monkeypatch, "OpenSSL 3.6.0 1 Oct 2025", (3, 6, 0, 0, 0))
+        new = crypto_environment().to_dict()
+
+        assert old["mldsa_available"] is False
+        assert (old["ssl_openssl_3_5_or_newer"], old["ssl_hybrid_pq_key_exchange"]) == (
+            False,
+            False,
+        )
+        assert (new["ssl_openssl_3_5_or_newer"], new["ssl_hybrid_pq_key_exchange"]) == (True, True)
+
+    def test_a_library_other_than_openssl_is_unknown(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._openssl(monkeypatch, "LibreSSL 3.3.6", (2, 8, 3, 0, 0))
+
+        environment = crypto_environment()
+
+        assert environment.ssl_hybrid_pq_key_exchange is None
+        assert environment.ssl_hybrid_pq_key_exchange_note.startswith("unknown:")
+
+    def test_cryptography_absent_is_not_installed_and_no_crash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Block the package and every submodule already imported: a cached submodule would
+        # otherwise import without its parent, and the probe would still say yes.
+        for name in [
+            n for n in sys.modules if n == "cryptography" or n.startswith("cryptography.")
+        ]:
+            monkeypatch.setitem(sys.modules, name, None)
+        monkeypatch.setitem(sys.modules, "cryptography", None)
+        _pq.mldsa_available.cache_clear()
+        try:
+            environment = crypto_environment()
+            doctor(path=str(tmp_path), output_format="text")
+            out = capsys.readouterr().out
+            doctor(path=str(tmp_path), output_format="json")
+            data = json.loads(capsys.readouterr().out)
+        finally:
+            _pq.mldsa_available.cache_clear()
+
+        assert environment.cryptography_version is None
+        assert environment.mldsa_available is False
+        assert "cryptography: not installed" in out
+        assert "ML-DSA in cryptography's backend: no (" in out
+        assert data["environment"]["cryptography_version"] is None
+        assert data["environment"]["mldsa_available"] is False
+
+    def test_the_environment_never_changes_the_exit_code(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(doctor_module, "mldsa_available", lambda: False)
+        self._openssl(monkeypatch, "OpenSSL 1.1.1w 11 Sep 2023", (1, 1, 1, 23, 15))
+        clean, dirty = tmp_path / "clean", tmp_path / "dirty"
+        clean.mkdir()
+        dirty.mkdir()
+        (clean / "ok.py").write_text("x = 1\n", encoding="utf-8")
+        (dirty / "bad.py").write_text("import os\nos.system('ls')\n", encoding="utf-8")
+
+        assert main(["--path", str(clean)]) == 0
+        assert main(["--path", str(dirty), "--json"]) == 1
+        capsys.readouterr()
+
+    def test_a_bare_report_has_no_environment(self) -> None:
+        assert DoctorReport().environment is None
+        assert isinstance(crypto_environment(), CryptoEnvironment)
