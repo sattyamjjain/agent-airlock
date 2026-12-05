@@ -1010,7 +1010,8 @@ _TAR_COMMAND_OPTIONS = (
 )
 #: ssh_config keys whose value is a command ssh runs here (ssh_config(5)).
 _SSH_COMMAND_KEYS = frozenset({"proxycommand", "localcommand", "knownhostscommand"})
-_SSH_SETTING = re.compile(r"\s*([A-Za-z0-9]+)\s*(?:=\s*|\s+)(.*)", re.DOTALL)
+#: What OpenSSH's config reader splits a line at (misc.h ``WHITESPACE``).
+_SSH_WHITESPACE = " \t\r\n"
 
 
 def _rsync(argv: list[str]) -> list[Inner]:
@@ -1020,23 +1021,99 @@ def _rsync(argv: list[str]) -> list[Inner]:
     return [value for option, value in found if option in ("-e", "rsh", "rsync-path")]
 
 
+def _strdelim(text: str) -> tuple[str | None, str]:
+    """OpenSSH's ``strdelim()``: a config line's first token and the rest. The token ends at
+    whitespace or at one ``=`` (``Key=Value``, ``Key = Value``, ``Key Value``); a ``"``
+    starts a quoted part that ends it (``Proxy"Command" x`` is ``ProxyCommand``). None for an
+    unclosed quote."""
+    stop = next((i for i, char in enumerate(text) if char in _SSH_WHITESPACE + '"='), None)
+    if stop is None:
+        return text, ""
+    if text[stop] == '"':
+        text = text[:stop] + text[stop + 1 :]
+        close = text.find('"', stop)
+        if close == -1:
+            return None, ""
+        return text[:close], text[close + 1 :].lstrip(_SSH_WHITESPACE)
+    rest = text[stop + 1 :].lstrip(_SSH_WHITESPACE)
+    if text[stop] != "=" and rest.startswith("="):
+        rest = rest[1:].lstrip(_SSH_WHITESPACE)
+    return text[:stop], rest
+
+
+def _ssh_config_line(setting: str) -> tuple[str, str] | None:
+    """An ``-o`` setting read as ssh reads a config line (readconf.c): its keyword, in lower
+    case, and the rest of the line. The keyword may follow whitespace or one ``=`` and hold a
+    quoted part (``=ProxyCommand x``, ``"ProxyCommand" x``); until 0.11.0 a pattern read
+    neither, so ``-o 'Proxy"Command" sh -c id'`` was never followed. None for a line ssh
+    ignores: an empty keyword, a comment, an unclosed quote."""
+    keyword, rest = _strdelim(setting.rstrip(_SSH_WHITESPACE + "\f"))
+    if keyword == "":
+        keyword, rest = _strdelim(rest)
+    if not keyword or keyword.startswith("#"):
+        return None
+    return keyword.lower(), rest.lstrip(_SSH_WHITESPACE)
+
+
+def _ssh_words(text: str) -> list[str] | None:
+    """OpenSSH's ``argv_split()``: the words of a config value, split at spaces and tabs,
+    ``"`` and ``'`` quoting, ``\\`` escaping a quote, a backslash or (unquoted) a space, and
+    a ``#`` starting a word ending the line. None for an unclosed quote."""
+    words: list[str] = []
+    index = 0
+    while index < len(text):
+        if text[index] in " \t":
+            index += 1
+            continue
+        if text[index] == "#":
+            break
+        word: list[str] = []
+        quote = ""
+        while index < len(text):
+            char = text[index]
+            following = text[index + 1 : index + 2]
+            if (
+                char == "\\"
+                and following
+                and (following in "'\"\\" or (not quote and following == " "))
+            ):
+                word.append(following)
+                index += 1
+            elif not quote and char in " \t":
+                break
+            elif not quote and char in "\"'":
+                quote = char
+            elif quote and char == quote:
+                quote = ""
+            else:
+                word.append(char)
+            index += 1
+        if quote:
+            return None
+        words.append("".join(word))
+    return words
+
+
 def _ssh_setting(setting: str) -> list[Inner]:
-    """What one ``-o`` setting (``Key=Value`` or ``Key Value``, the key in any case) runs: a
-    line for ProxyCommand (but ``none``), LocalCommand and KnownHostsCommand, the program
-    XAuthLocation names. A PKCS#11 or security-key library is code no rule reads: refused."""
-    match = _SSH_SETTING.fullmatch(setting)
-    if match is None:
+    """What one ``-o`` setting runs, its keyword read as ssh reads it (:func:`_ssh_config_line`):
+    a line for ProxyCommand (but ``none``), LocalCommand and KnownHostsCommand (the rest of
+    the line, after any whitespace and ``=``), the program XAuthLocation names. A PKCS#11 or
+    security-key library is code no rule reads: refused."""
+    line = _ssh_config_line(setting)
+    if line is None:
         return []
-    key, value = match.group(1).lower(), match.group(2).strip()
+    key, rest = line
     if key in _SSH_COMMAND_KEYS:
-        return [] if key == "proxycommand" and value.lower() == "none" else [value]
+        value = rest.lstrip(_SSH_WHITESPACE + "=")
+        return [] if not value or (key == "proxycommand" and value.lower() == "none") else [value]
+    words = _ssh_words(rest) or [""]
     if key == "xauthlocation":
-        return [[value]]
-    if key in ("pkcs11provider", "securitykeyprovider") and value.lower() not in (
+        return [[words[0]]] if words[0] else []
+    if key in ("pkcs11provider", "securitykeyprovider") and words[0].lower() not in (
         "none",
         "internal",
     ):
-        raise _Unanalyzable(f"its -o {match.group(1)} loads a library the policy cannot see")
+        raise _Unanalyzable(f"its -o {key} loads a library the policy cannot see")
     return []
 
 

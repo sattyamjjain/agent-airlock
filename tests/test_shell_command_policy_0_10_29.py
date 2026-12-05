@@ -539,6 +539,45 @@ class TestOptionsThatNameAProgram:
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
         assert why in decision.detail
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            """ssh -o 'Proxy"Command" sh -c id' host""",
+            """ssh -o '"ProxyCommand" sh -c id' host""",
+            """ssh -o '"ProxyCommand"=id' host""",
+            "ssh -o '=ProxyCommand id' host",
+            "ssh -o ' =ProxyCommand id' host",
+            """ssh -o '""ProxyCommand id' host""",
+            "ssh -o 'ProxyCommand ==  = id' host",
+            "ssh -o 'PROXYCOMMAND\tid' host",
+            """scp -o 'Local"Command" id' a b:c""",
+            "sftp -o '=KnownHostsCommand id' host",
+        ],
+    )
+    def test_a_setting_s_keyword_is_read_as_ssh_reads_it(self, command: str) -> None:
+        """0.11.0: ssh's config reader (strdelim) takes a keyword after whitespace or one
+        ``=`` and with a quoted part, as ``ssh -G`` shows (OpenSSH 10.5); a pattern read
+        neither, so these ran ``id`` under ``allow=("ssh *",)``."""
+        decision = _OUTER_ALLOWED.decide(command)
+        assert decision.verdict == "deny", command
+        assert "`id`" in decision.detail
+
+    @pytest.mark.parametrize(
+        ("command", "verdict"),
+        [
+            ("ssh -o 'ProxyCommand none' h", "allow"),
+            ("""ssh -o '"Proxy Command" id' h""", "allow"),  # ssh: Bad configuration option
+            ("ssh -o \"Proxy'Command' id\" h", "allow"),  # single quotes are not quoting here
+            ("""ssh -o '"ProxyCommand id' h""", "allow"),  # unclosed: ssh ignores the line
+            ("""ssh -o 'XAuthLocation "/tmp/x y"' h""", "deny"),  # its value's words
+            ("""ssh -o 'P"KCS11Provider" /tmp/p.so' h""", "deny"),
+        ],
+    )
+    def test_what_ssh_does_not_read_as_a_command_key_is_not_followed(
+        self, command: str, verdict: str
+    ) -> None:
+        assert _verdict(command, _OUTER_ALLOWED) == verdict, command
+
     def test_a_deny_rule_reaches_the_launched_command(self) -> None:
         policy = ShellCommandPolicy(allow=("rsync *",), deny=("sh *",), default="allow")
         decision = policy.decide('rsync -e "sh -c id" a b:c')
