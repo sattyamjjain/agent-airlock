@@ -102,7 +102,8 @@ src/agent_airlock/
 ├── mcp_spec/    per-CVE / per-spec-revision MCP guards — largest subpackage, own CLAUDE.md
 ├── mcp/         FastMCP integration (MCPAirlock, secure_tool, create_secure_mcp_server,
 │                whose `pin_guard` checks the server's own tools at startup and on every
-│                tools/list and tools/call) —
+│                tools/list and tools/call; `MCPAirlock(tool_origin=)` sets the call's
+│                attribution origin, 0.12.0) —
 │                a refusal raises FastMCP's ToolError (error result whatever the return
 │                type); plus cimd.py — pinned CIMD trust anchor, denies on drift — and
 │                permission_prompt.py, the `claude -p --permission-prompt-tool` server
