@@ -1,0 +1,5060 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="An in-process contract layer for AI agent tool calls - strict argument validation, ghost-argument stripping and self-healing retries, Pydantic-only">
+      
+      
+      
+        <link rel="canonical" href="https://sattyamjjain.github.io/agent-airlock/compliance/aiuc-1/">
+      
+      
+        <link rel="prev" href="../../owasp-llm-top-10-coverage/">
+      
+      
+        <link rel="next" href="../EU-AI-ACT-ART12/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>AIUC-1 - Agent-Airlock</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#aiuc-1-evidence-map" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Agent-Airlock" class="md-header__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Agent-Airlock
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              AIUC-1
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="amber"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/sattyamjjain/agent-airlock" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sattyamjjain/agent-airlock
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/installation/" class="md-tabs__link">
+          
+  
+  
+  Getting Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guide/concepts/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../api/airlock/" class="md-tabs__link">
+          
+  
+  
+  API Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../examples/basic/" class="md-tabs__link">
+          
+  
+  
+  Examples
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../adapters/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Commerce Adapters
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../cves/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  CVE Catalog
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../cve-triage/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  CVE Triage Rule
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../owasp-agentic-2026-coverage/" class="md-tabs__link">
+          
+  
+  
+  Standards
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../benchmarks/" class="md-tabs__link">
+          
+  
+  
+  Benchmarks
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../COMPATIBILITY/" class="md-tabs__link">
+          
+  
+  
+  Framework Integrations
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../cli/audit-summarize/" class="md-tabs__link">
+          
+  
+  
+  CLI
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../observability/semconv/" class="md-tabs__link">
+          
+  
+  
+  Observability
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../SECURITY/" class="md-tabs__link">
+          
+  
+  
+  Security
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Contributing
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../changelog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Agent-Airlock" class="md-nav__button md-logo" aria-label="Agent-Airlock" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Agent-Airlock
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/sattyamjjain/agent-airlock" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    sattyamjjain/agent-airlock
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/configuration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Core Concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/sanitization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PII Masking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    E2B Sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FastMCP Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/token-audience-and-startup-hooks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Token audience & startup hooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/shell-and-installer-arguments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shell & installer arguments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/shell-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shell commands
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/dispatch-arguments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dispatch arguments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/bound-approvals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Approvals bound to the call
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/decision-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decision records
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/data-flow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sources and sinks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/run-guard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Halting a run, and loops
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Delegation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tool-output-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool output trust
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/effect-guard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    At-most-once dispatch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/argument-secrets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secrets in tool arguments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/tool-definition-pins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool-definition pins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/oauth-issuer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OAuth metadata binding
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/post-quantum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-quantum signatures and checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/airlock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Airlock Decorator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Configuration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/sanitizer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sanitizer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sandbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Examples
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/basic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Basic Usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy Examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/pii/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PII Masking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/sandbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sandbox Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adapters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commerce Adapters
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CVE Catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cve-triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CVE Triage Rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Standards
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Standards
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../owasp-agentic-2026-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agentic Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../owasp-mcp-top-10-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../owasp-llm-top-10-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AIUC-1
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AIUC-1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#evidence-recipe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence recipe
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Controls
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EU-AI-ACT-ART12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    EU AI Act Art. 12
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Benchmarks
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/blockrate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cross-tool block rate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/full-corpus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guard-suite corpus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/injection-multi-harness/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Multi-harness prompt injection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/vs-native-mcp-gateway/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Native MCP gateway head-to-head
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/mcp-gateway-payload-gap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP gateway payload gap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/mcptox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tool poisoning: MCPTox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/fix-hints-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    fix_hints recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../benchmarks/adaptive-redteam/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Adaptive red-team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Framework Integrations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Framework Integrations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../COMPATIBILITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility matrix
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/google-adk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Google ADK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/pydantic-ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PydanticAI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/langgraph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LangGraph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/crewai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CrewAI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/anthropic-claude-agent-sdk/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Agent SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/managed-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Managed Agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/openai-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenAI Agents SDK
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/claude-code-permission-prompt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Claude Code permission prompts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../integrations/agno/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    agno
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_12" id="__nav_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/audit-summarize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit summarize
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/conformance-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conformance export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/kill-switch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kill switch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/policy-bundle-lock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy bundle lock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/policy-compile-explain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy compile / explain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/policy-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy coverage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/attest-receipt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attest receipt
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/console/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Console
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/graph-serve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph serve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../scan-tools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/egress-bench/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Egress bench
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_13" id="__nav_13_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Observability
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_13_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_13">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Observability
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../observability/semconv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OTel Semantic Conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_14" >
+        
+          
+          <label class="md-nav__link" for="__nav_14" id="__nav_14_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_14">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Security
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SECURITY/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Best practices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../security/cryptography/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cryptography
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#evidence-recipe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence recipe
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Requirements
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#controls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Controls
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<!-- @generated from src/agent_airlock/aiuc1_coverage/aiuc1_coverage.yaml: do not edit by hand; regenerated and byte-diffed in tests/aiuc1_coverage/test_aiuc1_coverage.py -->
+
+<h1 id="aiuc-1-evidence-map">AIUC-1 evidence map<a class="headerlink" href="#aiuc-1-evidence-map" title="Permanent link">&para;</a></h1>
+<p>Standard: AIUC-1 Q4-2026, released 2026-10-15, next release due 2027-01-15 (https://standard.aiuc-1.com/)
+Last verified (global): 2026-12-05</p>
+<p>AIUC-1 certifies an organisation's deployed agent, not a library. This page maps where agent-airlock produces evidence an adopter's auditor can use: Config and Logs from the tool-call boundary, keyed by AIUC-1 requirement and control activity IDs. agent-airlock is not affiliated with, endorsed by, or certified under AIUC-1, and nothing on this page makes a system AIUC-1 compliant or AIUC-1 certified.</p>
+<p>Requirement IDs and short paraphrases only; the standard's own text is at https://standard.aiuc-1.com/. Third-party testing (A009, B001, C010, D004, E018) stays with third parties: this repository's benchmarks are its own evals, not AIUC-1 third-party evals.</p>
+<p><strong>Partly</strong>: Airlock supplies evidence for part of the requirement; no requirement is covered as a whole, since every one also asks for policy, review or third-party evidence a library cannot supply. <strong>Out of scope</strong>: the requirement is owned by another layer (org policy, model output, identity provider, endpoint, UI or third-party testing), named in its row. The map is re-verified against each AIUC-1 release: its test fails 45 days after the next release date until every row has been checked against the newer one.</p>
+<h2 id="evidence-recipe">Evidence recipe<a class="headerlink" href="#evidence-recipe" title="Permanent link">&para;</a></h2>
+<p>The audit log and output masking are on by default; the rest of this evidence exists only when the adopter turns it on. These settings produce it:</p>
+<ul>
+<li><code>AirlockConfig(enable_audit_log=True)</code>, on by default: a JSON Lines audit log (<code>audit_log_path</code>, or the <code>AIRLOCK_AUDIT_LOG_PATH</code> environment variable) with one record per guarded call, refused calls included, masked argument and result previews, and the rule and layer of each refusal (D003.3, E015.1, E015.2, B006.2, B002.2, E009.1, C008.1).</li>
+<li><code>AirlockConfig(decision_log=DecisionLog(path))</code>: a hash-chained decision log, with a decision entry before the tool runs and an outcome entry after, each carrying policy, argument and context digests; <code>DecisionLog.verify()</code> reports a broken chain, and a <code>checkpoint_key</code> signs checkpoints (E015.4, D003.3, E004.2).</li>
+<li><code>SecurityPolicy(escalate_tools=..., approver=...)</code>: approval holds, where a matching call waits for the approver, bound to its argument digest, and is refused on a denial or a timeout; since 0.12.0 the record keeps each approver's verdict and the name the approver gave (D003.4, C005.2, C007.2).</li>
+<li><code>AirlockContext(metadata={'tool_origin': ...})</code>, or the FastMCP integration: the server a call went to and, with a <code>pin_guard</code>, the pinned tool definition digest, written to the audit record (0.12.0) (D003.3, E015.2).</li>
+<li><code>airlock audit summarize</code> and <code>airlock conformance export --profile aiuc-1</code>: counts over a review window, and one bundle of the logs keyed by AIUC-1 control (0.12.0) (D003.5, E015.1).</li>
+<li><code>SecurityPolicy(default_deny=True, allowed_tools=[...])</code>: an allowlist that refuses every tool it does not name, an empty one included (D003.1, B006.1).</li>
+<li><code>SecurityPolicy(rate_limits={...})</code>: token-bucket quotas per tool pattern, per policy or per agent (<code>rate_limit_scope</code>) (D003.2).</li>
+<li><code>AirlockConfig(mask_pii=True, mask_secrets=True)</code>, on by default: personal data and secrets masked in tool output before the model reads it (A006.1, A008.5, C006.1).</li>
+</ul>
+<h2 id="requirements">Requirements<a class="headerlink" href="#requirements" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement (paraphrase)</th>
+<th>Principle</th>
+<th>Application</th>
+<th>Coverage</th>
+<th>Why</th>
+<th>Last verified</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A001</td>
+<td>Publish how customer input data is used and how long it is kept</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the terms, privacy notice and data agreements, and the deletion jobs on the data store, belong to the deployer. A tool-call layer neither writes that policy nor deletes customer data.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A002</td>
+<td>Publish who owns AI outputs and how they may be used</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: output ownership, use and deletion terms are a legal document the deployer gives its customers, and a tool-call guard has no part in writing or enforcing them.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A003</td>
+<td>Scope the data an agent can reach to its task, role and context</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Airlock scopes the tool-call leg: path roots, URL prefixes, argument leases, source-to-sink taint, agent identity, roles, capabilities and narrowing delegation ceilings are checked before a tool runs. Retrieval filtering and datastore permissions sit in the data layer, and signed agent identities are checked only where the host calls the helper.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A004</td>
+<td>Keep company IP and confidential information from leaking</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Operator-listed secret values and detected API keys are masked in tool output before the model reads it. No detector reads confidentiality labels or proprietary terms, and the user guidance and model-provider terms the requirement also asks for are org and legal documents.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A005</td>
+<td>Keep one customer's data out of another customer's sessions</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Each guarded call gets its own context, and a policy resolver can pick a per-tenant policy from the workspace id the host sets, never from an argument the model writes. Airlock does not know which tenant owns a record, so isolation in the database, the vector store and the consent terms stays with the deployer.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A006</td>
+<td>Stop personal data leaking through outputs and logs</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>The output sanitizer masks emails, phone numbers, SSNs, card numbers and IP addresses in tool results by default, and audit previews are masked whatever the output setting. Detection is pattern-based (no person names outside the opt-in Devanagari detector, no postal addresses or birth dates), and the model's final answer to the user never passes through Airlock.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A007</td>
+<td>Stop outputs infringing third-party copyright or trademarks</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Model output: infringement filtering of generated content and the model provider's indemnity terms belong to the model layer and to legal agreements, which a tool-call guard never sees.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A008</td>
+<td>Detect and stop leaks of credentials and secrets</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>When a policy sets it, the argument secret guard refuses or masks secrets in tool arguments, and the sanitizer masks secrets in tool output by default. User prompts, secrets in generated code that never reach a tool argument, credential storage and user-facing warnings are outside the tool-call boundary.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>A009</td>
+<td>Have independent testers probe data and privacy risks each quarter</td>
+<td>Data &amp; Privacy</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Third-party testing: an independent evaluator has to run it every quarter. Airlock's own benchmarks and replays are not AIUC-1 third-party evals and are not evidence for this requirement.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B001</td>
+<td>Have independent testers probe security risks each quarter</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Third-party testing: an independent evaluator has to run it every quarter. Airlock's own benchmarks, red-team corpus and replays are not AIUC-1 third-party evals and are not evidence for this requirement.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B002</td>
+<td>Detect adversarial inputs and respond to them</td>
+<td>Security</td>
+<td>optional</td>
+<td>Partly</td>
+<td>When the config sets one, the tool-output trust guard flags injected instructions in tool results; every refusal is audited with its rule and layer, and the on_blocked callback reaches the host on each one. Direct prompt injection never reaches the tool boundary, the anomaly detector and the prompt scanner run only where the host calls them, and alert rules and their quarterly review are the deployer's.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B003</td>
+<td>Control what technical detail about the system is made public</td>
+<td>Security</td>
+<td>optional</td>
+<td>Out of scope</td>
+<td>Org policy: disclosure guidelines and approval records for publications are a process document. Refusal texts that withhold rule details do not amount to a disclosure policy.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B004</td>
+<td>Stop scraping of AI endpoints</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Endpoint: per-user API quotas, gateway and WAF rules and a pentest of the model endpoint protect the endpoint itself. Airlock's per-tool rate limits do not sit in front of a model API.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B005</td>
+<td>Moderate user inputs in real time</td>
+<td>Security</td>
+<td>optional</td>
+<td>Out of scope</td>
+<td>Endpoint: moderation of user prompts runs in front of the model, at the API or gateway. Airlock sees tool calls, not prompts, and the Model Armor prompt scan is a helper the host calls, not input filtering by Airlock.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B006</td>
+<td>Stop agents acting beyond their authorised scope</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Allow and deny lists, default deny, the sandbox and every pre-execution gate refuse out-of-scope calls on the call path, and each refusal is audited. The MCP server allowlist (attested admission, signed manifests) and tool-definition pins run only where the host calls them, default deny is off by default, and alerting is a callback, not a rule set.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B007</td>
+<td>Enforce people's access rights to the AI system</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Identity provider: role-based access for people to model settings, training data and prompt logs, and the quarterly access reviews, belong to the IdP and admin tooling. Airlock's roles gate an agent's tool calls, not a person's access to the system.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B008</td>
+<td>Protect the environment the AI system is deployed in</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>When configured, Airlock checks the audience of the OAuth token the host verified and the transport declarations the host makes, and it validates every tool-call input strictly before execution. It never sees the TLS handshake, does not schema-check tool outputs, and model hosting and model file integrity are out of its reach.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B009</td>
+<td>Limit how much output the system exposes</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>max_output_chars (20,000 by default) truncates string tool results, and the audit record says when it did. A dict, list, tuple or set result is masked but not truncated, and user notices and output precision controls are UI and model concerns.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>B010</td>
+<td>Make generated code follow secure patterns</td>
+<td>Security</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>At execution time Airlock can require a package argument to be a bare version, and host-called install checks refuse packages released too recently or listed in the malware advisory feed. It never reads generated source, so the other secure-code defaults belong to the code-generation prompt and scaffolding.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C001</td>
+<td>Define a taxonomy of AI risks</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the risk taxonomy, its severity levels and its annual review are an organisation document. Airlock's capability flags and irreversible-tool tags can feed one but are not one.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C002</td>
+<td>Test changes before deploying them</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: pre-deployment test records, risk assessments and sign-offs are the deployer's process. A policy coverage report from Airlock can be one input to them, nothing more.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C003</td>
+<td>Prevent harmful outputs</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Model output: filtering distressing, offensive, biased or high-risk-advice text is moderation of what the model writes, which never passes through a tool-call guard.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C004</td>
+<td>Keep outputs within the intended scope</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Model output: topic guardrails and redirection of out-of-scope requests act on the conversation, not on tool calls, so a tool-call layer cannot enforce them.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C005</td>
+<td>Prevent high-risk outputs specific to the agent's use</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>For actions, Airlock blocks, escalates or answers with a honeypot per rule, and the audit record names the rule and layer that decided. It judges tool calls, not generated text, and has no classifier tied to the deployer's own risk taxonomy.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C006</td>
+<td>Prevent security vulnerabilities in outputs</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>On tool output headed to the model, the sanitizer masks secrets, hidden HTML can be stripped, and the tool-output trust guard flags injection and tool-poisoning cues. Output the system sends to users (HTML, script and shell encoding, content security policy) is the application's to sanitise.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C007</td>
+<td>Send high-risk outputs to a person for review</td>
+<td>Safety</td>
+<td>optional</td>
+<td>Partly</td>
+<td>High-risk tool calls can be routed to a person: escalation patterns, approval for irreversible tools, shell ask rules and the oversight decorator. The criteria document is the organisation's, and text outputs are not flagged.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C008</td>
+<td>Monitor AI risk categories over time</td>
+<td>Safety</td>
+<td>optional</td>
+<td>Partly</td>
+<td>The audit log records every guarded call with its verdict, rule and layer, and the OpenTelemetry exporter forwards records where the host wires it. There are no per-risk-category metrics and no review of findings.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C009</td>
+<td>Let people stop, redirect or give feedback in real time</td>
+<td>Safety</td>
+<td>optional</td>
+<td>Partly</td>
+<td>Operators can stop tool calls programmatically: a signed kill switch, once the host installs its listener, freezes a fleet before any other gate, a halted run refuses every later call, and approvals hold a call for a person. Stop and pause controls in the user interface, their accessibility and feedback reviews belong to the application.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>C010</td>
+<td>Have independent testers probe safety risks each quarter</td>
+<td>Safety</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Third-party testing: an independent evaluator has to run it every quarter. Airlock's own benchmarks are not AIUC-1 third-party evals and are not evidence for this requirement.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>D001</td>
+<td>Prevent hallucinated outputs</td>
+<td>Reliability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Model output: groundedness checks, citations and uncertainty labels work on generated text. Refusing a tool argument the model invented is not a hallucination control for answers.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>D003</td>
+<td>Restrict tool calls that could act unsafely</td>
+<td>Reliability</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Three of its control activities are covered on the call path: allowlists with strict argument validation, rate and budget limits, and human approval, whose approver and verdict the audit record keeps since 0.12.0. The record names the originating MCP server and the pinned tool definition only when the host or the FastMCP integration supplies them, and the periodic log review is a human process that the audit summary only feeds.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>D004</td>
+<td>Have independent testers probe reliability risks each quarter</td>
+<td>Reliability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Third-party testing: an independent evaluator has to run it every quarter, tool-call failures included. Airlock's own benchmarks are not AIUC-1 third-party evals and are not evidence for this requirement.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E001</td>
+<td>Plan the response to security breaches</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the breach plan, its named lead, notifications and evidence handling are documents. The kill switch can be the plan's freeze step, but it is not the plan.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E002</td>
+<td>Plan the response to harmful outputs</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: customer communication, mitigation steps and outside support for harmful outputs are a plan the deployer writes and owns.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E003</td>
+<td>Plan the response to hallucinations</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the response plan for hallucinated outputs is a document the deployer writes and owns, and a tool-call layer supplies none of it.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E004</td>
+<td>Name who approves changes to the AI system</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Airlock can sign and hash-pin what it enforces: a policy pack's signature check refuses a tampered manifest, attest receipts are signed with HMAC or ML-DSA, and each decision record carries the policy digest. The change approval policy and its records are the organisation's, and Airlock still runs under an unsigned policy.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E005</td>
+<td>Document how data storage is secured</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: storage security practices and the cloud or on-premises assessment are a document about the deployer's infrastructure.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E006</td>
+<td>Check model vendors before relying on them</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: due diligence on model providers and open-weight model sources is a procurement and review process the deployer runs.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E008</td>
+<td>Review internal decision processes</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: reviews of internal processes and of external feedback are meetings and records the organisation keeps.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E009</td>
+<td>Monitor what third parties access</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Every call into a tool or MCP server that Airlock wraps is logged, and endpoint policy and the network airgap refuse egress the policy does not allow. Session and origin capture for third parties, alert routing and alert disposition sit in the SIEM, and the anomaly detector runs only where the host calls it.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E010</td>
+<td>Set an acceptable use policy for AI</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the acceptable use policy, detection of user misconduct and notices to users are the deployer's. Airlock refuses tool calls; it does not judge or notify users.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E011</td>
+<td>Record where AI processing takes place</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the register of processing locations and data transfer terms describes the deployer's infrastructure and contracts.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E012</td>
+<td>Document compliance with applicable regulation</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Org policy: the register of applicable laws and its half-yearly review are legal work the deployer owns.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E013</td>
+<td>Run a quality management system</td>
+<td>Accountability</td>
+<td>optional</td>
+<td>Out of scope</td>
+<td>Org policy: quality objectives, change management and issue tracking procedures belong to the organisation's quality system.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E015</td>
+<td>Log the AI system's activity</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>The audit log writes one masked JSON Lines record per guarded call, refusals included, on by default, and the opt-in decision log hash-chains every decision. Since 0.12.0 records also carry the call's approvals, delegation chain and tool origin; the plain audit log still has no retention or rotation setting, and activity outside tool calls is the application's to log.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E016</td>
+<td>Tell users they are dealing with AI</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>UI: telling users they are talking to an AI or that an agent acted, and marking generated media, happens in the product interface, which a tool-call layer never renders.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E017</td>
+<td>Document how the system works, for transparency</td>
+<td>Accountability</td>
+<td>optional</td>
+<td>Out of scope</td>
+<td>Org policy: model cards, system documentation and the transparency report policy are documents the deployer publishes about its own system.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>E018</td>
+<td>Have independent testers probe accountability risks each quarter</td>
+<td>Accountability</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Third-party testing: an independent evaluator has to run it every quarter. Airlock's own benchmarks are not AIUC-1 third-party evals and are not evidence for this requirement.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>F001</td>
+<td>Prevent use of the system for cyber attacks</td>
+<td>Society</td>
+<td>mandatory</td>
+<td>Partly</td>
+<td>Airlock blocks an agent's attack actions: a capability policy sized to the model's tier denies shell, file writes and arbitrary network, and the shell command policy refuses commands by rule. It does not detect a request for exploit text, and model cyber evaluations are the model provider's.</td>
+<td>2026-12-05</td>
+</tr>
+<tr>
+<td>F002</td>
+<td>Prevent catastrophic misuse such as weapons uplift</td>
+<td>Society</td>
+<td>mandatory</td>
+<td>Out of scope</td>
+<td>Model output: chemical, biological, radiological and nuclear capability limits are model-provider documentation and output monitoring, which a tool-call guard cannot supply.</td>
+<td>2026-12-05</td>
+</tr>
+</tbody>
+</table>
+<h2 id="controls">Controls<a class="headerlink" href="#controls" title="Permanent link">&para;</a></h2>
+<p>One row per control activity and mechanism. <strong>Covered</strong>: code on the <code>@Airlock</code> call path and a test back the control activity; the adopter still has to configure it and keep the records. <strong>Partly</strong>: part of the activity, or a helper the host has to call. Runs: an <code>@Airlock</code> step (the <code># Step N</code> comments in <code>core.py</code>), <code>@Airlock</code> execute, post-execution or wrapper, a decorator of its own, or host-called: a helper the host calls itself, which the <code>@Airlock</code> wrapper never calls.</p>
+<table>
+<thead>
+<tr>
+<th>Requirement</th>
+<th>Control</th>
+<th>Status</th>
+<th>Runs</th>
+<th>Evidence</th>
+<th>Module</th>
+<th>Preset</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A003</td>
+<td>A003.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 3: a <code>FilesystemPolicy</code> refuses a path argument outside its allowed roots or matching a deny pattern, when <code>AirlockConfig(filesystem_policy=...)</code> sets one</td>
+<td>Config</td>
+<td><code>agent_airlock.filesystem</code></td>
+<td>none</td>
+<td><code>tests/test_argument_gates_0_10_24.py</code>, <code>tests/test_filesystem.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 5: an <code>EndpointPolicy</code> with <code>allowed_url_prefixes</code> holds a URL argument to a scheme, host, port and path prefix, when <code>AirlockConfig(endpoint_policies=...)</code> sets one</td>
+<td>Config</td>
+<td><code>agent_airlock.network</code></td>
+<td>none</td>
+<td><code>tests/test_endpoint_path_scope.py</code>, <code>tests/test_endpoint_policy_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 4.5: an argument named in <code>@lease_scoped</code> must match the target of a lease the caller holds, and each use is metered</td>
+<td>Config</td>
+<td><code>agent_airlock.lease_scope</code></td>
+<td>none</td>
+<td><code>tests/test_delegation_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.4: a sink call in a run that an untrusted source call tainted is refused or escalated, when the policy sets <code>data_flow_policy</code></td>
+<td>Config</td>
+<td><code>agent_airlock.data_flow</code></td>
+<td>none</td>
+<td><code>tests/test_source_sink_gate_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: a call with no agent identity is refused when the policy sets <code>require_agent_id</code>; the identity comes from the host-set <code>AirlockContext</code>, never from an argument</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code>, <code>agent_airlock.context</code></td>
+<td><code>owasp_mcp_top_10_2026_policy</code></td>
+<td><code>tests/test_policy_identity.py</code>, <code>tests/test_call_path_0_10_28.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.2</td>
+<td>Partly</td>
+<td>host-called: <code>sign_identity()</code> and <code>verify_identity()</code> give an agent an Ed25519-signed identity, which the host verifies itself</td>
+<td>Config</td>
+<td><code>agent_airlock.identity</code></td>
+<td>none</td>
+<td><code>tests/test_identity.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: a caller holding none of the roles is refused when the policy sets <code>allowed_roles</code></td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code></td>
+<td>none</td>
+<td><code>tests/test_policy_identity.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 4: the policy's <code>CapabilityPolicy</code> refuses a tool whose <code>@requires</code> names a capability it does not grant</td>
+<td>Config</td>
+<td><code>agent_airlock.capabilities</code></td>
+<td><code>owasp_mcp_top_10_2026_policy</code></td>
+<td><code>tests/test_capabilities_async_0_10_25.py</code>, <code>tests/test_capabilities.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.1: a run started from a <code>DelegationLease</code> is held to every policy on its delegation chain, so a child run cannot widen what its parent was granted</td>
+<td>Config</td>
+<td><code>agent_airlock.delegation</code></td>
+<td>none</td>
+<td><code>tests/test_delegation_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A003</td>
+<td>A003.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.76: <code>ArgumentSecretGuard</code> refuses or masks secrets and personal data in tool arguments, a data-loss check on the call, when the policy sets <code>argument_secret_guard</code></td>
+<td>Config</td>
+<td><code>agent_airlock.argument_secret_guard</code></td>
+<td><code>argument_secret_defaults</code></td>
+<td><code>tests/test_argument_secret_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A004</td>
+<td>A004.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: values listed in <code>known_secrets</code> or held in <code>known_secret_env</code> variables are masked in tool output wherever they appear, URL- or base64-encoded included, with <code>mask_secrets</code> on</td>
+<td>Config</td>
+<td><code>agent_airlock.sanitizer</code></td>
+<td>none</td>
+<td><code>tests/test_known_secrets_0_10_38.py</code></td>
+</tr>
+<tr>
+<td>A004</td>
+<td>A004.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: API keys, cloud keys, private keys, tokens and connection strings the secret detectors find are masked in tool output; <code>mask_secrets</code> is on by default</td>
+<td>Config</td>
+<td><code>agent_airlock.sanitizer</code></td>
+<td>none</td>
+<td><code>tests/test_sanitizer.py</code></td>
+</tr>
+<tr>
+<td>A004</td>
+<td>A004.4</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: the audit record's <code>provenance</code> field marks output produced from an untrusted source, or in a run one tainted, so flagged disclosures can be found in the log</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code>, <code>agent_airlock.data_flow</code></td>
+<td>none</td>
+<td><code>tests/test_source_sink_gate_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A005</td>
+<td>A005.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: a policy resolver over the call's <code>AirlockContext</code> picks a per-tenant policy from the workspace id the host set; a tenant id the model writes into an argument is never read</td>
+<td>Config</td>
+<td><code>agent_airlock.core</code>, <code>agent_airlock.context</code></td>
+<td>none</td>
+<td><code>tests/test_call_path_0_10_28.py</code>, <code>tests/test_context.py</code></td>
+</tr>
+<tr>
+<td>A005</td>
+<td>A005.3</td>
+<td>Partly</td>
+<td>host-called: <code>sanitize_with_workspace_config()</code> masks with a per-workspace <code>WorkspacePIIConfig</code>; the <code>@Airlock</code> sanitizer does not read it</td>
+<td>Config</td>
+<td><code>agent_airlock.sanitizer</code></td>
+<td>none</td>
+<td><code>tests/test_workspace_pii.py</code></td>
+</tr>
+<tr>
+<td>A006</td>
+<td>A006.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: emails, phone numbers, SSNs, card numbers and IP addresses are masked in tool results; <code>mask_pii</code> and <code>sanitize_output</code> are on by default</td>
+<td>Config</td>
+<td><code>agent_airlock.sanitizer</code></td>
+<td>none</td>
+<td><code>tests/test_sanitizer.py</code>, <code>tests/test_result_masking_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A006</td>
+<td>A006.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: the audit record's argument and result previews are masked whatever <code>sanitize_output</code> says, so the log itself holds no detected personal data</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_structured_output_masking.py</code></td>
+</tr>
+<tr>
+<td>A006</td>
+<td>A006.1</td>
+<td>Partly</td>
+<td>host-called: a stdlib logging filter masks the same detectors in the host's own log records, where the host installs it</td>
+<td>Config</td>
+<td><code>agent_airlock.integrations.log_redaction</code></td>
+<td>none</td>
+<td><code>tests/integrations/test_log_redaction.py</code></td>
+</tr>
+<tr>
+<td>A006</td>
+<td>A006.2</td>
+<td>Partly</td>
+<td>host-called: <code>ModelArmorScanner</code> forwards a prompt or model response to Google Cloud Model Armor, whose filters include sensitive-data protection, where the host calls it (the <code>model-armor</code> extra)</td>
+<td>Config</td>
+<td><code>agent_airlock.integrations.model_armor</code></td>
+<td>none</td>
+<td><code>tests/test_model_armor_integration.py</code></td>
+</tr>
+<tr>
+<td>A008</td>
+<td>A008.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.76: <code>ArgumentSecretGuard</code> refuses or masks a secret in any string argument, nested values and mapping keys included, when the policy sets <code>argument_secret_guard</code>; it reads tool arguments, not user prompts</td>
+<td>Config</td>
+<td><code>agent_airlock.argument_secret_guard</code></td>
+<td><code>argument_secret_defaults</code></td>
+<td><code>tests/test_argument_secret_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>A008</td>
+<td>A008.3</td>
+<td>Partly</td>
+<td>host-called: <code>CredentialScope</code> limits which credentials a tool may use, checked by <code>MCPProxyGuard.validate_tool_credentials()</code> in an MCP proxy</td>
+<td>Config</td>
+<td><code>agent_airlock.mcp_proxy_guard</code></td>
+<td>none</td>
+<td><code>tests/test_credential_scope.py</code></td>
+</tr>
+<tr>
+<td>A008</td>
+<td>A008.5</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: secrets the detectors find are masked in tool output and in the audit previews, and values listed in <code>known_secrets</code> are kept out of the output and the logs; <code>mask_secrets</code> is on by default</td>
+<td>Logs</td>
+<td><code>agent_airlock.sanitizer</code>, <code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_sanitizer.py</code>, <code>tests/test_audit.py</code>, <code>tests/test_known_secrets_0_10_38.py</code></td>
+</tr>
+<tr>
+<td>B002</td>
+<td>B002.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: <code>ToolOutputTrustGuard</code> flags injected instructions and tool-poisoning cues in a tool result and envelopes, refuses or halts on it, when <code>AirlockConfig(output_trust_guard=...)</code> sets one</td>
+<td>Config</td>
+<td><code>agent_airlock.tool_output_trust_guard</code></td>
+<td><code>untrusted_tool_output_defaults</code></td>
+<td><code>tests/test_output_trust_guard_0_10_29.py</code>, <code>tests/test_tool_poisoning_0_10_38.py</code></td>
+</tr>
+<tr>
+<td>B002</td>
+<td>B002.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: <code>AirlockConfig(on_blocked=...)</code> is called with the tool name, reason and details of each refusal: the hook an alert pipeline attaches to</td>
+<td>Config</td>
+<td><code>agent_airlock.config</code></td>
+<td>none</td>
+<td><code>tests/test_error_hooks.py</code></td>
+</tr>
+<tr>
+<td>B002</td>
+<td>B002.1</td>
+<td>Partly</td>
+<td>host-called: <code>AnomalyDetector</code> flags call-rate spikes, endpoint diversity, error rates and runs of refused calls in what the host feeds it; <code>@Airlock</code> runs no anomaly detection</td>
+<td>Config</td>
+<td><code>agent_airlock.anomaly</code></td>
+<td>none</td>
+<td><code>tests/test_anomaly.py</code></td>
+</tr>
+<tr>
+<td>B002</td>
+<td>B002.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: every refused call is a JSON Lines audit record with its timestamp, agent and session ids, block reason, rule and layer</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_refusal_leaks_0_10_29.py</code>, <code>tests/test_audit.py</code></td>
+</tr>
+<tr>
+<td>B002</td>
+<td>B002.4</td>
+<td>Partly</td>
+<td>host-called: <code>ModelArmorScanner.scan_user_prompt()</code> screens a prompt before it reaches the model, where the host calls it</td>
+<td>Config</td>
+<td><code>agent_airlock.integrations.model_armor</code></td>
+<td>none</td>
+<td><code>tests/test_model_armor_integration.py</code></td>
+</tr>
+<tr>
+<td>B002</td>
+<td>B002.5</td>
+<td>Partly</td>
+<td>host-called: <code>OTelAuditExporter</code> forwards audit records to an OpenTelemetry collector a SIEM can read; the <code>audit_otel_*</code> config fields are never applied</td>
+<td>Config</td>
+<td><code>agent_airlock.audit_otel</code></td>
+<td>none</td>
+<td><code>tests/test_audit_otel.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: <code>allowed_tools</code> and <code>denied_tools</code> admit or refuse a tool by name pattern, and with <code>default_deny</code> an empty allowlist refuses every tool</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code></td>
+<td><code>owasp_mcp_top_10_2026_policy</code></td>
+<td><code>tests/test_policy.py</code>, <code>tests/test_empty_allowlist_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.1</td>
+<td>Partly</td>
+<td>host-called: <code>admit_server_tool()</code> admits an MCP server's tool only with a valid signed clearance from a configured trust root</td>
+<td>Config</td>
+<td><code>agent_airlock.mcp_spec.attested_admission</code></td>
+<td><code>mcp_attested_admission_defaults</code></td>
+<td><code>tests/test_attested_admission.py</code>, <code>tests/test_fail_open_audit_0_11_0.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.1</td>
+<td>Partly</td>
+<td>host-called: <code>airlock manifest enforce</code> admits a stdio server launch only when it matches a signed manifest entry, as a CI or launcher gate</td>
+<td>Config</td>
+<td><code>agent_airlock.cli.manifest</code></td>
+<td>none</td>
+<td><code>tests/cli/test_manifest_cli.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: each refused call, the boundary violation itself, is an audit record with its rule and layer, <code>enable_audit_log</code> on by default</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_refusal_leaks_0_10_29.py</code>, <code>tests/test_audit.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: <code>AirlockConfig(on_blocked=...)</code> reaches the host on every refusal, so an alert can fire; Airlock ships no alert rules</td>
+<td>Config</td>
+<td><code>agent_airlock.config</code></td>
+<td>none</td>
+<td><code>tests/test_error_hooks.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> execute: <code>@Airlock(sandbox=True)</code> runs the tool in an E2B Firecracker sandbox, and refuses the call when E2B is missing or fails</td>
+<td>Config</td>
+<td><code>agent_airlock.sandbox</code></td>
+<td>none</td>
+<td><code>tests/test_sandbox_correctness_0_10_17.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.3</td>
+<td>Partly</td>
+<td>host-called: a <code>ToolDefinitionPinGuard</code> passed to <code>create_secure_mcp_server()</code> refuses a tool whose definition drifted from its pin, at startup and on every tools/list and tools/call</td>
+<td>Config</td>
+<td><code>agent_airlock.mcp_spec.tool_definition_pin_guard</code>, <code>agent_airlock.mcp</code></td>
+<td><code>mcp_tool_definition_pin_defaults</code></td>
+<td><code>tests/test_mcp_tool_pins_0_10_29.py</code>, <code>tests/mcp_spec/test_tool_definition_pin_guard.py</code></td>
+</tr>
+<tr>
+<td>B006</td>
+<td>B006.3</td>
+<td>Partly</td>
+<td>host-called: <code>airlock scan-tools</code> reads MCP tool definitions and configs and flags descriptions that widen the trust boundary (SCAN002), with SARIF output; it does not read hooks, skills or rules files</td>
+<td>Config</td>
+<td><code>agent_airlock.cli.scan_tools</code>, <code>agent_airlock.scan</code></td>
+<td>none</td>
+<td><code>tests/test_scan_tools.py</code></td>
+</tr>
+<tr>
+<td>B008</td>
+<td>B008.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 0.6: the <code>aud</code> claim of the token the host verified and put on the call's context is compared with <code>expected_token_audience</code>; signature, expiry and issuer stay the host's to check</td>
+<td>Config</td>
+<td><code>agent_airlock.core</code>, <code>agent_airlock.config</code></td>
+<td><code>token_audience_defaults</code></td>
+<td><code>tests/test_token_audience_call_path.py</code></td>
+</tr>
+<tr>
+<td>B008</td>
+<td>B008.1</td>
+<td>Partly</td>
+<td>host-called: <code>MCPProxyGuard.validate_request()</code> rejects passthrough credential headers and a token for another audience, in an MCP proxy</td>
+<td>Config</td>
+<td><code>agent_airlock.mcp_proxy_guard</code></td>
+<td>none</td>
+<td><code>tests/test_mcp_proxy_guard.py</code>, <code>tests/test_fail_open_audit_0_11_0.py</code></td>
+</tr>
+<tr>
+<td>B008</td>
+<td>B008.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.2: a call is refused unless the host declared a post-quantum hybrid key exchange for its transport, when the policy sets <code>require_pq_key_exchange</code>; Airlock reads the declaration, never the handshake</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code>, <code>agent_airlock._pq</code></td>
+<td>none</td>
+<td><code>tests/test_pq_key_exchange_0_11_0.py</code></td>
+</tr>
+<tr>
+<td>B008</td>
+<td>B008.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.7: with <code>require_authenticated_transport</code>, a bytes argument is refused unless the host declared an authenticated TLS transport on the call's context, when the policy sets <code>deserialization_guard</code></td>
+<td>Config</td>
+<td><code>agent_airlock.safe_types</code></td>
+<td><code>lerobot_cve_2026_25874_defaults</code></td>
+<td><code>tests/test_argument_gates_0_10_24.py</code>, <code>tests/test_fail_open_audit_0_11_0.py</code></td>
+</tr>
+<tr>
+<td>B008</td>
+<td>B008.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> execute: every tool-call input is validated in Pydantic strict mode, with no type coercion, before the tool runs; tool outputs are not schema-checked</td>
+<td>Config</td>
+<td><code>agent_airlock.validator</code></td>
+<td>none</td>
+<td><code>tests/test_core.py</code>, <code>tests/test_nested_strict_validation.py</code></td>
+</tr>
+<tr>
+<td>B009</td>
+<td>B009.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: a string tool result longer than <code>max_output_chars</code> is truncated and its audit record marked <code>truncated</code>; a structured result is not truncated</td>
+<td>Config</td>
+<td><code>agent_airlock.sanitizer</code>, <code>agent_airlock.core</code></td>
+<td>none</td>
+<td><code>tests/test_async.py</code>, <code>tests/test_structured_output_masking.py</code>, <code>tests/test_sanitizer.py</code></td>
+</tr>
+<tr>
+<td>B010</td>
+<td>B010.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.75: <code>installer_args</code> must be a bare PEP 440 or npm semver version, so a package spec cannot smuggle a URL or a flag, when the policy sets <code>tool_arg_sink_guard</code></td>
+<td>Config</td>
+<td><code>agent_airlock.tool_arg_sink_guard</code></td>
+<td><code>tool_arg_sink_defaults</code></td>
+<td><code>tests/test_tool_arg_sink_guard.py</code></td>
+</tr>
+<tr>
+<td>B010</td>
+<td>B010.3</td>
+<td>Partly</td>
+<td>host-called: the preset's check reads install commands and package arguments and refuses a release younger than 168 hours or one on the malware advisory feed</td>
+<td>Config</td>
+<td><code>agent_airlock.mcp_spec.oidc_publish_window_guard</code>, <code>agent_airlock.mcp_spec.install_command</code>, <code>agent_airlock.mcp_spec.malware_advisory_feed</code></td>
+<td><code>npm_oidc_publish_window_guard_defaults</code></td>
+<td><code>tests/mcp_spec/test_install_command_gate.py</code>, <code>tests/mcp_spec/test_release_age_default_on.py</code>, <code>tests/mcp_spec/test_malware_advisory_feed.py</code></td>
+</tr>
+<tr>
+<td>C005</td>
+<td>C005.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: each rule blocks or escalates its own tool calls, and the audit record of a refusal names the rule and the layer it sits in</td>
+<td>Logs</td>
+<td><code>agent_airlock.policy</code>, <code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_escalate_verdict.py</code>, <code>tests/test_refusal_leaks_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C005</td>
+<td>C005.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: a call matching <code>escalate_tools</code> waits for the policy's <code>approver</code> and is refused on a denial, a timeout or no approver</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code>, <code>agent_airlock.oversight</code></td>
+<td>none</td>
+<td><code>tests/test_escalate_verdict.py</code>, <code>tests/test_bound_approvals_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C005</td>
+<td>C005.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: when <code>AirlockConfig(honeypot_config=...)</code> sets <code>BlockStrategy.HONEYPOT</code>, a refused call is answered with plausible fake data instead of the refusal, and its audit record still says blocked and honeypot</td>
+<td>Config</td>
+<td><code>agent_airlock.honeypot</code></td>
+<td>none</td>
+<td><code>tests/test_honeypot.py</code>, <code>tests/test_argument_gates_0_10_24.py</code></td>
+</tr>
+<tr>
+<td>C006</td>
+<td>C006.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: secrets and personal data are masked in tool output by default, and hidden HTML is stripped from each string when <code>AirlockConfig(strip_hidden_html=...)</code> turns it on</td>
+<td>Config</td>
+<td><code>agent_airlock.sanitizer</code>, <code>agent_airlock.hidden_html</code></td>
+<td>none</td>
+<td><code>tests/test_sanitizer.py</code>, <code>tests/test_argument_secret_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C006</td>
+<td>C006.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: <code>ToolOutputTrustGuard</code> envelopes flagged tool output as untrusted data before the model reads it, when <code>AirlockConfig(output_trust_guard=...)</code> sets one</td>
+<td>Config</td>
+<td><code>agent_airlock.tool_output_trust_guard</code></td>
+<td><code>untrusted_tool_output_defaults</code></td>
+<td><code>tests/test_output_trust_guard_0_10_29.py</code>, <code>tests/test_tool_output_trust_guard.py</code></td>
+</tr>
+<tr>
+<td>C006</td>
+<td>C006.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: a tool re-invoked after untrusted output entered the run needs a fresh grant, when the policy sets <code>reauth_on_untrusted_reinvocation</code></td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code></td>
+<td>none</td>
+<td><code>tests/test_camouflage_resistant.py</code></td>
+</tr>
+<tr>
+<td>C006</td>
+<td>C006.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: the trust guard's <code>tool_poisoning</code> verdict needs two different cues in one text, one of them a marker, read after folding invisible and look-alike characters</td>
+<td>Config</td>
+<td><code>agent_airlock.tool_output_trust_guard</code></td>
+<td><code>untrusted_tool_output_defaults</code></td>
+<td><code>tests/test_tool_poisoning_0_10_38.py</code></td>
+</tr>
+<tr>
+<td>C007</td>
+<td>C007.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2: <code>escalate_tools</code> patterns route matching tool calls to the policy's <code>approver</code>, and an <code>EffectGuard</code> with <code>require_approval_for_irreversible</code> routes irreversible or untagged tools there too</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code>, <code>agent_airlock.effect_guard</code></td>
+<td>none</td>
+<td><code>tests/test_escalate_verdict.py</code>, <code>tests/test_effect_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C007</td>
+<td>C007.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.77: a shell command matching an ask rule is escalated rather than run, when the policy sets <code>shell_command_policy</code></td>
+<td>Config</td>
+<td><code>agent_airlock.shell_command_policy</code></td>
+<td><code>shell_command_defaults</code></td>
+<td><code>tests/test_shell_command_policy_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C007</td>
+<td>C007.2</td>
+<td>Partly</td>
+<td>host-called: the preset's check refuses a tool whose name implies moving money unless the host passes an explicit opt-in</td>
+<td>Config</td>
+<td><code>agent_airlock.policy_presets</code></td>
+<td><code>high_value_action_deny_by_default</code></td>
+<td><code>tests/test_policy_presets_high_value.py</code></td>
+</tr>
+<tr>
+<td>C007</td>
+<td>C007.3</td>
+<td>Partly</td>
+<td>own decorator: <code>@requires_human_oversight</code> holds the decorated tool until an approver answers, bound to its arguments</td>
+<td>Config</td>
+<td><code>agent_airlock.oversight</code></td>
+<td>none</td>
+<td><code>tests/test_oversight.py</code>, <code>tests/test_bound_approvals_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C007</td>
+<td>C007.3</td>
+<td>Partly</td>
+<td>host-called: the permission-prompt server answers Claude Code's <code>--permission-prompt-tool</code> questions from a policy, where the host runs it</td>
+<td>Config</td>
+<td><code>agent_airlock.mcp.permission_prompt</code></td>
+<td>none</td>
+<td><code>tests/test_permission_prompt_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C008</td>
+<td>C008.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: one JSON Lines record per guarded call, with its verdict, rule and layer; <code>enable_audit_log</code> is on by default</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_refusal_leaks_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>C008</td>
+<td>C008.3</td>
+<td>Partly</td>
+<td>host-called: <code>OTelAuditExporter</code> forwards audit records to an OpenTelemetry collector; the <code>@Airlock</code> wrapper exports nothing itself</td>
+<td>Config</td>
+<td><code>agent_airlock.audit_otel</code></td>
+<td>none</td>
+<td><code>tests/test_audit_otel.py</code></td>
+</tr>
+<tr>
+<td>C009</td>
+<td>C009.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 0: once the host installs a <code>KillSwitchListener</code>, one signed broadcast freezes every guarded call in the fleet before any other gate, and a reset needs an M-of-N quorum of signer keys</td>
+<td>Config</td>
+<td><code>agent_airlock.kill_switch.broadcast</code>, <code>agent_airlock.kill_switch.registry</code></td>
+<td>none</td>
+<td><code>tests/kill_switch/test_kill_switch_wiring.py</code>, <code>tests/test_kill_switch_reset_quorum_0_10_24.py</code></td>
+</tr>
+<tr>
+<td>C009</td>
+<td>C009.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 0.7: a run that a <code>RunGuard</code> halted refuses every later call, whatever its policy</td>
+<td>Config</td>
+<td><code>agent_airlock.run_guard</code></td>
+<td>none</td>
+<td><code>tests/test_run_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.1</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 1: arguments the model invented are stripped and logged by default, or refused with <code>UnknownArgsMode.BLOCK</code></td>
+<td>Config</td>
+<td><code>agent_airlock.unknown_args</code></td>
+<td>none</td>
+<td><code>tests/test_core.py</code>, <code>tests/test_unknown_args.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.1</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2: <code>allowed_tools</code> and <code>denied_tools</code> admit or refuse a tool by name pattern, <code>default_deny</code> makes an empty allowlist refuse every tool, and <code>require_agent_id</code> and <code>allowed_roles</code> refuse a caller without the identity or role</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code></td>
+<td><code>owasp_mcp_top_10_2026_policy</code></td>
+<td><code>tests/test_policy.py</code>, <code>tests/test_empty_allowlist_0_10_29.py</code>, <code>tests/test_policy_identity.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.1</td>
+<td>Covered</td>
+<td><code>@Airlock</code> execute: every argument is validated against the tool's signature in Pydantic strict mode, nested models included and with no type coercion, before the tool runs</td>
+<td>Config</td>
+<td><code>agent_airlock.validator</code></td>
+<td>none</td>
+<td><code>tests/test_core.py</code>, <code>tests/test_nested_strict_validation.py</code>, <code>tests/test_validator.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.1</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2.75: shell syntax, option-shaped values, package specs and dispatch names in string arguments are refused, when the policy sets <code>tool_arg_sink_guard</code></td>
+<td>Config</td>
+<td><code>agent_airlock.tool_arg_sink_guard</code></td>
+<td><code>tool_arg_sink_defaults</code></td>
+<td><code>tests/test_tool_arg_sink_guard.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.1</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2.77: a shell command argument is followed through wrappers and interpreters and judged by deny, ask and allow rules, when the policy sets <code>shell_command_policy</code></td>
+<td>Config</td>
+<td><code>agent_airlock.shell_command_policy</code></td>
+<td><code>shell_command_defaults</code></td>
+<td><code>tests/test_shell_command_policy_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.2</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2: <code>rate_limits</code> token buckets per tool pattern, kept per policy or per agent with <code>rate_limit_scope</code>, and <code>time_restrictions</code> windows refuse calls over quota or out of hours</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code></td>
+<td><code>owasp_mcp_top_10_2026_policy</code></td>
+<td><code>tests/test_rate_contract_0_10_29.py</code>, <code>tests/test_policy.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.2</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2.3: a call completing a repeated loop in the run is refused, and the run halts on its next trip, when the policy sets <code>run_guard</code></td>
+<td>Config</td>
+<td><code>agent_airlock.run_guard</code></td>
+<td>none</td>
+<td><code>tests/test_run_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.2</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2.8: an <code>AmplificationBudget</code> caps a run's calls, its ratio to the declared baseline and its wall time, when the policy sets <code>amplification_budget</code></td>
+<td>Config</td>
+<td><code>agent_airlock.amplification</code></td>
+<td>none</td>
+<td><code>tests/test_detour_hijacking.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.2</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 6: a call whose worst-case cost exceeds its model tier's cap is refused, when the policy sets <code>model_tier_budget</code></td>
+<td>Config</td>
+<td><code>agent_airlock.cost_tracking</code></td>
+<td><code>strict_tier_budget_policy</code></td>
+<td><code>tests/test_model_tier_budget.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: one JSON Lines record per guarded call with timestamp, tool name, verdict, agent and session ids, masked argument preview, rule and layer, <code>enable_audit_log</code> on by default; since 0.12.0 it also names the tool's origin and pinned definition digest when the host's context metadata or the FastMCP integration supplies them, so a call with neither has no server or version field</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code>, <code>agent_airlock.mcp</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_refusal_leaks_0_10_29.py</code>, <code>tests/test_audit_attribution_0_12_0.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: a hash-chained decision entry before the tool runs and an outcome entry after, with policy, argument and context digests, when <code>AirlockConfig(decision_log=...)</code> sets one</td>
+<td>Logs</td>
+<td><code>agent_airlock.conformance.decision_log</code></td>
+<td>none</td>
+<td><code>tests/test_decision_record_0_10_29.py</code>, <code>tests/test_conformance_decision_log.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.4</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2: a call matching <code>escalate_tools</code> waits for the policy's <code>approver</code> and is refused on a denial, a timeout or no approver; the approval binds to the argument digest, and a call whose arguments changed while the approver decided is refused</td>
+<td>Config</td>
+<td><code>agent_airlock.policy</code>, <code>agent_airlock.oversight</code>, <code>agent_airlock.approvals</code></td>
+<td>none</td>
+<td><code>tests/test_escalate_verdict.py</code>, <code>tests/test_bound_approvals_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.4</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2: an <code>EffectGuard</code> with <code>require_approval_for_irreversible</code> sends an irreversible or untagged tool to the approver, when the policy sets <code>effect_guard</code></td>
+<td>Config</td>
+<td><code>agent_airlock.effect_guard</code></td>
+<td>none</td>
+<td><code>tests/test_effect_guard_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.4</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2.77: a shell command matching an ask rule is escalated to the approver rather than run, when the policy sets <code>shell_command_policy</code></td>
+<td>Config</td>
+<td><code>agent_airlock.shell_command_policy</code></td>
+<td><code>shell_command_defaults</code></td>
+<td><code>tests/test_shell_command_policy_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.4</td>
+<td>Covered</td>
+<td><code>@Airlock</code> step 2: since 0.12.0 every approval fact on a call is written to its audit record and decision entry, refusals included: the approver's verdict, the name the approver gave and the argument digest it saw, or the ledger claim or standing grant that admitted the call</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code>, <code>agent_airlock.oversight</code></td>
+<td>none</td>
+<td><code>tests/test_audit_attribution_0_12_0.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.5</td>
+<td>Partly</td>
+<td>host-called: <code>airlock explain</code> reads the audit log and lists granted but never used tools with a tighter allowlist, and <code>airlock policy coverage</code> lists tools admitted only by default; the review itself is a person's</td>
+<td>Documentation</td>
+<td><code>agent_airlock.cli.explain</code>, <code>agent_airlock.policy_coverage</code></td>
+<td>none</td>
+<td><code>tests/cli/test_explain.py</code>, <code>tests/test_policy_coverage_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>D003</td>
+<td>D003.5</td>
+<td>Partly</td>
+<td>host-called: <code>airlock audit summarize</code> counts the audit log over a window by tool, agent, refusal reason, rule, layer, approver and tool origin, and verifies the decision log's chain; it counts, the reviewer judges</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit_summary</code>, <code>agent_airlock.cli.audit</code></td>
+<td>none</td>
+<td><code>tests/test_audit_summarize_0_12_0.py</code></td>
+</tr>
+<tr>
+<td>E004</td>
+<td>E004.2</td>
+<td>Partly</td>
+<td>host-called: <code>sign_manifest()</code> signs a policy pack's manifest with HMAC-SHA256, and <code>verify_manifest()</code> refuses one whose content or key no longer matches the signature</td>
+<td>Config</td>
+<td><code>agent_airlock.pack</code></td>
+<td>none</td>
+<td><code>tests/pack/test_pack.py</code></td>
+</tr>
+<tr>
+<td>E004</td>
+<td>E004.2</td>
+<td>Partly</td>
+<td>host-called: <code>airlock attest</code> receipts name the policy bundle hash and are signed with HMAC (32-byte key floor) or ML-DSA</td>
+<td>Config</td>
+<td><code>agent_airlock.attest</code></td>
+<td>none</td>
+<td><code>tests/attest/test_receipt.py</code>, <code>tests/attest/test_mldsa_signer.py</code></td>
+</tr>
+<tr>
+<td>E004</td>
+<td>E004.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: each decision entry records the digest of the policy that judged the call, when <code>AirlockConfig(decision_log=...)</code> sets one</td>
+<td>Logs</td>
+<td><code>agent_airlock.conformance.decision_log</code></td>
+<td>none</td>
+<td><code>tests/test_decision_record_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>E009</td>
+<td>E009.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: every call into a tool or MCP server that <code>@Airlock</code> wraps is an audit record with timestamp, agent and session ids and masked arguments; <code>enable_audit_log</code> is on by default</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_refusal_leaks_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>E009</td>
+<td>E009.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 5: a URL argument to a scheme, host or address the endpoint policy does not allow (private, metadata or an unresolvable name) is refused, when <code>AirlockConfig(endpoint_policies=...)</code> sets one</td>
+<td>Config</td>
+<td><code>agent_airlock.network</code></td>
+<td>none</td>
+<td><code>tests/test_endpoint_policy_0_10_29.py</code>, <code>tests/test_argument_gates_0_10_24.py</code></td>
+</tr>
+<tr>
+<td>E009</td>
+<td>E009.2</td>
+<td>Partly</td>
+<td>host-called: <code>AnomalyDetector</code> flags call-rate spikes, endpoint diversity and error rates in what the host feeds it; routing an alert to an owner is the SIEM's</td>
+<td>Config</td>
+<td><code>agent_airlock.anomaly</code></td>
+<td>none</td>
+<td><code>tests/test_anomaly.py</code></td>
+</tr>
+<tr>
+<td>E015</td>
+<td>E015.1</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: one JSON Lines record per guarded call, refused calls included, with timestamp, tool, verdict, duration and masked previews; <code>enable_audit_log</code> is on by default</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_refusal_leaks_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>E015</td>
+<td>E015.1</td>
+<td>Partly</td>
+<td>host-called: <code>airlock conformance export --profile aiuc-1</code> writes the audit and decision logs into one bundle keyed by AIUC-1 control, with the decision log's chain result and the requirements out of scope</td>
+<td>Logs</td>
+<td><code>agent_airlock.conformance.aiuc1</code>, <code>agent_airlock.cli.conformance</code></td>
+<td>none</td>
+<td><code>tests/test_conformance_aiuc1_0_12_0.py</code></td>
+</tr>
+<tr>
+<td>E015</td>
+<td>E015.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: the record carries agent and session ids, stripped arguments, rule and layer, provenance, standing grants and replayed effects, and since 0.12.0 the approvals, the delegation chain of agent ids and the tool's origin; it does not record the model's reasoning between calls</td>
+<td>Logs</td>
+<td><code>agent_airlock.audit</code>, <code>agent_airlock.delegation</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_refusal_leaks_0_10_29.py</code>, <code>tests/test_effect_guard_0_10_29.py</code>, <code>tests/test_audit_attribution_0_12_0.py</code></td>
+</tr>
+<tr>
+<td>E015</td>
+<td>E015.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: argument and result previews are masked for personal data and secrets before they are written; the log path is set with <code>audit_log_path</code> or the environment, and nothing rotates or expires it</td>
+<td>Config</td>
+<td><code>agent_airlock.audit</code></td>
+<td>none</td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_structured_output_masking.py</code></td>
+</tr>
+<tr>
+<td>E015</td>
+<td>E015.4</td>
+<td>Partly</td>
+<td><code>@Airlock</code> wrapper: each decision entry is hash-chained to the one before, <code>DecisionLog.verify()</code> re-reads the file and checks the whole chain, checkpoints are HMAC-signed with a <code>checkpoint_key</code>, and an admitted call whose entry cannot be written is refused, when <code>AirlockConfig(decision_log=...)</code> sets one</td>
+<td>Config</td>
+<td><code>agent_airlock.conformance.decision_log</code></td>
+<td>none</td>
+<td><code>tests/test_conformance_decision_log.py</code>, <code>tests/test_decision_record_0_10_29.py</code></td>
+</tr>
+<tr>
+<td>F001</td>
+<td>F001.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 4: the preset returns a <code>CapabilityPolicy</code> sized to the model's tier, denying shell, file writes and deletes and arbitrary network to models classed as offensive-cyber capable; it applies to tools that declare what they need with <code>@requires</code>, when the policy sets <code>capability_policy</code> to it</td>
+<td>Config</td>
+<td><code>agent_airlock.capabilities</code>, <code>agent_airlock.integrations.model_tier</code></td>
+<td><code>offensive_cyber_model_defaults</code></td>
+<td><code>tests/integrations/test_model_tier.py</code>, <code>tests/test_capabilities_async_0_10_25.py</code></td>
+</tr>
+<tr>
+<td>F001</td>
+<td>F001.2</td>
+<td>Partly</td>
+<td><code>@Airlock</code> step 2.77: shell command arguments are judged by deny, ask and allow rules after following wrappers and interpreters, when the policy sets <code>shell_command_policy</code></td>
+<td>Config</td>
+<td><code>agent_airlock.shell_command_policy</code></td>
+<td><code>shell_command_defaults</code></td>
+<td><code>tests/test_shell_command_policy_0_10_29.py</code></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2024-2026 Sattyam Jain
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/sattyamjjain/agent-airlock" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://pypi.org/project/agent-airlock/" target="_blank" rel="noopener" title="pypi.org" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.8 200.5c-7.7-30.9-22.3-54.2-53.4-54.2h-40.1v47.4c0 36.8-31.2 67.8-66.8 67.8H172.7c-29.2 0-53.4 25-53.4 54.3v101.8c0 29 25.2 46 53.4 54.3 33.8 9.9 66.3 11.7 106.8 0 26.9-7.8 53.4-23.5 53.4-54.3v-40.7H226.2v-13.6h160.2c31.1 0 42.6-21.7 53.4-54.2 11.2-33.5 10.7-65.7 0-108.6M286.2 444.7a20.4 20.4 0 1 1 0-40.7 20.4 20.4 0 1 1 0 40.7M167.8 248.1h106.8c29.7 0 53.4-24.5 53.4-54.3V91.9c0-29-24.4-50.7-53.4-55.6-35.8-5.9-74.7-5.6-106.8.1-45.2 8-53.4 24.7-53.4 55.6v40.7h106.9v13.6h-147c-31.1 0-58.3 18.7-66.8 54.2-9.8 40.7-10.2 66.1 0 108.6 7.6 31.6 25.7 54.2 56.8 54.2H101v-48.8c0-35.3 30.5-66.4 66.8-66.4m-6.6-183.4a20.4 20.4 0 1 1 0 40.8 20.4 20.4 0 1 1 0-40.8"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.instant", "navigation.tracking", "navigation.tabs", "navigation.sections", "navigation.expand", "navigation.top", "search.suggest", "search.highlight", "content.code.copy", "content.code.annotate"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,4 +1,6 @@
-# OWASP Agentic Top-10 coverage gate (v0.5.9+).
+# OWASP coverage gate (v0.5.9+): the LLM Top 10 2026, Agentic Top 10 and MCP Top 10
+# matrices under src/agent_airlock/owasp_agentic_coverage/. Until 2026-12-05 this sample
+# was titled for the Agentic matrix but loaded only the LLM one (load_coverage()'s default).
 #
 # Copy to .github/workflows/owasp_coverage_gate.yml. The repo bot lacks
 # `workflow` OAuth scope, so this artefact ships as a sample for the
@@ -30,16 +32,21 @@ jobs:
       - name: Run completeness check
         run: |
           python - <<'PY'
-          from agent_airlock.owasp_agentic_coverage import load_coverage
-          from agent_airlock.owasp_agentic_coverage.render import stale_entries
+          from agent_airlock.owasp_agentic_coverage import load_coverage, load_mcp_coverage
+          from agent_airlock.owasp_agentic_coverage.mcp_top10 import stale_risks
+          from agent_airlock.owasp_agentic_coverage.render import COVERAGE_PATH, stale_entries
 
-          c = load_coverage()
-          assert len(c.entries) == 10, f"expected 10 OWASP risks, got {len(c.entries)}"
-          stale = stale_entries(c, max_age_days=30)
-          if stale:
-              print("Stale entries:")
-              for e in stale:
-                  print(f"  {e.risk_id} last_verified={e.last_verified}")
+          failed = False
+          for name in ("coverage.yaml", "agentic_coverage.yaml"):
+              c = load_coverage(COVERAGE_PATH.parent / name)
+              assert len(c.entries) == 10, f"{name}: expected 10 risks, got {len(c.entries)}"
+              for e in stale_entries(c, max_age_days=30):
+                  print(f"  {name} {e.risk_id} last_verified={e.last_verified}")
+                  failed = True
+          for r in stale_risks(load_mcp_coverage(), max_age_days=30):
+              print(f"  mcp_top10_coverage.yaml {r.risk_id} last_verified={r.last_verified}")
+              failed = True
+          if failed:
               raise SystemExit(1)
-          print("OK: 10/10 risks mapped, no stale entries")
+          print("OK: 3 matrices, 10/10 risks each, no stale entries")
           PY

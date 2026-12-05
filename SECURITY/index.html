@@ -389,7 +389,7 @@
           
   
   
-  OWASP Coverage
+  Standards
 
         </a>
       </li>
@@ -445,7 +445,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../cli/kill-switch/" class="md-tabs__link">
+        <a href="../cli/audit-summarize/" class="md-tabs__link">
           
   
   
@@ -1918,7 +1918,7 @@
   <span class="md-ellipsis">
     
   
-    OWASP Coverage
+    Standards
   
 
     
@@ -1934,7 +1934,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    OWASP Coverage
+    Standards
   
 
           </label>
@@ -1983,6 +1983,90 @@
     
   
     MCP Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../owasp-llm-top-10-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance/aiuc-1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AIUC-1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance/EU-AI-ACT-ART12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    EU AI Act Art. 12
   
 
     
@@ -2710,6 +2794,62 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/audit-summarize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit summarize
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/conformance-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conformance export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -3610,10 +3750,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#owasp-llm-top-10-mapping-2025" class="md-nav__link">
+  <a href="#owasp-llm-top-10-mapping-2026" class="md-nav__link">
     <span class="md-ellipsis">
       
-        OWASP LLM Top 10 Mapping (2025)
+        OWASP LLM Top 10 Mapping (2026)
       
     </span>
   </a>
@@ -4155,10 +4295,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#owasp-llm-top-10-mapping-2025" class="md-nav__link">
+  <a href="#owasp-llm-top-10-mapping-2026" class="md-nav__link">
     <span class="md-ellipsis">
       
-        OWASP LLM Top 10 Mapping (2025)
+        OWASP LLM Top 10 Mapping (2026)
       
     </span>
   </a>
@@ -4581,7 +4721,14 @@ A call to <code>delete_records</code> refused by a <code>denied_tools=["delete_*
 (<code>rule_id</code>: a deny or escalation pattern, a violation type, else the block reason) and the
 call-path layer it sits in (<code>policy_layer</code>), since 0.10.29. The refusal the model reads
 carries neither: a deny or escalation pattern is the operator's, and quoting it helps a
-search for a name the pattern misses. <code>agent_id</code> and <code>session_id</code> come from the context a run
+search for a name the pattern misses. Since 0.12.0 a record also says who approved the call
+(<code>approvals</code>: each approver answer with its verdict, the approver it named and the argument
+digest it was shown, each ledger claim and each standing grant), where the tool came from
+(<code>tool_origin</code>), the definition it was pinned at (<code>tool_definition_digest</code>) and the agents a
+delegated call came through (<code>delegation_chain</code>), each only when the call has it; origin and
+digest are read from the host's context metadata or the FastMCP integration, never from a
+tool argument. <a href="../cli/audit-summarize/"><code>airlock audit summarize</code></a> counts a log's records
+for a periodic review. <code>agent_id</code> and <code>session_id</code> come from the context a run
 wrapper carries as the tool's first argument (an object model JSON cannot have built, such
 as a framework's run context; see <a href="../guide/policy/#agent-identity">Agent Identity</a>), or,
 when the call has none, from one set around it with <code>with AirlockContext(...)</code>. Argument
@@ -4640,8 +4787,10 @@ to the wrong argument came back to the model unmasked.</p>
 <li>[ ] Test with adversarial inputs</li>
 </ul>
 <hr />
-<h2 id="owasp-llm-top-10-mapping-2025">OWASP LLM Top 10 Mapping (2025)<a class="headerlink" href="#owasp-llm-top-10-mapping-2025" title="Permanent link">&para;</a></h2>
-<p>Agent-Airlock provides mitigations for these OWASP LLM Application Security risks:</p>
+<h2 id="owasp-llm-top-10-mapping-2026">OWASP LLM Top 10 Mapping (2026)<a class="headerlink" href="#owasp-llm-top-10-mapping-2026" title="Permanent link">&para;</a></h2>
+<p>Agent-Airlock mitigates parts of these risks in the OWASP Top 10 for LLM Applications 2026
+(the 2025 ID in brackets). The full matrix, one row per risk with its scope, preset and
+test, is generated from YAML: <a href="../owasp-llm-top-10-coverage/">OWASP LLM Top 10 coverage</a>.</p>
 <table>
 <thead>
 <tr>
@@ -4651,33 +4800,37 @@ to the wrong argument came back to the model unmasked.</p>
 </thead>
 <tbody>
 <tr>
-<td><strong>LLM01: Prompt Injection</strong></td>
-<td>Strict type validation rejects malformed inputs; no implicit type coercion</td>
+<td><strong>LLM01:2026 Prompt Injection</strong> (LLM01)</td>
+<td><code>ToolOutputTrustGuard</code> screens tool results for injected instructions when configured; strict type validation rejects malformed arguments with no implicit coercion</td>
 </tr>
 <tr>
-<td><strong>LLM05: Improper Output Handling</strong></td>
+<td><strong>LLM02:2026 Sensitive Information Disclosure</strong> (LLM02)</td>
 <td>PII/secret detection + masking sanitizes string and container (dict, list, tuple, set) tool outputs</td>
 </tr>
 <tr>
-<td><strong>LLM06: Excessive Agency</strong></td>
+<td><strong>LLM03:2026 Excessive Agency</strong> (LLM06)</td>
 <td>Rate limiting, time restrictions, and RBAC policies constrain agent actions</td>
 </tr>
 <tr>
-<td><strong>LLM09: Misinformation</strong></td>
-<td>Ghost argument rejection prevents hallucinated parameters from executing</td>
+<td><strong>LLM06:2026 Unbounded Consumption</strong> (LLM10)</td>
+<td>Output truncation limits token usage; rate limiting prevents API abuse</td>
 </tr>
 <tr>
-<td><strong>LLM10: Unbounded Consumption</strong></td>
-<td>Output truncation limits token usage; rate limiting prevents API abuse</td>
+<td><strong>LLM07:2026 Misinformation</strong> (LLM09)</td>
+<td>Ghost argument stripping keeps hallucinated parameters from reaching the tool</td>
+</tr>
+<tr>
+<td><strong>LLM10:2026 Improper Output Handling</strong> (LLM05)</td>
+<td>Model output that becomes a tool argument is strictly validated before the tool runs</td>
 </tr>
 </tbody>
 </table>
 <hr />
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/">OWASP Top 10 for LLM Applications 2025</a></li>
-<li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/assets/PDF/OWASP-Top-10-for-LLMs-v2025.pdf">OWASP Top 10 for LLMs v2025 PDF</a></li>
-<li><a href="https://genai.owasp.org/llmrisk/llm01-prompt-injection/">LLM01: Prompt Injection</a></li>
+<li><a href="https://genai.owasp.org/top-10-for-llm-applications-2026/">OWASP Top 10 for LLM Applications 2026</a></li>
+<li><a href="https://owasp.org/www-project-top-10-for-large-language-model-applications/assets/PDF/OWASP-Top-10-for-LLMs-v2025.pdf">OWASP Top 10 for LLMs v2025 PDF</a> (the 2025 IDs above)</li>
+<li><a href="https://genai.owasp.org/llm2026/llm012026-prompt-injection/">LLM01:2026 Prompt Injection</a></li>
 <li><a href="https://modelcontextprotocol.io/specification">MCP Security Guidelines</a></li>
 <li><a href="https://e2b.dev/docs/security">E2B Security Model</a></li>
 <li><a href="https://e2b.dev/blog/firecracker-vs-qemu">E2B Firecracker Performance</a> - E2B's own cold-start figure</li>

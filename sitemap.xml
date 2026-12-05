@@ -37,6 +37,10 @@
          <lastmod>2026-12-05</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/owasp-llm-top-10-coverage/</loc>
+         <lastmod>2026-12-05</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/owasp-mcp-top-10-coverage/</loc>
          <lastmod>2026-12-05</lastmod>
     </url>
@@ -117,6 +121,14 @@
          <lastmod>2026-12-05</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/audit-summarize/</loc>
+         <lastmod>2026-12-05</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/conformance-export/</loc>
+         <lastmod>2026-12-05</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/console/</loc>
          <lastmod>2026-12-05</lastmod>
     </url>
@@ -150,6 +162,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/compliance/EU-AI-ACT-ART12/</loc>
+         <lastmod>2026-12-05</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/compliance/aiuc-1/</loc>
          <lastmod>2026-12-05</lastmod>
     </url>
     <url>

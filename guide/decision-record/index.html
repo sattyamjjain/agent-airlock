@@ -391,7 +391,7 @@
           
   
   
-  OWASP Coverage
+  Standards
 
         </a>
       </li>
@@ -447,7 +447,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../cli/kill-switch/" class="md-tabs__link">
+        <a href="../../cli/audit-summarize/" class="md-tabs__link">
           
   
   
@@ -2023,7 +2023,7 @@
   <span class="md-ellipsis">
     
   
-    OWASP Coverage
+    Standards
   
 
     
@@ -2039,7 +2039,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    OWASP Coverage
+    Standards
   
 
           </label>
@@ -2088,6 +2088,90 @@
     
   
     MCP Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../owasp-llm-top-10-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/aiuc-1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AIUC-1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/EU-AI-ACT-ART12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    EU AI Act Art. 12
   
 
     
@@ -2815,6 +2899,62 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/audit-summarize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit summarize
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/conformance-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conformance export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -3562,6 +3702,22 @@ is returned.</p>
 <td><code>layer</code></td>
 <td>the call-path step that refused, as <code>core.py</code> numbers it: <code>1:ghost_arguments</code>, <code>2:policy</code>, <code>2.5:sequence_guard</code>, <code>3:filesystem_paths</code></td>
 </tr>
+<tr>
+<td><code>approvals</code></td>
+<td>since 0.12.0, only when the call has one: its approval facts, the same entries as the audit record's (an approver's answer with its verdict, approver, request id and the digest it was shown; a ledger claim; a standing grant)</td>
+</tr>
+<tr>
+<td><code>tool_origin</code></td>
+<td>since 0.12.0, only when known: where the tool came from (the host's <code>tool_origin</code> on context metadata, else <code>mcp:&lt;server name&gt;</code>)</td>
+</tr>
+<tr>
+<td><code>tool_definition_digest</code></td>
+<td>since 0.12.0, only when known: the definition the tool was pinned at (the host's declaration, else <code>v&lt;pin version&gt;:&lt;digest&gt;</code> from the FastMCP server's <code>pin_guard</code>)</td>
+</tr>
+<tr>
+<td><code>delegation_chain</code></td>
+<td>since 0.12.0, only on a call in a delegated run: the agent ids it came through, root to leaf</td>
+</tr>
 </tbody>
 </table>
 <p>Splitting the context digest means two calls with the same arguments from different agents
@@ -3600,7 +3756,9 @@ arguments keeps its <code>authority_digest</code>.</p>
 </tbody>
 </table>
 <p>The entry stores digests and argument names, never argument values or results, as the log
-always has.</p>
+always has. The four 0.12.0 keys are left out when the call has none of them, so such a
+call's entry, and its hash, are as before. <code>airlock audit summarize --decision-log</code> verifies
+the chain beside a summary of the audit log (<a href="../../cli/audit-summarize/"><code>airlock audit summarize</code></a>).</p>
 <p>An outcome entry's <code>details</code> are <code>decision_hash</code> (the decision's <code>record_hash</code>), <code>outcome</code>
 (<code>returned</code>, <code>raised</code>, <code>refused_after_run</code> or <code>network_blocked</code>) and, when the call raised,
 <code>error_type</code>.</p>

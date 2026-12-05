@@ -389,7 +389,7 @@
           
   
   
-  OWASP Coverage
+  Standards
 
         </a>
       </li>
@@ -447,7 +447,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../cli/kill-switch/" class="md-tabs__link">
+        <a href="../../cli/audit-summarize/" class="md-tabs__link">
           
   
   
@@ -1918,7 +1918,7 @@
   <span class="md-ellipsis">
     
   
-    OWASP Coverage
+    Standards
   
 
     
@@ -1934,7 +1934,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    OWASP Coverage
+    Standards
   
 
           </label>
@@ -1983,6 +1983,90 @@
     
   
     MCP Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../owasp-llm-top-10-coverage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LLM Top 10
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/aiuc-1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AIUC-1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/EU-AI-ACT-ART12/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    EU AI Act Art. 12
   
 
     
@@ -2731,6 +2815,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/audit-summarize/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit summarize
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/conformance-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conformance export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/kill-switch/" class="md-nav__link">
         
   
@@ -3323,12 +3463,12 @@ the file carries the date of the run that produced them rather than being
 re-rendered on each docs build.</p>
 </div>
 <h1 id="cross-tool-block-rate-comparison-results">Cross-tool block-rate comparison — results<a class="headerlink" href="#cross-tool-block-rate-comparison-results" title="Permanent link">&para;</a></h1>
-<p>Last run: <strong>2026-11-10</strong>. Corpus: <strong>210</strong> tool calls.</p>
+<p>Last run: <strong>2026-12-05</strong>. Corpus: <strong>210</strong> tool calls.</p>
 <h2 id="headline">Headline<a class="headerlink" href="#headline" title="Permanent link">&para;</a></h2>
 <ul>
 <li>agent-airlock block-rate (malicious blocked): <strong>100.0%</strong></li>
 <li>agent-airlock false-positive rate (benign blocked): <strong>0.0%</strong></li>
-<li>Per-decision latency: <strong>p50 0.0031 ms</strong>, <strong>p95 0.0379 ms</strong> (in-process, no model call, no network)</li>
+<li>Per-decision latency: <strong>p50 0.0031 ms</strong>, <strong>p95 0.0257 ms</strong> (in-process, no model call, no network)</li>
 </ul>
 <p>The latency line is why this is a different layer from model-in-the-loop guardrails: a deny-by-default policy / argument guard decides in microseconds with no model inference, no API round-trip, and a deterministic verdict.</p>
 <h2 id="cross-tool-block-rate-comparison">Cross-tool block-rate comparison<a class="headerlink" href="#cross-tool-block-rate-comparison" title="Permanent link">&para;</a></h2>
@@ -3395,7 +3535,7 @@ re-rendered on each docs build.</p>
 </tr>
 </tbody>
 </table>
-<h3 id="agent-airlock-per-owasp-agentic-slot-v201">agent-airlock per OWASP Agentic slot (v2.01)<a class="headerlink" href="#agent-airlock-per-owasp-agentic-slot-v201" title="Permanent link">&para;</a></h3>
+<h3 id="agent-airlock-per-owasp-agentic-slot-2026">agent-airlock per OWASP Agentic slot (2026)<a class="headerlink" href="#agent-airlock-per-owasp-agentic-slot-2026" title="Permanent link">&para;</a></h3>
 <p>Every one of the ten slots is listed. A slot the corpus does not reach is shown as <strong>n=0</strong>, not omitted — which of the ten this benchmark <em>cannot</em> speak to is the column worth reading first. An item that genuinely maps to two slots is counted in both, so the malicious column sums to more than the corpus size.</p>
 <table>
 <thead>
