@@ -165,6 +165,15 @@ preset, and
   tool's `inputSchema` (`input_schema=`, 0.10.33): the schema's `x-mcp-header` annotations say which
   arguments are mirrored, an annotation the spec makes invalid refuses the request, and an
   unrecognised `Mcp-Param-*` header is ignored. The audit event names the header, never its value.
+- **Attested admission binds the clearance to the pinned key** (0.11.0). The key's type
+  chooses the check (Ed25519, RSA-PSS, ML-DSA-44/65/87) and the JWS header `alg` must name it
+  (`_check_alg`); each `TrustRoot` PEM field is bound to its key type, a JWKS key is picked by
+  `kid` with unknown `kty` entries skipped (`_jwks_key`), and base64url is decoded strictly, so
+  one signature has one fingerprint. Every failure is a `ClearanceVerificationError`
+  (`TrustRootError` for a root that cannot verify, a missing `cryptography` included), and
+  `admit_server_tool` turns anything else a fetcher or verifier raises into one: a new branch
+  must end in a decision, never an exception, in WARN mode too. ML-DSA is checked against NIST
+  ACVP sigVer vectors in `tests/fixtures/mldsa/` (source commit and hash in the file).
 - **`ReadOnlySQLGuard` tokenises per dialect and keeps the union** (`_RULES`, CVE-2026-125322
   and CVE-2026-61789). postgres nests `/* */` and reads dollar quotes and `E''` strings (`$`
   continues a name, never starts one); mysql has `#` comments, `--` as a comment only before
@@ -297,8 +306,9 @@ preset, and
 **External: only `oauth.py` and `tasks.py` import a third-party package (`pydantic`) at
 module level.** Importing any submodule still loads pydantic through the root package. The
 other third-party uses are lazy: `attested_admission.py` imports `cryptography` inside its
-verifier functions behind the `[attested]` extra and raises a `RuntimeError` naming the
-extra when it is missing (the pattern to copy), and
+verifier functions behind the `[attested]` extra and, since 0.11.0, raises a `TrustRootError`
+naming the extra when it is missing, so the admission still ends in a decision (copy the lazy
+import; an entry point outside a decision path raises an error naming the extra), and
 `tool_definition_pin_guard._paginated_params` imports `mcp.types`, sending the wire form
 `{"cursor": ...}` without it.
 `bare-install`'s first import step loads this subpackage through the package root and the

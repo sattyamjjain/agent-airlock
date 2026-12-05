@@ -4,7 +4,8 @@
 ## Purpose
 
 The repo's claim gates and generators, run through `make` and CI: `check_*` claim gates,
-the generators behind `make benchmark` / `test-badge` / `check-cve-catalog`, `smoke_*`
+the generators behind `make benchmark` / `test-badge` / `check-cve-catalog` /
+`check-crypto-inventory`, `smoke_*`
 end-to-end drivers, `cve_watcher.py`, the maintainer-run `refresh_malware_blast.py`, and
 `egress_bench.py` / `verify_corpus_manifest.py`
 behind `make egress-bench` / `verify-corpus`. Nothing here ships. A gate exists so that a
@@ -26,6 +27,7 @@ make verify-corpus           # verify wild_payload_corpus MANIFEST.sha256
 make check-links             # dead relative links; docs/ pages must link inside docs/
 make check-docs-api          # docs and example code use agent_airlock API that exists
 make check-cve-catalog       # docs/cves/index.md matches the tests/cves/ suite
+make check-crypto-inventory  # docs/security/cryptography.md + cbom.cdx.json match src/'s crypto use
 make check-docs              # mkdocs build --strict, built OUTSIDE the tree (see below)
 make check-changelog         # drift: [Unreleased] must be empty while the version is released
 make check-changelog-release # [Unreleased] must be NON-empty; this repo's flow never turns it green
@@ -45,8 +47,9 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   --check` and a pytest-benchmark smoke run that asserts the suite executes (deliberately
   not a latency threshold). Why those extras: `tests/CLAUDE.md`.
 - `lint` — `ruff format --check` only.
-- `docs` — `mkdocs build --strict`, `check_links.py`, `gen_cve_catalog.py --check`, and the
-  **default** modes of `check_benchmark_freshness.py` and `check_changelog.py`.
+- `docs` — `mkdocs build --strict`, `check_links.py`, `gen_cve_catalog.py --check`,
+  `gen_crypto_inventory.py --check`, and the **default** modes of
+  `check_benchmark_freshness.py` and `check_changelog.py`.
 - `bare-install` — `check_core_deps.py` against a no-extras install, an import of the
   package root, `agent_airlock.audit` and `policy_presets.list_active()` through the shim,
   then `check_bare_imports.py`, which imports every module under the package (what that
@@ -124,6 +127,14 @@ absolute-link rule is an authoring rule.
   (`tests/test_readme_shape.py`, #180: line and word ceilings, code in the first screenful,
   no table of contents), and its framework and version-pin claims are gated too; long-form
   material belongs in `docs/`.
+- **`gen_crypto_inventory.py`** (0.11.0) AST-walks `src/agent_airlock` for `hashlib` / `hmac` /
+  `secrets` / `cryptography` use, and ML-DSA through the `_pq` key helpers, and writes
+  `docs/security/cryptography.md` and `docs/security/cbom.cdx.json` (CycloneDX 1.6, no
+  timestamp, serial or version, so `--check` is byte-stable). A module that starts using one
+  needs a one-line `PURPOSE` entry, and a stale entry fails too; a primitive outside its tables
+  (a new `cryptography` module, an `hmac` digest it cannot read from the source) fails until the
+  tables learn it. Run `--write` in the same PR. The gate checks that each line exists, not that
+  its wording is still true, so reword a purpose when a module's crypto changes.
 - **`refresh_malware_blast.py`** is maintainer-run and uses the network (GitHub's
   `/advisories?type=malware` for npm and pip, `GITHUB_TOKEN` for the authenticated rate
   limit). No workflow runs it and no test fetches with it, but

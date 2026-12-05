@@ -81,6 +81,17 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `framework(layout)` returns its `tools` module, so `_arg_walk.is_framework_object` and
   run-wrapper identity need no SDK. It is local to that module and resets
   `_arg_walk._distribution_files` (a `@cache`) on each install and at teardown: copy that too.
+- **The ML-DSA probe is cached** (`_pq.mldsa_available`, a `functools.cache`). Callers read
+  it as a module attribute, so a test that needs "no ML-DSA" monkeypatches
+  `agent_airlock._pq.mldsa_available` to return False. To make the real probe fail, set
+  `sys.modules["cryptography.hazmat.primitives.asymmetric.mldsa"]` to None and delete the
+  `mldsa` attribute from its package (`from pkg import sub` reads the attribute first), then
+  `cache_clear()` the real function, kept in the fixture, before and after. ML-DSA tests sit in
+  the CI no-skip step, so a backend without ML-DSA fails CI instead of skipping.
+- **`agent_airlock.cli` re-exports the `doctor` function under its submodule's name**, so
+  `from agent_airlock.cli import doctor` and `import agent_airlock.cli.doctor as m` both give
+  the function: a test that monkeypatches the module gets it with
+  `importlib.import_module("agent_airlock.cli.doctor")`.
 - **Count Airlock layers by what they do**: a one-call-per-hour rate limit (a second layer
   spends the only token) or audit records per call. Never walk `__wrapped__`:
   `named_tool_proxy` sets none, so a helper that did reported one layer on a tool wrapped

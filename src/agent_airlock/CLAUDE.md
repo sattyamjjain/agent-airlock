@@ -72,6 +72,14 @@ src/agent_airlock/
 │                      (V0.10.40): what a sed script or awk program runs, writes or reads,
 │                      and a tar renaming's replacements; imports nothing, read by
 │                      `shell_command_policy.py`; an unreadable script raises `ValueError`
+├── _pq.py             post-quantum names (V0.11.0): RFC 9964 ML-DSA names and FIPS 204
+│                      sizes, the PQ key-exchange groups (RFC 10024 and OpenSSH names), and
+│                      the cached `mldsa_available()` probe every ML-DSA path asks first (a
+│                      `cryptography` version floor is not proof: a build against OpenSSL
+│                      older than 3.5 lacks it); imports nothing at module level. Read by
+│                      attested admission, `attest/signer.py`, step 2.2, `self_heal` and
+│                      `cli/doctor.py`; callers use `_pq.mldsa_available()`, so a test
+│                      patches the module attribute (doctor imports the name: patch it there)
 │
 ├── VALIDATION   validator.py, unknown_args.py, safe_types.py, self_heal.py, handles.py
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
@@ -173,6 +181,16 @@ src/agent_airlock/
      fields a ceiling applies by rule (`_COMPARED`) and requires the rest (`_CARRIED`) to be
      the parent's own object; a public field in none of them (`_IGNORED` holds the one
      that cannot widen a policy) is refused
+   - 2.2 post-quantum key exchange on the call's transport (V0.11.0, off until the tool's
+     policy or one on the run's delegation chain sets `require_pq_key_exchange`; a chain-only
+     requirement refuses as `DelegationCeiling`): the host's `transport` mapping on context
+     metadata (`_call_metadata`, as 2.7 reads it; a tool argument never counts) must carry a
+     `key_exchange` string `_pq.is_pq_key_exchange` accepts (`PQ_KEY_EXCHANGE_GROUPS`,
+     case-folded). No declaration, a non-mapping, an unreadable mapping, a missing, empty or
+     non-string value and a classical group are refused as `policy_violation`
+     (`pq_key_exchange_required`, `retryable: false`); the refusal and log quote the declared
+     group, cut to 64 characters, and no other metadata value. Airlock sees no handshake: it
+     checks the host's declaration. Only when True does the field join the policy digest
    - 2.3 loops in the run (V0.10.29, `run_guard`): `(tool, args digest)` history on the run;
      a block of 1 to `max_loop_period` calls repeated `loop_repeats` times refuses the call
      completing it (`loop_detected`), and the run's next trip halts it. A call under a run
@@ -521,7 +539,10 @@ budgets are operational controls.
   `capabilities.py`, `tool_arg_sink_guard.py`, `policy_presets.py` (docstrings) and
   `cli/doctor.py` (its detection rules) are text, not calls.
 - **Also by name** — `airlock attest` receipts (identity plus assume/guarantee
-  `LayerContract`); `SandboxPool` of single-use sandboxes, one pool per E2B key, timeout
+  `LayerContract`; HMAC signers with a 32-byte floor and, since 0.11.0, `MLDSASigner` /
+  `MLDSAVerifier`, which verifies with the public key alone; `verify_envelope(require="all")`
+  needs every configured verifier's signature; the CLI has no default key, so no key flag
+  exits 2, and malformed input exits 1 with `FAIL:`; nothing on the call path builds them); `SandboxPool` of single-use sandboxes, one pool per E2B key, timeout
   and pool size, hiding cold starts; `vaccinate()` monkeypatching third-party `@tool`
   decorators; honeypot deception returning plausible fake success.
 - New modules follow the layered structure: validation → policy → execution → sanitization.
