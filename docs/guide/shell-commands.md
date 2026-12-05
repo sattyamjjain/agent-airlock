@@ -65,7 +65,7 @@ Wrappers are followed to the command they launch, and both are judged:
 | `python -m mod` | `mod`, as a command |
 | `git -c key=value` | for a key that names a command (`core.sshCommand`, `core.pager`, `credential.helper`, ...), that command |
 | `rsync -e`, `--rsh`, `--rsync-path` | the remote shell it names, and the command it runs on the remote end |
-| `ssh`, `scp`, `sftp -o` `ProxyCommand` / `LocalCommand` / `KnownHostsCommand` / `XAuthLocation` | that command or program (`ProxyCommand=none` launches nothing) |
+| `ssh`, `scp`, `sftp -o` `ProxyCommand` / `LocalCommand` / `KnownHostsCommand` / `XAuthLocation` | that command or program (`ProxyCommand=none` launches nothing). The keyword is read as ssh reads it: in any case, after whitespace or one `=`, and with a quoted part (`-o 'Proxy"Command" x'`, since 0.11.0). With `quantum_vulnerable` set, `KexAlgorithms` is read too (below) |
 | `scp` and `sftp -S`, `-D` | the program they connect with, the local SFTP server |
 | GNU `tar --to-command`, `-I` / `--use-compress-program`, `--checkpoint-action=exec=`, `-F` / `--info-script` / `--new-volume-script`, `--rsh-command`, `--rmt-command` | that command |
 | `zip -TT`, `--unzip-command` | the command it tests the archive with |
@@ -196,6 +196,95 @@ The refusal names the program, never the rule or the whole command: `policy_viol
 with `violation_type` `shell_command_denied`, or `shell_command_unanalyzable` saying what
 could not be followed. The decision record's layer is `2.77:shell_command`.
 
+## Quantum-vulnerable key generation and key exchange
+
+Since 0.11.0, `quantum_vulnerable="ask"` or `"deny"` reads the commands that generate a
+classical key, one that Shor's algorithm on a large enough quantum computer breaks (RSA,
+DSA, ECDSA, Ed25519, Diffie-Hellman), or that make ssh negotiate a classical key exchange.
+Left at `None`, the default, nothing is read and no verdict changes.
+
+```python
+from agent_airlock import SecurityPolicy, ShellCommandPolicy
+from agent_airlock.policy_presets import shell_command_defaults
+
+shell = ShellCommandPolicy(allow=("git status", "ls"), default="ask", quantum_vulnerable="deny")
+policy = SecurityPolicy(shell_command_policy=shell)
+
+preset = shell_command_defaults(quantum_vulnerable="ask")["policy"]
+```
+
+What counts:
+
+| Program | Counts |
+| --- | --- |
+| `ssh-keygen` | generating a key with no `-t` (its default type is ed25519) or with a `-t` that is not post-quantum (OpenSSH 10.5 offers `mldsa44-ed25519`); `-A`, which generates every default host key type, classical ones included; `-M generate`, Diffie-Hellman group-exchange parameters. A mode option (`-l`, `-y`, `-p`, `-e`, `-i`, `-c`, `-B`, `-D`, `-F`, `-H`, `-K`, `-R`, `-r`, `-s`, `-L`, `-k`, `-Q`, `-Y`, `-M screen`) generates nothing |
+| `openssl` | `genrsa` and `gendsa`; `dhparam` with a size or `-2`, `-3`, `-5`; `ecparam -genkey` and `dsaparam -genkey`; `genpkey -algorithm` naming anything but ML-DSA, ML-KEM or SLH-DSA, and `genpkey -paramfile`; `req` creating a request or certificate (`-new`, `-newkey`, `-precert`, or `-x509` or `-CA` without `-in`) without `-key`, when `-newkey` names such an algorithm or is absent (OpenSSL then generates RSA) |
+| `ssh`, `scp`, `sftp` | `-o KexAlgorithms` whose first algorithm is not post-quantum, as a plain list or a `^` list (which puts its algorithms first); a `-` list that removes a post-quantum one (`-mlkem*`). A `+` list appends to the defaults and does not count |
+
+A name counts as post-quantum when it names ML-DSA, ML-KEM or SLH-DSA, in any spelling
+(`ML-DSA-65`, `mldsa65`, `mldsa44-ed25519`, `X25519MLKEM768`); for ssh's key exchange, when
+it is `mlkem768x25519-sha256`, `sntrup761x25519-sha512` or
+`sntrup761x25519-sha512@openssh.com`. ssh uses the first algorithm in its list that the
+server also offers (RFC 4253, section 7.1), so
+`KexAlgorithms=curve25519-sha256,mlkem768x25519-sha256` negotiates curve25519 with any
+server that has it, and counts.
+
+Options are read as each program reads them: ssh-keygen's clustered short options
+(`-qt rsa`, `-trsa`); OpenSSL's `-name`, `--name` and `-name=value`; ssh's `-o Key=Value`,
+`-oKey=Value` and `-o "Key Value"`, with the keyword read as ssh reads it (above) and the
+value as ssh splits it. Every command the policy follows is read: through wrappers
+(`sudo env ssh-keygen -t rsa`), a shell's `-c` line, `find -exec`, and the program
+`rsync -e` or a `git -c core.sshCommand` names. These programs are read by their file name
+in any directory (`/opt/homebrew/opt/openssl@3/bin/openssl`), and `openssl3` as `openssl`.
+
+What is not known before the command runs counts too:
+
+- a `$` value, a glob or a brace expansion where the algorithm is read: the `-t` value,
+  `-algorithm`, `-newkey`, the openssl command, an `-o` setting or its `KexAlgorithms`
+  value (`ssh-keygen -t "$T"`);
+- a word where the program reads options that the shell can turn into options:
+  `ssh-keygen -t mldsa44-ed25519 $EXTRA`, `ssh $SSH_OPTS host`, and `ssh "$HOST" uptime`,
+  since `$HOST` could start with `-o`;
+- a command `xargs` adds words to (`xargs ssh-keygen`, `xargs ssh host`), unless an option
+  already settles it (`xargs -n1 ssh-keygen -lf` only prints fingerprints);
+- options that cannot be read (`ssh-keygen -t` with no value, `ssh -o KexAlgorithms` with
+  none, or a plain list with a glob, which ssh 10.5 refuses anyway; in a `-` list a glob is
+  a pattern and is matched), `openssl` with no command (LibreSSL
+  reads commands from stdin), and an ssh `-F` config file, which can set `KexAlgorithms`
+  (the policy already refuses `-F` for `ssh` itself as unanalyzable).
+
+A command the policy cannot follow at all stays refused as unanalyzable, as before.
+
+`"deny"` is checked after the deny rules and the redirection check, and refuses whatever the
+allow and ask rules say: `shell_command_denied`, the decision's rule `quantum_vulnerable`.
+`"ask"` makes the verdict at least ask, over an allow rule too: the policy's approver
+decides, and with none registered the call is refused as `escalation_required`. A command
+the rest of the policy denies stays denied. The detail names the program and the kind of
+algorithm, never the other arguments: `ssh-keygen generates a classical rsa key
+(quantum-vulnerable)`.
+
+OpenSSH's and OpenSSL's defaults are classical, so `"deny"` refuses most key generation:
+`ssh-keygen` with no `-t`, `openssl req -new` without `-key`. What passes is
+`ssh-keygen -t mldsa44-ed25519` (where the installed OpenSSH offers it) and
+`openssl genpkey -algorithm ML-DSA-65` (OpenSSL 3.5 or newer).
+
+What it does not see:
+
+- What a connection negotiates. It reads the command line only: a server that offers no
+  post-quantum key exchange still gets a classical one, and `~/.ssh/config`,
+  `/etc/ssh/ssh_config` and an OpenSSL config file are not read.
+- A program an unknown wrapper runs (`strace ssh-keygen -t rsa`, `sshpass -p x ssh ...`,
+  `autossh`): like the other option readers, it reads the commands the policy follows.
+  `man ssh-keygen` and `echo openssl genrsa` are not counted either. Add a deny or ask rule
+  for `ssh-keygen` or `openssl`, which match anywhere in a line, if that matters.
+- Other programs that make keys (`gpg`, `step`, `cfssl`, `age-keygen`), a TLS client's
+  groups (`openssl s_client -groups`, `curl`), `sshd`, and code an interpreter runs.
+- ssh's signature settings (`HostKeyAlgorithms`, `PubkeyAcceptedAlgorithms`): a recorded
+  session can be decrypted later through a classical key exchange, not through a classical
+  signature.
+- An algorithm given by its OID (`openssl genpkey -algorithm 2.16.840.1.101.3.4.3.18`):
+  only names are read, so it counts as classical.
+
 ## Settings
 
 | Setting | Default | |
@@ -206,6 +295,7 @@ could not be followed. The decision record's layer is `2.77:shell_command`.
 | `tools` | `()` | tool-name globs to apply it to; empty means every tool with one of `command_args` |
 | `redirect_deny` | `/dev/*`, `/etc/*`, `/boot/*`, `/sys/*`, `/proc/*`, `/bin/*`, `/sbin/*`, `/usr/*`, `/lib/*`, `/lib64/*`, `/var/spool/cron/*`, `~/.ssh/*` and `.ssh/*` anywhere, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and the places `SafePath` refuses because they start a program again (shell start files, cron, launchd, systemd, `authorized_keys`, Python startup hooks) or a coding agent, an IDE or git runs from (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`, `~/.gitconfig`, `.git/hooks/*`, `.git/config`, `.husky/*`), in any directory | globs (`*` crosses `/`, matched whatever the case) of paths a redirection may not write; `()` turns the redirection check off |
 | `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
+| `quantum_vulnerable` | `None` | `"ask"` or `"deny"` a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); `None` reads nothing. In the policy digest only when set |
 
 ## With the argument screen
 

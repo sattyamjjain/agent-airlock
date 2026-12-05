@@ -75,6 +75,15 @@ actions (``-delete``, ``-fprint``...) need an allow rule that names them, so an 
 for ``find`` does not admit ``find / -delete``. A program that writes to a path in its own
 arguments (``tee``, ``dd of=``, ``cp``) is judged by its rules, not by ``redirect_deny``,
 and a relative target is not resolved against a working directory.
+
+Since 0.11.0 ``quantum_vulnerable="ask"`` or ``"deny"`` reads the commands that generate a
+classical (Shor-breakable) key or narrow ssh's key exchange: ``ssh-keygen`` generating a key
+of any type but ``mldsa44-ed25519`` (its default is ed25519), ``-A`` and ``-M generate``;
+``openssl genrsa``, ``gendsa``, ``dhparam`` generating, ``ecparam`` / ``dsaparam -genkey``,
+``genpkey`` and ``req`` with an algorithm other than ML-DSA, ML-KEM or SLH-DSA (``req``'s
+default is RSA); ``ssh``, ``scp`` and ``sftp -o KexAlgorithms`` putting a classical
+algorithm first or removing a post-quantum one. A value the shell decides there, or xargs
+input, counts too. It reads the command line only, never what a connection negotiates.
 """
 
 from __future__ import annotations
@@ -88,6 +97,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
+from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
@@ -457,6 +467,49 @@ _ACTION_OPTIONS: dict[str, frozenset[str]] = {
 _UNDECIDED_TARGET = frozenset("$*?[{")
 #: Characters that make a rule word a glob rather than a literal word.
 _GLOB = frozenset("*?[")
+
+# What ``quantum_vulnerable`` reads (0.11.0): commands that generate a classical
+# (Shor-breakable) key or narrow ssh's key exchange, by the program's file name
+# (:func:`_quantum_program`). The readers are :data:`_QUANTUM_READERS`.
+
+#: ssh-keygen's short options that take a value: its getopt string in OpenSSH 10.5
+#: (``C:D:E:F:I:M:N:O:P:R:V:Y:Z:a:b:f:g:m:n:r:s:t:w:z:``, where ``g`` is first listed as a
+#: flag, so getopt reads it as one), and ssh-keygen(1)'s synopsis.
+_SSH_KEYGEN_VALUE_LETTERS = "CDEFIMNOPRVYZabfmnrstwz"
+#: ssh-keygen's options that do something other than generate a key (``-l`` fingerprint,
+#: ``-y`` public key, ``-p`` passphrase, ``-s`` certificate, ``-Y`` signature, ``-K``
+#: download from a FIDO key, ``-M screen``). ``-A`` generates, whatever else is given.
+_SSH_KEYGEN_MODES = frozenset("BDFHKLMQRYceiklprsy")
+#: ssh-keygen's classical key types, named in a refusal; any other non-post-quantum value is
+#: "a type that is not post-quantum", so the detail never repeats the model's text.
+_SSH_CLASSICAL_KEY_TYPES = frozenset({"rsa", "dsa", "ecdsa", "ecdsa-sk", "ed25519", "ed25519-sk"})
+#: The ssh names among ``_pq.PQ_KEY_EXCHANGE_GROUPS`` (lower case; the rest are TLS names),
+#: which a ``KexAlgorithms=-pattern`` list must not remove.
+_SSH_PQ_KEX = tuple(sorted(name for name in PQ_KEY_EXCHANGE_GROUPS if name == name.lower()))
+#: openssl commands that generate a classical key whatever their options say.
+_OPENSSL_KEYGEN = {"genrsa": "RSA", "gendsa": "DSA"}
+#: Options of every openssl command below that take a value.
+_OPENSSL_PROVIDER_VALUES = frozenset(
+    {"engine", "propquery", "provider", "provider-path", "provparam", "rand", "writerand"}
+)
+#: openssl commands that may generate a classical key or parameters, and their options that
+#: take a value, from ``openssl <command> -help`` (OpenSSL 3.0 and 4.1, no option a value in
+#: one and a flag in the other). Any other option is read as a flag (``req -sha256``,
+#: ``genpkey -aes256``), so a word after it is read where an option could be.
+_OPENSSL_VALUE_OPTIONS: dict[str, frozenset[str]] = {
+    "genpkey": _OPENSSL_PROVIDER_VALUES
+    | {"algorithm", "config", "encopt", "out", "outform", "outpubkey", "paramfile", "pass"}
+    | {"pkeyopt"},
+    "req": _OPENSSL_PROVIDER_VALUES
+    | {"CA", "CAkey", "addext", "cipher", "config", "copy_extensions", "days", "extensions"}
+    | {"in", "inform", "key", "keyform", "keygen_engine", "keyout", "nameopt", "newkey"}
+    | {"not_after", "not_before", "out", "outform", "passin", "passout", "pkeyopt", "reqexts"}
+    | {"reqopt", "section", "set_serial", "sigopt", "subj", "vfyopt"},
+    "ecparam": _OPENSSL_PROVIDER_VALUES
+    | {"conv_form", "in", "inform", "name", "out", "outform", "param_enc"},
+    "dsaparam": _OPENSSL_PROVIDER_VALUES | {"in", "inform", "out", "outform"},
+    "dhparam": _OPENSSL_PROVIDER_VALUES | {"in", "inform", "out", "outform"},
+}
 
 
 @dataclass(frozen=True)
@@ -945,6 +998,7 @@ def _read_options(
     permute: bool = True,
     optional: str = "",
     optional_names: tuple[str, ...] = (),
+    seen: list[str] | None = None,
 ) -> tuple[list[tuple[str, str]], int]:
     """getopt's reading of ``args``: each short option in ``with_value`` (``-X``) and each
     long option in ``names``, with its value, in order; and where reading stopped.
@@ -954,9 +1008,11 @@ def _read_options(
     is optional (``optional``, ``optional_names``: ``man -Hfirefox``, ``--html=firefox``)
     takes only an attached one, ``""`` without. ``--`` ends the options, and so does the
     first operand when ``permute`` is False (ssh); rsync, tar and zip read options after
-    their operands too.
+    their operands too. ``seen`` receives each word read where an option could be, without
+    an attached value: an option word up to its value, and each operand (0.11.0).
     """
     found: list[tuple[str, str]] = []
+    noted: list[str] = [] if seen is None else seen
     index = 0
     while index < len(args):
         word = args[index]
@@ -964,6 +1020,7 @@ def _read_options(
             return found, index + 1
         if word.startswith("--"):
             long = _long_option(word, (*names, *optional_names), exact)
+            noted.append(word.split("=", 1)[0] if long is not None else word)
             if long is not None:
                 value = long[1]
                 if value is None and long[0] in optional_names:
@@ -976,16 +1033,23 @@ def _read_options(
             for position, letter in enumerate(word[1:], start=1):
                 if letter in optional:
                     found.append((f"-{letter}", word[position + 1 :]))
+                    noted.append(word[: position + 1])
                     break
                 if letter in with_value:
+                    noted.append(word[: position + 1])
                     value = word[position + 1 :]
                     if not value:
                         index += 1
                         value = _value_at(args, index, f"-{letter}")
                     found.append((f"-{letter}", value))
                     break
+            else:
+                noted.append(word)
         elif not permute:
+            noted.append(word)
             return found, index
+        else:
+            noted.append(word)
         index += 1
     return found, index
 
@@ -1136,22 +1200,34 @@ def _ssh_options(found: list[tuple[str, str]], program: str) -> list[Inner]:
     return launched
 
 
-def _ssh(argv: list[str]) -> list[Inner]:
-    """ssh reads options before the destination and again after it, up to the remote
-    command, whose words a remote shell runs (``ssh`` stays in ``_RUNS_ARGUMENTS_AS_SHELL``)."""
+def _ssh_found(
+    argv: list[str], program: str, seen: list[str] | None = None
+) -> list[tuple[str, str]]:
+    """ssh's, scp's or sftp's options with their values. ssh reads options before the
+    destination and again after it, up to the remote command, whose words a remote shell
+    runs (``ssh`` stays in ``_RUNS_ARGUMENTS_AS_SHELL``); scp and sftp read them anywhere.
+    ``seen`` as for :func:`_read_options`."""
     args = argv[1:]
-    found, host = _read_options(args, _SSH_VALUE_LETTERS, permute=False)
+    if program in ("scp", "sftp"):
+        letters = _SCP_VALUE_LETTERS if program == "scp" else _SFTP_VALUE_LETTERS
+        return _read_options(args, letters, seen=seen)[0]
+    found, host = _read_options(args, _SSH_VALUE_LETTERS, permute=False, seen=seen)
     if host < len(args):
-        found += _read_options(args[host + 1 :], _SSH_VALUE_LETTERS, permute=False)[0]
-    return _ssh_options(found, "ssh")
+        rest = args[host + 1 :]
+        found += _read_options(rest, _SSH_VALUE_LETTERS, permute=False, seen=seen)[0]
+    return found
+
+
+def _ssh(argv: list[str]) -> list[Inner]:
+    return _ssh_options(_ssh_found(argv, "ssh"), "ssh")
 
 
 def _scp(argv: list[str]) -> list[Inner]:
-    return _ssh_options(_read_options(argv[1:], _SCP_VALUE_LETTERS)[0], "scp")
+    return _ssh_options(_ssh_found(argv, "scp"), "scp")
 
 
 def _sftp(argv: list[str]) -> list[Inner]:
-    return _ssh_options(_read_options(argv[1:], _SFTP_VALUE_LETTERS)[0], "sftp")
+    return _ssh_options(_ssh_found(argv, "sftp"), "sftp")
 
 
 #: bsdtar's short options that take a value (libarchive bsdtar(1)): ``-s`` is its name
@@ -1675,6 +1751,255 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
 }
 
 
+# ----------------------------------------- quantum-vulnerable key generation and exchange
+
+# ``quantum_vulnerable`` (0.11.0) asks about or denies a command that generates a key Shor's
+# algorithm breaks (RSA, DSA, ECDSA, Ed25519, DH parameters) or makes ssh negotiate such a
+# key exchange. OpenSSH's and OpenSSL's defaults are classical, so a command that does not
+# name a post-quantum algorithm counts. Only the command line is read, never what a
+# connection negotiates or what a config file sets.
+
+
+#: What stands for the words xargs adds to a command (:attr:`_Walk.extended`): words that
+#: are not known before it runs, so they may be any options.
+_XARGS_INPUT = "${xargs input}"
+_VULNERABLE = " (quantum-vulnerable)"
+_CLASSICAL_TOO = ", classical ones included (quantum-vulnerable)"
+_MAY_BE = ", so it may be quantum-vulnerable"
+_MAY_GENERATE = ", so the key it generates may be quantum-vulnerable"
+_MAY_EXCHANGE = ", so its key exchange may be quantum-vulnerable"
+
+
+def _shell_decides(value: str) -> bool:
+    """Whether the shell decides ``value`` when it runs: a ``$`` value, a glob, a brace."""
+    return any(char in _UNDECIDED_TARGET for char in value)
+
+
+def _may_be_options(word: str) -> bool:
+    """Whether the shell can make ``word``, read where an option could be, into options:
+    a ``$`` value (unquoted, it splits into words), a glob or brace expansion at its start,
+    or an option word the shell finishes (``-q$X``)."""
+    if "$" in word:
+        return True
+    return bool(word) and (word[0] in "*?[{" or (word[0] == "-" and _shell_decides(word)))
+
+
+def _quantum_program(token: str) -> str:
+    """The name ``quantum_vulnerable`` reads a program by: its file name, whatever the
+    directory (``/opt/homebrew/opt/openssl@3/bin/openssl``), with a versioned ``openssl``
+    (``openssl3``, ``openssl11``) read as ``openssl``."""
+    name = posixpath.basename(token)
+    return "openssl" if re.fullmatch(r"openssl[0-9.]*", name) else name
+
+
+def _ssh_keygen_finding(program: str, argv: list[str]) -> str | None:
+    """Why ``ssh-keygen`` generates a classical key, or None. It generates one unless a
+    mode option is given (:data:`_SSH_KEYGEN_MODES`); with ``-A`` (every default host key
+    type) or ``-M generate`` (Diffie-Hellman group-exchange parameters) whatever else is;
+    and its type is ``-t``, ed25519 when there is none. Every ``-t`` must name a
+    post-quantum type (``mldsa44-ed25519``)."""
+    args = argv[1:]
+    seen: list[str] = []
+    found, _ = _read_options(args, _SSH_KEYGEN_VALUE_LETTERS, seen=seen)
+    letters = {option[1] for option, _ in found} | _short_flags(args, _SSH_KEYGEN_VALUE_LETTERS)
+    if "A" in letters:
+        return f"{program} -A generates host keys of every default type{_CLASSICAL_TOO}"
+    if any(value == "generate" or _shell_decides(value) for o, value in found if o == "-M"):
+        return f"{program} -M generate makes classical group-exchange parameters{_VULNERABLE}"
+    if letters & _SSH_KEYGEN_MODES:
+        return None
+    if any(_may_be_options(word) for word in seen):
+        return f"{program}'s options are not known before it runs{_MAY_GENERATE}"
+    types = [value for option, value in found if option == "-t"]
+    if not types:
+        return f"{program} generates a classical ed25519 key, its default type{_VULNERABLE}"
+    for value in types:
+        if _shell_decides(value):
+            return f"the key type {program} -t names is not known before it runs{_MAY_BE}"
+        if not is_pq_algorithm_name(value):
+            name = value.lower()
+            if name in _SSH_CLASSICAL_KEY_TYPES:
+                return f"{program} generates a classical {name} key{_VULNERABLE}"
+            return f"{program} generates a key of a type that is not post-quantum{_VULNERABLE}"
+    return None
+
+
+def _openssl_options(
+    args: list[str], with_value: frozenset[str]
+) -> tuple[list[tuple[str, str | None]], list[str], bool]:
+    """An openssl command's options as OpenSSL reads them (``-name``, ``--name``,
+    ``-name=value``), each with its value (None for a flag); its operands; and whether a
+    word where an option could be is one the shell may make into options. Read to the end:
+    OpenSSL stops at the first operand, so this finds the options it reads and more."""
+    options: list[tuple[str, str | None]] = []
+    operands: list[str] = []
+    undecided = False
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--":
+            operands += args[index + 1 :]
+            break
+        if word.startswith("-") and len(word) > 1:
+            name, eq, value = word[2 if word.startswith("--") else 1 :].partition("=")
+            undecided = undecided or _may_be_options(f"-{name}")
+            if eq:
+                options.append((name, value))
+            elif name in with_value:
+                index += 1
+                options.append((name, _value_at(args, index, word)))
+            else:
+                options.append((name, None))
+        else:
+            operands.append(word)
+            undecided = undecided or _may_be_options(word)
+        index += 1
+    return options, operands, undecided
+
+
+_NOT_PQ = "an algorithm that is not ML-DSA, ML-KEM or SLH-DSA"
+
+
+def _openssl_finding(program: str, argv: list[str]) -> str | None:
+    """Why ``openssl`` generates a classical key or parameters, or None: ``genrsa``,
+    ``gendsa``; ``dhparam`` given a size or a generator; ``ecparam`` / ``dsaparam
+    -genkey``; ``genpkey -algorithm`` other than ML-DSA, ML-KEM or SLH-DSA, or
+    ``-paramfile``; ``req`` creating a request or certificate without ``-key``, with
+    ``-newkey`` of such an algorithm or none (OpenSSL's default is RSA)."""
+    unknown = f"{program}'s options are not known before it runs{_MAY_GENERATE}"
+    if len(argv) < 2:
+        return f"{program} with no command may read its commands from stdin{_MAY_GENERATE}"
+    command = argv[1]
+    if _shell_decides(command):
+        return f"the {program} command is not known before it runs{_MAY_GENERATE}"
+    if command in _OPENSSL_KEYGEN:
+        return (
+            f"{program} {command} generates a classical {_OPENSSL_KEYGEN[command]} key{_VULNERABLE}"
+        )
+    values = _OPENSSL_VALUE_OPTIONS.get(command)
+    if values is None:
+        return None
+    options, operands, undecided = _openssl_options(argv[2:], values)
+    names = {name for name, _ in options}
+    unread = unknown if undecided else None
+    if command == "dhparam":
+        given = operands or names & {"2", "3", "5"}
+        dh = f"{program} dhparam generates classical Diffie-Hellman parameters{_VULNERABLE}"
+        return dh if given else unread
+    if command in ("ecparam", "dsaparam"):
+        kind = "EC" if command == "ecparam" else "DSA"
+        generates = f"{program} {command} -genkey generates a classical {kind} key{_VULNERABLE}"
+        return generates if "genkey" in names else unread
+    if command == "genpkey":
+        if "paramfile" in names:
+            return f"{program} genpkey -paramfile generates a classical key{_VULNERABLE}"
+        algorithms = [value or "" for name, value in options if name == "algorithm"]
+        return _algorithm_finding(f"{program} genpkey", algorithms) or unread
+    if "key" in names:
+        return None  # req signs with an existing key: -newkey generates nothing then
+    newkeys = [(value or "").split(":", 1)[0] for name, value in options if name == "newkey"]
+    if newkeys:
+        return _algorithm_finding(f"{program} req -newkey", newkeys) or unread
+    if names & {"new", "precert"} or (names & {"x509", "x509v1", "CA"} and "in" not in names):
+        return f"{program} req generates a classical RSA key, its default{_VULNERABLE}"
+    return unread
+
+
+def _algorithm_finding(what: str, algorithms: list[str]) -> str | None:
+    """Why one of ``algorithms`` (``genpkey -algorithm``, ``req -newkey``) is classical."""
+    for algorithm in algorithms:
+        if _shell_decides(algorithm):
+            return f"the algorithm {what} names is not known before it runs{_MAY_BE}"
+        if not is_pq_algorithm_name(algorithm):
+            return f"{what} generates a key with {_NOT_PQ}{_VULNERABLE}"
+    return None
+
+
+def _ssh_kex_finding(program: str, argv: list[str]) -> str | None:
+    """Why ``ssh``, ``scp`` or ``sftp`` may negotiate a classical key exchange, or None: a
+    ``-o KexAlgorithms`` (:func:`_kex_setting`), a ``-F`` config file the policy cannot
+    see, or options the shell decides."""
+    seen: list[str] = []
+    found = _ssh_found(argv, program, seen=seen)
+    for option, value in found:
+        if option == "-o" and (finding := _kex_setting(program, value)) is not None:
+            return finding
+        if option == "-F" and value not in ("/dev/null", "none"):
+            return f"{program} -F reads a config file the policy cannot see{_MAY_EXCHANGE}"
+    if any(_may_be_options(word) for word in seen):
+        return f"{program}'s options are not known before it runs{_MAY_EXCHANGE}"
+    return None
+
+
+def _kex_setting(program: str, setting: str) -> str | None:
+    """Why one ``-o`` setting may make ssh negotiate a classical key exchange, or None.
+
+    The keyword is read as ssh reads it (:func:`_ssh_config_line`, any case). ssh uses the
+    first algorithm in its list that the server also offers (RFC 4253, section 7.1), so a
+    plain or ``^`` (prepend) list whose first entry is not post-quantum counts; a ``+``
+    (append) list keeps the defaults first and does not; a ``-`` (remove) list counts when
+    one of its patterns removes a post-quantum algorithm."""
+    line = _ssh_config_line(setting)
+    if line is None:
+        return None
+    keyword, rest = line
+    unknown = f"{program}'s -o setting is not known before it runs{_MAY_EXCHANGE}"
+    if _shell_decides(keyword):
+        return unknown
+    if keyword != "kexalgorithms":
+        return None
+    words = _ssh_words(rest)
+    if not words or len(words) != 1 or not words[0]:
+        return f"{program}'s KexAlgorithms cannot be read{_MAY_EXCHANGE}"
+    value = words[0]
+    if "$" in value or "{" in value:
+        return unknown
+    if value.startswith("+"):
+        return None
+    if value.startswith("-"):
+        patterns = [pattern for pattern in value[1:].split(",") if pattern]
+        if any(fnmatch.fnmatchcase(name, p) for name in _SSH_PQ_KEX for p in patterns):
+            return f"{program}'s KexAlgorithms removes a post-quantum key exchange{_VULNERABLE}"
+        return None
+    first = next((entry for entry in value.removeprefix("^").split(",") if entry), "")
+    if not first or _GLOB.intersection(first):
+        return f"{program}'s KexAlgorithms cannot be read{_MAY_EXCHANGE}"
+    if not is_pq_key_exchange(first):
+        return f"{program}'s KexAlgorithms puts a classical key exchange first{_VULNERABLE}"
+    return None
+
+
+#: The programs ``quantum_vulnerable`` reads, each to the reason it counts or None.
+_QUANTUM_READERS: dict[str, Any] = {
+    "ssh-keygen": _ssh_keygen_finding,
+    "openssl": _openssl_finding,
+    "ssh": _ssh_kex_finding,
+    "scp": _ssh_kex_finding,
+    "sftp": _ssh_kex_finding,
+}
+
+
+def _quantum_finding(walk: _Walk) -> tuple[str, str] | None:
+    """The first command of ``walk`` that generates a classical key or may make ssh
+    negotiate a classical key exchange, as ``(program, detail)``; None when none does.
+    Every command the walk follows is read, wrappers' and launched ones included; one an
+    unknown wrapper puts later in its words (``strace ssh-keygen``) is not."""
+    for argv, extended in zip(walk.everything, walk.extended, strict=True):
+        if extended:  # xargs adds its input: two unknown words, as the first may be a value
+            argv = [*argv, _XARGS_INPUT, _XARGS_INPUT]
+        program = _quantum_program(argv[0])
+        reader = _QUANTUM_READERS.get(program)
+        if reader is None:
+            continue
+        try:
+            detail: str | None = reader(program, argv)
+        except _Unanalyzable:
+            detail = f"{program}'s options cannot be read{_MAY_BE}"
+        if detail is not None:
+            return program, detail
+    return None
+
+
 def _rule_words(argv: list[str]) -> list[str]:
     """``argv`` as rules read it: git's global options taken out."""
     return _git(argv)[0] if argv and _program(argv[0]) == "git" else argv
@@ -1762,7 +2087,8 @@ class ShellCommandDecision:
         verdict: ``allow``, ``ask`` or ``deny``.
         argument: The argument the command came from.
         program: The program the deciding rule (or default) matched, for messages.
-        rule: The deciding rule's text, ``default``, or ``unanalyzable``.
+        rule: The deciding rule's text, ``default``, ``unanalyzable``, or
+            ``quantum_vulnerable`` (0.11.0).
         detail: Why, in words safe to show the model (it names no deny rule).
     """
 
@@ -1795,6 +2121,13 @@ class ShellCommandPolicy:
             turns the redirection check off, the unknown-target refusal included.
         redirect_allow: Globs under ``redirect_deny`` a redirection may still write to
             (``/dev/null``, the process's own streams).
+        quantum_vulnerable: ``"ask"`` or ``"deny"`` a command that generates a classical
+            (Shor-breakable) key or makes ssh negotiate a classical key exchange
+            (``ssh-keygen -t rsa``, ``openssl genrsa``, ``ssh -o KexAlgorithms=...``), or one
+            whose algorithm the shell decides; None (the default) reads nothing (0.11.0).
+            Checked after the deny rules and the redirection check; ``"ask"`` asks even
+            about a command an allow rule admits. OpenSSH's and OpenSSL's defaults are
+            classical, so a key generated without naming a post-quantum algorithm counts.
     """
 
     allow: tuple[str, ...] = ()
@@ -1805,6 +2138,7 @@ class ShellCommandPolicy:
     tools: tuple[str, ...] = ()
     redirect_deny: tuple[str, ...] = _DEFAULT_REDIRECT_DENY
     redirect_allow: tuple[str, ...] = _DEFAULT_REDIRECT_ALLOW
+    quantum_vulnerable: Literal["ask", "deny"] | None = None
     _rules: dict[str, tuple[_Rule, ...]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -1813,8 +2147,8 @@ class ShellCommandPolicy:
         """Parse the rules and check the settings.
 
         Raises:
-            ValueError: A rule that does not parse, an unknown ``default``, or a name
-                collection given as one string.
+            ValueError: A rule that does not parse, an unknown ``default`` or
+                ``quantum_vulnerable``, or a name collection given as one string.
         """
         for name in (
             *("allow", "ask", "deny", "command_args", "tools"),
@@ -1826,6 +2160,8 @@ class ShellCommandPolicy:
             object.__setattr__(self, name, tuple(value))
         if self.default not in _RANK:
             raise ValueError("ShellCommandPolicy.default must be allow, ask or deny")
+        if self.quantum_vulnerable is not None and self.quantum_vulnerable not in ("ask", "deny"):
+            raise ValueError("ShellCommandPolicy.quantum_vulnerable must be None, ask or deny")
         for kind in ("allow", "ask", "deny"):
             self._rules[kind] = tuple(_Rule.parse(text) for text in getattr(self, kind))
 
@@ -1833,8 +2169,9 @@ class ShellCommandPolicy:
         return not self.tools or any(fnmatch.fnmatchcase(tool_name, p) for p in self.tools)
 
     def canonical(self) -> dict[str, object]:
-        """The fields a policy digest covers."""
-        return {
+        """The fields a policy digest covers. ``quantum_vulnerable`` only when it is set, so
+        a policy that leaves it None keeps the digest it had before 0.11.0."""
+        canonical: dict[str, object] = {
             "allow": list(self.allow),
             "ask": list(self.ask),
             "deny": list(self.deny),
@@ -1844,6 +2181,9 @@ class ShellCommandPolicy:
             "redirect_deny": list(self.redirect_deny),
             "redirect_allow": list(self.redirect_allow),
         }
+        if self.quantum_vulnerable is not None:
+            canonical["quantum_vulnerable"] = self.quantum_vulnerable
+        return canonical
 
     def evaluate(self, arguments: Mapping[str, Any]) -> ShellCommandDecision | None:
         """The verdict on the call's command arguments; None when it carries none."""
@@ -1866,8 +2206,9 @@ class ShellCommandPolicy:
             )
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
-        """Deny rules, then where the command writes, then ask rules, then the innermost
-        commands (:meth:`_worst`)."""
+        """Deny rules, then where the command writes, then ``quantum_vulnerable``'s deny,
+        then ask rules, then the innermost commands (:meth:`_worst`), then what is held
+        (an undecided target, an unread script, ``quantum_vulnerable``'s ask)."""
         for rule in self._rules["deny"]:
             hit = self._first_match(rule, walk)
             if hit is not None:
@@ -1877,6 +2218,9 @@ class ShellCommandPolicy:
         redirect = self._redirect(walk, argument)
         if redirect is not None and redirect.verdict == "deny":
             return redirect
+        quantum = self._quantum(walk, argument)
+        if quantum is not None and quantum.verdict == "deny":
+            return quantum
         decision: ShellCommandDecision | None = None
         for rule in self._rules["ask"]:
             hit = self._first_match(rule, walk)
@@ -1889,8 +2233,25 @@ class ShellCommandPolicy:
         # ask rule in the policy), else denied.
         held = [d for d in (redirect, self._script(walk, argument)) if d is not None]
         if held and decision.verdict != "deny":
-            return max(held, key=lambda d: _RANK[d.verdict])
+            decision = max(held, key=lambda d: _RANK[d.verdict])
+        # quantum_vulnerable="ask": at least ask, over an allow rule too.
+        if quantum is not None and decision.verdict == "allow":
+            return quantum
         return decision
+
+    def _quantum(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
+        """``quantum_vulnerable``'s verdict on the line (rule ``quantum_vulnerable``), or
+        None when it is unset or no command generates a classical key or narrows ssh's key
+        exchange (:func:`_quantum_finding`)."""
+        if self.quantum_vulnerable is None:
+            return None
+        found = _quantum_finding(walk)
+        if found is None:
+            return None
+        program, detail = found
+        return ShellCommandDecision(
+            self.quantum_vulnerable, argument, program, "quantum_vulnerable", detail
+        )
 
     def _script(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
         """The verdict on a shell running a script file, or None when there is none or an
@@ -2034,6 +2395,9 @@ class _Walk:
     fed: list[bool] = field(default_factory=list)
     #: Shells running a script file, with the file: text the policy never reads (0.10.37).
     scripts: list[tuple[list[str], str | None]] = field(default_factory=list)
+    #: Beside ``everything``: whether ``xargs`` adds words to that command when it runs, so
+    #: not all of its options are known (0.11.0, for ``quantum_vulnerable``).
+    extended: list[bool] = field(default_factory=list)
 
     @classmethod
     def of(cls, command: Any) -> _Walk:
@@ -2055,19 +2419,22 @@ class _Walk:
             walk.command(segment, 0)
         return walk
 
-    def command(self, argv: list[str], depth: int, fed: bool = False) -> None:
+    def command(
+        self, argv: list[str], depth: int, fed: bool = False, extended: bool = False
+    ) -> None:
         if depth > _MAX_DEPTH:
             raise _Unanalyzable("its wrappers nest too deep")
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
         argv = _command_words(argv, launched)
         inner: list[Inner] = []
-        feeds = fed
+        feeds, appends = fed, extended
         if argv:
             argv, found = _normalized(argv)
             launched += found.launched
             program = _program(argv[0])
             self.writes += [_Write(option, target, program) for option, target in found.writes]
             self.everything.append(argv)
+            self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
             if not inner:
@@ -2077,9 +2444,13 @@ class _Walk:
                 if wrapper is _shell:
                     self.scripts.append((argv, _script_operand(argv)))
             feeds = fed or wrapper in (_xargs, _find)
-        for item in [*inner, *launched]:
-            for segment in _segments(item, self) if isinstance(item, str) else [item]:
-                self.command(segment, depth + 1, feeds)
+            # A shell's -c line gets them as $0, $1 ... (a `$` the line shows), not as words.
+            appends = (extended or wrapper is _xargs) and wrapper is not _shell
+        # What a wrapper runs gets the words xargs adds; what an option names does not.
+        for items, appended in ((inner, appends), (launched, False)):
+            for item in items:
+                for segment in _segments(item, self) if isinstance(item, str) else [item]:
+                    self.command(segment, depth + 1, feeds, appended)
 
 
 def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
