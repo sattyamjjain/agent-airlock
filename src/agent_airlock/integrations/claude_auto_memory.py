@@ -60,6 +60,9 @@ from ..sanitizer import sanitize_output
 logger = structlog.get_logger("agent-airlock.integrations.claude_auto_memory")
 
 _HMAC_ENV_VAR = "AIRLOCK_MEMORY_HMAC_KEY"
+#: The shortest key, in encoded bytes, entries are signed or verified with (0.11.0): the
+#: floor ``pack/signer.py`` and ``mcp_spec/manifest_only_mode.py`` already apply.
+_HMAC_KEY_MIN = 32
 _DEFAULT_MAX_CHAIN_DEPTH = 8
 
 
@@ -136,14 +139,20 @@ class MemoryProvenanceError(AirlockError):
     Motivating incident: Anthropic's 2026-04-19 default-on Auto Memory
     rollout created a class of cross-project memory reads. A tampered
     entry is indistinguishable from a legitimate one unless it's
-    signed — this error fires when the signature check fails.
+    signed. This error fires when the signature check fails, and (with
+    ``reason`` set) when ``AIRLOCK_MEMORY_HMAC_KEY`` is unset or shorter
+    than 32 bytes, so nothing is signed or verified with it.
     """
 
-    def __init__(self, *, tenant_id: str, path: str) -> None:
+    def __init__(self, *, tenant_id: str, path: str, reason: str | None = None) -> None:
         self.tenant_id = tenant_id
         self.path = path
+        #: Why the key itself was refused (0.11.0), or None for a signature mismatch.
+        self.reason = reason
         super().__init__(
-            f"memory provenance HMAC mismatch for tenant {tenant_id!r} "
+            f"memory provenance key refused: {reason}"
+            if reason is not None
+            else f"memory provenance HMAC mismatch for tenant {tenant_id!r} "
             f"at {path!r} — entry was tampered with or signed with a "
             "different key"
         )
@@ -186,7 +195,7 @@ class MemoryEntry:
             stripped before persistence.
         signature: HMAC-SHA256 over the canonical JSON serialization
             of all the above fields, keyed from the
-            ``AIRLOCK_MEMORY_HMAC_KEY`` env var.
+            ``AIRLOCK_MEMORY_HMAC_KEY`` env var (at least 32 bytes encoded).
     """
 
     tenant_id: str
@@ -202,14 +211,27 @@ class MemoryEntry:
 
 
 def _signing_key() -> bytes:
-    """Load the HMAC signing key from env. Fail closed if absent."""
+    """Load the HMAC signing key from env. Fail closed if absent or too short.
+
+    Until 0.11.0 any non-empty value was accepted, so a one-character key signed and
+    verified entries. The error names the variable and the floor, never the value.
+
+    Raises:
+        MemoryProvenanceError: ``AIRLOCK_MEMORY_HMAC_KEY`` is unset, empty, or shorter
+            than 32 bytes encoded.
+    """
     raw = os.environ.get(_HMAC_ENV_VAR)
+    reason = f"{_HMAC_ENV_VAR} missing or shorter than {_HMAC_KEY_MIN} bytes"
     if not raw:
         raise MemoryProvenanceError(
-            tenant_id="<none>",
-            path=f"<{_HMAC_ENV_VAR} unset>",
+            tenant_id="<none>", path=f"<{_HMAC_ENV_VAR} unset>", reason=reason
         )
-    return raw.encode("utf-8")
+    key = raw.encode("utf-8")
+    if len(key) < _HMAC_KEY_MIN:
+        raise MemoryProvenanceError(
+            tenant_id="<none>", path=f"<{_HMAC_ENV_VAR} too short>", reason=reason
+        )
+    return key
 
 
 def _canonical_entry_bytes(entry: MemoryEntry) -> bytes:
@@ -266,7 +288,7 @@ def consolidate_memory(
             Until 0.10.32 nothing checked it, so an entry could be signed
             for one tenant at a path inside another's root.
         MemoryChainTooDeepError: Chain length exceeds the limit.
-        MemoryProvenanceError: Signing key is unavailable.
+        MemoryProvenanceError: Signing key is unset or shorter than 32 bytes.
     """
     _require_tenant_id(tenant_id)
     if _escapes_tenant_root(tenant_id, path):

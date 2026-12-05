@@ -43,6 +43,10 @@ DECISION_LOG_SCHEMA_VERSION = 1
 # The genesis prev_hash: 64 zero hex chars (the "before the first record" state).
 GENESIS_HASH = "0" * 64
 
+#: The shortest ``checkpoint_key`` accepted, in bytes (0.11.0): the HMAC key floor
+#: ``pack/signer.py`` and ``mcp_spec/manifest_only_mode.py`` already apply.
+CHECKPOINT_KEY_MIN_BYTES = 32
+
 # The four airlock decision stages, in flow order.
 DecisionStage = Literal["validate", "policy", "execute", "sanitize"]
 DecisionKind = Literal["allow", "warn", "block", "error"]
@@ -265,10 +269,11 @@ class DecisionLog:
             ``verify()`` runs out of band.
         checkpoint_key: V0.10.29. The key :meth:`checkpoint` signs chain heads with
             (HMAC-SHA256), and :meth:`verify` authenticates them with. Without one a
-            checkpoint is recorded unsigned.
+            checkpoint is recorded unsigned. At least 32 bytes since 0.11.0.
 
     Raises:
-        DecisionLogError: The existing file's chain does not verify.
+        DecisionLogError: The existing file's chain does not verify, or
+            ``checkpoint_key`` is shorter than 32 bytes.
     """
 
     def __init__(
@@ -278,6 +283,9 @@ class DecisionLog:
         verify_on_load: bool = True,
         checkpoint_key: bytes | None = None,
     ) -> None:
+        if checkpoint_key is not None and len(checkpoint_key) < CHECKPOINT_KEY_MIN_BYTES:
+            # Until 0.11.0 any key was accepted, b"" and one byte included.
+            raise DecisionLogError(f"checkpoint_key shorter than {CHECKPOINT_KEY_MIN_BYTES} bytes")
         self._path = Path(path)
         self._lock = threading.Lock()
         self._head_hash = GENESIS_HASH

@@ -96,7 +96,8 @@ log.prune(checkpoint)          # the log now starts at checkpoint.seq + 1
 ```
 
 With a `checkpoint_key`, each checkpoint carries an HMAC-SHA256 of its sequence number,
-head hash and time. The pruned log still verifies, from the checkpoint whose head is the
+head hash and time. Since 0.11.0 the key must be at least 32 bytes: a shorter one raises
+`DecisionLogError`, and the CLI exits 2. The pruned log still verifies, from the checkpoint whose head is the
 record just before its first. `verify()` also checks:
 
 - every checkpoint the remaining records cover matches the record at its sequence number,
