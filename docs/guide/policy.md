@@ -217,7 +217,7 @@ The accepted groups, compared in any case:
 | --- | --- |
 | TLS hybrids | `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` |
 | TLS, ML-KEM alone | `MLKEM512`, `MLKEM768`, `MLKEM1024` |
-| SSH | `mlkem768x25519-sha256`, `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com` |
+| SSH | `mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com` |
 
 Step 2.2 reads the declaration, after the policy check (step 2) and the delegation ceiling
 (step 2.1). It refuses no declaration, a `transport` that is not a mapping, a

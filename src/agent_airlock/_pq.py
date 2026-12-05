@@ -40,7 +40,8 @@ MLDSA_UNAVAILABLE = (
 
 #: Key-exchange groups that combine or replace a classical exchange with ML-KEM or
 #: Streamlined NTRU Prime: the TLS names of RFC 10024 and the IANA TLS registry, and
-#: OpenSSH's names. Compared case-folded (:func:`is_pq_key_exchange`).
+#: OpenSSH's names (``ssh -Q kex`` on OpenSSH 10.5 lists the four SSH ones). Compared
+#: case-folded (:func:`is_pq_key_exchange`).
 PQ_KEY_EXCHANGE_GROUPS: frozenset[str] = frozenset(
     {
         "X25519MLKEM768",
@@ -50,6 +51,7 @@ PQ_KEY_EXCHANGE_GROUPS: frozenset[str] = frozenset(
         "MLKEM768",
         "MLKEM1024",
         "mlkem768x25519-sha256",
+        "mlkem768nistp256-sha256",
         "sntrup761x25519-sha512",
         "sntrup761x25519-sha512@openssh.com",
     }

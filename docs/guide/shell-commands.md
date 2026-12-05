@@ -223,7 +223,7 @@ What counts:
 
 A name counts as post-quantum when it names ML-DSA, ML-KEM or SLH-DSA, in any spelling
 (`ML-DSA-65`, `mldsa65`, `mldsa44-ed25519`, `X25519MLKEM768`); for ssh's key exchange, when
-it is `mlkem768x25519-sha256`, `sntrup761x25519-sha512` or
+it is `mlkem768x25519-sha256`, `mlkem768nistp256-sha256`, `sntrup761x25519-sha512` or
 `sntrup761x25519-sha512@openssh.com`. ssh uses the first algorithm in its list that the
 server also offers (RFC 4253, section 7.1), so
 `KexAlgorithms=curve25519-sha256,mlkem768x25519-sha256` negotiates curve25519 with any

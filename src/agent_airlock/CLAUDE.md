@@ -270,7 +270,16 @@ src/agent_airlock/
      `find -exec` add) to `OIDCPublishWindowGuard`'s install reading. A command carrying a
      `_ACTION_OPTIONS` option
      (`find -delete`, `-fprint*`, `-fls`) is admitted only by an allow rule naming it, a wrapper
-     `find` too. Ask escalates (rule `shell_command`)
+     `find` too. Ask escalates (rule `shell_command`). `quantum_vulnerable` (0.11.0, `"ask"` / `"deny"`,
+     off by default, in `canonical()` only when set) runs `_quantum_finding` over each
+     `walk.everything` first word by file name (`_QUANTUM_READERS`): ssh-keygen generating a
+     classical key, openssl `genrsa` / `gendsa` / `dhparam` / `-genkey` / `genpkey` / `req`
+     without ML-DSA, ML-KEM or SLH-DSA, and ssh / scp / sftp `-o KexAlgorithms` whose first entry
+     is classical or that removes a post-quantum one; a `$`, glob or brace where options or the
+     algorithm are read, and xargs input (`_Walk.extended`), count. Its deny comes after the
+     deny rules and the redirect deny; its ask only raises a final allow. Since 0.11.0 an
+     `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
+     and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread)
    - 2.8 per-run resource-amplification budget, keyed by the call's `session_id` (one
      anonymous ledger when there is none) — after the gates above, so a call they refuse
      is never charged to the run's ledger (one that steps 3–7 refuse already has been)

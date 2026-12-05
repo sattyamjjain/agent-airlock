@@ -457,3 +457,22 @@ class TestThePreset:
     def test_a_bad_value_is_refused(self) -> None:
         with pytest.raises(ValueError, match="quantum_vulnerable"):
             shell_command_defaults(quantum_vulnerable="maybe")  # type: ignore[arg-type]
+
+
+class TestEveryOpenSSHHybrid:
+    """The four post-quantum kex names ``ssh -Q kex`` lists on OpenSSH 10.5 pass."""
+
+    @pytest.mark.parametrize(
+        "kex",
+        [
+            "mlkem768x25519-sha256",
+            "mlkem768nistp256-sha256",
+            "sntrup761x25519-sha512",
+            "sntrup761x25519-sha512@openssh.com",
+        ],
+    )
+    def test_a_hybrid_first_is_not_a_downgrade(self, kex: str) -> None:
+        policy = ShellCommandPolicy(allow=("ssh",), quantum_vulnerable="deny")
+        assert (
+            policy.decide(f"ssh -o KexAlgorithms={kex},curve25519-sha256 host").verdict == "allow"
+        )
