@@ -11,6 +11,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.11.0] - 2026-12-05
+
+Verifies and makes ML-DSA (FIPS 204) signatures where airlock signs or verifies: tool-server
+clearances in attested admission and `airlock attest` envelopes and receipts. Closes the
+classical fail-opens on those paths first, publishes a CI-checked cryptography inventory and
+CycloneDX CBOM, and adds two opt-in checks: classical key generation and SSH key-exchange
+downgrades in shell commands, and a host-declared post-quantum key exchange per call. airlock
+encrypts nothing, so these are signature checks and declarations, not transport encryption
+(`docs/guide/post-quantum.md`).
+
+### Security
+
+- `MCPProxyGuard` read token claims through PyJWT and admitted every token when it was not installed; it now reads them with a stdlib decoder, refuses a request with no `Authorization` header while an audience or issuer is required, reads the header in any case and refuses conflicting spellings.
+- `MCPProxyGuard.validate_tool_credentials` refuses a token it cannot read instead of skipping the age, freshness and audience checks; an `iat` that is not a finite number is refused (a string raised `ValueError`, NaN passed).
+- Attested admission: every input ends in an allow, warn or block decision (a trust root that cannot load, a missing `cryptography`, a deeply nested header, a fetcher that raises or returns no bytes raised out of `admit_server_tool`, in WARN mode too); each PEM field is bound to its key type; the header `alg` must name the pinned key's algorithm; `crit` is refused; base64url is decoded strictly; RSA moduli under 2,048 bits and non-Ed25519 OKP keys are refused; the default fetcher reads at most 256 KiB.
+- `UnsafeDeserializationGuard`'s transport declaration needs the boolean `True` for `authenticated`/`auth` and `tls`/`encrypted`; any truthy value counted, so `{"authenticated": "no", "tls": "no"}` passed.
+- `ShellCommandPolicy` read an ssh / scp / sftp `-o` keyword only when it began the setting unquoted, so under `allow=("ssh",)` a quoted or `=`-led `ProxyCommand` ran unread; settings are now read with OpenSSH's strdelim and argv_split rules.
+- `openclaw_cve_2026_41349_defaults(base_policy=...)` kept only seven fields of the base, so a `default_deny=True` base came back admitting every tool; it keeps every public field.
+- `airlock attest verify` and `receipt verify` with no key flag verified against the public dev-only stub key; they exit 2.
+
+### Added
+
+- ML-DSA-44/65/87 trust roots for attested admission (`TrustRoot(mldsa_pem=...)`, RFC 9964 `AKP` JWKs), JWKS keys chosen by `kid` with unknown key types skipped, `TrustRootError`, `MAX_CLEARANCE_BYTES`; NIST ACVP known answers in `tests/fixtures/mldsa/`.
+- `MLDSASigner` / `MLDSAVerifier`, the `Verifier` protocol and `AttestationKeyError` in `agent_airlock.attest`; `verify_envelope(require="all")`; `--mldsa-private-key`, `--mldsa-public-key` and `--require` on `airlock attest`.
+- `SecurityPolicy.require_pq_key_exchange` (step 2.2): refuses a call whose host has not declared a post-quantum hybrid key exchange as `transport.key_exchange` on the call's context metadata; delegation compares it and a ceiling applies it; the digest includes it only when set.
+- `ShellCommandPolicy(quantum_vulnerable="ask"|"deny")` and `shell_command_defaults(quantum_vulnerable=...)`: classical ssh-keygen / openssl key generation and ssh key-exchange downgrades.
+- `scripts/gen_crypto_inventory.py`, `make check-crypto-inventory`, `docs/security/cryptography.md` and `docs/security/cbom.cdx.json` (CycloneDX 1.6), checked in the docs job.
+- `airlock doctor` reports the crypto environment (cryptography version, ML-DSA probe, the OpenSSL `ssl` links and whether it offers X25519MLKEM768 by default); exit code unchanged.
+- `docs/guide/post-quantum.md`.
+
+### Changed
+
+- `[crypto]` and `[attested]` require `cryptography>=48`.
+- A clearance's JWS header must carry the `alg` of the pinned key (`EdDSA`/`Ed25519`, `PS256`, `ML-DSA-*`).
+- `airlock attest` needs a key flag (exit 2 without one); `receipt emit` refuses two key flags and a `--keyid` with no key it applies to; malformed input exits 1 with `FAIL:`.
+- `FileSigner`, `EnvSigner`, `AIRLOCK_MEMORY_HMAC_KEY`, `DecisionLog(checkpoint_key=...)` and `--checkpoint-key-env` refuse keys shorter than 32 bytes; `EnvSigner`'s unset-variable error is `AttestationKeyError`.
+- `verify_envelope` / `verify_receipt` take `verifiers: Sequence[Verifier]` and count only a literal `True`.
+
 ## [0.10.41] - 2026-12-03
 
 Refuses non-web URL schemes in the SSRF guard and the call path's endpoint check, reports
