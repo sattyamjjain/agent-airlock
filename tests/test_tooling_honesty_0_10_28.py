@@ -68,6 +68,7 @@ EXTRA_BACKED_FILES = (
     "tests/test_rate_limit_reset_hint.py",
     "tests/test_review_runtime_0_10_28.py",
     "tests/test_fail_open_audit_0_11_0.py",
+    "tests/attest/test_mldsa_signer.py",
 )
 #: The modules the ``test`` job's extras install, by top-level name.
 _EXTRA_MODULES = frozenset({"redis", "fakeredis", "lupa", "fastmcp", "mcp", "cryptography"})

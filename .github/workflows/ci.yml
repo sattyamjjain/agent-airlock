@@ -83,6 +83,7 @@ jobs:
             tests/test_rate_limit_reset_hint.py tests/test_review_runtime_0_10_28.py \
             tests/mcp_spec/test_readonly_sql_guard.py \
             tests/test_fail_open_audit_0_11_0.py \
+            tests/attest/test_mldsa_signer.py \
             -rs --no-cov | tee extra-backed-tests.log
           sed -E 's/\x1b\[[0-9;]*m//g' extra-backed-tests.log > extra-backed-tests.plain.log
           grep -qE '^=+ [0-9]+ passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' extra-backed-tests.plain.log || {
@@ -370,6 +371,13 @@ jobs:
       # been caught. Now the claim is true.
       - name: CVE catalog matches the regression suite
         run: python3 scripts/gen_cve_catalog.py --check
+
+      # docs/security/cryptography.md and cbom.cdx.json are generated from an AST walk of
+      # src/agent_airlock. The check also fails on a module that uses cryptography with no
+      # PURPOSE line in the script, a PURPOSE line for a module that uses none, and a
+      # primitive the script cannot classify. Stdlib only.
+      - name: Crypto inventory and CBOM match the source
+        run: python3 scripts/gen_crypto_inventory.py --check
 
       # Structural benchmark-freshness gate. Its own docstring says it is "safe to
       # run on every commit", and until v0.10.3 nothing ran it: only the --release
