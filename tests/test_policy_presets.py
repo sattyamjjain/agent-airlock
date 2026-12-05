@@ -142,7 +142,17 @@ class TestOwaspMcpTop10:
 
 
 class TestEUAIActArticle15:
-    """Cybersecurity preset for high-risk AI systems (applies 2026-08-02)."""
+    """Cybersecurity preset for high-risk AI systems.
+
+    High-risk obligations apply from 2027-12-02 (Annex III) and 2028-08-02 (Annex I) under
+    Regulation (EU) 2026/1744; the preset docstring must not name the superseded 2026-08-02.
+    """
+
+    def test_docstring_names_the_omnibus_dates(self) -> None:
+        doc = eu_ai_act_article_15_policy.__doc__ or ""
+        assert "2 December 2027" in doc and "2 August 2028" in doc
+        assert "2026/1744" in doc
+        assert "2 August 2026" not in doc
 
     def test_requires_agent_identity(self) -> None:
         """Article 15(4) monitoring requires attributability."""

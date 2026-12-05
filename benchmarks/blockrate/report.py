@@ -86,9 +86,12 @@ def unmapped_counts(report: BlockRateReport) -> tuple[int, int]:
 def render_asi_section(report: BlockRateReport) -> str:
     """Per-OWASP-Agentic-slot block rate, all ten slots, n=0 rows included."""
     stats = asi_breakdown(report)
-    names = {e.risk_id: e.risk_name for e in load_coverage(_AGENTIC_COVERAGE_PATH).entries}
+    coverage = load_coverage(_AGENTIC_COVERAGE_PATH)
+    names = {e.risk_id: e.risk_name for e in coverage.entries}
     lines: list[str] = []
-    lines.append("### agent-airlock per OWASP Agentic slot (v2.01)")
+    # The version comes from the matrix too: it read "(v2.01)", hard-coded, until 2026-12-05,
+    # a label no OWASP source states (the document's cover reads "Version 2026").
+    lines.append(f"### agent-airlock per OWASP Agentic slot ({coverage.spec_version})")
     lines.append("")
     lines.append(
         "Every one of the ten slots is listed. A slot the corpus does not reach "

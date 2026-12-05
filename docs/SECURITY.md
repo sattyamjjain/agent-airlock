@@ -416,7 +416,14 @@ Fields with no value are left out. A refusal's record names the rule that refuse
 (`rule_id`: a deny or escalation pattern, a violation type, else the block reason) and the
 call-path layer it sits in (`policy_layer`), since 0.10.29. The refusal the model reads
 carries neither: a deny or escalation pattern is the operator's, and quoting it helps a
-search for a name the pattern misses. `agent_id` and `session_id` come from the context a run
+search for a name the pattern misses. Since 0.12.0 a record also says who approved the call
+(`approvals`: each approver answer with its verdict, the approver it named and the argument
+digest it was shown, each ledger claim and each standing grant), where the tool came from
+(`tool_origin`), the definition it was pinned at (`tool_definition_digest`) and the agents a
+delegated call came through (`delegation_chain`), each only when the call has it; origin and
+digest are read from the host's context metadata or the FastMCP integration, never from a
+tool argument. [`airlock audit summarize`](cli/audit-summarize.md) counts a log's records
+for a periodic review. `agent_id` and `session_id` come from the context a run
 wrapper carries as the tool's first argument (an object model JSON cannot have built, such
 as a framework's run context; see [Agent Identity](guide/policy.md#agent-identity)), or,
 when the call has none, from one set around it with `with AirlockContext(...)`. Argument
@@ -487,25 +494,28 @@ Before deploying to production:
 
 ---
 
-## OWASP LLM Top 10 Mapping (2025)
+## OWASP LLM Top 10 Mapping (2026)
 
-Agent-Airlock provides mitigations for these OWASP LLM Application Security risks:
+Agent-Airlock mitigates parts of these risks in the OWASP Top 10 for LLM Applications 2026
+(the 2025 ID in brackets). The full matrix, one row per risk with its scope, preset and
+test, is generated from YAML: [OWASP LLM Top 10 coverage](owasp-llm-top-10-coverage.md).
 
 | OWASP Risk | Agent-Airlock Mitigation |
 |------------|--------------------------|
-| **LLM01: Prompt Injection** | Strict type validation rejects malformed inputs; no implicit type coercion |
-| **LLM05: Improper Output Handling** | PII/secret detection + masking sanitizes string and container (dict, list, tuple, set) tool outputs |
-| **LLM06: Excessive Agency** | Rate limiting, time restrictions, and RBAC policies constrain agent actions |
-| **LLM09: Misinformation** | Ghost argument rejection prevents hallucinated parameters from executing |
-| **LLM10: Unbounded Consumption** | Output truncation limits token usage; rate limiting prevents API abuse |
+| **LLM01:2026 Prompt Injection** (LLM01) | `ToolOutputTrustGuard` screens tool results for injected instructions when configured; strict type validation rejects malformed arguments with no implicit coercion |
+| **LLM02:2026 Sensitive Information Disclosure** (LLM02) | PII/secret detection + masking sanitizes string and container (dict, list, tuple, set) tool outputs |
+| **LLM03:2026 Excessive Agency** (LLM06) | Rate limiting, time restrictions, and RBAC policies constrain agent actions |
+| **LLM06:2026 Unbounded Consumption** (LLM10) | Output truncation limits token usage; rate limiting prevents API abuse |
+| **LLM07:2026 Misinformation** (LLM09) | Ghost argument stripping keeps hallucinated parameters from reaching the tool |
+| **LLM10:2026 Improper Output Handling** (LLM05) | Model output that becomes a tool argument is strictly validated before the tool runs |
 
 ---
 
 ## References
 
-- [OWASP Top 10 for LLM Applications 2025](https://owasp.org/www-project-top-10-for-large-language-model-applications/)
-- [OWASP Top 10 for LLMs v2025 PDF](https://owasp.org/www-project-top-10-for-large-language-model-applications/assets/PDF/OWASP-Top-10-for-LLMs-v2025.pdf)
-- [LLM01: Prompt Injection](https://genai.owasp.org/llmrisk/llm01-prompt-injection/)
+- [OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/top-10-for-llm-applications-2026/)
+- [OWASP Top 10 for LLMs v2025 PDF](https://owasp.org/www-project-top-10-for-large-language-model-applications/assets/PDF/OWASP-Top-10-for-LLMs-v2025.pdf) (the 2025 IDs above)
+- [LLM01:2026 Prompt Injection](https://genai.owasp.org/llm2026/llm012026-prompt-injection/)
 - [MCP Security Guidelines](https://modelcontextprotocol.io/specification)
 - [E2B Security Model](https://e2b.dev/docs/security)
 - [E2B Firecracker Performance](https://e2b.dev/blog/firecracker-vs-qemu) - E2B's own cold-start figure

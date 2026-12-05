@@ -3,7 +3,7 @@
 Provides tools for:
 - airlock doctor: Scan codebase for security issues
 - airlock verify: Verify Airlock protection status
-- airlock audit: Analyze audit logs
+- airlock audit summarize: Count what an audit log records, for a periodic review
 """
 
 from .doctor import doctor

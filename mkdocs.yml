@@ -117,11 +117,16 @@ nav:
   - Commerce Adapters: adapters.md
   - CVE Catalog: cves/index.md
   - CVE Triage Rule: cve-triage.md
-  # Both pages are generated from YAML under src/agent_airlock/owasp_agentic_coverage/ and
-  # byte-diffed by tests/owasp_agentic_coverage/; edit the YAML, never the page.
-  - OWASP Coverage:
+  # The three OWASP pages are generated from YAML under
+  # src/agent_airlock/owasp_agentic_coverage/ and byte-diffed by
+  # tests/owasp_agentic_coverage/, and the AIUC-1 page from
+  # src/agent_airlock/aiuc1_coverage/ (tests/aiuc1_coverage/); edit the YAML, never the page.
+  - Standards:
     - Agentic Top 10: owasp-agentic-2026-coverage.md
     - MCP Top 10: owasp-mcp-top-10-coverage.md
+    - LLM Top 10: owasp-llm-top-10-coverage.md
+    - AIUC-1: compliance/aiuc-1.md
+    - EU AI Act Art. 12: compliance/EU-AI-ACT-ART12.md
   # Every file under docs/benchmarks/ must appear below. mkdocs publishes a page
   # whether or not it is in nav, so three of these built and were reachable only
   # by direct URL for months, with nothing linking to them. That gap is now a
@@ -149,6 +154,8 @@ nav:
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
     - agno: integrations/agno.md
   - CLI:
+    - Audit summarize: cli/audit-summarize.md
+    - Conformance export: cli/conformance-export.md
     - Kill switch: cli/kill-switch.md
     - Policy bundle lock: cli/policy-bundle-lock.md
     - Policy compile / explain: cli/policy-compile-explain.md

@@ -35,14 +35,18 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   whose fixes extend the touched area's own modules has none (0.10.27's are in
   `tests/mcp_spec/test_oauth.py` and `tests/test_token_audience_call_path.py`, and most
   later releases work this way): read its PR's diff rather than look for one.
-- **Two default-suite tests fail on the calendar.** `test_not_stale_on_ship_day` in
-  `tests/owasp_agentic_coverage/test_coverage_completeness.py` and
-  `test_mcp_top10_coverage.py` fail once any `last_verified` in `agentic_coverage.yaml` or
-  `mcp_top10_coverage.yaml` (`src/agent_airlock/owasp_agentic_coverage/`) is over 30 days
-  old (UTC), so CI's `test` job goes red on every PR with no code change. Re-verify each row
-  against the code before moving its date, then regenerate
-  `docs/owasp-agentic-2026-coverage.md` and `docs/owasp-mcp-top-10-coverage.md`, which are
-  byte-diffed against their render (each module's `test_doc_byte_matches_render` shows how).
+- **Default-suite tests fail on the calendar.** The `test_not_stale_on_ship_day` tests in
+  `tests/owasp_agentic_coverage/` fail once any `last_verified` in `agentic_coverage.yaml`,
+  `mcp_top10_coverage.yaml` or (since 0.12.0) the LLM matrix `coverage.yaml`
+  (`src/agent_airlock/owasp_agentic_coverage/`) is over 30 days old (UTC), so CI's `test`
+  job goes red on every PR with no code change. Re-verify each row against the code and the
+  source list before moving its date, then regenerate `docs/owasp-agentic-2026-coverage.md`,
+  `docs/owasp-mcp-top-10-coverage.md` and `docs/owasp-llm-top-10-coverage.md`, which are
+  byte-diffed against their render (each module's byte-diff test shows how). The AIUC-1
+  matrix (`src/agent_airlock/aiuc1_coverage/`, `tests/aiuc1_coverage/`) follows AIUC's
+  quarterly calendar instead: its test fails once today is more than 45 days past the
+  YAML's `next_release` while `spec_version` still names the older quarter; move it to the
+  new release (re-read each requirement) and regenerate `docs/compliance/aiuc-1.md`.
 
 <!-- END AUTO-MANAGED -->
 

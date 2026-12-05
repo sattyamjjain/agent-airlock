@@ -14,7 +14,11 @@ a level of traceability **appropriate to the intended purpose**, so that
 situations which may present a risk or lead to a substantial modification can be
 identified and the system's functioning can be monitored.
 
-High-risk obligations (including Art. 12) apply from **2 August 2026**.
+High-risk obligations (including Art. 12) apply from **2 December 2027** for the
+stand-alone systems in Annex III and from **2 August 2028** for the systems in Annex I
+(products under EU harmonisation law). Regulation (EU) 2026/1744, the Digital Omnibus on
+AI, in force since 27 July 2026, moved them from 2 August 2026. The evidence bundle
+records both dates under `high_risk_applicability_dates` (schema version 2).
 
 This document is an engineering note, not legal advice. Whether a given system
 is "high-risk," and what its full obligations are, is the provider's
@@ -87,4 +91,7 @@ one concrete, reproducible, verifiable piece of the picture.
 
 - Regulation (EU) 2024/1689, Article 12 (record-keeping) and Article 17
   (quality management system).
-- Application date for high-risk obligations: **2 August 2026**.
+- Application dates for high-risk obligations: **2 December 2027** (Article 6(2) and
+  Annex III) and **2 August 2028** (Article 6(1) and Annex I), set by
+  [Regulation (EU) 2026/1744](https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng), which
+  amended Article 113 of Regulation (EU) 2024/1689.

@@ -1,15 +1,19 @@
-"""``airlock-conformance`` — EU AI Act Art. 12 record-keeping CLI (v0.8.40+).
+"""``airlock conformance`` — tamper-evident decision log and evidence bundles (v0.8.40+).
 
 Subcommands over an append-only, hash-chained, restart-surviving decision log:
 
-    airlock-conformance record --log L --stage policy --tool read_file --decision allow
-    airlock-conformance verify --log L
-    airlock-conformance export --log L [--output bundle.json]
+    airlock conformance record --log L --stage policy --tool read_file --decision allow
+    airlock conformance verify --log L
+    airlock conformance export --log L [--output bundle.json]
+    airlock conformance export --profile aiuc-1 [--log L] [--audit-log A] [--since 30d]
 
-Everything is offline: no network call, no cloud, no user data leaves the box.
-The unified ``airlock <subcommand>`` dispatcher is still deferred (see pyproject
-``[project.scripts]``), so this ships as the ``airlock-conformance`` console
-script, matching the existing ``airlock-explain`` convention.
+``export`` writes the EU AI Act Art. 12 record-keeping bundle by default; ``--profile
+aiuc-1`` (V0.12.0) writes the AIUC-1 evidence bundle instead, keyed by the controls in
+``aiuc1_coverage.yaml``, from the decision log, the audit log or both.
+
+Everything is offline: no network call, no cloud, no user data leaves the box. It runs as
+``airlock conformance`` through the unified dispatcher and keeps the older
+``airlock-conformance`` console script as an alias.
 """
 
 from __future__ import annotations
@@ -90,13 +94,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return 1
 
 
-def _cmd_export(args: argparse.Namespace) -> int:
-    try:
-        log = _open_log(args, verify_on_load=False)
-    except DecisionLogError as exc:
-        print(f"decision log unreadable: {exc}", file=sys.stderr)
-        return 2
-    bundle: dict[str, Any] = export_evidence_bundle(log)
+def _write_bundle(args: argparse.Namespace, bundle: dict[str, Any]) -> None:
     payload = json.dumps(bundle, indent=2, sort_keys=True)
     if args.output:
         with open(args.output, "w", encoding="utf-8") as fh:
@@ -104,6 +102,53 @@ def _cmd_export(args: argparse.Namespace) -> int:
         print(f"wrote evidence bundle -> {args.output}")
     else:
         print(payload)
+
+
+def _cmd_export_aiuc1(args: argparse.Namespace) -> int:
+    """The AIUC-1 bundle: from the decision log, the audit log, or both."""
+    from ..conformance.aiuc1 import export_aiuc1_bundle, render_aiuc1_summary
+    from .audit import parse_since
+
+    if not args.log and not args.audit_log:
+        print("--profile aiuc-1 needs --log, --audit-log or both", file=sys.stderr)
+        return 2
+    try:
+        since = parse_since(args.since) if args.since else None
+    except ValueError as exc:
+        print(f"--since: {exc}", file=sys.stderr)
+        return 2
+    try:
+        log = _open_log(args, verify_on_load=False) if args.log else None
+        bundle = export_aiuc1_bundle(decision_log=log, audit_log=args.audit_log, since=since)
+    except DecisionLogError as exc:
+        print(f"decision log unreadable: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"audit log unreadable: {exc}", file=sys.stderr)
+        return 2
+    _write_bundle(args, bundle)
+    if not args.quiet:
+        print("\n" + render_aiuc1_summary(bundle), file=sys.stderr)
+    decision = bundle["sources"]["decision_log"]
+    return 1 if decision is not None and not decision["chain_verified"] else 0
+
+
+def _cmd_export(args: argparse.Namespace) -> int:
+    if args.profile == "aiuc-1":
+        return _cmd_export_aiuc1(args)
+    if not args.log:
+        print("export needs --log (the decision log)", file=sys.stderr)
+        return 2
+    if args.audit_log or args.since:
+        print("--audit-log and --since apply to --profile aiuc-1 only", file=sys.stderr)
+        return 2
+    try:
+        log = _open_log(args, verify_on_load=False)
+    except DecisionLogError as exc:
+        print(f"decision log unreadable: {exc}", file=sys.stderr)
+        return 2
+    bundle: dict[str, Any] = export_evidence_bundle(log)
+    _write_bundle(args, bundle)
     if not args.quiet:
         print("\n" + render_coverage_table(bundle), file=sys.stderr)
     # Exit non-zero if the chain does not verify, so export doubles as a gate.
@@ -144,8 +189,24 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--log", required=True)
     p_ver.set_defaults(func=_cmd_verify)
 
-    p_exp = sub.add_parser("export", help="export the Art. 12 evidence bundle")
-    p_exp.add_argument("--log", required=True)
+    p_exp = sub.add_parser("export", help="export the Art. 12 (default) or AIUC-1 evidence bundle")
+    p_exp.add_argument(
+        "--profile",
+        choices=["art12", "aiuc-1"],
+        default="art12",
+        help="art12 (default): EU AI Act Art. 12 record-keeping bundle from --log; "
+        "aiuc-1: AIUC-1 evidence keyed by control, from --log, --audit-log or both",
+    )
+    p_exp.add_argument("--log", default=None, help="decision-log JSONL path")
+    p_exp.add_argument(
+        "--audit-log", default=None, help="audit JSON Lines path (--profile aiuc-1 only)"
+    )
+    p_exp.add_argument(
+        "--since",
+        default=None,
+        help="count audit records from this time: <N>d, <N>h, an ISO date or datetime "
+        "(--profile aiuc-1 only)",
+    )
     p_exp.add_argument("--output", default=None, help="write JSON bundle here (default: stdout)")
     p_exp.add_argument("--quiet", action="store_true", help="suppress the coverage table")
     p_exp.set_defaults(func=_cmd_export)

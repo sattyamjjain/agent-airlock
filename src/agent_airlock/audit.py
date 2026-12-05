@@ -128,6 +128,24 @@ class AuditRecord:
     # model's refusal no longer quotes a rule, so this is where an operator finds it.
     rule_id: str | None = None
     policy_layer: str | None = None
+    # V0.12.0 attribution (AIUC-1 D003.3, D003.4, E015.2). All None unless the call has
+    # them, so a record without them is byte-identical to a 0.11 one:
+    # - approvals: one entry per approval fact on the call, in order. An approver's answer
+    #   is {"via": "approver", "verdict", "approver", "request_id", "args_digest", "rule"},
+    #   where args_digest is the digest of the arguments the approver was shown; a ledger
+    #   claim is {"via": "ledger", "claim_id", "rule"}; a standing grant is
+    #   {"via": "standing_grant", "grant_id", "rule"} (standing_grant above stays as well).
+    # - tool_origin: where the tool came from, as the host declared it on context metadata
+    #   (``tool_origin``), else as the decorator was told ("mcp:<server name>").
+    # - tool_definition_digest: the definition the tool was pinned at, as the host declared
+    #   it (``tool_definition_digest``), else "v<pin version>:<digest>" from the pin guard
+    #   of the server that registered it.
+    # - delegation_chain: the agent ids of the delegation chain the call came through, root
+    #   to leaf; only on a call in a delegated run.
+    approvals: list[dict[str, Any]] | None = None
+    tool_origin: str | None = None
+    tool_definition_digest: str | None = None
+    delegation_chain: list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, excluding None values."""
@@ -274,6 +292,10 @@ class AuditLogger:
         honeypot: bool = False,
         rule_id: str | None = None,
         policy_layer: str | None = None,
+        approvals: list[dict[str, Any]] | None = None,
+        tool_origin: str | None = None,
+        tool_definition_digest: str | None = None,
+        delegation_chain: list[str] | None = None,
     ) -> None:
         """Write an audit record to the log file.
 
@@ -306,6 +328,12 @@ class AuditLogger:
                 this refusal (V0.10.24). Recorded only when True.
             rule_id: The rule that refused, for a refusal (V0.10.29).
             policy_layer: The call-path layer that refused, for a refusal (V0.10.29).
+            approvals: The approval facts on the call, one entry each (V0.12.0; the
+                shapes are on :class:`AuditRecord`). Recorded only when non-empty.
+            tool_origin: Where the tool came from (V0.12.0).
+            tool_definition_digest: The definition the tool was pinned at (V0.12.0).
+            delegation_chain: The agent ids of the call's delegation chain, root to leaf
+                (V0.12.0). Recorded only when non-empty.
         """
         if not self.enabled or self.path is None:
             return
@@ -341,6 +369,10 @@ class AuditLogger:
             honeypot=True if honeypot else None,
             rule_id=rule_id,
             policy_layer=policy_layer,
+            approvals=[dict(entry) for entry in approvals] if approvals else None,
+            tool_origin=tool_origin,
+            tool_definition_digest=tool_definition_digest,
+            delegation_chain=list(delegation_chain) if delegation_chain else None,
         )
 
         self._write_record(record)

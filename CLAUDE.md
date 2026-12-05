@@ -206,4 +206,11 @@ and nothing gates them, so prefer the structural fact plus the command that reco
 Add project-specific notes here. This section is never auto-modified. The shipped-phase
 checklist that used to live here is in `ROADMAP.md` under "Shipped history".
 
+Standards maps (OWASP Agentic, MCP and LLM Top 10s; AIUC-1 since 0.12.0) are YAML under
+`src/agent_airlock/owasp_agentic_coverage/` and `aiuc1_coverage/`, rendered to `docs/` pages
+that tests byte-diff and date-gate (`tests/CLAUDE.md`). When a source publishes a new
+edition, re-map to it and re-verify each row before moving a date; never re-date unread.
+AIUC-1 certifies a deployed agent, not a library: say "maps to" or "produces evidence for",
+never "compliant" or "certified".
+
 <!-- END MANUAL -->

@@ -66,7 +66,8 @@ jobs:
         # which exits 0 on a module-level importorskip and never reaches one inside a
         # test function (two in test_kill_switch_wiring.py), so it asserted nothing the
         # import lines did not. They run in a few seconds; test_mcp_tool_pins_0_10_29.py
-        # runs a pinned FastMCP server (0.10.29).
+        # runs a pinned FastMCP server (0.10.29); test_audit_attribution_0_12_0.py calls
+        # FastMCP servers to check the origin and pin each audit record names (0.12.0).
         run: |
           python -c "import fakeredis, redis, lupa; print('redis', redis.__version__, '| fakeredis', fakeredis.__version__)"
           python -c "import fastmcp; print('fastmcp', fastmcp.__version__)"
@@ -84,6 +85,7 @@ jobs:
             tests/mcp_spec/test_readonly_sql_guard.py \
             tests/test_fail_open_audit_0_11_0.py \
             tests/attest/test_mldsa_signer.py \
+            tests/test_audit_attribution_0_12_0.py \
             -rs --no-cov | tee extra-backed-tests.log
           sed -E 's/\x1b\[[0-9;]*m//g' extra-backed-tests.log > extra-backed-tests.plain.log
           grep -qE '^=+ [0-9]+ passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' extra-backed-tests.plain.log || {

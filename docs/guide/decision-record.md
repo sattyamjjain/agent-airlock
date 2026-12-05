@@ -50,6 +50,10 @@ The entry's `details`, all hashed into its `record_hash`:
 | `verdict` | `allow` or `block` |
 | `rule_id` | the rule that refused: the policy check's violation type (`tool_denied`, `rate_limited`, `role_required`) or else the block reason (`ghost_arguments`, `path_violation`) |
 | `layer` | the call-path step that refused, as `core.py` numbers it: `1:ghost_arguments`, `2:policy`, `2.5:sequence_guard`, `3:filesystem_paths` |
+| `approvals` | since 0.12.0, only when the call has one: its approval facts, the same entries as the audit record's (an approver's answer with its verdict, approver, request id and the digest it was shown; a ledger claim; a standing grant) |
+| `tool_origin` | since 0.12.0, only when known: where the tool came from (the host's `tool_origin` on context metadata, else `mcp:<server name>`) |
+| `tool_definition_digest` | since 0.12.0, only when known: the definition the tool was pinned at (the host's declaration, else `v<pin version>:<digest>` from the FastMCP server's `pin_guard`) |
+| `delegation_chain` | since 0.12.0, only on a call in a delegated run: the agent ids it came through, root to leaf |
 
 Splitting the context digest means two calls with the same arguments from different agents
 share a `caller_digest` and differ in `authority_digest`, and the same agent sending other
@@ -65,7 +69,9 @@ An absent value is named, never left out:
 | `unreadable` | `args_digest` | the arguments nest deeper than 32 levels or contain themselves |
 
 The entry stores digests and argument names, never argument values or results, as the log
-always has.
+always has. The four 0.12.0 keys are left out when the call has none of them, so such a
+call's entry, and its hash, are as before. `airlock audit summarize --decision-log` verifies
+the chain beside a summary of the audit log ([`airlock audit summarize`](../cli/audit-summarize.md)).
 
 An outcome entry's `details` are `decision_hash` (the decision's `record_hash`), `outcome`
 (`returned`, `raised`, `refused_after_run` or `network_blocked`) and, when the call raised,

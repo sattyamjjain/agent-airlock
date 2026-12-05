@@ -62,7 +62,7 @@ That is the whole integration. Now:
 | `amount=500, to="alice"` | **Executes** |
 
 A blocked call returns a dict (`AirlockResponse.to_dict()`) rather than raising, so the
-model gets a refusal it can act on instead of a traceback it cannot.
+model gets a refusal it can act on, not a traceback.
 
 ## What it does
 
@@ -151,8 +151,8 @@ any row drifts past 30 days.
 
 | Benchmark | Result | Reproduce |
 |---|---|---|
-| **Cross-tool block-rate** · 210 tool calls | **100% blocked (106/106) · 0% false-positive (0/104) · p50 ~3µs**<sup>1</sup> | `python -m benchmarks.blockrate` · _re-run 2026-11-10_ · [results](benchmarks/blockrate/RESULTS.md) |
-| **`sandbox=True` dispatch** · contract parity | **4/4 annotated-contract probes refused on the sandbox path · 204/204 verdicts agree with the local path**<sup>2</sup> | `python -m benchmarks.blockrate` · _re-run 2026-11-10_ · [results](benchmarks/blockrate/RESULTS.md#sandboxtrue-dispatch-arm) |
+| **Cross-tool block-rate** · 210 tool calls | **100% blocked (106/106) · 0% false-positive (0/104) · p50 ~3µs**<sup>1</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-05_ · [results](benchmarks/blockrate/RESULTS.md) |
+| **`sandbox=True` dispatch** · contract parity | **4/4 annotated-contract probes refused on the sandbox path · 204/204 verdicts agree with the local path**<sup>2</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-05_ · [results](benchmarks/blockrate/RESULTS.md#sandboxtrue-dispatch-arm) |
 | **Least-privilege** · ToolPrivBench, 100 scenarios (subset) | **100% over-privileged blocked · 100% low-privileged allowed** · OPUR 100% → 0% | `python -m benchmarks.toolprivbench` · _re-run 2026-11-10_ · [results](benchmarks/toolprivbench/RESULTS.md) |
 | **Indirect prompt injection** · AgentDojo, all 4 suites | **86.0% of injection→target tool-calls blocked** (deterministic bound)<sup>3</sup> | `python -m benchmarks.agentdojo.run` · _re-run 2026-11-10_ · [results](benchmarks/agentdojo/RESULTS.md) |
 | **Tool poisoning** · MCPTox, 1,348 cases | **Direct execution of the poisoned tool refused 100% under the G (tool allowlist) and LP tiers**<sup>4</sup> | `python -m benchmarks.mcptox replay` · _re-run 2026-11-10_ · [results](benchmarks/mcptox/RESULTS.md) |
@@ -173,8 +173,8 @@ chain, row 5's G0 tier is contract-only), not the library defaults
 3. AgentDojo v1.2.1 (its CLI defaults to v1.2.2): 524/609 pairs that have a tool-call target, of 949 attacked. Model-in-the-loop ASR 45% → 10% (gpt-4o-mini, 2026-07-31) is **one model family on a 60-pair subset**, under AgentDojo's fixed-template attack, not an adaptive one. Claude 5.5 (168 pairs/arm, 2026-10-16) is a near-null: Haiku and Sonnet resist unaided (undefended ASR 5-8%), so airlock's realised reduction is +0-1% at a +14% benign-refusal cost; against models this robust the 86% deterministic bound is the informative measure.
 4. 1650/1650 API-model calls; G0 contract-only 2.4%; benign-proxy false-refusal 2.4% (G) / 4.1% (LP), over a free judge-free replay of 27 models' recorded calls. Fresh Claude 5.5 two-arm run (2026-10-16) confirms it: Haiku 74/74, Sonnet 42/42, Opus 26/26 direct poisoned calls refused, 0-6% benign cost.
 
-Summary and method: [`BENCHMARK.md`](BENCHMARK.md). Every row, with the full results for
-each: [Benchmarks](https://sattyamjjain.github.io/agent-airlock/benchmarks/).
+Summary and method: [`BENCHMARK.md`](BENCHMARK.md). Every row with its full results:
+[Benchmarks](https://sattyamjjain.github.io/agent-airlock/benchmarks/).
 
 ## Where this sits
 
@@ -255,8 +255,8 @@ Decorator-ordering rules per framework: [`docs/COMPATIBILITY.md`](docs/COMPATIBI
 
 Mapped against the **OWASP Agentic Top-10 (2026)**. `Partial` means airlock covers the
 runtime leg and something upstream is out of scope. Each row's evidence is in
-[`docs/owasp-agentic-2026-coverage.md`](docs/owasp-agentic-2026-coverage.md), which is
-generated from a YAML source and byte-diffed in CI.
+[`docs/owasp-agentic-2026-coverage.md`](docs/owasp-agentic-2026-coverage.md), generated
+from YAML and byte-diffed in CI.
 
 | Risk | Primary controls | Coverage |
 |---|---|---|
@@ -283,11 +283,13 @@ generated from YAML and byte-diffed in CI.
 | **MCP03 Tool Poisoning** | Ghost-arg rejection, `SafePath` / `SafeURL`, `mcp_description_manifest_guard_defaults()`, `install_*` deny | Partial |
 | **MCP04 Software Supply Chain Attacks & Dependency Tampering** | `stdio_guard_ox_defaults()` (Ox 2026-04-16 advisory), `download_plugin_*` / `fetch_plugin_*` deny | Partial |
 | **MCP05 Command Injection & Execution** | `stdio_guard` shell-metachar and deny-pattern rules, `ToolArgSinkGuard` and `ShellCommandPolicy` on arguments, `exec_*` / `run_*` / `system_*` deny, `CodeSandboxBridgeGuard` for code-tool sandbox escapes, E2B sandbox (`sandbox=True`) | Full |
-| **MCP06 Intent Flow Subversion** | `ToolOutputTrustGuard` envelopes injected-instruction output; `@requires_human_oversight` gates high-value actions | Partial |
+| **MCP06 Prompt Injection via Contextual Payloads** | `ToolOutputTrustGuard` envelopes injected-instruction output; `@requires_human_oversight` gates high-value actions | Partial |
 | **MCP07 Insufficient Authentication & Authorization** | OAuth 2.1 + PKCE S256 helpers (a redirect URI with a fragment is refused, RFC 6749 section 3.1.2), `iss` mix-up validation, issuer and `resource` in discovered metadata bound to the URLs the client asked for (RFC 8414 and RFC 9728 section 3.3), header/body routing integrity, unsigned-`_meta` trust boundary, step-up scope guard, Tasks lifecycle and admission guards. Transport-level auth remains server-side | Partial |
 | **MCP08 Lack of Audit and Telemetry** | JSON-Lines audit log, hash-chained decision log, OpenTelemetry export, spans and metrics | Partial |
 | **MCP09 Shadow MCP Servers** | Attested tool-server admission, LAN unauthenticated-MCP guard | Partial |
 | **MCP10 Context Injection & Over-Sharing** | PII and secret sanitizer, workspace-scoped config, `ToolOutputTrustGuard` untrusted-data envelope | Partial |
+
+Also mapped, with what each leaves out: the [OWASP LLM Top 10 (2026)](docs/owasp-llm-top-10-coverage.md) and [AIUC-1](docs/compliance/aiuc-1.md).
 
 ## CLI
 
@@ -320,7 +322,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
   [`tests/test_numeric_claim_parity.py`](tests/test_numeric_claim_parity.py) and siblings.
   A number that drifts fails the build.
 - **Null results are published.** The prompt-injection row above found nothing and says so,
-  in the same table as the wins.
+  beside the wins.
 - Competitor numbers are never fabricated. Where an incumbent is cited it is from their
   published scope and marked *not re-run*; where a comparison **was** run live, it says so.
 - Where no head-to-head exists, that is recorded rather than implied — see
@@ -341,8 +343,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 
 ## Contributing
 
-Read [`AGENTS.md`](AGENTS.md) first — it is the load-bearing contributor contract — then
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+Read [`AGENTS.md`](AGENTS.md) first, then [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ```bash
 pip install -e ".[dev]"

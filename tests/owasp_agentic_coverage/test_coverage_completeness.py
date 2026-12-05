@@ -1,33 +1,64 @@
 """Tests for ``owasp_agentic_coverage`` matrix loader / renderer / gates.
 
-Covers BOTH published matrices: the OWASP LLM Top-10 (``coverage.yaml``) and the
-OWASP Agentic Top-10 (``agentic_coverage.yaml``). The cross-file checks — every
-``guard_module`` imports, every ``test_path`` exists — are what make each matrix
-*evidence* rather than prose.
+Covers BOTH matrices ``load_coverage`` reads: the OWASP Top 10 for LLM Applications 2026
+(``coverage.yaml``) and the OWASP Agentic Top-10 (``agentic_coverage.yaml``). The
+cross-file checks (every ``guard_module`` imports, every ``test_path`` exists, every
+``preset`` is a live registry factory) are what make each matrix *evidence* rather than
+prose.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 import re
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import pytest
 
+import agent_airlock
 from agent_airlock import policy_presets
+from agent_airlock.capabilities import Capability
+from agent_airlock.config import AirlockConfig
 from agent_airlock.owasp_agentic_coverage import (
     load_coverage,
     render_json,
+    render_llm_page,
     render_markdown,
 )
 from agent_airlock.owasp_agentic_coverage.render import (
     COVERAGE_PATH,
+    LLM_GENERATED_HEADER,
+    CoverageEntry,
     stale_entries,
 )
+from agent_airlock.policy import SecurityPolicy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENTIC_PATH = COVERAGE_PATH.parent / "agentic_coverage.yaml"
 AGENTIC_DOC = REPO_ROOT / "docs" / "owasp-agentic-2026-coverage.md"
+LLM_DOC = REPO_ROOT / "docs" / "owasp-llm-top-10-coverage.md"
+CORE = REPO_ROOT / "src" / "agent_airlock" / "core.py"
+
+#: The OWASP Top 10 for LLM Applications 2026 (published 2026-08-04), pinned to the titles
+#: at https://genai.owasp.org/top-10-for-llm-applications-2026/ (retrieved 2026-12-05):
+#: 2026 id -> (title, the same risk's 2025 id). LLM08 Hidden Context Exposure renames and
+#: broadens 2025's LLM07 System Prompt Leakage. The matrix held the 2025 list under a
+#: "2026-Q1" label until 2026-12-05.
+LLM_TOP_10_2026 = {
+    "LLM01": ("Prompt Injection", "LLM01"),
+    "LLM02": ("Sensitive Information Disclosure", "LLM02"),
+    "LLM03": ("Excessive Agency", "LLM06"),
+    "LLM04": ("Supply Chain", "LLM03"),
+    "LLM05": ("Data and Model Poisoning", "LLM04"),
+    "LLM06": ("Unbounded Consumption", "LLM10"),
+    "LLM07": ("Misinformation", "LLM09"),
+    "LLM08": ("Hidden Context Exposure", "LLM07"),
+    "LLM09": ("Vector and Embedding Weaknesses", "LLM08"),
+    "LLM10": ("Improper Output Handling", "LLM05"),
+}
 # MUST byte-match the header used to generate AGENTIC_DOC.
 AGENTIC_DOC_HEADER = (
     "<!-- @generated from "
@@ -61,7 +92,112 @@ class TestCoverageCompleteness:
 
     def test_spec_version_pinned(self, coverage) -> None:
         # Spec bump must be an explicit PR; the literal value is asserted.
-        assert coverage.spec_version == "2026-Q1"
+        assert coverage.spec_version == "2026"
+        assert coverage.spec_url == "https://genai.owasp.org/top-10-for-llm-applications-2026/"
+
+    def test_2026_titles_and_2025_crosswalk(self, coverage) -> None:
+        """Each 2026 id carries its 2026 title and the 2025 id of the same risk."""
+        found = {e.risk_id: (e.risk_name, e.risk_id_2025) for e in coverage.entries}
+        assert found == LLM_TOP_10_2026
+
+    def test_the_crosswalk_is_a_permutation_of_the_2025_list(self, coverage) -> None:
+        assert sorted(e.risk_id_2025 for e in coverage.entries) == [
+            f"LLM{i:02d}" for i in range(1, 11)
+        ]
+
+    def test_advisories_are_the_2026_pages(self, coverage) -> None:
+        for e in coverage.entries:
+            assert e.advisory_url.startswith("https://genai.owasp.org/llm2026/"), e.risk_id
+            assert e.advisory_url.split("/")[-2].startswith(e.risk_id.lower() + "2026-"), (
+                f"{e.risk_id}: advisory {e.advisory_url} is another risk's page"
+            )
+
+    def test_every_row_states_its_scope(self, coverage) -> None:
+        """Most of these risks sit partly outside the tool-call boundary, so a row with no
+        scope would read as a full-coverage claim."""
+        for e in coverage.entries:
+            assert "out of scope" in e.scope, f"{e.risk_id}: scope names nothing out of scope"
+            assert not e.measured_block_rate, f"{e.risk_id}: no benchmark maps to LLM ids"
+
+    def test_doc_byte_matches_render(self, coverage) -> None:
+        """docs/owasp-llm-top-10-coverage.md is regenerate-and-diff gated. Regenerate it with
+        ``render_llm_page(load_coverage())``."""
+        assert LLM_DOC.read_text(encoding="utf-8") == render_llm_page(coverage), (
+            "docs/owasp-llm-top-10-coverage.md is stale. Regenerate it: python -c "
+            '"from agent_airlock.owasp_agentic_coverage import load_coverage, render_llm_page; '
+            "import pathlib; pathlib.Path('docs/owasp-llm-top-10-coverage.md')"
+            '.write_text(render_llm_page(load_coverage()))"'
+        )
+
+    def test_header_names_its_source_and_this_test(self) -> None:
+        header = LLM_DOC.read_text(encoding="utf-8").splitlines()[0]
+        assert header == LLM_GENERATED_HEADER.splitlines()[0]
+        assert COVERAGE_PATH.relative_to(REPO_ROOT).as_posix() in header
+        assert Path(__file__).relative_to(REPO_ROOT).as_posix() in header
+
+    def test_page_title_names_the_llm_list(self, coverage) -> None:
+        title = render_llm_page(coverage).splitlines()[2]
+        assert title == "# OWASP Top 10 for LLM Applications 2026 coverage"
+
+
+#: Backticked ``Class(field=...)``, ``name()``, ``@name`` and ``NAME`` in a scope note.
+_SCOPE_FIELD = re.compile(r"^(\w+)\((\w+)=\.\.\.\)$")
+_SCOPE_NAME = re.compile(r"^@?([A-Za-z_]\w*)(?:\(\))?$")
+
+
+def _scope_namespaces(entry: CoverageEntry) -> list[Any]:
+    module: ModuleType = importlib.import_module(entry.guard_module)
+    return [module, agent_airlock, policy_presets, Capability]
+
+
+def unresolved_scope_names(entry: CoverageEntry) -> list[str]:
+    """Backticked names in ``entry.scope`` that name nothing in the code."""
+    fields = {
+        "SecurityPolicy": {f.name for f in dataclasses.fields(SecurityPolicy)},
+        "AirlockConfig": {f.name for f in dataclasses.fields(AirlockConfig)},
+    }
+    missing: list[str] = []
+    for token in re.findall(r"`([^`]+)`", entry.scope):
+        field_ref = _SCOPE_FIELD.match(token)
+        if field_ref:
+            cls, name = field_ref.groups()
+            if name not in fields.get(cls, set()):
+                missing.append(token)
+            continue
+        plain = _SCOPE_NAME.match(token)
+        name = plain.group(1) if plain else ""
+        known = set().union(*fields.values())
+        if not name or not (
+            name in known or any(hasattr(ns, name) for ns in _scope_namespaces(entry))
+        ):
+            missing.append(token)
+    return missing
+
+
+class TestLlmScopeEvidence:
+    """A scope note names code; each name and each ``step N`` it cites must be real."""
+
+    def test_named_code_exists(self, coverage) -> None:
+        missing = {e.risk_id: unresolved_scope_names(e) for e in coverage.entries}
+        assert not {k: v for k, v in missing.items() if v}, f"scope names nothing: {missing}"
+
+    def test_named_steps_are_core_step_comments(self, coverage) -> None:
+        core = CORE.read_text(encoding="utf-8")
+        for e in coverage.entries:
+            for number in re.findall(r"\bstep (\d+(?:\.\d+)?)", e.scope):
+                assert re.search(rf"# Step {re.escape(number)}(?![\d.])", core), (
+                    f"{e.risk_id}: core.py has no '# Step {number}' comment"
+                )
+
+    def test_a_made_up_name_is_caught(self) -> None:
+        entry = CoverageEntry(
+            "LLM01", "n", "agent_airlock.sanitizer", "p", "t", "d", "a",
+            scope="`NoSuchGuard` and `AirlockConfig(no_such_field=...)`; rest out of scope",
+        )  # fmt: skip
+        assert unresolved_scope_names(entry) == [
+            "NoSuchGuard",
+            "AirlockConfig(no_such_field=...)",
+        ]
 
 
 class TestDeterministicRender:
@@ -86,7 +222,7 @@ class TestCIGate:
     def test_missing_guard_rejected(self, tmp_path: Path) -> None:
         bad = tmp_path / "coverage.yaml"
         bad.write_text(
-            'spec_version: "2026-Q1"\n'
+            'spec_version: "2026"\n'
             'spec_url: "https://example.com"\n'
             'last_verified_global: "2026-04-28"\n'
             "entries:\n"
@@ -105,7 +241,7 @@ class TestCIGate:
     def test_stale_entry_detected(self, tmp_path: Path) -> None:
         bad = tmp_path / "coverage.yaml"
         bad.write_text(
-            'spec_version: "2026-Q1"\n'
+            'spec_version: "2026"\n'
             'spec_url: "https://example.com"\n'
             'last_verified_global: "2026-01-01"\n'
             "entries:\n"
@@ -137,21 +273,19 @@ class TestAgenticMatrix:
         assert set(ids) == {f"ASI{i:02d}" for i in range(1, 11)}
 
     def test_spec_version_pinned(self, agentic) -> None:
-        # The real OWASP Agentic list version; a bump must be an explicit PR.
-        assert agentic.spec_version == "v2.01"
+        # The label OWASP's own document carries ("Version 2026, December 2025" on its
+        # cover). "v2.01" stood here from 2026-07-28 to 2026-12-05 with no source stating
+        # it. A bump must be an explicit PR.
+        assert agentic.spec_version == "2026"
 
-    def test_presets_are_live_registry_factories(self, agentic) -> None:
-        """Every Agentic ``preset`` must be a real ``list_active()`` factory — the
-        registry API, not a regex, so the mapping cannot name a preset that no longer
-        ships."""
-        factories = {m.factory_name for m in policy_presets.list_active()}
-        for e in agentic.entries:
-            assert e.preset in factories, (
-                f"{e.risk_id}: preset {e.preset!r} is not in policy_presets.list_active()"
-            )
+    def test_page_title_names_the_agentic_list(self, agentic) -> None:
+        assert render_markdown(agentic).splitlines()[0] == "# OWASP Agentic 2026 coverage"
 
-    def test_not_stale_on_ship_day(self, agentic) -> None:
-        assert stale_entries(agentic, max_age_days=30) == []
+    def test_page_has_no_llm_only_columns(self, agentic) -> None:
+        """The optional ``2025 ID`` and ``Scope`` columns belong to the LLM page only."""
+        header = next(line for line in render_markdown(agentic).splitlines() if "Risk ID" in line)
+        assert "2025 ID" not in header and "Scope" not in header
+        assert "Measured block-rate" in header
 
     def test_doc_byte_matches_render(self, agentic) -> None:
         """docs/owasp-agentic-2026-coverage.md is regenerate-and-diff gated (same
@@ -161,6 +295,27 @@ class TestAgenticMatrix:
             "docs/owasp-agentic-2026-coverage.md is stale — regenerate it from "
             "agentic_coverage.yaml via render_markdown()."
         )
+
+
+class TestBothMatrices:
+    """The gates every ``load_coverage`` matrix shares: the LLM one and the Agentic one."""
+
+    @pytest.mark.parametrize("path", [COVERAGE_PATH, AGENTIC_PATH], ids=["llm", "agentic"])
+    def test_presets_are_live_registry_factories(self, path: Path) -> None:
+        """Every ``preset`` must be a real ``list_active()`` factory, read through the
+        registry API rather than a regex, so the mapping cannot name a preset that no longer
+        ships (the LLM matrix named ``wild_2026_04_corpus``, which never did, until
+        2026-12-05)."""
+        factories = {m.factory_name for m in policy_presets.list_active()}
+        for e in load_coverage(path).entries:
+            assert e.preset in factories, (
+                f"{e.risk_id} ({path.name}): preset {e.preset!r} is not in "
+                "policy_presets.list_active()"
+            )
+
+    @pytest.mark.parametrize("path", [COVERAGE_PATH, AGENTIC_PATH], ids=["llm", "agentic"])
+    def test_not_stale_on_ship_day(self, path: Path) -> None:
+        assert stale_entries(load_coverage(path), max_age_days=30) == []
 
 
 class TestMatrixEvidence:
@@ -178,7 +333,8 @@ class TestMatrixEvidence:
 
 
 # The OWASP MCP Top 10 (2026 beta), pinned to the authoritative titles at
-# https://owasp.org/www-project-mcp-top-10/ (retrieved 2026-07-29). The README
+# https://owasp.org/www-project-mcp-top-10/ (retrieved 2026-12-05; MCP06 was "Intent Flow
+# Subversion" when first retrieved on 2026-07-29). The README
 # claimed the OWASP MCP Top 10 was "covered end-to-end by the
 # OWASP_MCP_TOP_10_2026 policy preset" while the mapping table listed only 7 of
 # 10 and the preset docstring marked MCP06/MCP08 "(reserved)". This constant is
@@ -190,7 +346,7 @@ MCP_TOP_10_2026 = {
     "MCP03": "Tool Poisoning",
     "MCP04": "Software Supply Chain Attacks & Dependency Tampering",
     "MCP05": "Command Injection & Execution",
-    "MCP06": "Intent Flow Subversion",
+    "MCP06": "Prompt Injection via Contextual Payloads",
     "MCP07": "Insufficient Authentication & Authorization",
     "MCP08": "Lack of Audit and Telemetry",
     "MCP09": "Shadow MCP Servers",
@@ -245,7 +401,8 @@ class TestMcpTopTenMapping:
         )
         assert "(reserved)" not in doc, (
             "preset docstring still marks an MCP category '(reserved)' — MCP06/MCP08 are "
-            "named categories (Intent Flow Subversion / Lack of Audit and Telemetry)."
+            "named categories (Prompt Injection via Contextual Payloads / Lack of Audit and "
+            "Telemetry)."
         )
 
 
@@ -327,7 +484,7 @@ class TestMeasuredBlockRate:
         """Negative control: the gate must actually fail on the shape it targets."""
         bad = tmp_path / "agentic.yaml"
         bad.write_text(
-            'spec_version: "v2.01"\n'
+            'spec_version: "2026"\n'
             'spec_url: "https://example.com"\n'
             'last_verified_global: "2026-09-06"\n'
             "entries:\n"

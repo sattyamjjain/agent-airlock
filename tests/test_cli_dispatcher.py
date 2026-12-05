@@ -38,6 +38,7 @@ EXPECTED: dict[str, str] = {
     "baseline": "baseline",
     "manifest": "manifest",
     "conformance": "conformance",
+    "audit": "audit",
     "pack": "pack",
     "corpus-bench": "corpus_bench",
     "egress-bench": "egress_bench",

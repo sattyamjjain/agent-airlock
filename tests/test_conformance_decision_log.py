@@ -18,6 +18,7 @@ from agent_airlock.conformance import (
     DecisionLog,
     DecisionLogError,
     export_evidence_bundle,
+    render_coverage_table,
     verify_chain,
 )
 
@@ -124,11 +125,28 @@ class TestEvidenceBundle:
         bundle = export_evidence_bundle(log, generated_ts="2026-07-03T00:00:00.000000Z")
         assert bundle["chain_verified"] is True
         assert bundle["record_count"] == 12
-        assert bundle["high_risk_applicability_date"] == "2026-08-02"
+        # Regulation (EU) 2026/1744 moved the high-risk dates (2026-08-02 until then).
+        assert bundle["high_risk_applicability_date"] == "2027-12-02"
+        assert bundle["high_risk_applicability_dates"] == {
+            "annex_iii": "2027-12-02",
+            "annex_i": "2028-08-02",
+            "source": "Regulation (EU) 2026/1744",
+        }
+        assert bundle["schema_version"] == 2
         assert bundle["schema"] == "eu-ai-act-art12-record-keeping-evidence"
         # Coverage + out-of-scope both present (no over-claiming).
         assert len(bundle["art12_coverage"]) >= 5
         assert any("quality management" in s.lower() for s in bundle["out_of_scope"])
+
+    def test_table_prints_both_dates_and_reads_a_version_1_bundle(self, tmp_path) -> None:
+        bundle = export_evidence_bundle(DecisionLog(tmp_path / "d.jsonl"))
+        assert (
+            "high-risk obligations apply from: 2027-12-02 (Annex III), 2028-08-02 (Annex I); "
+            "Regulation (EU) 2026/1744"
+        ) in render_coverage_table(bundle)
+        old = {k: v for k, v in bundle.items() if k != "high_risk_applicability_dates"}
+        old["high_risk_applicability_date"] = "2026-08-02"
+        assert "apply from: 2026-08-02" in render_coverage_table(old)
 
     def test_bundle_flags_broken_chain(self, tmp_path) -> None:
         p = tmp_path / "d.jsonl"

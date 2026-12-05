@@ -92,7 +92,8 @@ src/agent_airlock/
 │                exported helpers, not part of the @Airlock call path. In runtime/, only
 │                startup_hooks.py is on it (step 0.5)
 ├── SANITIZE     sanitizer.py, hidden_html.py, audit.py, audit_otel.py, observability.py,
-│                cost_tracking.py, trace_redaction.py
+│                cost_tracking.py, trace_redaction.py, audit_summary.py (0.12.0: the
+│                tolerant audit-log reader behind `airlock audit summarize`)
 ├── VACCINE      filesystem.py, network.py, honeypot.py, vaccine.py,
 │                camouflage_resistant.py, ssrf_egress_guard.py, sequence_guard.py,
 │                action_contradiction_gate.py, tool_output_trust_guard.py,
@@ -101,7 +102,8 @@ src/agent_airlock/
 ├── mcp_spec/    per-CVE / per-spec-revision MCP guards — largest subpackage, own CLAUDE.md
 ├── mcp/         FastMCP integration (MCPAirlock, secure_tool, create_secure_mcp_server,
 │                whose `pin_guard` checks the server's own tools at startup and on every
-│                tools/list and tools/call) —
+│                tools/list and tools/call; `MCPAirlock(tool_origin=)` sets the call's
+│                attribution origin, 0.12.0) —
 │                a refusal raises FastMCP's ToolError (error result whatever the return
 │                type); plus cimd.py — pinned CIMD trust anchor, denies on drift — and
 │                permission_prompt.py, the `claude -p --permission-prompt-tool` server
@@ -112,8 +114,11 @@ src/agent_airlock/
 ├── fixtures/    dated pattern files (redaction patterns)
 ├── ADVERSARIAL  anomaly.py, regression_corpus.py, sdk_provenance.py, a2a.py,
 │                mcp_proxy_guard.py, negotiation_bench.py, corpus/wild_payload_corpus/
-├── ATTEST       attest/, conformance/, baseline/, pack/, packs/, scan/, graph/, studio/,
-│                owasp_agentic_coverage/
+├── ATTEST       attest/, conformance/ (decision log, the Art. 12 bundle, and since 0.12.0
+│                `aiuc1.py`, the AIUC-1 bundle), baseline/, pack/, packs/, scan/, graph/,
+│                studio/, owasp_agentic_coverage/ (OWASP Agentic, MCP and LLM matrices) and
+│                aiuc1_coverage/ (0.12.0): standards maps as YAML, rendered to docs pages
+│                that tests byte-diff; edit the YAML, never the page
 ├── integrations/  every other framework adapter, plus adapters/ (commerce caps) and
 │                  scanners/ (pluggable IDE-scanner protocol) — own CLAUDE.md
 └── cli/           subcommands behind the unified dispatcher; a new one needs a row in
@@ -441,6 +446,18 @@ entry after `_pre_execution`, refused calls included, before the tool can run, a
 An admitted call whose entry cannot be written is refused as `policy_indeterminate`. The
 entry's `layer` is `context._refused_at`, which every refusal return in `_pre_execution`
 sets: a new gate's return must set it too, or `tests/test_decision_record_0_10_29.py` fails.
+
+**Attribution** (0.12.0): `Airlock._attribution(context)` builds four fields every
+`audit_logger.log(` call site passes and `_decision_details` mirrors (each only when set, so a
+call with none keeps its old record bytes and decision hash): `approvals` (one entry per
+approval fact, collected on `context._approvals` by `_admitted_without_asking`,
+`_read_approval` and `_read_verdict`: an approver's verdict `grant` / `deny` / `timeout` /
+`indeterminate`, the name its answer gave and the `args_digest` it saw, a ledger claim or a
+standing grant), `tool_origin` and `tool_definition_digest` (host context metadata first,
+through `_call_metadata`, else what `MCPAirlock(tool_origin=)`, `secure_tool` and
+`create_secure_mcp_server(pin_guard=)` set), and `delegation_chain`
+(`context._delegation_agents`, set by `DelegationLease._child_context` and shared like
+`_ceiling`). A new `audit_logger.log(` site passes them too.
 
 The order is defense-in-depth — kill switch → startup hooks → token audience → halt latch →
 ghost arguments → policy (and the 2.1–2.8 gates) → filesystem → capability and leases →
