@@ -242,6 +242,16 @@ def _reauth_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None
     return None
 
 
+def _pq_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None:
+    """The post-quantum transport requirement (V0.11.0): on if the parent's is."""
+    if parent.require_pq_key_exchange and not child.require_pq_key_exchange:
+        return (
+            "require_pq_key_exchange: the child admits calls whose host declared no "
+            "post-quantum hybrid key exchange"
+        )
+    return None
+
+
 def _grant_keys(policy: SecurityPolicy) -> set[str]:
     """What each unrevoked standing grant admits, whatever its id."""
     with policy._lock:
@@ -310,6 +320,7 @@ _RULES: tuple[Callable[[SecurityPolicy, SecurityPolicy], str | None], ...] = (
     _rate_mode_problem,
     _identity_problem,
     _reauth_problem,
+    _pq_problem,
     _escalation_problem,
     _budget_problem,
 )
@@ -328,6 +339,7 @@ _COMPARED = frozenset(
         "allowed_roles",
         "reauth_on_untrusted_reinvocation",
         "untrusted_reinvocation_threshold",
+        "require_pq_key_exchange",
         "escalate_tools",
         "approver",
         "escalation_channel",
@@ -369,11 +381,11 @@ def subset_problems(child: SecurityPolicy, parent: SecurityPolicy) -> list[str]:
     """What keeps ``child`` from being provably no wider than ``parent``, one sentence
     each; empty when it admits no call ``parent`` refuses.
 
-    The tool lists, identity, time windows, rate limits, escalations, re-authorization and
-    call budget are compared by rule. Every other field must be the parent's own object,
-    which :meth:`SecurityPolicy.narrow` keeps. A public field this module does not know is
-    a problem too, so a field added to ``SecurityPolicy`` later is refused until it is
-    compared.
+    The tool lists, identity, time windows, rate limits, escalations, re-authorization,
+    the post-quantum transport requirement and call budget are compared by rule. Every
+    other field must be the parent's own object, which :meth:`SecurityPolicy.narrow`
+    keeps. A public field this module does not know is a problem too, so a field added to
+    ``SecurityPolicy`` later is refused until it is compared.
     """
     problems = [problem for rule in _RULES if (problem := rule(child, parent))]
     problems += [

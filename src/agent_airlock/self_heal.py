@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from ._pq import PQ_KEY_EXCHANGE_GROUPS
 from .validator import GhostArgumentError, format_validation_error
 
 
@@ -511,6 +512,18 @@ _POLICY_FIX_HINTS: dict[str, list[str]] = {
     "run_guard_outside_run": [
         "This tool is under a run guard and the call belongs to no run, so it cannot be "
         "checked against the run; changing the arguments will not help",
+        _CONTINUE_OR_TELL,
+    ],
+    "pq_key_exchange_required": [
+        "This tool runs only over a transport whose host declared a post-quantum hybrid key "
+        "exchange, and this call's host has not declared one; changing the arguments will "
+        "not help",
+        "The host declares it on the call's context metadata, never in a tool argument: "
+        "AirlockContext(metadata={'transport': {'key_exchange': GROUP}}), GROUP being the "
+        "group the connection negotiated (Python 3.15's ssl.SSLSocket.group(), the TLS "
+        "library's negotiated group, or the SSH key exchange)",
+        "Accepted groups, in any case: "
+        + ", ".join(sorted(PQ_KEY_EXCHANGE_GROUPS, key=str.casefold)),
         _CONTINUE_OR_TELL,
     ],
 }

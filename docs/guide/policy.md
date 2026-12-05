@@ -184,6 +184,61 @@ Until 0.10.13 `@Airlock` passed no identity to the policy: `require_agent_id` re
 every call, however the caller identified itself, and `allowed_roles` was never
 enforced.
 
+## Post-quantum key exchange on the transport
+
+Since 0.11.0, `require_pq_key_exchange=True` refuses calls whose host has not declared a
+post-quantum hybrid key exchange for the connection the call came in on. Airlock runs in
+the tool's process and never sees the TLS or SSH handshake, so it cannot check the
+connection itself: it checks what the host declares. The host reads the group its
+connection negotiated and puts it on the call's context metadata as
+`transport.key_exchange`:
+
+```python
+from agent_airlock import Airlock, AirlockContext, SecurityPolicy
+
+policy = SecurityPolicy(allowed_tools=["transfer_funds"], require_pq_key_exchange=True)
+
+@Airlock(policy=policy)
+def transfer_funds(account: str, amount: int) -> str:
+    ...
+
+# In the host, for each request: the group its connection negotiated.
+with AirlockContext(metadata={"transport": {"key_exchange": "X25519MLKEM768"}}):
+    transfer_funds(account="ops", amount=10)
+```
+
+On Python 3.15 and later, `ssl.SSLSocket.group()` returns the group a TLS connection
+negotiated. On an older Python, take it from the TLS library, or from whatever terminates
+TLS in front of the service. For SSH it is the session's key exchange algorithm.
+
+The accepted groups, compared in any case:
+
+| Protocol | Groups |
+| --- | --- |
+| TLS hybrids | `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` |
+| TLS, ML-KEM alone | `MLKEM512`, `MLKEM768`, `MLKEM1024` |
+| SSH | `mlkem768x25519-sha256`, `sntrup761x25519-sha512`, `sntrup761x25519-sha512@openssh.com` |
+
+Step 2.2 reads the declaration, after the policy check (step 2) and the delegation ceiling
+(step 2.1). It refuses no declaration, a `transport` that is not a mapping, a
+`key_exchange` that is missing, empty or not a string, and every other group: `X25519`,
+`secp256r1`, `curve25519-sha256`, and the pre-standard `X25519Kyber768Draft00`. The refusal
+is a `policy_violation` with violation type `pq_key_exchange_required` and
+`retryable: false`, and the decision record names its layer `2.2:pq_key_exchange`. Its
+error quotes the declared group and no other metadata value; its `fix_hints` name the
+metadata key and the accepted groups.
+
+The declaration is read like the deserialization guard's authenticated-transport one: from
+the call's own context (an `AirlockContext` a run wrapper carries) first, then from the one
+set around the call. A tool argument named `transport` is written by the model, so it
+declares nothing. A delegated run's ceiling applies the field too (see
+[Delegation](delegation.md)), and `freeze()` covers it: the digest includes it only when it
+is `True`, so a policy that leaves it off keeps the digest it had before 0.11.0.
+
+What this does not do: Airlock negotiates nothing, encrypts nothing and does not verify
+the handshake. A host that declares a group its connection did not negotiate gets its calls
+admitted, so the declaration is only as good as the code that reads it from the connection.
+
 ## Predefined Policies
 
 Agent-Airlock includes common policy presets:

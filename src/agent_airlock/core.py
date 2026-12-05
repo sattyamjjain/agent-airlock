@@ -91,6 +91,7 @@ from ._arg_walk import (
     without_injected,
 )
 from ._log import structlog
+from ._pq import is_pq_key_exchange
 from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
 from ._sandbox_errors import SandboxUnavailableError as SandboxUnavailableError
@@ -1778,6 +1779,55 @@ def _model_id_tag(value: Any) -> str | None:
     return text if text is not None else f"<unreadable model_id: {type(value).__name__}>"
 
 
+#: The longest declared key-exchange name step 2.2 quotes in a refusal or a log line. The
+#: declaration is the host's, and every TLS or SSH group name is far shorter.
+_KEY_EXCHANGE_QUOTE_LIMIT = 64
+
+
+def _pq_requirement(policy: SecurityPolicy | None, context: AirlockContext[Any]) -> str | None:
+    """Which policy puts this call under ``require_pq_key_exchange`` (step 2.2), by the
+    name its refusal gives it: the tool's own (``SecurityPolicy``), else one on the run's
+    delegation chain (``DelegationCeiling``, since a ceiling applies the fields delegation
+    compares); None when neither does."""
+    if policy is not None and policy.require_pq_key_exchange:
+        return "SecurityPolicy"
+    if any(ceiling.require_pq_key_exchange for ceiling in ceiling_chain(context)):
+        return "DelegationCeiling"
+    return None
+
+
+def _pq_transport_problem(declared: Any) -> tuple[str, str | None] | None:
+    """Why the host's ``transport`` declaration names no post-quantum hybrid key exchange,
+    with the declared group (cut to the quote limit) when it names another; None when it
+    names one of ``_pq.PQ_KEY_EXCHANGE_GROUPS``, in any case.
+
+    Only ``key_exchange`` is read and quoted, never another value of the declaration. Any
+    other shape, an unreadable mapping included, is refused rather than skipped.
+    """
+    if declared is None:
+        return "the host declared no transport for this call", None
+    if not isinstance(declared, Mapping):
+        kind = type(declared).__name__
+        return f"the host's transport declaration is a {kind}, not a mapping", None
+    try:
+        value = declared.get("key_exchange")
+    except Exception:  # a host mapping whose lookup raises declares nothing readable
+        return "the host's transport declaration could not be read", None
+    if value is None:
+        return "the host's transport declaration names no key_exchange", None
+    group = _text_tag(value)
+    if group is None:
+        kind = type(value).__name__
+        return f"the host's transport.key_exchange is a {kind}, not a string", None
+    if not group.strip():
+        return "the host's transport.key_exchange is empty", None
+    if is_pq_key_exchange(group):
+        return None
+    shown = group[:_KEY_EXCHANGE_QUOTE_LIMIT]
+    quoted = repr(shown + "...") if len(group) > len(shown) else repr(shown)
+    return f"the host declared key exchange {quoted}, not a post-quantum hybrid", shown
+
+
 #: What each step-6 tag must be, for the refusal that names an unreadable one.
 _BUDGET_TAG_SHAPES = {
     "airlock_tier": "a string naming one of the budget's tiers",
@@ -2034,11 +2084,12 @@ class Airlock:
             Runs the gates in the order the ``# Step N`` comments below number them: the
             kill switch (0), the startup-hook self-check (0.5), the OAuth token audience
             (0.6), the run's halt latch (0.7, checked again last), ghost arguments (1),
-            policy resolution and check (2), the delegation ceiling (2.1), loops in the run
-            (2.3), source-to-sink data flow (2.4), the sequence guard (2.5), the
-            action-contradiction gate (2.6), the deserialization guard (2.7), shell syntax
-            in string arguments (2.75), secrets in arguments (2.76), shell commands by rule
-            (2.77), the amplification budget (2.8), filesystem paths (3), capabilities (4),
+            policy resolution and check (2), the delegation ceiling (2.1), the transport's
+            post-quantum key exchange (2.2), loops in the run (2.3), source-to-sink data flow
+            (2.4), the sequence guard (2.5), the action-contradiction gate (2.6), the
+            deserialization guard (2.7), shell syntax in string arguments (2.75), secrets in
+            arguments (2.76), shell commands by rule (2.77), the amplification budget
+            (2.8), filesystem paths (3), capabilities (4),
             argument leases (4.5), endpoint policies (5), the per-model-tier budget (6) and
             at-most-once dispatch (6.5). The first gate that refuses ends the call.
 
@@ -2188,6 +2239,16 @@ class Airlock:
             if ceiling_error is not None:
                 context._refused_at = "2.1:delegation_ceiling"
                 return kwargs, start_time, context, ceiling_error, None, None
+
+            # Step 2.2: a post-quantum hybrid key exchange on the call's transport (V0.11.0).
+            # Under require_pq_key_exchange, set by the tool's policy or one on the run's
+            # delegation chain, the host must have declared a post-quantum hybrid group as
+            # `transport.key_exchange` on the call's context metadata. Airlock sees no
+            # handshake, so it checks that declaration; a tool argument never counts.
+            pq_error = self._check_pq_key_exchange(func_name, resolved_policy, context)
+            if pq_error is not None:
+                context._refused_at = "2.2:pq_key_exchange"
+                return kwargs, start_time, context, pq_error, None, None
 
             # Step 2.3: loops in the run (V0.10.29, prime-radiant-inc/evener#94). Under the
             # resolved policy's run_guard, a call completing a block of calls repeated
@@ -4535,6 +4596,57 @@ class Airlock:
             reason=f"{decision.detail} (argument '{decision.argument}')",
             violation_type=violation.value,
         )
+
+    def _check_pq_key_exchange(
+        self,
+        func_name: str,
+        resolved_policy: SecurityPolicy | None,
+        context: AirlockContext[Any],
+    ) -> AirlockResponse | None:
+        """Step 2.2: under ``require_pq_key_exchange``, the host must have declared a
+        post-quantum hybrid key exchange for the call's transport (V0.11.0).
+
+        Required when the tool's policy sets it or a policy on the run's delegation chain
+        does (``_pq_requirement``). The declaration is the ``transport`` mapping on the
+        call's context metadata (``_call_metadata``, as step 2.7 reads it), whose
+        ``key_exchange`` must be one of ``_pq.PQ_KEY_EXCHANGE_GROUPS`` in any case. Airlock
+        sees no TLS or SSH handshake, so this checks what the host says the connection
+        negotiated. A tool argument named ``transport`` is the model's and declares
+        nothing. The refusal and the log name the declared group, never another value of
+        the host's metadata.
+        """
+        policy_name = _pq_requirement(resolved_policy, context)
+        if policy_name is None:
+            return None
+        found = _pq_transport_problem(_call_metadata(context, "transport"))
+        if found is None:
+            return None
+        problem, group = found
+        violation = ViolationType.PQ_KEY_EXCHANGE_REQUIRED.value
+        logger.warning(
+            "pq_key_exchange_required",
+            function=func_name,
+            policy=policy_name,
+            problem=problem,
+            declared_key_exchange=group,
+        )
+        reason = (
+            f"'{func_name}' runs only over a transport with a post-quantum hybrid key "
+            f"exchange, and {problem}"
+        )
+        response = handle_policy_violation(
+            func_name, policy_name=policy_name, reason=reason, violation_type=violation
+        )
+        response.rule_id = violation
+        response.retryable = False  # only the host's declaration can change the verdict
+        self._safe_invoke_callback(
+            self.config.on_blocked,
+            "on_blocked",
+            func_name,
+            reason,
+            {"violation_type": violation, "policy": policy_name, "declared_key_exchange": group},
+        )
+        return response
 
     def _check_run_halt(
         self, func_name: str, context: AirlockContext[Any]

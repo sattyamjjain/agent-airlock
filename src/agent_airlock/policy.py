@@ -130,6 +130,9 @@ class ViolationType(str, Enum):
     # default) refuses, and one the policy cannot follow to what it runs.
     SHELL_COMMAND_DENIED = "shell_command_denied"
     SHELL_COMMAND_UNANALYZABLE = "shell_command_unanalyzable"
+    # V0.11.0 (require_pq_key_exchange): the host declared no post-quantum hybrid key
+    # exchange for the call's transport.
+    PQ_KEY_EXCHANGE_REQUIRED = "pq_key_exchange_required"
 
 
 class PolicyEscalation(PolicyViolation):
@@ -471,6 +474,9 @@ class SecurityPolicy:
         allowed_roles: If set, agent must have at least one of these roles; a call
                        with no agent identity holds none and is rejected.
         capability_policy: V0.4.0 - Capability gating policy for per-tool permissions.
+        require_pq_key_exchange: V0.11.0 - If True, refuse a call unless the host declared a
+                       post-quantum hybrid key exchange for its transport on the call's
+                       context metadata (``transport.key_exchange``; Step 2.2).
     """
 
     allowed_tools: list[str] = field(default_factory=list)
@@ -625,6 +631,14 @@ class SecurityPolicy:
     # OFF by default (None preserves prior behavior exactly). See
     # :class:`agent_airlock.effect_guard.EffectGuard`.
     effect_guard: EffectGuard | None = None
+    # V0.11.0 post-quantum key exchange on the call's transport. When True, Step 2.2
+    # refuses a call unless the host declared, on the call's context metadata under
+    # ``transport``, a ``key_exchange`` naming a post-quantum hybrid group
+    # (``agent_airlock._pq.PQ_KEY_EXCHANGE_GROUPS``: X25519MLKEM768,
+    # mlkem768x25519-sha256, ...). Airlock sees no TLS or SSH handshake, so it checks the
+    # host's declaration; a tool argument never counts. OFF by default (False preserves
+    # prior behavior exactly).
+    require_pq_key_exchange: bool = False
 
     # Parsed/cached values
     _time_windows: dict[str, TimeWindow] = field(default_factory=dict, repr=False)
@@ -643,15 +657,17 @@ class SecurityPolicy:
     _empty_allowlist_warned: bool = field(default=False, repr=False)
 
     def __post_init__(self) -> None:
-        """Check the tool lists and the escalation deadline, then parse time restrictions
-        and rate limits.
+        """Check the tool lists, the post-quantum flag and the escalation deadline, then
+        parse time restrictions and rate limits.
 
         Raises:
             TypeError: ``allowed_tools`` or ``denied_tools`` is not a list or tuple of
                 strings. ``None`` would read as "no list" and a bare string would iterate
                 its characters as patterns, so either is refused, after logging
                 ``policy_indeterminate`` (until 0.10.29 ``allowed_tools=None`` with the
-                default ``default_deny=False`` admitted every tool).
+                default ``default_deny=False`` admitted every tool). Also when
+                ``require_pq_key_exchange`` is not a bool (V0.11.0): the digest and the
+                delegation rules read it as one.
             ValueError: ``escalation_timeout_seconds`` is negative or NaN.
         """
         for name in ("allowed_tools", "denied_tools"):
@@ -668,6 +684,11 @@ class SecurityPolicy:
                     f"SecurityPolicy.{name} must be a list or tuple of str, not "
                     f"{type(value).__name__}"
                 )
+        if not isinstance(self.require_pq_key_exchange, bool):
+            raise TypeError(
+                "SecurityPolicy.require_pq_key_exchange must be a bool, not "
+                f"{type(self.require_pq_key_exchange).__name__}"
+            )
         timeout = self.escalation_timeout_seconds
         if timeout != timeout or timeout < 0:  # timeout != timeout: NaN
             raise ValueError(
@@ -1216,6 +1237,10 @@ class SecurityPolicy:
             payload["rate_limit_mode"] = self.rate_limit_mode
         if self.rate_limit_scope != "policy":
             payload["rate_limit_scope"] = self.rate_limit_scope
+        # V0.11.0: dropping the post-quantum transport requirement after freeze() must move
+        # the digest. Present only when set, so a policy without it keeps its 0.10.41 one.
+        if self.require_pq_key_exchange:
+            payload["require_pq_key_exchange"] = True
         return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def _compute_policy_digest(self) -> str:
