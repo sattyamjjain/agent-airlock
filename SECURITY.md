@@ -5,11 +5,11 @@
 Agent-Airlock is pre-1.0, so support is stated as a rule rather than a list: **security
 fixes land on the current minor line only.** A fix ships as a new patch on that line and is
 not backported below it. Upgrade to the newest patch of the current line. The current line
-is `0.11.x`.
+is `0.12.x`.
 
 | Version | Supported |
 | ------- | ------------------ |
-| Current minor line (`0.11.x`) | :white_check_mark: |
+| Current minor line (`0.12.x`) | :white_check_mark: |
 | Any earlier minor line | :x: |
 
 The rule is the load-bearing part; the line number is named once, here, and
