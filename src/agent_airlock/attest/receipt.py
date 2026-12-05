@@ -1,10 +1,15 @@
-"""``ReceiptBuilder`` — signed per-run attestation receipts (v0.6.0+).
+"""Signed per-run attestation receipts (v0.6.0+): :func:`build_receipt`, :func:`verify_receipt`.
 
-A receipt is a Sigstore-compatible JSON document emitted at the end
-of every airlock-enforced agent run. Third-party verifiers can
-re-derive the run's policy posture and the inputs hash from the
-receipt alone, with the airlock public key — no proprietary tooling
-required.
+A receipt is a signed JSON document an operator emits for an agent run (``airlock attest
+receipt emit``, or :func:`build_receipt`): it binds the policy bundle hash, the inputs hash,
+the model id and the verdicts the operator supplies under one signature. It is not a
+Sigstore bundle, and nothing emits one automatically at the end of a run.
+
+Who can check it depends on the signer. An HMAC signer (:class:`FileSigner`,
+:class:`EnvSigner`, :class:`KMSStubSigner`) needs the shared key, which can also forge a
+receipt. An ML-DSA one (:class:`MLDSASigner`, 0.11.0) is checked with the public key alone
+(:class:`MLDSAVerifier`), so a third party can verify a receipt without being able to sign
+one.
 
 Receipt shape::
 
@@ -36,12 +41,14 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from ..exceptions import AirlockError
-from .signer import Signer
+from .signer import Signer, Verifier, _verifies
 
 RECEIPT_SCHEMA_VERSION = 1
+
+_V = TypeVar("_V", bound=Verifier)
 
 ReceiptVerdictKind = Literal["allow", "warn", "block", "error"]
 
@@ -280,22 +287,29 @@ def build_receipt(
     )
 
 
-def verify_receipt(receipt: Receipt, signers: list[Signer]) -> Signer:
-    """Verify the signature against any registered signer; return the matcher.
+def verify_receipt(receipt: Receipt, verifiers: Sequence[_V]) -> _V:
+    """Verify the receipt's signature; return the verifier that accepted it.
 
-    Raises :class:`ReceiptVerificationError` when no signer matches.
+    Args:
+        receipt: The receipt to check.
+        verifiers: The verifiers to trust, :class:`Signer` instances included; only those
+            whose keyid is the receipt's are tried. Named ``signers`` before 0.11.0; a
+            positional list works as it did.
+
+    Returns:
+        The first verifier whose :meth:`Verifier.verify` returned True.
+
+    Raises:
+        ReceiptVerificationError: The receipt has no signature, or no verifier accepted it.
     """
     if not receipt.signature_hex or not receipt.signature_keyid:
         raise ReceiptVerificationError("receipt is missing a signature")
     payload = _canonical_payload(receipt.to_dict())
-    for signer in signers:
-        if signer.keyid != receipt.signature_keyid:
+    for verifier in verifiers:
+        if verifier.keyid != receipt.signature_keyid:
             continue
-        try:
-            if signer.verify(payload, receipt.signature_hex):
-                return signer
-        except Exception:  # nosec B112 - try next candidate signer
-            continue
+        if _verifies(verifier, payload, receipt.signature_hex):
+            return verifier
     raise ReceiptVerificationError(f"no signer matched receipt keyid {receipt.signature_keyid!r}")
 
 

@@ -927,16 +927,15 @@ def openclaw_cve_2026_41349_defaults(
     # Refuse the three known attack-surface name classes unless the
     # base policy already denied them (idempotent union).
     canary_denies = {"*config_patch*", "*update_policy*", "*mutate_policy*"}
-    existing_denies = set(policy.denied_tools)
-    merged = SecurityPolicy(
-        allowed_tools=list(policy.allowed_tools),
-        denied_tools=sorted(existing_denies | canary_denies),
-        time_restrictions=dict(policy.time_restrictions),
-        rate_limits=dict(policy.rate_limits),
-        require_agent_id=policy.require_agent_id,
-        allowed_roles=list(policy.allowed_roles),
-        capability_policy=policy.capability_policy,
-    )
+    # Every public field of the base, as freeze() and narrow() rebuild one. Until 0.11.0 a
+    # hand-picked list of seven fields was copied, so default_deny, the guards, the
+    # escalations, the budgets and require_pq_key_exchange were dropped: a base with
+    # default_deny=True and no allowlist came back admitting every tool.
+    kwargs = policy._public_kwargs()
+    kwargs["denied_tools"] = sorted(set(policy.denied_tools) | canary_denies)
+    merged = SecurityPolicy(**kwargs)
+    with policy._lock:
+        merged._revoked_grants = set(policy._revoked_grants)
     return merged.freeze()
 
 
@@ -4875,6 +4874,7 @@ def shell_command_defaults(
     default: ShellVerdict = "ask",
     command_args: Iterable[str] = ("command", "cmd"),
     tools: Iterable[str] = (),
+    quantum_vulnerable: Literal["ask", "deny"] | None = None,
 ) -> dict[str, Any]:
     """Allow read-only commands, ask before publishing, deny destruction (v0.10.29+).
 
@@ -4892,7 +4892,10 @@ def shell_command_defaults(
       /dev/sda``, ``ls > /etc/cron.d/x``), the policy's ``redirect_deny`` default (v0.10.35).
 
     Anything else gets ``default``: ``ask`` sends it to the policy's approver, which is
-    refused when none is registered.
+    refused when none is registered. ``quantum_vulnerable`` (v0.11.0) asks about or denies
+    a command that generates a classical key or narrows ssh's key exchange
+    (``ssh-keygen -t rsa``, ``openssl genrsa``, ``ssh -o KexAlgorithms=curve25519-sha256``);
+    off by default.
 
     OWASP mapping: **MCP05 Command Injection & Execution**; CWE-78.
 
@@ -4901,6 +4904,9 @@ def shell_command_defaults(
         command_args: The arguments that hold the command.
         tools: Tool-name globs to apply it to; empty applies it to every tool with one of
             ``command_args``.
+        quantum_vulnerable: ``"ask"`` or ``"deny"`` for classical key generation and key
+            exchange, or None to leave it unread
+            (:attr:`~agent_airlock.shell_command_policy.ShellCommandPolicy.quantum_vulnerable`).
 
     Returns:
         ``dict[str, Any]`` with the canonical ``preset_id`` / ``severity`` /
@@ -4936,6 +4942,7 @@ def shell_command_defaults(
         default=default,
         command_args=tuple(_names_of(command_args, "command_args")),
         tools=tuple(_names_of(tools, "tools")),
+        quantum_vulnerable=quantum_vulnerable,
     )
     return {
         "preset_id": "shell_command",

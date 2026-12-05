@@ -22,8 +22,13 @@ This module helps MCP server authors:
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
+import math
 import secrets
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -91,6 +96,60 @@ class MCPSession:
         return time.time() - self.last_activity > max_age_seconds
 
 
+#: Characters of unpadded base64url (RFC 7515 section 2).
+_B64URL_ALPHABET = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+
+def _decode_unverified_claims(token: str) -> dict[str, Any] | None:
+    """The claims of a compact JWS, read without verifying it, or None (0.11.0).
+
+    Stdlib only, so the result does not depend on whether PyJWT is installed: until 0.11.0
+    the audience/issuer check imported PyJWT and admitted every token when it was missing.
+    Exactly three non-empty segments, a payload of unpadded base64url that decodes to a
+    JSON object; anything else, nesting too deep for ``json`` included, is None. Signature
+    verification is not this guard's job: the host verifies the token before it gets here.
+    """
+    if not isinstance(token, str):
+        return None
+    parts = token.strip().split(".")
+    if len(parts) != 3 or not all(parts):
+        return None
+    payload = parts[1]
+    if not set(payload) <= _B64URL_ALPHABET or len(payload) % 4 == 1:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        claims = json.loads(raw)
+    except (binascii.Error, ValueError, RecursionError):
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+def _header(headers: object, name: str) -> Any:
+    """The value of header ``name`` in any case, or None (0.11.0).
+
+    Two spellings carrying different values are refused rather than one picked.
+    """
+    if not isinstance(headers, Mapping):
+        return None
+    values = [v for k, v in headers.items() if isinstance(k, str) and k.lower() == name]
+    if len({repr(v) for v in values}) > 1:
+        raise MCPSecurityError(
+            f"Request carries conflicting {name!r} headers",
+            violation_type="conflicting_headers",
+        )
+    return values[0] if values else None
+
+
+def _audience_values(aud: object) -> list[str] | None:
+    """An ``aud`` claim as a list of strings, or None when it is not one (0.11.0)."""
+    if isinstance(aud, str):
+        return [aud]
+    if isinstance(aud, list) and all(isinstance(a, str) for a in aud):
+        return list(aud)
+    return None
+
+
 @dataclass
 class MCPProxyConfig:
     """Configuration for MCP proxy security.
@@ -99,6 +158,11 @@ class MCPProxyConfig:
         block_token_passthrough: If True, reject requests that appear to be
             passing through tokens to downstream services.
         required_token_audience: If set, tokens must have this audience claim.
+            The claims are read **unverified** (the token's signature is the host's
+            job, before the request reaches this guard). Since 0.11.0 a request with
+            no ``Authorization`` header, or a token whose claims cannot be read, is
+            refused while this or ``required_token_issuer`` is set; until then no
+            check ran without a header, and a missing PyJWT admitted every token.
         required_token_issuer: If set, tokens must have this issuer claim.
         bind_to_session: If True, track and bind requests to sessions.
         session_id_header: HTTP header for session ID.
@@ -242,10 +306,18 @@ class MCPProxyGuard:
         if self.config.block_token_passthrough:
             self._check_passthrough_headers(headers)
 
-        # Check authorization token
-        auth_header = headers.get("Authorization") or headers.get("authorization")
+        # Check authorization token. The header name is case-insensitive (RFC 9110 5.1):
+        # until 0.11.0 only two spellings were read, and with no header no check ran even
+        # when an audience or issuer was required.
+        auth_header = _header(headers, "authorization")
         if auth_header:
             self._validate_token(auth_header)
+        elif self.config.required_token_audience or self.config.required_token_issuer:
+            raise MCPSecurityError(
+                "Request carries no Authorization token, and this proxy requires a token "
+                "audience or issuer.",
+                violation_type="missing_token",
+            )
 
         # Check session binding
         if self.config.bind_to_session:
@@ -269,6 +341,10 @@ class MCPProxyGuard:
 
     def _validate_token(self, auth_header: str) -> None:
         """Validate the authorization token."""
+        if not isinstance(auth_header, str):
+            raise MCPSecurityError(
+                "Authorization header is not a string.", violation_type="invalid_token"
+            )
         # Extract token from Bearer prefix if present
         token = auth_header
         if auth_header.lower().startswith("bearer "):
@@ -283,53 +359,37 @@ class MCPProxyGuard:
                 )
 
     def _validate_jwt_claims(self, token: str) -> bool:
-        """Validate JWT audience and issuer claims."""
-        try:
-            # Try to decode without verification (just checking claims)
-            import jwt
+        """Validate the audience and issuer claims, read unverified.
 
-            decoded = jwt.decode(token, options={"verify_signature": False})
-
-            if self.config.required_token_audience:
-                aud = decoded.get("aud")
-                # aud can be string or list
-                if isinstance(aud, list):
-                    if self.config.required_token_audience not in aud:
-                        logger.warning(
-                            "token_audience_mismatch",
-                            expected=self.config.required_token_audience,
-                            actual=aud,
-                        )
-                        return False
-                elif aud != self.config.required_token_audience:
-                    logger.warning(
-                        "token_audience_mismatch",
-                        expected=self.config.required_token_audience,
-                        actual=aud,
-                    )
-                    return False
-
-            if self.config.required_token_issuer:
-                iss = decoded.get("iss")
-                if iss != self.config.required_token_issuer:
-                    logger.warning(
-                        "token_issuer_mismatch",
-                        expected=self.config.required_token_issuer,
-                        actual=iss,
-                    )
-                    return False
-
-            return True
-
-        except ImportError:
-            logger.warning(
-                "pyjwt_not_installed",
-                hint="Install PyJWT for token validation: pip install PyJWT",
-            )
-            return True  # Allow if can't validate
-        except Exception as e:
-            logger.warning("token_decode_failed", error=str(e))
+        A token whose claims cannot be read, or whose ``aud`` is neither a string nor a
+        list of strings, fails (0.11.0; until then a missing PyJWT admitted everything).
+        """
+        decoded = _decode_unverified_claims(token)
+        if decoded is None:
+            logger.warning("token_decode_failed")
             return False
+
+        if self.config.required_token_audience:
+            aud = _audience_values(decoded.get("aud"))
+            if aud is None or self.config.required_token_audience not in aud:
+                logger.warning(
+                    "token_audience_mismatch",
+                    expected=self.config.required_token_audience,
+                    actual=aud,
+                )
+                return False
+
+        if self.config.required_token_issuer:
+            iss = decoded.get("iss")
+            if iss != self.config.required_token_issuer:
+                logger.warning(
+                    "token_issuer_mismatch",
+                    expected=self.config.required_token_issuer,
+                    actual=iss if isinstance(iss, str) else type(iss).__name__,
+                )
+                return False
+
+        return True
 
     def get_or_create_session(
         self,
@@ -470,18 +530,39 @@ class MCPProxyGuard:
             claims = self._decode_token_claims(token)
 
         if claims is None:
-            if scope.required_scopes:
+            # A token that was given but cannot be read is refused whatever the scope
+            # checks (0.11.0), and so is no token when any claim check is configured:
+            # until then only ``required_scopes`` refused, so an undecodable token skipped
+            # the age, freshness and audience checks.
+            undecodable = token is not None
+            if (
+                undecodable
+                or scope.required_scopes
+                or scope.allowed_audiences
+                or scope.require_fresh_token
+            ):
                 logger.warning(
                     "credential_scope_validation_failed",
                     tool_name=tool_name,
-                    reason="no_token_provided",
+                    reason="token_unreadable" if undecodable else "no_token_provided",
                 )
                 raise MCPSecurityError(
-                    f"Tool '{tool_name}' requires credentials but no token was provided",
+                    f"Tool '{tool_name}' requires credentials but "
+                    + (
+                        "its token's claims cannot be read"
+                        if undecodable
+                        else "no token was provided"
+                    ),
                     violation_type="missing_credentials",
                     details={"tool": tool_name, "required_scopes": scope.required_scopes},
                 )
             return
+        if not isinstance(claims, Mapping):
+            raise MCPSecurityError(
+                f"Token claims for '{tool_name}' are not a mapping",
+                violation_type="missing_credentials",
+                details={"tool": tool_name},
+            )
 
         # Check required scopes
         if scope.required_scopes:
@@ -509,6 +590,15 @@ class MCPProxyGuard:
         # IdPs omit the claim, so this is documented rather than refused (0.10.29).
         iat = claims.get("iat")
         if iat is not None:
+            # A NumericDate (RFC 7519 2): a finite number, never a bool or a string. Until
+            # 0.11.0 a string raised ValueError out of this method and NaN passed both
+            # age checks.
+            if isinstance(iat, bool) or not isinstance(iat, (int, float)) or not math.isfinite(iat):
+                raise MCPSecurityError(
+                    f"Token 'iat' for '{tool_name}' is not a number of seconds",
+                    violation_type="token_expired",
+                    details={"tool": tool_name},
+                )
             token_age = time.time() - float(iat)
             if token_age > scope.max_token_age_seconds:
                 logger.warning(
@@ -550,7 +640,7 @@ class MCPProxyGuard:
         # Check audience
         if scope.allowed_audiences:
             aud = claims.get("aud")
-            aud_list = [aud] if isinstance(aud, str) else (aud or [])
+            aud_list = _audience_values(aud) or []
             if not any(a in scope.allowed_audiences for a in aud_list):
                 logger.warning(
                     "credential_scope_validation_failed",
@@ -607,26 +697,8 @@ class MCPProxyGuard:
 
     @staticmethod
     def _decode_token_claims(token: str) -> dict[str, Any] | None:
-        """Decode JWT token claims without signature verification."""
-        try:
-            import jwt
-
-            # Bound to an annotated local rather than returned directly. `jwt` is Any when
-            # PyJWT is absent (CI, no [crypto] extra), which makes a direct return trip
-            # `warn_return_any`; it is properly typed when PyJWT *is* installed, which makes
-            # a pinned `# type: ignore[no-any-return]` an *unused* ignore. The annotation is
-            # correct in both, so neither environment needs a suppression.
-            claims: dict[str, Any] = jwt.decode(token, options={"verify_signature": False})
-            return claims
-        except ImportError:
-            logger.warning(
-                "pyjwt_not_installed",
-                hint="Install PyJWT for token validation: pip install PyJWT",
-            )
-            return None
-        except Exception as e:
-            logger.warning("token_decode_failed", error=str(e))
-            return None
+        """Decode JWT token claims without signature verification (stdlib, 0.11.0)."""
+        return _decode_unverified_claims(token)
 
     def audit_response_headers(
         self,

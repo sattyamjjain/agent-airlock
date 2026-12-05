@@ -31,9 +31,20 @@ never aged, and ``NaN`` / ``Infinity`` raised out of :func:`verify_clearance`).
 
 This module requires the ``[attested]`` extra
 (``pip install agent-airlock[attested]``) for the offline asymmetric
-verifier (Ed25519 / RSA-PSS over JWS-compact via ``cryptography``). The
-crypto bindings are imported lazily inside :func:`verify_clearance` so the
-base install stays zero-runtime-dep.
+verifier (Ed25519, RSA-PSS and, since 0.11.0, ML-DSA-44/65/87 (FIPS 204, RFC 9964
+identifiers) over JWS-compact via ``cryptography``). The crypto bindings are imported
+lazily inside :func:`verify_clearance` so the base install stays zero-runtime-dep. ML-DSA
+needs a backend that has it (``cryptography>=48`` on OpenSSL 3.5+, AWS-LC or BoringSSL):
+:func:`agent_airlock._pq.mldsa_available` decides, and a pinned ML-DSA root on a backend
+without it is refused, never skipped.
+
+Since 0.11.0 the JWS header's ``alg`` must name the pinned key's algorithm (``EdDSA`` or
+``Ed25519`` for Ed25519, ``PS256`` for RSA, the exact ``ML-DSA-*`` name for ML-DSA): the
+key still chooses the check, and a header that disagrees, names ``none`` or is missing is
+refused. A ``crit`` header is refused (RFC 7515 4.1.11). A JWKS root picks its key by the
+header's ``kid``, or needs exactly one usable key without one, and ignores entries of a key
+type it does not know (RFC 7517 section 5). Every failure, a trust root that cannot be
+loaded included, is a decision: :func:`admit_server_tool` never raises.
 
 References
 ----------
@@ -56,7 +67,9 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from typing import Any, Literal
 
+from .. import _pq
 from .._log import structlog
+from .._pq import MLDSA_PUBLIC_KEY_BYTES, MLDSA_UNAVAILABLE, mldsa_alg_of, mldsa_public_key_from_raw
 from ..attest.receipt import ReceiptVerdict, ReceiptVerdictKind
 from ..exceptions import AirlockError
 
@@ -74,6 +87,9 @@ DEFAULT_MAX_AGE = timedelta(days=30)
 #: broadcast allows the same 300 s). Further ahead is refused: a future ``iat`` would
 #: otherwise stay "fresh" until ``max_clearance_age`` after that future time.
 DEFAULT_CLOCK_SKEW = timedelta(minutes=5)
+#: The largest clearance document read (0.11.0). An ML-DSA-87 clearance is under 10 KiB;
+#: until 0.11.0 the default fetcher read a response of any size.
+MAX_CLEARANCE_BYTES = 256 * 1024
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +124,17 @@ class MalformedClearance(ClearanceVerificationError):
     """
 
 
+class TrustRootError(ClearanceVerificationError):
+    """The pinned trust root cannot verify this clearance (0.11.0).
+
+    A PEM that does not hold the key type its field names, a JWKS with no usable key (or
+    more than one when the header names no ``kid``), a malformed JWK, an RSA modulus under
+    2,048 bits, an ML-DSA root on a ``cryptography`` backend without ML-DSA, or no
+    ``cryptography`` at all. Until 0.11.0 these raised ``ValueError`` / ``KeyError`` /
+    ``RuntimeError`` out of :func:`admit_server_tool`, in WARN mode too, with no decision.
+    """
+
+
 class ToolNotAdmitted(ClearanceVerificationError):
     """The tool name is not in the verified per-server allowlist.
 
@@ -126,7 +153,7 @@ class ToolNotAdmitted(ClearanceVerificationError):
 class TrustRoot:
     """Pinned public-key material used to verify clearance signatures.
 
-    Exactly one of ``ed25519_pem`` / ``rsa_pem`` / ``jwks`` must be set.
+    Exactly one of ``ed25519_pem`` / ``rsa_pem`` / ``mldsa_pem`` / ``jwks`` must be set.
     Network resolution of trust roots is **not** supported — the entire
     point of a pinned root is that it cannot be substituted at runtime.
 
@@ -137,21 +164,33 @@ class TrustRoot:
         ed25519_pem: PEM-encoded Ed25519 public key
             (PKCS#8 SubjectPublicKeyInfo).
         rsa_pem: PEM-encoded RSA public key
-            (PKCS#8 SubjectPublicKeyInfo).
-        jwks: A JWKS-shaped mapping (``{"keys": [...]}``). The first key
-            entry is used. Supported ``kty`` values: ``OKP`` (Ed25519) and
-            ``RSA``.
+            (PKCS#8 SubjectPublicKeyInfo), modulus of at least 2,048 bits.
+        mldsa_pem: PEM-encoded ML-DSA-44, -65 or -87 public key
+            (SubjectPublicKeyInfo, RFC 9881), 0.11.0. The key's class fixes the
+            parameter set, and the clearance's ``alg`` must name it.
+        jwks: A JWKS-shaped mapping (``{"keys": [...]}``). Supported ``kty``
+            values: ``OKP`` (``crv`` ``Ed25519``), ``RSA`` and, since 0.11.0,
+            ``AKP`` (RFC 9964: ``alg`` ``ML-DSA-44/65/87`` and the raw key in
+            ``pub``). The key is chosen by the clearance header's ``kid``; with
+            no ``kid`` exactly one usable key must be listed. Entries of other
+            key types, or with a ``use`` other than ``sig``, are ignored.
+
+    Each field is bound to its key type: an RSA key in ``ed25519_pem`` is refused
+    (until 0.11.0 any PEM was loaded and its own type decided the check).
     """
 
     key_id: str
     ed25519_pem: bytes | None = None
     rsa_pem: bytes | None = None
     jwks: Mapping[str, Any] | None = None
+    mldsa_pem: bytes | None = None
 
     def __post_init__(self) -> None:
-        chosen = sum(1 for x in (self.ed25519_pem, self.rsa_pem, self.jwks) if x is not None)
-        if chosen != 1:
-            raise ValueError("TrustRoot: exactly one of ed25519_pem, rsa_pem, jwks must be set")
+        fields = (self.ed25519_pem, self.rsa_pem, self.mldsa_pem, self.jwks)
+        if sum(1 for x in fields if x is not None) != 1:
+            raise ValueError(
+                "TrustRoot: exactly one of ed25519_pem, rsa_pem, mldsa_pem, jwks must be set"
+            )
 
 
 @dataclass(frozen=True)
@@ -275,7 +314,7 @@ def _default_fetcher(server_url: str, path: str) -> bytes:
         # operator's responsibility to configure. Bandit B310 / ruff S310
         # are both false-positives here.
         with urllib.request.urlopen(url, timeout=5.0) as resp:  # noqa: S310  # nosec B310 - operator-pinned URL, not user input
-            return resp.read()  # type: ignore[no-any-return]
+            data: bytes = resp.read(MAX_CLEARANCE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         if exc.code in (404, 410):
             raise MissingClearance(f"server {server_url} has no clearance document") from exc
@@ -286,6 +325,9 @@ def _default_fetcher(server_url: str, path: str) -> bytes:
         # Raised by the read, after urlopen returned (until 0.10.36 a TimeoutError escaped,
         # in WARN mode too), or by a URL urlopen does not take.
         raise MissingClearance(f"clearance fetch failed: {type(exc).__name__}") from exc
+    if len(data) > MAX_CLEARANCE_BYTES:
+        raise MalformedClearance(f"clearance document is larger than {MAX_CLEARANCE_BYTES} bytes")
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -294,8 +336,21 @@ def _default_fetcher(server_url: str, path: str) -> bytes:
 
 
 def _b64url_decode(s: str) -> bytes:
-    pad = "=" * (-len(s) % 4)
-    return base64.urlsafe_b64decode(s + pad)
+    """Decode unpadded base64url, refusing every other spelling (0.11.0).
+
+    Only the canonical encoding of the decoded bytes is accepted: until 0.11.0 characters
+    outside the alphabet were dropped and non-zero trailing bits ignored, so one signature
+    had many encodings, each with its own clearance fingerprint.
+
+    Raises:
+        ValueError: not a string, or not the canonical unpadded base64url of its bytes.
+    """
+    if not isinstance(s, str) or not s.isascii():
+        raise ValueError("not a base64url string")
+    raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != s:
+        raise ValueError("not canonical unpadded base64url")
+    return raw
 
 
 def _fingerprint(blob: bytes) -> str:
@@ -331,72 +386,182 @@ def _claim_time(claim: str, value: object) -> datetime:
         ) from exc
 
 
-def _load_pubkey(trust_root: TrustRoot) -> Any:
-    """Lazily import ``cryptography`` and return a verifying-key object.
+_INSTALL_HINT = "agent-airlock[attested] extra not installed; pip install 'agent-airlock[attested]'"
 
-    Raises:
-        RuntimeError: ``cryptography`` is not installed. Operators must
-            ``pip install agent-airlock[attested]``.
-    """
+#: The ``alg`` values a clearance header may carry for each kind of pinned key (0.11.0).
+#: ``Ed25519`` is the fully-specified name of RFC 9864; ``EdDSA`` the older one.
+_ED25519_ALGS = frozenset({"EdDSA", "Ed25519"})
+_RSA_ALGS = frozenset({"PS256"})
+_RSA_MIN_BITS = 2048
+
+
+def _crypto() -> Any:
+    """The ``cryptography`` names this module verifies with, or :class:`TrustRootError`."""
     try:
-        from cryptography.hazmat.primitives.serialization import (
-            load_pem_public_key,
-        )
+        from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
+        from cryptography.hazmat.primitives.serialization import load_pem_public_key
     except ImportError as exc:  # pragma: no cover - env-level guard
-        raise RuntimeError(
-            "agent-airlock[attested] extra not installed; run "
-            "`pip install agent-airlock[attested]` to enable MCP "
-            "attested-admission signature verification"
+        raise TrustRootError(_INSTALL_HINT) from exc
+    return ed25519, rsa, load_pem_public_key
+
+
+def _require_mldsa() -> None:
+    if not _pq.mldsa_available():
+        raise TrustRootError(MLDSA_UNAVAILABLE)
+
+
+def _key_kind(public_key: Any) -> str:
+    """``"ed25519"``, ``"rsa"`` or an ML-DSA name; :class:`TrustRootError` for anything else."""
+    ed25519, rsa, _ = _crypto()
+    if isinstance(public_key, ed25519.Ed25519PublicKey):
+        return "ed25519"
+    if isinstance(public_key, rsa.RSAPublicKey):
+        if public_key.key_size < _RSA_MIN_BITS:
+            raise TrustRootError(
+                f"RSA trust root is {public_key.key_size} bits; at least {_RSA_MIN_BITS} required"
+            )
+        return "rsa"
+    alg = mldsa_alg_of(public_key)
+    if alg is not None:
+        return alg
+    raise TrustRootError(f"unsupported public key type: {type(public_key).__name__}")
+
+
+def _pem_key(pem: bytes, field_name: str, kinds: frozenset[str]) -> Any:
+    """Load ``pem`` and require its key type to be one ``field_name`` stands for."""
+    _, _, load_pem_public_key = _crypto()
+    try:
+        public_key = load_pem_public_key(pem)
+    except Exception as exc:  # ValueError, TypeError, UnsupportedAlgorithm
+        raise TrustRootError(
+            f"{field_name} does not load as a public key: {type(exc).__name__}"
+        ) from exc
+    kind = _key_kind(public_key)
+    if kind not in kinds:
+        raise TrustRootError(f"{field_name} holds a {kind} key, not the key type it names")
+    return public_key
+
+
+def _jwk_bytes(jwk: Mapping[str, Any], member: str) -> bytes:
+    value = jwk.get(member)
+    if not isinstance(value, str) or not value:
+        raise TrustRootError(f"JWK {jwk.get('kty')!r} entry has no string {member!r}")
+    try:
+        return _b64url_decode(value)
+    except ValueError as exc:
+        raise TrustRootError(f"JWK {member!r} is not base64url") from exc
+
+
+def _jwk_key(jwk: Mapping[str, Any]) -> Any:
+    """The public key one JWK entry holds; :class:`TrustRootError` when it is malformed."""
+    ed25519, rsa, _ = _crypto()
+    kty = jwk.get("kty")
+    try:
+        if kty == "OKP":
+            if jwk.get("crv") != "Ed25519":
+                raise TrustRootError(f"OKP JWK curve {jwk.get('crv')!r} is not Ed25519")
+            return ed25519.Ed25519PublicKey.from_public_bytes(_jwk_bytes(jwk, "x"))
+        if kty == "RSA":
+            n = int.from_bytes(_jwk_bytes(jwk, "n"), "big")
+            e = int.from_bytes(_jwk_bytes(jwk, "e"), "big")
+            key = rsa.RSAPublicNumbers(e=e, n=n).public_key()
+            _key_kind(key)  # the modulus floor
+            return key
+        # AKP (RFC 9964): the parameter set is the entry's own ``alg``.
+        alg = jwk.get("alg")
+        if not isinstance(alg, str) or alg not in MLDSA_PUBLIC_KEY_BYTES:
+            raise TrustRootError(f"AKP JWK alg {alg!r} is not an ML-DSA parameter set")
+        _require_mldsa()
+        return mldsa_public_key_from_raw(alg, _jwk_bytes(jwk, "pub"))
+    except TrustRootError:
+        raise
+    except Exception as exc:  # ValueError from a bad key, TypeError, UnsupportedAlgorithm
+        raise TrustRootError(
+            f"JWK {kty!r} entry is not a usable key: {type(exc).__name__}"
         ) from exc
 
+
+#: Key types a JWKS root can use; entries of any other ``kty`` are ignored (RFC 7517 s. 5).
+_JWK_KTYS = frozenset({"OKP", "RSA", "AKP"})
+
+
+def _jwks_key(jwks: object, kid: str | None) -> tuple[Any, Mapping[str, Any]]:
+    """Pick the JWKS entry the clearance names by ``kid``, or its one usable entry."""
+    keys = jwks.get("keys") if isinstance(jwks, Mapping) else None
+    if not isinstance(keys, (list, tuple)) or not keys:
+        raise TrustRootError("JWKS trust root has no 'keys' list")
+    usable: list[Mapping[str, Any]] = []
+    for entry in keys:
+        if not isinstance(entry, Mapping):
+            raise TrustRootError("JWKS entry is not an object")
+        if entry.get("kty") in _JWK_KTYS and entry.get("use", "sig") == "sig":
+            usable.append(entry)
+    chosen = usable if kid is None else [e for e in usable if e.get("kid") == kid]
+    if len(chosen) != 1:
+        which = "no key" if not chosen else f"{len(chosen)} keys"
+        named = "" if kid is None else f" with kid {kid!r}"
+        raise TrustRootError(f"JWKS trust root has {which}{named} this verifier can use")
+    return _jwk_key(chosen[0]), chosen[0]
+
+
+def _load_pubkey(trust_root: TrustRoot, header: Mapping[str, Any]) -> Any:
+    """The pinned public key for this clearance, bound to the field it came from."""
     if trust_root.ed25519_pem is not None:
-        return load_pem_public_key(trust_root.ed25519_pem)
+        return _pem_key(trust_root.ed25519_pem, "ed25519_pem", frozenset({"ed25519"}))
     if trust_root.rsa_pem is not None:
-        return load_pem_public_key(trust_root.rsa_pem)
+        return _pem_key(trust_root.rsa_pem, "rsa_pem", frozenset({"rsa"}))
+    if trust_root.mldsa_pem is not None:
+        _require_mldsa()
+        return _pem_key(trust_root.mldsa_pem, "mldsa_pem", frozenset(MLDSA_PUBLIC_KEY_BYTES))
+    kid = header.get("kid")
+    if kid is not None and not isinstance(kid, str):
+        raise MalformedClearance("clearance header 'kid' is not a string")
+    key, jwk = _jwks_key(trust_root.jwks, kid)
+    jwk_alg = jwk.get("alg")
+    if jwk_alg is not None and jwk_alg != header.get("alg"):
+        raise MalformedClearance(
+            f"clearance header alg {header.get('alg')!r} is not the JWK's alg {jwk_alg!r}"
+        )
+    return key
 
-    # JWKS path — pick the first key and decode it into a cryptography
-    # public-key object.
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicNumbers
 
-    assert trust_root.jwks is not None  # noqa: S101  # nosec B101 - guarded by TrustRoot.__post_init__ (exactly one of three key fields is non-None)
-    key_entries = trust_root.jwks.get("keys") or []
-    if not key_entries:
-        raise ValueError("JWKS trust root has no keys")
-    jwk = key_entries[0]
-    kty = jwk.get("kty")
-    if kty == "OKP":
-        return Ed25519PublicKey.from_public_bytes(_b64url_decode(jwk["x"]))
-    if kty == "RSA":
-        n = int.from_bytes(_b64url_decode(jwk["n"]), "big")
-        e = int.from_bytes(_b64url_decode(jwk["e"]), "big")
-        return RSAPublicNumbers(e=e, n=n).public_key()
-    raise ValueError(f"unsupported JWKS key type: {kty!r}")
+def _check_alg(header: Mapping[str, Any], public_key: Any) -> None:
+    """The header ``alg`` must name the pinned key's algorithm (0.11.0)."""
+    alg = header.get("alg")
+    if not isinstance(alg, str) or not alg:
+        raise MalformedClearance("clearance header has no string 'alg'")
+    kind = _key_kind(public_key)
+    allowed = {"ed25519": _ED25519_ALGS, "rsa": _RSA_ALGS}.get(kind, frozenset({kind}))
+    if alg not in allowed:
+        raise MalformedClearance(
+            f"clearance header alg {alg!r} does not match the pinned {kind} key "
+            f"(expected one of {sorted(allowed)})"
+        )
 
 
 def _verify_signature(public_key: Any, signed_bytes: bytes, signature: bytes) -> None:
-    """Verify a JWS-style signature using the loaded public key.
+    """Verify ``signature`` over ``signed_bytes`` against the pinned key.
 
     Ed25519: plain ``public_key.verify(sig, msg)``.
     RSA: PSS with MGF1-SHA256 and ``salt_length=PSS.MAX_LENGTH`` — matches
     the JOSE ``PS256`` profile.
+    ML-DSA (0.11.0): ``public_key.verify(sig, msg)`` with the empty context RFC 9964
+    requires; a signature made under any other context does not verify.
 
     Raises:
         InvalidClearanceSignature: signature does not validate.
+        TrustRootError: the key is of no supported type, or ``cryptography`` is missing.
     """
     try:
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
         from cryptography.hazmat.primitives.asymmetric.padding import MGF1, PSS
-        from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
     except ImportError as exc:  # pragma: no cover - env-level guard
-        raise RuntimeError("agent-airlock[attested] extra not installed") from exc
+        raise TrustRootError(_INSTALL_HINT) from exc
 
+    kind = _key_kind(public_key)
     try:
-        if isinstance(public_key, Ed25519PublicKey):
-            public_key.verify(signature, signed_bytes)
-        elif isinstance(public_key, RSAPublicKey):
+        if kind == "rsa":
             public_key.verify(
                 signature,
                 signed_bytes,
@@ -404,8 +569,8 @@ def _verify_signature(public_key: Any, signed_bytes: bytes, signature: bytes) ->
                 hashes.SHA256(),
             )
         else:
-            raise ValueError(f"unsupported public key type: {type(public_key).__name__}")
-    except InvalidSignature as exc:
+            public_key.verify(signature, signed_bytes)
+    except (InvalidSignature, ValueError) as exc:
         raise InvalidClearanceSignature("clearance signature did not verify") from exc
 
 
@@ -432,7 +597,11 @@ def verify_clearance(
 
     Raises:
         MalformedClearance: bad encoding / missing required claims /
-            no trust root configured.
+            no trust root configured / a header ``alg`` that does not name the
+            pinned key's algorithm / a ``crit`` header / a document over
+            :data:`MAX_CLEARANCE_BYTES`.
+        TrustRootError: the pinned trust root cannot verify (wrong key type for
+            its field, no usable JWKS key, ML-DSA unavailable, no ``cryptography``).
         InvalidClearanceSignature: signature did not verify.
         ExpiredClearance: clearance is older than ``max_clearance_age``,
             or ``exp`` is in the past.
@@ -442,8 +611,12 @@ def verify_clearance(
             "AttestedAdmissionConfig has no trust_root; cannot verify clearance"
         )
 
+    if not isinstance(blob, (bytes, bytearray)):
+        raise MalformedClearance(f"clearance fetcher returned {type(blob).__name__}, not bytes")
+    if len(blob) > MAX_CLEARANCE_BYTES:
+        raise MalformedClearance(f"clearance document is larger than {MAX_CLEARANCE_BYTES} bytes")
     try:
-        text = blob.decode("utf-8", errors="strict").strip()
+        text = bytes(blob).decode("utf-8", errors="strict").strip()
     except UnicodeDecodeError as exc:
         raise MalformedClearance("clearance bytes are not valid UTF-8") from exc
     parts = text.split(".")
@@ -455,15 +628,21 @@ def verify_clearance(
         header = json.loads(_b64url_decode(header_b64))
         payload = json.loads(_b64url_decode(payload_b64))
         signature = _b64url_decode(sig_b64)
-    except (ValueError, json.JSONDecodeError) as exc:
-        raise MalformedClearance(f"clearance encoding invalid: {exc}") from exc
+    except (ValueError, json.JSONDecodeError, RecursionError) as exc:
+        # RecursionError: a deeply nested header or payload (0.11.0; it escaped until then).
+        raise MalformedClearance(f"clearance encoding invalid: {type(exc).__name__}") from exc
 
     if not isinstance(header, dict):
         raise MalformedClearance("clearance header is not a JSON object")
     if not isinstance(payload, dict):
         raise MalformedClearance("clearance payload is not a JSON object")
 
-    public_key = _load_pubkey(cfg.trust_root)
+    if "crit" in header:
+        # RFC 7515 4.1.11: a recipient that does not understand a listed extension must
+        # reject the JWS. This verifier understands none.
+        raise MalformedClearance("clearance header 'crit' names extensions this verifier lacks")
+    public_key = _load_pubkey(cfg.trust_root, header)
+    _check_alg(header, public_key)
     signed = f"{header_b64}.{payload_b64}".encode("ascii")
     _verify_signature(public_key, signed, signature)
 
@@ -528,6 +707,7 @@ def _verdict(
     reason: str,
     fingerprint: str | None,
     warn: bool,
+    key_id: str | None = None,
 ) -> ReceiptVerdict:
     """Build the per-decision :class:`ReceiptVerdict`.
 
@@ -540,7 +720,9 @@ def _verdict(
         guard="mcp_attested_admission",
         verdict=kind,
         tool_name=f"{server_id}:{tool_name}",
-        detail=f"reason={reason}; clearance_fp={fingerprint or '<none>'}",
+        detail=(
+            f"reason={reason}; clearance_fp={fingerprint or '<none>'}; key_id={key_id or '<none>'}"
+        ),
     )
 
 
@@ -576,6 +758,7 @@ def admit_tool(
         config is in ``WARN`` mode.
     """
     warn_mode = cfg.enforcement_mode == "WARN"
+    key_id = cfg.trust_root.key_id if cfg.trust_root is not None else None
 
     if clearance is None:
         reason = (
@@ -597,6 +780,7 @@ def admit_tool(
                 reason=reason,
                 fingerprint=None,
                 warn=warn_mode,  # the "would-have-denied" case
+                key_id=key_id,
             ),
         )
 
@@ -619,6 +803,7 @@ def admit_tool(
                 reason=reason,
                 fingerprint=clearance.fingerprint,
                 warn=warn_mode,
+                key_id=key_id,
             ),
         )
 
@@ -638,6 +823,7 @@ def admit_tool(
                 reason=reason,
                 fingerprint=clearance.fingerprint,
                 warn=warn_mode,
+                key_id=key_id,
             ),
         )
 
@@ -655,6 +841,7 @@ def admit_tool(
             reason="admitted_by_allowlist",
             fingerprint=clearance.fingerprint,
             warn=False,
+            key_id=key_id,
         ),
     )
 
@@ -685,14 +872,21 @@ def admit_server_tool(
     try:
         blob = fetcher(server_url, cfg.clearance_well_known_path)
         clearance = verify_clearance(blob, cfg)
-    except ClearanceVerificationError as exc:
-        err = exc
+    except Exception as exc:
+        # Every input ends in a decision (0.11.0): a custom fetcher's own exception, or a
+        # bug in a verifier branch, is a failed verification, named by its type only. Until
+        # 0.11.0 anything but a ClearanceVerificationError escaped, in WARN mode too.
+        err = (
+            exc
+            if isinstance(exc, ClearanceVerificationError)
+            else ClearanceVerificationError(f"clearance check raised {type(exc).__name__}")
+        )
         logger.warning(
             "attested_admission.verification_failed",
             server_url=server_url,
             server_id=server_id,
             error_type=type(exc).__name__,
-            error=str(exc),
+            error=str(err),
             mode=cfg.enforcement_mode,
         )
 
@@ -715,6 +909,7 @@ __all__ = [
     "DEFAULT_CLOCK_SKEW",
     "DEFAULT_MAX_AGE",
     "DEFAULT_WELL_KNOWN_PATH",
+    "MAX_CLEARANCE_BYTES",
     "AdmissionDecision",
     "AdmittedClearance",
     "AttestedAdmissionConfig",
@@ -726,6 +921,7 @@ __all__ = [
     "MissingClearance",
     "ToolNotAdmitted",
     "TrustRoot",
+    "TrustRootError",
     "admit_server_tool",
     "admit_tool",
     "verify_clearance",

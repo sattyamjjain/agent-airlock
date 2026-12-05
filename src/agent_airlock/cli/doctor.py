@@ -5,6 +5,11 @@ Scans a codebase for security issues and suggests improvements:
 - Unsafe patterns (**kwargs, subprocess.shell)
 - Missing Airlock imports
 - Potential secret exposure
+
+Since 0.11.0 it also reports the interpreter's cryptography environment
+(:func:`crypto_environment`): the Python and ``cryptography`` versions, whether that
+``cryptography`` can sign and verify ML-DSA, and which OpenSSL the stdlib ``ssl`` module
+links. The environment never changes the exit code.
 """
 
 from __future__ import annotations
@@ -12,8 +17,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .._log import structlog
+from .._pq import MLDSA_UNAVAILABLE, mldsa_available
 
 logger = structlog.get_logger("agent-airlock.cli.doctor")
 
@@ -30,6 +37,101 @@ class Issue:
     suggestion: str | None = None
 
 
+#: The first OpenSSL release whose default TLS groups put X25519MLKEM768 first.
+_OPENSSL_PQ_DEFAULT = (3, 5)
+
+_PQ_TLS_YES = (
+    "this interpreter's ssl module offers the X25519MLKEM768 hybrid key exchange by default "
+    "on outbound TLS (OpenSSL 3.5+) unless a system crypto policy overrides it"
+)
+_PQ_TLS_NO = (
+    "this interpreter's ssl module does not offer the X25519MLKEM768 hybrid key exchange "
+    "by default (OpenSSL older than 3.5)"
+)
+
+
+@dataclass(frozen=True)
+class CryptoEnvironment:
+    """The interpreter's cryptography, as :func:`crypto_environment` found it.
+
+    ``ssl_hybrid_pq_key_exchange`` is a heuristic read from the linked OpenSSL version, not
+    a handshake: a system crypto policy or the host's own ``SSLContext`` settings can change
+    the groups offered, and it is None for a library other than OpenSSL (LibreSSL numbers
+    its versions differently).
+    """
+
+    python_version: str
+    cryptography_version: str | None
+    mldsa_available: bool
+    ssl_openssl_version: str
+    ssl_openssl_version_info: tuple[int, ...]
+
+    @property
+    def ssl_openssl_3_5_or_newer(self) -> bool:
+        return tuple(self.ssl_openssl_version_info[:2]) >= _OPENSSL_PQ_DEFAULT
+
+    @property
+    def ssl_hybrid_pq_key_exchange(self) -> bool | None:
+        if not self.ssl_openssl_version.startswith("OpenSSL "):
+            return None
+        return self.ssl_openssl_3_5_or_newer
+
+    @property
+    def ssl_hybrid_pq_key_exchange_note(self) -> str:
+        offered = self.ssl_hybrid_pq_key_exchange
+        if offered is None:
+            return (
+                f"unknown: this interpreter's ssl module links {self.ssl_openssl_version!r}, "
+                "whose default key exchange this check does not read"
+            )
+        return _PQ_TLS_YES if offered else _PQ_TLS_NO
+
+    def to_dict(self) -> dict[str, Any]:
+        """The JSON report's ``environment`` object."""
+        return {
+            "python_version": self.python_version,
+            "cryptography_version": self.cryptography_version,
+            "mldsa_available": self.mldsa_available,
+            "ssl_openssl_version": self.ssl_openssl_version,
+            "ssl_openssl_3_5_or_newer": self.ssl_openssl_3_5_or_newer,
+            "ssl_hybrid_pq_key_exchange": self.ssl_hybrid_pq_key_exchange,
+            "ssl_hybrid_pq_key_exchange_note": self.ssl_hybrid_pq_key_exchange_note,
+        }
+
+
+def crypto_environment() -> CryptoEnvironment:
+    """Gather the cryptography facts ``airlock doctor`` reports.
+
+    ``cryptography`` is optional (the ``[crypto]`` extra): a failed import is reported as
+    not installed. The ML-DSA answer is :func:`agent_airlock._pq.mldsa_available`, the same
+    probe every ML-DSA path asks; it reads ``cryptography``'s own backend, which may be a
+    different OpenSSL from the one the stdlib ``ssl`` module links.
+    """
+    import platform
+
+    try:
+        import cryptography
+    except ImportError:
+        cryptography_version: str | None = None
+    else:
+        cryptography_version = str(getattr(cryptography, "__version__", "unknown"))
+    openssl_info: tuple[int, ...] = ()
+    try:
+        import ssl
+    except ImportError:  # an interpreter built without OpenSSL
+        openssl_version = "none (no ssl module)"
+    else:
+        openssl_version = ssl.OPENSSL_VERSION
+        openssl_info = tuple(int(part) for part in ssl.OPENSSL_VERSION_INFO)
+    return CryptoEnvironment(
+        python_version=platform.python_version(),
+        cryptography_version=cryptography_version,
+        mldsa_available=mldsa_available(),
+        ssl_openssl_version=openssl_version,
+        ssl_openssl_version_info=openssl_info,
+    )
+
+
 @dataclass
 class DoctorReport:
     """Report from the doctor scan."""
@@ -38,6 +140,8 @@ class DoctorReport:
     files_scanned: int = 0
     protected_tools: int = 0
     unprotected_tools: int = 0
+    #: The interpreter's cryptography (0.11.0): :func:`doctor` fills it, a bare report has None.
+    environment: CryptoEnvironment | None = None
 
     @property
     def has_errors(self) -> bool:
@@ -234,6 +338,7 @@ def doctor(path: str = ".", output_format: str = "text") -> DoctorReport:
     """
     scanner = DoctorScanner(Path(path))
     report = scanner.scan()
+    report.environment = crypto_environment()
 
     if output_format == "text":
         _print_report(report)
@@ -244,7 +349,28 @@ def doctor(path: str = ".", output_format: str = "text") -> DoctorReport:
 
 
 def _print_report(report: DoctorReport) -> None:
-    """Print report in human-readable format."""
+    """Print report in human-readable format, then the crypto environment when known."""
+    _print_findings(report)
+    if report.environment is not None:
+        _print_environment(report.environment)
+
+
+def _print_environment(environment: CryptoEnvironment) -> None:
+    """Print the "Crypto environment" section."""
+    print("\n=== Crypto environment ===\n")
+    print(f"Python: {environment.python_version}")
+    print(f"cryptography: {environment.cryptography_version or 'not installed'}")
+    mldsa = "yes" if environment.mldsa_available else f"no ({MLDSA_UNAVAILABLE})"
+    print(f"ML-DSA in cryptography's backend: {mldsa}")
+    print(f"ssl module links: {environment.ssl_openssl_version}")
+    print(
+        "Hybrid post-quantum TLS key exchange (heuristic): "
+        f"{environment.ssl_hybrid_pq_key_exchange_note}"
+    )
+
+
+def _print_findings(report: DoctorReport) -> None:
+    """Print the scan's counts and issues."""
     print("\n=== Airlock Doctor Report ===\n")
 
     print(f"Files scanned: {report.files_scanned}")
@@ -298,7 +424,7 @@ def _print_json_report(report: DoctorReport) -> None:
     """Print report in JSON format."""
     import json
 
-    data = {
+    data: dict[str, Any] = {
         "files_scanned": report.files_scanned,
         "protected_tools": report.protected_tools,
         "unprotected_tools": report.unprotected_tools,
@@ -316,6 +442,8 @@ def _print_json_report(report: DoctorReport) -> None:
         "has_errors": report.has_errors,
         "has_warnings": report.has_warnings,
     }
+    if report.environment is not None:
+        data["environment"] = report.environment.to_dict()
 
     print(json.dumps(data, indent=2))
 

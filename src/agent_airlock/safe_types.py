@@ -1338,8 +1338,10 @@ class UnsafeDeserializationGuard:
         )
         if verdict is UnsafeDeserializationVerdict.DENY_UNAUTHENTICATED_TRANSPORT:
             hints.append(
-                f"Declare an authenticated + TLS transport in the "
-                f"{self._transport_key!r} argument before sending serialized objects."
+                f"Have the host declare an authenticated + TLS transport in the call's "
+                f"context metadata under {self._transport_key!r} (for example "
+                f"{{'authenticated': True, 'tls': True}}) before sending serialized "
+                f"objects; a tool argument does not count."
             )
         if self._advisory_url:
             hints.append(f"See: {self._advisory_url}")
@@ -1425,9 +1427,10 @@ class UnsafeDeserializationGuard:
     def _declares_authenticated_transport(meta: Any) -> bool:
         """True iff the declaration ``meta`` asserts an authenticated + TLS transport.
 
-        Accepts the transport metadata as a mapping (truthy
-        ``authenticated``/``auth`` AND ``tls``/``encrypted`` keys) or as an
-        object exposing the same as attributes.
+        Accepts the transport metadata as a mapping (``authenticated``/``auth`` AND
+        ``tls``/``encrypted`` keys) or as an object exposing the same as attributes.
+        Each must be the boolean ``True`` (0.11.0): until then any truthy value counted,
+        so ``{"authenticated": "no", "tls": "no"}`` declared an authenticated TLS transport.
         """
         if meta is None:
             return False
@@ -1437,6 +1440,6 @@ class UnsafeDeserializationGuard:
                 return meta.get(key)
             return getattr(meta, key, None)
 
-        authenticated = bool(_get("authenticated") or _get("auth"))
-        tls = bool(_get("tls") or _get("encrypted"))
+        authenticated = _get("authenticated") is True or _get("auth") is True
+        tls = _get("tls") is True or _get("encrypted") is True
         return authenticated and tls

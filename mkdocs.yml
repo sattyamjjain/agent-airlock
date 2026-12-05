@@ -101,6 +101,7 @@ nav:
     - Secrets in tool arguments: guide/argument-secrets.md
     - Tool-definition pins: guide/tool-definition-pins.md
     - OAuth metadata binding: guide/oauth-issuer.md
+    - Post-quantum signatures and checks: guide/post-quantum.md
   - API Reference:
     - Airlock Decorator: api/airlock.md
     - Configuration: api/config.md
@@ -160,7 +161,9 @@ nav:
     - Egress bench: cli/egress-bench.md
   - Observability:
     - OTel Semantic Conventions: observability/semconv.md
-  - Security: SECURITY.md
+  - Security:
+    - Best practices: SECURITY.md
+    - Cryptography: security/cryptography.md
   - Contributing: https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md
   - Changelog: changelog.md
 

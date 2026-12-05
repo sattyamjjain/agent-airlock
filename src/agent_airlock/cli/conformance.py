@@ -21,7 +21,7 @@ import sys
 from typing import Any
 
 from ..conformance.art12 import export_evidence_bundle, render_coverage_table
-from ..conformance.decision_log import DecisionLog, DecisionLogError
+from ..conformance.decision_log import CHECKPOINT_KEY_MIN_BYTES, DecisionLog, DecisionLogError
 from ..mcp_spec._versions import SUPPORTED_PROTOCOL_VERSIONS
 from ..mcp_spec.conformance import format_report, run_conformance
 
@@ -39,7 +39,8 @@ def _open_log(args: argparse.Namespace, *, verify_on_load: bool) -> DecisionLog:
     The key is read from the environment so it stays out of argv and shell history.
 
     Raises:
-        DecisionLogError: The variable is named but not set, or the chain does not verify.
+        DecisionLogError: The variable is named but not set, holds fewer than 32 bytes
+            (encoded), or the chain does not verify.
     """
     key: bytes | None = None
     if args.checkpoint_key_env:
@@ -47,6 +48,11 @@ def _open_log(args: argparse.Namespace, *, verify_on_load: bool) -> DecisionLog:
         if not value:
             raise DecisionLogError(f"--checkpoint-key-env {args.checkpoint_key_env} is not set")
         key = value.encode("utf-8")
+        if len(key) < CHECKPOINT_KEY_MIN_BYTES:
+            raise DecisionLogError(
+                f"--checkpoint-key-env {args.checkpoint_key_env} is shorter than "
+                f"{CHECKPOINT_KEY_MIN_BYTES} bytes"
+            )
     return DecisionLog(args.log, verify_on_load=verify_on_load, checkpoint_key=key)
 
 

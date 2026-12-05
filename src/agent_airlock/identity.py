@@ -11,8 +11,9 @@ engine trusts a value that the policy is supposed to gate.
 This module ships **opt-in** ed25519 signing. The hard constraint is
 *no behavior change by default*. Existing callers who pass an
 unsigned :class:`AgentIdentity` to :class:`SecurityPolicy.check`
-keep working. Only callers who configure a verifier on the policy
-trip the new check.
+keep working. Nothing on the ``@Airlock`` call path verifies a signed
+identity yet: no policy field or hook calls :func:`verify_identity`, so a
+caller that needs the check calls it before building the context.
 
 Surface
 -------

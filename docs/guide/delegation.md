@@ -53,6 +53,7 @@ parent)` says what it could not prove. The rules:
 | `rate_limit_mode`, `rate_limit_scope` | `"all"` if the parent's is; `"policy"` (one bucket for every agent) if the parent's is |
 | `require_agent_id`, `allowed_roles` | on if the parent's is; the child's roles are among the parent's |
 | re-authorization | on if the parent's is, at a threshold no higher |
+| `require_pq_key_exchange` | on if the parent's is (0.11.0) |
 | escalations | every parent rule is kept; the child's approver, channel and ledger are the parent's or none; no standing grant admits what the parent's do not |
 | call budget | no looser than the parent's: calls per run, amplification ratio and `max_wall_seconds`, and `max_sessions` no lower |
 | every other field | the parent's own object |
@@ -86,7 +87,10 @@ decision record; a refusal there names the policy `DelegationCeiling`. An escala
 ceiling goes to that policy's approver.
 
 The ceiling applies the policy's tool lists, identity, time windows, rate limits,
-escalations, re-authorization and call budget. Its other fields (shell commands, data flow,
+escalations, re-authorization and call budget, and (step 2.2, since 0.11.0) its
+`require_pq_key_exchange`: a call in the child's run needs the host's post-quantum
+transport declaration whenever a policy on the chain asks for it, whatever the tool's own
+policy says. Its other fields (shell commands, data flow,
 capabilities, the guards) must be the parent's, and the tool's own policy applies them as
 before.
 

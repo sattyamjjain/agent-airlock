@@ -155,19 +155,20 @@ redis = [
     "redis>=5.0,<9.0",
     "fakeredis[lua]>=2.20",
 ]
-# Ed25519 SignedAgentIdentity (v0.7.0+, #33).
-# Install with: pip install "agent-airlock[crypto]"
-# `cryptography` is the canonical Python ed25519 implementation.
+# Ed25519 SignedAgentIdentity (v0.7.0+, #33) and, since 0.11.0, ML-DSA (FIPS 204)
+# signing for `airlock attest`. Install with: pip install "agent-airlock[crypto]"
+# 48.0 is the first release whose PyPI wheels expose ML-DSA (bundled OpenSSL 3.5+);
+# a build against an older OpenSSL still lacks it, so `_pq.mldsa_available()` decides.
 crypto = [
-    "cryptography>=42.0",
+    "cryptography>=48",
 ]
 # MCP Attested Tool-Server Admission (v0.8.10+, RFC arXiv:2605.24248).
 # Install with: pip install "agent-airlock[attested]"
-# Pulls `cryptography` for offline Ed25519 / RSA-PSS verification of
-# JWS-compact clearance assertions. Same lower bound as [crypto]; the
+# Pulls `cryptography` for offline Ed25519 / RSA-PSS / ML-DSA (0.11.0) verification
+# of JWS-compact clearance assertions. Same lower bound as [crypto]; the
 # two extras can be installed independently or together — pip dedupes.
 attested = [
-    "cryptography>=42.0",
+    "cryptography>=48",
 ]
 # PydanticAI canonical-leg adapter (v0.7.1+, ADD-1 2026-05-04).
 # Install with: pip install "agent-airlock[pydantic-ai]"

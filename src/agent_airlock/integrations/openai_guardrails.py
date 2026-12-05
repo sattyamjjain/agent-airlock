@@ -126,8 +126,9 @@ class PolicyGuardrail(InputGuardrail):
     window that could not be parsed allowed the call, and patterns other than a trailing
     ``*`` were compared literally, so ``denied_tools=["*_file"]`` denied nothing.
 
-    Identity, roles, escalation, capabilities and budgets are not checked here: the
-    guardrail has no caller identity. They are enforced on the tool itself when it is
+    Identity, roles, escalation, capabilities, budgets and the post-quantum transport
+    requirement (``require_pq_key_exchange``) are not checked here: the guardrail has no
+    caller identity or call context. They are enforced on the tool itself when it is
     wrapped with ``Airlock`` (``AirlockGuardrails.secure_tool``).
     """
 

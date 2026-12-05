@@ -1,4 +1,4 @@
-.PHONY: help test test-live coverage lint format bench benchmark test-badge egress-bench check-links check-docs-api check-docs check-changelog check-changelog-release check-benchmark-freshness check-benchmark-freshness-release check-registry-parity check-registry-parity-distance verify-corpus check-cve-catalog
+.PHONY: help test test-live coverage lint format bench benchmark test-badge egress-bench check-links check-docs-api check-docs check-changelog check-changelog-release check-benchmark-freshness check-benchmark-freshness-release check-registry-parity check-registry-parity-distance verify-corpus check-cve-catalog check-crypto-inventory
 
 help:
 	@echo "Targets:"
@@ -15,6 +15,7 @@ help:
 	@echo "  check-links             Dead relative-link gate (every authored .md; docs/ pages link inside docs/)"
 	@echo "  check-docs-api          Docs and example code must use agent_airlock API that exists"
 	@echo "  check-cve-catalog       docs/cves/index.md matches the tests/cves/ suite"
+	@echo "  check-crypto-inventory  docs/security/cryptography.md and the CBOM match src/agent_airlock's crypto use"
 	@echo "  check-docs              mkdocs build --strict, built outside the tree (needs the [docs] extra)"
 	@echo "  check-changelog         Drift gate (fails on any [Unreleased] entry while the version is a plain X.Y.Z)"
 	@echo "  check-changelog-release Pre-tag gate (fails if [Unreleased] is empty; this repo's release flow never passes it)"
@@ -73,6 +74,13 @@ check-docs-api:
 # unnoticed. This is the gate the docs already promised.
 check-cve-catalog:
 	python3 scripts/gen_cve_catalog.py --check
+
+# docs/security/cryptography.md and docs/security/cbom.cdx.json are generated from an AST walk
+# of src/agent_airlock. The check also fails on a module that uses cryptography with no
+# PURPOSE line in the script, a PURPOSE line for one that uses none, and a primitive the
+# script cannot classify. Regenerate with `python3 scripts/gen_crypto_inventory.py --write`.
+check-crypto-inventory:
+	python3 scripts/gen_crypto_inventory.py --check
 
 # The CI 'docs' job runs `mkdocs build --strict`, where a link that leaves the docs/
 # tree is a warning and a warning is a failure. `make check-links` now refuses such a

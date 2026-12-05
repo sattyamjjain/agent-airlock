@@ -1,7 +1,15 @@
 """``airlock attest`` CLI (v0.5.8+).
 
 Subcommands:
-    verify <envelope-path>     Verify a saved envelope JSON file.
+    verify <envelope-path>          Verify a saved envelope JSON file.
+    receipt emit                    Sign and write a run receipt.
+    receipt verify <receipt-path>   Verify a saved receipt.
+
+Each one needs a key flag: ``--key-file``, ``--env-var`` or ``--kms-stub`` (HMAC-SHA256),
+or ``--mldsa-private-key`` (emit) / ``--mldsa-public-key`` (the two verify commands).
+Since 0.11.0 there is no default key: without one the command exits 2 (until then it fell
+back to the public dev-only stub key). A malformed input file or an unusable key exits 1
+with a ``FAIL:`` line, not a traceback.
 """
 
 from __future__ import annotations
@@ -17,9 +25,13 @@ from ..attest import (
     EnvSigner,
     FileSigner,
     KMSStubSigner,
+    MLDSASigner,
+    MLDSAVerifier,
+    Receipt,
+    ReceiptFormatError,
     ReceiptVerdict,
-    ReceiptVerificationError,
     Signer,
+    Verifier,
     build_receipt,
     derive_contract_from_verdicts,
     receipt_from_json,
@@ -27,43 +39,128 @@ from ..attest import (
     verify_envelope,
     verify_receipt,
 )
+from ..exceptions import AirlockError
+
+_SIGN_FLAGS = "--key-file, --env-var, --kms-stub or --mldsa-private-key"
+_VERIFY_FLAGS = "--key-file, --env-var, --kms-stub or --mldsa-public-key"
+
+#: What parsing a hostile or truncated JSON file can raise beyond the format errors.
+_MALFORMED = (ValueError, KeyError, TypeError, AttributeError, RecursionError)
 
 
-def _load(path: Path) -> AttestationEnvelope:
-    return AttestationEnvelope.from_dict(json.loads(path.read_text(encoding="utf-8")))
+class _UsageError(AirlockError):
+    """A missing or contradictory flag: exit 2, as argparse does."""
+
+
+def _load_envelope(path: Path) -> AttestationEnvelope:
+    try:
+        return AttestationEnvelope.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    except AttestationVerificationError:
+        raise
+    except _MALFORMED as exc:
+        raise AttestationVerificationError(
+            f"{path} is not a readable envelope ({type(exc).__name__})"
+        ) from exc
+
+
+def _load_receipt(path: Path) -> Receipt:
+    try:
+        return receipt_from_json(path.read_text(encoding="utf-8"))
+    except ReceiptFormatError:
+        raise
+    except _MALFORMED as exc:
+        raise ReceiptFormatError(
+            f"{path} is not a readable receipt ({type(exc).__name__})"
+        ) from exc
+
+
+def _hmac_keys(args: argparse.Namespace) -> list[Signer]:
+    """The HMAC signers the flags name, each key read once now.
+
+    ``FileSigner`` and ``EnvSigner`` read their key lazily, so a missing, unset or short
+    key would otherwise surface only as "no signer matched". Reading it here turns it into
+    an error that names the key.
+    """
+    if args.keyid and not (args.key_file or args.env_var):
+        raise _UsageError(
+            "--keyid names the --key-file or --env-var key; --kms-stub's keyid is fixed and "
+            "an ML-DSA keyid is derived from the public key"
+        )
+    keys: list[Signer] = []
+    if args.key_file:
+        keys.append(FileSigner(keyid=args.keyid or "file", key_path=Path(args.key_file)))
+    if args.env_var:
+        keys.append(EnvSigner(keyid=args.keyid or "env", env_var=args.env_var))
+    if args.kms_stub:
+        keys.append(KMSStubSigner())
+    for key in keys:
+        key.sign(b"")
+    return keys
+
+
+def _build_verifiers(args: argparse.Namespace) -> list[Verifier]:
+    """Every key the verify flags name; none is a usage error, never a default key."""
+    if not (args.key_file or args.env_var or args.kms_stub or args.mldsa_public_key):
+        raise _UsageError(f"no verification key given: pass {_VERIFY_FLAGS}")
+    verifiers: list[Verifier] = list(_hmac_keys(args))
+    if args.mldsa_public_key:
+        verifiers.append(MLDSAVerifier(Path(args.mldsa_public_key)))
+    return verifiers
+
+
+def _build_signer(args: argparse.Namespace) -> Signer:
+    """The one key ``receipt emit`` signs with: a receipt holds one signature."""
+    given = [
+        flag
+        for flag, value in (
+            ("--key-file", args.key_file),
+            ("--env-var", args.env_var),
+            ("--kms-stub", args.kms_stub),
+            ("--mldsa-private-key", args.mldsa_private_key),
+        )
+        if value
+    ]
+    if not given:
+        raise _UsageError(f"no signing key given: pass one of {_SIGN_FLAGS}")
+    if len(given) > 1:
+        raise _UsageError(f"a receipt holds one signature: pass one of {', '.join(given)}")
+    if args.mldsa_private_key:
+        if args.keyid:
+            raise _UsageError("--keyid does not apply to an ML-DSA key: its keyid is derived")
+        return MLDSASigner(Path(args.mldsa_private_key))
+    return _hmac_keys(args)[0]
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    envelope = _load(Path(args.envelope_path))
-    signers: list[Signer] = []
-    if args.key_file:
-        signers.append(FileSigner(keyid=args.keyid or "file", key_path=Path(args.key_file)))
-    if args.env_var:
-        signers.append(EnvSigner(keyid=args.keyid or "env", env_var=args.env_var))
-    if args.kms_stub:
-        signers.append(KMSStubSigner())
-    if not signers:
-        signers.append(KMSStubSigner())
-    try:
-        signer = verify_envelope(envelope, signers)
-    except AttestationVerificationError as exc:
-        print(f"FAIL: {exc}", file=sys.stderr)
-        return 1
-    print(f"OK: envelope verified by {signer.keyid!r}")
+    verifiers = _build_verifiers(args)
+    envelope = _load_envelope(Path(args.envelope_path))
+    if args.require == "all":
+        verify_envelope(envelope, verifiers, require="all")
+        names = ", ".join(repr(v.keyid) for v in verifiers)
+        print(f"OK: envelope verified by every key: {names}")
+        return 0
+    verifier = verify_envelope(envelope, verifiers)
+    print(f"OK: envelope verified by {verifier.keyid!r}")
     return 0
 
 
-def _build_signers(args: argparse.Namespace) -> list[Signer]:
-    signers: list[Signer] = []
-    if getattr(args, "key_file", None):
-        signers.append(FileSigner(keyid=args.keyid or "file", key_path=Path(args.key_file)))
-    if getattr(args, "env_var", None):
-        signers.append(EnvSigner(keyid=args.keyid or "env", env_var=args.env_var))
-    if getattr(args, "kms_stub", False):
-        signers.append(KMSStubSigner())
-    if not signers:
-        signers.append(KMSStubSigner())
-    return signers
+def _read_verdicts(path: Path) -> list[ReceiptVerdict]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except _MALFORMED as exc:
+        raise ReceiptFormatError(f"{path} is not readable JSON ({type(exc).__name__})") from exc
+    if not isinstance(raw, list):
+        raise ReceiptFormatError("verdicts JSON must be a list of objects")
+    return [
+        ReceiptVerdict(
+            guard=str(v.get("guard", "")),
+            verdict=str(v.get("verdict", "allow")),  # type: ignore[arg-type]
+            tool_name=str(v.get("tool_name", "")),
+            detail=str(v.get("detail", "")),
+        )
+        for v in raw
+        if isinstance(v, dict)
+    ]
 
 
 def _cmd_receipt_emit(args: argparse.Namespace) -> int:
@@ -76,23 +173,8 @@ def _cmd_receipt_emit(args: argparse.Namespace) -> int:
         )
         return 1
 
-    signers = _build_signers(args)
-    verdicts: list[ReceiptVerdict] = []
-    if args.verdicts_json:
-        raw = json.loads(Path(args.verdicts_json).read_text(encoding="utf-8"))
-        if not isinstance(raw, list):
-            print("verdicts JSON must be a list of objects", file=sys.stderr)
-            return 1
-        for v in raw:
-            if isinstance(v, dict):
-                verdicts.append(
-                    ReceiptVerdict(
-                        guard=str(v.get("guard", "")),
-                        verdict=str(v.get("verdict", "allow")),  # type: ignore[arg-type]
-                        tool_name=str(v.get("tool_name", "")),
-                        detail=str(v.get("detail", "")),
-                    )
-                )
+    signer = _build_signer(args)
+    verdicts = _read_verdicts(Path(args.verdicts_json)) if args.verdicts_json else []
 
     contract = None
     if getattr(args, "contract", False):
@@ -107,7 +189,7 @@ def _cmd_receipt_emit(args: argparse.Namespace) -> int:
         inputs_hash=args.inputs_hash,
         model_id=args.model_id,
         verdicts=verdicts,
-        signer=signers[0],
+        signer=signer,
         run_id=args.run_id,
         contract=contract,
     )
@@ -121,31 +203,54 @@ def _cmd_receipt_emit(args: argparse.Namespace) -> int:
 
 
 def _cmd_receipt_verify(args: argparse.Namespace) -> int:
-    signers = _build_signers(args)
-    receipt = receipt_from_json(Path(args.receipt_path).read_text(encoding="utf-8"))
-    try:
-        signer = verify_receipt(receipt, signers)
-    except ReceiptVerificationError as exc:
-        print(f"FAIL: {exc}", file=sys.stderr)
-        return 1
-    print(f"OK: receipt {receipt.run_id} verified by {signer.keyid!r}")
+    verifiers = _build_verifiers(args)
+    receipt = _load_receipt(Path(args.receipt_path))
+    verifier = verify_receipt(receipt, verifiers)
+    print(f"OK: receipt {receipt.run_id} verified by {verifier.keyid!r}")
     return 0
 
 
-def _add_signer_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--key-file", help="path to signing key bytes")
-    p.add_argument("--env-var", help="env var holding signing key")
-    p.add_argument("--kms-stub", action="store_true", help="use the dev KMS stub")
-    p.add_argument("--keyid", help="keyid override")
+def _add_signer_args(p: argparse.ArgumentParser, *, signs: bool) -> None:
+    p.add_argument("--key-file", help="HMAC-SHA256 key bytes from a file (at least 32 bytes)")
+    p.add_argument(
+        "--env-var", help="HMAC-SHA256 key from this environment variable (at least 32 bytes)"
+    )
+    p.add_argument(
+        "--kms-stub",
+        action="store_true",
+        help="the dev-only HMAC stub; its key is public, so it proves nothing",
+    )
+    p.add_argument("--keyid", help="keyid recorded for the --key-file / --env-var key")
+    if signs:
+        p.add_argument(
+            "--mldsa-private-key",
+            metavar="PATH",
+            help="sign with an ML-DSA private key (PKCS#8 PEM); needs agent-airlock[crypto]",
+        )
+    else:
+        p.add_argument(
+            "--mldsa-public-key",
+            metavar="PATH",
+            help="verify with an ML-DSA public key (SPKI PEM); needs agent-airlock[crypto]",
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="airlock attest")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_verify = sub.add_parser("verify", help="verify a DSSE attestation envelope")
+    p_verify = sub.add_parser("verify", help="verify a signed attestation envelope")
     p_verify.add_argument("envelope_path")
-    _add_signer_args(p_verify)
+    _add_signer_args(p_verify, signs=False)
+    p_verify.add_argument(
+        "--require",
+        choices=("any", "all"),
+        default="any",
+        help=(
+            "any: one valid signature from any given key (default); all: a valid signature "
+            "for every given key"
+        ),
+    )
     p_verify.set_defaults(func=_cmd_verify)
 
     p_receipt = sub.add_parser("receipt", help="agent-run receipts (Feature A / v0.6.0)")
@@ -173,16 +278,23 @@ def main(argv: list[str] | None = None) -> int:
             "embed in the contract's `assumes` list (requires --contract)"
         ),
     )
-    _add_signer_args(p_emit)
+    _add_signer_args(p_emit, signs=True)
     p_emit.set_defaults(func=_cmd_receipt_emit)
 
     p_rverify = receipt_sub.add_parser("verify", help="verify a saved receipt")
     p_rverify.add_argument("receipt_path")
-    _add_signer_args(p_rverify)
+    _add_signer_args(p_rverify, signs=False)
     p_rverify.set_defaults(func=_cmd_receipt_verify)
 
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except _UsageError as exc:
+        print(f"airlock attest: {exc}", file=sys.stderr)
+        return 2
+    except (AirlockError, OSError) as exc:
+        print(f"FAIL: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

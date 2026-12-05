@@ -28,6 +28,9 @@ class SecurityPolicy:
     require_agent_id: bool = False
     allowed_roles: list[str] = field(default_factory=list)
 
+    # The call's transport, as the host declares it
+    require_pq_key_exchange: bool = False  # V0.11.0
+
     # Capabilities
     capability_policy: CapabilityPolicy | None = None
 
@@ -70,6 +73,7 @@ class SecurityPolicy:
 | `time_restrictions` | `dict[str, str]` | Time windows per tool pattern (`"09:00-17:00"`) |
 | `require_agent_id` | `bool` | Refuse a call that carries no agent identity |
 | `allowed_roles` | `list[str]` | Refuse a call whose agent holds none of these roles; an anonymous call holds none |
+| `require_pq_key_exchange` | `bool` | With `True`, refuse a call whose host has not declared a post-quantum hybrid key exchange for its transport (step 2.2, `pq_key_exchange_required`): the host puts the group its connection negotiated on the call's context metadata as `transport.key_exchange`, and it must be one of `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM512`, `MLKEM768`, `MLKEM1024`, `mlkem768x25519-sha256`, `sntrup761x25519-sha512` or `sntrup761x25519-sha512@openssh.com`, in any case. A tool argument never counts. Airlock sees no TLS or SSH handshake, so it checks the declaration, not the connection. A delegation ceiling applies it too. A value that is not a `bool` raises `TypeError`. See [Post-quantum key exchange](../guide/policy.md#post-quantum-key-exchange-on-the-transport) |
 | `capability_policy` | `CapabilityPolicy \| None` | Checked against what a tool declares with `@requires(...)` |
 | `escalate_tools` | `dict[str, str]` | Tool patterns that need a human's approval, with the reason the approver sees |
 | `approver` | `Approver \| None` | Transport that asks the human. A matched escalation with no approver is refused. It runs in a worker thread and must answer within `escalation_timeout_seconds` (default 300): no answer in time is refused as `escalation_timeout`, and a later answer is dropped, so an approver must not act after its deadline. An answer that is not an `OversightResponse` with an `OversightVerdict` verdict (the string `"grant"`, `None`, an exception) is refused as `policy_indeterminate`. On an async tool the event loop keeps running while it decides, and an `async` approver is awaited |

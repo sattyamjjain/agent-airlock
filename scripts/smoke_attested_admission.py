@@ -116,8 +116,8 @@ CHILD_SMOKE_SCRIPT = textwrap.dedent(
         return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
-    def sign_clearance(priv: Ed25519PrivateKey, payload: dict) -> bytes:
-        header = {"alg": "EdDSA", "typ": "MCP-CLEARANCE"}
+    def sign_clearance(priv, payload: dict, alg: str = "EdDSA") -> bytes:
+        header = {"alg": alg, "typ": "MCP-CLEARANCE"}
         h = b64url(json.dumps(header, separators=(",", ":")).encode())
         p = b64url(json.dumps(payload, separators=(",", ":")).encode())
         sig = priv.sign(f"{h}.{p}".encode("ascii"))
@@ -207,6 +207,45 @@ CHILD_SMOKE_SCRIPT = textwrap.dedent(
         print(f"OK: deny  verdict={decision_no.verdict.verdict!r} "
               f"reason={decision_no.reason!r}")
         print("OK: tampered signature rejected by verify_clearance")
+
+        # 5. ML-DSA-65 (0.11.0): the installed wheel's backend verifies an ML-DSA
+        #    clearance, and a header alg that does not name the key is refused.
+        from agent_airlock._pq import mldsa_available
+        from cryptography.hazmat.primitives.asymmetric import mldsa
+
+        if not mldsa_available():
+            print("FAIL: the installed cryptography has no ML-DSA", file=sys.stderr)
+            return 1
+        ml = mldsa.MLDSA65PrivateKey.generate()
+        ml_cfg = mcp_attested_admission_defaults(
+            trust_root=TrustRoot(
+                key_id="smoke-mldsa",
+                mldsa_pem=ml.public_key().public_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PublicFormat.SubjectPublicKeyInfo,
+                ),
+            ),
+            enforcement_mode="ENFORCE",
+            max_clearance_age_days=30,
+        )
+        payload = {"iss": "https://mcp.smoke.test", "sub": "srv-smoke", "iat": now,
+                   "tools": ["read"]}
+        ml_blob = sign_clearance(ml, payload, alg="ML-DSA-65")
+        ml_decision = admit_tool(server_id="srv-smoke", tool_name="read",
+                                 clearance=verify_clearance(ml_blob, ml_cfg), cfg=ml_cfg)
+        if not ml_decision.admitted:
+            print(f"FAIL: ML-DSA clearance was denied: {ml_decision.reason}", file=sys.stderr)
+            return 1
+        try:
+            verify_clearance(sign_clearance(ml, payload, alg="EdDSA"), ml_cfg)
+        except Exception as exc:
+            if type(exc).__name__ != "MalformedClearance":
+                print(f"FAIL: alg mismatch raised {type(exc).__name__}", file=sys.stderr)
+                return 1
+        else:
+            print("FAIL: an EdDSA header over an ML-DSA root verified", file=sys.stderr)
+            return 1
+        print("OK: ML-DSA-65 clearance admitted; mismatched alg refused")
         return 0
 
 

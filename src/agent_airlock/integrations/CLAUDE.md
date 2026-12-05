@@ -155,6 +155,9 @@ vaccination in `../vaccine.py`; neither imports from here.
   raises `ImportError`. So do the adapters that wrap no tool: `google_adk_plugin` raises
   `GoogleADKMissingError`, while `openai_agents`, `openai_guardrails` and `langgraph`, which
   have no extra, raise a plain `ImportError` when a helper runs without the SDK.
+- **`claude_auto_memory`'s signing key has a 32-byte floor** (0.11.0): `AIRLOCK_MEMORY_HMAC_KEY`
+  shorter than 32 bytes, UTF-8 encoded, raises `MemoryProvenanceError` with a `reason` naming the
+  floor, never the key; until then any non-empty value signed and verified entries.
 - **`claude_auto_memory` refuses a tenant id that is not one directory under `/memory/`.**
   `_require_tenant_id` raises `AutoMemoryTenantIdError` at `AutoMemoryAccessPolicy`
   construction, in `consolidate_memory`, and again in `_check_scope`, because the dataclass is
