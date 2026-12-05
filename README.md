@@ -289,6 +289,8 @@ generated from YAML and byte-diffed in CI.
 | **MCP09 Shadow MCP Servers** | Attested tool-server admission, LAN unauthenticated-MCP guard | Partial |
 | **MCP10 Context Injection & Over-Sharing** | PII and secret sanitizer, workspace-scoped config, `ToolOutputTrustGuard` untrusted-data envelope | Partial |
 
+Also mapped, with what each leaves out: the [OWASP LLM Top 10 (2026)](docs/owasp-llm-top-10-coverage.md) and [AIUC-1](docs/compliance/aiuc-1.md).
+
 ## CLI
 
 ### One CLI: `airlock <command>` (since v0.8.56)
