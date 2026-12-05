@@ -416,7 +416,14 @@ Fields with no value are left out. A refusal's record names the rule that refuse
 (`rule_id`: a deny or escalation pattern, a violation type, else the block reason) and the
 call-path layer it sits in (`policy_layer`), since 0.10.29. The refusal the model reads
 carries neither: a deny or escalation pattern is the operator's, and quoting it helps a
-search for a name the pattern misses. `agent_id` and `session_id` come from the context a run
+search for a name the pattern misses. Since 0.12.0 a record also says who approved the call
+(`approvals`: each approver answer with its verdict, the approver it named and the argument
+digest it was shown, each ledger claim and each standing grant), where the tool came from
+(`tool_origin`), the definition it was pinned at (`tool_definition_digest`) and the agents a
+delegated call came through (`delegation_chain`), each only when the call has it; origin and
+digest are read from the host's context metadata or the FastMCP integration, never from a
+tool argument. [`airlock audit summarize`](cli/audit-summarize.md) counts a log's records
+for a periodic review. `agent_id` and `session_id` come from the context a run
 wrapper carries as the tool's first argument (an object model JSON cannot have built, such
 as a framework's run context; see [Agent Identity](guide/policy.md#agent-identity)), or,
 when the call has none, from one set around it with `with AirlockContext(...)`. Argument
