@@ -73,8 +73,10 @@ PURPOSE: dict[str, str] = {
     "agent_airlock.attest.envelope": "SHA-256 of an attestation envelope's canonical payload.",
     "agent_airlock.attest.receipt": "SHA-256 of a receipt's canonical inputs.",
     "agent_airlock.attest.signer": (
-        "Signs and verifies `airlock attest` envelopes with HMAC-SHA-256, under a key read "
-        "from a file or the environment (or the development-only stub key)."
+        "Signs and verifies `airlock attest` envelopes and receipts with HMAC-SHA-256 under "
+        "a key of at least 32 bytes read from a file or the environment (or the "
+        "development-only stub key), and, since 0.11.0, with ML-DSA-44/65/87 under a PKCS#8 "
+        "private key, verifiable with the public key alone."
     ),
     "agent_airlock.conformance.decision_log": (
         "Hash-chains decision records with SHA-256 and signs checkpoints of the chain head "
@@ -112,8 +114,9 @@ PURPOSE: dict[str, str] = {
     ),
     "agent_airlock.mcp_proxy_guard": "Random MCP session ids.",
     "agent_airlock.mcp_spec.attested_admission": (
-        "Verifies tool-server clearances (JWS compact) against a pinned Ed25519 or RSA-PSS "
-        "key loaded from PEM or a JWK, and fingerprints each clearance with SHA-256."
+        "Verifies tool-server clearances (JWS compact) against a pinned Ed25519, RSA-PSS "
+        "(2,048 bits or more) or, since 0.11.0, ML-DSA-44/65/87 key loaded from PEM or a "
+        "JWK, and fingerprints each clearance with SHA-256."
     ),
     "agent_airlock.mcp_spec.manifest_only_mode": (
         "Signs and verifies registered stdio manifests with HMAC-SHA-256 under "
@@ -628,6 +631,29 @@ def _subsume(uses: dict[str, set[str]]) -> dict[str, set[str]]:
     return out
 
 
+#: ``agent_airlock._pq`` helpers that load or classify an ML-DSA key, so a module calling
+#: one signs or verifies ML-DSA through it (0.11.0). ``mldsa_available`` only asks whether
+#: the backend can, and the key-exchange names are lists, not primitives.
+_PQ_MLDSA_HELPERS = frozenset({"mldsa_alg_of", "mldsa_public_key_from_raw"})
+
+
+def _uses_pq_mldsa(tree: ast.AST) -> bool:
+    """Whether a module reaches ML-DSA through the ``_pq`` helpers (``from .._pq import``
+    one of :data:`_PQ_MLDSA_HELPERS`, or ``_pq.<helper>`` after ``from .. import _pq``)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level > 0 and node.module == "_pq":
+            if any(alias.name in _PQ_MLDSA_HELPERS for alias in node.names):
+                return True
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "_pq"
+            and node.attr in _PQ_MLDSA_HELPERS
+        ):
+            return True
+    return False
+
+
 def scan(source: Path = SOURCE) -> tuple[dict[str, ModuleUse], list[str]]:
     """Read every module under ``source``.
 
@@ -643,6 +669,8 @@ def scan(source: Path = SOURCE) -> tuple[dict[str, ModuleUse], list[str]]:
         reader = _Reader(use, _aliases(tree))
         reader.visit(tree)
         problems.extend(reader.problems)
+        if use.module != "agent_airlock._pq" and _uses_pq_mldsa(tree):
+            use.add(_MLDSA, "_pq ML-DSA helpers")
         use.uses = _subsume(use.uses)
         if use.uses:
             modules[use.module] = use

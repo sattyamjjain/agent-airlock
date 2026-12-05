@@ -344,3 +344,22 @@ class TestStaleOutputsFailTheCheck:
         assert bom["dependencies"] == [
             {"ref": "agent-airlock", "dependsOn": ["crypto/algorithm/sha3-256"]}
         ]
+
+
+class TestMLDSAThroughThePqHelpers:
+    """A module that loads or classifies an ML-DSA key through ``_pq`` uses ML-DSA (0.11.0)."""
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "from .._pq import mldsa_public_key_from_raw\n",
+            "from .. import _pq\n_pq.mldsa_alg_of(object())\n",
+        ],
+    )
+    def test_a_helper_call_records_ml_dsa(self, tmp_path: Path, body: str) -> None:
+        source = _tree(tmp_path, {"sub/verifier.py": body})
+        assert "ML-DSA" in _uses(source, "pkg.sub.verifier", {"pkg.sub.verifier": "verifies"})
+
+    def test_asking_whether_ml_dsa_is_available_records_nothing(self, tmp_path: Path) -> None:
+        source = _tree(tmp_path, {"sub/report.py": "from .._pq import mldsa_available\n"})
+        assert "pkg.sub.report" not in build(source, {}).modules

@@ -81,6 +81,34 @@
       "type": "cryptographic-asset"
     },
     {
+      "bom-ref": "crypto/algorithm/ml-dsa",
+      "cryptoProperties": {
+        "algorithmProperties": {
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "generic",
+          "primitive": "signature"
+        },
+        "assetType": "algorithm"
+      },
+      "evidence": {
+        "occurrences": [
+          {
+            "location": "src/agent_airlock/attest/signer.py"
+          },
+          {
+            "location": "src/agent_airlock/mcp_spec/attested_admission.py"
+          }
+        ]
+      },
+      "name": "ML-DSA",
+      "type": "cryptographic-asset"
+    },
+    {
       "bom-ref": "crypto/algorithm/ml-dsa-44",
       "cryptoProperties": {
         "algorithmProperties": {
@@ -259,6 +287,9 @@
             "location": "src/agent_airlock/attest/receipt.py"
           },
           {
+            "location": "src/agent_airlock/attest/signer.py"
+          },
+          {
             "location": "src/agent_airlock/conformance/decision_log.py"
           },
           {
@@ -341,6 +372,7 @@
       "dependsOn": [
         "crypto/algorithm/ed25519",
         "crypto/algorithm/hmac-sha-256",
+        "crypto/algorithm/ml-dsa",
         "crypto/algorithm/ml-dsa-44",
         "crypto/algorithm/ml-dsa-65",
         "crypto/algorithm/ml-dsa-87",
