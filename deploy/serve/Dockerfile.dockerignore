@@ -1,0 +1,4 @@
+# Only the wheel and the hash-locked requirements reach the serve image.
+*
+!dist/*.whl
+!deploy/serve/requirements.txt

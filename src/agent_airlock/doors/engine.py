@@ -1,0 +1,419 @@
+"""The decision engine every door shares: one tool call in, one verdict out (0.14.0).
+
+A door never runs the tool. For each tool it builds, once, an ``@Airlock``-wrapped proxy
+whose signature is the tool's contract (``contract.py``) and whose body only records the
+arguments it was handed. Checking a call is calling that proxy: every gate runs as it runs
+for a Python tool, and
+
+- a refusal (pre-execution, validation, anything ``_log_blocked`` logs) is ``deny``, with
+  the model-facing ``reason`` and ``fix_hints`` and the operator's ``rule_id`` and layer;
+- a call that reaches the body is ``allow``, or ``ask`` when the policy escalated it (an
+  escalated tool, a shell ask rule, a data-flow or irreversible-action approval) and names
+  no approver of its own: the engine's approver grants it provisionally, so
+  every later gate still runs, and the host asks the person (an ``ask`` is never returned
+  for a call a later gate would refuse);
+- the arguments the body received, when they differ from the call's (a secret masked, a
+  path rebound to where the check looked), come back as ``updated_arguments``.
+
+The caller's identity comes from the engine's configuration or the serve token's
+principal, never from the request. Audit records go to the state directory
+(``$AIRLOCK_STATE_DIR``, else ``$XDG_STATE_HOME/agent-airlock``, else
+``~/.local/state/agent-airlock``), never to the working directory a hook runs in.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import threading
+import uuid
+import weakref
+from collections import OrderedDict
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from .._log import structlog
+from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
+from ..context import AirlockContext, get_current_context
+from ..core import _REFUSAL_OBSERVER, Airlock
+from ..oversight import OversightRequest, OversightResponse, OversightVerdict
+from ..policy import SecurityPolicy
+from ..roles import ROLES_ATTRIBUTE
+from ..self_heal import AirlockResponse, handle_validation_error
+from .contract import ToolContract
+from .schema import CheckRequest, Verdict
+
+__all__ = ["DecisionEngine", "default_state_dir"]
+
+logger = structlog.get_logger("agent-airlock.doors.engine")
+
+#: How many tool contracts (and their wrapped proxies) one engine keeps, least recently
+#: used first out: a client sending many schemas cannot grow it without bound.
+MAX_CACHED_CONTRACTS = 512
+
+#: What the proxy's body returns: it never runs the tool.
+NOT_RUN = "airlock door: checked, not run"
+
+_CAPTURED: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "airlock_door_captured", default=None
+)
+_ASKED: ContextVar[list[OversightRequest] | None] = ContextVar("airlock_door_asked", default=None)
+_POLICY_USED: ContextVar[list[SecurityPolicy] | None] = ContextVar(
+    "airlock_door_policy", default=None
+)
+
+PolicySource = SecurityPolicy | Callable[..., SecurityPolicy | None]
+
+
+def default_state_dir() -> Path:
+    """Where a door keeps its audit log and pins: created owner-only on first use."""
+    configured = os.environ.get("AIRLOCK_STATE_DIR")
+    if configured:
+        base = Path(configured)
+    else:
+        xdg = os.environ.get("XDG_STATE_HOME")
+        base = (Path(xdg) if xdg else Path.home() / ".local" / "state") / "agent-airlock"
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return base
+
+
+class _DeferToHost:
+    """The approver a door installs when the policy names none: it grants provisionally
+    and records the escalation, so the verdict is ``ask`` and the host asks the person."""
+
+    def __call__(self, request: OversightRequest) -> OversightResponse:
+        asked = _ASKED.get()
+        if asked is None:
+            # Outside a door's check nothing would turn this grant into an ask.
+            return OversightResponse(
+                request_id=request.request_id,
+                verdict=OversightVerdict.DENY,
+                detail="no door is asking the host",
+                approver="airlock-door:deferred-to-host",
+            )
+        asked.append(request)
+        return OversightResponse(
+            request_id=request.request_id,
+            verdict=OversightVerdict.GRANT,
+            detail="deferred to the host, which asks the person",
+            approver="airlock-door:deferred-to-host",
+        )
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+
+
+class DecisionEngine:
+    """Decides tool calls described as ``airlock.check/v1`` requests.
+
+    Args:
+        policy: A ``SecurityPolicy``, or a resolver such as ``PolicyFile`` (called per check,
+            so a reloaded file applies to the next call).
+        config: The ``AirlockConfig`` the gates run under; its default audit path is moved
+            to the state directory. Left out, a policy-file resolver's ``[airlock]`` table
+            is used and followed across reloads.
+        agent_id: The caller's identity when the check names no principal.
+        agent_roles: The caller's roles, for a policy's role rules.
+        strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
+            enforce (the default), rather than drop the keyword.
+        state_dir: Overrides :func:`default_state_dir`; the audit log and tool pins live here.
+    """
+
+    def __init__(
+        self,
+        policy: PolicySource,
+        *,
+        config: AirlockConfig | None = None,
+        agent_id: str | None = None,
+        agent_roles: tuple[str, ...] = (),
+        strict_contracts: bool = True,
+        state_dir: Path | None = None,
+    ) -> None:
+        self._source = policy
+        self.agent_id = agent_id
+        self.agent_roles = tuple(agent_roles)
+        self._strict = strict_contracts
+        self.state_dir = state_dir or default_state_dir()
+        self._fixed_config = config is not None
+        self._config_from: AirlockConfig | None = (
+            None if self._fixed_config else self._file_config()
+        )
+        self.config = self._placed(config or self._config_from or AirlockConfig())
+        self._lock = threading.Lock()
+        self._tools: OrderedDict[tuple[str, str], tuple[ToolContract, Callable[..., Any]]] = (
+            OrderedDict()
+        )
+        self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy]] = {}
+
+    # -- configuration ------------------------------------------------------------------
+
+    def _placed(self, config: AirlockConfig) -> AirlockConfig:
+        """``config`` with its default audit log moved into the state directory."""
+        if config.audit_log_path is _DEFAULT_AUDIT_LOG_PATH:
+            return dataclasses.replace(config, audit_log_path=self.state_dir / "audit.jsonl")
+        return config
+
+    def _file_config(self) -> AirlockConfig | None:
+        """The ``[airlock]`` table of a policy-file resolver's last good load, if any."""
+        if isinstance(self._source, SecurityPolicy):
+            return None
+        config = getattr(self._source, "config", None)
+        return config if isinstance(config, AirlockConfig) else None
+
+    def _refresh_config(self) -> None:
+        """Follow a reloaded policy file's ``[airlock]`` table: the proxies are rebuilt
+        under it, so filesystem, network and other config settings apply after a reload
+        too. A config passed to the engine stays fixed."""
+        if self._fixed_config:
+            return
+        try:
+            self._current(None)  # a resolver reloads a changed file when called
+        except Exception:  # noqa: BLE001 - the call itself refuses a failing resolver
+            return
+        current = self._file_config()
+        if current is self._config_from:
+            return
+        with self._lock:
+            if current is not self._config_from:
+                self._config_from = current
+                self.config = self._placed(current or AirlockConfig())
+                self._tools.clear()
+                logger.info("door_config_reloaded")
+
+    def checks_paths(self) -> bool:
+        """Whether this engine's configuration checks filesystem paths (step 3), after
+        following a reloaded policy file: only then does where a relative path points
+        matter to a door."""
+        self._refresh_config()
+        return self.config.filesystem_policy is not None
+
+    # -- policy -------------------------------------------------------------------------
+
+    def policy_digest(self) -> str | None:
+        """The digest of the policy the next check would use (None: the resolver gave none)."""
+        source = self._current(None)
+        return source._compute_policy_digest() if source is not None else None
+
+    def _current(self, context: AirlockContext[Any] | None) -> SecurityPolicy | None:
+        if isinstance(self._source, SecurityPolicy):
+            return self._source
+        return self._source(context)
+
+    def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
+        source = self._current(context)
+        if source is None:
+            return None
+        used = _POLICY_USED.get()
+        if used is not None:
+            used.append(source)
+        return self._with_deferral(source)
+
+    def _with_deferral(self, source: SecurityPolicy) -> SecurityPolicy:
+        """``source``, or, when it names no approver of its own, a copy whose approver
+        defers to the host. One copy per source policy, sharing the source's runtime state
+        by reference (``SecurityPolicy._share_state``), so a resolver that alternates
+        between policies, or a reloaded one, never hands a call a fresh bucket."""
+        if source.approver is not None:
+            return source
+        with self._lock:
+            entry = self._derived.get(id(source))
+            if entry is not None and entry[0]() is source:
+                return entry[1]
+            derived = SecurityPolicy(**{**source._public_kwargs(), "approver": _DeferToHost()})
+            if source.is_frozen():
+                derived = derived.freeze()
+            derived._share_state(source)
+            self._derived = {k: v for k, v in self._derived.items() if v[0]() is not None}
+            self._derived[id(source)] = (weakref.ref(source), derived)
+            return derived
+
+    # -- tools --------------------------------------------------------------------------
+
+    def _tool(self, name: str, schema: Mapping[str, Any] | None) -> tuple[ToolContract, Any]:
+        contract = ToolContract.from_json_schema(name, schema, strict=self._strict)
+        key = (name, contract.digest)
+        with self._lock:
+            cached = self._tools.get(key)
+            if cached is not None:
+                self._tools.move_to_end(key)
+                return cached
+            wrapped = Airlock(policy=self._resolve, config=self.config)(self._body(contract))
+            self._tools[key] = (contract, wrapped)
+            while len(self._tools) > MAX_CACHED_CONTRACTS:
+                self._tools.popitem(last=False)
+            return contract, wrapped
+
+    @staticmethod
+    def _body(contract: ToolContract) -> Callable[..., Any]:
+        def body(**kwargs: Any) -> str:
+            captured = _CAPTURED.get()
+            if captured is not None:
+                call = get_current_context()
+                shadow = list(call._shadow_refusals) if call is not None else []
+                captured.append({"arguments": dict(kwargs), "shadow": shadow})
+            return NOT_RUN
+
+        proxy: Any = body
+        proxy.__name__ = contract.name
+        proxy.__qualname__ = contract.name
+        proxy.__signature__ = contract.signature
+        proxy.__annotations__ = {
+            name: param.annotation for name, param in contract.signature.parameters.items()
+        }
+        setattr(proxy, ROLES_ATTRIBUTE, dict(contract.roles))
+        return body
+
+    # -- checks -------------------------------------------------------------------------
+
+    def check(
+        self, request: CheckRequest | Mapping[str, Any], *, principal: str | None = None
+    ) -> Verdict:
+        """Decide one call.
+
+        Raises:
+            pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
+        """
+        if not isinstance(request, CheckRequest):
+            request = CheckRequest.model_validate(request)
+        self._refresh_config()
+        request_id = request.request_id or uuid.uuid4().hex
+        input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
+        try:
+            contract, wrapped = self._tool(request.tool.name, request.tool.input_schema)
+        except Exception as exc:  # noqa: BLE001 - a schema that does not build is refused
+            logger.error(
+                "door_contract_refused",
+                tool=request.tool.name,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            return Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason=f"AIRLOCK_BLOCK: tool {request.tool.name!r} has an input schema the "
+                "check cannot enforce, so the call is refused",
+                fix_hints=["The operator must fix the tool's input schema"],
+                block_reason="validation_error",
+                rule_id="contract",
+                policy_layer="contract",
+                retryable=False,
+                input_digest=input_digest,
+            )
+        try:
+            contract.check_extras(request.arguments)
+        except ValidationError as exc:
+            # Before the call: refused here, it spends no rate token and records no effect.
+            refusal = handle_validation_error(exc, contract.name)
+            return self._denied([refusal], request_id, input_digest, None)
+        try:
+            return self._run(request, contract, wrapped, request_id, input_digest, principal)
+        except Exception as exc:  # noqa: BLE001 - a check that failed never allows
+            logger.error("door_check_failed", tool=request.tool.name, error_type=type(exc).__name__)
+            return Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason="AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
+                fix_hints=["The operator can find the error in Airlock's log"],
+                block_reason="policy_indeterminate",
+                rule_id="door_error",
+                retryable=False,
+                input_digest=input_digest,
+            )
+
+    def _run(
+        self,
+        request: CheckRequest,
+        contract: ToolContract,
+        wrapped: Callable[..., Any],
+        request_id: str,
+        input_digest: str,
+        principal: str | None,
+    ) -> Verdict:
+        captured: list[dict[str, Any]] = []
+        asked: list[OversightRequest] = []
+        refusals: list[AirlockResponse] = []
+        used: list[SecurityPolicy] = []
+        tokens = (
+            _CAPTURED.set(captured),
+            _ASKED.set(asked),
+            _REFUSAL_OBSERVER.set(refusals),
+            _POLICY_USED.set(used),
+        )
+        metadata = dict(request.context.metadata)
+        if request.context.tool_call_id is not None:
+            metadata["tool_call_id"] = request.context.tool_call_id
+        try:
+            with AirlockContext(
+                agent_id=principal or self.agent_id,
+                roles=list(self.agent_roles),
+                session_id=request.context.session_id,
+                metadata=metadata,
+            ):
+                wrapped(**request.arguments)
+        finally:
+            for var, token in zip(
+                (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED), tokens, strict=True
+            ):
+                var.reset(token)  # type: ignore[attr-defined]
+        policy_digest = used[0]._compute_policy_digest() if used else None
+        if refusals or not captured:
+            return self._denied(refusals, request_id, input_digest, policy_digest)
+        received = contract.to_wire(captured[0]["arguments"])
+        sent = json.loads(json.dumps(request.arguments, default=str))
+        return Verdict(
+            request_id=request_id,
+            decision="ask" if asked else "allow",
+            reason=_ask_reason(asked) if asked else None,
+            updated_arguments=received if received != sent else None,
+            shadow_refusals=captured[0]["shadow"],
+            policy_digest=policy_digest,
+            input_digest=input_digest,
+        )
+
+    @staticmethod
+    def _denied(
+        refusals: list[AirlockResponse],
+        request_id: str,
+        input_digest: str,
+        policy_digest: str | None,
+    ) -> Verdict:
+        if not refusals:
+            # The body never ran and nothing was refused: a honeypot or an exception path
+            # answered instead. A door never allows what it could not see allowed.
+            return Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason="AIRLOCK_BLOCK: the call was not admitted",
+                block_reason="policy_indeterminate",
+                rule_id="door_not_admitted",
+                retryable=False,
+                policy_digest=policy_digest,
+                input_digest=input_digest,
+            )
+        refusal = refusals[-1]
+        return Verdict(
+            request_id=request_id,
+            decision="deny",
+            reason=refusal.error,
+            fix_hints=list(refusal.fix_hints),
+            block_reason=refusal.block_reason.value if refusal.block_reason else None,
+            rule_id=refusal.rule_id,
+            policy_layer=refusal.policy_layer,
+            retryable=refusal.retryable,
+            policy_digest=policy_digest,
+            input_digest=input_digest,
+        )
+
+
+def _ask_reason(asked: list[OversightRequest]) -> str:
+    tool = asked[0].tool_name
+    return f"Airlock asks for a person's approval before '{tool}' runs."

@@ -132,6 +132,9 @@ The `airlock` command ships with the package:
 | `airlock policy coverage` | Find tools admitted only because an allowlist is empty |
 | `airlock audit summarize` | Summarize an audit log for a periodic review |
 | `airlock conformance export` | Export an evidence bundle (EU AI Act Art. 12, or `--profile aiuc-1`) |
+| `airlock serve` | Decide tool calls for hooks, gateways and other languages (loopback or a Unix socket) |
+| `airlock hook --host <agent>` | A coding agent's pre-tool-use hook (Claude Code, Codex, Copilot, Cursor, Gemini CLI) |
+| `airlock check` | Decide one tool call: an `airlock.check/v1` request in, a verdict out |
 
 `airlock --help` lists every command.
 
@@ -140,7 +143,9 @@ The `airlock` command ships with the package:
 - Prompt injection is not detected. Airlock bounds what an injected agent can do through
   the calls it guards.
 - Only guarded calls are checked. A tool called without the decorator, or a file the agent
-  writes that something else runs later, is outside it.
+  writes that something else runs later, is outside it. The hook sees the calls its host
+  shows it: not a hosted tool the host runs itself, and on hosts without a fail-closed
+  setting, not a call made while the hook is failing.
 - `@Airlock(sandbox=True)` dispatches to E2B; Airlock does not isolate processes itself.
 
 Documentation: https://sattyamjjain.github.io/agent-airlock/

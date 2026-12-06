@@ -63,6 +63,10 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   own venv, so nothing is skipped silently (it replaced `safety`, which ran with
   `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
   comment giving the reason and a review date.
+- `plugin-validate` (0.14.0) — `claude plugin validate --strict` on `plugins/agent-airlock`
+  and the repository's marketplace, at a pinned stable `@anthropic-ai/claude-code` installed
+  with a SHA-pinned `setup-node`. The other hosts' bundles have no validator; their shape is
+  `tests/test_plugin_hooks_0_14_0.py`'s.
 - `version-tag-guard` (pushes to `main` only) — `check_version_tagged.py`,
   `check_changelog_heading.py`, `check_registry_parity.py`, and (0.12.1)
   `check_security_advisories.py`: every published GHSA must appear in SECURITY.md (GitHub
@@ -74,7 +78,13 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
 only after the PyPI upload, holds the only `contents: write`, builds a CycloneDX SBOM of the
 wheel installed in a clean venv (`cyclonedx-bom` pinned to an exact version) plus
 `SHA256SUMS`, and attaches both to the GitHub release. The publishing job itself installs
-nothing beyond `build` and `twine`: it holds `id-token: write`. Every action
+nothing beyond `build` and `twine`: it holds `id-token: write`. A third job, `serve-image`
+(0.14.0), builds `deploy/serve/Dockerfile` from that `dist/` artifact for amd64 and arm64,
+pushes `ghcr.io/<owner>/agent-airlock-serve:<version>`, signs it keyless with cosign and
+attests its provenance; only it holds `packages: write`. The image's base is pinned by
+digest and its dependencies by hash (`deploy/serve/requirements.txt`, from
+`uv pip compile --universal --generate-hashes --exclude-newer <two weeks back>`): refresh
+both together. Every action
 in every workflow is pinned to a commit SHA with its tag in a comment (Dependabot updates
 both), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
 Actions; `security-extended`) and `scorecard.yml` (OpenSSF Scorecard, results published)
@@ -119,7 +129,10 @@ absolute-link rule is an authoring rule.
   the import resolves, keywords match the signature, attributes exist. A fence that names
   `agent_airlock` but does not parse is a failure, not a skip.
 - **Release checklist (version bumps).** Move every surface a test pins —
-  `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`, `CITATION.cff` (the newest
+  `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`
+  and (0.14.0) `plugins/agent-airlock-codex/plugin.json`,
+  `plugins/agent-airlock-copilot/plugin.json` and
+  `plugins/agent-airlock-gemini/gemini-extension.json`, `CITATION.cff` (the newest
   *published* version and its CHANGELOG date: a patch bump leaves it one behind, the most
   `test_version_consistency.py` allows, and an X.Y.0 bump must cite X.Y.0), the supported
   minor line in `SECURITY.md`, the README badge (`make test-badge`) — and add a dated
@@ -150,6 +163,11 @@ absolute-link rule is an authoring rule.
   (a new `cryptography` module, an `hmac` digest it cannot read from the source) fails until the
   tables learn it. Run `--write` in the same PR. The gate checks that each line exists, not that
   its wording is still true, so reword a purpose when a module's crypto changes.
+- **`export_door_vectors.py`** (0.14.0) writes `conformance/door_vectors/v1/` from the
+  ToolArgSinkGuard CVE fixtures: each fixture's guard configuration is hand-written in its
+  `Spec`, copied from that fixture's `tests/cves/` test, and each fixture group maps to the
+  outcome that test asserts. No flag prints what is stale; `--write` and `--check` as the
+  other generators. Its test is `tests/doors/test_door_vectors_0_14_0.py`.
 - **`gen_preset_surfaces.py`** (0.13.0) renders `docs/presets/attach.md` from the `@preset`
   registry (every preset's surface, whether it attaches, and where it plugs in);
   `tests/presets/test_preset_surfaces_0_13_0.py` byte-diffs the page, so a preset added or

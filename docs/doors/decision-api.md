@@ -1,0 +1,101 @@
+# The decision API: `airlock.check/v1` and `airlock.verdict/v1`
+
+Every door reads a request and answers a verdict in this format. The JSON Schemas ship in
+the wheel (`agent_airlock/schemas/door/v1/check.schema.json` and `verdict.schema.json`),
+are served by `GET /v1/contract`, and a test fails when they drift from the models.
+
+## The request
+
+```json
+{
+  "schema": "airlock.check/v1",
+  "request_id": "toolu_01",
+  "host": "claude-code",
+  "tool": {
+    "name": "Write",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "file_path": {"type": "string", "x-airlock-role": "path"},
+        "content": {"type": "string", "x-airlock-role": "free_text"}
+      },
+      "required": ["file_path", "content"]
+    }
+  },
+  "arguments": {"file_path": "/etc/passwd", "content": "..."},
+  "context": {"session_id": "s1", "tool_call_id": "toolu_01", "metadata": {}}
+}
+```
+
+- `tool.input_schema` is the tool's JSON Schema; absent means it takes no arguments, so
+  any argument is a ghost argument. An object without `additionalProperties: true` is
+  closed.
+- `context.metadata` carries what the host declares (`transport`, `model_id`,
+  `airlock_tier`, ...), which the gates read as they read `AirlockContext` metadata.
+- There is no identity field. A door takes the caller's identity from its own
+  configuration (`--agent-id`; `airlock hook` in-process defaults to the host's name) or,
+  under `airlock serve`, from the principal its bearer token names. A request cannot claim
+  one. A policy's role rules see the roles the engine was built with
+  (`DecisionEngine(agent_roles=...)`); the commands set none, so a policy with
+  `allowed_roles` refuses every call made through them.
+
+### The tool contract
+
+`ToolContract.from_json_schema` turns the schema into the signature `@Airlock` checks:
+`type` (one or a list), `enum`, `const`, string `minLength` / `maxLength` / `pattern`,
+number `minimum` / `maximum` / `exclusiveMinimum` / `exclusiveMaximum`, array `items` /
+`minItems` / `maxItems`, nested objects, `anyOf` / `oneOf`, and local `$ref` into `$defs`.
+A keyword it cannot enforce (`uniqueItems`, `not`, `if`, ...) is refused rather than
+dropped, and so is a `$ref` outside the document, which would make a lookup fetch a URL.
+A property whose name cannot be a Python parameter (`-A`, `target-org`) keeps its name:
+policies name it as the schema does.
+
+### Argument roles
+
+`x-airlock-role` on a top-level property says what the argument is, so the value gates
+read it right (the same roles as [`@argument_roles`](../guide/argument-roles.md)):
+
+| Role | Effect |
+| --- | --- |
+| `path` | a top-level string is checked as a filesystem path whatever its shape |
+| `url` | a top-level string is checked as a URL whatever its shape |
+| `command` | a shell command by design: not screened for shell syntax, not read as a path or URL |
+| `free_text` | prose or code: not read as a path, URL, serialized object or shell syntax; still screened for secrets |
+| `secret_ok` | may carry a credential: not screened for secrets |
+
+## The verdict
+
+```json
+{
+  "schema": "airlock.verdict/v1",
+  "request_id": "toolu_01",
+  "decision": "deny",
+  "reason": "AIRLOCK_BLOCK: ...",
+  "fix_hints": ["..."],
+  "block_reason": "path_violation",
+  "rule_id": "...",
+  "policy_layer": "filesystem",
+  "retryable": false,
+  "updated_arguments": null,
+  "shadow_refusals": [],
+  "policy_digest": "4e1f...",
+  "input_digest": "9b07..."
+}
+```
+
+- `decision` is `allow`, `ask` or `deny`. `ask` means the policy escalated the call (an
+  escalated tool, a shell `ask` rule, a data-flow or irreversible-action approval) and
+  names no approver of its own, and every later gate passed: the host should ask the
+  person. A call a later gate refuses is `deny`, never `ask`. When the policy names an
+  approver, the approver decides and the verdict is `allow` or `deny`.
+- `reason` and `fix_hints` are written for the model. `rule_id` and `policy_layer` are for
+  the operator; the hook adapters never show them to the model.
+- `updated_arguments` is set when the gates changed an argument (a masked secret, a path
+  resolved under `bind_resolved_paths`): the call may run only with these.
+- `policy_digest` names the policy that decided; `input_digest` the tool and arguments.
+
+## Exit codes and status codes
+
+`airlock check` exits 0 on allow, 1 on deny or ask, 2 when it could not read the request,
+the policy or the command line. `airlock serve` answers 200 with a verdict, and any other
+status means the request was not decided: a client must treat it as deny.

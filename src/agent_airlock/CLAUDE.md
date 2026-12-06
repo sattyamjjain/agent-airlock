@@ -39,6 +39,11 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   dispatches in space-form (`airlock scan-tools`), so flags are identical to the
   `python -m agent_airlock.cli.<name>` long form; three pre-dispatcher scripts
   (`airlock-explain`, `airlock-conformance`, `airlock-scan-tools`) survive as stable aliases
+- The decision as a service (0.14.0, `doors/`): `airlock check` (one `airlock.check/v1`
+  request in, a verdict out), `airlock serve` (loopback HTTP or Unix socket), `airlock hook`
+  (a coding agent's pre-tool-use hook; the stdlib-only `airlock_hook_client` is the
+  `airlock-hook` script) and `airlock permission-prompt` (the `claude -p
+  --permission-prompt-tool` server, `mcp/permission_prompt.py`). All four run `DecisionEngine`
 
 <!-- END AUTO-MANAGED -->
 
@@ -103,7 +108,33 @@ src/agent_airlock/
 │                  _adopt_state)
 ├── schemas/       preset_v1.json and policy_v1.json (0.13.0), shipped in the wheel; the
 │                  hand validators are held to them (policy_v1 is generated:
-│                  `airlock policy check --schema`)
+│                  `airlock policy check --schema`); door/v1/ (0.14.0) the wire schemas,
+│                  generated from doors/schema.py and byte-diffed
+├── roles.py       argument roles (0.14.0): `@argument_roles(name="path"|"url"|"command"|
+│                  "free_text"|"secret_ok")` sets `__airlock_argument_roles__`; core reads
+│                  it once per tool (`roles_of`) and passes each value gate its role or
+│                  `_arg_walk.without_arguments`; adapted call guards read
+│                  `GuardCall.screened_arguments()`; `role_for` reads the walked value's
+│                  `ArgumentValue.argument` (its top-level argument), splitting `path` only
+│                  for a value that carries none
+├── doors/         the decision as a service (0.14.0): contract.py (JSON Schema to the
+│                  signature @Airlock checks; a non-identifier property travels through
+│                  **extra under its own name and is checked in the proxy body), engine.py
+│                  (DecisionEngine: one @Airlock proxy per contract whose body records the
+│                  arguments and never runs a tool; refusals reach it through
+│                  core._REFUSAL_OBSERVER, set only around one check, in _log_blocked; an
+│                  escalation with no approver is granted provisionally by _DeferToHost and
+│                  becomes "ask" only when every later gate passed; a door's policy copy
+│                  shares the source's lock, rate buckets, revoked grants and amplification
+│                  guard by reference, `SecurityPolicy._share_state`; it follows a
+│                  `PolicyFile`'s `[airlock]` table across reloads, `_refresh_config`, and
+│                  `checks_paths()` tells the hook adapters whether to anchor relative
+│                  paths), schema.py (wire models),
+│                  wire.py (strict JSON, log redirection), server.py (airlock serve),
+│                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
+│                  agent; each docstring cites the host docs it follows; built-in tool
+│                  schemas and roles come from data/host_tool_schemas_<date>.json). Every
+│                  door turns a failure into its host's refusal, never an allow
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
 │                oversight.py, approvals.py, identity.py, redis_rate_limit.py,
 │                amplification.py, delegation.py, lease_scope.py, nested_runs.py,
@@ -146,7 +177,8 @@ src/agent_airlock/
 └── cli/           subcommands behind the unified dispatcher; a new one needs a row in
                    `_COMMANDS` (`cli/__main__.py`) and in the `EXPECTED` map in
                    `tests/test_cli_dispatcher.py`, and an argparse `main(argv) -> int` so
-                   `--help` parity holds. `egress-bench` needs a source checkout
+                   `--help` parity holds. `egress-bench` needs a source checkout;
+                   `check`, `serve`, `hook` and `permission-prompt` are the doors (`doors/`)
 ```
 
 **Call flow through `@Airlock`** — `_pre_execution` gates, then execute, then

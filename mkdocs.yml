@@ -96,6 +96,7 @@ nav:
     - Policy files: guide/policy-file.md
     - Call guards: guide/guards.md
     - Shadow mode: guide/shadow-mode.md
+    - Argument roles: guide/argument-roles.md
     - PII Masking: guide/sanitization.md
     - E2B Sandbox: guide/sandbox.md
     - FastMCP Integration: guide/mcp.md
@@ -116,6 +117,13 @@ nav:
     - Post-quantum signatures and checks: guide/post-quantum.md
     - Agent SDK credit budget: budget/agent-sdk-credit.md
     - Docker backend: sandbox/docker.md
+  - Doors (coding agents and gateways):
+    - Overview: doors/index.md
+    - Decision API: doors/decision-api.md
+    - airlock serve: doors/serve.md
+    - Coding-agent hooks: doors/hooks.md
+    - Plugins and extensions: doors/plugins.md
+    - Managed settings: doors/managed-settings.md
   - MCP:
     - CIMD trust-anchor pinning: mcp/cimd-trust-anchor.md
     - Manifest-only stdio mode: mcp/manifest-only-mode.md
@@ -202,6 +210,10 @@ nav:
     - Claude Code plugin and skill: integrations/claude-code-plugin.md
     - agno: integrations/agno.md
   - CLI:
+    - Check: cli/check.md
+    - Serve: cli/serve.md
+    - Hook: cli/hook.md
+    - Permission prompt: cli/permission-prompt.md
     - Audit summarize: cli/audit-summarize.md
     - Conformance export: cli/conformance-export.md
     - Kill switch: cli/kill-switch.md

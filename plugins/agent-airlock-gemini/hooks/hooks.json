@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "name": "agent-airlock",
+            "description": "Refuse a tool call the Airlock policy does not admit.",
+            "command": "sh \"${extensionPath}${/}hooks${/}airlock-pre-tool-use.sh\" gemini",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}

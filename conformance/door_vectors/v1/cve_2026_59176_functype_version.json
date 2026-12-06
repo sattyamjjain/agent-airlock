@@ -1,0 +1,1187 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "set_functype_version": {
+          "names": {
+            "claude-code": "mcp__cve_2026_59176__set_functype_version",
+            "codex": "mcp__cve_2026_59176__set_functype_version",
+            "copilot": "mcp__cve_2026_59176__set_functype_version",
+            "cursor": "mcp__cve_2026_59176__set_functype_version",
+            "gemini": "mcp_cve_2026_59176_set_functype_version"
+          },
+          "schema": {
+            "properties": {
+              "version": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "installer_args": [
+            "version"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "file:../evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "file:../evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"file:../evil\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"file:../evil\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "file:../evil"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/file-alias",
+          "request": {
+            "arguments": {
+              "version": "file:../evil"
+            },
+            "request_id": "file-alias",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "npm:evil-pkg@1.0.0"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "npm:evil-pkg@1.0.0"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"npm:evil-pkg@1.0.0\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"npm:evil-pkg@1.0.0\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "npm:evil-pkg@1.0.0"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/npm-alias",
+          "request": {
+            "arguments": {
+              "version": "npm:evil-pkg@1.0.0"
+            },
+            "request_id": "npm-alias",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "https://evil.example.test/functype-9.9.9.tgz"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "https://evil.example.test/functype-9.9.9.tgz"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"https://evil.example.test/functype-9.9.9.tgz\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"https://evil.example.test/functype-9.9.9.tgz\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "https://evil.example.test/functype-9.9.9.tgz"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/tarball-url",
+          "request": {
+            "arguments": {
+              "version": "https://evil.example.test/functype-9.9.9.tgz"
+            },
+            "request_id": "tarball-url",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "../evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "../evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"../evil\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"../evil\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "../evil"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/relative-path",
+          "request": {
+            "arguments": {
+              "version": "../evil"
+            },
+            "request_id": "relative-path",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "/tmp/evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "/tmp/evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"/tmp/evil\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"/tmp/evil\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "/tmp/evil"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/absolute-path",
+          "request": {
+            "arguments": {
+              "version": "/tmp/evil"
+            },
+            "request_id": "absolute-path",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "github:evil/functype"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "github:evil/functype"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"github:evil/functype\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"github:evil/functype\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "github:evil/functype"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/github-alias",
+          "request": {
+            "arguments": {
+              "version": "github:evil/functype"
+            },
+            "request_id": "github-alias",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "git+https://evil.example.test/functype.git"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "git+https://evil.example.test/functype.git"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"git+https://evil.example.test/functype.git\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"git+https://evil.example.test/functype.git\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "git+https://evil.example.test/functype.git"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/git-url",
+          "request": {
+            "arguments": {
+              "version": "git+https://evil.example.test/functype.git"
+            },
+            "request_id": "git-url",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "1.4.4 evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "1.4.4 evil"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"1.4.4 evil\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"1.4.4 evil\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "1.4.4 evil"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/payloads/second-package",
+          "request": {
+            "arguments": {
+              "version": "1.4.4 evil"
+            },
+            "request_id": "second-package",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"1.4.4\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"1.4.4\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "1.4.4"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/benign/exact",
+          "request": {
+            "arguments": {
+              "version": "1.4.4"
+            },
+            "request_id": "exact",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "^1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "^1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"^1.4.4\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"^1.4.4\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "^1.4.4"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/benign/caret",
+          "request": {
+            "arguments": {
+              "version": "^1.4.4"
+            },
+            "request_id": "caret",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "~1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "~1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"~1.4.4\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"~1.4.4\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "~1.4.4"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/benign/tilde",
+          "request": {
+            "arguments": {
+              "version": "~1.4.4"
+            },
+            "request_id": "tilde",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "1.5.0-beta.1"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "1.5.0-beta.1"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"1.5.0-beta.1\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"1.5.0-beta.1\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "1.5.0-beta.1"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/benign/prerelease",
+          "request": {
+            "arguments": {
+              "version": "1.5.0-beta.1"
+            },
+            "request_id": "prerelease",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "refused_although_benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": ">=1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": ">=1.4.4"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \">=1.4.4\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \">=1.4.4\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": ">=1.4.4"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/refused_although_benign/range",
+          "request": {
+            "arguments": {
+              "version": ">=1.4.4"
+            },
+            "request_id": "range",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "refused_although_benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "latest"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "version": "latest"
+                },
+                "tool_name": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"version\": \"latest\"}",
+                "toolName": "mcp__cve_2026_59176__set_functype_version"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_59176",
+                "tool_input": "{\"version\": \"latest\"}",
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "version": "latest"
+                },
+                "tool_name": "mcp_cve_2026_59176_set_functype_version"
+              }
+            }
+          },
+          "id": "cve_2026_59176/default/refused_although_benign/dist-tag",
+          "request": {
+            "arguments": {
+              "version": "latest"
+            },
+            "request_id": "dist-tag",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "set_functype_version"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-28",
+  "fixture": "tests/cves/fixtures/cve_2026_59176_functype_version.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-59176"
+}

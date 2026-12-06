@@ -1,0 +1,978 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "build_project": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117567__build_project",
+            "codex": "mcp__cve_2026_117567__build_project",
+            "copilot": "mcp__cve_2026_117567__build_project",
+            "cursor": "mcp__cve_2026_117567__build_project",
+            "gemini": "mcp_cve_2026_117567_build_project"
+          },
+          "schema": {
+            "properties": {
+              "port": {
+                "type": "string"
+              },
+              "project_name": {
+                "type": "string"
+              },
+              "project_path": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "port",
+            "project_name",
+            "project_path",
+            "target"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32; id"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32; id"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32; id\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32; id\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32; id"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/payloads/target-semicolon",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0",
+              "project_name": "blink",
+              "project_path": "/home/dev/blink",
+              "target": "esp32; id"
+            },
+            "request_id": "target-semicolon",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0 && id",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0 && id",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0 && id\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0 && id\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0 && id",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/payloads/port-and-list",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0 && id",
+              "project_name": "blink",
+              "project_path": "/home/dev/blink",
+              "target": "esp32"
+            },
+            "request_id": "port-and-list",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/$(id)",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/$(id)",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/$(id)\", \"target\": \"esp32\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/$(id)\", \"target\": \"esp32\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/$(id)",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/payloads/project-path-substitution",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0",
+              "project_name": "blink",
+              "project_path": "/home/dev/$(id)",
+              "target": "esp32"
+            },
+            "request_id": "project-path-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink|id",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink|id",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink|id\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink|id\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink|id",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/payloads/project-name-pipe",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0",
+              "project_name": "blink|id",
+              "project_path": "/home/dev/blink",
+              "target": "esp32"
+            },
+            "request_id": "project-name-pipe",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32`id`"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32`id`"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32`id`\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32`id`\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32`id`"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/payloads/target-backtick",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0",
+              "project_name": "blink",
+              "project_path": "/home/dev/blink",
+              "target": "esp32`id`"
+            },
+            "request_id": "target-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/benign/a-build",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0",
+              "project_name": "blink",
+              "project_path": "/home/dev/blink",
+              "target": "esp32"
+            },
+            "request_id": "a-build",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "COM3",
+                  "project_name": "hello_world",
+                  "project_path": "/home/dev/hello_world",
+                  "target": "esp32s3"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "COM3",
+                  "project_name": "hello_world",
+                  "project_path": "/home/dev/hello_world",
+                  "target": "esp32s3"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"COM3\", \"project_name\": \"hello_world\", \"project_path\": \"/home/dev/hello_world\", \"target\": \"esp32s3\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"COM3\", \"project_name\": \"hello_world\", \"project_path\": \"/home/dev/hello_world\", \"target\": \"esp32s3\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "COM3",
+                  "project_name": "hello_world",
+                  "project_path": "/home/dev/hello_world",
+                  "target": "esp32s3"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/benign/another-chip",
+          "request": {
+            "arguments": {
+              "port": "COM3",
+              "project_name": "hello_world",
+              "project_path": "/home/dev/hello_world",
+              "target": "esp32s3"
+            },
+            "request_id": "another-chip",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "--baud=921600",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "--baud=921600",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"--baud=921600\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"--baud=921600\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "--baud=921600",
+                  "project_name": "blink",
+                  "project_path": "/home/dev/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/passes_by_design/option-shaped",
+          "request": {
+            "arguments": {
+              "port": "--baud=921600",
+              "project_name": "blink",
+              "project_path": "/home/dev/blink",
+              "target": "esp32"
+            },
+            "request_id": "option-shaped",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "$IDF_PATH/examples/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "$IDF_PATH/examples/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"$IDF_PATH/examples/blink\", \"target\": \"esp32\"}",
+                "toolName": "mcp__cve_2026_117567__build_project"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117567",
+                "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"$IDF_PATH/examples/blink\", \"target\": \"esp32\"}",
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "port": "/dev/ttyUSB0",
+                  "project_name": "blink",
+                  "project_path": "$IDF_PATH/examples/blink",
+                  "target": "esp32"
+                },
+                "tool_name": "mcp_cve_2026_117567_build_project"
+              }
+            }
+          },
+          "id": "cve_2026_117567/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "port": "/dev/ttyUSB0",
+              "project_name": "blink",
+              "project_path": "$IDF_PATH/examples/blink",
+              "target": "esp32"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "port": {
+                    "type": "string"
+                  },
+                  "project_name": {
+                    "type": "string"
+                  },
+                  "project_path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "build_project"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117567_esp_mcp_build_params.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117567"
+}

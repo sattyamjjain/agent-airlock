@@ -42,6 +42,7 @@ _PLUGIN_KEYS = {
     "lspServers",
     "userConfig",
     "icon",
+    "network",
 }
 _MARKETPLACE_KEYS = {"$schema", "name", "owner", "metadata", "plugins"}
 _ENTRY_KEYS = {

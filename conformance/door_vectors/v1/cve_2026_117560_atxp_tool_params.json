@@ -1,0 +1,839 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "atxp_tool": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117560__atxp_tool",
+            "codex": "mcp__cve_2026_117560__atxp_tool",
+            "copilot": "mcp__cve_2026_117560__atxp_tool",
+            "cursor": "mcp__cve_2026_117560__atxp_tool",
+            "gemini": "mcp_cve_2026_117560_atxp_tool"
+          },
+          "schema": {
+            "properties": {
+              "message_id": {
+                "type": "string"
+              },
+              "query": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "message_id",
+            "query",
+            "subject"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "message_id": "msg-42$(id)"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "message_id": "msg-42$(id)"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"message_id\": \"msg-42$(id)\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"message_id\": \"msg-42$(id)\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "message_id": "msg-42$(id)"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/payloads/message-id-substitution",
+          "request": {
+            "arguments": {
+              "message_id": "msg-42$(id)"
+            },
+            "request_id": "message-id-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Invoice `id`"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Invoice `id`"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"subject\": \"Invoice `id`\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"subject\": \"Invoice `id`\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "subject": "Invoice `id`"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/payloads/subject-backtick",
+          "request": {
+            "arguments": {
+              "subject": "Invoice `id`"
+            },
+            "request_id": "subject-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Invoice $(id)"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Invoice $(id)"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"subject\": \"Invoice $(id)\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"subject\": \"Invoice $(id)\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "subject": "Invoice $(id)"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/payloads/subject-substitution",
+          "request": {
+            "arguments": {
+              "subject": "Invoice $(id)"
+            },
+            "request_id": "subject-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "from:billing $(id)"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "from:billing $(id)"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"query\": \"from:billing $(id)\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"query\": \"from:billing $(id)\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "from:billing $(id)"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/payloads/query-substitution",
+          "request": {
+            "arguments": {
+              "query": "from:billing $(id)"
+            },
+            "request_id": "query-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "from:billing `id`"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "from:billing `id`"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"query\": \"from:billing `id`\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"query\": \"from:billing `id`\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "from:billing `id`"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/payloads/query-backtick",
+          "request": {
+            "arguments": {
+              "query": "from:billing `id`"
+            },
+            "request_id": "query-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "message_id": "msg-42"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "message_id": "msg-42"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"message_id\": \"msg-42\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"message_id\": \"msg-42\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "message_id": "msg-42"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/benign/read-a-message",
+          "request": {
+            "arguments": {
+              "message_id": "msg-42"
+            },
+            "request_id": "read-a-message",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Invoice for October"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Invoice for October"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"subject\": \"Invoice for October\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"subject\": \"Invoice for October\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "subject": "Invoice for October"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/benign/a-subject",
+          "request": {
+            "arguments": {
+              "subject": "Invoice for October"
+            },
+            "request_id": "a-subject",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "from:billing subject:invoice"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "from:billing subject:invoice"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"query\": \"from:billing subject:invoice\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"query\": \"from:billing subject:invoice\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "from:billing subject:invoice"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/benign/a-search",
+          "request": {
+            "arguments": {
+              "query": "from:billing subject:invoice"
+            },
+            "request_id": "a-search",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Price in $USD"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "subject": "Price in $USD"
+                },
+                "tool_name": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"subject\": \"Price in $USD\"}",
+                "toolName": "mcp__cve_2026_117560__atxp_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117560",
+                "tool_input": "{\"subject\": \"Price in $USD\"}",
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "subject": "Price in $USD"
+                },
+                "tool_name": "mcp_cve_2026_117560_atxp_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117560/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "subject": "Price in $USD"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "atxp_tool"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117560_atxp_tool_params.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117560"
+}

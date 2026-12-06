@@ -1,0 +1,952 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "android_shell": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117559__android_shell",
+            "codex": "mcp__cve_2026_117559__android_shell",
+            "copilot": "mcp__cve_2026_117559__android_shell",
+            "cursor": "mcp__cve_2026_117559__android_shell",
+            "gemini": "mcp_cve_2026_117559_android_shell"
+          },
+          "schema": {
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "serial": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "list_directory": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117559__list_directory",
+            "codex": "mcp__cve_2026_117559__list_directory",
+            "copilot": "mcp__cve_2026_117559__list_directory",
+            "cursor": "mcp__cve_2026_117559__list_directory",
+            "gemini": "mcp_cve_2026_117559_list_directory"
+          },
+          "schema": {
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "serial": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "command",
+            "path"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls /sdcard/$(reboot)",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls /sdcard/$(reboot)",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"ls /sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"ls /sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "ls /sdcard/$(reboot)",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/payloads/substitution-in-an-allowlisted-command",
+          "request": {
+            "arguments": {
+              "command": "ls /sdcard/$(reboot)",
+              "serial": "emulator-5554"
+            },
+            "request_id": "substitution-in-an-allowlisted-command",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls `reboot`",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls `reboot`",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"ls `reboot`\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"ls `reboot`\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "ls `reboot`",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/payloads/backtick-in-an-allowlisted-command",
+          "request": {
+            "arguments": {
+              "command": "ls `reboot`",
+              "serial": "emulator-5554"
+            },
+            "request_id": "backtick-in-an-allowlisted-command",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls /sdcard; reboot",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls /sdcard; reboot",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"ls /sdcard; reboot\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"ls /sdcard; reboot\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "ls /sdcard; reboot",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/payloads/chained-after-an-allowlisted-command",
+          "request": {
+            "arguments": {
+              "command": "ls /sdcard; reboot",
+              "serial": "emulator-5554"
+            },
+            "request_id": "chained-after-an-allowlisted-command",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "path": "/sdcard/$(reboot)",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "path": "/sdcard/$(reboot)",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"path\": \"/sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"path\": \"/sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "list_directory",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "path": "/sdcard/$(reboot)",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_list_directory"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/payloads/substitution-in-a-directory",
+          "request": {
+            "arguments": {
+              "path": "/sdcard/$(reboot)",
+              "serial": "emulator-5554"
+            },
+            "request_id": "substitution-in-a-directory",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "list_directory"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "path": "/sdcard/`reboot`",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "path": "/sdcard/`reboot`",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"path\": \"/sdcard/`reboot`\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"path\": \"/sdcard/`reboot`\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "list_directory",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "path": "/sdcard/`reboot`",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_list_directory"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/payloads/backtick-in-a-directory",
+          "request": {
+            "arguments": {
+              "path": "/sdcard/`reboot`",
+              "serial": "emulator-5554"
+            },
+            "request_id": "backtick-in-a-directory",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "list_directory"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls /sdcard",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls /sdcard",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"ls /sdcard\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"ls /sdcard\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "ls /sdcard",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/benign/list-storage",
+          "request": {
+            "arguments": {
+              "command": "ls /sdcard",
+              "serial": "emulator-5554"
+            },
+            "request_id": "list-storage",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "getprop ro.build.version.release",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "getprop ro.build.version.release",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"getprop ro.build.version.release\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"getprop ro.build.version.release\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "getprop ro.build.version.release",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/benign/read-a-property",
+          "request": {
+            "arguments": {
+              "command": "getprop ro.build.version.release",
+              "serial": "emulator-5554"
+            },
+            "request_id": "read-a-property",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "path": "/sdcard/DCIM",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "path": "/sdcard/DCIM",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"path\": \"/sdcard/DCIM\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__list_directory"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"path\": \"/sdcard/DCIM\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "list_directory",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "path": "/sdcard/DCIM",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_list_directory"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/benign/list-a-directory",
+          "request": {
+            "arguments": {
+              "path": "/sdcard/DCIM",
+              "serial": "emulator-5554"
+            },
+            "request_id": "list-a-directory",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "list_directory"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "reboot",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "reboot",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"reboot\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"reboot\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "reboot",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/passes_by_design/a-blocked-command-on-its-own",
+          "request": {
+            "arguments": {
+              "command": "reboot",
+              "serial": "emulator-5554"
+            },
+            "request_id": "a-blocked-command-on-its-own",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls $EXTERNAL_STORAGE",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "command": "ls $EXTERNAL_STORAGE",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"command\": \"ls $EXTERNAL_STORAGE\", \"serial\": \"emulator-5554\"}",
+                "toolName": "mcp__cve_2026_117559__android_shell"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117559",
+                "tool_input": "{\"command\": \"ls $EXTERNAL_STORAGE\", \"serial\": \"emulator-5554\"}",
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "command": "ls $EXTERNAL_STORAGE",
+                  "serial": "emulator-5554"
+                },
+                "tool_name": "mcp_cve_2026_117559_android_shell"
+              }
+            }
+          },
+          "id": "cve_2026_117559/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "command": "ls $EXTERNAL_STORAGE",
+              "serial": "emulator-5554"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "serial": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "android_shell"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117559_droidmind_shell_allowlist.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117559"
+}

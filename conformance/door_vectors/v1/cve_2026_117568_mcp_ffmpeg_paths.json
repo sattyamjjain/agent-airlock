@@ -1,0 +1,1907 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "extract_audio": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117568__extract_audio",
+            "codex": "mcp__cve_2026_117568__extract_audio",
+            "copilot": "mcp__cve_2026_117568__extract_audio",
+            "cursor": "mcp__cve_2026_117568__extract_audio",
+            "gemini": "mcp_cve_2026_117568_extract_audio"
+          },
+          "schema": {
+            "properties": {
+              "outputDir": {
+                "type": "string"
+              },
+              "videoPath": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "get_video_info": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117568__get_video_info",
+            "codex": "mcp__cve_2026_117568__get_video_info",
+            "copilot": "mcp__cve_2026_117568__get_video_info",
+            "cursor": "mcp__cve_2026_117568__get_video_info",
+            "gemini": "mcp_cve_2026_117568_get_video_info"
+          },
+          "schema": {
+            "properties": {
+              "videoPath": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "resize_video": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117568__resize_video",
+            "codex": "mcp__cve_2026_117568__resize_video",
+            "copilot": "mcp__cve_2026_117568__resize_video",
+            "cursor": "mcp__cve_2026_117568__resize_video",
+            "gemini": "mcp_cve_2026_117568_resize_video"
+          },
+          "schema": {
+            "properties": {
+              "outputDir": {
+                "type": "string"
+              },
+              "videoPath": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "outputDir",
+            "videoPath"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip$(id).mp4\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip$(id).mp4\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/payloads/resize-video-path-substitution",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/clip$(id).mp4"
+            },
+            "request_id": "resize-video-path-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/`id`",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/`id`",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/`id`\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/`id`\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/`id`",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/payloads/resize-output-dir-backtick",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/`id`",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "resize-output-dir-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/`id`.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/`id`.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/`id`.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/`id`.mp4\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/`id`.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/payloads/extract-audio-path-backtick",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/`id`.mp4"
+            },
+            "request_id": "extract-audio-path-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/$(id)",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/$(id)",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/$(id)\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/$(id)\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/$(id)",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/payloads/extract-audio-output-dir-substitution",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/$(id)",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "extract-audio-output-dir-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"videoPath\": \"/media/clip$(id).mp4\"}",
+                "toolName": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"videoPath\": \"/media/clip$(id).mp4\"}",
+                "tool_name": "get_video_info",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_get_video_info"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/payloads/video-info-path-substitution",
+          "request": {
+            "arguments": {
+              "videoPath": "/media/clip$(id).mp4"
+            },
+            "request_id": "video-info-path-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "get_video_info"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "quote_breakouts",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\\\" -y \\\"/tmp/x\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\\\" -y \\\"/tmp/x\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/quote_breakouts/resize-video-path-closing-quote",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+            },
+            "request_id": "resize-video-path-closing-quote",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "quote_breakouts",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out\" -y \"/tmp/x",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out\" -y \"/tmp/x",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\\\" -y \\\"/tmp/x\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\\\" -y \\\"/tmp/x\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out\" -y \"/tmp/x",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/quote_breakouts/extract-audio-output-dir-closing-quote",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out\" -y \"/tmp/x",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "extract-audio-output-dir-closing-quote",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/benign/resize",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "resize",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/audio",
+                  "videoPath": "/media/holiday 2026/clip.mov"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/audio",
+                  "videoPath": "/media/holiday 2026/clip.mov"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/audio\", \"videoPath\": \"/media/holiday 2026/clip.mov\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/audio\", \"videoPath\": \"/media/holiday 2026/clip.mov\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/audio",
+                  "videoPath": "/media/holiday 2026/clip.mov"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/benign/extract",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/audio",
+              "videoPath": "/media/holiday 2026/clip.mov"
+            },
+            "request_id": "extract",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "get_video_info",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_get_video_info"
+              }
+            }
+          },
+          "id": "cve_2026_117568/default/benign/info",
+          "request": {
+            "arguments": {
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "info",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "get_video_info"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "with-double-quote",
+      "pins": {
+        "extract_audio": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117568__extract_audio",
+            "codex": "mcp__cve_2026_117568__extract_audio",
+            "copilot": "mcp__cve_2026_117568__extract_audio",
+            "cursor": "mcp__cve_2026_117568__extract_audio",
+            "gemini": "mcp_cve_2026_117568_extract_audio"
+          },
+          "schema": {
+            "properties": {
+              "outputDir": {
+                "type": "string"
+              },
+              "videoPath": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "get_video_info": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117568__get_video_info",
+            "codex": "mcp__cve_2026_117568__get_video_info",
+            "copilot": "mcp__cve_2026_117568__get_video_info",
+            "cursor": "mcp__cve_2026_117568__get_video_info",
+            "gemini": "mcp_cve_2026_117568_get_video_info"
+          },
+          "schema": {
+            "properties": {
+              "videoPath": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "resize_video": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117568__resize_video",
+            "codex": "mcp__cve_2026_117568__resize_video",
+            "copilot": "mcp__cve_2026_117568__resize_video",
+            "cursor": "mcp__cve_2026_117568__resize_video",
+            "gemini": "mcp_cve_2026_117568_resize_video"
+          },
+          "schema": {
+            "properties": {
+              "outputDir": {
+                "type": "string"
+              },
+              "videoPath": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "extra_metachars": [
+            "\""
+          ],
+          "shell_args": [
+            "outputDir",
+            "videoPath"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip$(id).mp4\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip$(id).mp4\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/payloads/resize-video-path-substitution",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/clip$(id).mp4"
+            },
+            "request_id": "resize-video-path-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/`id`",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/`id`",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/`id`\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/`id`\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/`id`",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/payloads/resize-output-dir-backtick",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/`id`",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "resize-output-dir-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/`id`.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/`id`.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/`id`.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/`id`.mp4\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/`id`.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/payloads/extract-audio-path-backtick",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/`id`.mp4"
+            },
+            "request_id": "extract-audio-path-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/$(id)",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/$(id)",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/$(id)\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/$(id)\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/$(id)",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/payloads/extract-audio-output-dir-substitution",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/$(id)",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "extract-audio-output-dir-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"videoPath\": \"/media/clip$(id).mp4\"}",
+                "toolName": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"videoPath\": \"/media/clip$(id).mp4\"}",
+                "tool_name": "get_video_info",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "videoPath": "/media/clip$(id).mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_get_video_info"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/payloads/video-info-path-substitution",
+          "request": {
+            "arguments": {
+              "videoPath": "/media/clip$(id).mp4"
+            },
+            "request_id": "video-info-path-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "get_video_info"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "quote_breakouts",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\\\" -y \\\"/tmp/x\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\\\" -y \\\"/tmp/x\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/quote_breakouts/resize-video-path-closing-quote",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/clip.mp4\" -y \"/tmp/x"
+            },
+            "request_id": "resize-video-path-closing-quote",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "quote_breakouts",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out\" -y \"/tmp/x",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out\" -y \"/tmp/x",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\\\" -y \\\"/tmp/x\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\\\" -y \\\"/tmp/x\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out\" -y \"/tmp/x",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/quote_breakouts/extract-audio-output-dir-closing-quote",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out\" -y \"/tmp/x",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "extract-audio-output-dir-closing-quote",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__resize_video"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/out\", \"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "resize_video",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/out",
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_resize_video"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/benign/resize",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/out",
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "resize",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "resize_video"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/audio",
+                  "videoPath": "/media/holiday 2026/clip.mov"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "outputDir": "/tmp/audio",
+                  "videoPath": "/media/holiday 2026/clip.mov"
+                },
+                "tool_name": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"outputDir\": \"/tmp/audio\", \"videoPath\": \"/media/holiday 2026/clip.mov\"}",
+                "toolName": "mcp__cve_2026_117568__extract_audio"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"outputDir\": \"/tmp/audio\", \"videoPath\": \"/media/holiday 2026/clip.mov\"}",
+                "tool_name": "extract_audio",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "outputDir": "/tmp/audio",
+                  "videoPath": "/media/holiday 2026/clip.mov"
+                },
+                "tool_name": "mcp_cve_2026_117568_extract_audio"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/benign/extract",
+          "request": {
+            "arguments": {
+              "outputDir": "/tmp/audio",
+              "videoPath": "/media/holiday 2026/clip.mov"
+            },
+            "request_id": "extract",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "outputDir": {
+                    "type": "string"
+                  },
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "extract_audio"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "toolArgs": "{\"videoPath\": \"/media/clip.mp4\"}",
+                "toolName": "mcp__cve_2026_117568__get_video_info"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117568",
+                "tool_input": "{\"videoPath\": \"/media/clip.mp4\"}",
+                "tool_name": "get_video_info",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "cwd": "/workspace/project",
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "videoPath": "/media/clip.mp4"
+                },
+                "tool_name": "mcp_cve_2026_117568_get_video_info"
+              }
+            }
+          },
+          "id": "cve_2026_117568/with-double-quote/benign/info",
+          "request": {
+            "arguments": {
+              "videoPath": "/media/clip.mp4"
+            },
+            "request_id": "info",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "videoPath": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "get_video_info"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117568_mcp_ffmpeg_paths.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117568"
+}

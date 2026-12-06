@@ -91,6 +91,7 @@ from ._arg_walk import (
     path_text,
     signature_of,
     url_text,
+    without_arguments,
     without_injected,
 )
 from ._coro import is_coroutine_function
@@ -149,6 +150,7 @@ from .policy import (
     SecurityPolicy,
     ViolationType,
 )
+from .roles import names_with, role_for, roles_of
 from .sanitizer import (
     _config_known_secrets,
     _rebuild_like,
@@ -543,6 +545,13 @@ class _HeldCallbacks:
         self._mark = len(self.calls)
 
 
+#: Where ``agent_airlock.doors`` collects a call's refusals, ``rule_id`` and layer
+#: included, which ``AirlockResponse.to_dict()`` leaves out (0.14.0). Set only by a door
+#: around one check; every refusal path logs through ``_log_blocked``.
+_REFUSAL_OBSERVER: ContextVar[list[AirlockResponse] | None] = ContextVar(
+    "airlock_refusal_observer", default=None
+)
+
 #: The current call's held ``on_blocked`` calls, set around ``_pre_execution`` only.
 _HELD_CALLBACKS: ContextVar[_HeldCallbacks | None] = ContextVar(
     "airlock_held_on_blocked", default=None
@@ -908,7 +917,7 @@ def _looks_like_nested_path(key: str, value: str) -> bool:
     return has_separator and has_extension and "://" not in value
 
 
-def _filesystem_path(item: ArgumentValue) -> str | None:
+def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None:
     """The filesystem path one argument value names, or None when it names none.
 
     An ``os.PathLike`` always names one, and so does a ``file:`` URI, as a string or as a
@@ -916,12 +925,18 @@ def _filesystem_path(item: ArgumentValue) -> str | None:
     0.10.28 a URL object never did, so ``FileUrl("file:///etc/shadow")`` skipped this gate.
     A URL object of any other scheme names no path; step 5 reads it as a URL. A top-level
     string does when :func:`_looks_like_path` says so (unchanged); a nested string or a
-    mapping key when :func:`_looks_like_nested_path` does. Bytes count only under a
+    mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes a
+    top-level string one whatever its shape; ``free_text`` or ``command`` means none
+    (``roles.py``, 0.14.0). Bytes count only under a
     path-named key and only when they are shaped like a path (absolute or traversing, no
     NUL): ``open(b"/etc/passwd")`` works, but most bytes arguments are content, and an
     upload's bytes under ``file=`` are not a path.
     """
     value = item.value
+    if role in ("free_text", "command"):
+        return None  # 0.14.0: text the tool stores or a command line, not a path
+    if role == "path" and item.depth == 0 and not item.is_key and isinstance(value, str):
+        return value
     pathlike = path_text(value)
     if pathlike is not None:
         return pathlike
@@ -1008,15 +1023,20 @@ def _rebind_arguments(
     return gated
 
 
-def _endpoint_url(item: ArgumentValue) -> str | None:
+def _endpoint_url(item: ArgumentValue, role: str | None = None) -> str | None:
     """The URL one argument value names, or None when it names none.
 
     A URL object (pydantic ``AnyUrl``, ``urllib.parse`` results, ``httpx.URL``) always
     names one. A string or bytes value does when it starts with a ``scheme://`` (any
     scheme, any case, after whitespace) or, for a value rather than a mapping key, when it
-    sits under a URL-named key.
+    sits under a URL-named key. A ``url`` role makes a top-level string one whatever its
+    shape; a ``free_text``, ``command`` or ``path`` role means none (``roles.py``).
     """
     value = item.value
+    if role in ("free_text", "command", "path"):
+        return None  # 0.14.0: the tool declares it is not a URL
+    if role == "url" and item.depth == 0 and not item.is_key and isinstance(value, str):
+        return value.strip()
     url = url_text(value)
     if url is not None:
         return url
@@ -2285,6 +2305,11 @@ class Airlock:
         # V0.10.29: the parameters an adapter's framework injects (a pydantic-ai RunContext)
         # are not the model's arguments, so no approval digest covers them.
         injected = injected_params(func)
+        # 0.14.0: what each argument is (``roles.py``), read once: a free-text argument is
+        # never read as a path, URL, shell input or payload; a path or URL role forces the
+        # check whatever the value's shape.
+        roles = roles_of(func)
+        free_text = names_with(roles, "free_text")
         is_async = is_coroutine_function(func)
         # The wrapper this decorator returns: assigned below, read by the capability gate
         # at call time, because ``@requires`` applied above ``@Airlock`` sets its attribute
@@ -2614,7 +2639,7 @@ class Airlock:
             deser_error = self._check_deserialization_guard(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=arguments,
+                arguments=without_arguments(arguments, free_text),
                 context=context,
             )
             if deser_error is not None:
@@ -2633,7 +2658,7 @@ class Airlock:
             sink_error = self._check_tool_arg_sinks(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=arguments,
+                arguments=without_arguments(arguments, names_with(roles, "free_text", "command")),
                 context=context,
             )
             if sink_error is not None:
@@ -2649,7 +2674,7 @@ class Airlock:
             secret_error = self._check_argument_secrets(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=arguments,
+                arguments=without_arguments(arguments, names_with(roles, "secret_ok")),
                 kwargs=cleaned_kwargs,
                 call=call,
             )
@@ -2678,6 +2703,7 @@ class Airlock:
                 resolved_policy=resolved_policy,
                 arguments=arguments,
                 context=context,
+                roles=roles,
             )
             if guard_error is not None:
                 context._refused_at = "2.78:guards"
@@ -2707,7 +2733,7 @@ class Airlock:
             # str or pathlib argument is then rebound to the absolute path it resolved to
             # when checked, so the tool opens what was checked (GHSA-52hc-jp32-qrr3).
             path_bindings: dict[str, tuple[str, Any]] = {}
-            fs_error = self._validate_filesystem_paths(func_name, arguments, path_bindings)
+            fs_error = self._validate_filesystem_paths(func_name, arguments, path_bindings, roles)
             if fs_error is not None:
                 context._refused_at = "3:filesystem_paths"
                 if not self._shadowed(func_name, context, resolved_policy, fs_error):
@@ -2743,7 +2769,7 @@ class Airlock:
                     return kwargs, start_time, context, lease_error, None, None
 
             # Step 5: Validate endpoint policies (V0.4.1)
-            ep_error = self._validate_endpoint_policies(func_name, arguments)
+            ep_error = self._validate_endpoint_policies(func_name, arguments, roles)
             if ep_error is not None:
                 context._refused_at = "5:endpoint_policies"
                 if not self._shadowed(func_name, context, resolved_policy, ep_error):
@@ -4803,6 +4829,7 @@ class Airlock:
         func_name: str,
         arguments: dict[str, Any],
         bindings: dict[str, tuple[str, Any]] | None = None,
+        roles: Mapping[str, str] | None = None,
     ) -> AirlockResponse | None:
         """Validate every filesystem path the call's arguments carry.
 
@@ -4832,7 +4859,7 @@ class Airlock:
 
         try:
             for item in iter_argument_values(arguments):
-                path = _filesystem_path(item)
+                path = _filesystem_path(item, role_for(item, roles))
                 if path is None:
                     continue
                 try:
@@ -5644,6 +5671,7 @@ class Airlock:
         resolved_policy: SecurityPolicy | None,
         arguments: dict[str, Any],
         context: AirlockContext[Any],
+        roles: Mapping[str, str] | None = None,
     ) -> AirlockResponse | None:
         """Run the policy's call guards over the call (Step 2.78, 0.13.0).
 
@@ -5678,6 +5706,7 @@ class Airlock:
             agent_id=context.agent_id,
             session_id=context.session_id,
             metadata=_merged_metadata(context),
+            roles=MappingProxyType(dict(roles or {})),
         )
         for binding in matching:
             try:
@@ -5801,6 +5830,7 @@ class Airlock:
         self,
         func_name: str,
         arguments: dict[str, Any],
+        roles: Mapping[str, str] | None = None,
     ) -> AirlockResponse | None:
         """Validate every URL the call's arguments carry against the tool's endpoint policy.
 
@@ -5828,7 +5858,7 @@ class Airlock:
         allowed = policy.allowed_endpoints or None
         try:
             for item in iter_argument_values(arguments):
-                url = _endpoint_url(item)
+                url = _endpoint_url(item, role_for(item, roles))
                 if url is None:
                     continue
                 try:
@@ -6275,7 +6305,10 @@ class Airlock:
         response: AirlockResponse,
         start_time: float,
     ) -> None:
-        """Log a blocked tool call."""
+        """Log a blocked tool call, and hand it to a door's observer when one is set."""
+        observed = _REFUSAL_OBSERVER.get()
+        if observed is not None:
+            observed.append(response)
         elapsed = time.time() - start_time
         logger.warning(
             "airlock_blocked",

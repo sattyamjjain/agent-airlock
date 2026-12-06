@@ -81,6 +81,7 @@ class GuardCall:
         metadata: Tags the host set on the call: the call's own context metadata over the
             context set around the call (what ``_call_metadata`` reads). Never anything
             the model wrote.
+        roles: What the tool declares each argument is (``roles.py``, 0.14.0).
     """
 
     tool: str
@@ -88,6 +89,16 @@ class GuardCall:
     agent_id: str | None = None
     session_id: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    roles: Mapping[str, str] = field(default_factory=dict)
+
+    def screened_arguments(self) -> dict[str, Any]:
+        """The arguments a content guard reads: all but those the tool declares
+        ``free_text`` (a file's text, a message), which are stored, not run or parsed."""
+        return {
+            name: value
+            for name, value in self.arguments.items()
+            if self.roles.get(getattr(name, "key", name)) != "free_text"
+        }
 
 
 @dataclass(frozen=True)
@@ -265,7 +276,7 @@ class DecisionAdapter:
 
     def check_call(self, call: GuardCall) -> GuardResult:
         """Run ``guard.evaluate`` over the call's arguments."""
-        decision = self.guard.evaluate(dict(call.arguments))
+        decision = self.guard.evaluate(call.screened_arguments())
         return _decision_result(
             type(self.guard).__name__,
             decision,
@@ -288,7 +299,7 @@ class DeserializationAdapter:
     def check_call(self, call: GuardCall) -> GuardResult:
         """Run ``guard.evaluate`` with the host's transport declaration."""
         decision = self.guard.evaluate(
-            dict(call.arguments),
+            call.screened_arguments(),
             transport=call.metadata.get(self.guard.transport_metadata_key),
         )
         field_name = getattr(decision, "matched_field", None)
@@ -323,7 +334,7 @@ class SSRFCheckAdapter:
 
     def check_call(self, call: GuardCall) -> GuardResult:
         """Check every URL-shaped value the arguments carry."""
-        decision = self.guard.check(dict(call.arguments))
+        decision = self.guard.check(call.screened_arguments())
         return _decision_result("SSRFEgressGuard", decision, what="a URL")
 
 
@@ -386,7 +397,7 @@ class URLValidatorAdapter:
     def check_call(self, call: GuardCall) -> GuardResult:
         """Validate each URL the arguments carry; the first refusal wins."""
         try:
-            candidates = _url_candidates(dict(call.arguments), self.every_string)
+            candidates = _url_candidates(call.screened_arguments(), self.every_string)
         except (ValueError, UnicodeDecodeError) as exc:
             return GuardResult.deny(
                 "deny_uninspectable",
