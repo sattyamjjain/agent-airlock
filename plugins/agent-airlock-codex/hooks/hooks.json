@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${PLUGIN_ROOT}/hooks/airlock-pre-tool-use.sh\" codex",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "agent-airlock",
+  "interface": {
+    "displayName": "agent-airlock"
+  },
+  "plugins": [
+    {
+      "name": "agent-airlock-codex",
+      "source": {
+        "source": "local",
+        "path": "./plugins/agent-airlock-codex"
+      }
+    }
+  ]
+}

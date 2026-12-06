@@ -68,14 +68,17 @@ def state_dir() -> Path:
 
 
 def read_token(path: Path) -> str:
-    """The first token in a token file that is this user's and closed to others."""
+    """The first token in a token file that is this user's and closed to others, or
+    root's and writable by no one else (as ``airlock serve`` reads it)."""
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError as exc:
         raise HookClientError(f"cannot open the token file {path}") from exc
     with os.fdopen(fd, "r", encoding="utf-8") as handle:
         info = os.fstat(handle.fileno())
-        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        mine = info.st_uid == os.getuid() and not info.st_mode & 0o077
+        roots = info.st_uid == 0 and not info.st_mode & 0o022
+        if not (mine or roots):
             raise HookClientError(f"the token file {path} must be yours and mode 0600")
         for line in handle.read().splitlines():
             words = line.split("#", 1)[0].split()

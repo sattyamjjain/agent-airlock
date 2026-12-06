@@ -360,6 +360,24 @@ jobs:
           name: sbom
           path: sbom.json
 
+  plugin-validate:
+    # 0.14.0: the Claude Code plugin (its PreToolUse hook included) and the marketplace
+    # pass the CLI's strict validator, at a pinned stable Claude Code. The Codex, Copilot
+    # and Gemini bundles have no published validator: tests/test_plugin_hooks_0_14_0.py
+    # holds their shape and that every hook blocks when it fails.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install Claude Code (pinned)
+        run: npm install --global @anthropic-ai/claude-code@2.1.332
+      - name: Validate the plugin and the marketplace
+        run: |
+          claude plugin validate --strict plugins/agent-airlock
+          claude plugin validate --strict .
+
   docs:
     # Strict build: a broken internal link fails CI, rather than shipping a docs
     # site with dead links. Same build the Pages deploy (.github/workflows/docs.yml)

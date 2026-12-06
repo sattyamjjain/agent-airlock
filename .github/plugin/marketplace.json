@@ -1,0 +1,14 @@
+{
+  "name": "agent-airlock",
+  "owner": {
+    "name": "Sattyam Jain",
+    "url": "https://github.com/sattyamjjain"
+  },
+  "plugins": [
+    {
+      "name": "agent-airlock-copilot",
+      "source": "./plugins/agent-airlock-copilot",
+      "description": "agent-airlock's pre-tool-use hook: each tool call is checked against an Airlock policy (argument contracts, paths, URLs, shell syntax, secrets) and refused before it runs."
+    }
+  ]
+}

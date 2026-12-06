@@ -19,5 +19,31 @@
     "pii",
     "oauth",
     "cve"
-  ]
+  ],
+  "userConfig": {
+    "serve_url": {
+      "type": "string",
+      "title": "airlock serve URL",
+      "description": "Where airlock serve listens (http://127.0.0.1:8765 or unix:/path/to/socket). Leave empty to decide in the hook's own process under the policy file.",
+      "required": false
+    },
+    "token_file": {
+      "type": "file",
+      "title": "airlock serve token file",
+      "description": "The token file airlock serve reads (default: serve.token in Airlock's state directory). The hook sends its first token.",
+      "required": false
+    },
+    "policy_file": {
+      "type": "file",
+      "title": "Airlock policy file",
+      "description": "The TOML or JSON policy the hook decides under when no serve URL is set.",
+      "required": false
+    }
+  },
+  "network": {
+    "hosts": [
+      "127.0.0.1",
+      "localhost"
+    ]
+  }
 }

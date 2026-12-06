@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "bash": "if [ -n \"${AIRLOCK_SERVE_URL:-}\" ]; then exec airlock-hook --host copilot; else exec airlock hook --host copilot; fi",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}

@@ -109,11 +109,20 @@ def _owned_closed(info: os.stat_result) -> bool:
     return info.st_uid == os.getuid() and not info.st_mode & 0o077
 
 
+def _secret_file_ok(info: os.stat_result) -> bool:
+    """A token file is yours and closed to everyone else, or root's (a container or
+    orchestrator secret, often mode 0444 or 0644) and writable by no one else."""
+    if info.st_uid == os.getuid():
+        return not info.st_mode & 0o077
+    return info.st_uid == 0 and not info.st_mode & 0o022
+
+
 def load_tokens(path: Path, *, create: bool = False) -> dict[str, str | None]:
     """Read a token file: one ``TOKEN [PRINCIPAL]`` per line (``#`` starts a comment).
 
     With ``create`` a missing file is created owner-only with one new token. The file must
-    be this user's, not a symlink and closed to group and others; a token shorter than
+    not be a symlink, and must be this user's and closed to group and others, or root's and
+    writable by no one else (a container secret); a token shorter than
     :data:`MIN_TOKEN_LENGTH` is refused.
 
     Raises:
@@ -135,8 +144,11 @@ def load_tokens(path: Path, *, create: bool = False) -> dict[str, str | None]:
     except OSError as exc:
         raise ServeError(f"{path}: cannot open the token file ({exc.strerror})") from exc
     with os.fdopen(fd, "r", encoding="utf-8") as handle:
-        if not _owned_closed(os.fstat(handle.fileno())):
-            raise ServeError(f"{path}: the token file must be yours and mode 0600")
+        if not _secret_file_ok(os.fstat(handle.fileno())):
+            raise ServeError(
+                f"{path}: the token file must be yours with mode 0600, or root's and "
+                "writable by no one else"
+            )
         lines = handle.read().splitlines()
     tokens: dict[str, str | None] = {}
     for number, line in enumerate(lines, 1):

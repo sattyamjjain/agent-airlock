@@ -1,0 +1,20 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "agent-airlock-copilot",
+  "version": "0.13.0",
+  "description": "agent-airlock's pre-tool-use hook: each tool call is checked against an Airlock policy (argument contracts, paths, URLs, shell syntax, secrets) and refused before it runs.",
+  "author": {
+    "name": "Sattyam Jain",
+    "url": "https://github.com/sattyamjjain"
+  },
+  "homepage": "https://github.com/sattyamjjain/agent-airlock",
+  "repository": "https://github.com/sattyamjjain/agent-airlock",
+  "license": "Apache-2.0",
+  "keywords": [
+    "security",
+    "hooks",
+    "ai-agents",
+    "mcp",
+    "policy"
+  ]
+}
