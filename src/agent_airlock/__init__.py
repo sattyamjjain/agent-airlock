@@ -675,6 +675,7 @@ from .retry import (
     RetryState,
     retry,
 )
+from .roles import ArgumentRole, argument_roles
 from .run_guard import RunGuard
 
 # V0.6.1 — runtime manifest-only allowlist primitives.
@@ -832,6 +833,9 @@ __all__ = [
     "GuardResult",
     "as_call_guard",
     "register_guard_adapter",
+    # 0.14.0 argument roles
+    "ArgumentRole",
+    "argument_roles",
     # 0.13.0 declarative policy file
     "LoadedPolicy",
     "PolicyFile",

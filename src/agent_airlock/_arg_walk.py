@@ -195,6 +195,20 @@ class BoundArguments(dict[str, Any]):
     named_models: NamedModels | None = None
 
 
+def without_arguments(arguments: Mapping[str, Any], names: frozenset[str]) -> Any:
+    """``arguments`` without the top-level ones named in ``names``, keeping the model
+    classes a :class:`BoundArguments` carries (0.14.0, argument roles)."""
+    if not names:
+        return arguments
+    kept = BoundArguments(
+        (name, value)
+        for name, value in arguments.items()
+        if getattr(name, "key", name) not in names
+    )
+    kept.named_models = getattr(arguments, "named_models", None)
+    return kept
+
+
 #: Where an adapter's proxy names the parameters its framework injects, a run context the
 #: model never writes (``integrations._tool_proxy.named_tool_proxy``, V0.10.29).
 INJECTED_PARAMS_ATTR = "__airlock_injected_params__"
