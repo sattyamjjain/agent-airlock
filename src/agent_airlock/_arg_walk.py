@@ -67,6 +67,7 @@ _URL_RESULT_TYPES = (
 #: family of distributions named after the module path (``llama-index-llms-openai`` ships
 #: ``llama_index.llms.openai``).
 _FRAMEWORK_DISTRIBUTIONS: dict[str, tuple[str, ...]] = {
+    "agent_framework": ("agent-framework-core", "agent-framework-*"),
     "agents": ("openai-agents",),
     "anthropic": ("anthropic",),
     "autogen": ("autogen", "pyautogen", "ag2"),
@@ -88,6 +89,7 @@ _FRAMEWORK_DISTRIBUTIONS: dict[str, tuple[str, ...]] = {
     "pydantic": ("pydantic",),
     "pydantic_ai": ("pydantic-ai-slim", "pydantic-ai"),
     "smolagents": ("smolagents",),
+    "strands": ("strands-agents",),
 }
 
 #: Top-level packages whose objects are framework or library state: their dataclasses

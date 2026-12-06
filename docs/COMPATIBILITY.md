@@ -10,7 +10,7 @@ Agent-Airlock is designed to work seamlessly with all major AI agent frameworks 
 
 > **Always put `@Airlock` closest to the function definition.**
 
-AI frameworks like LangChain, CrewAI, OpenAI Agents SDK, and AutoGen use `inspect.signature()` to generate JSON schemas for LLM tool calls. If decorators are ordered incorrectly, the LLM sees "empty arguments" and tool calls fail.
+AI frameworks like LangChain, CrewAI and the OpenAI Agents SDK use `inspect.signature()` to generate JSON schemas for LLM tool calls. If decorators are ordered incorrectly, the LLM sees "empty arguments" and tool calls fail.
 
 ### Correct Order
 
@@ -282,59 +282,12 @@ def search(query: str) -> str:
 
 ---
 
-## Microsoft AutoGen Integration
+## Microsoft AutoGen (retired in 0.15.0)
 
-AutoGen enables multi-agent conversations and code execution.
-
-> **Full example:** [`examples/autogen_integration.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/autogen_integration.py)
-
-### AutoGen 0.4+ (FunctionTool)
-
-```python
-from autogen_agentchat.agents import AssistantAgent
-from autogen_core.tools import FunctionTool
-from agent_airlock import Airlock
-
-@Airlock()
-def get_weather(city: str) -> str:
-    """Get weather."""
-    return f"Weather in {city}: Sunny"
-
-# Wrap as FunctionTool
-weather_tool = FunctionTool(get_weather, description="Get weather")
-
-# Use with AssistantAgent
-agent = AssistantAgent(
-    name="assistant",
-    tools=[get_weather],  # Direct function works too
-)
-```
-
-### AutoGen 0.2 (register_function)
-
-```python
-from autogen import ConversableAgent, register_function
-from agent_airlock import Airlock
-
-@Airlock()
-def calculate(expression: str) -> str:
-    """Calculate math."""
-    return str(eval(expression))
-
-assistant = ConversableAgent("assistant", llm_config=llm_config)
-executor = ConversableAgent("executor", human_input_mode="NEVER")
-
-register_function(
-    calculate,
-    caller=assistant,
-    executor=executor,
-    description="Calculate math expressions",
-)
-```
-
-### References
-- [AutoGen Documentation](https://microsoft.github.io/autogen/stable/)
-- [AutoGen Tools](https://microsoft.github.io/autogen/stable/user-guide/core-user-guide/components/tools.html)
+Microsoft put AutoGen in maintenance mode and points new work at Microsoft Agent
+Framework, so agent-airlock 0.15.0 dropped its AutoGen example and its compatibility
+claim. The decorator still works on a plain function AutoGen calls, but nothing tests it.
+For Agent Framework, use the adapter: [Microsoft Agent Framework](integrations/microsoft-agent-framework.md).
 
 ---
 
@@ -541,8 +494,6 @@ def execute_code(python_code: str) -> str:
 | CrewAI | 0.50+ | ✅ Full | `@tool()` → `@Airlock` |
 | OpenAI Agents SDK | 0.7+ | ✅ Full | `@function_tool` → `@Airlock` |
 | PydanticAI | 0.3+ | ✅ Full | `@agent.tool_plain` → `@Airlock` |
-| AutoGen | 0.4+ | ✅ Full | `@Airlock` → `FunctionTool()` |
-| AutoGen | 0.2 | ✅ Full | `@Airlock` → `register_function()` |
 | LlamaIndex | 0.11+ | ✅ Full | `@Airlock` → `FunctionTool.from_defaults()` |
 | smolagents | 1.x | ✅ Full | `@tool` → `@Airlock` |
 | Anthropic Claude | 0.40+ | ✅ Full | `@Airlock` → schema dict |
@@ -611,7 +562,6 @@ Not in the matrix:
 - [CrewAI Documentation](https://docs.crewai.com/)
 - [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/)
 - [PydanticAI Documentation](https://ai.pydantic.dev/)
-- [Microsoft AutoGen](https://microsoft.github.io/autogen/)
 - [LlamaIndex Documentation](https://developers.llamaindex.ai/)
 - [smolagents Documentation](https://huggingface.co/docs/smolagents/)
 - [Anthropic Claude](https://platform.claude.com/docs/)

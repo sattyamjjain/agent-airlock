@@ -24,7 +24,9 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   WebSocket origin hijack, task lifecycle, handle trust
 - Framework adapters (the README's gated list, `_ADAPTER_SHIPPED_MODULES` in
   `tests/test_readme_framework_claims.py`): FastMCP, LangChain/LangGraph, Anthropic Messages
-  and Claude Agent SDK, OpenAI, Gemini, PydanticAI, CrewAI, smolagents, Google ADK; plus two
+  and Claude Agent SDK, OpenAI, Gemini, PydanticAI, CrewAI, smolagents, Google ADK, and
+  (0.15.0, hook and middleware adapters that wrap no tool) Strands Agents and Microsoft
+  Agent Framework; plus two
   user-invoked gates that wrap no tool, the Managed Agents `ManagedAgentToolGate` and the
   Model Armor scanner
 - Fleet-wide kill switch, checked before any other gate: one signed broadcast freezes; a
@@ -129,7 +131,9 @@ src/agent_airlock/
 │                  guard by reference, `SecurityPolicy._share_state`; it follows a
 │                  `PolicyFile`'s `[airlock]` table across reloads, `_refresh_config`, and
 │                  `checks_paths()` tells the hook adapters whether to anchor relative
-│                  paths), schema.py (wire models),
+│                  paths; `keep_audit_path=True` (0.15.0) keeps the config's audit path for
+│                  the in-process adapters, and `state_dir` is created only when read),
+│                  schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
 │                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
 │                  agent; each docstring cites the host docs it follows; built-in tool

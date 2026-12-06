@@ -88,7 +88,13 @@ _RUNTIME_TOOL_SOURCES: dict[str, str] = {
 }
 
 
-SUPPORTED_CREWAI_VERSIONS: tuple[str, ...] = ("1.14.4", "1.14.5a1", "1.14.5a2", "1.15.22")
+SUPPORTED_CREWAI_VERSIONS: tuple[str, ...] = (
+    "1.14.4",
+    "1.14.5a1",
+    "1.14.5a2",
+    "1.15.22",
+    "1.15.44",
+)
 """CrewAI versions this adapter has been smoke-tested against.
 
 A user running an unsupported version sees a :class:`UserWarning`
@@ -100,6 +106,9 @@ version is verified.
 1.15.22 was verified on a real ``Crew``: agent- and task-level tools were
 wrapped, and under a deny-all policy ``Tool.run`` and the structured-tool
 path an agent run uses were both refused without the tool body running.
+
+1.15.44 is verified by the real-SDK tests CI's ``integrations`` job runs (0.15.0,
+``tests/integrations/real_sdk/test_crewai.py``) on a real ``Crew``.
 """
 
 _INSTALL_HINT = (

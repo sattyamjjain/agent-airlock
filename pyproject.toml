@@ -201,6 +201,18 @@ crewai = [
 google-adk = [
     "google-adk>=2.0,<3.0",
 ]
+# AWS Strands Agents (0.15.0): AirlockStrandsHooks, a hook provider deciding every tool
+# call. The floor is the release the adapter was verified on by real agent runs.
+# Install with: pip install "agent-airlock[strands]"
+strands = [
+    "strands-agents>=1.65,<2.0",
+]
+# Microsoft Agent Framework (0.15.0): AirlockFunctionMiddleware, function middleware
+# deciding every tool call. The core package only; providers are separate packages.
+# Install with: pip install "agent-airlock[agent-framework]"
+agent-framework = [
+    "agent-framework-core>=1.26,<2.0",
+]
 # crewai is left out of [all] since 0.12.1: every crewai release from 1.14.4 holds a
 # dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
 # pydantic-ai with ten known advisories. Install agent-airlock[crewai] on its own.
@@ -427,6 +439,10 @@ module = [
     "pydantic_ai.*",
     "crewai",
     "crewai.*",
+    "strands",
+    "strands.*",
+    "agent_framework",
+    "agent_framework.*",
     "modal",
     "modal.*",
 ]

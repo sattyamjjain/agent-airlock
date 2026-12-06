@@ -218,6 +218,8 @@ nav:
     - Claude Agent SDK: integrations/anthropic-claude-agent-sdk.md
     - Managed Agents: integrations/managed-agents.md
     - OpenAI Agents SDK: integrations/openai-agents.md
+    - Strands Agents: integrations/strands-agents.md
+    - Microsoft Agent Framework: integrations/microsoft-agent-framework.md
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
     - Claude Code plugin and skill: integrations/claude-code-plugin.md
     - agno: integrations/agno.md

@@ -11,7 +11,6 @@ pip install agent-airlock langchain      # LangChain integration
 pip install agent-airlock crewai         # CrewAI integration
 pip install agent-airlock openai-agents  # OpenAI Agents SDK
 pip install agent-airlock pydantic-ai    # PydanticAI
-pip install agent-airlock autogen-agentchat  # Microsoft AutoGen
 pip install agent-airlock llama-index    # LlamaIndex
 pip install agent-airlock smolagents     # Hugging Face smolagents
 pip install agent-airlock anthropic      # Anthropic Claude
@@ -70,7 +69,6 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`crewai_integration.py`](crewai_integration.py) | CrewAI | Multi-agent crews, role-based access |
 | [`openai_agents_sdk_integration.py`](openai_agents_sdk_integration.py) | OpenAI Agents SDK | @function_tool, handoffs, manager pattern |
 | [`pydanticai_integration.py`](pydanticai_integration.py) | PydanticAI | @agent.tool, dependencies, structured outputs |
-| [`autogen_integration.py`](autogen_integration.py) | Microsoft AutoGen | FunctionTool, AssistantAgent, multi-agent |
 | [`llamaindex_integration.py`](llamaindex_integration.py) | LlamaIndex | FunctionTool, ReActAgent, QueryEngineTool |
 | [`smolagents_integration.py`](smolagents_integration.py) | smolagents | CodeAgent, @tool decorator, E2B native |
 | [`anthropic_integration.py`](anthropic_integration.py) | Anthropic Claude | Tool schemas, programmatic tool calling |
@@ -176,8 +174,6 @@ python examples/fastmcp_integration.py
 | CrewAI | 0.50+ | ✅ Full | Use `@tool()` then `@Airlock` |
 | OpenAI Agents SDK | 0.7+ | ✅ Full | Use `@function_tool` then `@Airlock` |
 | PydanticAI | 0.3+ | ✅ Full | Use `@agent.tool_plain` then `@Airlock` |
-| AutoGen | 0.4+ | ✅ Full | Works with FunctionTool |
-| AutoGen | 0.2 | ✅ Full | Use register_function pattern |
 | LlamaIndex | 0.11+ | ✅ Full | Works with FunctionTool.from_defaults |
 | smolagents | 1.x | ✅ Full | Use `@tool` then `@Airlock` |
 | Anthropic | 0.40+ | ✅ Full | Define function, create schema |

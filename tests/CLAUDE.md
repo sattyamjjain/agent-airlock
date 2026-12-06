@@ -147,20 +147,21 @@ have: `mcp` 2.x moved `mcp.types` into a separate `mcp-types` distribution
 (`mcp_types._types`), and framework verification broke in CI only. Check behaviour that
 depends on an SDK's module layout in a fresh venv.
 
-Several existing `importorskip`s break the rule above: the real-SDK tests for google-adk,
-crewai, smolagents, anthropic, llama_index, autogen, agentdojo and openai-agents import SDKs
-no CI job installs, so they skip in every run (`grep -rn importorskip tests/ --include='*.py'`).
-The openai-agents one (`TestTheOpenAIAgentsSDK` in `tests/test_call_path_0_10_28.py`) has a
-CI-run twin: the same module calls each tool positionally, which is what that SDK does. The
-E2B tests in `tests/test_remaining_coverage.py` (an inline `pytest.skip`) and all of
-`tests/test_sandbox_integration.py` (a module `skipif`) skip in every run too, which that grep
-misses: no job installs `[sandbox]`. So does `TestDockerBackendRootless` in
-`tests/test_sandbox_backend.py`: only `docker-sandbox` installs the `docker` SDK, and it
-collects only the files that hold docker-marked tests.
+Since 0.15.0 CI's `integrations` job (one matrix entry per SDK, Python 3.12, newest
+release the pin allows) installs each agent SDK and runs its real-SDK tests with the same
+passes-only summary check: `tests/integrations/real_sdk/` (PydanticAI, Strands Agents,
+Microsoft Agent Framework, Claude Agent SDK, CrewAI: each drives the adapter through the
+SDK's own call path, with a scripted model or chat client where a run needs one),
+`tests/integrations/test_google_adk_adapter.py`, and the SDK classes of
+`tests/test_framework_integrations_extended.py` and `TestTheOpenAIAgentsSDK` in
+`tests/test_call_path_0_10_28.py`, by node id. A new real-SDK test joins that matrix in the
+same PR. It is not a required check: an upstream release can turn an entry red with no
+change here. What still skips in every run: the agentdojo tests, the E2B tests in
+`tests/test_remaining_coverage.py` (an inline `pytest.skip`) and all of
+`tests/test_sandbox_integration.py` (a module `skipif`; no job installs `[sandbox]`), and
+`TestDockerBackendRootless` in `tests/test_sandbox_backend.py` (only `docker-sandbox`
+installs the `docker` SDK, and it collects only the files that hold docker-marked tests).
 
-<!-- END AUTO-MANAGED -->
-
-<!-- MANUAL -->
 ## Notes
 
 Add module-specific notes here — this section is never auto-modified.

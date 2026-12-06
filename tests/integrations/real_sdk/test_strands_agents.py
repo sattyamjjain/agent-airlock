@@ -1,0 +1,209 @@
+"""AirlockStrandsHooks on a real Strands ``Agent`` (0.15.0).
+
+A scripted model stands in for the LLM: it emits the tool calls each test names, in
+Strands' own stream-event shape, and records the tool results it is sent back. Everything
+else (the event loop, the hook registry, tool execution, interrupts) is Strands' own.
+CI's ``integrations`` job installs strands-agents and fails on a skip.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("strands")
+
+from strands import Agent, tool  # noqa: E402
+from strands.models import Model  # noqa: E402
+
+from agent_airlock import (  # noqa: E402
+    AirlockConfig,
+    AirlockContext,
+    FilesystemPolicy,
+    SecurityPolicy,
+    UnknownArgsMode,
+)
+from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
+from agent_airlock.integrations.strands_agents import (  # noqa: E402
+    INTERRUPT_NAME,
+    RUN_KEY_PREFIX,
+    AirlockStrandsHooks,
+)
+
+
+class ScriptedModel(Model):
+    """Emits the scripted tool calls, one per turn, then a final text answer."""
+
+    def __init__(self, calls: list[tuple[str, dict[str, Any]]]) -> None:
+        self.calls = list(calls)
+        self.results: list[dict[str, Any]] = []
+
+    def update_config(self, **_config: Any) -> None:
+        return None
+
+    def get_config(self) -> dict[str, Any]:
+        return {}
+
+    async def structured_output(self, *_args: Any, **_kwargs: Any) -> AsyncIterator[Any]:
+        raise NotImplementedError
+        yield  # pragma: no cover
+
+    async def stream(self, messages: Any, *_args: Any, **_kwargs: Any) -> AsyncIterator[Any]:
+        for block in messages[-1]["content"]:
+            if "toolResult" in block:
+                self.results.append(block["toolResult"])
+        yield {"messageStart": {"role": "assistant"}}
+        if self.calls:
+            name, arguments = self.calls.pop(0)
+            use = {"toolUse": {"toolUseId": f"t{len(self.results)}", "name": name}}
+            yield {"contentBlockStart": {"start": use}}
+            yield {"contentBlockDelta": {"delta": {"toolUse": {"input": json.dumps(arguments)}}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "tool_use"}}
+        else:
+            yield {"contentBlockDelta": {"delta": {"text": "done"}}}
+            yield {"contentBlockStop": {}}
+            yield {"messageStop": {"stopReason": "end_turn"}}
+
+
+RAN: list[dict[str, Any]] = []
+
+
+@tool
+def lookup(city: str, limit: int = 3) -> str:
+    """Look up a city.
+
+    Args:
+        city: The city.
+        limit: How many results.
+    """
+    RAN.append({"tool": "lookup", "city": city, "limit": limit})
+    return f"{city}: contact bob@example.com"
+
+
+@tool
+def read_file(path: str) -> str:
+    """Read a file.
+
+    Args:
+        path: The file.
+    """
+    RAN.append({"tool": "read_file", "path": path})
+    return "contents"
+
+
+@pytest.fixture(autouse=True)
+def _reset() -> None:
+    RAN.clear()
+
+
+def _agent(model: ScriptedModel, hooks: AirlockStrandsHooks) -> Agent:
+    return Agent(model=model, tools=[lookup, read_file], hooks=[hooks], callback_handler=None)
+
+
+def _config(tmp_path: Path, **kwargs: Any) -> AirlockConfig:
+    return AirlockConfig(audit_log_path=tmp_path / "audit.json", **kwargs)
+
+
+def _text(result: dict[str, Any]) -> str:
+    return " ".join(block.get("text", "") for block in result["content"])
+
+
+class TestDecisions:
+    def test_an_allowed_call_runs_and_its_result_is_masked(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("lookup", {"city": "Pune", "limit": 2})])
+        policy = SecurityPolicy(allowed_tools=["lookup"], default_deny=True)
+        _agent(model, AirlockStrandsHooks(policy, config=_config(tmp_path)))("go")
+        assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 2}]
+        assert model.results[0]["status"] == "success"
+        assert "bob@example.com" not in _text(model.results[0])
+
+    def test_a_denied_tool_never_runs(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("read_file", {"path": "/etc/passwd"})])
+        policy = SecurityPolicy(allowed_tools=["lookup"], default_deny=True)
+        _agent(model, AirlockStrandsHooks(policy, config=_config(tmp_path)))("go")
+        assert RAN == []
+        assert model.results[0]["status"] == "error"
+        assert _text(model.results[0]).startswith("AIRLOCK_BLOCK")
+
+    def test_a_wrong_type_and_a_ghost_argument_are_refused(self, tmp_path: Path) -> None:
+        model = ScriptedModel(
+            [("lookup", {"city": "Pune", "limit": "2"}), ("lookup", {"city": "Pune", "x": 1})]
+        )
+        policy = SecurityPolicy(allowed_tools=["lookup"], default_deny=True)
+        config = _config(tmp_path, unknown_args=UnknownArgsMode.BLOCK)
+        _agent(model, AirlockStrandsHooks(policy, config=config))("go")
+        assert RAN == []
+        assert [r["status"] for r in model.results] == ["error", "error"]
+
+    def test_a_ghost_argument_is_stripped_by_default(self, tmp_path: Path) -> None:
+        """The default ``unknown_args`` strips it: the call runs without the key."""
+        model = ScriptedModel([("lookup", {"city": "Pune", "admin": True})])
+        _agent(model, AirlockStrandsHooks(SecurityPolicy(), config=_config(tmp_path)))("go")
+        assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 3}]
+
+    def test_a_path_outside_the_roots_is_refused(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("read_file", {"path": "/etc/passwd"})])
+        config = _config(tmp_path, filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
+        _agent(model, AirlockStrandsHooks(SecurityPolicy(), config=config))("go")
+        assert RAN == []
+        assert "AIRLOCK_BLOCK" in _text(model.results[0])
+
+    def test_the_audit_log_stays_where_the_config_says(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        _agent(model, AirlockStrandsHooks(SecurityPolicy(), config=_config(tmp_path)))("go")
+        records = list(iter_audit_records(tmp_path / "audit.json"))
+        assert [r["tool_name"] for r in records] == ["lookup"]
+
+
+class TestIdentityAndRuns:
+    def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        policy = SecurityPolicy(require_agent_id=True)
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path))
+        _agent(model, hooks)("go")
+        assert RAN == []  # no identity: refused
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        with AirlockContext(agent_id="planner"):
+            _agent(model, hooks)("go")
+        assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 3}]
+
+    def test_each_invocation_is_one_run(self, tmp_path: Path) -> None:
+        seen: list[str | None] = []
+        policy = SecurityPolicy()
+        original = policy.reset_run
+        policy.reset_run = lambda key: (seen.append(key), original(key))  # type: ignore[method-assign]
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        _agent(model, AirlockStrandsHooks(policy, config=_config(tmp_path)))("go")
+        assert len(seen) == 1 and str(seen[0]).startswith(RUN_KEY_PREFIX)
+        record = next(iter_audit_records(tmp_path / "audit.json"))
+        assert record["session_id"] == seen[0]
+
+
+class TestApprovals:
+    def _escalating(self) -> SecurityPolicy:
+        return SecurityPolicy(escalate_tools={"lookup": "looks up customer data"})
+
+    def test_an_escalation_with_no_approver_is_refused(self, tmp_path: Path) -> None:
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        _agent(model, AirlockStrandsHooks(self._escalating(), config=_config(tmp_path)))("go")
+        assert RAN == []
+        assert "No approver is configured" in _text(model.results[0])
+
+    @pytest.mark.parametrize(("answer", "runs"), [("y", True), ("no", False)])
+    def test_an_interrupt_asks_a_person(self, tmp_path: Path, answer: str, runs: bool) -> None:
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        hooks = AirlockStrandsHooks(
+            self._escalating(), config=_config(tmp_path), on_ask="interrupt"
+        )
+        agent = _agent(model, hooks)
+        result = agent("go")
+        assert result.stop_reason == "interrupt" and RAN == []
+        interrupt = result.interrupts[0]
+        assert interrupt.name == INTERRUPT_NAME and interrupt.reason["tool"] == "lookup"
+        agent([{"interruptResponse": {"interruptId": interrupt.id, "response": answer}}])
+        assert bool(RAN) is runs

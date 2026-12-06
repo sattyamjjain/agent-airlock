@@ -1,0 +1,66 @@
+# Microsoft Agent Framework
+
+`agent_airlock.integrations.microsoft_agent_framework.AirlockFunctionMiddleware` is
+Agent Framework function middleware (0.15.0). The framework runs it around every function
+(tool) invocation, so it decides local functions and MCP tools alike; it wraps no tool.
+
+## Install
+
+```bash
+pip install "agent-airlock[agent-framework]"
+```
+
+The extra installs `agent-framework-core`; add the provider package you use. Verified on
+agent-framework-core 1.26.0 by real agent runs in CI
+(`tests/integrations/real_sdk/test_microsoft_agent_framework.py`); another version gets a
+one-time `UserWarning`.
+
+## Quickstart
+
+```python
+from agent_framework import Agent, tool
+
+from agent_airlock import SecurityPolicy
+from agent_airlock.integrations.microsoft_agent_framework import AirlockFunctionMiddleware
+
+
+@tool
+def lookup(order_id: int) -> str:
+    """Look up an order."""
+    return f"order {order_id}"
+
+
+agent = Agent(
+    client=client,  # any Agent Framework chat client
+    tools=[lookup],
+    middleware=[
+        AirlockFunctionMiddleware(SecurityPolicy(allowed_tools=["lookup"], default_deny=True))
+    ],
+)
+```
+
+## What happens to a call
+
+1. The call is decided against the tool's own JSON Schema (`FunctionTool.parameters()`),
+   in a worker thread, so an approver the policy names never blocks the event loop.
+2. A refusal becomes the call's result (its error and fix hints, which the model reads)
+   and the tool does not run. Arguments the gates changed replace `context.arguments`.
+3. After the call, the result is masked as `@Airlock` masks a tool's result: a string,
+   each text item of a `list[Content]`, or a container value by value.
+
+The call's `call_id` is its `tool_call_id`, and the agent session's `session_id` its run,
+unless the `AirlockContext` around the run names one.
+
+## What it checks
+
+Agent Framework validates a call's arguments against the tool's own model before any
+middleware runs, with Pydantic's lax rules: `"2"` becomes `2` and a key the tool does not
+take is dropped. So the middleware checks the arguments the tool will receive, not the
+model's raw call, and strict typing applies only where the framework's own check failed
+and handed the raw arguments on (a value it cannot coerce, such as `"many"` for an
+integer). The policy, the path, network, shell and secret checks apply to every call.
+
+## Approvals
+
+An escalation needs the policy's own `approver`; without one the call is refused. The
+framework's own `approval_mode` on a tool still applies, before the middleware runs.

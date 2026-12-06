@@ -1,4 +1,4 @@
-"""Extended framework integration tests for Anthropic, AutoGen, CrewAI, LlamaIndex, smolagents.
+"""Extended framework integration tests for Anthropic, CrewAI, LlamaIndex, smolagents.
 
 These tests verify that Airlock works correctly with the remaining major AI frameworks.
 Tests focus on:
@@ -119,91 +119,6 @@ class TestAnthropicIntegration:
 
         assert documented_tool.__doc__ is not None
         assert "detailed description" in documented_tool.__doc__
-
-
-# =============================================================================
-# AutoGen Tests
-# =============================================================================
-
-
-class TestAutoGenIntegration:
-    """Test Airlock compatibility with Microsoft AutoGen."""
-
-    @pytest.fixture(autouse=True)
-    def check_autogen(self) -> None:
-        """Skip if autogen is not installed."""
-        pytest.importorskip("autogen_agentchat")
-
-    def test_function_tool_pattern(self) -> None:
-        """Test the FunctionTool pattern from AutoGen 0.4+."""
-        from autogen_core.tools import FunctionTool
-
-        @Airlock(config=test_config)
-        def get_stock_price(ticker: str) -> str:
-            """Get the current stock price.
-
-            Args:
-                ticker: Stock ticker symbol like AAPL
-            """
-            return f"Stock {ticker}: $150.25"
-
-        # Create FunctionTool
-        tool = FunctionTool(get_stock_price, description="Get stock price")
-
-        assert tool.name == "get_stock_price"
-        assert "stock" in tool.description.lower()
-
-    def test_annotated_parameters_preserved(self) -> None:
-        """Test that parameters with defaults work correctly."""
-
-        @Airlock(config=test_config)
-        def search_tool(query: str, limit: int = 10) -> str:
-            """Tool with default parameters.
-
-            Args:
-                query: Search query string
-                limit: Max results to return
-            """
-            return f"Found {limit} results for '{query}'"
-
-        result = search_tool(query="test", limit=5)
-        assert "5 results" in result
-
-    def test_async_tool_with_autogen(self) -> None:
-        """Test async tools work with AutoGen patterns."""
-
-        @Airlock(config=test_config)
-        async def async_api_call(endpoint: str, method: str = "GET") -> str:
-            """Make an async API call.
-
-            Args:
-                endpoint: API endpoint URL
-                method: HTTP method
-            """
-            await asyncio.sleep(0.01)
-            return f"Response from {method} {endpoint}"
-
-        # Verify it's still async
-        assert asyncio.iscoroutinefunction(async_api_call)
-
-        # Test execution
-        result = asyncio.run(async_api_call(endpoint="/users"))
-        assert "Response from" in result
-
-    def test_function_tool_validation(self) -> None:
-        """Test FunctionTool validates inputs correctly."""
-        from autogen_core.tools import FunctionTool
-
-        @Airlock(config=test_config)
-        def calculator(a: int, b: int) -> int:
-            """Add two numbers."""
-            return a + b
-
-        FunctionTool(calculator, description="Calculator")
-
-        # Valid call
-        result = calculator(a=5, b=3)
-        assert result == 8
 
 
 # =============================================================================

@@ -6,9 +6,9 @@ agent-airlock listed PydanticAI as "example-only" — users had to remember
 the ``@framework_decorator`` over ``@Airlock()`` rule themselves. This
 adapter promotes PydanticAI to adapter-shipped: ``wrap_agent(agent,
 policy=...)`` walks the agent's toolsets, replaces each function-tool
-callable with the Airlock-decorated version, and (when the version
-supports it) attaches an ``output_validate`` hook so structured output
-is sanitized before it leaves the model boundary.
+callable with the Airlock-decorated version, and masks sensitive data
+in the agent's final output, keeping its type (``output_validate`` on
+1.x, an ``output_validator`` on 2.x since 0.15.0).
 
 The PydanticAI package is **not** imported at module load — callers
 without the ``[pydantic-ai]`` extra installed still ``import
@@ -44,8 +44,8 @@ Optional dep
 ``pydantic-ai>=2.53.0,<3.0`` (0.12.1): 2.53.0 is the first release that fixes
 the ten pydantic-ai / pydantic-ai-slim advisories PYSEC-2026-4275 to -4291.
 The adapter itself still binds to v1.88.0 or later, which introduced the
-``output_validate`` / ``output_process`` hooks, if you install pydantic-ai
-yourself; older versions raise :class:`PydanticAIMissingError` with a "needs
+``output_validate`` / ``output_process`` hooks (2.x has ``output_validator``
+instead), if you install pydantic-ai yourself; older versions raise :class:`PydanticAIMissingError` with a "needs
 >=1.88.0" hint rather than silently mis-wiring.
 
 Primary sources
@@ -84,6 +84,7 @@ SUPPORTED_PYDANTIC_AI_VERSIONS: tuple[str, ...] = (
     "2.31.1",
     "2.43.0",
     "2.63.0",
+    "2.71.0",
 )
 """PydanticAI versions this adapter has been smoke-tested against.
 
@@ -96,9 +97,9 @@ since v1.88.0. Update this tuple when a new version is verified.
 to the 1.x entries.** ``agent.toolsets`` is unchanged (a list of
 toolsets, each with a ``tools`` dict of ``Tool`` objects carrying
 ``.function``), so the walk works. But ``output_validate`` is **gone**
-in 2.x, so :meth:`PydanticAIAdapter._maybe_attach_output_validate`
-cannot attach the sanitiser and warns instead. Tool-argument validation
-is identical; model-output sanitisation is not available.
+in 2.x; until 0.15.0 :meth:`PydanticAIAdapter._maybe_attach_output_validate`
+only warned, and model output went out unmasked. Since 0.15.0 it registers
+the sanitiser with 2.x's ``Agent.output_validator``.
 
 **Introspection is not verification.** It confirmed the walk on 2.43.0, but
 only a real run showed that the replaced ``tool.function`` is never called
@@ -112,6 +113,10 @@ filtered and renamed toolsets, a ``CombinedToolset``, a ``DynamicToolset``
 (``@agent.toolset``), ``run(toolsets=...)``, ``override(tools=...)`` and a
 tool registered after ``wrap_agent`` were all refused, and wrapping twice
 wrote one audit record per call.
+
+**2.71.0 is verified by the real-SDK tests CI's ``integrations`` job runs (0.15.0,
+``tests/integrations/real_sdk/test_pydantic_ai.py``)**: tools refused under a
+``TestModel`` run, and the 2.x output sanitiser masking text and structured output.
 """
 
 _INSTALL_HINT = (
@@ -218,17 +223,69 @@ def _is_output_toolset(toolset: Any, skip: set[int]) -> bool:
     )
 
 
+def _sanitized_output(value: Any) -> Any:
+    """``value`` with sensitive data masked and its type kept.
+
+    A string is masked; a dict, list, tuple or set value by value
+    (:func:`~agent_airlock.sanitizer.sanitize_structured`); a pydantic model is dumped,
+    masked and validated back into its own class, and returned unchanged when nothing was
+    found. A model whose masked dump no longer validates (a field typed ``EmailStr``
+    holding a masked address) is withheld: returning it unmasked would leak what was
+    found. Anything else is returned as it is.
+
+    Raises:
+        OutputWithheldError: The masked model does not validate as its own class.
+    """
+    from pydantic import BaseModel, ValidationError
+
+    from ..core import OutputWithheldError
+    from ..sanitizer import sanitize_output, sanitize_structured
+
+    if isinstance(value, str):
+        return sanitize_output(value).content
+    if isinstance(value, dict | list | tuple | set | frozenset):
+        return sanitize_structured(value)[0]
+    if isinstance(value, BaseModel):
+        masked, count = sanitize_structured(value.model_dump(mode="python"))
+        if not count:
+            return value
+        try:
+            return type(value).model_validate(masked)
+        except ValidationError as exc:
+            raise OutputWithheldError(
+                "agent output",
+                f"masked {type(value).__name__} no longer validates as its own type",
+            ) from exc
+    return value
+
+
+def _airlock_output_validator(output: Any) -> Any:
+    """The output validator the adapter registers on a PydanticAI 2.x agent."""
+    return _sanitized_output(output)
+
+
+def _has_output_sanitiser(agent: Any) -> bool:
+    """Whether ``agent`` already runs :func:`_airlock_output_validator`. Read from the
+    agent's validator list when it has one; without it the sanitiser is registered
+    again, which masks the masked text once more and changes nothing."""
+    validators = getattr(agent, "_output_validators", None)
+    if not isinstance(validators, list):
+        return False
+    return any(
+        getattr(validator, "function", None) is _airlock_output_validator
+        for validator in validators
+    )
+
+
 @dataclass
 class PydanticAIAdapter:
     """Single facade that wraps a ``pydantic_ai.Agent`` with Airlock.
 
     Attributes:
         attach_output_validate: When ``True`` (default), the adapter
-            attaches an ``output_validate`` hook that runs the
-            existing :func:`agent_airlock.sanitizer.sanitize_output`
-            over structured output before it leaves the model
-            boundary. Hook is a v1.88.0+ surface; PydanticAI 2.x
-            removed it, and the adapter then warns.
+            masks sensitive data in the agent's final output, keeping its
+            type: through ``output_validate`` on 1.x (v1.88.0+) and an
+            ``output_validator`` on 2.x (0.15.0; until then it only warned).
         warn_on_unwrappable: When ``True`` (default), emit a
             :class:`UserWarning` naming every toolset the walk cannot
             see into (an MCP server, an external or deferred toolset),
@@ -611,48 +668,45 @@ class PydanticAIAdapter:
         return wrapped
 
     def _maybe_attach_output_validate(self, agent: Any) -> None:
-        """Wire ``agent.output_validate`` to the airlock sanitizer (v1.88+).
+        """Sanitise the agent's final output: ``output_validate`` on 1.x, an
+        ``output_validator`` on 2.x (0.15.0), and a warning when neither exists.
 
-        When the attribute is absent the hook cannot be attached, and this
-        **warns** rather than returning quietly.
+        PydanticAI 2.x removed ``output_validate``; until 0.15.0 the adapter then only
+        warned, and model output went out unmasked. 2.x runs every function registered
+        with ``Agent.output_validator`` on the final output and uses what it returns, so
+        the sanitiser is registered there, once per agent (a second ``wrap_agent`` finds
+        it). :func:`_sanitized_output` keeps the output's type: a string is masked, a
+        dict or list masked value by value, a pydantic model rebuilt from its masked dump.
 
-        The quiet return was a real defect. PydanticAI **2.x removed
-        ``output_validate``** (verified absent on 2.43.0 while ``toolsets``
-        still works), so on 2.x the tool walk succeeded, this method found no
-        attribute, returned, and the caller was left with
-        ``attach_output_validate=True`` and no output sanitisation. Believing
-        a sanitiser is attached when it is not is worse than knowing it is
-        off, which is the same reasoning the Google ADK adapter applies to
-        tool entries it cannot guard.
-
-        The version-drift warning does not cover this: it only fires for real
-        ``pydantic_ai.*`` objects outside
-        :data:`SUPPORTED_PYDANTIC_AI_VERSIONS`, and it says behaviour is
-        best-effort, not that output sanitisation is off.
+        Without either surface this **warns** rather than returning quietly: believing a
+        sanitiser is attached when it is not is worse than knowing it is off.
         """
-        if not hasattr(agent, "output_validate"):
-            warnings.warn(
-                "agent-airlock could not attach output sanitisation: this agent has no "
-                "`output_validate` attribute (PydanticAI 2.x removed it). Tool arguments "
-                "are still validated, but model output is NOT sanitised by this adapter. "
-                "Pass attach_output_validate=False to silence this, or sanitise output "
-                "yourself with agent_airlock.sanitizer.sanitize_output.",
-                UserWarning,
-                stacklevel=4,
-            )
+        if hasattr(agent, "output_validate"):
+            existing = getattr(agent, "output_validate", None)
+
+            def _airlock_output_validate(value: Any) -> Any:
+                sanitized = _sanitized_output(value)
+                # A user's own output_validate runs on the masked value.
+                if callable(existing) and existing is not _airlock_output_validate:
+                    return existing(sanitized)
+                return sanitized
+
+            agent.output_validate = _airlock_output_validate
             return
-        from ..sanitizer import sanitize_output
-
-        existing = getattr(agent, "output_validate", None)
-
-        def _airlock_output_validate(value: Any) -> Any:
-            sanitized = sanitize_output(str(value))
-            # If the user already has an output_validate, chain through.
-            if callable(existing) and existing is not _airlock_output_validate:
-                return existing(sanitized.content)
-            return sanitized.content
-
-        agent.output_validate = _airlock_output_validate
+        register = getattr(agent, "output_validator", None)
+        if callable(register):
+            if not _has_output_sanitiser(agent):
+                register(_airlock_output_validator)
+            return
+        warnings.warn(
+            "agent-airlock could not attach output sanitisation: this agent has neither "
+            "`output_validate` (PydanticAI 1.x) nor `output_validator` (2.x). Tool "
+            "arguments are still validated, but model output is NOT sanitised by this "
+            "adapter. Pass attach_output_validate=False to silence this, or sanitise output "
+            "yourself with agent_airlock.sanitizer.sanitize_output.",
+            UserWarning,
+            stacklevel=4,
+        )
 
     def _maybe_check_sdk(self, agent: Any) -> None:
         """Raise :class:`PydanticAIMissingError` only for real PydanticAI objects.

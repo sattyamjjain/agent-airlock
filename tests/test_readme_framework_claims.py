@@ -52,15 +52,16 @@ _ADAPTER_SHIPPED_MODULES: tuple[tuple[str, str], ...] = (
     ("integrations/crewai.py", "crewai.py"),
     ("integrations/google_adk.py", "google_adk.py"),
     ("integrations/google_adk_plugin.py", "google_adk_plugin.py"),
+    ("integrations/strands_agents.py", "integrations/strands_agents.py"),
+    ("integrations/microsoft_agent_framework.py", "integrations/microsoft_agent_framework.py"),
     ("mcp/__init__.py", "agent_airlock/mcp"),
 )
 
 
 # Frameworks whose only integration path is `examples/<name>_integration.py`.
-_EXAMPLE_ONLY_FRAMEWORKS: tuple[str, ...] = (
-    "AutoGen",
-    "LlamaIndex",
-)
+# AutoGen left in 0.15.0: Microsoft moved it to maintenance in favour of Agent Framework,
+# which has an adapter (integrations/microsoft_agent_framework.py).
+_EXAMPLE_ONLY_FRAMEWORKS: tuple[str, ...] = ("LlamaIndex",)
 
 
 def _readme_text() -> str:
