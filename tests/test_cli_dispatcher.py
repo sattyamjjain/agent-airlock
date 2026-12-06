@@ -35,6 +35,7 @@ EXPECTED: dict[str, str] = {
     "hook": "hook",
     "run": "run",
     "contextforge-plugin": "contextforge_plugin",
+    "ext-mcp": "ext_mcp",
     "permission-prompt": "permission_prompt",
     "doctor": "doctor",
     "verify": "verify",

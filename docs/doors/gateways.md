@@ -133,3 +133,38 @@ Checked against cpex 0.1.4, the framework ContextForge 1.1.2 runs: its own
 `PluginManager` started the plugin, which allowed a call, stripped a ghost argument and
 blocked a denied tool, a path outside the allowed root and a wrong type. CI's
 `integrations (contextforge)` job runs it the same way.
+
+## agentgateway
+
+agentgateway calls an MCP-aware guardrail over gRPC: an `mcpGuardrails` processor of
+`kind: remote` speaks its ExtMcp service (`CheckRequest` before a call is forwarded,
+`CheckResponse` on a result). [`airlock ext-mcp`](../cli/ext-mcp.md) serves it:
+
+```yaml
+policies:
+  mcpGuardrails:
+    processors:
+    - kind: remote
+      host: "localhost:9001"
+      failureMode: failClosed   # the default: a guardrail that fails refuses the call
+      methods:
+        tools/call: request     # decide every call
+        tools/list: response    # let Airlock read each tool's inputSchema
+```
+
+- **The schema** of a call is the one its backend's `tools/list` showed, read by the
+  response hook (under the tool's own name and its `<backend>_<tool>` merged name). A tool
+  no listing showed is pinned to the shape of its first call.
+- **Allow** is `pass`; **changed arguments** are `mutated`, the call's whole `params`
+  replaced; **a refusal** is `error` with code `PERMISSION_DENIED` and the refusal and fix
+  hints as `reason`, which agentgateway returns to the client as an `isError` result.
+  Anything Airlock cannot read or check is refused the same way, so the model reads why.
+- **Other methods** pass: the processor's `methods` choose what Airlock is sent.
+- **Transport**: cleartext gRPC (agentgateway's h2c) on loopback or a Unix socket only.
+  ExtMcp carries no credential, so `airlock ext-mcp` refuses any other address.
+
+The protocol is encoded by hand (no generated code, no protobuf runtime), and its bytes
+are held, byte for byte, to messages that protoc-generated code serialised from
+agentgateway's `crates/protos/proto/ext_mcp.proto` at commit `1511b6f9` (the same at
+v1.8.1). A real gRPC client exercised the server over TCP and a Unix socket. The
+agentgateway binary itself was not run against it.

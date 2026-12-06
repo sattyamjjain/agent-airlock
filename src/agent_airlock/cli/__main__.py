@@ -36,6 +36,10 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "serve": ("serve", "Serve tool-call decisions over loopback HTTP or a Unix socket."),
     "hook": ("hook", "A coding agent's pre-tool-use hook (Claude Code, Codex, Copilot, ...)."),
     "run": ("run", "Run a stdio MCP server with every tool call checked."),
+    "ext-mcp": (
+        "ext_mcp",
+        "Decide agentgateway MCP tool calls as its remote guardrail (gRPC).",
+    ),
     "contextforge-plugin": (
         "contextforge_plugin",
         "Decide IBM ContextForge tool calls as its external plugin (stdio).",
