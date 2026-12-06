@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 pytest.importorskip("cpex.framework")
-pytest.importorskip("fastmcp")
+# FastMCP is not skipped on: the integrations job installs [mcp], and the plugin needs it.
 
 from cpex.framework import (  # noqa: E402
     GlobalContext,
