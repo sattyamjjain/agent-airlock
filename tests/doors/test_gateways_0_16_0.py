@@ -153,3 +153,15 @@ class TestDockerMcpGateway:
             assert json.loads(refused[1])["isError"] is True
         finally:
             server.shutdown()
+
+
+class TestLiteLLMGuardrailBare:
+    def test_without_litellm_the_class_names_what_to_install(self) -> None:
+        import importlib.util
+
+        if importlib.util.find_spec("litellm") is not None:
+            pytest.skip("litellm is installed: tests/integrations/real_sdk covers it")
+        from agent_airlock.integrations.litellm_guardrail import AirlockGuardrail
+
+        with pytest.raises(ImportError, match=r"litellm\[proxy\]"):
+            AirlockGuardrail(airlock_policy_file="p.toml")

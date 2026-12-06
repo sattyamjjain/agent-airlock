@@ -446,6 +446,9 @@ module = [
     "agent_framework.*",
     "modal",
     "modal.*",
+    # LiteLLM (0.16.0, the proxy guardrail): installed by the integrations job only.
+    "litellm",
+    "litellm.*",
 ]
 ignore_missing_imports = true
 
