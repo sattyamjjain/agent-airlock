@@ -11,9 +11,15 @@
     {
       "name": "agent-airlock",
       "source": "./plugins/agent-airlock",
-      "description": "Guard AI agent tool calls with agent-airlock: a skill for wrapping tools, choosing policies and reading refusals.",
+      "description": "Guard AI agent tool calls with agent-airlock: a PreToolUse hook that checks each call against an Airlock policy before it runs, and a skill for wrapping tools, choosing policies and reading refusals.",
       "category": "security",
-      "tags": ["mcp", "security", "ai-agents", "validation"],
+      "tags": [
+        "mcp",
+        "security",
+        "ai-agents",
+        "validation",
+        "hooks"
+      ],
       "homepage": "https://github.com/sattyamjjain/agent-airlock",
       "license": "Apache-2.0"
     }

@@ -323,3 +323,45 @@ class TestSignals:
             signal.signal(signal.SIGHUP, previous[0])
             signal.signal(signal.SIGTERM, previous[1])
             door.server.server_close()
+
+
+class TestPeerCredentials:
+    def test_a_peer_running_as_another_user_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors import server as server_module
+
+        base = Path(tempfile.mkdtemp(dir="/tmp"))
+        try:
+            path = base / "airlock.sock"
+            door = _start(
+                DoorServer(
+                    DecisionEngine(SecurityPolicy(), state_dir=tmp_path),
+                    ServeOptions(socket_path=path),
+                )
+            )
+            try:
+                monkeypatch.setattr(server_module, "_peer_uid", lambda _: os.getuid() + 1)
+                connection = _UnixConnection(str(path), 5)
+                body = json.dumps(REQUEST).encode()
+                with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError)):
+                    connection.request(
+                        "POST", "/v1/check", body, {"Content-Type": "application/json"}
+                    )
+                    connection.getresponse()
+            finally:
+                door.shutdown()
+        finally:
+            for child in base.iterdir():
+                child.unlink()
+            base.rmdir()
+
+    def test_the_peers_uid_is_read_from_the_socket(self) -> None:
+        from agent_airlock.doors.server import _peer_uid
+
+        left, right = socket.socketpair(socket.AF_UNIX)
+        try:
+            assert _peer_uid(left) in (os.getuid(), None)
+        finally:
+            left.close()
+            right.close()
