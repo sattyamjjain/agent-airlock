@@ -11,6 +11,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.14.0] - 2026-12-06
+
+Phase 2 of the completeness program in `ROADMAP.md`: Airlock's decision now runs in front
+of tool calls it does not own. A coding agent's hook, a gateway or a program in another
+language can ask whether a call may run, and get the verdict `@Airlock` would give, without
+the tool running. Two independent reviews ran on it; every finding confirmed against the
+code is fixed, and the one a host's documentation cannot settle (whether Cursor's `allow`
+skips its own approval) is stated in the docs.
+
+### Added
+
+- Argument roles: `@argument_roles(name="path"|"url"|"command"|"free_text"|"secret_ok")`
+  says what an argument is, so the value gates read it right. A `free_text` argument (a
+  file's content, an edit's text) is no longer refused as a path or URL it only mentions,
+  and is still screened for secrets; `path` and `url` force their check on a top-level
+  string.
+- Doors (`agent_airlock.doors`): `DecisionEngine` decides an `airlock.check/v1` request
+  and answers an `airlock.verdict/v1` (allow, ask or deny, the model-facing reason and
+  hints, the operator's rule and layer, changed arguments, the policy and input digests).
+  `ToolContract.from_json_schema` turns a tool's JSON Schema into the signature `@Airlock`
+  checks and refuses a keyword it cannot enforce. The JSON Schemas ship in
+  `agent_airlock/schemas/door/v1/`. An escalation with no approver is `ask` only when every
+  later gate passed. Identity comes from configuration or a token's principal, never the
+  request.
+- `airlock check`: one call, JSON in and a verdict out (exit 0 allow, 1 deny or ask, 2
+  unreadable input).
+- `airlock serve`: the engine on loopback or a Unix socket, with a bearer token on every
+  TCP request, `Host` and `Origin` checks against DNS rebinding, strict body limits, an
+  in-flight cap and a decision deadline, policy reloads on change and SIGHUP, and a signed
+  multi-arch container image (`ghcr.io/sattyamjjain/agent-airlock-serve`, cosign keyless,
+  SBOM and build provenance).
+- `airlock hook --host claude-code|codex|copilot|cursor|gemini`: each coding agent's
+  pre-tool-use hook, answered in the shape that host enforces; what a host cannot do (ask,
+  apply changed arguments) is a refusal. Built-in tools take their schemas and roles from a
+  dated snapshot; other tools are pinned on first use (`airlock hook pins list|approve|
+  revoke`). `airlock-hook` is the same hook through `airlock serve` in a script that imports
+  nothing from `agent_airlock` (39 ms p50 per call against 297 ms in-process, measured
+  2026-12-06).
+- Hook bundles: the Claude Code plugin gains a `PreToolUse` hook (`onFailure: "block"`) and
+  options for the serve URL, token file and policy file; Codex, Copilot and Gemini CLI get
+  bundles of their own. Every hook refuses the call when it fails.
+- `airlock permission-prompt` and `permission_prompt.decide(..., engine=)`: `claude -p`
+  permission prompts are screened by their input, not only the tool's name.
+- Door vectors v1 (`conformance/door_vectors/v1/`): 121 calls from ten CVE fixtures with
+  the verdict each door must give, replayed through a running `airlock serve` in CI.
+
+### Fixed
+
+- The `claude -p` permission-prompt server allowed `Write` to any path whenever `Write`
+  was allowed: it read only the tool name. With an engine (the default of the new command)
+  it reads the input too.
+
 ## [0.13.0] - 2026-12-06
 
 Phase 1 of the completeness program in `ROADMAP.md`: every guard and every call-surface
