@@ -344,7 +344,9 @@ class TestPeerCredentials:
                 monkeypatch.setattr(server_module, "_peer_uid", lambda _: os.getuid() + 1)
                 connection = _UnixConnection(str(path), 5)
                 body = json.dumps(REQUEST).encode()
-                with pytest.raises((http.client.RemoteDisconnected, ConnectionResetError)):
+                # Closed before a response: RemoteDisconnected, a reset, or (Linux, while the
+                # body is still being sent) a broken pipe, all ConnectionErrors.
+                with pytest.raises(ConnectionError):
                     connection.request(
                         "POST", "/v1/check", body, {"Content-Type": "application/json"}
                     )
