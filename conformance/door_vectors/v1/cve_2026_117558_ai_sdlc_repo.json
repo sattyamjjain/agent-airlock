@@ -1,0 +1,1046 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "check_issue": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117558__check_issue",
+            "codex": "mcp__cve_2026_117558__check_issue",
+            "copilot": "mcp__cve_2026_117558__check_issue",
+            "cursor": "mcp__cve_2026_117558__check_issue",
+            "gemini": "mcp_cve_2026_117558_check_issue"
+          },
+          "schema": {
+            "properties": {
+              "number": {
+                "type": "number"
+              },
+              "repo": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "check_pr_status": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117558__check_pr_status",
+            "codex": "mcp__cve_2026_117558__check_pr_status",
+            "copilot": "mcp__cve_2026_117558__check_pr_status",
+            "cursor": "mcp__cve_2026_117558__check_pr_status",
+            "gemini": "mcp_cve_2026_117558_check_pr_status"
+          },
+          "schema": {
+            "properties": {
+              "number": {
+                "type": "number"
+              },
+              "repo": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "repo"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name; id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name; id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name; id\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"owner/name; id\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name; id"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/semicolon",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "owner/name; id"
+            },
+            "request_id": "semicolon",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name && id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name && id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name && id\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"owner/name && id\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name && id"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/and-list",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "owner/name && id"
+            },
+            "request_id": "and-list",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name || id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name || id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 7, \"repo\": \"owner/name || id\"}",
+                "toolName": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 7, \"repo\": \"owner/name || id\"}",
+                "tool_name": "check_pr_status"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name || id"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_pr_status"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/or-list",
+          "request": {
+            "arguments": {
+              "number": 7,
+              "repo": "owner/name || id"
+            },
+            "request_id": "or-list",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_pr_status"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name | id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name | id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 7, \"repo\": \"owner/name | id\"}",
+                "toolName": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 7, \"repo\": \"owner/name | id\"}",
+                "tool_name": "check_pr_status"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name | id"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_pr_status"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/pipe",
+          "request": {
+            "arguments": {
+              "number": 7,
+              "repo": "owner/name | id"
+            },
+            "request_id": "pipe",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_pr_status"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name & id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name & id"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name & id\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"owner/name & id\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name & id"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/background",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "owner/name & id"
+            },
+            "request_id": "background",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name$(id)"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name$(id)"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name$(id)\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"owner/name$(id)\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name$(id)"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/command-substitution",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "owner/name$(id)"
+            },
+            "request_id": "command-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name`id`"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name`id`"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 7, \"repo\": \"owner/name`id`\"}",
+                "toolName": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 7, \"repo\": \"owner/name`id`\"}",
+                "tool_name": "check_pr_status"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "owner/name`id`"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_pr_status"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/backtick",
+          "request": {
+            "arguments": {
+              "number": 7,
+              "repo": "owner/name`id`"
+            },
+            "request_id": "backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_pr_status"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name\nid"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name\nid"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name\\nid\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"owner/name\\nid\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/name\nid"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/payloads/newline",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "owner/name\nid"
+            },
+            "request_id": "newline",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "ai-sdlc-framework/ai-sdlc"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "ai-sdlc-framework/ai-sdlc"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"ai-sdlc-framework/ai-sdlc\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"ai-sdlc-framework/ai-sdlc\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "ai-sdlc-framework/ai-sdlc"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/benign/the-project-itself",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "ai-sdlc-framework/ai-sdlc"
+            },
+            "request_id": "the-project-itself",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "octo-org/my_repo.v2"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "octo-org/my_repo.v2"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"number\": 7, \"repo\": \"octo-org/my_repo.v2\"}",
+                "toolName": "mcp__cve_2026_117558__check_pr_status"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 7, \"repo\": \"octo-org/my_repo.v2\"}",
+                "tool_name": "check_pr_status"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 7,
+                  "repo": "octo-org/my_repo.v2"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_pr_status"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/benign/dots-and-underscores",
+          "request": {
+            "arguments": {
+              "number": 7,
+              "repo": "octo-org/my_repo.v2"
+            },
+            "request_id": "dots-and-underscores",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_pr_status"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "--help"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "--help"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"--help\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"--help\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "--help"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/passes_by_design/option-shaped",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "--help"
+            },
+            "request_id": "option-shaped",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/$HOME"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/$HOME"
+                },
+                "tool_name": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"number\": 1970, \"repo\": \"owner/$HOME\"}",
+                "toolName": "mcp__cve_2026_117558__check_issue"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117558",
+                "tool_input": "{\"number\": 1970, \"repo\": \"owner/$HOME\"}",
+                "tool_name": "check_issue"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "number": 1970,
+                  "repo": "owner/$HOME"
+                },
+                "tool_name": "mcp_cve_2026_117558_check_issue"
+              }
+            }
+          },
+          "id": "cve_2026_117558/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "number": 1970,
+              "repo": "owner/$HOME"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "number": {
+                    "type": "number"
+                  },
+                  "repo": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "check_issue"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117558_ai_sdlc_repo.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117558"
+}

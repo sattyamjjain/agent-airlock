@@ -1,0 +1,1673 @@
+{
+  "configurations": [
+    {
+      "id": "allowlist",
+      "pins": {
+        "create_pandas_dataframe": {
+          "names": {
+            "claude-code": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "codex": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "copilot": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "cursor": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "gemini": "mcp_cve_2026_119050_create_pandas_dataframe"
+          },
+          "schema": {
+            "properties": {
+              "create_using_function": {
+                "type": "string"
+              },
+              "dataframe_name": {
+                "type": "string"
+              },
+              "function_parameters": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "run_dataframe_operation": {
+          "names": {
+            "claude-code": "mcp__cve_2026_119050__run_dataframe_operation",
+            "codex": "mcp__cve_2026_119050__run_dataframe_operation",
+            "copilot": "mcp__cve_2026_119050__run_dataframe_operation",
+            "cursor": "mcp__cve_2026_119050__run_dataframe_operation",
+            "gemini": "mcp_cve_2026_119050_run_dataframe_operation"
+          },
+          "schema": {
+            "properties": {
+              "dataframe_name": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "operation_parameters": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "dispatch_args": {
+            "create_using_function": [
+              "read_csv"
+            ],
+            "operation": [
+              "describe",
+              "head",
+              "info",
+              "tail"
+            ]
+          }
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "filepath_or_buffer": "upload.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "filepath_or_buffer": "upload.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"filepath_or_buffer\": \"upload.pkl\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"filepath_or_buffer\": \"upload.pkl\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "filepath_or_buffer": "upload.pkl"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/payloads/read-pickle",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_pickle",
+              "dataframe_name": "frame",
+              "function_parameters": {
+                "filepath_or_buffer": "upload.pkl"
+              }
+            },
+            "request_id": "read-pickle",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_json",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path_or_buf": "notes.json"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_json",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path_or_buf": "notes.json"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_json\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path_or_buf\": \"notes.json\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_json\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path_or_buf\": \"notes.json\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_json",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path_or_buf": "notes.json"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/payloads/read-json",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_json",
+              "dataframe_name": "frame",
+              "function_parameters": {
+                "path_or_buf": "notes.json"
+              }
+            },
+            "request_id": "read-json",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_parquet",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path": "table.parquet"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_parquet",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path": "table.parquet"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_parquet\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path\": \"table.parquet\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_parquet\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path\": \"table.parquet\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_parquet",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path": "table.parquet"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/payloads/read-parquet",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_parquet",
+              "dataframe_name": "frame",
+              "function_parameters": {
+                "path": "table.parquet"
+              }
+            },
+            "request_id": "read-parquet",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "pandas.read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "pandas.read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"pandas.read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"pandas.read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "pandas.read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {}
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/payloads/dotted-path",
+          "request": {
+            "arguments": {
+              "create_using_function": "pandas.read_pickle",
+              "dataframe_name": "frame",
+              "function_parameters": {}
+            },
+            "request_id": "dotted-path",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "to_pickle",
+                  "operation_parameters": {
+                    "path": "out.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "to_pickle",
+                  "operation_parameters": {
+                    "path": "out.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"dataframe_name\": \"frame\", \"operation\": \"to_pickle\", \"operation_parameters\": {\"path\": \"out.pkl\"}}",
+                "toolName": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"dataframe_name\": \"frame\", \"operation\": \"to_pickle\", \"operation_parameters\": {\"path\": \"out.pkl\"}}",
+                "tool_name": "run_dataframe_operation"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "to_pickle",
+                  "operation_parameters": {
+                    "path": "out.pkl"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_run_dataframe_operation"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/payloads/to-pickle",
+          "request": {
+            "arguments": {
+              "dataframe_name": "frame",
+              "operation": "to_pickle",
+              "operation_parameters": {
+                "path": "out.pkl"
+              }
+            },
+            "request_id": "to-pickle",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operation_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "run_dataframe_operation"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "__class__",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "__class__",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"dataframe_name\": \"frame\", \"operation\": \"__class__\", \"operation_parameters\": {}}",
+                "toolName": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"dataframe_name\": \"frame\", \"operation\": \"__class__\", \"operation_parameters\": {}}",
+                "tool_name": "run_dataframe_operation"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "__class__",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp_cve_2026_119050_run_dataframe_operation"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/payloads/dunder",
+          "request": {
+            "arguments": {
+              "dataframe_name": "frame",
+              "operation": "__class__",
+              "operation_parameters": {}
+            },
+            "request_id": "dunder",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operation_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "run_dataframe_operation"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign_with_allowlist",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_csv",
+                  "dataframe_name": "sales",
+                  "function_parameters": {
+                    "filepath_or_buffer": "sales.csv"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_csv",
+                  "dataframe_name": "sales",
+                  "function_parameters": {
+                    "filepath_or_buffer": "sales.csv"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_csv\", \"dataframe_name\": \"sales\", \"function_parameters\": {\"filepath_or_buffer\": \"sales.csv\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_csv\", \"dataframe_name\": \"sales\", \"function_parameters\": {\"filepath_or_buffer\": \"sales.csv\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_csv",
+                  "dataframe_name": "sales",
+                  "function_parameters": {
+                    "filepath_or_buffer": "sales.csv"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/benign_with_allowlist/read-csv",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_csv",
+              "dataframe_name": "sales",
+              "function_parameters": {
+                "filepath_or_buffer": "sales.csv"
+              }
+            },
+            "request_id": "read-csv",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign_with_allowlist",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "sales",
+                  "operation": "describe",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "sales",
+                  "operation": "describe",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"dataframe_name\": \"sales\", \"operation\": \"describe\", \"operation_parameters\": {}}",
+                "toolName": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"dataframe_name\": \"sales\", \"operation\": \"describe\", \"operation_parameters\": {}}",
+                "tool_name": "run_dataframe_operation"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "dataframe_name": "sales",
+                  "operation": "describe",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp_cve_2026_119050_run_dataframe_operation"
+              }
+            }
+          },
+          "id": "cve_2026_119050/allowlist/benign_with_allowlist/describe",
+          "request": {
+            "arguments": {
+              "dataframe_name": "sales",
+              "operation": "describe",
+              "operation_parameters": {}
+            },
+            "request_id": "describe",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operation_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "run_dataframe_operation"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "default-denylist",
+      "pins": {
+        "create_pandas_dataframe": {
+          "names": {
+            "claude-code": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "codex": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "copilot": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "cursor": "mcp__cve_2026_119050__create_pandas_dataframe",
+            "gemini": "mcp_cve_2026_119050_create_pandas_dataframe"
+          },
+          "schema": {
+            "properties": {
+              "create_using_function": {
+                "type": "string"
+              },
+              "dataframe_name": {
+                "type": "string"
+              },
+              "function_parameters": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "run_dataframe_operation": {
+          "names": {
+            "claude-code": "mcp__cve_2026_119050__run_dataframe_operation",
+            "codex": "mcp__cve_2026_119050__run_dataframe_operation",
+            "copilot": "mcp__cve_2026_119050__run_dataframe_operation",
+            "cursor": "mcp__cve_2026_119050__run_dataframe_operation",
+            "gemini": "mcp_cve_2026_119050_run_dataframe_operation"
+          },
+          "schema": {
+            "properties": {
+              "dataframe_name": {
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              },
+              "operation_parameters": {
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "dispatch_args": {
+            "create_using_function": [],
+            "operation": []
+          }
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "filepath_or_buffer": "upload.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "filepath_or_buffer": "upload.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"filepath_or_buffer\": \"upload.pkl\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"filepath_or_buffer\": \"upload.pkl\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "filepath_or_buffer": "upload.pkl"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/payloads/read-pickle",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_pickle",
+              "dataframe_name": "frame",
+              "function_parameters": {
+                "filepath_or_buffer": "upload.pkl"
+              }
+            },
+            "request_id": "read-pickle",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_json",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path_or_buf": "notes.json"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_json",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path_or_buf": "notes.json"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_json\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path_or_buf\": \"notes.json\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_json\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path_or_buf\": \"notes.json\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_json",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path_or_buf": "notes.json"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/payloads/read-json",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_json",
+              "dataframe_name": "frame",
+              "function_parameters": {
+                "path_or_buf": "notes.json"
+              }
+            },
+            "request_id": "read-json",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_parquet",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path": "table.parquet"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "read_parquet",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path": "table.parquet"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"read_parquet\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path\": \"table.parquet\"}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"read_parquet\", \"dataframe_name\": \"frame\", \"function_parameters\": {\"path\": \"table.parquet\"}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "read_parquet",
+                  "dataframe_name": "frame",
+                  "function_parameters": {
+                    "path": "table.parquet"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/payloads/read-parquet",
+          "request": {
+            "arguments": {
+              "create_using_function": "read_parquet",
+              "dataframe_name": "frame",
+              "function_parameters": {
+                "path": "table.parquet"
+              }
+            },
+            "request_id": "read-parquet",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "pandas.read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "pandas.read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"pandas.read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"pandas.read_pickle\", \"dataframe_name\": \"frame\", \"function_parameters\": {}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "pandas.read_pickle",
+                  "dataframe_name": "frame",
+                  "function_parameters": {}
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/payloads/dotted-path",
+          "request": {
+            "arguments": {
+              "create_using_function": "pandas.read_pickle",
+              "dataframe_name": "frame",
+              "function_parameters": {}
+            },
+            "request_id": "dotted-path",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "to_pickle",
+                  "operation_parameters": {
+                    "path": "out.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "to_pickle",
+                  "operation_parameters": {
+                    "path": "out.pkl"
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"dataframe_name\": \"frame\", \"operation\": \"to_pickle\", \"operation_parameters\": {\"path\": \"out.pkl\"}}",
+                "toolName": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"dataframe_name\": \"frame\", \"operation\": \"to_pickle\", \"operation_parameters\": {\"path\": \"out.pkl\"}}",
+                "tool_name": "run_dataframe_operation"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "to_pickle",
+                  "operation_parameters": {
+                    "path": "out.pkl"
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_run_dataframe_operation"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/payloads/to-pickle",
+          "request": {
+            "arguments": {
+              "dataframe_name": "frame",
+              "operation": "to_pickle",
+              "operation_parameters": {
+                "path": "out.pkl"
+              }
+            },
+            "request_id": "to-pickle",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operation_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "run_dataframe_operation"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "__class__",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "__class__",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"dataframe_name\": \"frame\", \"operation\": \"__class__\", \"operation_parameters\": {}}",
+                "toolName": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"dataframe_name\": \"frame\", \"operation\": \"__class__\", \"operation_parameters\": {}}",
+                "tool_name": "run_dataframe_operation"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "dataframe_name": "frame",
+                  "operation": "__class__",
+                  "operation_parameters": {}
+                },
+                "tool_name": "mcp_cve_2026_119050_run_dataframe_operation"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/payloads/dunder",
+          "request": {
+            "arguments": {
+              "dataframe_name": "frame",
+              "operation": "__class__",
+              "operation_parameters": {}
+            },
+            "request_id": "dunder",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operation_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "run_dataframe_operation"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign_with_denylist",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "DataFrame",
+                  "dataframe_name": "sales",
+                  "function_parameters": {
+                    "data": {
+                      "a": [
+                        1,
+                        2
+                      ]
+                    }
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "create_using_function": "DataFrame",
+                  "dataframe_name": "sales",
+                  "function_parameters": {
+                    "data": {
+                      "a": [
+                        1,
+                        2
+                      ]
+                    }
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"create_using_function\": \"DataFrame\", \"dataframe_name\": \"sales\", \"function_parameters\": {\"data\": {\"a\": [1, 2]}}}",
+                "toolName": "mcp__cve_2026_119050__create_pandas_dataframe"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"create_using_function\": \"DataFrame\", \"dataframe_name\": \"sales\", \"function_parameters\": {\"data\": {\"a\": [1, 2]}}}",
+                "tool_name": "create_pandas_dataframe"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "create_using_function": "DataFrame",
+                  "dataframe_name": "sales",
+                  "function_parameters": {
+                    "data": {
+                      "a": [
+                        1,
+                        2
+                      ]
+                    }
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_create_pandas_dataframe"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/benign_with_denylist/constructor",
+          "request": {
+            "arguments": {
+              "create_using_function": "DataFrame",
+              "dataframe_name": "sales",
+              "function_parameters": {
+                "data": {
+                  "a": [
+                    1,
+                    2
+                  ]
+                }
+              }
+            },
+            "request_id": "constructor",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "create_using_function": {
+                    "type": "string"
+                  },
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "function_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "create_pandas_dataframe"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign_with_denylist",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "sales",
+                  "operation": "head",
+                  "operation_parameters": {
+                    "n": 5
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "dataframe_name": "sales",
+                  "operation": "head",
+                  "operation_parameters": {
+                    "n": 5
+                  }
+                },
+                "tool_name": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"dataframe_name\": \"sales\", \"operation\": \"head\", \"operation_parameters\": {\"n\": 5}}",
+                "toolName": "mcp__cve_2026_119050__run_dataframe_operation"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_119050",
+                "tool_input": "{\"dataframe_name\": \"sales\", \"operation\": \"head\", \"operation_parameters\": {\"n\": 5}}",
+                "tool_name": "run_dataframe_operation"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "dataframe_name": "sales",
+                  "operation": "head",
+                  "operation_parameters": {
+                    "n": 5
+                  }
+                },
+                "tool_name": "mcp_cve_2026_119050_run_dataframe_operation"
+              }
+            }
+          },
+          "id": "cve_2026_119050/default-denylist/benign_with_denylist/head",
+          "request": {
+            "arguments": {
+              "dataframe_name": "sales",
+              "operation": "head",
+              "operation_parameters": {
+                "n": 5
+              }
+            },
+            "request_id": "head",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dataframe_name": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "operation_parameters": {
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "run_dataframe_operation"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-29",
+  "fixture": "tests/cves/fixtures/cve_2026_119050_agno_pandas_getattr.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-119050"
+}

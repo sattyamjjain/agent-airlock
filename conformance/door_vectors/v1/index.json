@@ -1,0 +1,63 @@
+{
+  "files": [
+    {
+      "file": "cve_2026_117558_ai_sdlc_repo.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117558",
+      "vectors": 12
+    },
+    {
+      "file": "cve_2026_117559_droidmind_shell_allowlist.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117559",
+      "vectors": 10
+    },
+    {
+      "file": "cve_2026_117560_atxp_tool_params.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117560",
+      "vectors": 9
+    },
+    {
+      "file": "cve_2026_117561_sf_mcp_flag_values.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117561",
+      "vectors": 10
+    },
+    {
+      "file": "cve_2026_117567_esp_mcp_build_params.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117567",
+      "vectors": 9
+    },
+    {
+      "file": "cve_2026_117568_mcp_ffmpeg_paths.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117568",
+      "vectors": 20
+    },
+    {
+      "file": "cve_2026_117569_kali_gpt_scanner_params.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117569",
+      "vectors": 11
+    },
+    {
+      "file": "cve_2026_117573_hagent_args.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117573",
+      "vectors": 10
+    },
+    {
+      "file": "cve_2026_119050_agno_pandas_getattr.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-119050",
+      "vectors": 16
+    },
+    {
+      "file": "cve_2026_59176_functype_version.json",
+      "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-59176",
+      "vectors": 14
+    }
+  ],
+  "format": "airlock.door-vectors/v1",
+  "hosts": [
+    "claude-code",
+    "codex",
+    "copilot",
+    "cursor",
+    "gemini"
+  ],
+  "total": 121
+}

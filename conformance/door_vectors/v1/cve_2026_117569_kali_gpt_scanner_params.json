@@ -1,0 +1,1111 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "execute_tool": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117569__execute_tool",
+            "codex": "mcp__cve_2026_117569__execute_tool",
+            "copilot": "mcp__cve_2026_117569__execute_tool",
+            "cursor": "mcp__cve_2026_117569__execute_tool",
+            "gemini": "mcp_cve_2026_117569_execute_tool"
+          },
+          "schema": {
+            "properties": {
+              "domain": {
+                "type": "string"
+              },
+              "ports": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "wordlist": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "domain",
+            "ports",
+            "target",
+            "url",
+            "wordlist"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "target": "10.0.0.1; id",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "target": "10.0.0.1; id",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"target\": \"10.0.0.1; id\", \"tool\": \"nmap\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"target\": \"10.0.0.1; id\", \"tool\": \"nmap\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "target": "10.0.0.1; id",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/payloads/target-semicolon",
+          "request": {
+            "arguments": {
+              "target": "10.0.0.1; id",
+              "tool": "nmap"
+            },
+            "request_id": "target-semicolon",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "ports": "80,443 | id",
+                  "target": "10.0.0.1",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "ports": "80,443 | id",
+                  "target": "10.0.0.1",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"ports\": \"80,443 | id\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"ports\": \"80,443 | id\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "ports": "80,443 | id",
+                  "target": "10.0.0.1",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/payloads/ports-pipe",
+          "request": {
+            "arguments": {
+              "ports": "80,443 | id",
+              "target": "10.0.0.1",
+              "tool": "nmap"
+            },
+            "request_id": "ports-pipe",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "domain": "example.test$(id)",
+                  "tool": "dnsenum"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "domain": "example.test$(id)",
+                  "tool": "dnsenum"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"domain\": \"example.test$(id)\", \"tool\": \"dnsenum\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"domain\": \"example.test$(id)\", \"tool\": \"dnsenum\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "domain": "example.test$(id)",
+                  "tool": "dnsenum"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/payloads/domain-substitution",
+          "request": {
+            "arguments": {
+              "domain": "example.test$(id)",
+              "tool": "dnsenum"
+            },
+            "request_id": "domain-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test",
+                  "wordlist": "/usr/share/wordlists/`id`.txt"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test",
+                  "wordlist": "/usr/share/wordlists/`id`.txt"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"/usr/share/wordlists/`id`.txt\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"/usr/share/wordlists/`id`.txt\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test",
+                  "wordlist": "/usr/share/wordlists/`id`.txt"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/payloads/wordlist-backtick",
+          "request": {
+            "arguments": {
+              "tool": "gobuster",
+              "url": "https://example.test",
+              "wordlist": "/usr/share/wordlists/`id`.txt"
+            },
+            "request_id": "wordlist-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "nikto",
+                  "url": "https://example.test/ && id"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "nikto",
+                  "url": "https://example.test/ && id"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"tool\": \"nikto\", \"url\": \"https://example.test/ && id\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"tool\": \"nikto\", \"url\": \"https://example.test/ && id\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "tool": "nikto",
+                  "url": "https://example.test/ && id"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/payloads/url-and-list",
+          "request": {
+            "arguments": {
+              "tool": "nikto",
+              "url": "https://example.test/ && id"
+            },
+            "request_id": "url-and-list",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "ports": "80,443",
+                  "target": "10.0.0.1",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "ports": "80,443",
+                  "target": "10.0.0.1",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"ports\": \"80,443\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"ports\": \"80,443\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "ports": "80,443",
+                  "target": "10.0.0.1",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/benign/port-scan",
+          "request": {
+            "arguments": {
+              "ports": "80,443",
+              "target": "10.0.0.1",
+              "tool": "nmap"
+            },
+            "request_id": "port-scan",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "domain": "example.test",
+                  "tool": "dnsenum"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "domain": "example.test",
+                  "tool": "dnsenum"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"domain\": \"example.test\", \"tool\": \"dnsenum\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"domain\": \"example.test\", \"tool\": \"dnsenum\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "domain": "example.test",
+                  "tool": "dnsenum"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/benign/dns",
+          "request": {
+            "arguments": {
+              "domain": "example.test",
+              "tool": "dnsenum"
+            },
+            "request_id": "dns",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test/login",
+                  "wordlist": "/usr/share/wordlists/dirb/common.txt"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test/login",
+                  "wordlist": "/usr/share/wordlists/dirb/common.txt"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"tool\": \"gobuster\", \"url\": \"https://example.test/login\", \"wordlist\": \"/usr/share/wordlists/dirb/common.txt\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"tool\": \"gobuster\", \"url\": \"https://example.test/login\", \"wordlist\": \"/usr/share/wordlists/dirb/common.txt\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test/login",
+                  "wordlist": "/usr/share/wordlists/dirb/common.txt"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/benign/dir-brute",
+          "request": {
+            "arguments": {
+              "tool": "gobuster",
+              "url": "https://example.test/login",
+              "wordlist": "/usr/share/wordlists/dirb/common.txt"
+            },
+            "request_id": "dir-brute",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "target": "-iL targets.txt",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "target": "-iL targets.txt",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"target\": \"-iL targets.txt\", \"tool\": \"nmap\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"target\": \"-iL targets.txt\", \"tool\": \"nmap\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "target": "-iL targets.txt",
+                  "tool": "nmap"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/passes_by_design/option-shaped-target",
+          "request": {
+            "arguments": {
+              "target": "-iL targets.txt",
+              "tool": "nmap"
+            },
+            "request_id": "option-shaped-target",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test",
+                  "wordlist": "$HOME/list.txt"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test",
+                  "wordlist": "$HOME/list.txt"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"$HOME/list.txt\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"$HOME/list.txt\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "tool": "gobuster",
+                  "url": "https://example.test",
+                  "wordlist": "$HOME/list.txt"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "tool": "gobuster",
+              "url": "https://example.test",
+              "wordlist": "$HOME/list.txt"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "refused_although_well_formed",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "nikto",
+                  "url": "https://example.test/?a=1&b=2"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "tool": "nikto",
+                  "url": "https://example.test/?a=1&b=2"
+                },
+                "tool_name": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"tool\": \"nikto\", \"url\": \"https://example.test/?a=1&b=2\"}",
+                "toolName": "mcp__cve_2026_117569__execute_tool"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117569",
+                "tool_input": "{\"tool\": \"nikto\", \"url\": \"https://example.test/?a=1&b=2\"}",
+                "tool_name": "execute_tool"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "tool": "nikto",
+                  "url": "https://example.test/?a=1&b=2"
+                },
+                "tool_name": "mcp_cve_2026_117569_execute_tool"
+              }
+            }
+          },
+          "id": "cve_2026_117569/default/refused_although_well_formed/url-query-string",
+          "request": {
+            "arguments": {
+              "tool": "nikto",
+              "url": "https://example.test/?a=1&b=2"
+            },
+            "request_id": "url-query-string",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "ports": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "wordlist": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "execute_tool"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117569_kali_gpt_scanner_params.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117569"
+}

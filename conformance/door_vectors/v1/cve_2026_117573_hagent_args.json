@@ -1,0 +1,881 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "hagent_arduino": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117573__hagent_arduino",
+            "codex": "mcp__cve_2026_117573__hagent_arduino",
+            "copilot": "mcp__cve_2026_117573__hagent_arduino",
+            "cursor": "mcp__cve_2026_117573__hagent_arduino",
+            "gemini": "mcp_cve_2026_117573_hagent_arduino"
+          },
+          "schema": {
+            "properties": {
+              "args": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "hagent_esp32": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117573__hagent_esp32",
+            "codex": "mcp__cve_2026_117573__hagent_esp32",
+            "copilot": "mcp__cve_2026_117573__hagent_esp32",
+            "cursor": "mcp__cve_2026_117573__hagent_esp32",
+            "gemini": "mcp_cve_2026_117573_hagent_esp32"
+          },
+          "schema": {
+            "properties": {
+              "args": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "shell_args": [
+            "args"
+          ]
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32 && id",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32 && id",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"args\": \"--fqbn esp32:esp32:esp32 && id\", \"command\": \"compile\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"--fqbn esp32:esp32:esp32 && id\", \"command\": \"compile\"}",
+                "tool_name": "hagent_arduino"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32 && id",
+                  "command": "compile"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_arduino"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/payloads/arduino-and-list",
+          "request": {
+            "arguments": {
+              "args": "--fqbn esp32:esp32:esp32 && id",
+              "command": "compile"
+            },
+            "request_id": "arduino-and-list",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_arduino"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--port /dev/ttyUSB0; id",
+                  "command": "upload"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--port /dev/ttyUSB0; id",
+                  "command": "upload"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"args\": \"--port /dev/ttyUSB0; id\", \"command\": \"upload\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"--port /dev/ttyUSB0; id\", \"command\": \"upload\"}",
+                "tool_name": "hagent_arduino"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "--port /dev/ttyUSB0; id",
+                  "command": "upload"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_arduino"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/payloads/arduino-semicolon",
+          "request": {
+            "arguments": {
+              "args": "--port /dev/ttyUSB0; id",
+              "command": "upload"
+            },
+            "request_id": "arduino-semicolon",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_arduino"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn $(id)",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn $(id)",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"args\": \"--fqbn $(id)\", \"command\": \"compile\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"--fqbn $(id)\", \"command\": \"compile\"}",
+                "tool_name": "hagent_arduino"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "--fqbn $(id)",
+                  "command": "compile"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_arduino"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/payloads/arduino-substitution",
+          "request": {
+            "arguments": {
+              "args": "--fqbn $(id)",
+              "command": "compile"
+            },
+            "request_id": "arduino-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_arduino"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-p /dev/ttyUSB0 | id",
+                  "command": "build"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-p /dev/ttyUSB0 | id",
+                  "command": "build"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"args\": \"-p /dev/ttyUSB0 | id\", \"command\": \"build\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"-p /dev/ttyUSB0 | id\", \"command\": \"build\"}",
+                "tool_name": "hagent_esp32"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "-p /dev/ttyUSB0 | id",
+                  "command": "build"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_esp32"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/payloads/esp32-pipe",
+          "request": {
+            "arguments": {
+              "args": "-p /dev/ttyUSB0 | id",
+              "command": "build"
+            },
+            "request_id": "esp32-pipe",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_esp32"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-b `id`",
+                  "command": "flash"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-b `id`",
+                  "command": "flash"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"args\": \"-b `id`\", \"command\": \"flash\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"-b `id`\", \"command\": \"flash\"}",
+                "tool_name": "hagent_esp32"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "-b `id`",
+                  "command": "flash"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_esp32"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/payloads/esp32-backtick",
+          "request": {
+            "arguments": {
+              "args": "-b `id`",
+              "command": "flash"
+            },
+            "request_id": "esp32-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_esp32"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"args\": \"--fqbn esp32:esp32:esp32\", \"command\": \"compile\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"--fqbn esp32:esp32:esp32\", \"command\": \"compile\"}",
+                "tool_name": "hagent_arduino"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32",
+                  "command": "compile"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_arduino"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/benign/arduino-compile",
+          "request": {
+            "arguments": {
+              "args": "--fqbn esp32:esp32:esp32",
+              "command": "compile"
+            },
+            "request_id": "arduino-compile",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_arduino"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
+                  "command": "upload"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
+                  "command": "upload"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"args\": \"--port /dev/ttyUSB0 --fqbn arduino:avr:uno\", \"command\": \"upload\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"--port /dev/ttyUSB0 --fqbn arduino:avr:uno\", \"command\": \"upload\"}",
+                "tool_name": "hagent_arduino"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
+                  "command": "upload"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_arduino"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/benign/arduino-upload",
+          "request": {
+            "arguments": {
+              "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
+              "command": "upload"
+            },
+            "request_id": "arduino-upload",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_arduino"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-p /dev/ttyUSB0 -b 460800",
+                  "command": "flash"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-p /dev/ttyUSB0 -b 460800",
+                  "command": "flash"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"args\": \"-p /dev/ttyUSB0 -b 460800\", \"command\": \"flash\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"-p /dev/ttyUSB0 -b 460800\", \"command\": \"flash\"}",
+                "tool_name": "hagent_esp32"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "-p /dev/ttyUSB0 -b 460800",
+                  "command": "flash"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_esp32"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/benign/esp32-flash",
+          "request": {
+            "arguments": {
+              "args": "-p /dev/ttyUSB0 -b 460800",
+              "command": "flash"
+            },
+            "request_id": "esp32-flash",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_esp32"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
+                  "command": "compile"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"args\": \"--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX\", \"command\": \"compile\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_arduino"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX\", \"command\": \"compile\"}",
+                "tool_name": "hagent_arduino"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
+                  "command": "compile"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_arduino"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/passes_by_design/another-option",
+          "request": {
+            "arguments": {
+              "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
+              "command": "compile"
+            },
+            "request_id": "another-option",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_arduino"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-C $IDF_PATH/examples/blink",
+                  "command": "build"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "args": "-C $IDF_PATH/examples/blink",
+                  "command": "build"
+                },
+                "tool_name": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"args\": \"-C $IDF_PATH/examples/blink\", \"command\": \"build\"}",
+                "toolName": "mcp__cve_2026_117573__hagent_esp32"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117573",
+                "tool_input": "{\"args\": \"-C $IDF_PATH/examples/blink\", \"command\": \"build\"}",
+                "tool_name": "hagent_esp32"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "args": "-C $IDF_PATH/examples/blink",
+                  "command": "build"
+                },
+                "tool_name": "mcp_cve_2026_117573_hagent_esp32"
+              }
+            }
+          },
+          "id": "cve_2026_117573/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "args": "-C $IDF_PATH/examples/blink",
+              "command": "build"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "name": "hagent_esp32"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117573_hagent_args.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117573"
+}

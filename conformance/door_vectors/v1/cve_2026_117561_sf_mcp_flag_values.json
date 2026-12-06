@@ -1,0 +1,789 @@
+{
+  "configurations": [
+    {
+      "id": "default",
+      "pins": {
+        "sf_data_query": {
+          "names": {
+            "claude-code": "mcp__cve_2026_117561__sf_data_query",
+            "codex": "mcp__cve_2026_117561__sf_data_query",
+            "copilot": "mcp__cve_2026_117561__sf_data_query",
+            "cursor": "mcp__cve_2026_117561__sf_data_query",
+            "gemini": "mcp_cve_2026_117561_sf_data_query"
+          },
+          "schema": {
+            "properties": {
+              "query": {
+                "type": "string"
+              },
+              "target-org": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        }
+      },
+      "policy": {
+        "allowed_tools": [
+          "*"
+        ],
+        "schema_version": 1,
+        "tool_arg_sink_guard": {
+          "screen_all_str_args": true
+        }
+      },
+      "vectors": [
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account `id`",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account `id`",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account `id`\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account `id`\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account `id`",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/payloads/query-backtick",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account `id`",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "query-backtick",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account $(id)",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account $(id)",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account $(id)\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account $(id)\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account $(id)",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/payloads/query-substitution",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account $(id)",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "query-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test$(id)"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test$(id)"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test$(id)\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test$(id)\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test$(id)"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/payloads/target-org-substitution",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account",
+              "target-org": "dev@example.test$(id)"
+            },
+            "request_id": "target-org-substitution",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test; id"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test; id"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test; id\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test; id\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test; id"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/payloads/target-org-semicolon",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account",
+              "target-org": "dev@example.test; id"
+            },
+            "request_id": "target-org-semicolon",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "block_reason": "tool_arg_sink",
+            "decision": "deny"
+          },
+          "group": "payloads",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account | id",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account | id",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 2,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account | id\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account | id\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 2,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account | id",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/payloads/query-pipe",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account | id",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "query-pipe",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/benign/a-query",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "a-query",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account WHERE Name = 'Acme'\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account WHERE Name = 'Acme'\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/benign/a-quoted-literal",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "a-quoted-literal",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "benign",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Opportunity WHERE Amount > 1000\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Opportunity WHERE Amount > 1000\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/benign/a-comparison",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "a-comparison",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account WHERE Name = \\\"Acme\\\"\", \"target-org\": \"dev@example.test\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account WHERE Name = \\\"Acme\\\"\", \"target-org\": \"dev@example.test\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
+                  "target-org": "dev@example.test"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/passes_by_design/double-quote",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
+              "target-org": "dev@example.test"
+            },
+            "request_id": "double-quote",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        },
+        {
+          "expect": {
+            "decision": "allow"
+          },
+          "group": "passes_by_design",
+          "hooks": {
+            "claude-code": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "$SF_ORG"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "codex": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "PreToolUse",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "$SF_ORG"
+                },
+                "tool_name": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "copilot": {
+              "exit_code": 0,
+              "payload": {
+                "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"$SF_ORG\"}",
+                "toolName": "mcp__cve_2026_117561__sf_data_query"
+              }
+            },
+            "cursor": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "beforeMCPExecution",
+                "mcp_server_name": "cve_2026_117561",
+                "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"$SF_ORG\"}",
+                "tool_name": "sf_data_query"
+              }
+            },
+            "gemini": {
+              "exit_code": 0,
+              "payload": {
+                "hook_event_name": "BeforeTool",
+                "tool_input": {
+                  "query": "SELECT Id FROM Account",
+                  "target-org": "$SF_ORG"
+                },
+                "tool_name": "mcp_cve_2026_117561_sf_data_query"
+              }
+            }
+          },
+          "id": "cve_2026_117561/default/passes_by_design/variable-reference",
+          "request": {
+            "arguments": {
+              "query": "SELECT Id FROM Account",
+              "target-org": "$SF_ORG"
+            },
+            "request_id": "variable-reference",
+            "schema": "airlock.check/v1",
+            "tool": {
+              "input_schema": {
+                "additionalProperties": true,
+                "properties": {},
+                "type": "object"
+              },
+              "name": "sf_data_query"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "disclosed_at": "2026-10-27",
+  "fixture": "tests/cves/fixtures/cve_2026_117561_sf_mcp_flag_values.json",
+  "format": "airlock.door-vectors/v1",
+  "source_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117561"
+}
