@@ -11,6 +11,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.15.0] - 2026-12-06
+
+Phase 3 of the completeness program in `ROADMAP.md`: what Airlock decides now reaches the
+tools operators already watch (OpenTelemetry, a SIEM), the docs explain the design and the
+threat model, and the framework adapters are tested against the real SDKs in CI. Two
+independent reviews ran on it; every finding confirmed against the code is fixed, with a
+regression test.
+
+### Added
+
+- Telemetry: `AirlockConfig(telemetry="otel")` (the new `[otel]` extra, the OpenTelemetry
+  API only) makes each guarded call one span, `execute_tool {tool}`, with the GenAI tool
+  attributes (`gen_ai.tool.name`, `gen_ai.tool.call.id`, `gen_ai.conversation.id`,
+  `gen_ai.agent.id`, `error.type`) and Airlock's decision (`airlock.decision`,
+  `airlock.block_reason`, `airlock.rule_id`, `airlock.policy_layer`,
+  `airlock.policy_digest`, `airlock.shadow_refusals`), and records `airlock.tool.duration`,
+  `airlock.tool.calls` and `airlock.tool.blocks`. The audit record and the decision-log
+  entry carry the span's `trace_id` and `span_id`. Airlock uses the application's
+  providers and never sets one; telemetry never decides a call, and the first failure in a
+  process is logged.
+- `airlock audit export --format ocsf|asim`: each audit record as an OCSF 1.10.0 API
+  Activity event (Security Control and Trace profiles) or a Microsoft Sentinel ASIM
+  AgentEvent 1.0.0 row, one per line, with stable event ids. Records it cannot date or
+  convert are skipped, counted, and make it exit 1. Mapping pages, OpenTelemetry Collector
+  and Fluent Bit recipes and a sample KQL parser are in `docs/observability/`.
+- Adapters for AWS Strands Agents (`AirlockStrandsHooks`, `[strands]`) and Microsoft Agent
+  Framework (`AirlockFunctionMiddleware`, `[agent-framework]`). They wrap no tool, so they
+  decide every call the agent makes, MCP tools included, through the doors' decision engine
+  against the tool's own schema, apply the arguments the gates changed, mask the result and
+  audit every refusal. Strands can put an escalation to a person through its interrupts,
+  bound to the input the person saw, and keeps one run across the pause.
+- A CI `integrations` job installs each of ten agent SDKs (PydanticAI, Strands, Agent
+  Framework, Claude Agent SDK, Google ADK, CrewAI, smolagents, LlamaIndex, OpenAI Agents,
+  Anthropic) at the newest release its pin allows and runs the real-SDK tests, failing on a
+  skip. Until now no job installed one, so those tests skipped in every run.
+- Docs: an architecture page (the ordered call path), a threat model, a hardening guide, an
+  FAQ (including when agent-airlock itself makes a network request), framework quickstarts
+  for LangChain, the Anthropic Messages API and smolagents, an API reference rendered from
+  the source, and `llms.txt`.
+- `python -m benchmarks.overhead`: per-call overhead of `@Airlock` under its defaults and
+  with each common gate, p50 and p99. The 2026-12-06 run (one arm64 Mac): the defaults add
+  94 µs at p50, most of it the audit-log write; the common gates add 8 to 158 µs more.
+- `DecisionEngine(keep_audit_path=..., defer_to_host=...)` for in-process callers; the
+  engine creates its state directory only when it needs one.
+
+### Changed
+
+- `OTelAuditExporter` never sets the global tracer provider (it takes `tracer_provider=`,
+  or builds a private one for an endpoint) and names every span `airlock.tool_call` (it was
+  `airlock.{tool_name}`).
+- PydanticAI 2.x: the adapter masks the agent's final output again, through
+  `Agent.output_validator`, keeping its type (a string, a container, a model or a
+  dataclass); one that no longer validates once masked is withheld. Since 2.x removed
+  `output_validate` it had only warned, and output went out unmasked.
+- Verified SDK versions: pydantic-ai 2.71.0, crewai 1.15.44, google-adk 2.15.0,
+  claude-agent-sdk 0.2.165.
+
+### Fixed
+
+- The sequence guard's OpenTelemetry event looked for a tracer method that does not exist
+  and never recorded anything; it now writes on the current span.
+- The observability provider no longer sets OpenTelemetry's global tracer and meter
+  providers (the application owns them), creates each gauge once, and names the package
+  version on its tracer and meter.
+- `SecurityPolicy(escalate_tools=[...])` (a list, not a mapping) is refused at
+  construction; it raised `TypeError` from the first call it matched.
+- `create_secure_tool` (LangChain) passes the guarded callable to `StructuredTool` with a
+  typed keyword.
+
+### Removed
+
+- The AutoGen example and its compatibility claim: Microsoft moved AutoGen to maintenance
+  in favour of Agent Framework, which has an adapter now.
+
 ## [0.14.0] - 2026-12-06
 
 Phase 2 of the completeness program in `ROADMAP.md`: Airlock's decision now runs in front
