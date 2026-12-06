@@ -1,6 +1,6 @@
 {
   "name": "@agent-airlock/client",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "TypeScript client for airlock serve: ask Airlock whether an AI agent's tool call may run. Fails closed.",
   "license": "Apache-2.0",
   "type": "module",
