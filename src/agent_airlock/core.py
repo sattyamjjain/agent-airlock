@@ -545,6 +545,13 @@ class _HeldCallbacks:
         self._mark = len(self.calls)
 
 
+#: Where ``agent_airlock.doors`` collects a call's refusals, ``rule_id`` and layer
+#: included, which ``AirlockResponse.to_dict()`` leaves out (0.14.0). Set only by a door
+#: around one check; every refusal path logs through ``_log_blocked``.
+_REFUSAL_OBSERVER: ContextVar[list[AirlockResponse] | None] = ContextVar(
+    "airlock_refusal_observer", default=None
+)
+
 #: The current call's held ``on_blocked`` calls, set around ``_pre_execution`` only.
 _HELD_CALLBACKS: ContextVar[_HeldCallbacks | None] = ContextVar(
     "airlock_held_on_blocked", default=None
@@ -6298,7 +6305,10 @@ class Airlock:
         response: AirlockResponse,
         start_time: float,
     ) -> None:
-        """Log a blocked tool call."""
+        """Log a blocked tool call, and hand it to a door's observer when one is set."""
+        observed = _REFUSAL_OBSERVER.get()
+        if observed is not None:
+            observed.append(response)
         elapsed = time.time() - start_time
         logger.warning(
             "airlock_blocked",

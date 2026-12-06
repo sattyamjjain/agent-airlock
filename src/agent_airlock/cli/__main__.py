@@ -31,6 +31,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
         "scan_tools",
         "Static contract/type-check of MCP tool declarations (SARIF-capable).",
     ),
+    "check": ("check", "Decide one tool call: an airlock.check/v1 request in, a verdict out."),
     "doctor": ("doctor", "Scan a codebase for unprotected tools and unsafe patterns."),
     "verify": ("verify", "Verify Airlock protection status and emit a badge."),
     "explain": ("explain", "Privilege right-sizing report (least-privilege suggestions)."),

@@ -1,0 +1,129 @@
+{
+  "$defs": {
+    "CheckContext": {
+      "additionalProperties": false,
+      "description": "What the host knows about the call. The caller's identity is not here: a door takes\nit from its own configuration or the serve token's principal, never from the payload.",
+      "properties": {
+        "metadata": {
+          "additionalProperties": true,
+          "description": "Host declarations the gates read (transport, model_id, airlock_tier, ...).",
+          "title": "Metadata",
+          "type": "object"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "tool_call_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Call Id"
+        }
+      },
+      "title": "CheckContext",
+      "type": "object"
+    },
+    "CheckTool": {
+      "additionalProperties": false,
+      "description": "The tool being called.",
+      "properties": {
+        "input_schema": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The tool's input JSON Schema; absent means it takes no arguments. Properties may carry x-airlock-role (path, url, command, free_text, secret_ok).",
+          "title": "Input Schema"
+        },
+        "name": {
+          "description": "The tool's name.",
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "CheckTool",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "``airlock.check/v1``: may this tool call run?",
+  "properties": {
+    "arguments": {
+      "additionalProperties": true,
+      "title": "Arguments",
+      "type": "object"
+    },
+    "context": {
+      "$ref": "#/$defs/CheckContext"
+    },
+    "host": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "claude-code, codex, ...",
+      "title": "Host"
+    },
+    "request_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Request Id"
+    },
+    "schema": {
+      "const": "airlock.check/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "tool": {
+      "$ref": "#/$defs/CheckTool"
+    }
+  },
+  "required": [
+    "schema",
+    "tool"
+  ],
+  "title": "CheckRequest",
+  "type": "object"
+}

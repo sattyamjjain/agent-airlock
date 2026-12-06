@@ -1,0 +1,137 @@
+{
+  "additionalProperties": false,
+  "description": "``airlock.verdict/v1``: the decision on one call.\n\n``reason`` and ``fix_hints`` are written for the model; ``rule_id`` and\n``policy_layer`` are for the operator, and a hook adapter never shows them to the model.",
+  "properties": {
+    "block_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Block Reason"
+    },
+    "decision": {
+      "enum": [
+        "allow",
+        "deny",
+        "ask"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "fix_hints": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Fix Hints",
+      "type": "array"
+    },
+    "input_digest": {
+      "title": "Input Digest",
+      "type": "string"
+    },
+    "policy_digest": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Policy Digest"
+    },
+    "policy_layer": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Policy Layer"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "request_id": {
+      "title": "Request Id",
+      "type": "string"
+    },
+    "retryable": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retryable"
+    },
+    "rule_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rule Id"
+    },
+    "schema": {
+      "const": "airlock.verdict/v1",
+      "default": "airlock.verdict/v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "shadow_refusals": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Shadow Refusals",
+      "type": "array"
+    },
+    "updated_arguments": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The arguments the gates passed on, when they differ from the call's (a masked secret, a path resolved to where the check looked).",
+      "title": "Updated Arguments"
+    }
+  },
+  "required": [
+    "request_id",
+    "decision",
+    "input_digest"
+  ],
+  "title": "Verdict",
+  "type": "object"
+}
