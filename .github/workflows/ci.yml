@@ -238,6 +238,42 @@ jobs:
             exit 1
           }
 
+  typescript:
+    # 0.16.0: the TypeScript client for airlock serve (clients/typescript). It type-checks
+    # under strict mode, and its tests run every shared door vector through a real
+    # airlock serve (started from this checkout) and read the verdicts back through the
+    # client, so the client and the Python decision cannot drift apart.
+    name: typescript (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22"]
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+      - name: Install, type-check and test
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+
   docker-sandbox:
     runs-on: ubuntu-latest
     steps:

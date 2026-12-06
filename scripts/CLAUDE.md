@@ -132,7 +132,8 @@ absolute-link rule is an authoring rule.
   `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`
   and (0.14.0) `plugins/agent-airlock-codex/plugin.json`,
   `plugins/agent-airlock-copilot/plugin.json` and
-  `plugins/agent-airlock-gemini/gemini-extension.json`, `CITATION.cff` (the newest
+  `plugins/agent-airlock-gemini/gemini-extension.json`, (0.16.0) `clients/typescript/package.json`
+  and its `package-lock.json` (`npm install --package-lock-only`), `CITATION.cff` (the newest
   *published* version and its CHANGELOG date: a patch bump leaves it one behind, the most
   `test_version_consistency.py` allows, and an X.Y.0 bump must cite X.Y.0), the supported
   minor line in `SECURITY.md`, the README badge (`make test-badge`) — and add a dated
