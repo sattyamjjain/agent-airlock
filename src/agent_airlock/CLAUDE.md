@@ -137,6 +137,9 @@ src/agent_airlock/
 │                  is created only when read),
 │                  schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
+│                  standards.py (0.16.0: AuthZEN 1.0 evaluation(s) + metadata and the OWASP
+│                  ACS v0.1.0 guardian at /v1/acs, run by `standards_engine`, the
+│                  `without_deferral()` sibling: an escalation is refused, not ask),
 │                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
 │                  run`: a line handler between an MCP client and a stdio server it starts;
 │                  strict parse and re-serialise, `tools/call` decided against the listed

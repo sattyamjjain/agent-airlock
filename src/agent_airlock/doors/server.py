@@ -262,6 +262,8 @@ class DoorServer:
         self.hooks = dict(hooks or {})
         self.reload = reload
         self._slots = threading.BoundedSemaphore(options.max_in_flight)
+        self._standards: DecisionEngine | None = None
+        self._standards_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(
             max_workers=options.max_in_flight, thread_name_prefix="airlock-door"
         )
@@ -377,6 +379,15 @@ class DoorServer:
             logger.error("serve_decision_failed", error_type=type(exc).__name__)
             return 500, {"error": "the decision failed"}
 
+    @property
+    def standards_engine(self) -> DecisionEngine:
+        """The engine the AuthZEN and ACS routes use: it refuses an escalation with no
+        approver, since neither protocol can ask a person (``doors/standards.py``)."""
+        with self._standards_lock:
+            if self._standards is None:
+                self._standards = self.engine.without_deferral()
+            return self._standards
+
     def check_body(self, document: Any, principal: str | None) -> tuple[int, dict[str, Any]]:
         """The answer to ``POST /v1/check``."""
         from pydantic import ValidationError
@@ -417,6 +428,14 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             data = (json.dumps(body, sort_keys=True) + "\n").encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            request_id = self.headers.get("X-Request-ID") if self.headers else None
+            if (
+                request_id
+                and len(request_id) <= 256
+                and request_id.isprintable()
+                and request_id.isascii()
+            ):
+                self.send_header("X-Request-ID", request_id)  # AuthZEN echoes it
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
@@ -471,12 +490,19 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._send(200, {"status": "ok"})
                 return
-            if self.path != "/v1/contract":
+            if self.path not in ("/v1/contract", "/.well-known/authzen-configuration"):
                 self._send(404, {"error": "not found"})
                 return
             admitted, _ = self._admitted()
-            if admitted:
+            if not admitted:
+                return
+            if self.path == "/v1/contract":
                 self._send(200, door.contract())
+                return
+            from .standards import authzen_metadata
+
+            host = self.headers.get("Host") or "localhost"
+            self._send(200, authzen_metadata(f"http://{host}"))
 
         def do_POST(self) -> None:  # noqa: N802 - http.server's naming
             route = self._route()
@@ -495,10 +521,27 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
         def _route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
             if self.path == "/v1/check":
                 return door.check_body
+            standard = self._standard_route()
+            if standard is not None:
+                return standard
             hook = door.hooks.get(self.path[10:]) if self.path.startswith("/v1/hooks/") else None
             if hook is None:
                 return None
             return lambda document, principal: hook(door.engine, document, principal)
+
+        def _standard_route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
+            from .standards import acs_guardian, authzen_evaluation, authzen_evaluations
+
+            if self.path == "/access/v1/evaluation":
+                return lambda doc, who: authzen_evaluation(door.standards_engine, doc, who)
+            if self.path == "/access/v1/evaluations":
+                return lambda doc, who: authzen_evaluations(door.standards_engine, doc, who)
+            if self.path == "/v1/acs":
+                seconds = door.options.decision_seconds
+                return lambda doc, who: acs_guardian(
+                    door.standards_engine, doc, who, decision_seconds=seconds
+                )
+            return None
 
         def _refuse_method(self) -> None:
             self._send(405, {"error": "method not allowed"})

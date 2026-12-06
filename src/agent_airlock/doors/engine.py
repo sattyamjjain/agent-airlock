@@ -209,6 +209,21 @@ class DecisionEngine:
                 self._tools.clear()
                 logger.info("door_config_reloaded")
 
+    def without_deferral(self) -> DecisionEngine:
+        """A sibling engine on the same policy, config and identity that refuses an
+        escalation with no approver instead of answering ``ask``: for a protocol that has no
+        way to ask a person (AuthZEN, OWASP ACS), whose refusal is then audited as one."""
+        return DecisionEngine(
+            self._source,
+            config=self.config if self._fixed_config else None,
+            agent_id=self.agent_id,
+            agent_roles=self.agent_roles,
+            strict_contracts=self._strict,
+            state_dir=self._state_dir,
+            keep_audit_path=self._keep_audit_path,
+            defer_to_host=False,
+        )
+
     def checks_paths(self) -> bool:
         """Whether this engine's configuration checks filesystem paths (step 3), after
         following a reloaded policy file: only then does where a relative path points

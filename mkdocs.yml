@@ -134,6 +134,7 @@ nav:
     - Decision API: doors/decision-api.md
     - airlock serve: doors/serve.md
     - Any MCP server (airlock run): doors/mcp-run.md
+    - AuthZEN and OWASP ACS: doors/standards.md
     - TypeScript client: clients/typescript.md
     - Coding-agent hooks: doors/hooks.md
     - Plugins and extensions: doors/plugins.md
