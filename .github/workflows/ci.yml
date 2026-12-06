@@ -76,6 +76,7 @@ jobs:
           python -c "import fastmcp; print('fastmcp', fastmcp.__version__)"
           python -c "import cryptography; print('cryptography', cryptography.__version__)"
           python -c "import duckdb; print('duckdb', duckdb.__version__)"
+          python -c "import opentelemetry.sdk.trace; from importlib.metadata import version; print('opentelemetry-sdk', version('opentelemetry-sdk'))"
           set -o pipefail
           pytest tests/test_redis_rate_limit.py tests/kill_switch/test_kill_switch_wiring.py \
             tests/scan/test_mcp_tool_annotations.py \
@@ -89,6 +90,7 @@ jobs:
             tests/test_fail_open_audit_0_11_0.py \
             tests/attest/test_mldsa_signer.py \
             tests/test_audit_attribution_0_12_0.py \
+            tests/test_telemetry_0_15_0.py \
             -rs --no-cov | tee extra-backed-tests.log
           sed -E 's/\x1b\[[0-9;]*m//g' extra-backed-tests.log > extra-backed-tests.plain.log
           grep -qE '^=+ [0-9]+ passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' extra-backed-tests.plain.log || {

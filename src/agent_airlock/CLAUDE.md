@@ -144,6 +144,14 @@ src/agent_airlock/
 │                conversation.py, runtime/; circuit_breaker.py and retry.py are
 │                exported helpers, not part of the @Airlock call path. In runtime/, only
 │                startup_hooks.py is on it (step 0.5)
+├── telemetry.py   OpenTelemetry for every call (0.15.0, AirlockConfig(telemetry="otel")):
+│                  the decorator's outer shell opens an `execute_tool {tool}` span around
+│                  the call body (_sync_call / _async_call), note_call reads identity after
+│                  step 2, and AuditLogger.log reports the outcome (note_record, before its
+│                  enabled check) and writes trace_id / span_id into the record. API only;
+│                  never sets a provider; every failure is suppressed (telemetry never
+│                  decides a call). ATTRIBUTES / METRICS are what docs/observability/
+│                  semconv.md must list (a test holds them together)
 ├── SANITIZE     sanitizer.py, hidden_html.py, audit.py, audit_otel.py, observability.py,
 │                cost_tracking.py, trace_redaction.py, audit_summary.py (0.12.0: the
 │                tolerant audit-log reader behind `airlock audit summarize`)

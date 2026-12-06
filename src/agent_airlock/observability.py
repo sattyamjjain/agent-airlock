@@ -154,6 +154,7 @@ class OpenTelemetryProvider(ObservabilityProvider):
         self.endpoint = endpoint
         self._tracer: Any = None
         self._meter: Any = None
+        self._gauges: dict[str, Any] = {}
         self._initialized = False
 
     def _ensure_initialized(self) -> None:
@@ -162,21 +163,13 @@ class OpenTelemetryProvider(ObservabilityProvider):
             return
 
         try:
+            # The API only (0.15.0): the application sets up the SDK and its global
+            # providers. Until then this imported the SDK (so tracing stayed off with only
+            # the API installed) and tried to set the global providers itself.
             from opentelemetry import metrics, trace
-            from opentelemetry.sdk.metrics import MeterProvider
-            from opentelemetry.sdk.trace import TracerProvider
 
-            # Set up tracer
-            if not trace.get_tracer_provider():
-                trace.set_tracer_provider(TracerProvider())
-
-            self._tracer = trace.get_tracer(self.service_name)
-
-            # Set up meter
-            if not metrics.get_meter_provider():
-                metrics.set_meter_provider(MeterProvider())
-
-            self._meter = metrics.get_meter(self.service_name)
+            self._tracer = trace.get_tracer(self.service_name, _airlock_version())
+            self._meter = metrics.get_meter(self.service_name, _airlock_version())
             self._initialized = True
 
             logger.info("otel_initialized", service=self.service_name)
@@ -184,7 +177,7 @@ class OpenTelemetryProvider(ObservabilityProvider):
         except ImportError:
             logger.warning(
                 "opentelemetry_not_installed",
-                hint="Install with: pip install opentelemetry-api opentelemetry-sdk",
+                hint='Install with: pip install "agent-airlock[otel]"',
             )
             self._tracer = None
             self._meter = None
@@ -239,11 +232,11 @@ class OpenTelemetryProvider(ObservabilityProvider):
 
         if self._meter:
             try:
-                # Create a gauge for the metric
-                gauge = self._meter.create_gauge(
-                    name,
-                    description=f"Airlock metric: {name}",
-                )
+                # One gauge per name, created once (until 0.15.0 every call created one).
+                gauge = self._gauges.get(name)
+                if gauge is None:
+                    gauge = self._meter.create_gauge(name, description=f"Airlock metric: {name}")
+                    self._gauges[name] = gauge
                 gauge.set(value, tags or {})
             except Exception:
                 logger.exception("otel_metric_error", metric=name)

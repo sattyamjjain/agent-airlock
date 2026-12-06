@@ -1,23 +1,83 @@
 # OpenTelemetry semantic conventions
 
-This page documents the spans and attributes agent-airlock emits today. There are two
-sources, and both are opt-in:
+This page documents the spans, attributes and metrics agent-airlock emits. There are three
+sources, all opt-in, and all use the OpenTelemetry API only: your application installs the
+SDK and its exporters and sets the global providers (`pip install "agent-airlock[otel]"`
+for the API). agent-airlock never sets a global provider.
 
+- **Every guarded call** (`agent_airlock.telemetry`, since 0.15.0), with
+  `AirlockConfig(telemetry="otel")`, which is `"off"` by default.
 - **The audit exporter** (`OTelAuditExporter` in `agent_airlock.audit_otel`), which you
   construct and call yourself with an `EnhancedAuditRecord` (`create_enhanced_record`).
-  No `AirlockConfig` setting turns it on, and `audit_otel_enabled` is deprecated because
-  nothing ever applied it. `@Airlock` does not emit spans on its own.
+  `audit_otel_enabled` is deprecated because nothing ever applied it.
 - **The observability provider** (`OpenTelemetryProvider` in `agent_airlock.observability`,
   used through `configure()` and `observe()`), which starts a span for a block of your own
   code.
 
 Treat the names below as a contract: dashboards, saved searches and SIEM rules depend on
-them. Tool arguments are never attached as attributes; at most their digest is.
+them. Tool arguments and results are never attached as attributes; at most the exporter
+attaches the arguments' digest.
+
+## Spans of every guarded call
+
+With `AirlockConfig(telemetry="otel")` each call through `@Airlock` is one span, named
+`execute_tool {tool}` (for a tool `fetch`: execute_tool fetch), of kind `INTERNAL`,
+following the OpenTelemetry GenAI conventions for tool execution, which are still at
+Development stability (they now live in the separate `semantic-conventions-genai`
+repository). The span is current while the call runs, so spans the tool starts (an HTTP
+request it makes) are its children. It ends when the wrapper returns: the items of a
+streamed result are not part of it, as they are not part of the audit record.
+
+| Status | Meaning |
+| --- | --- |
+| unset | The call was admitted. |
+| `ERROR` | The call was refused (`error.type` is the block reason) or raised (`error.type` is the exception's type). |
+
+| Attribute | Type | When |
+| --- | --- | --- |
+| `gen_ai.operation.name` | string | Always: `execute_tool`. |
+| `gen_ai.tool.name` | string | Always: the tool's function name. |
+| `gen_ai.tool.call.id` | string | When the call's `AirlockContext` metadata has a `tool_call_id`. |
+| `gen_ai.conversation.id` | string | When the call's context has a `session_id`. |
+| `gen_ai.agent.id` | string | When the call's context has an `agent_id`. |
+| `error.type` | string | On a refused or failed call, as above. |
+| `airlock.decision` | string | Always: `allow` or `deny`. |
+| `airlock.block_reason` | string | On a refusal: a `BlockReason` value. |
+| `airlock.rule_id` | string | On a refusal: the rule that refused. |
+| `airlock.policy_layer` | string | On a refusal: the call-path layer that refused. |
+| `airlock.policy_digest` | string | When the call's policy is frozen: its digest. |
+| `airlock.shadow_refusals` | int | Under a shadow policy: how many refusals were recorded instead of enforced. |
+| `airlock.honeypot` | bool | When a honeypot answered the refusal with fake success. |
+| `airlock.version` | string | Always: `agent_airlock.__version__`. |
+
+The call's audit record carries `trace_id` and `span_id` (lowercase hex) of this span, so
+a record and its trace can be joined.
+
+### Metrics
+
+| Metric | Instrument | Unit | Attributes |
+| --- | --- | --- | --- |
+| `airlock.tool.duration` | histogram | `s` | `gen_ai.tool.name`, `airlock.decision` |
+| `airlock.tool.calls` | counter | `{call}` | `gen_ai.tool.name`, `airlock.decision` |
+| `airlock.tool.blocks` | counter | `{call}` | `gen_ai.tool.name`, `airlock.block_reason` |
+
+Telemetry never decides a call: when OpenTelemetry fails, the call runs untraced.
+`AirlockConfig(telemetry="otel")` without `opentelemetry-api` installed raises at
+decoration time, naming the `[otel]` extra.
+
+### The sequence guard
+
+When a `SequenceGuard` finds a violation, it sets these on whatever span is current (the
+call's span above, or your own): `airlock.sequence_guard.mode`,
+`airlock.sequence_guard.from_tool`, `airlock.sequence_guard.to_tool`,
+`airlock.sequence_guard.session_key` and, when it has one,
+`airlock.sequence_guard.observed_probability`.
 
 ## Exporter spans
 
-One span per `OTelAuditExporter.export(record)` call, named `airlock.` followed by the
-record's tool name (for a tool called `fetch`, the span is named airlock.fetch).
+One span per `OTelAuditExporter.export(record)` call, named `airlock.tool_call` (since
+0.15.0; earlier releases named it `airlock.` and the tool's name, which kept the name out
+of the redaction below). The tool is the `airlock.tool_name` attribute.
 
 | Status | Meaning |
 | --- | --- |
@@ -72,15 +132,17 @@ adds:
 
 ### Tracer provider
 
-The first export builds an SDK `TracerProvider` (with an OTLP gRPC exporter when an
-endpoint is given and that package is installed) and installs it as the global provider.
-If your application has already set one, construct the exporter before your own setup or
-not at all; a later release takes a provider instead of setting the global one.
+`OTelAuditExporter(tracer_provider=...)` exports through the provider you give it. Without
+one, an `endpoint` gets an SDK provider of the exporter's own, sending to it over OTLP
+gRPC (when the SDK and that exporter are installed), and otherwise the global provider is
+used. Since 0.15.0 the exporter never sets the global provider; until then its first
+export replaced it.
 
 ## Provider spans
 
 `OpenTelemetryProvider.start_span(name, tool_name)`, reached through `observe()`, starts a
-span named `name` with:
+span named `name` on the global tracer provider (since 0.15.0 it uses the API only and no
+longer tries to set the global providers itself) with:
 
 | Attribute | Type | Notes |
 | --- | --- | --- |
@@ -91,9 +153,10 @@ Attributes you set on the yielded span context are added as given.
 
 ## Relationship to upstream conventions
 
-agent-airlock does not set any `gen_ai.*` attribute today. The OpenTelemetry GenAI
-conventions define an `execute_tool` span for tool calls (still at Development stability);
-mapping to it is planned, and this page will say so only when the code emits it.
+The spans of every guarded call follow the OpenTelemetry GenAI `execute_tool` span and set
+only the `gen_ai.*` attributes listed above. Those conventions are at Development
+stability: if they rename an attribute, agent-airlock follows in a minor release with a
+note in `CHANGELOG.md`. The `airlock.*` names and the metrics are agent-airlock's own.
 
 ## Stability
 

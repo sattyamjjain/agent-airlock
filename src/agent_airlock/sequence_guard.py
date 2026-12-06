@@ -533,15 +533,14 @@ class SequenceGuard:
         swallowed deliberately: telemetry must never break enforcement.
         """
         try:
-            from .observability import get_provider
+            # The current span, whoever started it (the 0.15.0 execute_tool span under
+            # AirlockConfig(telemetry="otel"), or the application's). Until 0.15.0 this
+            # asked the observability provider's tracer for get_current_span, which no
+            # tracer has, so nothing was ever recorded.
+            from opentelemetry import trace
 
-            provider = get_provider()
-            tracer = getattr(provider, "_tracer", None)
-            if tracer is None:
-                return
-            current_span_fn = getattr(tracer, "get_current_span", None)
-            span = current_span_fn() if current_span_fn else None
-            if span is None or not hasattr(span, "set_attribute"):
+            span = trace.get_current_span()
+            if not span.is_recording():
                 return
             span.set_attribute("airlock.sequence_guard.mode", exc.mode)
             span.set_attribute(

@@ -229,6 +229,7 @@ nav:
     - Egress bench: cli/egress-bench.md
     - Attest layer contract: attest/layer-contract.md
   - Observability:
+    - Telemetry: observability/telemetry.md
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
     - Best practices: SECURITY.md

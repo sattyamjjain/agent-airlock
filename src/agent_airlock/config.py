@@ -125,6 +125,10 @@ class AirlockConfig:
         known_secret_env: Names of environment variables whose current values join
             ``known_secrets`` at each call (V0.10.38), read with ``os.environ.get``; a name
             that is not set is skipped.
+        telemetry: ``"off"`` (default) or ``"otel"`` (0.15.0): every guarded call becomes an
+            OpenTelemetry ``execute_tool`` span with ``airlock.tool.*`` metrics, through the
+            global providers the application configures (``agent_airlock.telemetry``;
+            needs the ``[otel]`` extra, and raises at decoration time without it).
     """
 
     # V0.4.0: New explicit unknown args handling
@@ -232,6 +236,11 @@ class AirlockConfig:
     known_secrets: tuple[str, ...] = field(default=(), repr=False)
     known_secret_env: tuple[str, ...] = ()
 
+    # 0.15.0 OpenTelemetry for every guarded call (agent_airlock.telemetry): "off" by
+    # default, "otel" emits an execute_tool span and airlock.tool.* metrics through the
+    # global providers the application configures (needs the [otel] extra).
+    telemetry: Literal["off", "otel"] = "off"
+
     def __post_init__(self) -> None:
         """Apply environment variable overrides after initialization."""
         # E2B API key: a key given to the constructor (or from_toml) wins; E2B_API_KEY is
@@ -333,6 +342,10 @@ class AirlockConfig:
                 raise ValueError(
                     f"AirlockConfig.{name} must be one of {', '.join(_CHECK_MODES)}; got {value!r}"
                 )
+        if self.telemetry not in ("off", "otel"):
+            raise ValueError(
+                f"AirlockConfig.telemetry must be 'off' or 'otel'; got {self.telemetry!r}"
+            )
         if self.expected_token_audience is not None:
             from .mcp_spec.oauth import ResourceURIError, canonicalize_resource_uri
 
@@ -453,6 +466,8 @@ class AirlockConfig:
             "startup_hook_allowlist",
             # V0.10.29
             "withhold_unmaskable_output",
+            # 0.15.0
+            "telemetry",
         }
 
         # An unknown key is refused (0.12.1): it is a typo or a setting this version does not
@@ -526,6 +541,10 @@ class AirlockConfig:
         for key in ("token_audience_mode", "startup_hook_check"):
             if key in data:
                 result[key] = str(data[key]).lower()
+        if "telemetry" in data:
+            if not isinstance(data["telemetry"], str):
+                raise ValueError("[airlock] telemetry must be the string 'off' or 'otel'")
+            result["telemetry"] = data["telemetry"].lower()
         if "expected_token_audience" in data:
             audience = data["expected_token_audience"]
             if not isinstance(audience, str):

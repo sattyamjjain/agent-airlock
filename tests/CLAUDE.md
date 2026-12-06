@@ -86,6 +86,11 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   only through a `Spec` there (the configuration its own test builds) and `--write`.
   `test_review_0_14_0.py` holds the regression tests for two independent reviews of the doors
   (shared policy state, `[airlock]` reloads, path anchoring, `ArgumentValue.argument` roles).
+- **OpenTelemetry's global providers can be set once per process.**
+  `tests/test_telemetry_0_15_0.py` sets an SDK tracer and meter provider (in-memory
+  exporter and reader) on first use and clears the exporter per test; a test that needs
+  spans of its own builds a local `TracerProvider` and starts a span on it, as
+  `tests/test_sequence_guard.py` does, rather than setting the global one again.
 - **`tests/fixtures/<area>/`** holds payloads for guard tests outside `tests/cves/`. The CVE
   watcher's ledger reads none of it, a CVE id in a file name included.
 - **An `importorskip` needs a CI job that installs its dependency**, added in the same PR,
