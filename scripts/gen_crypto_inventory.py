@@ -144,8 +144,7 @@ PURPOSE: dict[str, str] = {
         "Signs and verifies pack manifests with HMAC-SHA-256 under `AIRLOCK_PACK_SIGNING_KEY`."
     ),
     "agent_airlock.doors.contract": (
-        "SHA-256 of a tool's canonical JSON Schema, the key its contract is cached under "
-        "(0.14.0)."
+        "SHA-256 of a tool's canonical JSON Schema, the key its contract is cached under (0.14.0)."
     ),
     "agent_airlock.doors.engine": (
         "SHA-256 of a checked call's tool name and arguments, reported as the verdict's "
