@@ -48,7 +48,7 @@ make help          # every target, the claim gates included (scripts/CLAUDE.md)
 Docker integration tests are **opt-in** (default `addopts` carries `-m 'not docker'`; run
 them with `pytest -m docker`). CI is `ci.yml` (`test`, `lint`, `docs`, `bare-install`,
 `docker-sandbox`, `security`, `version-tag-guard`) on PRs and pushes to `main`, plus
-`publish.yml` on a published release. None is a required check (`main` has no branch
+`publish.yml` on a published release, and `codeql.yml` / `scorecard.yml` (0.12.1). None is a required check (`main` has no branch
 protection; its one ruleset is disabled), so red blocks a merge by convention only.
 
 <!-- END AUTO-MANAGED -->

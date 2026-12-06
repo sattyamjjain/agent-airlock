@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+# Every job reads the repository and nothing more (OpenSSF Scorecard: Token-Permissions).
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,10 +26,9 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -163,10 +166,9 @@ jobs:
   docker-sandbox:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python 3.11
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -219,10 +221,9 @@ jobs:
     # installed distribution outside the dynamically-derived Pydantic closure.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -254,10 +255,9 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -274,13 +274,13 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           fetch-tags: true
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -308,17 +308,16 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
       - name: Install security tools
         run: |
           python -m pip install --upgrade pip
-          pip install bandit safety cyclonedx-bom
+          pip install bandit cyclonedx-bom
 
       - name: Run Bandit security scan
         # -c makes [tool.bandit] in pyproject.toml authoritative. Without it that block was
@@ -326,9 +325,18 @@ jobs:
         # drifted apart with no way to notice.
         run: bandit -c pyproject.toml -r src/agent_airlock/ -f txt
 
-      - name: Run Safety dependency check
-        run: pip freeze | safety check --stdin
-        continue-on-error: true  # Don't fail on deprecation warnings
+      # Blocking since 0.12.1 (it was `safety` with continue-on-error, so nothing it found
+      # could fail a merge). Audits what users install, in clean environments: [all], and
+      # [crewai], which [all] leaves out. pip-audit's 0.12.1 run found [all] resolving
+      # pydantic-ai 2.31.1 with ten advisories. To accept a finding, add
+      # `--ignore-vuln <ID>` here with a comment giving the reason and a review date.
+      - name: Audit the dependency closure users install
+        run: |
+          for extra in all crewai; do
+            python -m venv "/tmp/audit-$extra"
+            "/tmp/audit-$extra/bin/pip" install --quiet ".[$extra]" pip-audit
+            "/tmp/audit-$extra/bin/pip-audit" --skip-editable --progress-spinner off
+          done
 
       - name: Generate SBOM
         run: |
@@ -336,7 +344,7 @@ jobs:
           cyclonedx-py environment --pyproject pyproject.toml --output-format JSON -o sbom.json --mc-type library
 
       - name: Upload SBOM
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sbom
           path: sbom.json
@@ -352,10 +360,9 @@ jobs:
     # leaving docs/, a dead internal reference) actually fail here.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 

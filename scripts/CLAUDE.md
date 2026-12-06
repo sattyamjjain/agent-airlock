@@ -56,8 +56,11 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   enforces: `src/agent_airlock/CLAUDE.md`, Key Dependencies).
 - `docker-sandbox` — the docker-marked tests, matched for an exact passed-count
   (`tests/CLAUDE.md`).
-- `security` — bandit (`-c pyproject.toml`) and a CycloneDX SBOM; `safety` runs with
-  `continue-on-error`, so it is advisory only.
+- `security` — bandit (`-c pyproject.toml`), a CycloneDX SBOM of the CI environment (a
+  workflow artifact), and since 0.12.1 a **blocking** `pip-audit` of the closures users
+  install, `.[all]` and `.[crewai]`, each in a clean venv (it replaced `safety`, which ran
+  with `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
+  comment giving the reason and a review date.
 - `version-tag-guard` (pushes to `main` only) — `check_version_tagged.py`,
   `check_changelog_heading.py`, `check_registry_parity.py`, and (0.12.1)
   `check_security_advisories.py`: every published GHSA must appear in SECURITY.md (GitHub
@@ -65,7 +68,13 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
 
 `publish.yml` (on a published release) adds `check_benchmark_freshness.py --release`,
 `check_registry_parity.py --distance-only`, a GitHub-description drift check and
-`twine check`. The freshness gate age-checks every marker, `last verified` included, and its
+`twine check`, then (0.12.1) builds a CycloneDX SBOM of the wheel installed in a clean venv
+plus `SHA256SUMS` of `dist/`, and a separate `release-assets` job, the only one holding
+`contents: write`, attaches both to the GitHub release after the PyPI upload. Every action
+in every workflow is pinned to a commit SHA with its tag in a comment (Dependabot updates
+both), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
+Actions; `security-extended`) and `scorecard.yml` (OpenSSF Scorecard, results published)
+run on pushes to `main` and weekly; CodeQL also runs on pull requests. The freshness gate age-checks every marker, `last verified` included, and its
 failure message says so (until 0.10.33 it offered that marker as a way out): plan a release
 around a fresh run, or take a row that cannot be re-run out of the README. The upload authenticates through PyPI Trusted Publishing (OIDC), so the job
 needs `id-token: write` and there is no PyPI token to add back. Its gate steps run before
