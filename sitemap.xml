@@ -29,6 +29,10 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/faq/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/nist-ai-rmf-v2-comment-2026/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
@@ -109,6 +113,10 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/benchmarks/overhead/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/benchmarks/vs-native-mcp-gateway/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
@@ -118,6 +126,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/attest-receipt/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/audit-export/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -269,7 +281,19 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/explanation/architecture/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/explanation/threat-model/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/getting-started/configuration/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/getting-started/framework-quickstarts/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -413,11 +437,19 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/integrations/microsoft-agent-framework/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/integrations/openai-agents/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/integrations/pydantic-ai/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/integrations/strands-agents/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -461,7 +493,23 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/observability/collector-recipes/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/observability/ocsf/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/observability/semconv/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/observability/sentinel-asim/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/observability/telemetry/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -554,6 +602,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/security/freeze-dropped-security-fields/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/security/hardening/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
