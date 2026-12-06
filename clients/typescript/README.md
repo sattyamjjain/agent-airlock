@@ -1,0 +1,41 @@
+# @agent-airlock/client
+
+Ask [agent-airlock](https://github.com/sattyamjjain/agent-airlock) whether an AI agent's
+tool call may run, from TypeScript. The client talks to `airlock serve` (a local decision
+service) and gets back Airlock's verdict: allow, deny or ask, the reason and fix hints a
+model can read, and the arguments the checks passed on.
+
+It fails closed: no server, a refused token, a timeout or an answer that is not a verdict
+all come back as a `deny`. No runtime dependencies; Node 18 or later.
+
+```ts
+import { AirlockClient } from "@agent-airlock/client";
+
+const airlock = new AirlockClient({ url: "unix:/run/airlock/serve.sock" });
+const verdict = await airlock.check({
+  schema: "airlock.check/v1",
+  tool: { name: "read_file", input_schema: { type: "object", properties: { path: { type: "string" } } } },
+  arguments: { path: "/etc/passwd" },
+});
+if (verdict.decision !== "allow") throw new Error(verdict.reason ?? "refused");
+```
+
+`url` defaults to `$AIRLOCK_SERVE_URL`, else `http://127.0.0.1:8765`; a token comes from
+`token` or the file `tokenFile` (`$AIRLOCK_SERVE_TOKEN_FILE`).
+
+## Vercel AI SDK
+
+```ts
+import { AirlockClient, guardTools } from "@agent-airlock/client";
+
+const tools = guardTools({ weather, readFile }, new AirlockClient());
+```
+
+Each tool's `execute` asks Airlock first. A refusal becomes the tool's result (the model
+reads the reason and fix hints) and the tool does not run; arguments the checks changed are
+what `execute` receives. The JSON Schema comes from the tool's `inputSchema.jsonSchema`,
+or from `schemaOf` for anything else; a tool with neither is refused when it is wrapped.
+
+Types are generated from the Python package's wire schemas (`airlock.check/v1`,
+`airlock.verdict/v1`). The tests run every shared door vector through a real
+`airlock serve`.

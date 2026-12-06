@@ -1,0 +1,27 @@
+schema_version = 1
+
+allowed_tools = ["transfer", "read_file", "fetch", "run_python", "spawn_mcp", "connect_mcp_server", "render_template"]
+default_deny = true
+
+[[guards]]
+preset = "ssrf_egress_guard_defaults"
+tools = ["fetch", "connect_mcp_server"]
+
+[[guards]]
+preset = "stdio_guard_eval_defaults_2026_05_15"
+tools = ["run_python"]
+
+[[guards]]
+preset = "mcp_stdio_command_injection_preset_defaults"
+tools = ["spawn_mcp"]
+
+[[guards]]
+preset = "codegen_delimiter_injection_guard_defaults"
+tools = ["render_template"]
+
+[[guards]]
+preset = "tool_arg_sink_defaults"
+tools = ["connect_mcp_server", "spawn_mcp"]
+
+[airlock.filesystem]
+allowed_roots = ["/srv/data"]

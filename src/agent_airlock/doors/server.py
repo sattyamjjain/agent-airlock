@@ -30,6 +30,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import socketserver
@@ -68,8 +69,29 @@ MIN_TOKEN_LENGTH = 32
 #: What ``_body`` returns when it has already answered the request with an error.
 _ANSWERED = object()
 
-#: A host adapter's handler: (engine, parsed payload, principal) to (status, body).
-HookHandler = Callable[[DecisionEngine, Any, "str | None"], "tuple[int, dict[str, Any]]"]
+#: A host adapter's handler: (engine, parsed payload, principal, X-Airlock-Cwd) to (status,
+#: body).
+HookHandler = Callable[
+    [DecisionEngine, Any, "str | None", "str | None"], "tuple[int, dict[str, Any]]"
+]
+
+
+#: What an echoed X-Request-ID may hold: a header value can carry no CR or LF.
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:@/+=\-]{1,256}")
+
+
+def _echoable_request_id(value: str | None) -> str | None:
+    """The request id to echo, rebuilt from a character set a header line cannot be split
+    with; None when the value holds anything else."""
+    if value is None or _REQUEST_ID.fullmatch(value) is None:
+        return None
+    # Each character is looked up in a table of constants, so the header holds only them.
+    return "".join(_REQUEST_ID_CHARS[ch] for ch in value)
+
+
+_REQUEST_ID_CHARS: dict[str, str] = {
+    ch: ch for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@/+=-"
+}
 
 
 class ServeError(AirlockError):
@@ -262,6 +284,8 @@ class DoorServer:
         self.hooks = dict(hooks or {})
         self.reload = reload
         self._slots = threading.BoundedSemaphore(options.max_in_flight)
+        self._standards: DecisionEngine | None = None
+        self._standards_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(
             max_workers=options.max_in_flight, thread_name_prefix="airlock-door"
         )
@@ -377,6 +401,15 @@ class DoorServer:
             logger.error("serve_decision_failed", error_type=type(exc).__name__)
             return 500, {"error": "the decision failed"}
 
+    @property
+    def standards_engine(self) -> DecisionEngine:
+        """The engine the AuthZEN and ACS routes use: it refuses an escalation with no
+        approver, since neither protocol can ask a person (``doors/standards.py``)."""
+        with self._standards_lock:
+            if self._standards is None:
+                self._standards = self.engine.without_deferral()
+            return self._standards
+
     def check_body(self, document: Any, principal: str | None) -> tuple[int, dict[str, Any]]:
         """The answer to ``POST /v1/check``."""
         from pydantic import ValidationError
@@ -417,6 +450,11 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             data = (json.dumps(body, sort_keys=True) + "\n").encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
+            echoed = _echoable_request_id(
+                self.headers.get("X-Request-ID") if self.headers else None
+            )
+            if echoed is not None:
+                self.send_header("X-Request-ID", echoed)  # AuthZEN echoes it
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
@@ -471,12 +509,19 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._send(200, {"status": "ok"})
                 return
-            if self.path != "/v1/contract":
+            if self.path not in ("/v1/contract", "/.well-known/authzen-configuration"):
                 self._send(404, {"error": "not found"})
                 return
             admitted, _ = self._admitted()
-            if admitted:
+            if not admitted:
+                return
+            if self.path == "/v1/contract":
                 self._send(200, door.contract())
+                return
+            from .standards import authzen_metadata
+
+            host = self.headers.get("Host") or "localhost"
+            self._send(200, authzen_metadata(f"http://{host}"))
 
         def do_POST(self) -> None:  # noqa: N802 - http.server's naming
             route = self._route()
@@ -495,10 +540,35 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
         def _route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
             if self.path == "/v1/check":
                 return door.check_body
+            standard = self._standard_route()
+            if standard is not None:
+                return standard
             hook = door.hooks.get(self.path[10:]) if self.path.startswith("/v1/hooks/") else None
             if hook is None:
                 return None
-            return lambda document, principal: hook(door.engine, document, principal)
+            # The directory relative paths are read from when the payload names none
+            # (airlock-hook --cwd): an MCP gateway sends no working directory.
+            cwd = self.headers.get("X-Airlock-Cwd") if self.headers else None
+            if cwd is not None and (not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd)):
+                return lambda _document, _principal: (
+                    400,
+                    {"error": "X-Airlock-Cwd must be an absolute path"},
+                )
+            return lambda document, principal: hook(door.engine, document, principal, cwd)
+
+        def _standard_route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
+            from .standards import acs_guardian, authzen_evaluation, authzen_evaluations
+
+            if self.path == "/access/v1/evaluation":
+                return lambda doc, who: authzen_evaluation(door.standards_engine, doc, who)
+            if self.path == "/access/v1/evaluations":
+                return lambda doc, who: authzen_evaluations(door.standards_engine, doc, who)
+            if self.path == "/v1/acs":
+                seconds = door.options.decision_seconds
+                return lambda doc, who: acs_guardian(
+                    door.standards_engine, doc, who, decision_seconds=seconds
+                )
+            return None
 
         def _refuse_method(self) -> None:
             self._send(405, {"error": "method not allowed"})

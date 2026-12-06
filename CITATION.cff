@@ -5,7 +5,8 @@ type: software
 authors:
   - family-names: Jain
     given-names: Sattyam
-    orcid: ""
+    orcid: "https://orcid.org/0009-0007-0661-140X"
+    website: "https://www.sattyamjjain.in"
 repository-code: "https://github.com/sattyamjjain/agent-airlock"
 url: "https://sattyamjjain.github.io/agent-airlock/"
 license: Apache-2.0

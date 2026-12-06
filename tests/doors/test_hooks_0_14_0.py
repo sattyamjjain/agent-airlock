@@ -39,6 +39,14 @@ def _roots(tmp_path: Path) -> AirlockConfig:
     return AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
 
 
+def _refused(adapter: Any, answer: Any) -> bool:
+    """Whether ``answer`` refuses in ``adapter``'s shape: exit 2 for a coding agent, an
+    error result on stdout for the Docker MCP Gateway (whose non-zero exit is an error)."""
+    if adapter.name == "docker-mcp":
+        return answer.exit_code == 0 and json.loads(answer.stdout)["isError"] is True
+    return bool(answer.exit_code == 2)
+
+
 class TestRendering:
     """Golden answers per host for allow, deny, ask and a changed call."""
 
@@ -139,7 +147,7 @@ class TestParsing:
     )
     def test_an_unreadable_payload_is_refused(self, tmp_path: Path, payload: Any) -> None:
         for adapter in HOSTS.values():
-            assert decide_hook(_engine(tmp_path), adapter, payload).exit_code == 2
+            assert _refused(adapter, decide_hook(_engine(tmp_path), adapter, payload))
 
 
 class TestDecisions:
@@ -188,7 +196,8 @@ class TestDecisions:
 
         monkeypatch.setattr(engine, "check", broken)
         for adapter in HOSTS.values():
-            assert decide_hook(engine, adapter, _claude("Bash", {"command": "ls"})).exit_code == 2
+            answer = decide_hook(engine, adapter, _claude("Bash", {"command": "ls"}))
+            assert _refused(adapter, answer)
 
     def test_an_engine_identity_is_the_callers(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path, SecurityPolicy(require_agent_id=True), agent_id="claude-code")

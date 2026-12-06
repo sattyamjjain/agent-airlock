@@ -1,0 +1,269 @@
+"""``airlock run -- <server command>``: a stdio MCP server with every tool call checked.
+
+The client starts ``airlock run --policy FILE -- npx -y @scope/server`` where it would have
+started the server itself. Airlock checks the server's command line, starts it, and sits
+on its stdio (``doors/stdio_proxy.py`` says what it checks). Logs go to stderr; stdout is
+the MCP transport.
+
+With ``--container IMAGE`` the server runs in Docker instead: ``docker run -i --rm
+--network none --read-only --cap-drop ALL --security-opt no-new-privileges --user
+65534:65534 IMAGE [ARGS...]`` (``--container-network`` names another network).
+
+Exit status: the server's own, or 2 when Airlock cannot start it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import dataclasses
+import os
+import shutil
+import signal
+import subprocess  # nosec B404 - starting the MCP server is this command's purpose
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+from .._log import structlog
+
+logger = structlog.get_logger("agent-airlock.cli.run")
+
+#: How long the server gets to exit after the client closes its side.
+_EXIT_GRACE_SECONDS = 5.0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="airlock run",
+        description="Run a stdio MCP server with every tool call checked by Airlock.",
+        usage="airlock run [options] -- COMMAND [ARGS...]",
+    )
+    parser.add_argument(
+        "--policy",
+        default=os.environ.get("AIRLOCK_POLICY_FILE"),
+        help="the policy file (TOML or JSON); default $AIRLOCK_POLICY_FILE",
+    )
+    parser.add_argument(
+        "--agent-id",
+        default=os.environ.get("AIRLOCK_AGENT_ID"),
+        help="the caller's identity; default $AIRLOCK_AGENT_ID",
+    )
+    parser.add_argument(
+        "--pins",
+        choices=("tofu", "off"),
+        default="tofu",
+        help="tofu (default): pin the first tool listing and refuse tools that change later",
+    )
+    parser.add_argument(
+        "--pin-file", type=Path, help="where pins persist; default <state dir>/run-pins/<server>"
+    )
+    parser.add_argument(
+        "--allow-binary",
+        action="append",
+        default=[],
+        help="another launcher name to accept as the server's argv[0]",
+    )
+    parser.add_argument("--container", metavar="IMAGE", help="run the server in this image")
+    parser.add_argument(
+        "--container-network", default="none", help="the container's network (default none)"
+    )
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="-- the server command")
+    return parser
+
+
+def _container_argv(image: str, network: str, command: list[str]) -> list[str]:
+    docker = shutil.which("docker")
+    if docker is None:
+        raise FileNotFoundError("--container needs docker on PATH")
+    return [
+        docker, "run", "-i", "--rm", "--network", network, "--read-only",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", "65534:65534", image, *command,
+    ]  # fmt: skip
+
+
+def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:
+    """The server's argv, refused by the stdio command guard when it is unsafe."""
+    from ..mcp_spec.stdio_guard import validate_stdio_command
+    from ..policy_presets import stdio_guard_ox_defaults
+
+    command = list(args.command)
+    if command and command[0] == "--":
+        command = command[1:]
+    if args.container:
+        if command:
+            # The image's arguments meet the same metacharacter and deny-pattern checks;
+            # the placeholder argv[0] stands for the image's entrypoint.
+            validate_stdio_command(
+                ["container-entrypoint", *command],
+                dataclasses.replace(
+                    stdio_guard_ox_defaults(),
+                    allowed_binaries=frozenset({"container-entrypoint"}),
+                ),
+                policy=policy,
+            )
+        return _container_argv(args.container, args.container_network, command)
+    if not command:
+        raise ValueError("no server command: airlock run [options] -- COMMAND [ARGS...]")
+    config = stdio_guard_ox_defaults()
+    if args.allow_binary:
+        config = dataclasses.replace(
+            config, allowed_binaries=config.allowed_binaries | frozenset(args.allow_binary)
+        )
+    validate_stdio_command(command, config, policy=policy)
+    return command
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the server under the proxy. Returns the server's exit status, or 2."""
+    args = _parser().parse_args(argv)
+
+    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.stdio_proxy import PinFile, StdioProxy, pump, server_key
+    from ..doors.wire import logs_to_stderr
+    from ..mcp_spec.stdio_guard import StdioInjectionError
+    from ..policy_file import PolicyFile, PolicyFileError
+
+    logs_to_stderr()
+
+    def fail(message: str) -> int:
+        print(f"airlock run: {message}", file=sys.stderr, flush=True)
+        return 2
+
+    if not args.policy:
+        return fail("no policy: pass --policy FILE or set AIRLOCK_POLICY_FILE")
+    try:
+        policy = PolicyFile(args.policy)
+        current = policy(None)
+        server_argv = _checked_argv(args, current)
+        pin_file = None
+        if args.pins == "tofu":
+            pin_file = PinFile(
+                args.pin_file
+                or default_state_dir() / "run-pins" / f"{server_key(server_argv)}.json"
+            )
+        engine = DecisionEngine(policy, agent_id=args.agent_id, defer_to_host=False)
+        proxy = StdioProxy(engine, pins=args.pins, pin_file=pin_file)
+    except StdioInjectionError as exc:
+        return fail(f"the server command is refused ({exc.rule}): {exc}")
+    except (PolicyFileError, ValueError, OSError) as exc:
+        return fail(str(exc))
+
+    try:
+        child = subprocess.Popen(  # nosec B603 - argv checked above, never a shell
+            server_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, shell=False
+        )
+    except OSError as exc:
+        return fail(f"cannot start the server: {exc}")
+    code = _serve(child, proxy, pump)
+    # The client-side thread may still be blocked reading stdin: leave without the
+    # interpreter's shutdown, which would abort on that thread's buffered reader.
+    with contextlib.suppress(OSError, ValueError):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    os._exit(code)
+
+
+def _exit_status(code: int) -> int:
+    """The server's exit status as a shell reports it: killed by signal N is 128 + N."""
+    return 128 - code if code < 0 else code
+
+
+def _serve(child: Any, proxy: Any, pump: Any) -> int:
+    """Pump both directions until the server exits; forward termination signals.
+
+    Returns the server's exit status (128 + N when signal N ended it), or 2 when the proxy
+    itself failed: a pump thread that dies, or a server that stopped reading its input.
+    """
+    out = sys.stdout.buffer
+    out_lock = threading.Lock()
+    failed = threading.Event()
+    done = threading.Event()
+    server_done = threading.Event()
+
+    def to_client(data: bytes) -> None:
+        with out_lock:
+            out.write(data)
+            out.flush()
+
+    def to_server(data: bytes) -> None:
+        try:
+            child.stdin.write(data)
+            child.stdin.flush()
+        except (BrokenPipeError, ValueError, OSError) as exc:
+            # A request the server can no longer read: end the run rather than leave the
+            # client waiting on an answer that cannot come.
+            if not failed.is_set():
+                logger.error("mcp_run_server_unwritable", error=str(exc))
+            failed.set()
+            done.set()
+
+    def client_side() -> None:
+        try:
+            pump(sys.stdin.buffer, proxy.from_client, to_server, to_client)
+        except BaseException as exc:  # noqa: BLE001 - reported, and the run ends with 2
+            logger.error("mcp_run_client_pump_failed", error_type=type(exc).__name__)
+            failed.set()
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                child.stdin.close()
+            done.set()
+
+    def server_side() -> None:
+        try:
+            pump(
+                child.stdout,
+                lambda line: ([], proxy.from_server(line)),
+                to_server,
+                to_client,
+                too_long=proxy.server_line_too_long,
+            )
+        except BaseException as exc:  # noqa: BLE001 - reported, and the run ends with 2
+            logger.error("mcp_run_server_pump_failed", error_type=type(exc).__name__)
+            failed.set()
+        finally:
+            server_done.set()
+            done.set()
+
+    signals: list[int] = []
+
+    def stop(signum: int, _frame: Any) -> None:
+        signals.append(signum)
+        if len(signals) > 1:
+            child.kill()  # a second signal: stop now
+        else:
+            child.send_signal(signum)
+        done.set()
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, stop)
+        except ValueError:  # not the main thread (tests)
+            break
+    reader = threading.Thread(target=server_side, name="airlock-run-server", daemon=True)
+    writer = threading.Thread(target=client_side, name="airlock-run-client", daemon=True)
+    reader.start()
+    writer.start()
+    done.wait()  # the client closed its side, the server its stdout, or a signal came
+    code = _reap(child)
+    server_done.wait(timeout=_EXIT_GRACE_SECONDS)  # pass on what the server wrote last
+    return 2 if failed.is_set() else _exit_status(code)
+
+
+def _reap(child: Any) -> int:
+    """The server's exit code: waited for, then terminated, then killed."""
+    for step in (None, child.terminate, child.kill):
+        if step is not None:
+            with contextlib.suppress(OSError):
+                step()
+        try:
+            return int(child.wait(timeout=_EXIT_GRACE_SECONDS))
+        except subprocess.TimeoutExpired:
+            continue
+    return int(child.wait())
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

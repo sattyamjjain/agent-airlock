@@ -133,6 +133,10 @@ nav:
     - Overview: doors/index.md
     - Decision API: doors/decision-api.md
     - airlock serve: doors/serve.md
+    - Any MCP server (airlock run): doors/mcp-run.md
+    - AuthZEN and OWASP ACS: doors/standards.md
+    - MCP gateways: doors/gateways.md
+    - TypeScript client: clients/typescript.md
     - Coding-agent hooks: doors/hooks.md
     - Plugins and extensions: doors/plugins.md
     - Managed settings: doors/managed-settings.md
@@ -228,6 +232,9 @@ nav:
     - Check: cli/check.md
     - Serve: cli/serve.md
     - Hook: cli/hook.md
+    - Run: cli/run.md
+    - ContextForge plugin: cli/contextforge-plugin.md
+    - ExtMcp (agentgateway): cli/ext-mcp.md
     - Permission prompt: cli/permission-prompt.md
     - Audit summarize: cli/audit-summarize.md
     - Audit export: cli/audit-export.md

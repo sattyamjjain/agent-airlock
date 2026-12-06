@@ -150,7 +150,8 @@ depends on an SDK's module layout in a fresh venv.
 Since 0.15.0 CI's `integrations` job (one matrix entry per SDK, Python 3.12, newest
 release the pin allows) installs each agent SDK and runs its real-SDK tests with the same
 passes-only summary check: `tests/integrations/real_sdk/` (PydanticAI, Strands Agents,
-Microsoft Agent Framework, Claude Agent SDK, CrewAI: each drives the adapter through the
+Microsoft Agent Framework, Claude Agent SDK, CrewAI, and since 0.16.0 LiteLLM
+(`litellm[proxy]`) and IBM ContextForge's cpex (`contextforge`): each drives the adapter through the
 SDK's own call path, with a scripted model or chat client where a run needs one),
 `tests/integrations/test_google_adk_adapter.py`, and the SDK classes of
 `tests/test_framework_integrations_extended.py` and `TestTheOpenAIAgentsSDK` in

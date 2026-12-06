@@ -14,7 +14,7 @@ import functools
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from typing import Any, ClassVar
 
@@ -266,6 +266,19 @@ def _relative_refusal(call: HookCall) -> Verdict:
     )
 
 
+def _door_refusal(text: str, rule_id: str) -> Verdict:
+    return Verdict(
+        request_id="door",
+        decision="deny",
+        reason=text,
+        block_reason="policy_indeterminate",
+        rule_id=rule_id,
+        policy_layer="contract",
+        retryable=False,
+        input_digest="-",
+    )
+
+
 def _pin_refusal(call: HookCall, host: str) -> Verdict:
     return Verdict(
         request_id=call.tool_call_id or "unpinned",
@@ -302,11 +315,19 @@ def hook_verdict(
         key = f"{adapter.name}:{call.tool}"
         schema, _ = PinStore(engine.state_dir).admit(key, call.arguments)
         if schema is None:
-            return _pin_refusal(call, adapter.name)
+            refused = _pin_refusal(call, adapter.name)
+            engine.audit_refusal(call.tool, refused, principal=principal)
+            logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
+                           decision="deny", rule_id=refused.rule_id)  # fmt: skip
+            return refused
     derived = set(call.derived)
     checked = _checked_arguments(call, schema, anchor=engine.checks_paths())
     if checked is None:
-        return _relative_refusal(call)
+        refused = _relative_refusal(call)
+        engine.audit_refusal(call.tool, refused, principal=principal)
+        logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
+                       decision="deny", rule_id=refused.rule_id)  # fmt: skip
+        return refused
     arguments, originals = checked
     request = CheckRequest.model_validate(
         {
@@ -350,18 +371,32 @@ def decide_hook(
     adapter: HostAdapter,
     payload: Any,
     principal: str | None = None,
+    *,
+    cwd: str | None = None,
 ) -> HookAnswer:
     """Decide one hook payload and answer in the host's shape. Never raises: anything
-    that goes wrong is the host's refusal."""
+    that goes wrong is the host's refusal.
+
+    ``cwd`` is the directory relative paths are read from when the payload names none (an
+    MCP gateway sends no working directory; the operator knows the server's). A payload's
+    own ``cwd`` wins, and a relative ``cwd`` is ignored, so such a path is still refused."""
     try:
         call = adapter.parse(payload)
     except HookInputError as exc:
         logger.error("door_hook_unreadable", host=adapter.name, error=str(exc))
-        return adapter.deny(f"AIRLOCK_BLOCK: Airlock could not read this hook call ({exc}).")
+        text = f"AIRLOCK_BLOCK: Airlock could not read this hook call ({exc})."
+        engine.audit_refusal("<unreadable>", _door_refusal(text, "door_hook_unreadable"),
+                             principal=principal)  # fmt: skip
+        return adapter.deny(text)
+    if call.cwd is None and cwd and os.path.isabs(cwd):
+        call = replace(call, cwd=cwd)
     try:
         return adapter.render(hook_verdict(engine, adapter, call, principal), call)
     except Exception as exc:  # noqa: BLE001 - every failure must refuse
         logger.error(
             "door_hook_failed", host=adapter.name, error_type=type(exc).__name__, error=str(exc)
         )
-        return adapter.deny("AIRLOCK_BLOCK: Airlock could not check this call, so it is refused.")
+        text = "AIRLOCK_BLOCK: Airlock could not check this call, so it is refused."
+        engine.audit_refusal(call.tool, _door_refusal(text, "door_hook_failed"),
+                             principal=principal)  # fmt: skip
+        return adapter.deny(text)

@@ -1,0 +1,240 @@
+"""Airlock as a LiteLLM proxy guardrail on MCP tool calls (0.16.0).
+
+LiteLLM's MCP gateway runs a ``pre_mcp_call`` guardrail before it forwards a ``tools/call``.
+A custom guardrail class gets the whole call: ``mcp_tool_name``, ``mcp_arguments`` (the
+arguments as sent) and ``mcp_input_schema`` (the schema the server listed), which is what
+the decision needs. LiteLLM's Generic Guardrail API is not used: it sends only the
+arguments' string values, without their keys, numbers or booleans. Configure it in the
+proxy's ``config.yaml``::
+
+    guardrails:
+      - guardrail_name: airlock
+        litellm_params:
+          guardrail: agent_airlock.integrations.litellm_guardrail.AirlockGuardrail
+          mode: pre_mcp_call
+          default_on: true
+          airlock_policy_file: /etc/airlock/policy.toml
+
+The call is decided in the proxy's process by
+:class:`~agent_airlock.doors.engine.DecisionEngine` under the policy file (reloaded when it
+changes). A refusal raises LiteLLM's ``GuardrailRaisedException``, which the MCP client
+reads as an ``isError`` result; arguments the checks changed (a stripped ghost argument, a
+masked secret) are what the server receives (``modified_arguments``). LiteLLM applies
+``modified_arguments`` only when it is not empty, so a call the checks would strip every
+argument from is refused. An escalation is refused: no person can be asked. Anything that
+goes wrong inside the check refuses the call.
+
+The identity is ``airlock_agent_id`` (default ``litellm``); the LiteLLM key's user and team
+ids, which LiteLLM authenticated, go into the call's metadata, and its key hash names the
+run (``session_id``), so per-run limits count per key. Without LiteLLM installed the module
+imports, and the class refuses to be built (``pip install 'litellm[proxy]'``).
+
+Checked against LiteLLM 1.112.2 (``litellm/proxy/utils.py`` ``_convert_mcp_to_llm_format``,
+``convert_mcp_hook_response_to_kwargs``; ``guardrail_registry.initialize_custom_guardrail``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from typing import Any
+
+from .._log import structlog
+from ..exceptions import AirlockError
+
+logger = structlog.get_logger("agent-airlock.integrations.litellm_guardrail")
+
+__all__ = ["AirlockGuardrail", "GuardrailConfigError"]
+
+_CALL_MCP_TOOL = "call_mcp_tool"
+
+try:  # LiteLLM loads this class by name, so it must subclass LiteLLM's own base.
+    from litellm.integrations.custom_guardrail import CustomGuardrail as _Base
+except ImportError:  # the module still imports bare; building the class says what to install
+
+    class _Base:  # type: ignore[no-redef]
+        def __init__(self, **_: Any) -> None:
+            raise ImportError(
+                "AirlockGuardrail runs inside the LiteLLM proxy: pip install 'litellm[proxy]'"
+            )
+
+
+class GuardrailConfigError(AirlockError):
+    """The guardrail's configuration would let calls through unchecked. Not a ``ValueError``
+    or ``TypeError``: LiteLLM catches those from a guardrail's constructor and starts the
+    proxy without the guardrail."""
+
+
+def _refuse(guardrail_name: str | None, text: str, *, judged: bool = True) -> Exception:
+    """LiteLLM's refusal. ``judged`` is False when Airlock could not check the call, so
+    LiteLLM counts an error, not a content block."""
+    from litellm.exceptions import GuardrailRaisedException
+
+    error: Exception = GuardrailRaisedException(
+        guardrail_name=guardrail_name,
+        message=text,
+        should_wrap_with_default_message=False,
+        blocked_content=judged,
+    )
+    return error
+
+
+def _hooks(event_hook: Any) -> set[str]:
+    hooks = event_hook if isinstance(event_hook, list | tuple | set) else [event_hook]
+    return {str(getattr(hook, "value", hook)) for hook in hooks if hook is not None}
+
+
+class AirlockGuardrail(_Base):  # type: ignore[misc]
+    """A LiteLLM ``CustomGuardrail`` that decides each MCP ``tools/call`` with Airlock.
+
+    Args:
+        airlock_policy_file: The policy file (TOML or JSON); required.
+        airlock_agent_id: The identity the policy sees (default ``litellm``).
+        airlock_on_reload_error: ``"keep"`` (the last good policy) or ``"deny"`` (refuse
+            every call) when an edited policy file does not load.
+        **kwargs: LiteLLM's own guardrail parameters, passed on.
+
+    Raises:
+        ImportError: LiteLLM is not installed.
+        GuardrailConfigError: No policy file, an unknown ``airlock_*`` parameter, a mode
+            other than ``pre_mcp_call``, or ``run_in_parallel`` / ``scan_raw_request``,
+            under which LiteLLM drops the guardrail's changed arguments.
+        PolicyFileError: The policy file does not load.
+    """
+
+    def __init__(
+        self,
+        *,
+        airlock_policy_file: str | None = None,
+        airlock_agent_id: str = "litellm",
+        airlock_on_reload_error: str = "keep",
+        **kwargs: Any,
+    ) -> None:
+        unknown = sorted(key for key in kwargs if key.startswith("airlock_"))
+        if unknown:
+            raise GuardrailConfigError(f"AirlockGuardrail has no parameter {', '.join(unknown)}")
+        super().__init__(**kwargs)
+        if not airlock_policy_file:
+            raise GuardrailConfigError(
+                "AirlockGuardrail needs airlock_policy_file in litellm_params"
+            )
+        if "pre_mcp_call" not in _hooks(getattr(self, "event_hook", None)):
+            raise GuardrailConfigError(
+                "AirlockGuardrail decides MCP tool calls: set mode: pre_mcp_call"
+            )
+        for setting in ("run_in_parallel", "scan_raw_request"):
+            if getattr(self, setting, False):
+                raise GuardrailConfigError(
+                    f"AirlockGuardrail cannot run with {setting}: LiteLLM drops its changed "
+                    "arguments there"
+                )
+        if airlock_on_reload_error not in ("keep", "deny"):
+            raise GuardrailConfigError("airlock_on_reload_error must be keep or deny")
+        if getattr(self, "default_on", False) is not True:
+            logger.warning(
+                "litellm_guardrail_not_default_on",
+                guardrail=self.guardrail_name,
+                note="Airlock runs only on requests that name it; set default_on: true",
+            )
+        from ..doors.engine import DecisionEngine
+        from ..policy_file import PolicyFile
+
+        self.airlock_engine = DecisionEngine(
+            PolicyFile(airlock_policy_file, on_reload_error=airlock_on_reload_error),  # type: ignore[arg-type]
+            agent_id=airlock_agent_id,
+            defer_to_host=False,
+        )
+
+    async def async_pre_call_hook(
+        self,
+        user_api_key_dict: Any,
+        cache: Any,
+        data: dict[str, Any],
+        call_type: str,
+    ) -> dict[str, Any] | None:
+        """Decide an MCP ``tools/call``; every other call passes untouched. What is checked
+        is what the server would receive: an earlier guardrail's ``modified_arguments``,
+        else the call's own arguments.
+
+        Raises:
+            GuardrailRaisedException: The call is refused.
+        """
+        if call_type != _CALL_MCP_TOOL:
+            return data
+        name = data.get("mcp_tool_name")
+        try:
+            verdict = await asyncio.to_thread(self._verdict, data)
+        except Exception as exc:  # noqa: BLE001 - a check that cannot finish refuses
+            logger.error(
+                "litellm_guardrail_failed", tool=name, error_type=type(exc).__name__, error=str(exc)
+            )
+            text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc})"
+            self._audit(name, text, "litellm_check_failed")
+            raise _refuse(self.guardrail_name, text, judged=False) from exc
+        if verdict.decision != "allow":
+            from ..self_heal import refusal_text
+
+            reason = verdict.reason or "AIRLOCK_BLOCK: the call was refused"
+            try:
+                text = refusal_text({"error": reason, "fix_hints": verdict.fix_hints})
+            except Exception:  # noqa: BLE001 - the refusal stands with its reason alone
+                text = reason
+            raise _refuse(self.guardrail_name, text)
+        updated = verdict.updated_arguments
+        if updated is None:
+            return data
+        if not updated:  # LiteLLM ignores an empty modified_arguments and would send the original
+            text = (
+                f"AIRLOCK_BLOCK: every argument of '{name}' would be stripped, so the call is "
+                "refused"
+            )
+            self._audit(name, text, "litellm_all_arguments_stripped")
+            raise _refuse(self.guardrail_name, text)
+        return {**data, "modified_arguments": dict(updated)}
+
+    def _audit(self, tool: Any, text: str, rule_id: str) -> None:
+        from ..doors.schema import Verdict
+
+        self.airlock_engine.audit_refusal(
+            tool if isinstance(tool, str) and tool else "<tool>",
+            Verdict(
+                request_id="litellm",
+                decision="deny",
+                reason=text,
+                block_reason="policy_indeterminate",
+                rule_id=rule_id,
+                policy_layer="contract",
+                retryable=False,
+                input_digest="-",
+            ),
+        )
+
+    def _verdict(self, data: Mapping[str, Any]) -> Any:
+        name = data.get("mcp_tool_name")
+        modified = data.get("modified_arguments")
+        arguments = modified if modified else data.get("mcp_arguments")
+        schema = data.get("mcp_input_schema")
+        if not isinstance(name, str) or not name or len(name) > 256:
+            raise ValueError("the call names no tool, or one over 256 characters")
+        if not isinstance(arguments, Mapping):
+            raise ValueError("the arguments are not an object")
+        if not isinstance(schema, Mapping):
+            raise ValueError("LiteLLM passed no input schema for the tool")
+        key_hash = data.get("user_api_key_hash")
+        metadata = {
+            "litellm_user_id": data.get("user_api_key_user_id"),
+            "litellm_team_id": data.get("user_api_key_team_id"),
+            "mcp_server": data.get("mcp_server_name"),
+        }
+        context: dict[str, Any] = {"metadata": {k: v for k, v in metadata.items() if v}}
+        if isinstance(key_hash, str) and key_hash:
+            context["session_id"] = f"litellm-key:{key_hash[:32]}"
+        return self.airlock_engine.check(
+            {
+                "schema": "airlock.check/v1",
+                "host": "litellm",
+                "tool": {"name": name, "input_schema": dict(schema)},
+                "arguments": dict(arguments),
+                "context": context,
+            }
+        )

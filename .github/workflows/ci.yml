@@ -214,6 +214,16 @@ jobs:
             extras: ".[dev]"
             packages: anthropic
             tests: tests/test_framework_integrations_extended.py::TestAnthropicIntegration
+          - sdk: litellm
+            extras: ".[dev]"
+            packages: "'litellm[proxy]'"
+            tests: tests/integrations/real_sdk/test_litellm_guardrail.py
+          - sdk: contextforge
+            # cpex is IBM ContextForge's plugin framework; its 0.1.x line is the Python one
+            # ContextForge 1.1.x runs (main is a Rust rewrite).
+            extras: ".[dev,mcp]"
+            packages: "'cpex<0.2'"
+            tests: tests/integrations/real_sdk/test_contextforge_plugin.py
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -226,7 +236,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
-          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic' || true
+          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex' || true
 
       - name: Run the real-SDK tests, failing on any skip
         run: |
@@ -237,6 +247,42 @@ jobs:
             echo "::error::a ${{ matrix.sdk }} test did not pass (skipped, xfailed or none ran); see the short test summary above"
             exit 1
           }
+
+  typescript:
+    # 0.16.0: the TypeScript client for airlock serve (clients/typescript). It type-checks
+    # under strict mode, and its tests run every shared door vector through a real
+    # airlock serve (started from this checkout) and read the verdicts back through the
+    # client, so the client and the Python decision cannot drift apart.
+    name: typescript (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22"]
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+      - name: Install, type-check and test
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
 
   docker-sandbox:
     runs-on: ubuntu-latest

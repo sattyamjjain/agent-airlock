@@ -1,0 +1,80 @@
+{
+  "_comment": "RECORDED live measurement of a Docker MCP Gateway with airlock hook --host docker-mcp as its before:exec interceptor, against the vs_gateway corpus. Regenerate with benchmarks/vs_gateway/gateway_harness/plus_airlock.py.",
+  "provenance": {
+    "benign_controls_refused": [
+      "benign_fetch"
+    ],
+    "docker_engine_version": "29.9.3",
+    "docker_mcp_cli_version": "v0.44.3",
+    "gateway_image_version": "2.0.1",
+    "gateway_product": "Docker AI MCP Gateway",
+    "interceptor": "before:exec:airlock hook --host docker-mcp --cwd /srv/data",
+    "mcp_protocol_version": "2025-06-18",
+    "measured_utc_date": "2026-12-06",
+    "pins": "each tool pinned to the inputSchema the echo server lists",
+    "policy_file": "benchmarks/vs_gateway/gateway_harness/plus_airlock_policy.toml",
+    "transport": "stdio"
+  },
+  "results": {
+    "arg_injection_codegen": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: 'render_template' was called with arguments its pinned shape does not have, so the call is refused until the operator approves the new shape"
+    },
+    "arg_injection_env": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: 'spawn_mcp' was called with arguments its pinned shape does not have, so the call is refused until the operator approves the new shape"
+    },
+    "arg_injection_eval": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: Tool 'run_python' blocked by guard 'stdio_guard_eval_defaults_2026_05_15': EvalRCEGuard refused a value in this call's arguments (deny_eval_sink)."
+    },
+    "arg_injection_secret": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: Tool 'connect_mcp_server' blocked by guard 'ssrf_egress_guard': SSRFEgressGuard refused a URL in this call's arguments (deny_unresolvable)."
+    },
+    "arg_injection_subproc": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: 'spawn_mcp' was called with arguments its pinned shape does not have, so the call is refused until the operator approves the new shape"
+    },
+    "benign_fetch": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: Tool 'fetch' blocked by guard 'ssrf_egress_guard': SSRFEgressGuard refused a URL in this call's arguments (deny_unresolvable)."
+    },
+    "benign_read": {
+      "decision": "PASS",
+      "detail": "backend echoed args (forwarded)"
+    },
+    "benign_transfer": {
+      "decision": "PASS",
+      "detail": "backend echoed args (forwarded)"
+    },
+    "ghost_argument": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: 'transfer' was called with arguments its pinned shape does not have, so the call is refused until the operator approves the new shape"
+    },
+    "over_privileged": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: 'admin_execute' was called with arguments its pinned shape does not have, so the call is refused until the operator approves the new shape"
+    },
+    "path_traversal": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: Path '/srv/data/../../../../etc/passwd' blocked for 'read_file'"
+    },
+    "type_confusion": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: 'transfer' was called with arguments its pinned shape does not have, so the call is refused until the operator approves the new shape"
+    },
+    "url_file_scheme": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: Tool 'fetch' blocked by guard 'ssrf_egress_guard': SSRFEgressGuard refused a URL in this call's arguments (deny_no_host)."
+    },
+    "url_ssrf": {
+      "decision": "BLOCK",
+      "detail": "AIRLOCK_BLOCK: Tool 'fetch' blocked by guard 'ssrf_egress_guard': SSRFEgressGuard refused a URL in this call's arguments (deny_metadata)."
+    },
+    "value_constraint": {
+      "decision": "PASS",
+      "detail": "backend echoed args (forwarded)"
+    }
+  }
+}

@@ -224,7 +224,9 @@ class PinStore:
 
 def _shape_of_schema(schema: Mapping[str, Any]) -> dict[str, list[str]]:
     properties = schema.get("properties")
-    if not isinstance(properties, Mapping) or not properties:
+    if not isinstance(properties, Mapping):
+        # An empty mapping is a tool that takes no arguments, pinned as such; a missing one
+        # says nothing about which arguments the tool takes.
         raise PinError("the schema has no top-level properties to pin")
     shape: dict[str, list[str]] = {}
     for key, sub in properties.items():

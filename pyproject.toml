@@ -213,11 +213,17 @@ strands = [
 agent-framework = [
     "agent-framework-core>=1.26,<2.0",
 ]
+# agentgateway's remote MCP guardrail (0.16.0): `airlock ext-mcp` serves the ExtMcp gRPC
+# service. grpcio only: the messages are encoded by hand, so no protobuf runtime.
+# Install with: pip install "agent-airlock[grpc]"
+grpc = [
+    "grpcio>=1.66,<2.0",
+]
 # crewai is left out of [all] since 0.12.1: every crewai release from 1.14.4 holds a
 # dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
 # pydantic-ai with ten known advisories. Install agent-airlock[crewai] on its own.
 all = [
-    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk]",
+    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk,grpc]",
 ]
 dev = [
     # pytest 9.2.0 (2026-10-27) dropped Node._nodeid, which pytest-benchmark 5.3.0 read in its
@@ -262,6 +268,8 @@ dev = [
     "rfc3986>=2.0",
     "yarl>=1.9",
     "httpx>=0.27",
+    # 0.16.0: the ExtMcp tests run a real gRPC server and client (airlock ext-mcp).
+    "grpcio>=1.66,<2.0",
 ]
 docs = [
     "mkdocs>=1.5",
@@ -298,6 +306,7 @@ Repository = "https://github.com/sattyamjjain/agent-airlock"
 Changelog = "https://github.com/sattyamjjain/agent-airlock/blob/main/CHANGELOG.md"
 Issues = "https://github.com/sattyamjjain/agent-airlock/issues"
 Benchmarks = "https://github.com/sattyamjjain/agent-airlock/blob/main/BENCHMARK.md"
+Author = "https://www.sattyamjjain.in"
 "CVE catalog" = "https://sattyamjjain.github.io/agent-airlock/cves/"
 
 [tool.hatch.build.targets.sdist]
@@ -445,6 +454,12 @@ module = [
     "agent_framework.*",
     "modal",
     "modal.*",
+    # LiteLLM (0.16.0, the proxy guardrail): installed by the integrations job only.
+    "litellm",
+    "litellm.*",
+    # grpcio ([grpc] extra, 0.16.0: airlock ext-mcp) ships no type stubs.
+    "grpc",
+    "grpc.*",
 ]
 ignore_missing_imports = true
 

@@ -1,0 +1,109 @@
+"""``airlock contextforge-plugin`` through cpex's own plugin manager (0.16.0).
+
+cpex is the plugin framework IBM ContextForge runs its plugins on. Its ``PluginManager``
+starts ``airlock contextforge-plugin`` over stdio as an external plugin, reads its config,
+and runs ``tool_pre_invoke`` as the gateway does before forwarding a tool call. CI's
+``integrations`` job installs cpex (and FastMCP through ``[mcp]``) and fails on a skip.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+pytest.importorskip("cpex.framework")
+# FastMCP is not skipped on: the integrations job installs [mcp], and the plugin needs it.
+
+from cpex.framework import (  # noqa: E402
+    GlobalContext,
+    PluginManager,
+    PluginViolationError,
+    ToolHookType,
+    ToolPreInvokePayload,
+)
+from cpex.framework.hooks.policies import HookPayloadPolicy  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
+
+SCHEMA = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+
+
+class _Tool(BaseModel):
+    """Stands in for ContextForge's ``Tool`` record (the fields the plugin reads)."""
+
+    name: str
+    original_name: str
+    input_schema: dict[str, Any]
+
+
+@pytest.fixture
+async def manager(tmp_path: Path) -> Any:
+    policy = tmp_path / "policy.toml"
+    policy.write_text(
+        'schema_version = 1\nallowed_tools = ["weather-lookup"]\ndefault_deny = true\n'
+    )
+    os.chmod(policy, 0o600)
+    cmd = [
+        sys.executable,
+        "-m",
+        "agent_airlock.cli",
+        "contextforge-plugin",
+        "--policy",
+        str(policy),
+    ]
+    env = {"AIRLOCK_STATE_DIR": str(tmp_path / "state"),
+           "AIRLOCK_AUDIT_LOG_PATH": str(tmp_path / "audit.jsonl")}  # fmt: skip
+    config = tmp_path / "plugins.yaml"
+    config.write_text(
+        "plugins:\n"
+        '  - name: "AirlockPolicy"\n'
+        '    kind: "external"\n'
+        '    hooks: ["tool_pre_invoke"]\n'
+        '    mode: "sequential"\n'
+        '    on_error: "fail"\n'
+        "    mcp:\n"
+        "      proto: STDIO\n"
+        f"      cmd: {json.dumps(cmd)}\n"
+        f"      env: {json.dumps(env)}\n"
+        "plugin_dirs: []\n"
+    )
+    policies = {"tool_pre_invoke": HookPayloadPolicy(writable_fields=frozenset({"name", "args"}))}
+    built = PluginManager(str(config), timeout=30, hook_policies=policies)
+    await built.initialize()
+    yield built
+    await built.shutdown()
+
+
+async def _invoke(manager: Any, name: str, args: dict[str, Any]) -> Any:
+    context = GlobalContext(request_id="req-1", server_id="srv-1", user="alice@example.com")
+    context.metadata["tool"] = _Tool(name=name, original_name="lookup", input_schema=SCHEMA)
+    payload = ToolPreInvokePayload(name=name, args=args)
+    result, _ = await manager.invoke_hook(
+        ToolHookType.TOOL_PRE_INVOKE,
+        payload=payload,
+        global_context=context,
+        violations_as_exceptions=True,
+    )
+    return result
+
+
+class TestContextForgePlugin:
+    async def test_an_allowed_call_continues(self, manager: Any) -> None:
+        result = await _invoke(manager, "weather-lookup", {"city": "Pune"})
+        assert result.continue_processing is True and result.modified_payload is None
+
+    async def test_a_ghost_argument_is_stripped(self, manager: Any) -> None:
+        result = await _invoke(manager, "weather-lookup", {"city": "Pune", "admin": True})
+        assert result.modified_payload.args == {"city": "Pune"}
+
+    async def test_a_denied_tool_is_a_violation(self, manager: Any) -> None:
+        with pytest.raises(PluginViolationError, match="AIRLOCK_BLOCK"):
+            await _invoke(manager, "weather-wipe", {"city": "Pune"})
+
+    async def test_a_wrong_type_is_a_violation(self, manager: Any) -> None:
+        with pytest.raises(PluginViolationError, match="validation_error"):
+            await _invoke(manager, "weather-lookup", {"city": 5})

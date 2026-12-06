@@ -1,0 +1,51 @@
+# Any MCP server: `airlock run`
+
+`airlock run` puts Airlock in front of a stdio MCP server, whatever language the server is
+written in. The MCP client starts `airlock run ... -- <server command>` where it would have
+started the server; Airlock checks the command line, starts the server, and reads every
+message between the two.
+
+```json
+{
+  "mcpServers": {
+    "fetch": {
+      "command": "airlock",
+      "args": ["run", "--policy", "/etc/airlock/policy.toml", "--", "uvx", "mcp-server-fetch"]
+    }
+  }
+}
+```
+
+## What it checks
+
+| Message | What happens |
+|---|---|
+| The server command | Checked by the stdio command guard before anything starts: a bare launcher name (`uvx`, `npx`, `node`, `python3`, ...; `--allow-binary` adds one), no shell metacharacters, no inline-code flags such as `python -c`. A refused command never starts (exit 2). |
+| `tools/list` result | Each tool's `inputSchema` becomes its contract. The first full listing is pinned (`--pins tofu`, the default); a later listing that changes a tool's description or schema, or adds a tool, has that tool dropped, and calls to it are refused. Pins persist per server command in the state directory (`--pin-file` moves them). |
+| `tools/call` | Decided as `airlock check` decides a call: the policy, every gate, strict types against the listed schema. A refusal is answered to the client as a tool result with `isError: true` and the refusal's fix hints, and never reaches the server. A key the schema does not name is stripped, or refused under `unknown_args = "block"`. A tool no listing showed is refused. Each retry is checked again. |
+| `tools/call` result | Masked as `@Airlock` masks a tool's result (secrets, personal data). |
+| Anything else | Forwarded as parsed: `initialize`, notifications, the server's own requests and the client's answers. |
+
+Every line is parsed strictly before it is passed on: not UTF-8, not JSON, a repeated key,
+`NaN`, a batch (MCP took batching out in 2025-06-18), nesting past 64 levels or a line over
+32 MiB is refused with a JSON-RPC parse error and never forwarded; a server line that does
+not parse is dropped. What is forwarded is re-serialised from what was checked.
+
+An escalation (`escalate_tools`) is refused unless the policy names an `approver`: the
+proxy has no person to ask. Each `airlock run` process is one run (`session_id`
+`mcp-run:<id>`), so per-run budgets and sequence rules count that connection alone.
+
+## In a container
+
+`--container IMAGE` runs the server with Docker instead: `docker run -i --rm --network none
+--read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 IMAGE
+[ARGS...]`. A server that needs the network gets one with `--container-network NAME`.
+
+## What it does not see
+
+The proxy reads the stdio transport only: a server reached over HTTP needs a gateway in
+front of it. It checks the arguments a call carries, not what
+the server does with them, and it masks results it returns, not data the server sends
+elsewhere.
+
+See also: [`airlock run` options](../cli/run.md).

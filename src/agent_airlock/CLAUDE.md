@@ -46,6 +46,19 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   (a coding agent's pre-tool-use hook; the stdlib-only `airlock_hook_client` is the
   `airlock-hook` script) and `airlock permission-prompt` (the `claude -p
   --permission-prompt-tool` server, `mcp/permission_prompt.py`). All four run `DecisionEngine`
+  Since 0.16.0 (`doors/standards.py`) `airlock serve` also answers AuthZEN 1.0
+  (`/access/v1/evaluation(s)`, `/.well-known/authzen-configuration`) and the OWASP ACS v0.1.0
+  guardian (`/v1/acs`), and `airlock run` (`cli/run.py`, `doors/stdio_proxy.py`) starts any
+  stdio MCP server with every `tools/call` checked. The same decision also runs in front of
+  four MCP gateways (0.16.0): Docker MCP Gateway's `before` interceptor
+  (`airlock hook --host docker-mcp`, `doors/hosts/docker_mcp.py`; `decide_hook(cwd=)` /
+  `--cwd` / `AIRLOCK_HOOK_CWD` / `X-Airlock-Cwd` anchor relative paths, since the gateway
+  sends no working directory), LiteLLM's `pre_mcp_call` guardrail
+  (`integrations/litellm_guardrail.py`), IBM ContextForge's `tool_pre_invoke` as a cpex
+  external plugin over stdio (`airlock contextforge-plugin`, `doors/contextforge.py`) and
+  agentgateway's remote MCP guardrail over gRPC (`airlock ext-mcp`, `doors/ext_mcp.py`; the
+  protobuf messages are encoded by hand, so the new `[grpc]` extra, in `[all]` and `[dev]`,
+  is grpcio only). Each refuses what it cannot read or check, and an escalation too.
 
 <!-- END AUTO-MANAGED -->
 
@@ -137,7 +150,18 @@ src/agent_airlock/
 │                  is created only when read),
 │                  schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
-│                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
+│                  standards.py (0.16.0: AuthZEN 1.0 evaluation(s) + metadata and the OWASP
+│                  ACS v0.1.0 guardian at /v1/acs, run by `standards_engine`, the
+│                  `without_deferral()` sibling: an escalation is refused, not ask),
+│                  contextforge.py (0.16.0: IBM ContextForge cpex external plugin, stdio),
+│                  ext_mcp.py (0.16.0: agentgateway ExtMcp gRPC service, hand-written
+│                  protobuf codec, `[grpc]`; loopback or Unix socket only),
+│                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
+│                  run`: a line handler between an MCP client and a stdio server it starts;
+│                  strict parse and re-serialise, `tools/call` decided against the listed
+│                  `inputSchema`, a tool no listing showed refused, TOFU tool-definition
+│                  pins in `PinFile`, results masked; the process loop is in cli/run.py),
+│                  hosts/ (one adapter per coding
 │                  agent; each docstring cites the host docs it follows; built-in tool
 │                  schemas and roles come from data/host_tool_schemas_<date>.json). Every
 │                  door turns a failure into its host's refusal, never an allow
@@ -201,7 +225,8 @@ src/agent_airlock/
                    `_COMMANDS` (`cli/__main__.py`) and in the `EXPECTED` map in
                    `tests/test_cli_dispatcher.py`, and an argparse `main(argv) -> int` so
                    `--help` parity holds. `egress-bench` needs a source checkout;
-                   `check`, `serve`, `hook` and `permission-prompt` are the doors (`doors/`)
+                   `check`, `serve`, `hook`, `run`, `permission-prompt`, `ext-mcp` and
+                   `contextforge-plugin` are the doors (`doors/`)
 ```
 
 **Call flow through `@Airlock`** — `_pre_execution` gates, then execute, then
@@ -676,8 +701,9 @@ budgets are operational controls.
 - **Logger names.** `from .._log import structlog` one package down; `core.py` alone uses the
   bare root name (`tests/test_tooling_honesty_0_10_28.py` checks every `get_logger` call). In
   `src/` the shim is the only module that imports `structlog`.
-- **Forbidden-pattern greps.** `mcp_spec/manifest_only_mode.py` is the only `subprocess`
-  importer in `src/` and does not use `shell=True`; the `shell=True` grep hits in
+- **Forbidden-pattern greps.** `mcp_spec/manifest_only_mode.py` and (0.16.0) `cli/run.py`
+  (`airlock run`, which starts the MCP server after the stdio command guard) are the only
+  `subprocess` importers in `src/`, and neither uses `shell=True`; the `shell=True` grep hits in
   `capabilities.py`, `tool_arg_sink_guard.py`, `policy_presets.py` (docstrings) and
   `cli/doctor.py` (its detection rules) are text, not calls.
 - **Also by name** — `airlock attest` receipts (identity plus assume/guarantee

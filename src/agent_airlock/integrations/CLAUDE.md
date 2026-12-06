@@ -70,6 +70,12 @@ vaccination in `../vaccine.py`; neither imports from here.
   through `RunHooks.on_llm_start`), and maps a halted run to a tool guardrail's
   `raise_exception`. The digest it records is of the SDK's own `prepare_arguments`, bound
   to the tool's signature: the model's JSON leaves defaults out, the call does not.
+  `litellm_guardrail` (0.16.0) is not a tool wrapper: `AirlockGuardrail` is a LiteLLM
+  `CustomGuardrail` on `pre_mcp_call` that decides each MCP `tools/call` through
+  `doors.engine.DecisionEngine` against the schema LiteLLM passes (`mcp_input_schema`),
+  returns changed arguments as `modified_arguments` (so a call the checks would strip bare
+  is refused), and raises `GuardrailRaisedException` to refuse. It imports without LiteLLM
+  and refuses to be built without it.
 - **`@Airlock` enforces only the signature it is handed.** Re-tag a tool with
   `_tool_proxy.named_tool_proxy`, which carries the tool's signature (annotations resolved)
   and is async when the tool is; pass framework-injected context parameters as

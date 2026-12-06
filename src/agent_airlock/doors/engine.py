@@ -209,6 +209,21 @@ class DecisionEngine:
                 self._tools.clear()
                 logger.info("door_config_reloaded")
 
+    def without_deferral(self) -> DecisionEngine:
+        """A sibling engine on the same policy, config and identity that refuses an
+        escalation with no approver instead of answering ``ask``: for a protocol that has no
+        way to ask a person (AuthZEN, OWASP ACS), whose refusal is then audited as one."""
+        return DecisionEngine(
+            self._source,
+            config=self.config if self._fixed_config else None,
+            agent_id=self.agent_id,
+            agent_roles=self.agent_roles,
+            strict_contracts=self._strict,
+            state_dir=self._state_dir,
+            keep_audit_path=self._keep_audit_path,
+            defer_to_host=False,
+        )
+
     def checks_paths(self) -> bool:
         """Whether this engine's configuration checks filesystem paths (step 3), after
         following a reloaded policy file: only then does where a relative path points
@@ -292,6 +307,31 @@ class DecisionEngine:
         setattr(proxy, ROLES_ATTRIBUTE, dict(contract.roles))
         return body
 
+    # -- refusals no gate audited --------------------------------------------------------
+
+    def audit_refusal(self, tool: str, verdict: Verdict, *, principal: str | None = None) -> None:
+        """Write the audit record of a refusal no gate wrote: a schema the check cannot
+        build, arguments refused before the gates, a check that failed, or a door's own
+        refusal (a pin mismatch, a relative path, an unreadable payload). Never raises."""
+        from ..audit import AuditLogger
+
+        config = self.config
+        try:
+            AuditLogger(
+                config.audit_log_path if config.enable_audit_log else None,
+                config.enable_audit_log,
+            ).log(
+                tool,
+                blocked=True,
+                block_reason=verdict.block_reason or "policy_indeterminate",
+                agent_id=principal or self.agent_id,
+                error=verdict.reason,
+                rule_id=verdict.rule_id,
+                policy_layer=verdict.policy_layer or "contract",
+            )
+        except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
+            logger.error("door_refusal_unaudited", tool=tool, error_type=type(exc).__name__)
+
     # -- checks -------------------------------------------------------------------------
 
     def check(
@@ -316,7 +356,7 @@ class DecisionEngine:
                 error_type=type(exc).__name__,
                 error=str(exc),
             )
-            return Verdict(
+            refused = Verdict(
                 request_id=request_id,
                 decision="deny",
                 reason=f"AIRLOCK_BLOCK: tool {request.tool.name!r} has an input schema the "
@@ -328,17 +368,27 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
         try:
             contract.check_extras(request.arguments)
         except ValidationError as exc:
             # Before the call: refused here, it spends no rate token and records no effect.
             refusal = handle_validation_error(exc, contract.name)
-            return self._denied([refusal], request_id, input_digest, None)
+            logger.warning("door_arguments_refused", tool=request.tool.name)
+            refused = self._denied([refusal], request_id, input_digest, None)
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
         try:
             return self._run(request, contract, wrapped, request_id, input_digest, principal)
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
-            logger.error("door_check_failed", tool=request.tool.name, error_type=type(exc).__name__)
-            return Verdict(
+            logger.error(
+                "door_check_failed",
+                tool=request.tool.name,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            refused = Verdict(
                 request_id=request_id,
                 decision="deny",
                 reason="AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
@@ -348,6 +398,8 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
 
     def _run(
         self,

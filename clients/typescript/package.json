@@ -1,0 +1,33 @@
+{
+  "name": "@agent-airlock/client",
+  "version": "0.15.0",
+  "description": "TypeScript client for airlock serve: ask Airlock whether an AI agent's tool call may run. Fails closed.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "files": ["dist/src", "README.md"],
+  "engines": { "node": ">=18" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sattyamjjain/agent-airlock.git",
+    "directory": "clients/typescript"
+  },
+  "homepage": "https://sattyamjjain.github.io/agent-airlock/clients/typescript/",
+  "keywords": ["ai-security", "agent-security", "mcp", "tool-calls", "vercel-ai"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/client.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "typescript": "5.7.2"
+  }
+}
