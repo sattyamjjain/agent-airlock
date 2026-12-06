@@ -1,136 +1,100 @@
 # OpenTelemetry semantic conventions
 
-This page documents the spans and attributes agent-airlock emits on the
-OTel audit exporter (`OTelAuditExporter` in `agent_airlock.audit_otel`),
-which you construct and call yourself: no `AirlockConfig` setting turns it
-on, and `audit_otel_enabled` is deprecated because nothing ever applied it. Treat these as a
-contract: downstream dashboards, saved searches, and SIEM rules depend on
-the names below.
+This page documents the spans and attributes agent-airlock emits today. There are two
+sources, and both are opt-in:
 
-## Design principles
+- **The audit exporter** (`OTelAuditExporter` in `agent_airlock.audit_otel`), which you
+  construct and call yourself with an `EnhancedAuditRecord` (`create_enhanced_record`).
+  No `AirlockConfig` setting turns it on, and `audit_otel_enabled` is deprecated because
+  nothing ever applied it. `@Airlock` does not emit spans on its own.
+- **The observability provider** (`OpenTelemetryProvider` in `agent_airlock.observability`,
+  used through `configure()` and `observe()`), which starts a span for a block of your own
+  code.
 
-1. **Namespace first.** All airlock-specific attributes live under
-   `airlock.*`. When an upstream OTel semantic convention exists (OTel
-   GenAI SIG `gen_ai.*`, OTel HTTP `http.*`, `server.*`), use the upstream
-   name and mirror to `airlock.*` for discoverability.
-2. **Only stable names here.** Anything under `airlock.experimental.*` is
-   NOT part of this contract and can change between minor releases.
-3. **Low cardinality.** `airlock.tool_name` is medium cardinality; tool
-   arguments are never attached as attributes (they're sent through the
-   audit sink or hashed, not raw).
+Treat the names below as a contract: dashboards, saved searches and SIEM rules depend on
+them. Tool arguments are never attached as attributes; at most their digest is.
 
-## Spans
+## Exporter spans
 
-### `airlock.tool_call`
-
-One span per invocation of an `@Airlock()`-wrapped function. Parent-child
-relationship: a wrapped function called from another wrapped function
-creates a child span.
+One span per `OTelAuditExporter.export(record)` call, named `airlock.` followed by the
+record's tool name (for a tool called `fetch`, the span is `airlock.fetch`).
 
 | Status | Meaning |
 | --- | --- |
-| `OK` | Tool ran to completion. `airlock.blocked = false`. |
-| `ERROR` | Block, validation failure, or execution exception. `airlock.block_reason` carries the reason. |
+| `OK` | `record.blocked` is false. |
+| `ERROR` | `record.blocked` is true; the status description and `airlock.block_reason` carry the reason. |
 
-## Required attributes
-
-Set on every `airlock.tool_call` span.
+### Always set
 
 | Attribute | Type | Notes |
 | --- | --- | --- |
-| `airlock.version` | string | `agent_airlock.__version__`, e.g. `0.5.0`. |
-| `airlock.tool_name` | string | Qualified name of the wrapped function (`module.func`). |
-| `airlock.blocked` | bool | `true` if airlock returned before the wrapped function ran. |
+| `airlock.tool_name` | string | The record's tool name. |
+| `airlock.blocked` | bool | Whether the call was refused. |
+| `airlock.agent_id` | string | `"unknown"` when the record has none. |
+| `airlock.session_id` | string | `"unknown"` when the record has none. |
+| `airlock.duration_ms` | double | `0` when the record has none. |
+| `airlock.sanitized_count` | int | Detections the sanitizer masked in the output. |
+| `airlock.truncated` | bool | Whether the output was truncated. |
 
-## Optional attributes
-
-Set when the relevant feature produced data for this call.
-
-### Identity
-
-| Attribute | Type | Notes |
-| --- | --- | --- |
-| `airlock.agent_id` | string | Logical agent identifier supplied by the caller. `"unknown"` if the caller did not set it. |
-| `airlock.session_id` | string | Session identifier from `AirlockContext`. Useful for correlating a conversation across multiple tool calls. |
-
-### Policy / validation
+### Set when the record has a value
 
 | Attribute | Type | Notes |
 | --- | --- | --- |
-| `airlock.policy_id` | string | Human-readable policy name (e.g. `GTG_1002_DEFENSE`). |
-| `airlock.policy_hash` | string | SHA-256 hash of the serialized policy object. Same hash ⇒ same rules; lets you prove which policy was in effect at the time of the call. |
-| `airlock.unknown_args_mode` | string | One of `BLOCK`, `STRIP_AND_LOG`, `STRIP_SILENT`. |
-| `airlock.required_capabilities` | string | Comma-separated list of `Capability` flags required by the wrapped function. |
-| `airlock.granted_capabilities` | string | Comma-separated list of capabilities actually granted by the active `CapabilityPolicy`. |
+| `airlock.block_reason` | string | Set on blocked records: a `BlockReason` value (`validation_error`, `ghost_arguments`, `policy_violation`, `rate_limit`, `sandbox_error`, `path_violation`, `network_blocked`, `capability_denied`, `endpoint_blocked`, `budget_exceeded`, `escalation_required`, `escalation_denied`, `escalation_timeout`, `kill_switch`, `tool_arg_sink`, `argument_secret`, `policy_indeterminate`, `run_halted`, and the rest of the enum in `agent_airlock.self_heal`), or `"unknown"`. |
+| `airlock.error` | string | The record's error message. |
+| `airlock.args_hash` | string | `agent_airlock.approvals.args_digest` of the arguments: SHA-256 of their canonical JSON, 64 hex characters, the digest approvals and [decision records](../guide/decision-record.md) bind to. `unreadable` when they nest deeper than 32 levels or contain themselves. Never the argument values. |
+| `airlock.policy_id` | string | The policy name the record carries. |
+| `airlock.policy_hash` | string | The policy digest the record carries. |
+| `airlock.unknown_args_mode` | string | `block`, `strip_and_log` or `strip_silent`. |
+| `airlock.unknown_args_stripped` | string | Comma-separated names of the stripped ghost arguments. |
+| `airlock.sandbox_backend` | string | The backend named on the record. |
+| `airlock.sandbox_id` | string | The backend's sandbox or session id. |
+| `airlock.capabilities_required` | string | Comma-separated `Capability` names the tool requires. |
+| `airlock.capabilities_granted` | string | Comma-separated capabilities the policy granted. |
+| `airlock.capabilities_denied` | string | Comma-separated capabilities the policy denied. |
+| `airlock.egress_domains` | string | Comma-separated `egress_domains` from the record. Nothing in agent-airlock fills that field, the network airgap included, so it is set only when your own code records domains. |
 
-### Block-path detail (set only when `airlock.blocked=true`)
+### Redaction
 
-| Attribute | Type | Notes |
-| --- | --- | --- |
-| `airlock.block_reason` | string | One of `validation_error`, `policy_violation`, `capability_denied`, `rate_limited`, `filesystem_denied`, `network_denied`, `circuit_open`, `budget_exceeded`, `sandbox_unavailable`. |
-| `airlock.error` | string | Short error message (no PII, no stack frames). |
-| `airlock.violation_type` | string | When `block_reason=policy_violation`, the `ViolationType` enum value. |
-
-### Sandbox execution
-
-| Attribute | Type | Notes |
-| --- | --- | --- |
-| `airlock.sandbox_backend` | string | `e2b`, `docker`, `managed`, `local`, or `none`. |
-| `airlock.sandbox_id` | string | Backend-specific sandbox or session identifier. |
-| `airlock.sandbox_duration_ms` | int | Wall-clock time spent inside the sandbox. |
-
-### Network egress
-
-| Attribute | Type | Notes |
-| --- | --- | --- |
-| `airlock.egress_domains` | string | Comma-separated list of the `egress_domains` on the `EnhancedAuditRecord` you export. Nothing in agent-airlock fills that field, the network airgap included, so the attribute is set only when your own code records the domains. |
-
-### Cost
+When the exporter has a `TraceRedactionPolicy` (passed as `redaction_policy=`, or taken
+from `policy.trace_redaction`) that is enabled, the record is run through `trace_redact`
+before any attribute is set, and every attribute above is taken from the redacted record:
+a field the policy protects is exported as the policy's placeholder. Since 0.12.1; before
+that the redacted record was discarded and only the watermark was used. The exporter then
+adds:
 
 | Attribute | Type | Notes |
 | --- | --- | --- |
-| `airlock.cost.input_tokens` | int | Prompt-side tokens charged to this call. |
-| `airlock.cost.output_tokens` | int | Completion-side tokens charged to this call. |
-| `airlock.cost.total_usd` | double | Total USD for this call (rounded to 6 decimal places). |
+| `airlock.trace_redacted` | bool | `true`. |
+| `airlock.watermark.scheme` | string | `redact-hmac-v1`. |
+| `airlock.watermark.tenant_fp` | string | The tenant fingerprint. |
+| `airlock.watermark.token` | string | The per-tenant watermark token. |
 
-### Output sanitization
+### Tracer provider
+
+The first export builds an SDK `TracerProvider` (with an OTLP gRPC exporter when an
+endpoint is given and that package is installed) and installs it as the global provider.
+If your application has already set one, construct the exporter before your own setup or
+not at all; a later release takes a provider instead of setting the global one.
+
+## Provider spans
+
+`OpenTelemetryProvider.start_span(name, tool_name)`, reached through `observe()`, starts a
+span named `name` with:
 
 | Attribute | Type | Notes |
 | --- | --- | --- |
-| `airlock.sanitized_count` | int | Number of PII / secret detections the sanitizer masked on this response. |
-| `airlock.truncated` | bool | `true` if the output was truncated by the configured token or character limit. |
-| `airlock.args_hash` | string | `agent_airlock.approvals.args_digest` of the arguments: SHA-256 of their canonical JSON, 64 hex characters, the digest approvals and [decision records](../guide/decision-record.md) bind to (until 0.10.29, 16 characters of a `json.dumps(default=str)`). `unreadable` when they nest deeper than 32 levels or contain themselves. Useful for replay detection in post-incident analysis. Never contains argument *values*. |
+| `tool.name` | string | The `tool_name` passed in. |
+| `airlock.version` | string | `agent_airlock.__version__` (since 0.12.1; earlier releases sent `0.4.0`). |
 
-## Events
-
-The airlock exporter emits span events for notable in-span incidents so
-they're attached to the same trace root without needing a separate
-metric pipeline.
-
-| Event name | When emitted |
-| --- | --- |
-| `airlock.validation_error` | Pydantic strict validation rejected arguments. Attributes: `airlock.validation.field`, `airlock.validation.message`. |
-| `airlock.honeypot_triggered` | Honeypot path returned fake-success data instead of an error. Attributes: `airlock.honeypot.strategy`. |
-| `airlock.circuit_state_changed` | Circuit breaker transitioned. Attributes: `airlock.circuit.from`, `airlock.circuit.to`. |
+Attributes you set on the yielded span context are added as given.
 
 ## Relationship to upstream conventions
 
-- **OTel GenAI SIG** (`gen_ai.*`) — airlock sits in front of tool calls,
-  not model inference. Spans that wrap an LLM call (e.g. a judge model
-  scoring a borderline block) additionally set the `gen_ai.*` attributes
-  per the OTel GenAI semconv draft. Airlock does NOT re-emit those under
-  `airlock.*`.
-- **OTel HTTP** (`http.*`, `server.*`, `url.*`) — when a wrapped tool
-  hits an HTTP endpoint, the HTTP instrumentation sets those attributes
-  on a child span. Airlock's `airlock.egress_domains`, when you fill
-  it, is a coarse summary for the parent span; the fine-grained request
-  attributes live on the child.
+agent-airlock does not set any `gen_ai.*` attribute today. The OpenTelemetry GenAI
+conventions define an `execute_tool` span for tool calls (still at Development stability);
+mapping to it is planned, and this page will say so only when the code emits it.
 
 ## Stability
 
-Names above are stable across the v0.5.0 minor series. Breaking changes
-to an attribute name or removal ship in the next minor bump with a
-deprecation note in `CHANGELOG.md`.
-
-Anything under `airlock.experimental.*` may change or disappear without
-notice.
+Renaming or removing a name above ships in a minor release with a note in `CHANGELOG.md`.
