@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
-import time
 from pathlib import Path
 
 from ..graph.builder import build_snapshot
@@ -19,17 +19,25 @@ from ..graph.server import build_snapshot_for_path, serve
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
+    # Without --audit-log, read the log @Airlock writes by default (until 0.12.1 the
+    # command raised "exactly one of jsonl_path / in_memory must be provided").
+    default_log = os.environ.get("AIRLOCK_AUDIT_LOG_PATH") or "airlock_audit.json"
     httpd = serve(
-        jsonl_path=Path(args.audit_log) if args.audit_log else None,
+        jsonl_path=Path(args.audit_log or default_log),
         host=args.host,
         port=args.port,
     )
-    print(f"airlock graph serving on http://{args.host}:{args.port}", file=sys.stderr)
+    host, port = str(httpd.server_address[0]), int(httpd.server_address[1])
+    print(f"airlock graph serving on http://{host}:{port}", file=sys.stderr, flush=True)
+    # serve_forever() answers requests; until 0.12.1 this loop only slept, so the server
+    # accepted connections and never responded. shutdown() from this same thread would
+    # deadlock, so a Ctrl-C just leaves the loop and the socket is closed.
     try:
-        while True:
-            time.sleep(3600)
+        httpd.serve_forever()
     except KeyboardInterrupt:
-        httpd.shutdown()
+        pass
+    finally:
+        httpd.server_close()
     return 0
 
 
@@ -44,7 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_serve = sub.add_parser("serve")
-    p_serve.add_argument("--audit-log", default=None, help="path to a JSON-Lines audit file")
+    p_serve.add_argument(
+        "--audit-log",
+        default=None,
+        help="JSON-Lines audit file (default: $AIRLOCK_AUDIT_LOG_PATH, else ./airlock_audit.json)",
+    )
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.set_defaults(func=_cmd_serve)

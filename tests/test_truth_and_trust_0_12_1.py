@@ -9,6 +9,7 @@ from __future__ import annotations
 import enum
 import sys
 import types
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -127,3 +128,101 @@ class TestTheProviderReportsTheRealVersion:
         provider._initialized = True
         provider.start_span("op", tool_name="t")
         assert tracer.spans[0].attributes["airlock.version"] == agent_airlock.__version__
+
+
+class TestTomlSettingsKeepTheirTypes:
+    """Until 0.12.1 ``bool("false")`` turned settings on and strings became letter lists."""
+
+    @staticmethod
+    def _load(tmp_path: Path, body: str) -> Any:
+        from agent_airlock import AirlockConfig
+
+        path = tmp_path / "airlock.toml"
+        path.write_text("[airlock]\n" + body, encoding="utf-8")
+        return AirlockConfig.from_toml(path)
+
+    def test_a_quoted_boolean_is_refused_naming_the_key(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="mask_pii"):
+            self._load(tmp_path, 'mask_pii = "false"\n')
+
+    def test_a_string_where_a_list_belongs_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="network.allowed_hosts"):
+            self._load(tmp_path, '[airlock.network]\nallowed_hosts = "api.example.test"\n')
+
+    def test_a_port_must_be_an_integer(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="network.allowed_ports"):
+            self._load(tmp_path, '[airlock.network]\nallowed_ports = ["443"]\n')
+
+    def test_well_typed_settings_still_load(self, tmp_path: Path) -> None:
+        config = self._load(
+            tmp_path,
+            "mask_pii = false\nmax_output_chars = 2000\n"
+            '[airlock.network]\nallowed_hosts = ["api.example.test"]\nallowed_ports = [443]\n',
+        )
+        assert config.mask_pii is False
+        assert config.max_output_chars == 2000
+        assert config.network_policy.allowed_hosts == ["api.example.test"]
+        assert config.network_policy.allowed_ports == [443]
+
+
+class TestTheConsoleReadsRealAuditRecords:
+    """It looked for keys no audit record carries and re-read the whole file each time."""
+
+    def test_blocks_show_as_blocks_and_nothing_repeats(self, tmp_path: Path) -> None:
+        from agent_airlock.audit import AuditLogger
+        from agent_airlock.cli.console import ConsoleState
+
+        log_path = tmp_path / "audit.jsonl"
+        logger = AuditLogger(log_path)
+        logger.log("transfer", blocked=True, block_reason="validation_error", rule_id="r1")
+        logger.log("read_file", blocked=False)
+        state = ConsoleState(audit_log_path=log_path)
+
+        assert state.ingest_jsonl() == 2
+        verdicts = {v.tool_name: v for v in state.last_verdicts}
+        assert verdicts["transfer"].verdict == "block"
+        assert verdicts["transfer"].detail == "validation_error"
+        assert verdicts["transfer"].guard == "r1"
+        assert verdicts["read_file"].verdict == "allow"
+
+        assert state.ingest_jsonl() == 0
+        logger.log("search", blocked=False)
+        assert state.ingest_jsonl() == 1
+        assert len(state.last_verdicts) == 3
+
+
+@pytest.mark.parametrize(
+    ("argv", "banner"),
+    [
+        (["studio", "--port", "0"], "airlock studio serving on"),
+        (["graph", "serve", "--port", "0"], "airlock graph serving on"),
+    ],
+)
+def test_the_local_servers_answer_requests(tmp_path: Path, argv: list[str], banner: str) -> None:
+    """``airlock studio`` and ``airlock graph serve`` accepted connections and never answered."""
+    import os
+    import subprocess
+    import urllib.request
+
+    env = {**os.environ, "AIRLOCK_AUDIT_LOG_PATH": str(tmp_path / "audit.json")}
+    proc = subprocess.Popen(  # noqa: S603 - fixed argv, test only
+        [sys.executable, "-m", "agent_airlock.cli", *argv],
+        cwd=tmp_path,
+        env=env,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stderr is not None
+        url = ""
+        for _ in range(50):
+            line = proc.stderr.readline()
+            if banner in line:
+                url = line.strip().rsplit(" ", 1)[-1]
+                break
+        assert url, "the server never printed its address"
+        with urllib.request.urlopen(f"{url}/api/healthz", timeout=10) as response:  # noqa: S310
+            assert response.status == 200
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)

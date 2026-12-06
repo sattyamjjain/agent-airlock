@@ -78,10 +78,28 @@ class TestBuilder:
             (e.src, e.dst, e.verdict) for e in b.edges
         ]
 
-    def test_missing_fields_skipped(self) -> None:
-        snap = build_snapshot([{"agent_id": "x"}, {"tool_name": "y"}])
+    def test_an_event_without_a_tool_is_skipped(self) -> None:
+        snap = build_snapshot([{"agent_id": "x"}])
         assert snap.nodes == ()
         assert snap.edges == ()
+
+    def test_a_call_without_an_agent_id_is_drawn_not_dropped(self) -> None:
+        """Most audit records carry no agent id; until 0.12.1 every one was dropped."""
+        from agent_airlock.graph.builder import UNIDENTIFIED_AGENT
+
+        snap = build_snapshot([{"tool_name": "y"}])
+        assert {(n.id, n.kind) for n in snap.nodes} == {
+            (UNIDENTIFIED_AGENT, "agent"),
+            ("y", "tool"),
+        }
+
+    def test_audit_record_fields_give_the_verdict_and_server(self) -> None:
+        """Records say ``blocked`` and ``tool_origin``, never ``verdict`` / ``mcp_server``."""
+        snap = build_snapshot(
+            [{"tool_name": "t", "agent_id": "a", "blocked": True, "tool_origin": "mcp:files"}]
+        )
+        verdicts = {(e.src, e.dst): e.verdict for e in snap.edges}
+        assert verdicts == {("a", "t"): "block", ("t", "files"): "block"}
 
 
 class TestSnapshotJSONStable:

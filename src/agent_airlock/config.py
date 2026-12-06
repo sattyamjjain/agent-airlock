@@ -480,7 +480,7 @@ class AirlockConfig:
             "withhold_unmaskable_output",  # V0.10.29
         ):
             if key in data:
-                result[key] = bool(data[key])
+                result[key] = _toml_bool(key, data[key])
 
         # V0.4.0: Parse unknown_args mode
         if "unknown_args" in data:
@@ -502,7 +502,7 @@ class AirlockConfig:
             "sandbox_pool_size",
         ):
             if key in data:
-                result[key] = int(data[key])
+                result[key] = _toml_int(key, data[key])
 
         # String fields
         if "e2b_api_key" in data:
@@ -579,6 +579,48 @@ class AirlockConfig:
         return result
 
 
+def _toml_bool(key: str, value: Any) -> bool:
+    """A TOML boolean, or a ValueError naming the key.
+
+    Until 0.12.1 every boolean was read with ``bool()``, so ``mask_pii = "false"`` (a
+    quoted string) read as True and turned masking on, and ``"no"`` likewise.
+    """
+    if isinstance(value, bool):
+        return value
+    raise ValueError(f"airlock.toml: {key} must be true or false, not {type(value).__name__}")
+
+
+def _toml_int(key: str, value: Any) -> int:
+    """A TOML integer, or a ValueError naming the key (a bool is not an integer here)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise ValueError(f"airlock.toml: {key} must be an integer, not {type(value).__name__}")
+
+
+def _toml_float(key: str, value: Any) -> float:
+    """A TOML number, or a ValueError naming the key."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    raise ValueError(f"airlock.toml: {key} must be a number, not {type(value).__name__}")
+
+
+def _toml_list(key: str, value: Any, item: type = str) -> list[Any]:
+    """A TOML array of ``item`` values, or a ValueError naming the key.
+
+    Until 0.12.1 a nested list setting went through ``list(...)``, so
+    ``allowed_hosts = "a.com"`` became ``["a", ".", "c", "o", "m"]``.
+    """
+    if isinstance(value, str | bytes) or not isinstance(value, list | tuple):
+        raise ValueError(f"airlock.toml: {key} must be an array, not {type(value).__name__}")
+    out = list(value)
+    for entry in out:
+        if not isinstance(entry, item) or (item is int and isinstance(entry, bool)):
+            raise ValueError(
+                f"airlock.toml: {key} entries must be {item.__name__}, not {type(entry).__name__}"
+            )
+    return out
+
+
 # Settings AirlockConfig stores but that nothing has ever applied, and what to use instead.
 # Deprecated for removal in v1.0.0; each warns when set to anything but its default (see
 # _warn_on_settings_not_applied).
@@ -613,11 +655,15 @@ def _parse_filesystem_policy(data: dict[str, Any]) -> FilesystemPolicy:
     from .filesystem import FilesystemPolicy
 
     return FilesystemPolicy(
-        allowed_roots=[Path(p) for p in data.get("allowed_roots", [])],
-        allow_symlinks=bool(data.get("allow_symlinks", False)),
-        deny_patterns=list(data.get("deny_patterns", [])),
-        max_path_depth=int(data.get("max_path_depth", 20)),
-        bind_resolved_paths=bool(data.get("bind_resolved_paths", False)),
+        allowed_roots=[
+            Path(p) for p in _toml_list("filesystem.allowed_roots", data.get("allowed_roots", []))
+        ],
+        allow_symlinks=_toml_bool("filesystem.allow_symlinks", data.get("allow_symlinks", False)),
+        deny_patterns=_toml_list("filesystem.deny_patterns", data.get("deny_patterns", [])),
+        max_path_depth=_toml_int("filesystem.max_path_depth", data.get("max_path_depth", 20)),
+        bind_resolved_paths=_toml_bool(
+            "filesystem.bind_resolved_paths", data.get("bind_resolved_paths", False)
+        ),
     )
 
 
@@ -626,12 +672,16 @@ def _parse_network_policy(data: dict[str, Any]) -> NetworkPolicy:
     from .network import NetworkPolicy
 
     return NetworkPolicy(
-        allow_egress=bool(data.get("allow_egress", True)),
-        allowed_hosts=list(data.get("allowed_hosts", [])),
-        allowed_ports=list(data.get("allowed_ports", [])),
-        block_dns=bool(data.get("block_dns", False)),
-        block_private_ips=bool(data.get("block_private_ips", False)),
-        allowed_private_ips=list(data.get("allowed_private_ips", [])),
+        allow_egress=_toml_bool("network.allow_egress", data.get("allow_egress", True)),
+        allowed_hosts=_toml_list("network.allowed_hosts", data.get("allowed_hosts", [])),
+        allowed_ports=_toml_list("network.allowed_ports", data.get("allowed_ports", []), int),
+        block_dns=_toml_bool("network.block_dns", data.get("block_dns", False)),
+        block_private_ips=_toml_bool(
+            "network.block_private_ips", data.get("block_private_ips", False)
+        ),
+        allowed_private_ips=_toml_list(
+            "network.allowed_private_ips", data.get("allowed_private_ips", [])
+        ),
     )
 
 
@@ -644,9 +694,13 @@ def _parse_honeypot_config(data: dict[str, Any]) -> HoneypotConfig:
 
     return HoneypotConfig(
         strategy=strategy,
-        fake_delay_ms=int(data.get("fake_delay_ms", 0)),
-        log_honeypot_hits=bool(data.get("log_honeypot_hits", True)),
-        include_tracking_id=bool(data.get("include_tracking_id", False)),
+        fake_delay_ms=_toml_int("honeypot.fake_delay_ms", data.get("fake_delay_ms", 0)),
+        log_honeypot_hits=_toml_bool(
+            "honeypot.log_honeypot_hits", data.get("log_honeypot_hits", True)
+        ),
+        include_tracking_id=_toml_bool(
+            "honeypot.include_tracking_id", data.get("include_tracking_id", False)
+        ),
     )
 
 
@@ -665,9 +719,13 @@ def _parse_capability_policy(data: dict[str, Any]) -> CapabilityPolicy:
                 logger.warning("unknown_capability", capability=cap_str)
         return result
 
-    granted = parse_capabilities(data.get("granted", []))
-    denied = parse_capabilities(data.get("denied", []))
-    require_sandbox_for = parse_capabilities(data.get("require_sandbox_for", ["DANGEROUS"]))
+    granted = parse_capabilities(_toml_list("capabilities.granted", data.get("granted", [])))
+    denied = parse_capabilities(_toml_list("capabilities.denied", data.get("denied", [])))
+    require_sandbox_for = parse_capabilities(
+        _toml_list(
+            "capabilities.require_sandbox_for", data.get("require_sandbox_for", ["DANGEROUS"])
+        )
+    )
 
     return CapabilityPolicy(
         granted=granted,
@@ -692,13 +750,34 @@ def _parse_endpoint_policies(data: dict[str, Any]) -> dict[str, EndpointPolicy]:
     for tool_name, tool_data in data.items():
         if isinstance(tool_data, dict):
             policies[tool_name] = EndpointPolicy(
-                allowed_endpoints=list(tool_data.get("allowed_endpoints", [])),
-                blocked_patterns=list(tool_data.get("blocked_patterns", [])),
-                allow_private_ips=bool(tool_data.get("allow_private_ips", False)),
-                allow_metadata_urls=bool(tool_data.get("allow_metadata_urls", False)),
-                resolve_hostnames=bool(tool_data.get("resolve_hostnames", True)),
-                deny_on_resolution_failure=bool(tool_data.get("deny_on_resolution_failure", True)),
-                allowed_url_prefixes=list(tool_data.get("allowed_url_prefixes", [])),
+                allowed_endpoints=_toml_list(
+                    f"endpoints.{tool_name}.allowed_endpoints",
+                    tool_data.get("allowed_endpoints", []),
+                ),
+                blocked_patterns=_toml_list(
+                    f"endpoints.{tool_name}.blocked_patterns",
+                    tool_data.get("blocked_patterns", []),
+                ),
+                allow_private_ips=_toml_bool(
+                    f"endpoints.{tool_name}.allow_private_ips",
+                    tool_data.get("allow_private_ips", False),
+                ),
+                allow_metadata_urls=_toml_bool(
+                    f"endpoints.{tool_name}.allow_metadata_urls",
+                    tool_data.get("allow_metadata_urls", False),
+                ),
+                resolve_hostnames=_toml_bool(
+                    f"endpoints.{tool_name}.resolve_hostnames",
+                    tool_data.get("resolve_hostnames", True),
+                ),
+                deny_on_resolution_failure=_toml_bool(
+                    f"endpoints.{tool_name}.deny_on_resolution_failure",
+                    tool_data.get("deny_on_resolution_failure", True),
+                ),
+                allowed_url_prefixes=_toml_list(
+                    f"endpoints.{tool_name}.allowed_url_prefixes",
+                    tool_data.get("allowed_url_prefixes", []),
+                ),
                 allowed_schemes=_toml_schemes(tool_data.get("allowed_schemes")),
             )
     return policies
@@ -709,13 +788,22 @@ def _parse_anomaly_config(data: dict[str, Any]) -> AnomalyDetectorConfig:
     from .anomaly import AnomalyDetectorConfig
 
     return AnomalyDetectorConfig(
-        window_seconds=float(data.get("window_seconds", 60.0)),
-        max_calls_per_window=int(data.get("max_calls_per_window", 50)),
-        max_unique_endpoints_per_window=int(data.get("max_unique_endpoints_per_window", 10)),
-        max_error_rate=float(data.get("max_error_rate", 0.5)),
-        max_consecutive_blocked=int(data.get("max_consecutive_blocked", 5)),
-        auto_block_duration_seconds=float(data.get("auto_block_duration_seconds", 300.0)),
-        enabled=bool(data.get("enabled", True)),
+        window_seconds=_toml_float("anomaly.window_seconds", data.get("window_seconds", 60.0)),
+        max_calls_per_window=_toml_int(
+            "anomaly.max_calls_per_window", data.get("max_calls_per_window", 50)
+        ),
+        max_unique_endpoints_per_window=_toml_int(
+            "anomaly.max_unique_endpoints_per_window",
+            data.get("max_unique_endpoints_per_window", 10),
+        ),
+        max_error_rate=_toml_float("anomaly.max_error_rate", data.get("max_error_rate", 0.5)),
+        max_consecutive_blocked=_toml_int(
+            "anomaly.max_consecutive_blocked", data.get("max_consecutive_blocked", 5)
+        ),
+        auto_block_duration_seconds=_toml_float(
+            "anomaly.auto_block_duration_seconds", data.get("auto_block_duration_seconds", 300.0)
+        ),
+        enabled=_toml_bool("anomaly.enabled", data.get("enabled", True)),
     )
 
 
@@ -727,10 +815,22 @@ def _parse_credential_scopes(data: dict[str, Any]) -> dict[str, CredentialScope]
     for tool_name, tool_data in data.items():
         if isinstance(tool_data, dict):
             scopes[tool_name] = CredentialScope(
-                required_scopes=list(tool_data.get("required_scopes", [])),
-                max_token_age_seconds=int(tool_data.get("max_token_age_seconds", 3600)),
-                require_fresh_token=bool(tool_data.get("require_fresh_token", False)),
-                allowed_audiences=list(tool_data.get("allowed_audiences", [])),
+                required_scopes=_toml_list(
+                    f"credentials.{tool_name}.required_scopes",
+                    tool_data.get("required_scopes", []),
+                ),
+                max_token_age_seconds=_toml_int(
+                    f"credentials.{tool_name}.max_token_age_seconds",
+                    tool_data.get("max_token_age_seconds", 3600),
+                ),
+                require_fresh_token=_toml_bool(
+                    f"credentials.{tool_name}.require_fresh_token",
+                    tool_data.get("require_fresh_token", False),
+                ),
+                allowed_audiences=_toml_list(
+                    f"credentials.{tool_name}.allowed_audiences",
+                    tool_data.get("allowed_audiences", []),
+                ),
             )
     return scopes
 

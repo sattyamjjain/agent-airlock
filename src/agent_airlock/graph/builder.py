@@ -29,6 +29,9 @@ from typing import Any, Literal
 NodeKind = Literal["agent", "tool", "mcp_server"]
 Verdict = Literal["allow", "warn", "block"]
 
+#: The agent node a call with no ``agent_id`` is drawn from (0.12.1).
+UNIDENTIFIED_AGENT = "(no agent id)"
+
 
 @dataclass(frozen=True)
 class GraphNode:
@@ -98,20 +101,36 @@ def build_snapshot(events: Iterable[dict[str, Any]]) -> GraphSnapshot:
             )
 
     for ev in events:
-        agent_id = str(ev.get("agent_id") or "").strip()
+        if not isinstance(ev, dict):
+            continue
         tool_name = str(ev.get("tool_name") or "").strip()
+        if not tool_name:
+            continue
+        # Audit records carry no "verdict" or "mcp_server" key: they say ``blocked`` and,
+        # since 0.12.0, ``tool_origin`` ("mcp:<server>"). Until 0.12.1 only the older keys
+        # were read, so every call drew as "allow" with no server, and a call with no agent
+        # id (most calls) was dropped. The older keys still win when present.
+        agent_id = str(ev.get("agent_id") or "").strip() or UNIDENTIFIED_AGENT
         mcp_server = str(ev.get("mcp_server") or "").strip()
-        verdict_raw = str(ev.get("verdict") or "allow").strip()
+        origin = str(ev.get("tool_origin") or "")
+        if not mcp_server and origin.startswith("mcp:"):
+            mcp_server = origin[len("mcp:") :].strip()
+        verdict_raw = ev.get("verdict")
+        if verdict_raw is None:
+            if ev.get("blocked"):
+                verdict_raw = "block"
+            elif ev.get("shadow_refusals"):
+                verdict_raw = "warn"
+            else:
+                verdict_raw = "allow"
+        verdict_str = str(verdict_raw).strip()
         verdict: Verdict = (
-            verdict_raw  # type: ignore[assignment]
-            if verdict_raw in {"allow", "warn", "block"}
+            verdict_str  # type: ignore[assignment]
+            if verdict_str in {"allow", "warn", "block"}
             else "allow"
         )
         envelope_id = ev.get("envelope_id")
         envelope_id_str = str(envelope_id) if envelope_id else None
-
-        if not agent_id or not tool_name:
-            continue
         _add_node(agent_id, "agent")
         _add_node(tool_name, "tool")
         _add_edge(agent_id, tool_name, verdict, envelope_id_str)

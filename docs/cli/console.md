@@ -2,18 +2,21 @@
 
 **Landed in v0.6.0.** Implementation `src/agent_airlock/cli/console.py`.
 
-A three-pane [Textual](https://textual.textualize.io/) app for rehearsing a preset
-chain against a verdict stream before it gates anything real.
+A three-pane [Textual](https://textual.textualize.io/) app that shows the verdicts an
+audit log records.
 
 | pane | shows |
 |---|---|
-| left | live verdict stream, newest at the top |
-| top-right | the active preset chain, each entry toggleable |
-| bottom-right | the last 50 verdicts **re-evaluated** against the chain as you edit it |
+| left | the newest 25 verdicts from the audit log: `block`, `warn` or `allow`, the layer or rule that decided, and the tool |
+| top-right | a preset list you can toggle |
+| bottom-right | how many verdicts are buffered (the last 50) |
 
-The bottom-right pane is the point: toggling a preset off does not just change what
-happens next, it replays recent history through the edited chain so you can see what
-that preset was actually catching before you drop it.
+Re-evaluating buffered verdicts against an edited preset chain is not implemented: the
+bottom-right pane shows a count, and toggling a preset changes only the list. Since
+0.12.1 the console reads the fields `@Airlock` audit records carry (`timestamp`,
+`blocked`, `block_reason`, `policy_layer`, `rule_id`) and reads only lines written since
+the last refresh; before that it looked for keys no record has, so every call showed as
+`allow`.
 
 ## Install
 
@@ -53,9 +56,8 @@ and no audit log — not an error. Point `--audit-log` at a real file to get con
 
 ## Honest scope
 
-- It is a **rehearsal** surface. Toggling a preset in the console changes what the
-  console replays; it does not reconfigure a running agent. Nothing here writes
-  policy.
+- It is a **viewer**. Toggling a preset changes the console's list only; it does not
+  reconfigure a running agent or replay anything. Nothing here writes policy.
 - Verdicts come from an audit log, so the console shows what `@Airlock` already
   decided. It is not an interceptor and cannot show a call that was never made.
 - `--no-tui` does not need the `[console]` extra to produce its snapshot, but the

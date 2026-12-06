@@ -4,8 +4,8 @@ Three-pane Textual app:
 
 * Left:    live verdict stream (newest at the top).
 * Top-right: active preset chain (toggleable).
-* Bottom-right: replay-on-edit log of the last 50 verdicts re-evaluated
-   against the edited preset chain.
+* Bottom-right: how many verdicts are buffered (the last 50). Re-evaluating
+   them against an edited preset chain is not implemented.
 
 Textual is gated behind the ``airlock[console]`` extra so the base
 install stays lean. Direct invocation without the extra prints a
@@ -44,31 +44,39 @@ class ConsoleState:
     audit_log_path: Path | None = None
     active_presets: list[str] = field(default_factory=list)
     last_verdicts: deque[VerdictEntry] = field(default_factory=lambda: deque(maxlen=50))
+    _offset: int = field(default=0, repr=False)
 
     def ingest_jsonl(self) -> int:
-        """Read any new lines from the audit log; return count ingested."""
+        """Read the audit-log lines written since the last call; return how many were added.
+
+        Reads the records ``AuditLogger`` writes (``timestamp``, ``blocked``,
+        ``block_reason``, ``policy_layer``, ``rule_id``); until 0.12.1 this looked for
+        ``ts`` / ``guard`` / ``verdict`` / ``detail``, keys no audit record carries, so
+        every call showed as ``allow`` with no guard, and each call re-read the whole
+        file, repeating every entry. The older keys are still read when present.
+        """
         if self.audit_log_path is None or not self.audit_log_path.exists():
             return 0
+        if self.audit_log_path.stat().st_size < self._offset:
+            self._offset = 0  # the log was truncated or rotated
         added = 0
-        with self.audit_log_path.open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
+        with self.audit_log_path.open("rb") as f:
+            f.seek(self._offset)
+            for raw in f:
+                line = raw.decode("utf-8", errors="replace").strip()
+                complete = raw.endswith(b"\n")
                 try:
-                    obj = json.loads(line)
+                    obj = json.loads(line) if line and not line.startswith("#") else None
                 except json.JSONDecodeError:
+                    if not complete:
+                        break  # a line still being written: read it next time
+                    obj = None
+                self._offset += len(raw)
+                if obj is None:
                     continue
-                self.last_verdicts.append(
-                    VerdictEntry(
-                        ts=str(obj.get("ts", _now_iso())),
-                        guard=str(obj.get("guard", "")),
-                        verdict=str(obj.get("verdict", "allow")),
-                        tool_name=str(obj.get("tool_name", "")),
-                        detail=str(obj.get("detail", "")),
-                    )
-                )
-                added += 1
+                if isinstance(obj, dict):
+                    self.last_verdicts.append(_entry_from_record(obj))
+                    added += 1
         return added
 
     def toggle_preset(self, preset_id: str) -> bool:
@@ -87,6 +95,29 @@ class ConsoleState:
             "active_presets": list(self.active_presets),
             "verdicts": [asdict(v) for v in self.last_verdicts],
         }
+
+
+def _entry_from_record(obj: dict[str, Any]) -> VerdictEntry:
+    """Map one audit record (or a pre-0.12.1 console line) to a verdict row."""
+    if "verdict" in obj and "blocked" not in obj:
+        verdict = str(obj["verdict"])
+    elif obj.get("blocked"):
+        verdict = "block"
+    elif obj.get("shadow_refusals"):
+        verdict = "warn"
+    else:
+        verdict = "allow"
+    guard = obj.get("policy_layer") or obj.get("rule_id") or obj.get("guard") or ""
+    detail = obj.get("block_reason") or obj.get("error") or obj.get("detail") or ""
+    if obj.get("honeypot"):
+        detail = f"{detail} (honeypot answered)".strip()
+    return VerdictEntry(
+        ts=str(obj.get("timestamp") or obj.get("ts") or _now_iso()),
+        guard=str(guard),
+        verdict=verdict,
+        tool_name=str(obj.get("tool_name", "")),
+        detail=str(detail),
+    )
 
 
 def _now_iso() -> str:
