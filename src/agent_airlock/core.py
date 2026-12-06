@@ -57,6 +57,7 @@ import inspect
 import numbers
 import os
 import re
+import threading
 import time
 import uuid
 from collections.abc import (
@@ -239,23 +240,37 @@ async def _let_batch_start(_request: Any) -> None:
     await asyncio.sleep(0)
 
 
-def _drive(steps: Generator[_ApprovalAsk, _ApproverOutcome, _T]) -> _T:
-    """Run ``steps`` to their result, answering each approval in a worker thread."""
+def _drive(
+    steps: Generator[_ApprovalAsk, _ApproverOutcome, _T], held: _HeldCallbacks | None = None
+) -> _T:
+    """Run ``steps`` to their result, answering each approval in a worker thread. While an
+    approver decides, ``held`` holds nothing: a call the approver makes reports at once."""
     try:
         ask = next(steps)
         while True:
-            ask = steps.send(_call_with_deadline(ask.approver, ask.request, ask.timeout))
+            if held is not None:
+                held.active = False
+            outcome = _call_with_deadline(ask.approver, ask.request, ask.timeout)
+            if held is not None:
+                held.active = True
+            ask = steps.send(outcome)
     except StopIteration as done:
         result: _T = done.value
         return result
 
 
-async def _drive_async(steps: Generator[_ApprovalAsk, _ApproverOutcome, _T]) -> _T:
+async def _drive_async(
+    steps: Generator[_ApprovalAsk, _ApproverOutcome, _T], held: _HeldCallbacks | None = None
+) -> _T:
     """:func:`_drive` for the async path: an approval is awaited, the loop runs meanwhile."""
     try:
         ask = next(steps)
         while True:
+            if held is not None:
+                held.active = False
             outcome = await _await_with_deadline(ask.approver, ask.request, ask.timeout)
+            if held is not None:
+                held.active = True
             ask = steps.send(outcome)
     except StopIteration as done:
         result: _T = done.value
@@ -429,9 +444,14 @@ def _decision_details(
 #: What shadow mode (``SecurityPolicy(enforcement="shadow")``, 0.13.0) never records in
 #: place of a refusal. Steps before 2 run before there is a policy; the delegation
 #: ceiling, run-guard loops, the approval binding and at-most-once dispatch protect the
-#: run rather than judge the call; a changed frozen policy could otherwise be the very
+#: run rather than judge the call; steps 3, 4, 4.5 and 5 (paths, capabilities and the
+#: sandbox requirement, leases, endpoints) are the config's gates, not the policy's; a
+#: refusal a delegation chain's policy makes (``DelegationCeiling``, as step 2.2 can) is
+#: not the tool's policy to waive; a changed frozen policy could otherwise be the very
 #: change that turned shadow mode on.
-_NEVER_SHADOWED_STEPS = frozenset({"0", "0.5", "0.6", "0.7", "1", "2.1", "2.3", "6.5"})
+_NEVER_SHADOWED_STEPS = frozenset(
+    {"0", "0.5", "0.6", "0.7", "1", "2.1", "2.3", "3", "4", "4.5", "5", "6.5"}
+)
 _NEVER_SHADOWED_LAYERS = frozenset({"2:approval_binding"})
 _NEVER_SHADOWED_REASONS = frozenset(
     {
@@ -449,6 +469,36 @@ _NEVER_SHADOWED_REASONS = frozenset(
 _NEVER_SHADOWED_RULES = frozenset(
     {"frozen_policy_digest", "policy_resolver_error", "policy_resolver_none"}
 )
+_NEVER_SHADOWED_POLICIES = frozenset({"DelegationCeiling"})
+#: A refusal of input a gate could not read (too deep, self-containing, an unreadable
+#: shape), by its verdict, violation type or rule: nothing judged the call, so shadow mode
+#: does not record it in place of the refusal (0.13.0 review).
+_UNDECIDABLE = frozenset({"deny_uninspectable", "uninspectable_argument"})
+
+
+def _undecidable(refusal: AirlockResponse) -> bool:
+    rule = refusal.rule_id or ""
+    return bool(
+        {
+            refusal.metadata.get("verdict"),
+            refusal.metadata.get("violation_type"),
+            rule,
+            rule.rsplit(":", 1)[-1],
+        }
+        & _UNDECIDABLE
+    )
+
+
+def _would_escalate(policy: SecurityPolicy, func_name: str, tool: Any) -> bool:
+    """Whether step 2 would ask an approver about this tool (``escalate_tools``, or an
+    irreversible tool under ``effect_guard.require_approval_for_irreversible``)."""
+    try:
+        policy.check_escalation(func_name)
+        if tool is not None:
+            _escalate_irreversible(policy, func_name, tool)
+    except PolicyEscalation:
+        return True
+    return False
 
 
 def _shadow_entry(layer: str, refusal: AirlockResponse) -> dict[str, Any]:
@@ -471,6 +521,15 @@ class _HeldCallbacks:
     def __init__(self) -> None:
         self.calls: list[list[Any]] = []
         self._mark = 0
+        # Hold only while the call's own gates run, on the thread that set this up, and
+        # never after release: an approver's own calls (another thread, or an await while
+        # this is inactive) and anything after the call report at once.
+        self.active = True
+        self.released = False
+        self.thread = threading.get_ident()
+
+    def holding(self) -> bool:
+        return self.active and not self.released and threading.get_ident() == self.thread
 
     def hold(
         self, callback: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
@@ -2435,7 +2494,9 @@ class Airlock:
             context._resolved_policy = resolved_policy
             if policy_error is not None:
                 context._refused_at = "2:policy"
-                if not self._shadowed(func_name, context, resolved_policy, policy_error):
+                if not self._shadowed(
+                    func_name, context, resolved_policy, policy_error, tool=wrapper
+                ):
                     return kwargs, start_time, context, policy_error, None, None
 
             # Step 2.1: the delegation ceiling (V0.10.29, openai/codex#36381). A call in a
@@ -4240,6 +4301,13 @@ class Airlock:
                 run_call_count=decision.run_call_count,
                 reason=decision.reason,
             )
+            self._record_warning(
+                func_name,
+                context,
+                "2.8:amplification_budget",
+                BlockReason.AMPLIFICATION_EXCEEDED,
+                decision.reason or "amplification budget exceeded",
+            )
             return None
 
         logger.warning(
@@ -5198,7 +5266,7 @@ class Airlock:
         from .sequence_guard import SequenceViolation
 
         try:
-            guard.record_and_check(
+            warned = guard.record_and_check(
                 session_key=session_key,
                 tool_name=func_name,
                 args=args,
@@ -5226,6 +5294,14 @@ class Airlock:
             )
             return response
 
+        if warned is not None:
+            self._record_warning(
+                func_name,
+                context,
+                "2.5:sequence_guard",
+                BlockReason.POLICY_VIOLATION,
+                warned.message,
+            )
         return None
 
     def _check_action_contradiction_gate(
@@ -5281,7 +5357,7 @@ class Airlock:
         from .action_contradiction_gate import ActionContradictionViolation
 
         try:
-            gate.check_action(
+            noted = gate.check_action(
                 context=context,
                 tool_name=func_name,
                 session_key=session_key,
@@ -5307,6 +5383,14 @@ class Airlock:
             )
             return response
 
+        if noted is not None:
+            self._record_warning(
+                func_name,
+                context,
+                "2.6:contradiction_gate",
+                BlockReason.POLICY_VIOLATION,
+                noted.message,
+            )
         return None
 
     def _check_deserialization_guard(
@@ -5439,9 +5523,14 @@ class Airlock:
             decision.detail,
             {"violation_type": "argument_secret", "argument": decision.argument},
         )
-        return handle_argument_secret(
+        response = handle_argument_secret(
             func_name, argument=decision.argument, kinds=decision.kinds, detail=decision.detail
         )
+        if not decision.kinds:
+            # No kind of data found: the argument could not be read (too deep,
+            # self-containing). Marked so shadow mode does not waive it.
+            response.rule_id = "uninspectable_argument"
+        return response
 
     def _check_tool_arg_sinks(
         self,
@@ -5582,6 +5671,7 @@ class Airlock:
         matching = [binding for binding in bindings if binding.applies_to(func_name)]
         if not matching:
             return None
+        policy_shadow = getattr(resolved_policy, "enforcement", "enforce") == "shadow"
         call = GuardCall(
             tool=func_name,
             arguments=MappingProxyType(arguments),
@@ -5598,6 +5688,7 @@ class Airlock:
                     function=func_name,
                     guard=binding.id,
                     error_type=type(exc).__name__,
+                    error=masked_for_log(str(exc))[:300],
                     shadow=binding.shadowed,
                 )
                 if binding.shadowed:
@@ -5608,10 +5699,21 @@ class Airlock:
                         f"guard raised {type(exc).__name__} or returned no GuardResult",
                     )
                     continue
+                self._safe_invoke_callback(
+                    self.config.on_blocked,
+                    "on_blocked",
+                    func_name,
+                    f"guard {binding.id!r} raised {type(exc).__name__} or returned no GuardResult",
+                    {"violation_type": "guard_error", "guard": binding.id},
+                )
                 return _guard_indeterminate(func_name, binding)
             if result.allowed:
                 continue
-            if binding.shadowed:
+            undecided = result.rule_text in _UNDECIDABLE
+            if binding.shadowed or (policy_shadow and not undecided):
+                # A shadow binding records; so does every binding under a shadow-mode
+                # policy, so each one's would-be refusal is on the record, not the first.
+                # Unreadable input is refused under a shadow-mode policy all the same.
                 refusal = AirlockResponse.blocked_response(
                     reason=BlockReason.GUARD_DENIED,
                     error="",
@@ -5621,6 +5723,26 @@ class Airlock:
                 continue
             return self._guard_refusal(func_name, binding, result)
         return None
+
+    def _record_warning(
+        self,
+        func_name: str,
+        context: AirlockContext[Any],
+        layer: str,
+        reason: BlockReason,
+        detail: str,
+    ) -> None:
+        """Record a finding a gate configured to warn let through (0.13.0): a shadow
+        refusal on the call, and ``on_blocked`` with ``info["shadow"] = True``."""
+        refusal = AirlockResponse.blocked_response(reason=reason, error="")
+        self._record_shadow(func_name, context, _shadow_entry(layer, refusal))
+        self._safe_invoke_callback(
+            self.config.on_blocked,
+            "on_blocked",
+            func_name,
+            detail,
+            {"violation_type": reason.value, "shadow": True},
+        )
 
     def _shadow_guard(
         self,
@@ -6049,9 +6171,15 @@ class Airlock:
         if callback is None:
             return
         held = _HELD_CALLBACKS.get() if callback_name == "on_blocked" else None
-        if held is not None:
+        if held is not None and held.holding():
             held.hold(callback, args, kwargs)
             return
+        self._invoke_callback_now(callback, callback_name, *args, **kwargs)
+
+    @staticmethod
+    def _invoke_callback_now(
+        callback: Callable[..., Any], callback_name: str, *args: Any, **kwargs: Any
+    ) -> None:
         try:
             callback(*args, **kwargs)
         except Exception as e:
@@ -6062,7 +6190,7 @@ class Airlock:
         held = _HeldCallbacks()
         token = _HELD_CALLBACKS.set(held)
         try:
-            return _drive(steps)
+            return _drive(steps, held)
         finally:
             _HELD_CALLBACKS.reset(token)
             self._release_held(held)
@@ -6072,16 +6200,18 @@ class Airlock:
         held = _HeldCallbacks()
         token = _HELD_CALLBACKS.set(held)
         try:
-            return await _drive_async(steps)
+            return await _drive_async(steps, held)
         finally:
             _HELD_CALLBACKS.reset(token)
             self._release_held(held)
 
     def _release_held(self, held: _HeldCallbacks) -> None:
         """Make the ``on_blocked`` calls held while ``_pre_execution`` ran, in order; a
-        shadowed refusal's carries ``info["shadow"] = True``."""
+        shadowed refusal's carries ``info["shadow"] = True``. Called directly, never held
+        again (an outer call's buffer is not this call's)."""
+        held.released = True
         for callback, args, kwargs, shadow in held.calls:
-            self._safe_invoke_callback(
+            self._invoke_callback_now(
                 callback, "on_blocked", *(_shadowed_info(args) if shadow else args), **kwargs
             )
 
@@ -6104,13 +6234,16 @@ class Airlock:
         context: AirlockContext[Any],
         policy: SecurityPolicy | None,
         refusal: AirlockResponse,
+        *,
+        tool: Any = None,
     ) -> bool:
         """Whether shadow mode records ``refusal`` instead of returning it (0.13.0).
 
         True when ``policy`` sets ``enforcement="shadow"`` and the refusal is not one shadow
-        mode never records (the steps before 2, 2.1, 2.3, the approval binding, 6.5, a
-        changed frozen policy, an approver's denial or timeout, an undecidable gate,
-        validation, the sandbox). The refusal is then recorded on the call
+        mode never records (the steps before 2, 2.1, 2.3, 3 to 5, the approval binding,
+        6.5, a delegation chain's policy, a changed frozen policy, an approver's denial or
+        timeout, an undecidable gate or unreadable input, validation, the sandbox, and a
+        step-2 denial of a tool an approver would be asked about). The refusal is then recorded on the call
         (``context._shadow_refusals``), its ``on_blocked`` call marked as shadowed, and the
         call's refusal layer cleared, so the next gate runs.
         """
@@ -6122,6 +6255,11 @@ class Airlock:
             or layer in _NEVER_SHADOWED_LAYERS
             or refusal.block_reason in _NEVER_SHADOWED_REASONS
             or refusal.rule_id in _NEVER_SHADOWED_RULES
+            or refusal.metadata.get("policy") in _NEVER_SHADOWED_POLICIES
+            or _undecidable(refusal)
+            # A step-2 denial is raised before the escalation is weighed, so shadowing it
+            # would skip the approver: a tool an approver would be asked about is refused.
+            or (layer == "2:policy" and _would_escalate(policy, func_name, tool))
         ):
             return False
         self._record_shadow(func_name, context, _shadow_entry(layer, refusal))

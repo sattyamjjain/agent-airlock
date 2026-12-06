@@ -25,10 +25,11 @@ def run_sql(sql: str) -> str: ...
 - `attach` binds to every tool unless you pass `tools=` (fnmatch patterns, as
   `allowed_tools` matches). A preset's `tool_name_patterns` key is informational: nothing
   reads it, so binding to every tool is the fail-closed default.
-- `attach(policy, mode="shadow")` logs what the guards would refuse and lets calls run.
-- The copy is a new policy, so rate-limit buckets start fresh: attach before serving. A
-  frozen policy gives a frozen copy. Attaching the same preset twice is refused (two
-  guards with one id).
+- `attach(policy, mode="shadow")` records what the guards would refuse and lets calls run
+  ([Shadow mode](../guide/shadow-mode.md)).
+- The copy keeps the policy's runtime state (revoked standing grants, rate-limit buckets,
+  amplification ledgers); a frozen policy gives a frozen copy. Attaching the same preset
+  twice is refused (two guards with one id).
 - A preset file or pack attaches every entry that can with
   `preset_loader.compose_policy(loaded, policy)` or `PackInstaller().install(manifest)
   .attach(policy)`; pass `unattachable="skip"` to log and skip the rest.

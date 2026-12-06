@@ -23,6 +23,8 @@ pattern or matched token a model could probe around; ``detail`` goes to the log,
 from __future__ import annotations
 
 import fnmatch
+import functools
+import hashlib
 import inspect
 import json
 import re
@@ -46,6 +48,7 @@ __all__ = [
     "URLValidatorAdapter",
     "as_call_guard",
     "register_guard_adapter",
+    "settings_digest",
 ]
 
 #: How a binding acts on a refusal: ``"enforce"`` refuses the call, ``"shadow"`` records
@@ -329,23 +332,33 @@ class SSRFCheckAdapter:
 _URL_SHAPED = re.compile(r"\s*[a-z][a-z0-9+.-]*:(?:[a-z][a-z0-9+.-]*:)*//", re.IGNORECASE)
 
 
-def _strings(value: Any, _depth: int = 0) -> list[str]:
-    """Every string ``value`` holds, through mappings (keys too), lists, tuples and sets.
+def _url_candidates(arguments: Mapping[str, Any], every_string: bool) -> list[str]:
+    """The values a URL validator checks, from every argument at any depth.
+
+    Walked as the core value gates walk (``_arg_walk``: containers, mapping keys, the tool's
+    own models and dataclasses, URL objects). By default a URL-shaped string or a URL
+    object; with ``every_string``, every string, bytes value and URL object, and anything
+    else that is not a number, a bool or None is refused as unreadable.
 
     Raises:
-        ValueError: The value is nested more than 32 levels deep (refused, never skipped).
+        ValueError: A value ``every_string`` cannot read as text.
+        ArgumentNestingError: Input nested too deeply, or containing itself.
     """
-    if _depth > 32:
-        raise ValueError("argument nested more than 32 levels deep")
-    if isinstance(value, str):
-        return [value]
+    from ._arg_walk import iter_argument_values, url_text
+
     found: list[str] = []
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            found += _strings(key, _depth + 1) + _strings(item, _depth + 1)
-    elif isinstance(value, list | tuple | set | frozenset):
-        for item in value:
-            found += _strings(item, _depth + 1)
+    for leaf in iter_argument_values(arguments):
+        value = leaf.value
+        url = url_text(value)
+        if url is not None:
+            found.append(url)
+        elif isinstance(value, str):
+            if every_string or _URL_SHAPED.match(value):
+                found.append(value)
+        elif isinstance(value, bytes | bytearray) and every_string:
+            found.append(bytes(value).decode("utf-8"))
+        elif every_string and not isinstance(value, int | float | bool | type(None)):
+            raise ValueError(f"argument {leaf.path!r} is not text a URL validator can read")
     return found
 
 
@@ -353,10 +366,11 @@ def _strings(value: Any, _depth: int = 0) -> list[str]:
 class URLValidatorAdapter:
     """Runs a URL validator (``SafeURLValidator``: ``validator(url)`` raises) as a guard.
 
-    By default every URL-shaped string in the arguments (a scheme and ``//``) is checked.
-    With ``every_string`` each top-level string argument is checked whatever its shape,
-    for a tool whose string arguments are all URLs (``mobile_open_url``), so an
-    ``intent:`` or ``javascript:`` URI with no ``//`` is read too.
+    By default every URL-shaped string (a scheme and ``//``) and URL object in the
+    arguments is checked, at any depth. With ``every_string`` every string, bytes value
+    and URL object is, whatever its shape, for a tool whose text arguments are all URLs
+    (``mobile_open_url``), so an ``intent:`` or ``javascript:`` URI with no ``//`` is read
+    too, and a value it cannot read as text is refused (``deny_uninspectable``).
 
     Attributes:
         guard: The validator; called with each string, it raises ``refuses`` to refuse.
@@ -371,12 +385,14 @@ class URLValidatorAdapter:
 
     def check_call(self, call: GuardCall) -> GuardResult:
         """Validate each URL the arguments carry; the first refusal wins."""
-        if self.every_string:
-            candidates = [value for value in call.arguments.values() if isinstance(value, str)]
-        else:
-            candidates = [
-                value for value in _strings(dict(call.arguments)) if _URL_SHAPED.match(value)
-            ]
+        try:
+            candidates = _url_candidates(dict(call.arguments), self.every_string)
+        except (ValueError, UnicodeDecodeError) as exc:
+            return GuardResult.deny(
+                "deny_uninspectable",
+                f"{type(self.guard).__name__} could not read an argument as a URL.",
+                detail=str(exc),
+            )
         name = type(self.guard).__name__
         for url in candidates:
             try:
@@ -682,16 +698,25 @@ def normalize_bindings(value: object) -> tuple[GuardBinding, ...]:
 def canonical_configuration(value: Any, _depth: int = 0) -> Any:
     """A deterministic, JSON-ready description of a guard's configuration.
 
-    What ``SecurityPolicy``'s frozen digest records for a guard. Public attributes only
-    (state such as ``_traces`` or ``_lock`` starts with ``_``). A callable is reduced to
-    ``"callable"`` and any attribute whose name says ``secret`` to whether it is set:
-    identity is not stable across processes, and a digest is no place for a secret, the
-    treatment ``has_approver`` gets.
+    What ``SecurityPolicy``'s frozen digest records for a guard, so it is worked out on
+    every call to a frozen policy. A guard with a ``canonical()`` method describes itself;
+    a dataclass by its public fields; any other object by its public attributes, or, when
+    it keeps its settings private (most shipped guards), by one SHA-256 of them worked out
+    the first time and kept on it (:func:`settings_digest`), so a large blast list costs
+    one string per call and later state changes never read as drift. An object with no
+    attributes at all is ``{"type": ..., "opaque": True}``: the digest cannot see its
+    settings, so give it a ``canonical()`` method. A function, method or
+    ``functools.partial`` is reduced to ``"callable"`` and an attribute whose name says
+    ``secret`` to whether it is set: identity is not stable across processes, and a digest
+    is no place for a secret, the treatment ``has_approver`` gets. Bytes are recorded as
+    hex.
     """
-    if _depth > 8:
+    if _depth > 12:
         return type(value).__qualname__
     if value is None or isinstance(value, bool | int | float | str):
         return value
+    if isinstance(value, bytes | bytearray | memoryview):
+        return {"bytes": bytes(value).hex()}
     if isinstance(value, Enum):
         return value.value
     if isinstance(value, PurePath):
@@ -708,19 +733,66 @@ def canonical_configuration(value: Any, _depth: int = 0) -> Any:
         return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
     if isinstance(value, list | tuple):
         return [canonical_configuration(item, _depth + 1) for item in value]
-    is_instance = is_dataclass(value) and not isinstance(value, type)
-    if callable(value) and not is_instance and not hasattr(value, "check_call"):
+    if inspect.isroutine(value) or isinstance(value, functools.partial):
         return "callable"
-    if is_instance:
+    if isinstance(value, type):
+        return {"class": f"{value.__module__}.{value.__qualname__}"}
+    describe = getattr(value, "canonical", None)
+    if callable(describe):
+        return {
+            "type": type(value).__qualname__,
+            "settings": canonical_configuration(describe(), _depth + 1),
+        }
+    return _attributes(value, _depth)
+
+
+def _attributes(value: Any, depth: int) -> dict[str, Any]:
+    """An object as its public attributes (a dataclass's public fields)."""
+    if is_dataclass(value):
         names = [spec.name for spec in dc_fields(value)]
     else:
         names = sorted(vars(value)) if hasattr(value, "__dict__") else []
+    public = [name for name in names if not name.startswith("_")]
     described: dict[str, Any] = {"type": type(value).__qualname__}
-    for name in names:
-        if name.startswith("_"):
-            continue
+    if not public and not is_dataclass(value):
+        # Settings kept in private attributes (most shipped guards): one SHA-256 of them,
+        # worked out the first time and kept, so later state changes are never drift.
+        private = (
+            {name: item for name, item in vars(value).items() if name != _MEMO} if names else {}
+        )
+        if private:
+            described.update(settings_digest(value, private))
+        else:
+            described["opaque"] = True
+        return described
+    for name in public:
         item = getattr(value, name, None)
         described[name] = (
-            bool(item) if "secret" in name.lower() else canonical_configuration(item, _depth + 1)
+            bool(item) if "secret" in name.lower() else canonical_configuration(item, depth + 1)
         )
     return described
+
+
+#: Where :func:`settings_digest` keeps an object's digest.
+_MEMO = "_airlock_settings_digest"
+
+
+def settings_digest(owner: Any, settings: Mapping[str, Any]) -> dict[str, str]:
+    """``settings`` as one SHA-256, worked out once per ``owner`` and kept on it.
+
+    For a guard whose settings are fixed when it is built and kept in private attributes:
+    its ``canonical()`` returns this, so the frozen digest (recomputed on every call) costs
+    one short string however large the settings are (a malware blast list runs to
+    thousands of entries).
+    """
+    cached = owner.__dict__.get(_MEMO)
+    if cached is None:
+        encoded = json.dumps(
+            canonical_configuration(dict(settings)),
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+        cached = {"settings_sha256": hashlib.sha256(encoded).hexdigest()}
+        owner.__dict__[_MEMO] = cached
+    return dict(cached)

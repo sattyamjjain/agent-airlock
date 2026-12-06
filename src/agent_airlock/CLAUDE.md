@@ -93,7 +93,10 @@ src/agent_airlock/
 ├── VALIDATION   validator.py, unknown_args.py, safe_types.py, self_heal.py, handles.py
 ├── guards.py      the call-guard protocol (0.13.0): GuardCall, GuardResult, CallGuard,
 │                  GuardBinding, and as_call_guard's adapter registry (keyed by qualified
-│                  class name, so it imports no guard module); stdlib-only
+│                  class name, so it imports no guard module); stdlib-only at import.
+│                  canonical_configuration describes a guard for the digest: its
+│                  canonical(), a dataclass's public fields, or a memoized SHA-256 of
+│                  private settings (settings_digest)
 ├── policy_file.py a SecurityPolicy / AirlockConfig from a TOML or JSON file (0.13.0):
 │                  values converted by exact type hint, refs only through refs=, PolicyFile
 │                  resolver reloads (state carried by SecurityPolicy._with_guards_of and
@@ -478,12 +481,22 @@ sets: a new gate's return must set it too, or `tests/test_decision_record_0_10_2
 from step 2 on is wrapped in `if not self._shadowed(func_name, context, resolved_policy, X):`;
 `_shadowed` records `{layer, block_reason, rule_id, policy_layer}` on
 `context._shadow_refusals`, clears `_refused_at` and lets the next gate run, except
-`_NEVER_SHADOWED_STEPS` (0 to 1, 2.1, 2.3, 6.5), `_NEVER_SHADOWED_LAYERS`
-(`2:approval_binding`), `_NEVER_SHADOWED_REASONS` and `_NEVER_SHADOWED_RULES` (a changed
-frozen policy, a resolver that failed). A new shadowable gate uses the same wrapper; the
+`_NEVER_SHADOWED_STEPS` (0 to 1, 2.1, 2.3, 3, 4, 4.5, 5 and 6.5: the run's protections and
+the config's own gates), `_NEVER_SHADOWED_LAYERS` (`2:approval_binding`),
+`_NEVER_SHADOWED_REASONS`, `_NEVER_SHADOWED_RULES` (a changed frozen policy, a resolver
+that failed), `_NEVER_SHADOWED_POLICIES` (a delegation chain's own refusal, `DelegationCeiling`),
+`_UNDECIDABLE` (unreadable input: `deny_uninspectable` / `uninspectable_argument` in a
+verdict, violation type or rule) and a step-2 denial of a tool `_would_escalate` (step 2
+denies before it weighs the escalation). A new shadowable gate uses the same wrapper; the
 decision-record test's regex reads it. The gates' `on_blocked` calls are held while
-`_pre_execution` runs (`_HELD_CALLBACKS`, set by `_drive_held` / `_drive_held_async`) and
-released after, tagged `info["shadow"] = True` for a shadowed refusal. The entries reach the
+`_pre_execution`'s own code runs (`_HeldCallbacks.holding()`: active, on the owning thread,
+not yet released; `_drive` / `_drive_async` clear `active` while an approver decides, so a
+call the approver makes reports at once) and released after through
+`_invoke_callback_now`, tagged `info["shadow"] = True` for a shadowed refusal. A gate
+configured to warn (`ToolArgSinkGuard`, `SequenceGuard`, `ActionContradictionGate`,
+`AmplificationBudget`) records its finding through `_record_warning` / `_shadow_guard`;
+`SequenceGuard.record_and_check` and `ActionContradictionGate.check_action` return the
+violation in warn mode for this. The entries reach the
 audit record (`shadow_refusals`, through `_attribution`) and the decision entry
 (`verdict: "warn"`).
 

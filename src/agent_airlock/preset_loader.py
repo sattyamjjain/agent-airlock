@@ -270,6 +270,8 @@ def parse_entry_args(raw: Any, where: str) -> dict[str, Any]:
             value = json.loads(raw, parse_constant=_refuse_constant)
         except json.JSONDecodeError as exc:
             raise PresetParseError(f"{where}: args is not a JSON object: {exc}") from exc
+        except RecursionError as exc:
+            raise PresetParseError(f"{where}: args is nested too deeply to read") from exc
     else:
         raise PresetParseError(f"{where}: args must be a JSON object, not {type(raw).__name__}")
     if not isinstance(value, dict) or not all(
@@ -347,6 +349,11 @@ def _validate_schema(data: dict[str, Any]) -> None:
         raise PresetParseError("``presets`` must be a non-empty list")
     for index, entry in enumerate(presets):
         _validate_entry(entry, index)
+    ids = [entry["id"] for entry in presets]
+    repeated = sorted({ident for ident in ids if ids.count(ident) > 1})
+    if repeated:
+        # compose_preset_factories keys what it built by id: a repeat would replace one.
+        raise PresetParseError(f"entry id(s) {repeated} repeat")
 
 
 def load_yaml_preset(path: Path) -> LoadedPreset:

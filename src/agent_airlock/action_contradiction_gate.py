@@ -292,7 +292,7 @@ class ActionContradictionGate:
         tool_name: str,
         session_key: str,
         args_digest: str | None = None,
-    ) -> None:
+    ) -> ActionContradictionViolation | None:
         """Run all configured detectors against the context; if any
         trips and the tool is a privileged sink, enforce the gate.
 
@@ -332,9 +332,9 @@ class ActionContradictionGate:
             last_kind = (state.last_detector_kind if state is not None else None) or "unknown"
 
         if not tripped:
-            return
+            return None
         if not self._is_privileged_sink(tool_name):
-            return
+            return None
 
         # Privileged sink + tripped session → spend the one-shot grant, under its
         # store's lock (0.10.29). Do NOT clear the sticky flag — the next privileged
@@ -346,7 +346,7 @@ class ActionContradictionGate:
                 session_key=session_key,
                 detector_kind=last_kind,
             )
-            return
+            return None
 
         violation = ActionContradictionViolation(
             message=(
@@ -367,7 +367,7 @@ class ActionContradictionGate:
                 "action_contradiction_gate.violation_warn",
                 **{k: v for k, v in violation.details.items() if v is not None},
             )
-            return
+            return violation
         logger.warning(
             "action_contradiction_gate.violation_block",
             **{k: v for k, v in violation.details.items() if v is not None},

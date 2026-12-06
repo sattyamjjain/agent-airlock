@@ -168,7 +168,8 @@ class TestBeforeDispatch:
         # 0.13.0: a shadowable refusal returns only when shadow mode does not record it.
         returns = re.findall(
             r"^( +)(?:(context\._refused_at = \"[^\"]+\")\n +)?"
-            r"(?:if not self\._shadowed\(func_name, context, resolved_policy, \w+\):\n +)?"
+            r"(?:if not self\._shadowed\(\s*func_name, context, resolved_policy, \w+"
+            r"(?:, \w+=\w+)?\s*\):\n +)?"
             r"return \w+, start_time, context, (\w+_error), None, None$",
             source,
             re.M,

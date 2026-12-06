@@ -107,6 +107,12 @@ def _parse_yaml(text: str) -> dict[str, object]:
     return out
 
 
+#: The fields a pack manifest and each of its preset entries may have (0.13.0: others are
+#: refused, so a typo is not dropped unsigned).
+_MANIFEST_KEYS = frozenset({"pack_id", "version", "description", "primary_source", "presets"})
+_ENTRY_KEYS = frozenset({"factory", "cve_id", "primary_source", "enabled", "args"})
+
+
 def load_manifest(path: Path) -> PackManifest:
     """Load + validate a pack manifest file."""
     if not path.exists():
@@ -115,15 +121,31 @@ def load_manifest(path: Path) -> PackManifest:
     for required in ("pack_id", "version", "primary_source", "presets"):
         if required not in raw:
             raise PackManifestError(f"manifest missing required field {required!r}: {path}")
+    unknown = sorted(set(raw) - _MANIFEST_KEYS)
+    if unknown:
+        # 0.13.0: a misspelt key (`agrs:`) was dropped unsigned and the pack built with
+        # defaults.
+        raise PackManifestError(f"manifest has unknown field(s) {unknown}: {path}")
     presets_raw = raw["presets"]
     if not isinstance(presets_raw, list) or not presets_raw:
         raise PackManifestError(f"manifest 'presets' must be a non-empty list: {path}")
     entries: list[PresetEntry] = []
+    seen: set[str] = set()
     for p in presets_raw:
         if not isinstance(p, dict):
             raise PackManifestError(f"manifest preset entry must be a dict: {p!r}")
         if "factory" not in p:
             raise PackManifestError(f"manifest preset entry missing 'factory': {p!r}")
+        unknown_entry = sorted(set(p) - _ENTRY_KEYS)
+        if unknown_entry:
+            raise PackManifestError(
+                f"manifest preset entry has unknown field(s) {unknown_entry}: {p!r}"
+            )
+        if str(p["factory"]) in seen:
+            # 0.13.0: an installed pack keys what it built by factory, so a second entry
+            # would replace the first without a word.
+            raise PackManifestError(f"manifest names factory {p['factory']!r} twice: {path}")
+        seen.add(str(p["factory"]))
         enabled = p.get("enabled", True)
         if not isinstance(enabled, bool):
             raise PackManifestError(f"manifest preset entry 'enabled' must be true or false: {p!r}")

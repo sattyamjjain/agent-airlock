@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, is_dataclass
 from dataclasses import fields as dc_fields
 from datetime import datetime
 from enum import Enum
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from ._log import structlog
@@ -450,49 +451,56 @@ class AgentIdentity:
         return role in self.roles
 
 
-#: Fields whose objects may hold run state, kept across a policy-file reload when their
-#: settings did not change (``SecurityPolicy._with_guards_of``, 0.13.0).
+#: Guard fields whose objects hold run state (sequence traces, contradiction signals, an
+#: effect store, an amplification budget's identity, which keys the run ledgers), kept
+#: across a policy-file reload when every setting is provably the same
+#: (``SecurityPolicy._with_guards_of``, 0.13.0). Other guards keep no state, so a reload
+#: builds them fresh.
 _STATEFUL_FIELDS: tuple[str, ...] = (
-    "capability_policy",
-    "model_tier_budget",
     "sequence_guard",
     "action_contradiction_gate",
-    "deserialization_guard",
-    "tool_arg_sink_guard",
-    "argument_secret_guard",
-    "trace_redaction",
-    "amplification_budget",
-    "data_flow_policy",
-    "run_guard",
-    "shell_command_policy",
     "effect_guard",
+    "amplification_budget",
 )
+
+#: Values compared by equality when deciding whether a guard's settings changed.
+_PLAIN = (str, int, float, bool, bytes, type(None), Enum, PurePath)
 
 
 def _same_settings(mine: Any, theirs: Any) -> bool:
-    """Whether two guards (or bindings) are configured alike: the same type and the same
-    public settings, callables compared by identity (``canonical_configuration`` alone
-    reads every callable as the same)."""
-    if type(mine) is not type(theirs):
+    """Whether two guards are provably configured alike: the same dataclass type and every
+    public field the same object or equal plain data. Anything it cannot compare that way
+    (a value of another type, a secret it cannot see) counts as changed, so a reload
+    builds a fresh guard rather than keep a stale one."""
+    if type(mine) is not type(theirs) or not is_dataclass(mine):
         return False
-    if canonical_configuration(mine) != canonical_configuration(theirs):
-        return False
-    return _callables(mine) == _callables(theirs)
+    return all(
+        _same_value(getattr(mine, spec.name), getattr(theirs, spec.name))
+        for spec in dc_fields(mine)
+        if not spec.name.startswith("_")
+    )
 
 
-def _callables(value: Any) -> list[int]:
-    """The ids of the callables among ``value``'s public attributes, one level down."""
-    names = [spec.name for spec in dc_fields(value)] if is_dataclass(value) else sorted(vars(value))
-    found = []
-    for name in names:
-        if name.startswith("_"):
-            continue
-        item = getattr(value, name, None)
-        if callable(item) and not isinstance(item, type) and not hasattr(item, "check_call"):
-            found.append(id(item))
-        elif hasattr(item, "check_call"):
-            found.extend(_callables(item))
-    return found
+def _same_value(mine: Any, theirs: Any, depth: int = 0) -> bool:
+    if mine is theirs:
+        return True
+    if depth > 8 or type(mine) is not type(theirs):
+        return False
+    if isinstance(mine, _PLAIN):
+        return bool(mine == theirs)
+    if isinstance(mine, re.Pattern):
+        return bool(mine.pattern == theirs.pattern and mine.flags == theirs.flags)
+    if isinstance(mine, list | tuple):
+        return len(mine) == len(theirs) and all(
+            _same_value(a, b, depth + 1) for a, b in zip(mine, theirs, strict=True)
+        )
+    if isinstance(mine, frozenset | set):
+        return all(isinstance(item, _PLAIN) for item in mine | theirs) and mine == theirs
+    if isinstance(mine, Mapping):
+        return mine.keys() == theirs.keys() and all(
+            _same_value(mine[key], theirs[key], depth + 1) for key in mine
+        )
+    return False
 
 
 #: Guard fields the digest describes through ``guards.canonical_configuration`` (0.13.0). The
@@ -1453,10 +1461,12 @@ class SecurityPolicy:
         return not subset_problems(self, parent)
 
     def _with_guards_of(self, previous: SecurityPolicy) -> SecurityPolicy:
-        """Take ``previous``'s guard objects wherever their settings equal this policy's
-        (0.13.0, a policy file reload), so their run state (sequence traces, contradiction
-        signals, effect stores, a custom guard's own) carries over. Returns ``self``, which
-        must not be frozen yet: the guards it takes describe the same digest.
+        """Take ``previous``'s stateful guard objects (``_STATEFUL_FIELDS``) wherever their
+        settings provably equal this policy's (0.13.0, a policy file reload), so sequence
+        traces, contradiction signals and effect stores carry over. A call guard from
+        ``refs`` is the same object in both, so its own state carries anyway; a guard built
+        from a preset or table keeps none. Returns ``self``, which must not be frozen yet:
+        the guards it takes describe the same digest.
         """
         if self.is_frozen():
             raise PolicyMutationError("_with_guards_of runs before freeze()")
@@ -1464,13 +1474,6 @@ class SecurityPolicy:
             mine, theirs = getattr(self, name), getattr(previous, name)
             if mine is not None and theirs is not None and _same_settings(mine, theirs):
                 setattr(self, name, theirs)
-        kept = {binding.id: binding for binding in previous.guards}
-        self.guards = tuple(
-            kept[binding.id]
-            if binding.id in kept and _same_settings(binding, kept[binding.id])
-            else binding
-            for binding in self.guards
-        )
         return self
 
     def _adopt_state(self, previous: SecurityPolicy) -> None:

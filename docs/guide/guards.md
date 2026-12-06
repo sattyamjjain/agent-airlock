@@ -93,5 +93,10 @@ Nineteen presets return a `PresetBundle` whose `attach(policy)` binds their guar
 
 ## The policy digest
 
-`guards` joins the frozen policy digest when it is not empty, so a guard removed after
-`freeze()` fails `verify_frozen()`. A delegated policy keeps its parent's guards.
+`guards` joins the frozen policy digest when it is not empty, so a guard removed or swapped
+for a differently configured one after `freeze()` fails `verify_frozen()`. A guard is
+described by its `canonical()` method when it has one, a dataclass by its public fields,
+and a guard that keeps its settings in private attributes (most shipped guards) by one
+SHA-256 of them, worked out once. A guard with no attributes at all is recorded as opaque:
+give it a `canonical()` method so the digest can see its settings. A delegated policy
+keeps its parent's guards.

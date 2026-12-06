@@ -290,17 +290,32 @@ class TestReload:
         os.utime(path, ns=(2, 2))
         assert run_sql(sql="select 1")["block_reason"] == "rate_limit"
 
-    def test_an_unchanged_guard_keeps_its_object(self, tmp_path: Path) -> None:
+    def test_a_stateful_guard_keeps_its_object_and_a_ref_guard_is_the_same(
+        self, tmp_path: Path
+    ) -> None:
+        text = BASE + (
+            '\n[sequence_guard]\nmode = "declared"\naction = "block"\n'
+            'dag = { "__entry__" = ["run_sql"], run_sql = [] }\n'
+        )
+        path = _write(tmp_path, text)
+        resolver = self._resolver(path)
+        before = resolver.policy
+        _write(tmp_path, text.replace('"remember"]', '"remember", "search"]'))
+        os.utime(path, ns=(3, 3))
+        after = resolver(None)
+        assert after is not None and after is not before
+        assert after.sequence_guard is before.sequence_guard
+        assert after.guards[1].guard is before.guards[1].guard
+        after.verify_frozen()
+
+    def test_a_stateless_guard_is_built_fresh(self, tmp_path: Path) -> None:
         path = _write(tmp_path, BASE)
         resolver = self._resolver(path)
         before = resolver.policy
         _write(tmp_path, BASE.replace('"remember"]', '"remember", "search"]'))
-        os.utime(path, ns=(3, 3))
+        os.utime(path, ns=(9, 9))
         after = resolver(None)
-        assert after is not None and after is not before
-        assert after.tool_arg_sink_guard is before.tool_arg_sink_guard
-        assert after.guards[1] is before.guards[1]
-        after.verify_frozen()
+        assert after is not None and after.tool_arg_sink_guard is not before.tool_arg_sink_guard
 
     def test_a_changed_guard_is_rebuilt(self, tmp_path: Path) -> None:
         path = _write(tmp_path, BASE)

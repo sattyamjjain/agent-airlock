@@ -88,11 +88,11 @@ class PolicyFileError(AirlockError):
 
 
 class _Unresolved(Exception):
-    """A ``{ ref = ... }`` met while checking a file with no refs to look it up in."""
+    """``{ ref = ... }`` values met while checking a file with no refs to look them up in."""
 
-    def __init__(self, name: str) -> None:
-        super().__init__(name)
-        self.name = name
+    def __init__(self, *names: str) -> None:
+        super().__init__(*names)
+        self.names = names
 
 
 # -----------------------------------------------------------------------------
@@ -269,7 +269,10 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
         )
     if info.st_size > MAX_FILE_BYTES:
         raise PolicyFileError(f"{path}: over {MAX_FILE_BYTES} bytes")
-    raw = path.read_bytes()
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise PolicyFileError(f"{path}: cannot read: {exc.strerror or exc}") from exc
     suffix = path.suffix.lower()
     try:
         if suffix == ".toml":
@@ -284,9 +287,14 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
             raise PolicyFileError(f"{path}: a policy file is .toml or .json")
     except (tomllib.TOMLDecodeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise PolicyFileError(f"{path}: does not parse: {exc}") from exc
+    except RecursionError as exc:
+        raise PolicyFileError(f"{path}: nested too deeply to read") from exc
     if not isinstance(document, dict):
         raise PolicyFileError(f"{path}: the document is not a table")
-    _finite(document, str(path))
+    try:
+        _finite(document, str(path))
+    except RecursionError as exc:
+        raise PolicyFileError(f"{path}: nested too deeply to read") from exc
     return document, hashlib.sha256(raw).hexdigest()
 
 
@@ -316,6 +324,17 @@ def _resolve(value: Any, refs: Mapping[str, Any] | None, where: str) -> Any:
         return {key: _resolve(item, refs, f"{where}.{key}") for key, item in value.items()}
     if isinstance(value, list):
         return [_resolve(item, refs, f"{where}[{i}]") for i, item in enumerate(value)]
+    return value
+
+
+def _unwrap(value: Any) -> Any:
+    """``value`` with every resolved ref replaced by its object (a preset's ``args``)."""
+    if isinstance(value, _Ref):
+        return value.target
+    if isinstance(value, dict):
+        return {key: _unwrap(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_unwrap(item) for item in value]
     return value
 
 
@@ -356,7 +375,7 @@ def _convert(value: Any, hint: Any, where: str) -> Any:
     if origin in (typing.Union, types.UnionType):
         return _convert_union(value, typing.get_args(hint), where)
     if origin is Literal:
-        if value in typing.get_args(hint) and type(value) in (str, int, bool):
+        if any(type(value) is type(arg) and value == arg for arg in typing.get_args(hint)):
             return value
         raise PolicyFileError(f"{where}: {value!r} is not one of {list(typing.get_args(hint))}")
     if hint is type(None):
@@ -475,11 +494,18 @@ def _parameters(cls: type) -> dict[str, Any]:
     if cls not in _HINTS:
         import inspect
 
-        hints = typing.get_type_hints(cls.__init__)  # type: ignore[misc]  # the class's own
+        try:
+            hints = typing.get_type_hints(cls.__init__)  # type: ignore[misc]  # the class's own
+        except Exception as exc:  # noqa: BLE001 - an unreadable hint is a build failure
+            raise PolicyFileError(
+                f"{cls.__name__}: its parameters' types cannot be read ({type(exc).__name__}); "
+                'give it as { ref = "name" }'
+            ) from exc
         _HINTS[cls] = {
             name: hints.get(name, Any)
-            for name in inspect.signature(cls).parameters
+            for name, param in inspect.signature(cls).parameters.items()
             if not name.startswith("_")
+            and param.kind not in (param.VAR_POSITIONAL, param.VAR_KEYWORD)
         }
     return _HINTS[cls]
 
@@ -503,9 +529,16 @@ def _construct(
     if unknown:
         raise PolicyFileError(f"{where}: unknown key(s) {unknown}; it takes {sorted(params)}")
     kwargs = {}
+    unresolved: list[str] = []
     for name, raw in table.items():
-        value = raw if resolved else _resolve(raw, refs, f"{where}.{name}")
+        try:
+            value = raw if resolved else _resolve(raw, refs, f"{where}.{name}")
+        except _Unresolved as missing:
+            unresolved.extend(missing.names)  # a check: keep reading the other keys
+            continue
         kwargs[name] = _convert(value, params[name], f"{where}.{name}")
+    if unresolved:
+        raise _Unresolved(*unresolved)
     try:
         return cls(**kwargs)
     except (TypeError, ValueError) as exc:
@@ -563,12 +596,13 @@ def _section(
 ) -> None:
     try:
         if set(table) == {"ref"}:
-            build.kwargs[name] = _resolve(dict(table), refs, name)
-            build.kwargs[name] = build.kwargs[name].target
+            if not isinstance(table["ref"], str):
+                raise PolicyFileError(f"{name}: ref names a ref with a string")
+            build.kwargs[name] = _resolve(dict(table), refs, name).target
         else:
             build.kwargs[name] = _construct(_section_classes()[name], table, name, refs=refs)
     except _Unresolved as missing:
-        build.unresolved.append(missing.name)
+        build.unresolved.extend(missing.names)
 
 
 def _guard_bindings(
@@ -595,7 +629,12 @@ def _guard_bindings(
             bindings.append(_bind(GuardBinding, target, entry.id or "", overrides, where))
             continue
         try:
-            bundle = build_preset(str(entry.preset), entry.args)
+            args = _unwrap(_resolve(entry.args, refs, f"{where}.args")) if entry.args else None
+        except _Unresolved as missing:
+            build.unresolved.extend(missing.names)
+            continue
+        try:
+            bundle = build_preset(str(entry.preset), args)
         except PresetBuildError as exc:
             raise PolicyFileError(f"{where}: {exc}") from exc
         if not isinstance(bundle, PresetBundle) or not (bundle.fields or _has_guards(bundle)):
@@ -655,7 +694,7 @@ def _build(document: PolicyDocument, refs: Mapping[str, Any] | None) -> _Build:
                     _construct(StandingGrant, table, f"standing_grants[{index}]", refs=refs)
                 )
             except _Unresolved as missing:
-                build.unresolved.append(missing.name)
+                build.unresolved.extend(missing.names)
         build.kwargs["standing_grants"] = grants
     if document.guards:
         build.kwargs["guards"] = tuple(_guard_bindings(document.guards, refs, build))
@@ -724,8 +763,8 @@ def load_policy_file(
     file_path = Path(path)
     raw, digest = _read(file_path)
     document = _parse(raw, str(file_path))
-    build = _build(document, refs or {})
     try:
+        build = _build(document, refs or {})
         policy = SecurityPolicy(**build.kwargs)
         if previous is not None:
             policy = policy._with_guards_of(previous)
@@ -733,9 +772,11 @@ def load_policy_file(
             policy = policy.freeze()
         if previous is not None:
             policy._adopt_state(previous)
-    except (TypeError, ValueError) as exc:
-        raise PolicyFileError(f"{file_path}: {exc}") from exc
-    config = _config(document.airlock, str(file_path))
+        config = _config(document.airlock, str(file_path))
+    except PolicyFileError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a file that cannot build is a PolicyFileError
+        raise PolicyFileError(f"{file_path}: {type(exc).__name__}: {exc}") from exc
     logger.info("policy_file_loaded", path=str(file_path), sha256=digest)
     return LoadedPolicy(policy=policy, config=config, path=file_path, sha256=digest)
 
@@ -773,11 +814,14 @@ def check_policy_file(path: str | Path) -> PolicyCheck:
         build = _build(document, None)
         _config(document.airlock, str(file_path))
         refs = tuple(sorted(set(build.unresolved)))
-        policy_digest = None
-        if not refs:
-            policy_digest = SecurityPolicy(**build.kwargs)._compute_policy_digest()
-    except (PolicyFileError, TypeError, ValueError) as exc:
+        # Built even when refs are missing, without them, so the scalar fields and every
+        # section that resolved are checked as a load would check them.
+        built = SecurityPolicy(**build.kwargs)
+        policy_digest = None if refs else built._compute_policy_digest()
+    except PolicyFileError as exc:
         return PolicyCheck(False, (str(exc),), (), None, digest)
+    except Exception as exc:  # noqa: BLE001 - whatever stops a build makes the file invalid
+        return PolicyCheck(False, (f"{file_path}: {type(exc).__name__}: {exc}",), (), None, digest)
     return PolicyCheck(True, (), refs, policy_digest, digest)
 
 
@@ -794,7 +838,8 @@ class PolicyFile:
     builds the new policy, carries state over from the old one and swaps it in under a
     lock. A file that no longer loads keeps the last good policy and logs an error, or,
     with ``on_reload_error="deny"``, refuses every call until it loads again (the
-    resolver returns None, which ``@Airlock`` refuses). The first load must succeed.
+    resolver raises ``PolicyFileError``, which ``@Airlock`` refuses as
+    ``policy_resolver_error``). The first load must succeed.
 
     Attributes:
         path: The file.
@@ -857,7 +902,7 @@ class PolicyFile:
             self._loaded = load_policy_file(
                 self.path, refs=self._refs, previous=self._loaded.policy
             )
-        except PolicyFileError as exc:
+        except Exception as exc:  # noqa: BLE001 - any failed reload is a broken file
             self._broken = True
             logger.error(
                 "policy_file_reload_failed",
@@ -879,7 +924,12 @@ class PolicyFile:
                 if self._file_stamp() != self._stamp:
                     self._reload_locked()
             if self._broken and self._on_error == "deny":
-                return None
+                # Raised rather than None: the refusal then reads "the policy resolver
+                # failed (PolicyFileError)" instead of a hint about returning a policy.
+                raise PolicyFileError(
+                    f"{self.path}: the policy file did not load; every call is refused until "
+                    "it does (on_reload_error='deny')"
+                )
             return self._loaded.policy
 
 

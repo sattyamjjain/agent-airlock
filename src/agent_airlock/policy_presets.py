@@ -175,6 +175,9 @@ class PresetMeta:
 
 
 _PRESET_REGISTRY: dict[str, PresetMeta] = {}
+#: The factory each registered name builds (0.13.0): ``build_preset`` calls these, never
+#: a module attribute looked up by name.
+_PRESET_FACTORIES: dict[str, Callable[..., Any]] = {}
 
 _PresetFactory = TypeVar("_PresetFactory", bound=Callable[..., Any])
 
@@ -182,6 +185,7 @@ _PresetFactory = TypeVar("_PresetFactory", bound=Callable[..., Any])
 def _register(func: Callable[..., Any], surface: str, attaches: bool, use_instead: str) -> None:
     doc = inspect.getdoc(func) or ""
     summary = doc.splitlines()[0] if doc else ""
+    _PRESET_FACTORIES[func.__name__] = func
     _PRESET_REGISTRY[func.__name__] = PresetMeta(
         preset_id=func.__name__,
         factory_name=func.__name__,
@@ -333,8 +337,8 @@ class PresetBundle(dict[str, Any]):
     ) -> SecurityPolicy:
         """A copy of ``policy`` with this preset's guards added.
 
-        The copy is a new policy: rate-limit buckets and other runtime state start fresh,
-        so attach presets before serving. A frozen policy gives a frozen copy.
+        The copy keeps ``policy``'s runtime state (revoked grants, rate-limit buckets,
+        amplification ledgers). A frozen policy gives a frozen copy.
 
         Args:
             policy: The policy to extend; it is not changed.
@@ -352,6 +356,11 @@ class PresetBundle(dict[str, Any]):
         """
         if not self._guards and not self._fields:
             raise PresetNotAttachable(self.preset_id, self.surface, self.use_instead)
+        if tools is not None and self._fields:
+            raise ValueError(
+                f"preset {self.preset_id!r} sets {sorted(self._fields)}, which apply to every "
+                "tool; narrow them with the preset's own tools= argument, not attach(tools=)"
+            )
         changes: dict[str, Any] = {}
         for name, value in self._fields.items():
             current = getattr(policy, name)
@@ -380,9 +389,15 @@ class PresetBundle(dict[str, Any]):
 
 
 def _policy_with(policy: SecurityPolicy, changes: Mapping[str, Any]) -> SecurityPolicy:
-    """A new policy: ``policy``'s public fields with ``changes``, frozen if it was."""
+    """A new policy: ``policy``'s public fields with ``changes``, frozen if it was, and its
+    runtime state carried over (``_adopt_state``): revoked standing grants stay revoked,
+    rate-limit buckets and amplification ledgers stay spent. Until the 0.13.0 review a
+    revoked grant came back to life in the copy."""
     copy = SecurityPolicy(**{**policy._public_kwargs(), **changes})
-    return copy.freeze() if policy.is_frozen() else copy
+    if policy.is_frozen():
+        copy = copy.freeze()
+    copy._adopt_state(policy)
+    return copy
 
 
 def _bind(preset_id: str, *guards: Any, names: Sequence[str] = ()) -> tuple[GuardBinding, ...]:
@@ -469,7 +484,7 @@ def build_preset(name: str, args: Mapping[str, Any] | None = None) -> Any:
     meta = _PRESET_REGISTRY.get(name)
     if meta is None:
         raise PresetBuildError(f"unknown factory {name!r}: no @preset factory has that name")
-    factory = globals()[meta.factory_name]
+    factory = _PRESET_FACTORIES[meta.factory_name]
     if args is None:
         args = {}
     if not isinstance(args, Mapping) or not all(isinstance(key, str) for key in args):

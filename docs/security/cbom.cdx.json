@@ -299,6 +299,9 @@
             "location": "src/agent_airlock/effect_guard.py"
           },
           {
+            "location": "src/agent_airlock/guards.py"
+          },
+          {
             "location": "src/agent_airlock/honeypot.py"
           },
           {
