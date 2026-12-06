@@ -58,8 +58,10 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   (`tests/CLAUDE.md`).
 - `security` — bandit (`-c pyproject.toml`), a CycloneDX SBOM of the CI environment (a
   workflow artifact), and since 0.12.1 a **blocking** `pip-audit` of the closures users
-  install, `.[all]` and `.[crewai]`, each in a clean venv (it replaced `safety`, which ran
-  with `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
+  install, `.[all]` and `.[crewai]`: each installed in a clean venv, frozen without
+  agent-airlock itself, and audited `--strict --no-deps --disable-pip` by a pip-audit in its
+  own venv, so nothing is skipped silently (it replaced `safety`, which ran with
+  `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
   comment giving the reason and a review date.
 - `version-tag-guard` (pushes to `main` only) — `check_version_tagged.py`,
   `check_changelog_heading.py`, `check_registry_parity.py`, and (0.12.1)
@@ -68,9 +70,11 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
 
 `publish.yml` (on a published release) adds `check_benchmark_freshness.py --release`,
 `check_registry_parity.py --distance-only`, a GitHub-description drift check and
-`twine check`, then (0.12.1) builds a CycloneDX SBOM of the wheel installed in a clean venv
-plus `SHA256SUMS` of `dist/`, and a separate `release-assets` job, the only one holding
-`contents: write`, attaches both to the GitHub release after the PyPI upload. Every action
+`twine check`, then (0.12.1) hands `dist/` to a separate `release-assets` job, which runs
+only after the PyPI upload, holds the only `contents: write`, builds a CycloneDX SBOM of the
+wheel installed in a clean venv (`cyclonedx-bom` pinned to an exact version) plus
+`SHA256SUMS`, and attaches both to the GitHub release. The publishing job itself installs
+nothing beyond `build` and `twine`: it holds `id-token: write`. Every action
 in every workflow is pinned to a commit SHA with its tag in a comment (Dependabot updates
 both), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
 Actions; `security-extended`) and `scorecard.yml` (OpenSSF Scorecard, results published)

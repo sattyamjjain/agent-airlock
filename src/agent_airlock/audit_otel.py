@@ -243,7 +243,11 @@ class OTelAuditExporter:
             # mapping: export the placeholder, never the stub or the raw value.
             if redacted is None or policy is None:
                 return raw
-            got = redacted.get(name, raw)
+            if name not in redacted:
+                # to_dict leaves out only None, [] and {}; anything else missing from the
+                # redacted record is exported as the placeholder, never the raw value.
+                return raw if raw is None or raw == [] or raw == {} else policy.placeholder
+            got = redacted[name]
             if isinstance(got, Mapping):
                 return policy.placeholder
             return got

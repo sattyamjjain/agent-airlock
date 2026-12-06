@@ -3453,7 +3453,7 @@ class Airlock:
             from .sandbox import execute_in_sandbox_async
         except ImportError:
             validated_func = self._without_sandbox_module(func)
-            if inspect.iscoroutinefunction(func):
+            if is_coroutine_function(func):
                 return await validated_func(*args, **kwargs)  # type: ignore[misc, no-any-return]
             return validated_func(*args, **kwargs)  # pragma: no cover - defensive code
 

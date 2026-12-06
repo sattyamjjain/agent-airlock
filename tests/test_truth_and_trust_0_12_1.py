@@ -204,7 +204,9 @@ def test_the_local_servers_answer_requests(tmp_path: Path, argv: list[str], bann
     import subprocess
     import urllib.request
 
-    env = {**os.environ, "AIRLOCK_AUDIT_LOG_PATH": str(tmp_path / "audit.json")}
+    log = tmp_path / "audit.json"
+    log.write_text("", encoding="utf-8")
+    env = {**os.environ, "AIRLOCK_AUDIT_LOG_PATH": str(log)}
     proc = subprocess.Popen(  # noqa: S603 - fixed argv, test only
         [sys.executable, "-m", "agent_airlock.cli", *argv],
         cwd=tmp_path,
@@ -317,3 +319,121 @@ class TestReviewFollowUps:
 
         snap = build_snapshot([{"tool_name": "t", "agent_id": "a", "verdict": "garbled"}])
         assert {e.verdict for e in snap.edges} == {"warn"}
+
+
+class TestTomlTyposAreRefused:
+    """A typo or an unknown value used to be logged and ignored, weakening the setting."""
+
+    def _load(self, tmp_path: Path, body: str) -> Any:
+        return TestTomlSettingsKeepTheirTypes._load(tmp_path, body)
+
+    def test_a_misspelled_nested_key_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match=r"\[airlock.network\].*allow_egres"):
+            self._load(tmp_path, "[airlock.network]\nallow_egres = false\n")
+
+    def test_a_misspelled_top_level_key_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="mask_secret"):
+            self._load(tmp_path, "mask_secret = true\n")
+
+    def test_an_unknown_capability_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="DANGERUS"):
+            self._load(tmp_path, '[airlock.capabilities]\nrequire_sandbox_for = ["DANGERUS"]\n')
+
+    def test_an_unknown_unknown_args_mode_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="unknown_args"):
+            self._load(tmp_path, 'unknown_args = "blok"\n')
+
+    def test_the_environment_variable_is_checked_too(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from agent_airlock import AirlockConfig
+
+        monkeypatch.setenv("AIRLOCK_UNKNOWN_ARGS", "blok")
+        with pytest.raises(ValueError, match="AIRLOCK_UNKNOWN_ARGS"):
+            AirlockConfig()
+
+    def test_a_non_finite_number_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="max_error_rate"):
+            self._load(tmp_path, "[airlock.anomaly]\nmax_error_rate = nan\n")
+
+
+class TestTheEncodeCheckIsExact:
+    """Review follow-up: a shared container was measured at its first visit's depth."""
+
+    def test_the_order_of_shared_containers_does_not_change_the_answer(self) -> None:
+        from agent_airlock._nesting import MAX_ENCODE_DEPTH, encode_problem
+
+        inner = _nested(MAX_ENCODE_DEPTH - 12)
+        wrapper: Any = inner
+        for _ in range(100):
+            wrapper = [wrapper]
+        assert encode_problem([wrapper, inner]) is not None
+        assert encode_problem([inner, wrapper]) is not None
+
+    def test_a_shared_container_that_would_explode_is_refused_quickly(self) -> None:
+        from agent_airlock._nesting import encode_problem
+
+        node: Any = ["leaf"]
+        for _ in range(40):
+            node = [node, node]
+        problem = encode_problem(node)
+        assert problem is not None and "values" in problem
+
+    def test_a_cycle_is_left_to_json(self) -> None:
+        from agent_airlock._nesting import encode_problem
+
+        loop: list[Any] = []
+        loop.append(loop)
+        assert encode_problem(loop) is None
+
+
+class TestTheLegacyCoroutineMarkerCountsEverywhere:
+    def test_a_callable_carrying_asyncios_marker_is_a_coroutine_function(self) -> None:
+        import asyncio
+
+        from agent_airlock._coro import is_coroutine_function
+
+        def legacy() -> None:
+            return None
+
+        legacy._is_coroutine = asyncio.coroutines._is_coroutine  # type: ignore[attr-defined]
+        assert is_coroutine_function(legacy) is True
+
+
+class TestTheConsoleNoticesRotationAndBadLines:
+    def test_a_rotated_log_is_read_from_the_start(self, tmp_path: Path) -> None:
+        import json as _json
+
+        from agent_airlock.cli.console import ConsoleState
+
+        log = tmp_path / "audit.jsonl"
+        log.write_text(
+            "".join(
+                _json.dumps({"tool_name": f"old{i}", "blocked": False}) + "\n" for i in range(5)
+            )
+        )
+        state = ConsoleState(audit_log_path=log)
+        assert state.ingest_jsonl() == 5
+        rotated = tmp_path / "rotated.jsonl"
+        rotated.write_text(
+            "".join(_json.dumps({"tool_name": f"new{i}", "blocked": True}) + "\n" for i in range(8))
+        )
+        rotated.replace(log)  # a new inode at the same path, larger than the old offset
+        assert state.ingest_jsonl() == 8
+        assert sum(v.verdict == "block" for v in state.last_verdicts) == 8
+
+    def test_unreadable_lines_are_counted_not_dropped(self, tmp_path: Path) -> None:
+        from agent_airlock.cli.console import ConsoleState
+
+        log = tmp_path / "audit.jsonl"
+        log.write_bytes(b'{"tool_name": "t", "blocked": false}\n{not json\n\xff\xfe\n')
+        state = ConsoleState(audit_log_path=log)
+        assert state.ingest_jsonl() == 1
+        assert state.unreadable_lines == 2
+        assert state.snapshot()["unreadable_lines"] == 2
+
+    def test_a_missing_log_is_an_error_not_an_empty_view(self, tmp_path: Path) -> None:
+        from agent_airlock.cli.console import main as console_main
+        from agent_airlock.cli.graph import main as graph_main
+
+        missing = str(tmp_path / "nope.jsonl")
+        assert console_main(["--no-tui", "--audit-log", missing]) == 2
+        assert graph_main(["serve", "--port", "0", "--audit-log", missing]) == 2

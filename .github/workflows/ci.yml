@@ -330,12 +330,24 @@ jobs:
       # [crewai], which [all] leaves out. pip-audit's 0.12.1 run found [all] resolving
       # pydantic-ai 2.31.1 with ten advisories. To accept a finding, add
       # `--ignore-vuln <ID>` here with a comment giving the reason and a review date.
+      #
+      # pip-audit runs from its own venv against a frozen list of exactly what the extra
+      # installed (agent-airlock itself excluded), with --strict, so a dependency it cannot
+      # audit fails the step instead of being skipped, and its own dependencies never shape
+      # what is audited.
       - name: Audit the dependency closure users install
         run: |
+          set -euo pipefail
+          python -m venv /tmp/auditor
+          /tmp/auditor/bin/pip install --quiet pip-audit
           for extra in all crewai; do
             python -m venv "/tmp/audit-$extra"
-            "/tmp/audit-$extra/bin/pip" install --quiet ".[$extra]" pip-audit
-            "/tmp/audit-$extra/bin/pip-audit" --skip-editable --progress-spinner off
+            "/tmp/audit-$extra/bin/pip" install --quiet -e ".[$extra]"
+            "/tmp/audit-$extra/bin/pip" freeze --exclude agent-airlock --exclude-editable \
+              > "/tmp/audit-$extra.txt"
+            echo "auditing $(wc -l < "/tmp/audit-$extra.txt") pinned packages for [$extra]"
+            /tmp/auditor/bin/pip-audit --strict --no-deps --disable-pip \
+              -r "/tmp/audit-$extra.txt" --progress-spinner off
           done
 
       - name: Generate SBOM

@@ -22,8 +22,16 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     # Without --audit-log, read the log @Airlock writes by default (until 0.12.1 the
     # command raised "exactly one of jsonl_path / in_memory must be provided").
     default_log = os.environ.get("AIRLOCK_AUDIT_LOG_PATH") or "airlock_audit.json"
+    log_path = Path(args.audit_log or default_log)
+    if not log_path.is_file():
+        # A missing log served an empty graph with no message (0.12.1).
+        print(
+            f"airlock graph: no audit log at {log_path}; pass --audit-log PATH",
+            file=sys.stderr,
+        )
+        return 2
     httpd = serve(
-        jsonl_path=Path(args.audit_log or default_log),
+        jsonl_path=log_path,
         host=args.host,
         port=args.port,
     )

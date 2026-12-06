@@ -91,7 +91,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .._nesting import MAX_ENCODE_DEPTH, nesting_exceeds
+from .._nesting import encode_problem
 from ..exceptions import AirlockError
 
 __all__ = [
@@ -151,10 +151,11 @@ class _NotCanonical(ValueError):
 
 
 def _encode(value: Any) -> str:
-    if nesting_exceeds(value):
+    problem = encode_problem(value)
+    if problem is not None:
         # Checked explicitly since 0.12.1: from Python 3.14 json.dumps no longer raises
         # RecursionError at this depth, so the verdict depended on the interpreter.
-        raise _NotCanonical(f"tool definition nests more than {MAX_ENCODE_DEPTH} levels deep")
+        raise _NotCanonical(f"tool definition {problem}")
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
     except (TypeError, ValueError, RecursionError) as exc:

@@ -40,7 +40,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .._log import structlog
-from .._nesting import MAX_ENCODE_DEPTH, nesting_exceeds
+from .._nesting import encode_problem
 from ..exceptions import AirlockError
 from ..safe_types import _METADATA_HOSTNAMES
 
@@ -89,9 +89,10 @@ def _canonicalize_manifest(manifest: dict[str, Any]) -> bytes:
     """
     if not isinstance(manifest, Mapping):
         raise ToolManifestUnreadable(reason="manifest is not a mapping")
-    if nesting_exceeds(manifest):
+    problem = encode_problem(manifest)
+    if problem is not None:
         # Explicit since 0.12.1, so Python 3.14+ refuses at the same depth as 3.13.
-        raise ToolManifestUnreadable(reason=f"manifest nests more than {MAX_ENCODE_DEPTH} levels")
+        raise ToolManifestUnreadable(reason=f"manifest {problem}")
     try:
         return json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     except (TypeError, ValueError, RecursionError) as exc:

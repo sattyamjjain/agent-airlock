@@ -14,10 +14,11 @@ SHA-256) raises ``ValueError`` at construction; it is never read as its default.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -263,11 +264,12 @@ class AirlockConfig:
             try:
                 self.unknown_args = UnknownArgsMode(env_mode)
             except ValueError:
-                logger.warning(
-                    "invalid_unknown_args_env",
-                    value=env_mode,
-                    valid_values=[m.value for m in UnknownArgsMode],
-                )
+                # Until 0.12.1 a typo (``blok``) logged a warning and kept the default,
+                # which strips ghost arguments instead of blocking them.
+                raise ValueError(
+                    f"AIRLOCK_UNKNOWN_ARGS={env_mode!r} is not one of "
+                    f"{[m.value for m in UnknownArgsMode]}"
+                ) from None
 
         # Legacy: AIRLOCK_STRICT_MODE still works but is deprecated. AIRLOCK_UNKNOWN_ARGS wins
         # when both are set: until 0.10.16 the legacy variable was applied second, so
@@ -457,14 +459,10 @@ class AirlockConfig:
             "withhold_unmaskable_output",
         }
 
-        # SECURITY: Warn about unknown keys (likely typos)
-        unknown_keys = set(data.keys()) - known_keys
-        if unknown_keys:
-            logger.warning(
-                "unknown_config_keys",
-                unknown_keys=sorted(unknown_keys),
-                hint="These keys will be ignored. Check for typos.",
-            )
+        # An unknown key is refused (0.12.1): it is a typo or a setting this version does not
+        # have, and until then it was logged and ignored, so ``mask_secret = true`` or a
+        # setting from a newer release read as protection that did not exist.
+        _reject_unknown_keys("[airlock]", data, known_keys)
 
         # Boolean fields
         for key in (
@@ -484,15 +482,17 @@ class AirlockConfig:
 
         # V0.4.0: Parse unknown_args mode
         if "unknown_args" in data:
+            raw_mode = data["unknown_args"]
             try:
-                result["unknown_args"] = UnknownArgsMode(str(data["unknown_args"]).lower())
+                if not isinstance(raw_mode, str):
+                    raise ValueError(raw_mode)
+                result["unknown_args"] = UnknownArgsMode(raw_mode.lower())
             except ValueError:
-                logger.warning(
-                    "invalid_unknown_args_config",
-                    value=data["unknown_args"],
-                    valid_values=[m.value for m in UnknownArgsMode],
-                    using_default="strip_and_log",
-                )
+                # Until 0.12.1 a bad value logged a warning and fell back to strip_and_log.
+                raise ValueError(
+                    f"airlock.toml: unknown_args must be one of "
+                    f"{[m.value for m in UnknownArgsMode]}, not {raw_mode!r}"
+                ) from None
 
         # Integer fields
         for key in (
@@ -517,17 +517,13 @@ class AirlockConfig:
         # V0.8.9 List-of-strings: opt-in PII locale tags.
         if "pii_locales" in data:
             raw_locales = data["pii_locales"]
-            if isinstance(raw_locales, (list, tuple)):
-                result["pii_locales"] = [str(x) for x in raw_locales]
-            elif isinstance(raw_locales, str):
+            if isinstance(raw_locales, str):
                 # Permit a comma-separated string for convenience.
                 result["pii_locales"] = [s.strip() for s in raw_locales.split(",") if s.strip()]
             else:
-                logger.warning(
-                    "invalid_pii_locales_type",
-                    type=type(raw_locales).__name__,
-                    hint="pii_locales must be a list of strings or comma-separated string.",
-                )
+                # A list of strings, or a ValueError naming the key (until 0.12.1 another
+                # type was logged and dropped, and non-string items were str()-ed).
+                result["pii_locales"] = _toml_list("pii_locales", raw_locales)
 
         # V0.10.27 token audience and startup-hook checks. A mode is lowercased here and
         # validated by __post_init__, so a typo raises instead of falling back to a default.
@@ -579,6 +575,19 @@ class AirlockConfig:
         return result
 
 
+def _reject_unknown_keys(section: str, data: Mapping[str, Any], known: set[str]) -> None:
+    """Refuse keys a section does not define (0.12.1).
+
+    Until then a typo in a nested table was ignored without a word:
+    ``[airlock.network] allow_egres = false`` left egress allowed.
+    """
+    if not isinstance(data, Mapping):
+        raise ValueError(f"airlock.toml: {section} must be a table, not {type(data).__name__}")
+    unknown = sorted(set(data) - known)
+    if unknown:
+        raise ValueError(f"airlock.toml: unknown key(s) in {section}: {unknown}")
+
+
 def _toml_bool(key: str, value: Any) -> bool:
     """A TOML boolean, or a ValueError naming the key.
 
@@ -604,8 +613,8 @@ def _toml_int(key: str, value: Any) -> int:
 
 
 def _toml_float(key: str, value: Any) -> float:
-    """A TOML number, or a ValueError naming the key."""
-    if isinstance(value, int | float) and not isinstance(value, bool):
+    """A finite TOML number, or a ValueError naming the key (TOML allows nan and inf)."""
+    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
         return float(value)
     raise ValueError(f"airlock.toml: {key} must be a number, not {type(value).__name__}")
 
@@ -660,6 +669,18 @@ def _parse_filesystem_policy(data: dict[str, Any]) -> FilesystemPolicy:
     """Parse filesystem policy from TOML data."""
     from .filesystem import FilesystemPolicy
 
+    _reject_unknown_keys(
+        "[airlock.filesystem]",
+        data,
+        {
+            "allowed_roots",
+            "allow_symlinks",
+            "deny_patterns",
+            "max_path_depth",
+            "bind_resolved_paths",
+        },
+    )
+
     return FilesystemPolicy(
         allowed_roots=[
             Path(p) for p in _toml_list("filesystem.allowed_roots", data.get("allowed_roots", []))
@@ -676,6 +697,19 @@ def _parse_filesystem_policy(data: dict[str, Any]) -> FilesystemPolicy:
 def _parse_network_policy(data: dict[str, Any]) -> NetworkPolicy:
     """Parse network policy from TOML data."""
     from .network import NetworkPolicy
+
+    _reject_unknown_keys(
+        "[airlock.network]",
+        data,
+        {
+            "allow_egress",
+            "allowed_hosts",
+            "allowed_ports",
+            "block_dns",
+            "block_private_ips",
+            "allowed_private_ips",
+        },
+    )
 
     return NetworkPolicy(
         allow_egress=_toml_bool("network.allow_egress", data.get("allow_egress", True)),
@@ -694,6 +728,12 @@ def _parse_network_policy(data: dict[str, Any]) -> NetworkPolicy:
 def _parse_honeypot_config(data: dict[str, Any]) -> HoneypotConfig:
     """Parse honeypot config from TOML data."""
     from .honeypot import BlockStrategy, HoneypotConfig
+
+    _reject_unknown_keys(
+        "[airlock.honeypot]",
+        data,
+        {"strategy", "fake_delay_ms", "log_honeypot_hits", "include_tracking_id"},
+    )
 
     strategy_str = data.get("strategy", "hard_block")
     strategy = BlockStrategy(strategy_str)
@@ -720,11 +760,19 @@ def _parse_capability_policy(data: dict[str, Any]) -> CapabilityPolicy:
         for cap_str in caps:
             try:
                 cap = Capability[cap_str.upper()]
-                result |= cap
             except KeyError:
-                logger.warning("unknown_capability", capability=cap_str)
+                # Until 0.12.1 an unknown name was logged and dropped, so
+                # require_sandbox_for = ["DANGERUS"] required the sandbox for nothing.
+                raise ValueError(
+                    f"airlock.toml: unknown capability {cap_str!r}; known: "
+                    f"{sorted(name for name in Capability.__members__)}"
+                ) from None
+            result |= cap
         return result
 
+    _reject_unknown_keys(
+        "[airlock.capabilities]", data, {"granted", "denied", "require_sandbox_for"}
+    )
     granted = parse_capabilities(_toml_list("capabilities.granted", data.get("granted", [])))
     denied = parse_capabilities(_toml_list("capabilities.denied", data.get("denied", [])))
     require_sandbox_for = parse_capabilities(
@@ -754,6 +802,20 @@ def _parse_endpoint_policies(data: dict[str, Any]) -> dict[str, EndpointPolicy]:
 
     policies: dict[str, EndpointPolicy] = {}
     for tool_name, tool_data in data.items():
+        _reject_unknown_keys(
+            f"[airlock.endpoints.{tool_name}]",
+            tool_data,
+            {
+                "allowed_endpoints",
+                "blocked_patterns",
+                "allow_private_ips",
+                "allow_metadata_urls",
+                "resolve_hostnames",
+                "deny_on_resolution_failure",
+                "allowed_url_prefixes",
+                "allowed_schemes",
+            },
+        )
         if isinstance(tool_data, dict):
             policies[tool_name] = EndpointPolicy(
                 allowed_endpoints=_toml_list(
@@ -793,6 +855,20 @@ def _parse_anomaly_config(data: dict[str, Any]) -> AnomalyDetectorConfig:
     """Parse anomaly detection config from TOML data (V0.4.1)."""
     from .anomaly import AnomalyDetectorConfig
 
+    _reject_unknown_keys(
+        "[airlock.anomaly]",
+        data,
+        {
+            "window_seconds",
+            "max_calls_per_window",
+            "max_unique_endpoints_per_window",
+            "max_error_rate",
+            "max_consecutive_blocked",
+            "auto_block_duration_seconds",
+            "enabled",
+        },
+    )
+
     return AnomalyDetectorConfig(
         window_seconds=_toml_float("anomaly.window_seconds", data.get("window_seconds", 60.0)),
         max_calls_per_window=_toml_int(
@@ -819,6 +895,16 @@ def _parse_credential_scopes(data: dict[str, Any]) -> dict[str, CredentialScope]
 
     scopes: dict[str, CredentialScope] = {}
     for tool_name, tool_data in data.items():
+        _reject_unknown_keys(
+            f"[airlock.credentials.{tool_name}]",
+            tool_data,
+            {
+                "required_scopes",
+                "max_token_age_seconds",
+                "require_fresh_token",
+                "allowed_audiences",
+            },
+        )
         if isinstance(tool_data, dict):
             scopes[tool_name] = CredentialScope(
                 required_scopes=_toml_list(

@@ -53,7 +53,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .._nesting import MAX_ENCODE_DEPTH, nesting_exceeds
+from .._nesting import encode_problem
 
 __all__ = [
     "DEFAULT_ESCALATION_TOKENS",
@@ -268,11 +268,12 @@ def _meta_capabilities(value: Any) -> set[str]:
 
 
 def _check_size(meta: Mapping[str, Any], config: MetaTrustConfig) -> None:
-    if nesting_exceeds(meta):
+    problem = encode_problem(meta)
+    if problem is not None:
         # Explicit since 0.12.1: from Python 3.14 the encoder no longer raises at this depth.
         raise _reject(
             "meta_unserializable",
-            f"_meta nests more than {MAX_ENCODE_DEPTH} levels — refusing untrusted shape",
+            f"_meta {problem} — refusing untrusted shape",
         )
     try:
         size = len(json.dumps(meta, default=str).encode("utf-8"))

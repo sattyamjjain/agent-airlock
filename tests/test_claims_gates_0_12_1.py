@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 SECURITY_MD = ROOT / "SECURITY.md"
@@ -124,12 +126,12 @@ class TestTheAdvisoryParityGate:
 
     def test_a_published_advisory_missing_from_security_md_fails(self) -> None:
         gate = _load_script("check_security_advisories")
-        text = "| v0.10.29 | GHSA-aaaa-bbbb-cccc |"
+        text = "| v0.10.29 | GHSA-2222-3333-4444 |"
         published = [
-            {"ghsa_id": "GHSA-aaaa-bbbb-cccc", "state": "published"},
-            {"ghsa_id": "GHSA-dddd-eeee-ffff", "state": "published"},
+            {"ghsa_id": "GHSA-2222-3333-4444", "state": "published"},
+            {"ghsa_id": "GHSA-5555-6666-7777", "state": "published"},
         ]
-        assert gate.missing_advisories(text, published) == ["GHSA-dddd-eeee-ffff"]
+        assert gate.missing_advisories(text, published) == ["GHSA-5555-6666-7777"]
 
     def test_the_shipped_security_md_lists_the_known_advisories(self) -> None:
         gate = _load_script("check_security_advisories")
@@ -143,10 +145,29 @@ class TestTheAdvisoryParityGate:
         gate = _load_script("check_security_advisories")
 
         def offline() -> list[dict[str, object]]:
-            raise OSError("no network")
+            raise gate.Unreachable("no network")
 
         assert gate.main([], fetch=offline) == 0
         assert "SKIP" in capsys.readouterr().out
+
+    def test_an_answer_it_cannot_trust_fails(self, capsys) -> None:  # type: ignore[no-untyped-def]
+        gate = _load_script("check_security_advisories")
+
+        def refused() -> list[dict[str, object]]:
+            raise gate.Untrusted("HTTP 403 from the advisories API")
+
+        assert gate.main([], fetch=refused) == 1
+        assert "FAIL" in capsys.readouterr().out
+
+    def test_an_advisory_without_an_id_fails(self) -> None:
+        gate = _load_script("check_security_advisories")
+        with pytest.raises(gate.Untrusted):
+            gate.missing_advisories("", [{"id": "renamed-key", "state": "published"}])
+
+    def test_an_empty_list_while_security_md_names_ids_fails(self) -> None:
+        gate = _load_script("check_security_advisories")
+        with pytest.raises(gate.Untrusted):
+            gate.missing_advisories(SECURITY_MD.read_text(), [])
 
 
 class TestTheRoadmapStatesNoIssueCount:
