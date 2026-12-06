@@ -214,6 +214,9 @@
             "location": "src/agent_airlock/done_receipt_guard.py"
           },
           {
+            "location": "src/agent_airlock/doors/server.py"
+          },
+          {
             "location": "src/agent_airlock/handles.py"
           },
           {
@@ -294,6 +297,15 @@
           },
           {
             "location": "src/agent_airlock/corpus/__init__.py"
+          },
+          {
+            "location": "src/agent_airlock/doors/contract.py"
+          },
+          {
+            "location": "src/agent_airlock/doors/engine.py"
+          },
+          {
+            "location": "src/agent_airlock/doors/pins.py"
           },
           {
             "location": "src/agent_airlock/effect_guard.py"

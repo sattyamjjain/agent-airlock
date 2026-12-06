@@ -125,6 +125,10 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/check/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/conformance-export/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
@@ -141,7 +145,15 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/hook/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/kill-switch/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/permission-prompt/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -158,6 +170,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/policy-coverage/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/serve/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -213,6 +229,30 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/decision-api/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/hooks/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/managed-settings/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/plugins/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/serve/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/examples/basic/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
@@ -238,6 +278,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/getting-started/quickstart/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/argument-roles/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
