@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 __all__ = [
     "HOSTS",
     "MAX_BYTES",
+    "MAX_TIMEOUT",
     "forward",
     "main",
     "read_token",
@@ -38,6 +39,7 @@ __all__ = [
 HOSTS = ("claude-code", "codex", "copilot", "cursor", "gemini")
 DEFAULT_URL = "http://127.0.0.1:8765"
 MAX_BYTES = 1_048_576
+MAX_TIMEOUT = 25.0
 
 
 class HookClientError(Exception):
@@ -163,8 +165,10 @@ def resolve_timeout(configured: str | None) -> float:
         value = float(configured if configured is not None else "10")
     except ValueError as exc:
         raise HookClientError(f"the timeout {configured!r} is not a number of seconds") from exc
-    if not 0 < value <= 600:
-        raise HookClientError("the timeout must be between 0 and 600 seconds")
+    if not 0 < value <= MAX_TIMEOUT:
+        # Every bundle gives the hook 30 seconds, and a host that times a hook out lets
+        # the call run (Copilot; Cursor without failClosed): answer before it does.
+        raise HookClientError(f"the timeout must be above 0 and at most {MAX_TIMEOUT} seconds")
     return value
 
 

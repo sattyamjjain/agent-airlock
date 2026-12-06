@@ -62,6 +62,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "target": "10.0.0.1; id",
@@ -73,6 +74,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "target": "10.0.0.1; id",
@@ -84,6 +86,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"target\": \"10.0.0.1; id\", \"tool\": \"nmap\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -94,12 +97,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"target\": \"10.0.0.1; id\", \"tool\": \"nmap\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "target": "10.0.0.1; id",
@@ -156,6 +163,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "ports": "80,443 | id",
@@ -168,6 +176,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "ports": "80,443 | id",
@@ -180,6 +189,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"ports\": \"80,443 | id\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -190,12 +200,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"ports\": \"80,443 | id\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "ports": "80,443 | id",
@@ -254,6 +268,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "domain": "example.test$(id)",
@@ -265,6 +280,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "domain": "example.test$(id)",
@@ -276,6 +292,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"domain\": \"example.test$(id)\", \"tool\": \"dnsenum\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -286,12 +303,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"domain\": \"example.test$(id)\", \"tool\": \"dnsenum\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "domain": "example.test$(id)",
@@ -348,6 +369,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "gobuster",
@@ -360,6 +382,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "gobuster",
@@ -372,6 +395,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"/usr/share/wordlists/`id`.txt\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -382,12 +406,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"/usr/share/wordlists/`id`.txt\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "tool": "gobuster",
@@ -446,6 +474,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "nikto",
@@ -457,6 +486,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "nikto",
@@ -468,6 +498,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"tool\": \"nikto\", \"url\": \"https://example.test/ && id\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -478,12 +509,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"tool\": \"nikto\", \"url\": \"https://example.test/ && id\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "tool": "nikto",
@@ -539,6 +574,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "ports": "80,443",
@@ -551,6 +587,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "ports": "80,443",
@@ -563,6 +600,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"ports\": \"80,443\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -573,12 +611,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"ports\": \"80,443\", \"target\": \"10.0.0.1\", \"tool\": \"nmap\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "ports": "80,443",
@@ -636,6 +678,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "domain": "example.test",
@@ -647,6 +690,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "domain": "example.test",
@@ -658,6 +702,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"domain\": \"example.test\", \"tool\": \"dnsenum\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -668,12 +713,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"domain\": \"example.test\", \"tool\": \"dnsenum\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "domain": "example.test",
@@ -729,6 +778,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "gobuster",
@@ -741,6 +791,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "gobuster",
@@ -753,6 +804,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"tool\": \"gobuster\", \"url\": \"https://example.test/login\", \"wordlist\": \"/usr/share/wordlists/dirb/common.txt\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -763,12 +815,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"tool\": \"gobuster\", \"url\": \"https://example.test/login\", \"wordlist\": \"/usr/share/wordlists/dirb/common.txt\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "tool": "gobuster",
@@ -826,6 +882,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "target": "-iL targets.txt",
@@ -837,6 +894,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "target": "-iL targets.txt",
@@ -848,6 +906,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"target\": \"-iL targets.txt\", \"tool\": \"nmap\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -858,12 +917,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"target\": \"-iL targets.txt\", \"tool\": \"nmap\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "target": "-iL targets.txt",
@@ -919,6 +982,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "gobuster",
@@ -931,6 +995,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "gobuster",
@@ -943,6 +1008,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"$HOME/list.txt\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -953,12 +1019,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"tool\": \"gobuster\", \"url\": \"https://example.test\", \"wordlist\": \"$HOME/list.txt\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "tool": "gobuster",
@@ -1017,6 +1087,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "nikto",
@@ -1028,6 +1099,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "tool": "nikto",
@@ -1039,6 +1111,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"tool\": \"nikto\", \"url\": \"https://example.test/?a=1&b=2\"}",
                 "toolName": "mcp__cve_2026_117569__execute_tool"
               }
@@ -1049,12 +1122,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117569",
                 "tool_input": "{\"tool\": \"nikto\", \"url\": \"https://example.test/?a=1&b=2\"}",
-                "tool_name": "execute_tool"
+                "tool_name": "execute_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "tool": "nikto",

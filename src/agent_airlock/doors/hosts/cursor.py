@@ -36,6 +36,9 @@ class Cursor(HostAdapter):
         # guard would read the second call as a reused id.
         call_id = text_field(payload, "tool_use_id")
         cwd = text_field(payload, "cwd")
+        roots = payload.get("workspace_roots")
+        if cwd is None and isinstance(roots, list) and roots and isinstance(roots[0], str):
+            cwd = roots[0]  # where Cursor resolves a relative path when it names no cwd
         if event == "beforeShellExecution":
             command = text_field(payload, "command")
             if command is None:

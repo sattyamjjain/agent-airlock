@@ -38,7 +38,8 @@ file, nor against a compromised host. The container image runs as uid 65532.
 
 The policy file is checked for changes every `--check-interval` seconds (2 by default)
 and on SIGHUP; a changed file is reloaded, rate-limit buckets and other state carried
-over. An edit that no longer loads keeps the last good policy (`--on-reload-error keep`)
+over, and its `[airlock]` table (filesystem, network and the other `AirlockConfig`
+settings) applies from the next call. An edit that no longer loads keeps the last good policy (`--on-reload-error keep`)
 or refuses every call until it loads again (`deny`). Every verdict names the
 `policy_digest` that decided it. SIGTERM stops the server cleanly.
 

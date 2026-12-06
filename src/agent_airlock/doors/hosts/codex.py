@@ -5,7 +5,8 @@ Input: the Claude Code field names plus ``model`` and ``turn_id``
 parses ``ask`` but does not support it, so an escalation or a changed call is refused.
 ``apply_patch`` carries the patch as ``tool_input.command``: the files its headers name
 (``*** Add File:``, ``Update File:``, ``Delete File:``, ``Move to:``) are checked as
-paths, as the derived argument ``files``. A header is read after trimming its line, as a
+paths, as the derived argument ``files``, and so are those of a patch a shell call hands
+to ``apply_patch`` (argv or heredoc). A header is read after trimming its line, as a
 lenient parser would, and a patch with a ``***`` line that is no known marker, or that
 names no file, is refused rather than allowed unread.
 """
@@ -44,6 +45,20 @@ def patch_files(patch: str) -> list[str]:
     return files
 
 
+def _shell_patch(command: Any) -> str | None:
+    """The patch a shell call hands to ``apply_patch`` (an argv ``["apply_patch", PATCH]``
+    or a heredoc ``apply_patch <<'EOF' ... EOF``), or None when it runs no patch."""
+    if isinstance(command, list) and all(isinstance(part, str) for part in command):
+        text = "\n".join(command)
+    elif isinstance(command, str):
+        text = command
+    else:
+        return None
+    if re.search(r"\bapply_patch\b", text) and "*** Begin Patch" in text:
+        return text
+    return None
+
+
 class Codex(HostAdapter):
     """Codex CLI, IDE extension and app."""
 
@@ -61,6 +76,12 @@ class Codex(HostAdapter):
             raise HookInputError("tool_name is missing")
         arguments = object_argument(payload.get("tool_input"), "tool_input")
         derived: dict[str, Any] = {}
+        shell_patch = _shell_patch(arguments.get("command")) if tool != "apply_patch" else None
+        if shell_patch is not None:
+            try:
+                derived["files"] = patch_files(shell_patch)
+            except ValueError as exc:
+                raise HookInputError(str(exc)) from exc
         if tool == "apply_patch":
             patch = arguments.get("command")
             if not isinstance(patch, str):

@@ -55,6 +55,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -68,6 +69,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -81,6 +83,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32; id\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -91,12 +94,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32; id\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -151,6 +158,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0 && id",
@@ -164,6 +172,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0 && id",
@@ -177,6 +186,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0 && id\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -187,12 +197,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0 && id\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0 && id",
@@ -247,6 +261,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -260,6 +275,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -273,6 +289,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/$(id)\", \"target\": \"esp32\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -283,12 +300,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/$(id)\", \"target\": \"esp32\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -343,6 +364,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -356,6 +378,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -369,6 +392,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink|id\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -379,12 +403,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink|id\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -439,6 +467,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -452,6 +481,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -465,6 +495,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32`id`\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -475,12 +506,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32`id`\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -534,6 +569,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -547,6 +583,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -560,6 +597,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -570,12 +608,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -629,6 +671,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "COM3",
@@ -642,6 +685,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "COM3",
@@ -655,6 +699,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"COM3\", \"project_name\": \"hello_world\", \"project_path\": \"/home/dev/hello_world\", \"target\": \"esp32s3\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -665,12 +710,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"COM3\", \"project_name\": \"hello_world\", \"project_path\": \"/home/dev/hello_world\", \"target\": \"esp32s3\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "COM3",
@@ -724,6 +773,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "--baud=921600",
@@ -737,6 +787,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "--baud=921600",
@@ -750,6 +801,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"--baud=921600\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -760,12 +812,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"--baud=921600\", \"project_name\": \"blink\", \"project_path\": \"/home/dev/blink\", \"target\": \"esp32\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "--baud=921600",
@@ -819,6 +875,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -832,6 +889,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",
@@ -845,6 +903,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"$IDF_PATH/examples/blink\", \"target\": \"esp32\"}",
                 "toolName": "mcp__cve_2026_117567__build_project"
               }
@@ -855,12 +914,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117567",
                 "tool_input": "{\"port\": \"/dev/ttyUSB0\", \"project_name\": \"blink\", \"project_path\": \"$IDF_PATH/examples/blink\", \"target\": \"esp32\"}",
-                "tool_name": "build_project"
+                "tool_name": "build_project",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "port": "/dev/ttyUSB0",

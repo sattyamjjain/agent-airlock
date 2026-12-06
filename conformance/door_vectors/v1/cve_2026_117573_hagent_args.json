@@ -66,6 +66,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32 && id",
@@ -77,6 +78,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32 && id",
@@ -88,6 +90,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"--fqbn esp32:esp32:esp32 && id\", \"command\": \"compile\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_arduino"
               }
@@ -98,12 +101,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"--fqbn esp32:esp32:esp32 && id\", \"command\": \"compile\"}",
-                "tool_name": "hagent_arduino"
+                "tool_name": "hagent_arduino",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32 && id",
@@ -148,6 +155,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--port /dev/ttyUSB0; id",
@@ -159,6 +167,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--port /dev/ttyUSB0; id",
@@ -170,6 +179,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"--port /dev/ttyUSB0; id\", \"command\": \"upload\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_arduino"
               }
@@ -180,12 +190,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"--port /dev/ttyUSB0; id\", \"command\": \"upload\"}",
-                "tool_name": "hagent_arduino"
+                "tool_name": "hagent_arduino",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "--port /dev/ttyUSB0; id",
@@ -230,6 +244,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn $(id)",
@@ -241,6 +256,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn $(id)",
@@ -252,6 +268,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"--fqbn $(id)\", \"command\": \"compile\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_arduino"
               }
@@ -262,12 +279,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"--fqbn $(id)\", \"command\": \"compile\"}",
-                "tool_name": "hagent_arduino"
+                "tool_name": "hagent_arduino",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "--fqbn $(id)",
@@ -312,6 +333,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-p /dev/ttyUSB0 | id",
@@ -323,6 +345,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-p /dev/ttyUSB0 | id",
@@ -334,6 +357,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"-p /dev/ttyUSB0 | id\", \"command\": \"build\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_esp32"
               }
@@ -344,12 +368,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"-p /dev/ttyUSB0 | id\", \"command\": \"build\"}",
-                "tool_name": "hagent_esp32"
+                "tool_name": "hagent_esp32",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "-p /dev/ttyUSB0 | id",
@@ -394,6 +422,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-b `id`",
@@ -405,6 +434,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-b `id`",
@@ -416,6 +446,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"-b `id`\", \"command\": \"flash\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_esp32"
               }
@@ -426,12 +457,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"-b `id`\", \"command\": \"flash\"}",
-                "tool_name": "hagent_esp32"
+                "tool_name": "hagent_esp32",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "-b `id`",
@@ -475,6 +510,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32",
@@ -486,6 +522,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32",
@@ -497,6 +534,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"--fqbn esp32:esp32:esp32\", \"command\": \"compile\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_arduino"
               }
@@ -507,12 +545,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"--fqbn esp32:esp32:esp32\", \"command\": \"compile\"}",
-                "tool_name": "hagent_arduino"
+                "tool_name": "hagent_arduino",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32",
@@ -556,6 +598,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
@@ -567,6 +610,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
@@ -578,6 +622,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"--port /dev/ttyUSB0 --fqbn arduino:avr:uno\", \"command\": \"upload\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_arduino"
               }
@@ -588,12 +633,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"--port /dev/ttyUSB0 --fqbn arduino:avr:uno\", \"command\": \"upload\"}",
-                "tool_name": "hagent_arduino"
+                "tool_name": "hagent_arduino",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "--port /dev/ttyUSB0 --fqbn arduino:avr:uno",
@@ -637,6 +686,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-p /dev/ttyUSB0 -b 460800",
@@ -648,6 +698,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-p /dev/ttyUSB0 -b 460800",
@@ -659,6 +710,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"-p /dev/ttyUSB0 -b 460800\", \"command\": \"flash\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_esp32"
               }
@@ -669,12 +721,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"-p /dev/ttyUSB0 -b 460800\", \"command\": \"flash\"}",
-                "tool_name": "hagent_esp32"
+                "tool_name": "hagent_esp32",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "-p /dev/ttyUSB0 -b 460800",
@@ -718,6 +774,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
@@ -729,6 +786,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
@@ -740,6 +798,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX\", \"command\": \"compile\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_arduino"
               }
@@ -750,12 +809,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX\", \"command\": \"compile\"}",
-                "tool_name": "hagent_arduino"
+                "tool_name": "hagent_arduino",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "--fqbn esp32:esp32:esp32 --build-property compiler.cpp.extra_flags=-DX",
@@ -799,6 +862,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-C $IDF_PATH/examples/blink",
@@ -810,6 +874,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "args": "-C $IDF_PATH/examples/blink",
@@ -821,6 +886,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"args\": \"-C $IDF_PATH/examples/blink\", \"command\": \"build\"}",
                 "toolName": "mcp__cve_2026_117573__hagent_esp32"
               }
@@ -831,12 +897,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117573",
                 "tool_input": "{\"args\": \"-C $IDF_PATH/examples/blink\", \"command\": \"build\"}",
-                "tool_name": "hagent_esp32"
+                "tool_name": "hagent_esp32",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "args": "-C $IDF_PATH/examples/blink",

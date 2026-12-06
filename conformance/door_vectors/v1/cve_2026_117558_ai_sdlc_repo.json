@@ -66,6 +66,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -77,6 +78,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -88,6 +90,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name; id\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -98,12 +101,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"owner/name; id\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -148,6 +155,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -159,6 +167,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -170,6 +179,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name && id\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -180,12 +190,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"owner/name && id\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -230,6 +244,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -241,6 +256,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -252,6 +268,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 7, \"repo\": \"owner/name || id\"}",
                 "toolName": "mcp__cve_2026_117558__check_pr_status"
               }
@@ -262,12 +279,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 7, \"repo\": \"owner/name || id\"}",
-                "tool_name": "check_pr_status"
+                "tool_name": "check_pr_status",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 7,
@@ -312,6 +333,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -323,6 +345,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -334,6 +357,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 7, \"repo\": \"owner/name | id\"}",
                 "toolName": "mcp__cve_2026_117558__check_pr_status"
               }
@@ -344,12 +368,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 7, \"repo\": \"owner/name | id\"}",
-                "tool_name": "check_pr_status"
+                "tool_name": "check_pr_status",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 7,
@@ -394,6 +422,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -405,6 +434,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -416,6 +446,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name & id\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -426,12 +457,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"owner/name & id\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -476,6 +511,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -487,6 +523,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -498,6 +535,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name$(id)\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -508,12 +546,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"owner/name$(id)\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -558,6 +600,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -569,6 +612,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -580,6 +624,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 7, \"repo\": \"owner/name`id`\"}",
                 "toolName": "mcp__cve_2026_117558__check_pr_status"
               }
@@ -590,12 +635,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 7, \"repo\": \"owner/name`id`\"}",
-                "tool_name": "check_pr_status"
+                "tool_name": "check_pr_status",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 7,
@@ -640,6 +689,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -651,6 +701,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -662,6 +713,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"owner/name\\nid\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -672,12 +724,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"owner/name\\nid\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -721,6 +777,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -732,6 +789,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -743,6 +801,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"ai-sdlc-framework/ai-sdlc\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -753,12 +812,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"ai-sdlc-framework/ai-sdlc\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -802,6 +865,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -813,6 +877,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 7,
@@ -824,6 +889,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 7, \"repo\": \"octo-org/my_repo.v2\"}",
                 "toolName": "mcp__cve_2026_117558__check_pr_status"
               }
@@ -834,12 +900,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 7, \"repo\": \"octo-org/my_repo.v2\"}",
-                "tool_name": "check_pr_status"
+                "tool_name": "check_pr_status",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 7,
@@ -883,6 +953,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -894,6 +965,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -905,6 +977,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"--help\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -915,12 +988,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"--help\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,
@@ -964,6 +1041,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -975,6 +1053,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "number": 1970,
@@ -986,6 +1065,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"number\": 1970, \"repo\": \"owner/$HOME\"}",
                 "toolName": "mcp__cve_2026_117558__check_issue"
               }
@@ -996,12 +1076,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117558",
                 "tool_input": "{\"number\": 1970, \"repo\": \"owner/$HOME\"}",
-                "tool_name": "check_issue"
+                "tool_name": "check_issue",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "number": 1970,

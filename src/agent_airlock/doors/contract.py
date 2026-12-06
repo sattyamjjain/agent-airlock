@@ -262,8 +262,8 @@ class _Builder:
             bounds: dict[str, Any] = {
                 k: v
                 for k, v in (
-                    ("min_length", schema.get("minItems")),
-                    ("max_length", schema.get("maxItems")),
+                    ("min_length", self._bound(schema, "minItems", (int,))),
+                    ("max_length", self._bound(schema, "maxItems", (int,))),
                 )
                 if v is not None
             }
@@ -273,26 +273,37 @@ class _Builder:
             return self._object(schema, where, depth)
         raise ContractError(f"{self.tool}: {where} has unknown type {kind!r}")
 
-    @staticmethod
-    def _string(schema: Mapping[str, Any]) -> Any:
+    def _bound(self, schema: Mapping[str, Any], name: str, kinds: tuple[type, ...]) -> Any:
+        """A bound keyword's value, which must be of ``kinds`` (never a bool).
+
+        Raises:
+            ContractError: A bound the contract would otherwise drop silently.
+        """
+        value = schema.get(name)
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, kinds):
+            raise ContractError(f"{self.tool}: {name} is {value!r}, which is not a bound")
+        return value
+
+    def _string(self, schema: Mapping[str, Any]) -> Any:
         bounds = {
-            "min_length": schema.get("minLength"),
-            "max_length": schema.get("maxLength"),
-            "pattern": schema.get("pattern"),
+            "min_length": self._bound(schema, "minLength", (int,)),
+            "max_length": self._bound(schema, "maxLength", (int,)),
+            "pattern": self._bound(schema, "pattern", (str,)),
         }
         bounds = {k: v for k, v in bounds.items() if v is not None}
         return Annotated[str, StringConstraints(**bounds)] if bounds else str
 
-    @staticmethod
-    def _number(schema: Mapping[str, Any], kind: str) -> Any:
+    def _number(self, schema: Mapping[str, Any], kind: str) -> Any:
         base = _SCALARS[kind]
         limits = (
-            ("ge", schema.get("minimum")),
-            ("le", schema.get("maximum")),
-            ("gt", schema.get("exclusiveMinimum")),
-            ("lt", schema.get("exclusiveMaximum")),
+            ("ge", self._bound(schema, "minimum", (int, float))),
+            ("le", self._bound(schema, "maximum", (int, float))),
+            ("gt", self._bound(schema, "exclusiveMinimum", (int, float))),
+            ("lt", self._bound(schema, "exclusiveMaximum", (int, float))),
         )
-        bounds: dict[str, Any] = {k: v for k, v in limits if isinstance(v, int | float)}
+        bounds: dict[str, Any] = {k: v for k, v in limits if v is not None}
         return Annotated[base, Field(**bounds)] if bounds else base
 
     def _object(self, schema: Mapping[str, Any], where: str, depth: int) -> Any:
@@ -300,6 +311,7 @@ class _Builder:
         required = schema.get("required", [])
         if not isinstance(properties, Mapping) or not isinstance(required, list):
             raise ContractError(f"{self.tool}: {where}: properties is an object, required a list")
+        _required_declared(self.tool, where, properties, required)
         additional = schema.get("additionalProperties", False)
         if isinstance(additional, Mapping) and additional:
             if properties:
@@ -338,6 +350,19 @@ class _Builder:
             __config__=config,
             **fields,
         )
+
+
+def _required_declared(
+    tool: str, where: str, properties: Mapping[str, Any], required: list[Any]
+) -> None:
+    """A ``required`` name the schema does not declare could never be enforced.
+
+    Raises:
+        ContractError: Such a name, or one that is not a string.
+    """
+    missing = [name for name in required if not isinstance(name, str) or name not in properties]
+    if missing:
+        raise ContractError(f"{tool}: {where} requires {missing}, which it does not declare")
 
 
 def _own_parameter(key: str) -> bool:
@@ -446,6 +471,7 @@ class ToolContract:
         required = schema.get("required", [])
         if not isinstance(properties, Mapping) or not isinstance(required, list):
             raise ContractError(f"{name}: properties must be an object and required an array")
+        _required_declared(name, "(root)", properties, required)
         roles: dict[str, str] = {}
         parameters: list[inspect.Parameter] = []
         others: dict[str, Any] = {}

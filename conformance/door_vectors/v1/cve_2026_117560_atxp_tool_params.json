@@ -51,6 +51,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "message_id": "msg-42$(id)"
@@ -61,6 +62,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "message_id": "msg-42$(id)"
@@ -71,6 +73,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"message_id\": \"msg-42$(id)\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -81,12 +84,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"message_id\": \"msg-42$(id)\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "message_id": "msg-42$(id)"
@@ -132,6 +139,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Invoice `id`"
@@ -142,6 +150,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Invoice `id`"
@@ -152,6 +161,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"subject\": \"Invoice `id`\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -162,12 +172,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"subject\": \"Invoice `id`\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "subject": "Invoice `id`"
@@ -213,6 +227,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Invoice $(id)"
@@ -223,6 +238,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Invoice $(id)"
@@ -233,6 +249,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"subject\": \"Invoice $(id)\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -243,12 +260,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"subject\": \"Invoice $(id)\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "subject": "Invoice $(id)"
@@ -294,6 +315,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "from:billing $(id)"
@@ -304,6 +326,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "from:billing $(id)"
@@ -314,6 +337,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"from:billing $(id)\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -324,12 +348,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"query\": \"from:billing $(id)\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "from:billing $(id)"
@@ -375,6 +403,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "from:billing `id`"
@@ -385,6 +414,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "from:billing `id`"
@@ -395,6 +425,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"from:billing `id`\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -405,12 +436,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"query\": \"from:billing `id`\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "from:billing `id`"
@@ -455,6 +490,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "message_id": "msg-42"
@@ -465,6 +501,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "message_id": "msg-42"
@@ -475,6 +512,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"message_id\": \"msg-42\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -485,12 +523,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"message_id\": \"msg-42\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "message_id": "msg-42"
@@ -535,6 +577,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Invoice for October"
@@ -545,6 +588,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Invoice for October"
@@ -555,6 +599,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"subject\": \"Invoice for October\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -565,12 +610,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"subject\": \"Invoice for October\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "subject": "Invoice for October"
@@ -615,6 +664,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "from:billing subject:invoice"
@@ -625,6 +675,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "from:billing subject:invoice"
@@ -635,6 +686,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"from:billing subject:invoice\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -645,12 +697,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"query\": \"from:billing subject:invoice\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "from:billing subject:invoice"
@@ -695,6 +751,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Price in $USD"
@@ -705,6 +762,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "subject": "Price in $USD"
@@ -715,6 +773,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"subject\": \"Price in $USD\"}",
                 "toolName": "mcp__cve_2026_117560__atxp_tool"
               }
@@ -725,12 +784,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117560",
                 "tool_input": "{\"subject\": \"Price in $USD\"}",
-                "tool_name": "atxp_tool"
+                "tool_name": "atxp_tool",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "subject": "Price in $USD"

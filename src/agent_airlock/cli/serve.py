@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
             token_file = token_file or default_state_dir() / "serve.token"
             tokens = load_tokens(token_file, create=default)
         door = DoorServer(
-            DecisionEngine(policy, config=policy.config, agent_id=args.agent_id),
+            DecisionEngine(policy, agent_id=args.agent_id),
             ServeOptions(
                 host=args.host,
                 port=args.port,

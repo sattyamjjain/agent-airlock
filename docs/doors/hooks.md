@@ -38,8 +38,11 @@ Hosts differ in what a hook can say and in what happens when it fails. A claim t
 Each adapter's module docstring (`agent_airlock/doors/hosts/`) cites the host documentation
 it follows. The host contracts were read on 6 December 2026; a host can change them.
 
-An allowed call goes on to the host's own permission rules. Airlock never answers
-Claude Code's `allow`, which would skip them.
+An allowed call goes on to the host's own permission rules where the host lets a hook say
+nothing: Airlock never answers Claude Code's `allow`, which would skip them. Cursor needs a
+decision from a permission hook (an answer without one blocks), so an allowed call is
+answered `permission: "allow"`; Cursor's documentation does not say whether that also
+skips its own approval prompt.
 
 ## Which schema a call is checked against
 
@@ -63,12 +66,14 @@ $ airlock hook pins approve --host codex mcp__db__query --schema query.schema.js
 $ airlock hook pins revoke --host claude-code mcp__github__create_issue
 ```
 
-A relative path in an argument with the `path` role is checked against the hook's `cwd`,
-where the host will resolve it; with no absolute `cwd` in the payload the call is refused.
-An argument with no role (a pinned tool's) is read by shape, and a relative path in it is
-resolved against the deciding process's own directory. A Codex `apply_patch` is checked by
-the files its headers name (`*** Add File:`, `Update File:`, `Delete File:`, `Move to:`,
-read after trimming the line); a patch with a `***` line that is no known marker, or that
+When the policy checks filesystem paths (`[airlock.filesystem]`), a relative path is
+checked where the host will resolve it: against the hook's `cwd` (Cursor's first workspace
+root when it sends none). That covers an argument with the `path` role and, in an argument
+with no role (a pinned tool's), any value shaped like a path; with no absolute `cwd` such a
+call is refused. The host gets back the path as it sent it. A Codex `apply_patch` is
+checked by the files its headers name (`*** Add File:`, `Update File:`, `Delete File:`,
+`Move to:`, read after trimming the line), and so is a patch Codex's shell hands to
+`apply_patch` (argv or heredoc); a patch with a `***` line that is no known marker, or that
 names no file, is refused.
 
 Copilot's camelCase payloads name tools in lower case (`bash`, `edit`); those are not in

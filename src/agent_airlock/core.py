@@ -4859,7 +4859,7 @@ class Airlock:
 
         try:
             for item in iter_argument_values(arguments):
-                path = _filesystem_path(item, role_for(item.path, roles))
+                path = _filesystem_path(item, role_for(item, roles))
                 if path is None:
                     continue
                 try:
@@ -5858,7 +5858,7 @@ class Airlock:
         allowed = policy.allowed_endpoints or None
         try:
             for item in iter_argument_values(arguments):
-                url = _endpoint_url(item, role_for(item.path, roles))
+                url = _endpoint_url(item, role_for(item, roles))
                 if url is None:
                     continue
                 try:

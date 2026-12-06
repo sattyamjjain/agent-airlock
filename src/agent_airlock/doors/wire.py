@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -120,7 +121,9 @@ def logs_to_file(path: Path, level: int = logging.INFO) -> None:
     from .._log import structlog
 
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    handle = open(path, "a", encoding="utf-8")  # noqa: SIM115 - lives as long as the process
+    # Owner-only from creation: the log names argument values (a refused path, a tool).
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    handle = os.fdopen(os.open(path, flags, 0o600), "a", encoding="utf-8")
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,

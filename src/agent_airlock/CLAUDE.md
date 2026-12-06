@@ -114,7 +114,9 @@ src/agent_airlock/
 │                  "free_text"|"secret_ok")` sets `__airlock_argument_roles__`; core reads
 │                  it once per tool (`roles_of`) and passes each value gate its role or
 │                  `_arg_walk.without_arguments`; adapted call guards read
-│                  `GuardCall.screened_arguments()`
+│                  `GuardCall.screened_arguments()`; `role_for` reads the walked value's
+│                  `ArgumentValue.argument` (its top-level argument), splitting `path` only
+│                  for a value that carries none
 ├── doors/         the decision as a service (0.14.0): contract.py (JSON Schema to the
 │                  signature @Airlock checks; a non-identifier property travels through
 │                  **extra under its own name and is checked in the proxy body), engine.py
@@ -122,7 +124,12 @@ src/agent_airlock/
 │                  arguments and never runs a tool; refusals reach it through
 │                  core._REFUSAL_OBSERVER, set only around one check, in _log_blocked; an
 │                  escalation with no approver is granted provisionally by _DeferToHost and
-│                  becomes "ask" only when every later gate passed), schema.py (wire models),
+│                  becomes "ask" only when every later gate passed; a door's policy copy
+│                  shares the source's lock, rate buckets, revoked grants and amplification
+│                  guard by reference, `SecurityPolicy._share_state`; it follows a
+│                  `PolicyFile`'s `[airlock]` table across reloads, `_refresh_config`, and
+│                  `checks_paths()` tells the hook adapters whether to anchor relative
+│                  paths), schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
 │                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
 │                  agent; each docstring cites the host docs it follows; built-in tool

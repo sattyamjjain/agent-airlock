@@ -44,6 +44,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account `id`",
@@ -55,6 +56,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account `id`",
@@ -66,6 +68,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account `id`\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -76,12 +79,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account `id`\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account `id`",
@@ -119,6 +126,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account $(id)",
@@ -130,6 +138,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account $(id)",
@@ -141,6 +150,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account $(id)\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -151,12 +161,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account $(id)\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account $(id)",
@@ -194,6 +208,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -205,6 +220,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -216,6 +232,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test$(id)\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -226,12 +243,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test$(id)\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -269,6 +290,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -280,6 +302,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -291,6 +314,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test; id\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -301,12 +325,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test; id\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -344,6 +372,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account | id",
@@ -355,6 +384,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account | id",
@@ -366,6 +396,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account | id\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -376,12 +407,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account | id\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account | id",
@@ -418,6 +453,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -429,6 +465,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -440,6 +477,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -450,12 +488,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -492,6 +534,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
@@ -503,6 +546,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
@@ -514,6 +558,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account WHERE Name = 'Acme'\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -524,12 +569,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account WHERE Name = 'Acme'\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account WHERE Name = 'Acme'",
@@ -566,6 +615,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
@@ -577,6 +627,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
@@ -588,6 +639,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Opportunity WHERE Amount > 1000\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -598,12 +650,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Opportunity WHERE Amount > 1000\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Opportunity WHERE Amount > 1000",
@@ -640,6 +696,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
@@ -651,6 +708,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
@@ -662,6 +720,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account WHERE Name = \\\"Acme\\\"\", \"target-org\": \"dev@example.test\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -672,12 +731,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account WHERE Name = \\\"Acme\\\"\", \"target-org\": \"dev@example.test\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account WHERE Name = \"Acme\"",
@@ -714,6 +777,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -725,6 +789,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",
@@ -736,6 +801,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"$SF_ORG\"}",
                 "toolName": "mcp__cve_2026_117561__sf_data_query"
               }
@@ -746,12 +812,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117561",
                 "tool_input": "{\"query\": \"SELECT Id FROM Account\", \"target-org\": \"$SF_ORG\"}",
-                "tool_name": "sf_data_query"
+                "tool_name": "sf_data_query",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "query": "SELECT Id FROM Account",

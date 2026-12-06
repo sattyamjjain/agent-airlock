@@ -1507,6 +1507,21 @@ class SecurityPolicy:
         ):
             self._amplification_guard = previous._amplification_guard
 
+    def _share_state(self, source: SecurityPolicy) -> None:
+        """Use ``source``'s runtime state as this policy's own, by reference (0.14.0).
+
+        A door's copy of a policy with another approver must spend the same rate-limit
+        buckets (per agent too), honour the same revoked grants and feed the same
+        amplification ledgers as the policy itself, or a copy would start with full
+        buckets and a reload of the source would lose what the copy spent. The lock is
+        shared too, since it guards those very containers.
+        """
+        self._lock = source._lock
+        self._rate_limiters = source._rate_limiters
+        self._agent_limiters = source._agent_limiters
+        self._revoked_grants = source._revoked_grants
+        self._amplification_guard = source._amplification_guard
+
     def is_frozen(self) -> bool:
         """Whether this policy was produced by :meth:`freeze`."""
         return self._frozen_digest is not None

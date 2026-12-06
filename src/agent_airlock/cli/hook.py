@@ -144,6 +144,31 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
     return answer.exit_code, answer.stdout, answer.stderr
 
 
+def _with_deadline(args: argparse.Namespace, raw: bytes, seconds: float) -> tuple[int, str, str]:
+    """``_in_process`` within ``seconds``: a decision still running then is a refusal, so
+    the hook answers before its host times it out (a timed-out hook runs the call on
+    Copilot, and on Cursor without failClosed). A daemon thread, so it cannot hold the
+    process open."""
+    import threading
+
+    result: list[tuple[int, str, str]] = []
+    failure: list[BaseException] = []
+
+    def decide() -> None:
+        try:
+            result.append(_in_process(args, raw))
+        except BaseException as exc:  # noqa: BLE001 - reported to the waiting thread
+            failure.append(exc)
+
+    worker = threading.Thread(target=decide, name="airlock-hook", daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if result:
+        return result[0]
+    why = f"failed ({type(failure[0]).__name__})" if failure else f"took over {seconds:g} seconds"
+    return _refusal(args.host, f"AIRLOCK_BLOCK: Airlock's check {why}, so the call is refused.")
+
+
 def _refusal(host: str, text: str) -> tuple[int, str, str]:
     try:
         from airlock_hook_client import refusal
@@ -154,17 +179,17 @@ def _refusal(host: str, text: str) -> tuple[int, str, str]:
 
 def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
     try:
-        from airlock_hook_client import MAX_BYTES
+        from airlock_hook_client import MAX_BYTES, resolve_timeout
 
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             return _refusal(args.host, "AIRLOCK_BLOCK: the hook payload is too large to check.")
         if args.serve:
-            from airlock_hook_client import forward, resolve_timeout, resolve_token
+            from airlock_hook_client import forward, resolve_token
 
             token = resolve_token(args.serve, args.token_file)
             return forward(args.host, raw, args.serve, token, resolve_timeout(args.timeout))
-        return _in_process(args, raw)
+        return _with_deadline(args, raw, resolve_timeout(args.timeout))
     except BaseException as exc:  # noqa: BLE001 - any failure, an interrupt too, refuses
         text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc}), so it is refused."
         return _refusal(args.host, text)

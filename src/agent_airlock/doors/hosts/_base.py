@@ -19,6 +19,7 @@ from importlib import resources
 from typing import Any, ClassVar
 
 from ..._log import structlog
+from ...core import _looks_like_path
 from ...exceptions import AirlockError
 from ..engine import DecisionEngine
 from ..pins import PinStore
@@ -196,22 +197,58 @@ def _relative(value: Any) -> bool:
     return False
 
 
-def _checked_arguments(call: HookCall, schema: Mapping[str, Any]) -> dict[str, Any] | None:
-    """The call's arguments with the derived ones added and every relative path made
-    absolute against ``cwd``: the host resolves them there, not where the check runs.
-    None when a path argument is relative and the call gives no absolute ``cwd``, since
-    the check would then look in its own directory, not the host's."""
+def _anchors(key: str, value: Any, role: Any) -> bool:
+    """Whether a top-level argument holds a relative path the check must anchor: one the
+    schema calls a path, or, with no role at all, one shaped like a path (as step 3 reads
+    it). ``free_text``, ``command``, ``url`` and ``secret_ok`` arguments are not paths."""
+    if role == "path":
+        return _relative(value)
+    if role is not None:
+        return False
+    if isinstance(value, list):
+        return any(_relative(item) and _looks_like_path(key, item) for item in value)
+    return _relative(value) and _looks_like_path(key, value)
+
+
+def _anchor(key: str, value: Any, role: Any, cwd: str) -> Any:
+    if isinstance(value, list):
+        return [
+            os.path.join(cwd, item)
+            if _relative(item) and (role == "path" or _looks_like_path(key, item))
+            else item
+            for item in value
+        ]
+    return os.path.join(cwd, value)
+
+
+def _checked_arguments(
+    call: HookCall, schema: Mapping[str, Any], *, anchor: bool = True
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The arguments to check, and the originals of those anchored for the check only.
+
+    Derived arguments are added, and every relative path (in a ``path`` argument, or
+    shaped like one in an argument with no role) is made absolute against ``cwd``: the
+    host resolves it there, not where the check runs. None when such a path has no
+    absolute ``cwd`` to anchor to, since the check would read the wrong directory. With
+    ``anchor`` False (no filesystem policy, so no path is checked) nothing is anchored."""
     arguments = {**call.arguments, **call.derived}
+    if not anchor:
+        return arguments, {}
     usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
     properties = schema.get("properties") or {}
-    for key, sub in properties.items():
-        if key in arguments and isinstance(sub, Mapping) and sub.get("x-airlock-role") == "path":
-            if not usable:
-                if _relative(arguments[key]):
-                    return None
-                continue
-            arguments[key] = _absolute(arguments[key], call.cwd or "")
-    return arguments
+    originals: dict[str, Any] = {}
+    for key, value in list(arguments.items()):
+        sub = properties.get(key)
+        role = sub.get("x-airlock-role") if isinstance(sub, Mapping) else None
+        if key in call.derived:
+            role = "path"  # an adapter derives an argument only to have it path-checked
+        if not _anchors(key, value, role):
+            continue
+        if not usable:
+            return None
+        originals[key] = value
+        arguments[key] = _anchor(key, value, role, call.cwd or "")
+    return arguments, originals
 
 
 def _relative_refusal(call: HookCall) -> Verdict:
@@ -219,7 +256,7 @@ def _relative_refusal(call: HookCall) -> Verdict:
         request_id=call.tool_call_id or "relative-path",
         decision="deny",
         reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a relative path and the hook names no "
-        "working directory to read it from, so the call is refused",
+        "absolute working directory to read it from, so the call is refused",
         fix_hints=["Call the tool with an absolute path."],
         block_reason="path_violation",
         rule_id="door_relative_path",
@@ -267,9 +304,10 @@ def hook_verdict(
         if schema is None:
             return _pin_refusal(call, adapter.name)
     derived = set(call.derived)
-    arguments = _checked_arguments(call, schema)
-    if arguments is None:
+    checked = _checked_arguments(call, schema, anchor=engine.checks_paths())
+    if checked is None:
         return _relative_refusal(call)
+    arguments, originals = checked
     request = CheckRequest.model_validate(
         {
             "schema": "airlock.check/v1",
@@ -289,8 +327,14 @@ def hook_verdict(
     verdict = engine.check(request, principal=principal or engine.agent_id)
     if verdict.updated_arguments is not None:
         kept = {k: v for k, v in verdict.updated_arguments.items() if k not in derived}
-        sent = {k: v for k, v in request.arguments.items() if k not in derived}
-        verdict = verdict.model_copy(update={"updated_arguments": kept if kept != sent else None})
+        for key, original in originals.items():
+            # Anchored for the check only: unless a gate changed it further, the host gets
+            # back what it sent.
+            if kept.get(key) == request.arguments.get(key):
+                kept[key] = original
+        verdict = verdict.model_copy(
+            update={"updated_arguments": kept if kept != call.arguments else None}
+        )
     logger.info(
         "door_hook_decided",
         host=adapter.name,

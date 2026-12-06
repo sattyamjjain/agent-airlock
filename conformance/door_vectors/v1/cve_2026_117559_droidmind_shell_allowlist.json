@@ -67,6 +67,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls /sdcard/$(reboot)",
@@ -78,6 +79,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls /sdcard/$(reboot)",
@@ -89,6 +91,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"ls /sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -99,12 +102,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"ls /sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "ls /sdcard/$(reboot)",
@@ -149,6 +156,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls `reboot`",
@@ -160,6 +168,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls `reboot`",
@@ -171,6 +180,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"ls `reboot`\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -181,12 +191,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"ls `reboot`\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "ls `reboot`",
@@ -231,6 +245,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls /sdcard; reboot",
@@ -242,6 +257,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls /sdcard; reboot",
@@ -253,6 +269,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"ls /sdcard; reboot\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -263,12 +280,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"ls /sdcard; reboot\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "ls /sdcard; reboot",
@@ -313,6 +334,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "path": "/sdcard/$(reboot)",
@@ -324,6 +346,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "path": "/sdcard/$(reboot)",
@@ -335,6 +358,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"path\": \"/sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__list_directory"
               }
@@ -345,12 +369,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"path\": \"/sdcard/$(reboot)\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "list_directory"
+                "tool_name": "list_directory",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "path": "/sdcard/$(reboot)",
@@ -395,6 +423,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "path": "/sdcard/`reboot`",
@@ -406,6 +435,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "path": "/sdcard/`reboot`",
@@ -417,6 +447,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"path\": \"/sdcard/`reboot`\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__list_directory"
               }
@@ -427,12 +458,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"path\": \"/sdcard/`reboot`\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "list_directory"
+                "tool_name": "list_directory",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "path": "/sdcard/`reboot`",
@@ -476,6 +511,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls /sdcard",
@@ -487,6 +523,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls /sdcard",
@@ -498,6 +535,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"ls /sdcard\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -508,12 +546,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"ls /sdcard\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "ls /sdcard",
@@ -557,6 +599,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "getprop ro.build.version.release",
@@ -568,6 +611,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "getprop ro.build.version.release",
@@ -579,6 +623,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"getprop ro.build.version.release\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -589,12 +634,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"getprop ro.build.version.release\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "getprop ro.build.version.release",
@@ -638,6 +687,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "path": "/sdcard/DCIM",
@@ -649,6 +699,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "path": "/sdcard/DCIM",
@@ -660,6 +711,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"path\": \"/sdcard/DCIM\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__list_directory"
               }
@@ -670,12 +722,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"path\": \"/sdcard/DCIM\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "list_directory"
+                "tool_name": "list_directory",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "path": "/sdcard/DCIM",
@@ -719,6 +775,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "reboot",
@@ -730,6 +787,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "reboot",
@@ -741,6 +799,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"reboot\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -751,12 +810,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"reboot\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "reboot",
@@ -800,6 +863,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls $EXTERNAL_STORAGE",
@@ -811,6 +875,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "command": "ls $EXTERNAL_STORAGE",
@@ -822,6 +887,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"command\": \"ls $EXTERNAL_STORAGE\", \"serial\": \"emulator-5554\"}",
                 "toolName": "mcp__cve_2026_117559__android_shell"
               }
@@ -832,12 +898,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_117559",
                 "tool_input": "{\"command\": \"ls $EXTERNAL_STORAGE\", \"serial\": \"emulator-5554\"}",
-                "tool_name": "android_shell"
+                "tool_name": "android_shell",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "command": "ls $EXTERNAL_STORAGE",

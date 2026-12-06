@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     agent = AgentIdentity(agent_id=args.agent_id) if args.agent_id else None
     engine = None
     if not args.no_screen_input:
-        engine = DecisionEngine(policy, config=policy.config, agent_id=args.agent_id)
+        engine = DecisionEngine(policy, agent_id=args.agent_id)
     try:
         server = permission_prompt_server(policy.policy, name=args.name, agent=agent, engine=engine)
     except ImportError as exc:

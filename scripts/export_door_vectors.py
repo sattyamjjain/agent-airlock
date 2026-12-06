@@ -176,20 +176,34 @@ def _schemas(entries: list[dict[str, Any]], open_tools: frozenset[str]) -> dict[
 def _hooks(server: str, tool: str, arguments: dict[str, Any], expect: str) -> dict[str, Any]:
     exit_code = 2 if expect == "deny" else 0
     mcp = f"mcp__{server}__{tool}"
+    # Every host's payload names the directory the agent works in, as real ones do.
+    cwd = "/workspace/project"
     payloads = {
-        "claude-code": {"hook_event_name": "PreToolUse", "tool_name": mcp, "tool_input": arguments},
-        "codex": {"hook_event_name": "PreToolUse", "tool_name": mcp, "tool_input": arguments},
-        "copilot": {"toolName": mcp, "toolArgs": json.dumps(arguments, sort_keys=True)},
+        "claude-code": {
+            "hook_event_name": "PreToolUse",
+            "tool_name": mcp,
+            "tool_input": arguments,
+            "cwd": cwd,
+        },
+        "codex": {
+            "hook_event_name": "PreToolUse",
+            "tool_name": mcp,
+            "tool_input": arguments,
+            "cwd": cwd,
+        },
+        "copilot": {"toolName": mcp, "toolArgs": json.dumps(arguments, sort_keys=True), "cwd": cwd},
         "cursor": {
             "hook_event_name": "beforeMCPExecution",
             "mcp_server_name": server,
             "tool_name": tool,
             "tool_input": json.dumps(arguments, sort_keys=True),
+            "workspace_roots": [cwd],
         },
         "gemini": {
             "hook_event_name": "BeforeTool",
             "tool_name": f"mcp_{server}_{tool}",
             "tool_input": arguments,
+            "cwd": cwd,
         },
     }
     return {host: {"payload": payloads[host], "exit_code": exit_code} for host in HOSTS}

@@ -153,6 +153,9 @@ class ArgumentValue:
         depth: 0 for a top-level argument, one more for each container it sits in.
         is_key: True when the value is a mapping's key, or sits inside one, rather than
             being one of its values.
+        argument: The top-level argument it sits in, by name (0.14.0): what a role is
+            declared for. Read it rather than splitting ``path``, since a ``**kwargs`` key
+            may itself hold ``.`` or ``[``.
     """
 
     key: str
@@ -160,6 +163,7 @@ class ArgumentValue:
     value: Any
     depth: int = 0
     is_key: bool = False
+    argument: str = ""
 
 
 @dataclass(frozen=True)
@@ -631,7 +635,7 @@ def iter_argument_values(arguments: Mapping[str, Any]) -> Iterator[ArgumentValue
         if isinstance(named, NamedModels):
             # A shadowed **kwargs value is under no parameter's own annotation.
             models = named.others if isinstance(name, ArgumentName) else named.for_argument(path)
-        yield from _walk(key, path, value, 0, (), models=models)
+        yield from _walk(key, path, value, 0, (), models=models, argument=key)
 
 
 def _children(
@@ -723,10 +727,18 @@ def _walk(
     ancestors: tuple[int, ...],
     is_key: bool = False,
     models: tuple[type, ...] | None = None,
+    argument: str = "",
 ) -> Iterator[ArgumentValue]:
     children = _children(value, key, path, models)
     if children is None:
-        yield ArgumentValue(key=key, path=path, value=_as_read(value), depth=depth, is_key=is_key)
+        yield ArgumentValue(
+            key=key,
+            path=path,
+            value=_as_read(value),
+            depth=depth,
+            is_key=is_key,
+            argument=argument,
+        )
         return
     if depth >= MAX_DEPTH:
         raise ArgumentNestingError(path, f"nested deeper than {MAX_DEPTH} levels")
@@ -735,5 +747,12 @@ def _walk(
     inner = (*ancestors, id(value))
     for child_key, child_path, child, child_is_key in children:
         yield from _walk(
-            child_key, child_path, child, depth + 1, inner, is_key or child_is_key, models
+            child_key,
+            child_path,
+            child,
+            depth + 1,
+            inner,
+            is_key or child_is_key,
+            models,
+            argument,
         )

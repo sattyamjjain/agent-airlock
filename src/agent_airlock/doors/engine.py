@@ -29,6 +29,7 @@ import json
 import os
 import threading
 import uuid
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
@@ -88,8 +89,15 @@ class _DeferToHost:
 
     def __call__(self, request: OversightRequest) -> OversightResponse:
         asked = _ASKED.get()
-        if asked is not None:
-            asked.append(request)
+        if asked is None:
+            # Outside a door's check nothing would turn this grant into an ask.
+            return OversightResponse(
+                request_id=request.request_id,
+                verdict=OversightVerdict.DENY,
+                detail="no door is asking the host",
+                approver="airlock-door:deferred-to-host",
+            )
+        asked.append(request)
         return OversightResponse(
             request_id=request.request_id,
             verdict=OversightVerdict.GRANT,
@@ -111,7 +119,8 @@ class DecisionEngine:
         policy: A ``SecurityPolicy``, or a resolver such as ``PolicyFile`` (called per check,
             so a reloaded file applies to the next call).
         config: The ``AirlockConfig`` the gates run under; its default audit path is moved
-            to the state directory.
+            to the state directory. Left out, a policy-file resolver's ``[airlock]`` table
+            is used and followed across reloads.
         agent_id: The caller's identity when the check names no principal.
         agent_roles: The caller's roles, for a policy's role rules.
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
@@ -134,15 +143,58 @@ class DecisionEngine:
         self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
         self.state_dir = state_dir or default_state_dir()
-        config = config or AirlockConfig()
-        if config.audit_log_path is _DEFAULT_AUDIT_LOG_PATH:
-            config = dataclasses.replace(config, audit_log_path=self.state_dir / "audit.jsonl")
-        self.config = config
+        self._fixed_config = config is not None
+        self._config_from: AirlockConfig | None = (
+            None if self._fixed_config else self._file_config()
+        )
+        self.config = self._placed(config or self._config_from or AirlockConfig())
         self._lock = threading.Lock()
         self._tools: OrderedDict[tuple[str, str], tuple[ToolContract, Callable[..., Any]]] = (
             OrderedDict()
         )
-        self._derived: tuple[SecurityPolicy, SecurityPolicy] | None = None
+        self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy]] = {}
+
+    # -- configuration ------------------------------------------------------------------
+
+    def _placed(self, config: AirlockConfig) -> AirlockConfig:
+        """``config`` with its default audit log moved into the state directory."""
+        if config.audit_log_path is _DEFAULT_AUDIT_LOG_PATH:
+            return dataclasses.replace(config, audit_log_path=self.state_dir / "audit.jsonl")
+        return config
+
+    def _file_config(self) -> AirlockConfig | None:
+        """The ``[airlock]`` table of a policy-file resolver's last good load, if any."""
+        if isinstance(self._source, SecurityPolicy):
+            return None
+        config = getattr(self._source, "config", None)
+        return config if isinstance(config, AirlockConfig) else None
+
+    def _refresh_config(self) -> None:
+        """Follow a reloaded policy file's ``[airlock]`` table: the proxies are rebuilt
+        under it, so filesystem, network and other config settings apply after a reload
+        too. A config passed to the engine stays fixed."""
+        if self._fixed_config:
+            return
+        try:
+            self._current(None)  # a resolver reloads a changed file when called
+        except Exception:  # noqa: BLE001 - the call itself refuses a failing resolver
+            return
+        current = self._file_config()
+        if current is self._config_from:
+            return
+        with self._lock:
+            if current is not self._config_from:
+                self._config_from = current
+                self.config = self._placed(current or AirlockConfig())
+                self._tools.clear()
+                logger.info("door_config_reloaded")
+
+    def checks_paths(self) -> bool:
+        """Whether this engine's configuration checks filesystem paths (step 3), after
+        following a reloaded policy file: only then does where a relative path points
+        matter to a door."""
+        self._refresh_config()
+        return self.config.filesystem_policy is not None
 
     # -- policy -------------------------------------------------------------------------
 
@@ -166,19 +218,22 @@ class DecisionEngine:
         return self._with_deferral(source)
 
     def _with_deferral(self, source: SecurityPolicy) -> SecurityPolicy:
-        """``source``, or, when it escalates with no approver of its own, a copy whose
-        approver defers to the host. Built once per source policy; a reloaded policy's copy
-        takes the previous copy's runtime state."""
+        """``source``, or, when it names no approver of its own, a copy whose approver
+        defers to the host. One copy per source policy, sharing the source's runtime state
+        by reference (``SecurityPolicy._share_state``), so a resolver that alternates
+        between policies, or a reloaded one, never hands a call a fresh bucket."""
         if source.approver is not None:
             return source
         with self._lock:
-            if self._derived is not None and self._derived[0] is source:
-                return self._derived[1]
+            entry = self._derived.get(id(source))
+            if entry is not None and entry[0]() is source:
+                return entry[1]
             derived = SecurityPolicy(**{**source._public_kwargs(), "approver": _DeferToHost()})
             if source.is_frozen():
                 derived = derived.freeze()
-            derived._adopt_state(self._derived[1] if self._derived else source)
-            self._derived = (source, derived)
+            derived._share_state(source)
+            self._derived = {k: v for k, v in self._derived.items() if v[0]() is not None}
+            self._derived[id(source)] = (weakref.ref(source), derived)
             return derived
 
     # -- tools --------------------------------------------------------------------------
@@ -229,6 +284,7 @@ class DecisionEngine:
         """
         if not isinstance(request, CheckRequest):
             request = CheckRequest.model_validate(request)
+        self._refresh_config()
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
         try:

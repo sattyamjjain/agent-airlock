@@ -43,6 +43,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "file:../evil"
@@ -53,6 +54,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "file:../evil"
@@ -63,6 +65,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"file:../evil\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -73,12 +76,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"file:../evil\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "file:../evil"
@@ -118,6 +125,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "npm:evil-pkg@1.0.0"
@@ -128,6 +136,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "npm:evil-pkg@1.0.0"
@@ -138,6 +147,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"npm:evil-pkg@1.0.0\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -148,12 +158,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"npm:evil-pkg@1.0.0\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "npm:evil-pkg@1.0.0"
@@ -193,6 +207,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "https://evil.example.test/functype-9.9.9.tgz"
@@ -203,6 +218,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "https://evil.example.test/functype-9.9.9.tgz"
@@ -213,6 +229,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"https://evil.example.test/functype-9.9.9.tgz\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -223,12 +240,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"https://evil.example.test/functype-9.9.9.tgz\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "https://evil.example.test/functype-9.9.9.tgz"
@@ -268,6 +289,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "../evil"
@@ -278,6 +300,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "../evil"
@@ -288,6 +311,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"../evil\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -298,12 +322,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"../evil\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "../evil"
@@ -343,6 +371,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "/tmp/evil"
@@ -353,6 +382,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "/tmp/evil"
@@ -363,6 +393,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"/tmp/evil\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -373,12 +404,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"/tmp/evil\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "/tmp/evil"
@@ -418,6 +453,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "github:evil/functype"
@@ -428,6 +464,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "github:evil/functype"
@@ -438,6 +475,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"github:evil/functype\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -448,12 +486,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"github:evil/functype\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "github:evil/functype"
@@ -493,6 +535,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "git+https://evil.example.test/functype.git"
@@ -503,6 +546,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "git+https://evil.example.test/functype.git"
@@ -513,6 +557,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"git+https://evil.example.test/functype.git\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -523,12 +568,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"git+https://evil.example.test/functype.git\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "git+https://evil.example.test/functype.git"
@@ -568,6 +617,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "1.4.4 evil"
@@ -578,6 +628,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "1.4.4 evil"
@@ -588,6 +639,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"1.4.4 evil\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -598,12 +650,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"1.4.4 evil\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "1.4.4 evil"
@@ -642,6 +698,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "1.4.4"
@@ -652,6 +709,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "1.4.4"
@@ -662,6 +720,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"1.4.4\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -672,12 +731,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"1.4.4\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "1.4.4"
@@ -716,6 +779,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "^1.4.4"
@@ -726,6 +790,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "^1.4.4"
@@ -736,6 +801,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"^1.4.4\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -746,12 +812,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"^1.4.4\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "^1.4.4"
@@ -790,6 +860,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "~1.4.4"
@@ -800,6 +871,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "~1.4.4"
@@ -810,6 +882,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"~1.4.4\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -820,12 +893,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"~1.4.4\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "~1.4.4"
@@ -864,6 +941,7 @@
             "claude-code": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "1.5.0-beta.1"
@@ -874,6 +952,7 @@
             "codex": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "1.5.0-beta.1"
@@ -884,6 +963,7 @@
             "copilot": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"1.5.0-beta.1\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -894,12 +974,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"1.5.0-beta.1\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 0,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "1.5.0-beta.1"
@@ -939,6 +1023,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": ">=1.4.4"
@@ -949,6 +1034,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": ">=1.4.4"
@@ -959,6 +1045,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \">=1.4.4\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -969,12 +1056,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \">=1.4.4\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": ">=1.4.4"
@@ -1014,6 +1105,7 @@
             "claude-code": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "latest"
@@ -1024,6 +1116,7 @@
             "codex": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "PreToolUse",
                 "tool_input": {
                   "version": "latest"
@@ -1034,6 +1127,7 @@
             "copilot": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "toolArgs": "{\"version\": \"latest\"}",
                 "toolName": "mcp__cve_2026_59176__set_functype_version"
               }
@@ -1044,12 +1138,16 @@
                 "hook_event_name": "beforeMCPExecution",
                 "mcp_server_name": "cve_2026_59176",
                 "tool_input": "{\"version\": \"latest\"}",
-                "tool_name": "set_functype_version"
+                "tool_name": "set_functype_version",
+                "workspace_roots": [
+                  "/workspace/project"
+                ]
               }
             },
             "gemini": {
               "exit_code": 2,
               "payload": {
+                "cwd": "/workspace/project",
                 "hook_event_name": "BeforeTool",
                 "tool_input": {
                   "version": "latest"

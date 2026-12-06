@@ -191,7 +191,8 @@ def _screened(
             "approver, so the request is refused."
         )
         return _deny(message), "escalation_no_approver"
-    return _allow(verdict.updated_arguments or tool_input), "screen:allow"
+    updated = verdict.updated_arguments
+    return _allow(tool_input if updated is None else updated), "screen:allow"
 
 
 async def _ask(approver: Any, request: OversightRequest) -> Any:
