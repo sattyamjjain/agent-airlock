@@ -25,6 +25,7 @@ plugins:
 | `--policy FILE` | the policy file (TOML or JSON); default `$AIRLOCK_POLICY_FILE` |
 | `--name NAME` | the plugin's name, as `plugins/config.yaml` gives it; default `AirlockPolicy` |
 | `--agent-id ID` | the identity the policy sees; default `$AIRLOCK_AGENT_ID`, else `contextforge` |
+| `--on-reload-error keep\|deny` | when an edited policy file does not load: keep the last good policy (default) or refuse every call until it loads |
 
 Exit status: 0 when the gateway closes the session, 2 when it cannot start (no policy, a
 policy that does not load, FastMCP not installed).

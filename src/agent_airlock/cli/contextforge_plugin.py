@@ -38,6 +38,13 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("AIRLOCK_AGENT_ID", "contextforge"),
         help="the identity the policy checks; default $AIRLOCK_AGENT_ID, else contextforge",
     )
+    parser.add_argument(
+        "--on-reload-error",
+        choices=("keep", "deny"),
+        default="keep",
+        help="when an edited policy file does not load: keep the last good policy (default) "
+        "or refuse every call until it loads",
+    )
     args = parser.parse_args(argv)
 
     from ..doors.contextforge import contextforge_server
@@ -55,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         return fail("no policy (--policy or AIRLOCK_POLICY_FILE)")
     try:
         engine = DecisionEngine(
-            PolicyFile(args.policy), agent_id=args.agent_id, defer_to_host=False
+            PolicyFile(args.policy, on_reload_error=args.on_reload_error),
+            agent_id=args.agent_id,
+            defer_to_host=False,
         )
         server = contextforge_server(engine, plugin_name=args.name)
     except (PolicyFileError, ImportError) as exc:

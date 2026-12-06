@@ -111,6 +111,55 @@ class TestAirlockGuardrail:
         with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
             await _call("lookup" + "x" * 300, {"city": "Pune"})
 
-    def test_no_policy_file_is_an_error(self) -> None:
-        with pytest.raises(ValueError, match="airlock_policy_file"):
-            AirlockGuardrail(guardrail_name="airlock", event_hook="pre_mcp_call")
+    async def test_an_earlier_guardrails_arguments_are_what_is_checked(
+        self, guardrail: AirlockGuardrail
+    ) -> None:
+        data = {"mcp_tool_name": "lookup", "mcp_arguments": {"city": "Pune"},
+                "modified_arguments": {"city": 5}, "mcp_input_schema": SCHEMA}  # fmt: skip
+        with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
+            await guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool")
+
+
+class TestTheConfigLoader:
+    """Through LiteLLM's own config loader: a configuration under which Airlock would not
+    check calls stops the proxy from starting, never starts it without the guardrail."""
+
+    def _load(self, tmp_path: Path, **params: Any) -> Any:
+        from litellm.proxy.guardrails.init_guardrails import init_guardrails_v2
+
+        config = tmp_path / "config.yaml"
+        config.write_text("model_list: []\n")
+        litellm_params = {
+            "guardrail": "agent_airlock.integrations.litellm_guardrail.AirlockGuardrail",
+            "mode": "pre_mcp_call",
+            "default_on": True,
+            **params,
+        }
+        return init_guardrails_v2(
+            [{"guardrail_name": f"airlock-{len(params)}", "litellm_params": litellm_params}],
+            config_file_path=str(config),
+        )
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {},
+            {"airlock_policy_path": "p.toml"},
+            {"mode": "pre_call", "airlock_policy_file": "p.toml"},
+            {"run_in_parallel": True, "airlock_policy_file": "p.toml"},
+        ],
+    )
+    def test_a_config_that_would_check_nothing_stops_startup(
+        self, tmp_path: Path, params: dict[str, Any]
+    ) -> None:
+        from agent_airlock.integrations.litellm_guardrail import GuardrailConfigError
+
+        with pytest.raises(GuardrailConfigError):
+            self._load(tmp_path, **params)
+
+    def test_a_good_config_loads(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        policy = tmp_path / "policy.toml"
+        policy.write_text('schema_version = 1\nallowed_tools = ["lookup"]\ndefault_deny = true\n')
+        os.chmod(policy, 0o600)
+        monkeypatch.setenv("AIRLOCK_STATE_DIR", str(tmp_path / "state"))
+        self._load(tmp_path, airlock_policy_file=str(policy))

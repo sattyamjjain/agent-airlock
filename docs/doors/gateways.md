@@ -69,7 +69,15 @@ guardrails:
       default_on: true
       airlock_policy_file: /etc/airlock/policy.toml
       airlock_agent_id: litellm   # optional; the identity the policy sees
+      airlock_on_reload_error: deny   # optional; keep (default) the last good policy, or deny
 ```
+
+A configuration under which Airlock would not check calls stops the proxy from starting
+(`GuardrailConfigError`), since LiteLLM starts without a guardrail whose constructor raises
+`ValueError`: no `airlock_policy_file`, an unknown `airlock_*` key, a `mode` other than
+`pre_mcp_call`, or `run_in_parallel` / `scan_raw_request`, under which LiteLLM drops a
+guardrail's changed arguments. Without `default_on: true` it warns: Airlock then checks
+only the requests that name it.
 
 Install `agent-airlock` in the proxy's environment. The guardrail gets the whole call
 (`mcp_tool_name`, `mcp_arguments` and the `mcp_input_schema` the server listed) and
@@ -78,7 +86,8 @@ decides it in the proxy's process under the policy file, which reloads when it c
 - **A refusal** raises LiteLLM's `GuardrailRaisedException`; the MCP client reads it as an
   `isError` result, `Error: Guardrail violation - AIRLOCK_BLOCK: ...`, with the fix hints.
 - **Changed arguments** (a stripped ghost argument, a masked secret) go back as
-  `modified_arguments`, which is what the server receives. LiteLLM ignores an empty
+  `modified_arguments`, which is what the server receives. What Airlock checks is what
+  the server would get: an earlier guardrail's `modified_arguments`, else the call's own. LiteLLM ignores an empty
   `modified_arguments`, so a call the checks would strip every argument from is refused.
 - **An escalation** is refused: no person can be asked.
 - **Identity**: `airlock_agent_id`; the LiteLLM key's user and team ids go into the call's

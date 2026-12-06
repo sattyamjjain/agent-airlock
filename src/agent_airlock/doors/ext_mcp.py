@@ -225,12 +225,15 @@ class ExtMcpPolicy:
         self.engine = engine
         self._lock = threading.Lock()
         self._schemas: dict[tuple[str, str], Mapping[str, Any]] = {}
+        self._warned: set[tuple[str, str]] = set()
 
     def check_request(self, data: bytes) -> bytes:
         """``CheckRequest``. Never raises: a failure is a refusal."""
         tool = "<tool>"
         try:
             services, method, body = decode_request(data)
+            if not method:
+                raise ProtobufError("the request names no method")
             if method != "tools/call":
                 return _encode_pass()
             params = read_json(body or b"")
@@ -261,6 +264,7 @@ class ExtMcpPolicy:
         if schema is _CHANGED:
             return name, (f"the listed schema of '{name}' changed after it was first recorded")
         if schema is None:
+            self._warn_pinning(service, name)
             pinned, _ = PinStore(self.engine.state_dir).admit(
                 f"agentgateway:{service}:{name}", arguments
             )
@@ -277,6 +281,23 @@ class ExtMcpPolicy:
             }
         )
         return name, verdict
+
+    def _warn_pinning(self, service: str, name: str) -> None:
+        """Once per tool: its calls are checked against a first-use pin, since no listing
+        gave Airlock its schema (no ``tools/list: response`` method, a listing that did not
+        parse, a merged name no one backend owns, or a full cache)."""
+        key = (service, name)
+        with self._lock:
+            if key in self._warned:
+                return
+            self._warned.add(key)
+        logger.warning(
+            "ext_mcp_schema_unknown",
+            backend=service,
+            tool=name,
+            note="checked against the shape of its first call; add tools/list: response to "
+            "the processor's methods so Airlock reads the tool's inputSchema",
+        )
 
     def _answer(self, verdict: Verdict, params: dict[str, Any]) -> bytes:
         if verdict.decision != "allow":
@@ -297,7 +318,7 @@ class ExtMcpPolicy:
             if method == "tools/list" and body:
                 self._record(services, read_json(body))
         except Exception as exc:  # noqa: BLE001 - a listing it cannot read records nothing
-            logger.warning("ext_mcp_listing_unread", error_type=type(exc).__name__)
+            logger.warning("ext_mcp_listing_unread", error_type=type(exc).__name__, error=str(exc))
         return _encode_pass()
 
     def _record(self, services: list[str], result: Any) -> None:
@@ -394,7 +415,9 @@ def serve_ext_mcp(policy: ExtMcpPolicy, address: str, *, workers: int = 8) -> tu
     server = grpc.server(
         ThreadPoolExecutor(max_workers=workers),
         handlers=(handler,),
-        options=[("grpc.max_receive_message_length", _MAX_MESSAGE)],
+        # No SO_REUSEPORT (grpcio sets it by default): a second server on the same port,
+        # perhaps under another policy, must fail to start, not share the connections.
+        options=[("grpc.max_receive_message_length", _MAX_MESSAGE), ("grpc.so_reuseport", 0)],
     )
     try:
         port = server.add_insecure_port(address)

@@ -50,6 +50,13 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("AIRLOCK_AGENT_ID", "agentgateway"),
         help="the identity the policy checks; default $AIRLOCK_AGENT_ID, else agentgateway",
     )
+    parser.add_argument(
+        "--on-reload-error",
+        choices=("keep", "deny"),
+        default="keep",
+        help="when an edited policy file does not load: keep the last good policy (default) "
+        "or refuse every call until it loads",
+    )
     args = parser.parse_args(argv)
 
     from ..doors.engine import DecisionEngine
@@ -69,7 +76,9 @@ def main(argv: list[str] | None = None) -> int:
         return fail(f"{args.listen} is not loopback: ExtMcp carries no credential")
     try:
         engine = DecisionEngine(
-            PolicyFile(args.policy), agent_id=args.agent_id, defer_to_host=False
+            PolicyFile(args.policy, on_reload_error=args.on_reload_error),
+            agent_id=args.agent_id,
+            defer_to_host=False,
         )
         server, port = serve_ext_mcp(ExtMcpPolicy(engine), args.listen)
     except (PolicyFileError, ImportError, RuntimeError) as exc:

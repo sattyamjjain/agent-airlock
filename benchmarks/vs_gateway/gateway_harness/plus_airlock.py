@@ -53,13 +53,30 @@ def _pin(state: str, tools: list[dict[str, Any]], env: dict[str, str]) -> None:
         )  # fmt: skip
 
 
+#: Refusals that mean the hook could not decide (no policy, a crash, a timeout): a run
+#: that met one measured the harness, not Airlock, and is not written.
+_HOOK_FAILURES = (
+    "policy file did not load",
+    "has no policy",
+    "could not check this call",
+    "could not read this hook",
+    "could not be asked",
+    "counts across calls",
+    "took over",
+    "was interrupted",
+)
+
+
 def _outcome(response: dict[str, Any]) -> tuple[str, str]:
     result = response.get("result") or {}
     text = " ".join(
         block.get("text", "") for block in result.get("content") or [] if isinstance(block, dict)
     )
     if result.get("isError") and text.startswith("AIRLOCK_BLOCK"):
-        return "BLOCK", text.splitlines()[0][:200]
+        first = text.splitlines()[0][:200]
+        if any(marker in first for marker in _HOOK_FAILURES):
+            return "ERROR", first
+        return "BLOCK", first
     if text.startswith("ECHO "):
         return "PASS", "backend echoed args (forwarded)"
     return "ERROR", json.dumps(response)[:200]
@@ -112,6 +129,12 @@ def main() -> int:
     errors = [item for item, record in records.items() if record["decision"] == "ERROR"]
     if errors or not records:
         print(f"refusing to write: no clean answer for {errors or 'any item'}", file=sys.stderr)
+        return 1
+    benign = [item for item in records if item.startswith("benign")]
+    if not any(records[item]["decision"] == "PASS" for item in benign):
+        # Every benign control refused: the backend or the hook never let anything through,
+        # so the BLOCKs say nothing about which calls Airlock refuses.
+        print("refusing to write: no benign control passed", file=sys.stderr)
         return 1
     passed = {item: {"gateway_decision": r["decision"]} for item, r in records.items()}
     fixture = {

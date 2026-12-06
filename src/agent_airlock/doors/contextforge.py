@@ -66,6 +66,7 @@ def plugin_config(name: str) -> dict[str, Any]:
         "version": "1",
         "hooks": [TOOL_PRE_INVOKE],
         "mode": "sequential",
+        "on_error": "fail",
         "priority": 10,
     }
 
@@ -113,6 +114,11 @@ def _decide(engine: DecisionEngine, payload: Any, context: Any) -> tuple[str, Ve
     record = _tool_record(context)
     schema = record.get("input_schema")
     if schema is None:
+        logger.warning(
+            "contextforge_schema_unknown",
+            tool=name,
+            note="ContextForge sent no input_schema; checked against the first call's shape",
+        )
         schema, _ = PinStore(engine.state_dir).admit(f"contextforge:{name}", arguments)
         if schema is None:
             return name, f"'{name}' was called with arguments its pinned shape does not cover"

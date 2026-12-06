@@ -254,3 +254,90 @@ class TestContextForgePlugin:
         config = plugin_config("AirlockPolicy")
         assert config["kind"] != "external" and config["hooks"] == ["tool_pre_invoke"]
         assert config["mode"] == "sequential"
+
+
+class TestSilentFailures:
+    """The silent-failure review of the gateway doors (0.16.0): every refusal is audited,
+    and nothing that cannot be checked is passed."""
+
+    def _audited(self, tmp_path: Path) -> list[str]:
+        from agent_airlock.audit_summary import iter_audit_records
+
+        return [str(r.get("rule_id")) for r in iter_audit_records(tmp_path / "audit.jsonl")]
+
+    def _engine(self, tmp_path: Path) -> DecisionEngine:
+        from agent_airlock import AirlockConfig
+
+        return DecisionEngine(
+            SecurityPolicy(), config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
+            state_dir=tmp_path / "s",
+        )  # fmt: skip
+
+    def test_the_engines_own_refusals_are_audited(self, tmp_path: Path) -> None:
+        engine = self._engine(tmp_path)
+        broken = {"type": "object", "properties": {"a": {"$ref": "#/$defs/missing"}}}
+        request = {"schema": "airlock.check/v1", "tool": {"name": "t", "input_schema": broken},
+                   "arguments": {"a": 1}}  # fmt: skip
+        assert engine.check(request).decision == "deny"
+        dashed = {"type": "object", "properties": {"my-key": {"type": "string"}}}
+        request = {"schema": "airlock.check/v1", "tool": {"name": "u", "input_schema": dashed},
+                   "arguments": {"my-key": 5}}  # fmt: skip
+        assert engine.check(request).decision == "deny"
+        rules = self._audited(tmp_path)
+        assert len(rules) == 2 and rules[0] == "contract"  # then the arguments' refusal
+
+    def test_hook_refusals_before_the_engine_are_audited(self, tmp_path: Path) -> None:
+        engine = self._engine(tmp_path)
+        decide_hook(engine, DOCKER, _docker("lookup", {"city": "Pune"}))  # pins the shape
+        decide_hook(engine, DOCKER, _docker("lookup", {"city": "Pune", "zip": "1"}))
+        decide_hook(engine, DOCKER, {"Params": None})
+        rules = self._audited(tmp_path)
+        assert "door_pin_mismatch" in rules and "door_hook_unreadable" in rules
+
+    def test_a_relative_cwd_refuses_in_the_cli(self, tmp_path: Path) -> None:
+        run = subprocess.run(
+            [sys.executable, "-m", "agent_airlock.cli", "hook", "--host", "docker-mcp",
+             "--policy", "p.toml", "--cwd", "srv"],
+            input=json.dumps(_docker("lookup", {"city": "Pune"})), capture_output=True,
+            text=True, env={"AIRLOCK_STATE_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"},
+            cwd=tmp_path, timeout=60,
+        )  # fmt: skip
+        assert "--cwd must be an absolute path" in json.loads(run.stdout)["content"][0]["text"]
+
+    def test_a_relative_cwd_header_is_400(self, tmp_path: Path) -> None:
+        import http.client
+        import threading
+
+        from agent_airlock.doors.server import DoorServer, ServeOptions
+
+        token = "t" * 40
+        server = DoorServer(
+            self._engine(tmp_path), ServeOptions(port=0, tokens={token: "g"}), hooks=HOOK_HANDLERS
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = server.server.server_address[1]  # type: ignore[index]
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            body = json.dumps(_docker("lookup", {"city": "x"}))
+            conn.request("POST", "/v1/hooks/docker-mcp", body=body, headers={
+                "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                "X-Airlock-Cwd": "relative/dir"})  # fmt: skip
+            assert conn.getresponse().status == 400
+        finally:
+            server.shutdown()
+
+    def test_the_contextforge_config_fails_closed_on_error(self) -> None:
+        from agent_airlock.doors.contextforge import plugin_config
+
+        assert plugin_config("P")["on_error"] == "fail"
+
+    def test_the_benchmark_counts_a_hook_failure_as_an_error(self) -> None:
+        from benchmarks.vs_gateway.gateway_harness.plus_airlock import _outcome
+
+        def answer(text: str) -> dict[str, Any]:
+            return {"result": {"isError": True, "content": [{"type": "text", "text": text}]}}
+
+        assert (
+            _outcome(answer("AIRLOCK_BLOCK: Airlock's policy file did not load, so"))[0] == "ERROR"
+        )
+        assert _outcome(answer("AIRLOCK_BLOCK: Tool 'fetch' blocked by guard"))[0] == "BLOCK"

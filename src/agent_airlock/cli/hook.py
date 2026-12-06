@@ -190,6 +190,10 @@ def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             return _refusal(args.host, "AIRLOCK_BLOCK: the hook payload is too large to check.")
+        if args.cwd and (not os.path.isabs(args.cwd) or any(ord(c) < 32 for c in args.cwd)):
+            # As airlock-hook does: a working directory that cannot be used refuses every
+            # call, rather than leaving relative paths to be refused one by one.
+            return _refusal(args.host, "AIRLOCK_BLOCK: --cwd must be an absolute path.")
         if args.serve:
             from airlock_hook_client import forward, resolve_token
 

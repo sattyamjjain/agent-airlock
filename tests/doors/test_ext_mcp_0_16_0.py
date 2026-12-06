@@ -301,3 +301,21 @@ class TestAfterReview:
 
         with pytest.raises(RuntimeError, match="cannot listen"):
             serve_ext_mcp(_policy(tmp_path), "unix:/nonexistent-dir/x/ext.sock")
+
+
+class TestSilentFailures:
+    def test_a_request_with_no_method_is_refused(self, tmp_path: Path) -> None:
+        raw = _length_delimited(1, b"s") + _length_delimited(4, b"{}")
+        answer = decode_result(_policy(tmp_path).check_request(raw))
+        assert "names no method" in answer["error"]["reason"]
+
+    def test_a_second_server_cannot_share_the_port(self, tmp_path: Path) -> None:
+        pytest.importorskip("grpc")
+        from agent_airlock.doors.ext_mcp import serve_ext_mcp
+
+        first, port = serve_ext_mcp(_policy(tmp_path), "127.0.0.1:0")
+        try:
+            with pytest.raises(RuntimeError, match="cannot listen"):
+                serve_ext_mcp(_policy(tmp_path), f"127.0.0.1:{port}")
+        finally:
+            first.stop(0)

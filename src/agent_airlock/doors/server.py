@@ -533,6 +533,11 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             # The directory relative paths are read from when the payload names none
             # (airlock-hook --cwd): an MCP gateway sends no working directory.
             cwd = self.headers.get("X-Airlock-Cwd") if self.headers else None
+            if cwd is not None and (not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd)):
+                return lambda _document, _principal: (
+                    400,
+                    {"error": "X-Airlock-Cwd must be an absolute path"},
+                )
             return lambda document, principal: hook(door.engine, document, principal, cwd)
 
         def _standard_route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
