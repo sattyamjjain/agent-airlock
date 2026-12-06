@@ -50,7 +50,9 @@ presets:                              # list of preset entries
     allowlist_fallback: true          # forwarded to factories that accept it
 ```
 
-JSON-schema spec at [`schemas/preset_v1.json`](https://github.com/sattyamjjain/agent-airlock/blob/main/schemas/preset_v1.json).
+An informative JSON Schema for the format is at
+[`schemas/preset_v1.json`](https://github.com/sattyamjjain/agent-airlock/blob/main/schemas/preset_v1.json).
+The loader does not validate against it yet: the rules below are what it enforces.
 
 ## What the parser accepts
 

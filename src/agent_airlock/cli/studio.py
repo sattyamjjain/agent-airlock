@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-import time
 
 from ..studio import StudioApp, StudioState
 
@@ -18,15 +17,23 @@ def main(argv: list[str] | None = None) -> int:
     state = StudioState()
     app = StudioApp(state, host=args.host, port=args.port)
     httpd = app.serve()
+    host, port = str(httpd.server_address[0]), int(httpd.server_address[1])
+    print(f"airlock studio serving on http://{host}:{port}", file=sys.stderr, flush=True)
     print(
-        f"airlock studio serving on http://{args.host}:{args.port}",
+        "note: no policy is loaded; every line is answered 'allow' by a no-op evaluator. "
+        "Rehearse a real policy with agent_airlock.studio.rehearse_transcript(verdict_fn=...).",
         file=sys.stderr,
+        flush=True,
     )
+    # serve_forever() answers requests; until 0.12.1 this loop only slept, so the server
+    # accepted connections and never responded. shutdown() from this same thread would
+    # deadlock, so a Ctrl-C just leaves the loop and the socket is closed.
     try:
-        while True:
-            time.sleep(3600)
+        httpd.serve_forever()
     except KeyboardInterrupt:
-        httpd.shutdown()
+        pass
+    finally:
+        httpd.server_close()
     return 0
 
 

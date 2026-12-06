@@ -67,7 +67,8 @@ BENCHMARKS: dict[str, tuple[str, str]] = {
     ),
     "benchmarks.vs_gateway": (
         "Native MCP gateway head-to-head",
-        "python -m benchmarks.vs_gateway.gateway_harness.regen  (needs a Docker daemon)",
+        "python -m benchmarks.vs_gateway.gateway_harness.regen, then "
+        "python -m benchmarks.vs_gateway  (the regen needs a Docker daemon)",
     ),
     "benchmarks.harness_injection": (
         "Matched-pair multi-harness prompt injection",
@@ -87,7 +88,7 @@ BENCHMARKS: dict[str, tuple[str, str]] = {
     ),
     "benchmarks/mcp_conformance/RESULTS.md": (
         "MCP spec conformance",
-        "python benchmarks/mcp_conformance/run.py",
+        "python -m benchmarks.mcp_conformance.run",
     ),
 }
 

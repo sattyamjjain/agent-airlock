@@ -557,7 +557,7 @@ sandbox_timeout = 120
             assert isinstance(config.max_output_chars, int)
 
     def test_config_from_toml_with_unknown_keys(self) -> None:
-        """Test config warns about unknown keys."""
+        """An unknown key is refused, naming it (0.12.1; it used to be logged and ignored)."""
         with tempfile.TemporaryDirectory() as tmpdir:
             toml_path = Path(tmpdir) / "airlock.toml"
             toml_content = """
@@ -568,9 +568,8 @@ another_bad_key = 123
 """
             toml_path.write_text(toml_content)
 
-            # Should log warning about unknown keys but not crash
-            config = AirlockConfig.from_toml(toml_path)
-            assert config.strict_mode is True
+            with pytest.raises(ValueError, match="another_bad_key.*unknown_key"):
+                AirlockConfig.from_toml(toml_path)
 
     def test_config_from_toml_with_e2b_api_key(self) -> None:
         """Test config loads e2b_api_key from TOML."""

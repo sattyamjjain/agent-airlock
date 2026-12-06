@@ -260,8 +260,10 @@ import.
 
 Nothing loads `airlock.toml` automatically. Load it with
 `AirlockConfig.from_toml("airlock.toml")`, or `AirlockConfig.from_toml_if_exists()`, which
-returns the defaults when the file is missing. Keys go under `[airlock]`; unknown keys are
-logged and ignored.
+returns the defaults when the file is missing. Keys go under `[airlock]`. Since 0.12.1 an unknown key, in `[airlock]` or a nested table,
+raises `ValueError` naming it, as do a value of the wrong type, an unknown capability
+name and an unknown `unknown_args` mode; until then they were logged and ignored, so a
+typo such as `allow_egres = false` left the setting at its default.
 
 ```toml
 [airlock]

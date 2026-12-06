@@ -14,10 +14,9 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v7
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -81,9 +80,57 @@ jobs:
       - name: README must render as a valid PyPI long_description
         run: twine check dist/*
 
+      # Hand the built files to the release-assets job below, which builds the SBOM. Nothing
+      # new is installed in this job: it holds id-token: write, so a compromised tool here
+      # could mint the Trusted Publishing token (0.12.1 review).
+      - name: Keep the built files for the release-assets job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist
+          path: dist/
+
       # Trusted Publishing (OIDC). PyPI lists this workflow (publish.yml, any environment)
       # as a trusted publisher for agent-airlock, so the action trades the job's id-token
       # for a short-lived upload token and attaches PEP 740 attestations. No credential is
       # stored anywhere. Releases up to 0.10.19 uploaded with a PYPI_API_TOKEN secret.
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Builds a CycloneDX SBOM of what a user gets from the wheel (its full dependency closure,
+  # installed in a clean venv, not a runner's build tooling) and SHA-256 sums of the built
+  # files, and attaches both to the GitHub release (0.12.1). Its own job, after the PyPI
+  # upload succeeded, so the job that can publish installs nothing extra and only this one
+  # holds contents: write. The SBOM tool is pinned to an exact version.
+  release-assets:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: dist
+          path: dist
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Build the SBOM and checksums
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/sbom-env
+          /tmp/sbom-env/bin/pip install --quiet dist/*.whl
+          python -m venv /tmp/cyclonedx
+          /tmp/cyclonedx/bin/pip install --quiet "cyclonedx-bom==8.0.1"
+          mkdir -p release-assets
+          /tmp/cyclonedx/bin/cyclonedx-py environment /tmp/sbom-env/bin/python \
+            --output-format JSON --mc-type library \
+            -o "release-assets/agent-airlock-${GITHUB_REF_NAME}.cdx.json"
+          (cd dist && sha256sum -- *) > release-assets/SHA256SUMS
+
+      - name: Attach the SBOM and checksums to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber

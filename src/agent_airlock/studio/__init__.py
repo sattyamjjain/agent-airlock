@@ -3,9 +3,8 @@
 Stdlib HTTP server (``http.server``) renders a paste-an-agent-
 transcript form, evaluates each line against the loaded policy
 bundle, and emits inline verdicts with a diff against a previous
-run. FastAPI is gated behind the ``airlock[studio]`` extra so the
-base install stays lean — the stdlib path is the always-available
-default.
+run. The server is stdlib-only, so the base install needs no extra
+for it; there is no FastAPI variant.
 
 Reference
 ---------

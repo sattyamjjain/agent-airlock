@@ -3,10 +3,16 @@
 **Landed in v0.6.0.** Implementation `src/agent_airlock/studio/`; CLI
 `src/agent_airlock/cli/studio.py`.
 
-A local HTTP sandbox for rehearsing a policy bundle against an agent transcript. Paste
-a transcript into the form, and each line is evaluated against the loaded bundle with
-inline verdicts plus a diff against the previous run — so you can change a policy and
-see exactly which lines changed verdict.
+A local HTTP page for rehearsing a verdict function against an agent transcript. Paste
+a transcript into the form, and each line is passed to the evaluator, with inline
+verdicts plus a diff against the previous run.
+
+**The `airlock studio` command loads no policy.** Its evaluator is a no-op that answers
+`allow` (guard `noop`) for every line, so the page shows only the transcript's shape. To
+rehearse a real policy, call the Python API with your own evaluator:
+`rehearse_transcript(transcript, verdict_fn=...)` from `agent_airlock.studio`, or
+`StudioApp(StudioState(verdict_fn=...))`. Loading a policy file from the command is
+planned with the declarative policy file (see the [roadmap](https://github.com/sattyamjjain/agent-airlock/blob/main/ROADMAP.md)).
 
 Stdlib `http.server` renders it, so the default path needs **no extra**.
 
@@ -20,7 +26,7 @@ $ airlock studio --host 0.0.0.0 --port 9001
 | flag | default |
 |---|---|
 | `--host HOST` | `127.0.0.1` |
-| `--port PORT` | `8010` |
+| `--port PORT` | `8765` (`0` picks a free port and prints it) |
 
 ## Why it exists
 
@@ -41,8 +47,8 @@ Positioning anchor: Microsoft's
 - `--host 0.0.0.0` binds publicly with **no authentication**, and the form accepts
   whatever is pasted into it. Keep it on loopback unless you have put something in
   front of it.
-- FastAPI is gated behind an extra; the stdlib server is the always-available default
-  and is what these instructions describe.
+- The server is stdlib-only (`http.server`); there is no extra to install and no FastAPI
+  variant.
 
 ## See also
 

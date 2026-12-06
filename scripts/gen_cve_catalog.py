@@ -47,7 +47,7 @@ CVE_HEADER_RE = re.compile(r"^(CVE-\d{4}-\d+)\s+—\s+(.+?)\.?\s*$")
 
 # Two older shapes that predate the canonical one. Through v0.8.79 the generator
 # silently skipped them, so **19 of 31 regression modules never reached the published
-# catalog** — while `marketplace.json` pointed readers at that catalog to substantiate a
+# catalog** — while the marketplace listing pointed readers at that catalog to substantiate a
 # count of 38. The link did not support the claim. Rather than rewrite 19 docstrings by
 # hand (and risk transcribing a CVSS wrong), the parser now reads what is already there:
 #
@@ -325,7 +325,7 @@ class UnparseableCVEModule(RuntimeError):
 
     Why this is fatal rather than a warning: through v0.8.79 an unparseable module was
     skipped with a warning and exit 0, so **19 of 31 regression modules never reached the
-    published catalog** — while ``marketplace.json`` told readers to "see the generated
+    published catalog** — while the marketplace listing told readers to "see the generated
     catalog at docs/cves/index.md" to substantiate a count of 38. The link did not support
     the claim, and nothing failed. A gate that warns is not a gate.
     """

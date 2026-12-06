@@ -53,6 +53,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from .._nesting import encode_problem
+
 __all__ = [
     "DEFAULT_ESCALATION_TOKENS",
     "DEFAULT_MAX_META_BYTES",
@@ -266,6 +268,13 @@ def _meta_capabilities(value: Any) -> set[str]:
 
 
 def _check_size(meta: Mapping[str, Any], config: MetaTrustConfig) -> None:
+    problem = encode_problem(meta)
+    if problem is not None:
+        # Explicit since 0.12.1: from Python 3.14 the encoder no longer raises at this depth.
+        raise _reject(
+            "meta_unserializable",
+            f"_meta {problem} — refusing untrusted shape",
+        )
     try:
         size = len(json.dumps(meta, default=str).encode("utf-8"))
     except (TypeError, ValueError, RecursionError):

@@ -23,6 +23,7 @@ This provides forensics-grade audit trails for security teams.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -225,79 +226,129 @@ class OTelAuditExporter:
         # audit (audit.py) is untouched and keeps full fidelity.
         watermark_token = ""  # nosec B105 - empty init, not a secret (name trips B105)
         watermark_tenant_fp = ""
-        if self.redaction_policy is not None and self.redaction_policy.enabled:
+        redacted: dict[str, Any] | None = None
+        policy = self.redaction_policy
+        if policy is not None and policy.enabled:
             from .trace_redaction import trace_redact
 
-            _, report = trace_redact(record.to_dict(), self.redaction_policy)
+            redacted, report = trace_redact(record.to_dict(), policy)
             watermark_token = report.watermark_token
             watermark_tenant_fp = report.tenant_fp
+
+        def value(name: str, raw: Any) -> Any:
+            # Every exported attribute comes from the redacted record when a
+            # redaction policy applies (until 0.12.1 the redacted dict was thrown
+            # away and only the watermark used, so a field a custom classifier
+            # protected still left the process). A redacted field is a stub
+            # mapping: export the placeholder, never the stub or the raw value.
+            if redacted is None or policy is None:
+                return raw
+            if name not in redacted:
+                # to_dict leaves out only None, [] and {}; anything else missing from the
+                # redacted record is exported as the placeholder, never the raw value.
+                return raw if raw is None or raw == [] or raw == {} else policy.placeholder
+            got = redacted[name]
+            if isinstance(got, Mapping):
+                return policy.placeholder
+            return got
+
+        def joined(name: str, raw: list[str]) -> str:
+            got = value(name, raw)
+            if isinstance(got, (list, tuple)):
+                return ",".join(str(item) for item in got)
+            return str(got)
 
         try:
             from opentelemetry.trace import StatusCode
 
-            with self._tracer.start_span(f"airlock.{record.tool_name}") as span:
+            # The span name carries the tool name too, so it is taken from the redacted
+            # record like every attribute.
+            span_tool = value("tool_name", record.tool_name)
+            with self._tracer.start_span(f"airlock.{span_tool}") as span:
                 if watermark_token:
                     span.set_attribute("airlock.trace_redacted", True)
                     span.set_attribute("airlock.watermark.scheme", "redact-hmac-v1")
                     span.set_attribute("airlock.watermark.tenant_fp", watermark_tenant_fp)
                     span.set_attribute("airlock.watermark.token", watermark_token)
                 # Core attributes
-                span.set_attribute("airlock.tool_name", record.tool_name)
-                span.set_attribute("airlock.blocked", record.blocked)
-                span.set_attribute("airlock.agent_id", record.agent_id or "unknown")
-                span.set_attribute("airlock.session_id", record.session_id or "unknown")
-                span.set_attribute("airlock.duration_ms", record.duration_ms or 0)
-                span.set_attribute("airlock.sanitized_count", record.sanitized_count)
-                span.set_attribute("airlock.truncated", record.truncated)
+                span.set_attribute("airlock.tool_name", value("tool_name", record.tool_name))
+                span.set_attribute("airlock.blocked", value("blocked", record.blocked))
+                span.set_attribute(
+                    "airlock.agent_id", value("agent_id", record.agent_id) or "unknown"
+                )
+                span.set_attribute(
+                    "airlock.session_id", value("session_id", record.session_id) or "unknown"
+                )
+                span.set_attribute(
+                    "airlock.duration_ms", value("duration_ms", record.duration_ms) or 0
+                )
+                span.set_attribute(
+                    "airlock.sanitized_count", value("sanitized_count", record.sanitized_count)
+                )
+                span.set_attribute("airlock.truncated", value("truncated", record.truncated))
 
                 # V0.4.0 attributes
                 if record.args_hash:
-                    span.set_attribute("airlock.args_hash", record.args_hash)
+                    span.set_attribute("airlock.args_hash", value("args_hash", record.args_hash))
                 if record.policy_id:
-                    span.set_attribute("airlock.policy_id", record.policy_id)
+                    span.set_attribute("airlock.policy_id", value("policy_id", record.policy_id))
                 if record.policy_hash:
-                    span.set_attribute("airlock.policy_hash", record.policy_hash)
+                    span.set_attribute(
+                        "airlock.policy_hash", value("policy_hash", record.policy_hash)
+                    )
                 if record.unknown_args_mode:
-                    span.set_attribute("airlock.unknown_args_mode", record.unknown_args_mode)
+                    span.set_attribute(
+                        "airlock.unknown_args_mode",
+                        value("unknown_args_mode", record.unknown_args_mode),
+                    )
                 if record.unknown_args_stripped:
                     span.set_attribute(
-                        "airlock.unknown_args_stripped", ",".join(record.unknown_args_stripped)
+                        "airlock.unknown_args_stripped",
+                        joined("unknown_args_stripped", record.unknown_args_stripped),
                     )
 
                 # Sandbox attributes
                 if record.sandbox_backend:
-                    span.set_attribute("airlock.sandbox_backend", record.sandbox_backend)
+                    span.set_attribute(
+                        "airlock.sandbox_backend", value("sandbox_backend", record.sandbox_backend)
+                    )
                 if record.sandbox_id:
-                    span.set_attribute("airlock.sandbox_id", record.sandbox_id)
+                    span.set_attribute("airlock.sandbox_id", value("sandbox_id", record.sandbox_id))
 
                 # Capability attributes
                 if record.capabilities_required:
                     span.set_attribute(
-                        "airlock.capabilities_required", ",".join(record.capabilities_required)
+                        "airlock.capabilities_required",
+                        joined("capabilities_required", record.capabilities_required),
                     )
                 if record.capabilities_granted:
                     span.set_attribute(
-                        "airlock.capabilities_granted", ",".join(record.capabilities_granted)
+                        "airlock.capabilities_granted",
+                        joined("capabilities_granted", record.capabilities_granted),
                     )
                 if record.capabilities_denied:
                     span.set_attribute(
-                        "airlock.capabilities_denied", ",".join(record.capabilities_denied)
+                        "airlock.capabilities_denied",
+                        joined("capabilities_denied", record.capabilities_denied),
                     )
 
                 # Network attributes
                 if record.egress_domains:
-                    span.set_attribute("airlock.egress_domains", ",".join(record.egress_domains))
+                    span.set_attribute(
+                        "airlock.egress_domains", joined("egress_domains", record.egress_domains)
+                    )
 
                 # Status
                 if record.blocked:
-                    span.set_status(StatusCode.ERROR, record.block_reason or "blocked")
-                    span.set_attribute("airlock.block_reason", record.block_reason or "unknown")
+                    reason = value("block_reason", record.block_reason) or "unknown"
+                    span.set_status(StatusCode.ERROR, reason)
+                    span.set_attribute("airlock.block_reason", reason)
                 else:
                     span.set_status(StatusCode.OK)
 
                 # Error details
                 if record.error:
-                    span.set_attribute("airlock.error", record.error)
+                    span.set_attribute("airlock.error", value("error", record.error))
 
         except Exception as e:
             logger.warning("otel_export_failed", error=str(e))

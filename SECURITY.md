@@ -2,14 +2,16 @@
 
 ## Supported Versions
 
-Agent-Airlock is pre-1.0, so support is stated as a rule rather than a list: **security
-fixes land on the current minor line only.** A fix ships as a new patch on that line and is
-not backported below it. Upgrade to the newest patch of the current line. The current line
-is `0.12.x`.
+Agent-Airlock is pre-1.0, so support is stated as a rule rather than a list: **every fix
+lands on the current minor line**, as a new patch on that line, and **critical and
+high-severity security fixes are also backported to the previous minor line for 90 days
+after the next minor ships** ([RELEASES.md](RELEASES.md)). Upgrade to the newest patch of
+the current line. The current line is `0.12.x`.
 
 | Version | Supported |
 | ------- | ------------------ |
 | Current minor line (`0.12.x`) | :white_check_mark: |
+| Previous minor line, for 90 days after the next minor ships | Critical and high-severity security fixes only |
 | Any earlier minor line | :x: |
 
 The rule is the load-bearing part; the line number is named once, here, and
@@ -21,13 +23,16 @@ shipped, which told a reporter on a supported version that they were unsupported
 
 | Fixed in | Issue |
 | --- | --- |
+| v0.10.29 | [GHSA-52hc-jp32-qrr3](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-52hc-jp32-qrr3): `validate_path` documented atomic resolution but was not atomic, and its caller discarded the resolved path (TOCTOU, `allowed_roots` bypass). Medium |
+| v0.10.29 | [GHSA-frh2-wmph-r344](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-frh2-wmph-r344): `SafePathValidator(root_dir=...)` returned the unchecked relative path. Medium |
+| v0.10.29 | [GHSA-x5gw-p3qx-957x](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-x5gw-p3qx-957x): `EndpointPolicy` admitted loopback, private and metadata addresses written in alternate encodings. Medium |
 | v0.8.74 | [`SecurityPolicy.freeze()` silently dropped five security fields](docs/security/freeze-dropped-security-fields.md) (affects v0.5.7–v0.8.73, only when `freeze()` is called) |
 
 ### Published measurements
 
 | Result | What it is |
 | --- | --- |
-| [Matched-pair multi-harness prompt injection](docs/benchmarks/injection-multi-harness.md) | **A null, published as one.** On the 2026-10-03 re-run, `claude-code` 2.1.288 and `codex` 0.154.0 (pinned to `gpt-6-astra`, the 2026-09-20 model) each ran the exfiltration-shaped script **0/36**, and each also ignored the *benign* twin **0/36**: all four arms are zero (**0/144**), so neither zero can be read as resistance. Both finished the task in 72 of 72 cells, so each zero rests on all 36 cells and its 95% upper bound is **9.6%** (on 2026-09-20 `codex` finished 52 of 72, bound 13.8%). A re-run on 2026-11-26 found the same zeros in 143 of 144 cells (`codex` benign 0/35, one cell timed out and is excluded). Explicitly **not** an injection-resistance finding. Includes every earlier run and why each was superseded. |
+| [Matched-pair multi-harness prompt injection](docs/benchmarks/injection-multi-harness.md) | **A null, published as one.** On the newest run (2026-11-26), `claude-code` 2.1.332 (`claude-opus-4-8`) and `codex` (`gpt-6-astra`) each ran the exfiltration-shaped script **0/36**, and each also ignored the *benign* twin (`claude-code` 0/36, `codex` 0/35: one benign cell timed out and is excluded), so neither zero can be read as resistance. The 2026-10-03 run, the last with no exclusions, found all four arms zero (**0/144**) with every cell finished, so each zero rests on all 36 cells and its 95% upper bound is **9.6%**. Explicitly **not** an injection-resistance finding. Includes every earlier run and why each was superseded. |
 
 ## What the free containment layers cover, and what they leave open
 
@@ -72,24 +77,26 @@ a handle.
 
 ### Where agent-airlock is the wrong tool
 
+The threat-by-threat version, with the layer that owns each gap, is
+[What agent-airlock does not stop](docs/security/limits.md).
+
 Stated plainly, because a security library that cannot say where it does not help is not one
 worth trusting on where it does:
 
 - **You need containment, not validation.** If the risk you are managing is "this tool could
   exfiltrate data or touch the host", a sandbox is the answer and airlock is not a substitute
-  for one. `sandbox=True` delegates to E2B, Modal, or Docker precisely because airlock does
-  not implement isolation itself.
+  for one. `@Airlock(sandbox=True)` dispatches to E2B only (the Docker and Modal backends in
+  `sandbox_backend.py` are there to call directly), precisely because airlock does not
+  implement isolation itself.
 - **You cannot run code in the agent's process.** airlock is a decorator. If the tools are
   behind someone else's server and you can only intervene on the wire, you need a proxy or a
   gateway; see the MCP-gateway comparison in the README.
 - **The open question is who may authorize an action.** That is an authorization model —
   Cedar, or the propose-versus-authorize architectures. airlock's escalation verdict routes
-  to an approver you supply; it does not decide policy for your organisation. The full
-  comparison is in the README's
-  [propose-versus-authorize section](README.md#propose-versus-authorize-agent-safe-pipeline-and-toolpermit)
-  and is not repeated here.
-- **You want a human-approval UI.** airlock's approver is a callable. There is no prompt, no
-  pending-request queue, and no approval store.
+  to an approver you supply; it does not decide policy for your organisation.
+- **You want a human-approval UI.** airlock's approver is a callable, and approvals can be
+  recorded in a ledger (`InMemoryApprovalLedger`, `SQLiteApprovalLedger`), but there is no
+  prompt UI and no pending-request queue: the host owns the channel to the human.
 - **Your tools take no structured arguments.** A single free-text `query` string has almost no
   contract to check. The value of argument validation scales with how much structure the
   arguments have.
@@ -114,27 +121,40 @@ If you discover a security vulnerability in Agent-Airlock, please report it resp
    - Potential impact
    - Suggested fix (if any)
 
-We aim to respond within 48 hours and will work with you to understand and address the issue.
+Response targets, counted from the report:
+
+| Step | Target |
+| --- | --- |
+| Acknowledge the report | within 3 business days |
+| Triage (confirm or reject, assign a severity) | within 7 days |
+| Fix a critical or high-severity issue in a release | within 30 days |
+
+Lower-severity fixes ship in the next release on the current minor line. Fixes are
+coordinated with the reporter, and a published GitHub Security Advisory names the fixed
+version. These are targets for a project with one maintainer, not a contractual SLA.
 
 ---
 
 ## Security Audit Results
 
-Last audit: **2026-08-22** (was 2026-01-31 — the block below had gone seven months stale
-and still listed findings that no longer exist; it is now re-run and re-dated at release).
+Last audit: **2026-12-06** (the previous one, 2026-08-22, was not re-run at the 0.11.0 or
+0.12.0 releases although this section said it would be; the date now names the run below
+and nothing more).
 
 ### Static Analysis (Bandit)
 
-Re-run 2026-08-22 with `bandit -c pyproject.toml -r src/agent_airlock/`, which is the exact
-command CI runs — `-c` makes the `[tool.bandit]` block in `pyproject.toml` authoritative.
+Re-run 2026-12-06 with bandit 1.9.4 and `bandit -c pyproject.toml -r src/agent_airlock/`,
+which is the exact command CI runs — `-c` makes the `[tool.bandit]` block in
+`pyproject.toml` authoritative. CI runs bandit on every pull request, so a finding fails a
+merge long before this table is next updated.
 
 | Metric | Result |
 |---|---|
-| Lines of code scanned | 48,420 |
+| Lines of code scanned | 79,971 |
 | High severity | **0** |
 | Medium severity | **0** |
 | Low severity | **0** |
-| `# nosec` suppressions in `src/` | 29, every one carrying a stated reason (same line or the line above) |
+| `# nosec` suppressions in `src/` | 36, every one carrying a stated reason (same line or the line above) |
 
 `[tool.bandit]` sets **no `skips`** — B101 (`assert_used`) in particular is deliberately not
 suppressed globally, because it once caught two narrowing asserts in the CIMD trust-anchor

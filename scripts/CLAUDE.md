@@ -56,14 +56,29 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   enforces: `src/agent_airlock/CLAUDE.md`, Key Dependencies).
 - `docker-sandbox` — the docker-marked tests, matched for an exact passed-count
   (`tests/CLAUDE.md`).
-- `security` — bandit (`-c pyproject.toml`) and a CycloneDX SBOM; `safety` runs with
-  `continue-on-error`, so it is advisory only.
+- `security` — bandit (`-c pyproject.toml`), a CycloneDX SBOM of the CI environment (a
+  workflow artifact), and since 0.12.1 a **blocking** `pip-audit` of the closures users
+  install, `.[all]` and `.[crewai]`: each installed in a clean venv, frozen without
+  agent-airlock itself, and audited `--strict --no-deps --disable-pip` by a pip-audit in its
+  own venv, so nothing is skipped silently (it replaced `safety`, which ran with
+  `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
+  comment giving the reason and a review date.
 - `version-tag-guard` (pushes to `main` only) — `check_version_tagged.py`,
-  `check_changelog_heading.py`, `check_registry_parity.py`.
+  `check_changelog_heading.py`, `check_registry_parity.py`, and (0.12.1)
+  `check_security_advisories.py`: every published GHSA must appear in SECURITY.md (GitHub
+  API with `GITHUB_TOKEN`; lenient when unreachable).
 
 `publish.yml` (on a published release) adds `check_benchmark_freshness.py --release`,
 `check_registry_parity.py --distance-only`, a GitHub-description drift check and
-`twine check`. The freshness gate age-checks every marker, `last verified` included, and its
+`twine check`, then (0.12.1) hands `dist/` to a separate `release-assets` job, which runs
+only after the PyPI upload, holds the only `contents: write`, builds a CycloneDX SBOM of the
+wheel installed in a clean venv (`cyclonedx-bom` pinned to an exact version) plus
+`SHA256SUMS`, and attaches both to the GitHub release. The publishing job itself installs
+nothing beyond `build` and `twine`: it holds `id-token: write`. Every action
+in every workflow is pinned to a commit SHA with its tag in a comment (Dependabot updates
+both), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
+Actions; `security-extended`) and `scorecard.yml` (OpenSSF Scorecard, results published)
+run on pushes to `main` and weekly; CodeQL also runs on pull requests. The freshness gate age-checks every marker, `last verified` included, and its
 failure message says so (until 0.10.33 it offered that marker as a way out): plan a release
 around a fresh run, or take a row that cannot be re-run out of the README. The upload authenticates through PyPI Trusted Publishing (OIDC), so the job
 needs `id-token: write` and there is no PyPI token to add back. Its gate steps run before
@@ -104,7 +119,7 @@ absolute-link rule is an authoring rule.
   the import resolves, keywords match the signature, attributes exist. A fence that names
   `agent_airlock` but does not parse is a failure, not a skip.
 - **Release checklist (version bumps).** Move every surface a test pins —
-  `pyproject.toml` + `__version__`, `.claude-plugin/plugin.json`, `CITATION.cff` (the newest
+  `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`, `CITATION.cff` (the newest
   *published* version and its CHANGELOG date: a patch bump leaves it one behind, the most
   `test_version_consistency.py` allows, and an X.Y.0 bump must cite X.Y.0), the supported
   minor line in `SECURITY.md`, the README badge (`make test-badge`) — and add a dated
@@ -117,7 +132,7 @@ absolute-link rule is an authoring rule.
 - **`make test-badge`** rewrites only the README badge (test count, coverage, version). The
   hand-written copies must match it in the same commit: every count and `(vX.Y.Z = N)` pair
   under `docs/distribution/` (`test_numeric_claim_parity.py`) and the `N tests` proof point
-  in `.claude-plugin/marketplace.json` (`test_marketplace_metadata.py`).
+  in `docs/distribution/listing.json` (`test_marketplace_metadata.py`).
 - **Benchmark pages.** A new page under `docs/benchmarks/` must be added to the `mkdocs.yml`
   nav, and each README benchmark row's date must match its own row in
   `docs/benchmarks/index.md`, paired by title, so a row retitled on one page only fails too.

@@ -16,6 +16,13 @@ from ._log import structlog
 logger = structlog.get_logger("agent-airlock.observability")
 
 
+def _airlock_version() -> str:
+    """The installed package version (until 0.12.1 every span said ``0.4.0``)."""
+    from . import __version__
+
+    return str(__version__)
+
+
 @dataclass
 class SpanContext:
     """Context for an observability span."""
@@ -191,7 +198,7 @@ class OpenTelemetryProvider(ObservabilityProvider):
             try:
                 otel_span = self._tracer.start_span(name)
                 otel_span.set_attribute("tool.name", tool_name)
-                otel_span.set_attribute("airlock.version", "0.4.0")
+                otel_span.set_attribute("airlock.version", _airlock_version())
                 span.attributes["_otel_span"] = otel_span
             except Exception:
                 logger.exception("otel_start_span_error")

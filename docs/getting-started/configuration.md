@@ -119,7 +119,10 @@ def my_tool(x: int) -> int:
     return x * 2
 ```
 
-Keys go under `[airlock]`; unknown keys are logged and ignored. Rate limits are not a TOML
+Keys go under `[airlock]`. Since 0.12.1 an unknown key, in `[airlock]` or a nested table,
+raises `ValueError` naming it, as do a value of the wrong type, an unknown capability
+name and an unknown `unknown_args` mode; until then they were logged and ignored, so a
+typo such as `allow_egres = false` left the setting at its default. Rate limits are not a TOML
 setting: they belong to `SecurityPolicy(rate_limits=...)`.
 
 ```toml

@@ -34,7 +34,7 @@ pip install -e ".[dev]"            # editable install with dev deps
 # Optional extras — install only what you need. Full set:
 #   logging bench sandbox modal mcp claude-agent model-armor console
 #   redis crypto attested pydantic-ai crewai google-adk all dev docs
-pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested (and dev/docs)
+pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested, crewai (and dev/docs)
 
 make test          # pytest tests/ -v --no-cov
 make lint          # ruff check + ruff format --check + mypy src/
@@ -48,7 +48,7 @@ make help          # every target, the claim gates included (scripts/CLAUDE.md)
 Docker integration tests are **opt-in** (default `addopts` carries `-m 'not docker'`; run
 them with `pytest -m docker`). CI is `ci.yml` (`test`, `lint`, `docs`, `bare-install`,
 `docker-sandbox`, `security`, `version-tag-guard`) on PRs and pushes to `main`, plus
-`publish.yml` on a published release. None is a required check (`main` has no branch
+`publish.yml` on a published release, and `codeql.yml` / `scorecard.yml` (0.12.1). None is a required check (`main` has no branch
 protection; its one ruleset is disabled), so red blocks a merge by convention only.
 
 <!-- END AUTO-MANAGED -->
@@ -59,8 +59,9 @@ protection; its one ruleset is disabled), so red blocks a merge by convention on
 `src/` layout, single package, hatchling build. The `airlock` console script is one
 dispatcher over every `agent_airlock.cli.<name>:main(argv)`. Repo-level directories outside
 the package: `tests/`, `benchmarks/`, `scripts/`, `docs/` (mkdocs source), `examples/`,
-`demo/` (runnable live demo), `presets/`, `schemas/`, `tools/`, `.claude-plugin/` (plugin
-and marketplace manifests).
+`demo/` (runnable live demo), `presets/`, `schemas/`, `tools/`, `.claude-plugin/` (the
+Claude Code marketplace manifest), `plugins/agent-airlock/` (the plugin it lists, with the
+`airlock` skill; `claude plugin validate --strict` passes on both).
 
 **Call flow through `@Airlock`** (`core.py`): `_pre_execution` gates, then execute, then
 `_post_execution`. Steps 0 to 6.5 match the `# Step N` comments in `core.py`; 7 and 8 have none:

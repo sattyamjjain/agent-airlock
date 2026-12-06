@@ -1,4 +1,8 @@
-"""Regression tests for ``.claude-plugin/marketplace.json`` drift (v0.5.8+).
+"""Regression tests for store-listing and plugin-manifest drift (v0.5.8+).
+
+The listing copy lives in ``docs/distribution/listing.json`` since 0.12.1 (it was the
+body of ``.claude-plugin/marketplace.json``, which Claude Code could not load); the
+installable plugin is ``plugins/agent-airlock/``.
 
 The same honesty-bug class that bit v0.5.2 / v0.5.4 / v0.5.7.1 — the
 plugin marketplace listing claims numbers that drift the moment new
@@ -25,8 +29,9 @@ else:  # pragma: no cover - exercised only on 3.10
     import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MARKETPLACE = REPO_ROOT / ".claude-plugin" / "marketplace.json"
-PLUGIN = REPO_ROOT / ".claude-plugin" / "plugin.json"
+MARKETPLACE = REPO_ROOT / "docs" / "distribution" / "listing.json"
+MARKETPLACE_MANIFEST = REPO_ROOT / ".claude-plugin" / "marketplace.json"
+PLUGIN = REPO_ROOT / "plugins" / "agent-airlock" / ".claude-plugin" / "plugin.json"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 README = REPO_ROOT / "README.md"
 PRESETS_FILE = REPO_ROOT / "src" / "agent_airlock" / "policy_presets.py"
@@ -72,11 +77,12 @@ def _load_plugin() -> dict:
 
 
 def test_marketplace_file_exists() -> None:
-    assert MARKETPLACE.exists(), ".claude-plugin/marketplace.json missing — listing cannot ship"
+    assert MARKETPLACE.exists(), "docs/distribution/listing.json missing — listing cannot ship"
+    assert MARKETPLACE_MANIFEST.exists(), ".claude-plugin/marketplace.json missing"
 
 
 def test_marketplace_parses_as_json() -> None:
-    """Catches a corrupted marketplace.json before submission."""
+    """Catches a corrupted listing file before submission."""
     _load_marketplace()
 
 
@@ -258,6 +264,13 @@ def _self_describing_strings() -> list[str]:
             out.append(value)
     for key in ("keywords", "tags"):
         out.extend(str(x) for x in plugin.get(key, []))
+    manifest = json.loads(MARKETPLACE_MANIFEST.read_text(encoding="utf-8"))
+    description = manifest.get("metadata", {}).get("description")
+    if isinstance(description, str):
+        out.append(description)
+    for entry in manifest.get("plugins", []):
+        out.append(str(entry.get("description", "")))
+        out.extend(str(x) for x in entry.get("tags", []))
     tagline = listing.get("tagline")
     if isinstance(tagline, str):
         out.append(tagline)

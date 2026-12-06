@@ -1,0 +1,60 @@
+{
+  "_comment": "Store-listing copy for plugin directories and marketplaces. The installable Claude Code plugin is plugins/agent-airlock/ and the marketplace manifest is .claude-plugin/marketplace.json; neither carries this copy, which tests/test_marketplace_metadata.py and tests/test_cve_catalog_gate.py keep honest.",
+  "plugin": "agent-airlock",
+  "listing": {
+    "title": "Agent-Airlock",
+    "tagline": "A type-checker and contract layer for AI agent tool calls — the in-process check that runs beneath your MCP gateway.",
+    "hero_image": "https://github.com/sattyamjjain/agent-airlock/raw/main/docs/media/hero.png",
+    "demo_gif": "https://github.com/sattyamjjain/agent-airlock/raw/main/docs/media/blocked-cve.gif",
+    "screenshots": [],
+    "feature_bullets": [
+      "Stops hallucinated tool arguments before Pydantic ever sees them",
+      "Pydantic V2 strict validation + self-healing fix_hints for LLM retry",
+      "Dispatches dangerous tools to an E2B sandbox with sandbox=True (opt-in)",
+      "Output sanitization: 19 PII / secret types (6 of them India-locale, opt-in), 4 masking strategies",
+      "RBAC + rate limits + time windows + capability gating",
+      "CVE regression suite reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), catalogued at docs/cves/index.md",
+      "OAuth 2.1 + PKCE S256 + RFC 8707 validators for MCP 2026-07-28 (2025-11-25 still accepted)",
+      "OpenTelemetry audit exporter with documented attribute names",
+      "Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Anthropic SDK and Claude Agent SDK, Google ADK, PydanticAI, CrewAI, smolagents and FastMCP"
+    ],
+    "why_this_plugin": [
+      "Runtime, not prompt-layer. We sit in front of tool execution, not in the system prompt.",
+      "Zero-cost defaults. The core validator does not need an LLM judge model.",
+      "Pydantic-only core. Everything else is an optional extra.",
+      "Offline-capable. The policy presets and validators run air-gapped, and so does the CVE suite apart from a few allow-path tests that resolve real public hosts; offline, the SSRF guards refuse a host they cannot resolve rather than admit it."
+    ],
+    "proof_points": [
+      "13,445 tests (CI-enforced coverage floor 82%)",
+      "78 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 72 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 6 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
+      "84 policy presets (curated security defaults), enumerated at runtime by policy_presets.list_active()"
+    ],
+    "audience": [
+      "AI platform engineers",
+      "Security engineers evaluating MCP deployments",
+      "Red teamers and MCP tool authors"
+    ]
+  },
+  "submission_targets": [
+    {
+      "marketplace": "anthropics/claude-plugins-official",
+      "status": "pending",
+      "notes": "Requires a PR to https://github.com/anthropics/claude-plugins-official (maintainer action)."
+    },
+    {
+      "marketplace": "claudemarketplaces.com",
+      "status": "pending",
+      "notes": "Submission form at https://claudemarketplaces.com/submit (maintainer action)."
+    },
+    {
+      "marketplace": "aitmpl.com",
+      "status": "pending",
+      "notes": "Outreach via community Discord."
+    },
+    {
+      "marketplace": "buildwithclaude.com",
+      "status": "pending",
+      "notes": "Submission form (maintainer action)."
+    }
+  ]
+}

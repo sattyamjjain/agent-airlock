@@ -74,6 +74,15 @@ markdown_extensions:
   - toc:
       permalink: true
 
+# Pages published but deliberately left out of the navigation: listing drafts, launch
+# copy and an unfiled comment draft. tests/test_docs_nav_coverage.py fails when a docs
+# page is in neither nav nor this list.
+not_in_nav: |
+  /DISTRIBUTION.md
+  /distribution/
+  /launch/
+  /nist-ai-rmf-v2-comment-2026.md
+
 nav:
   - Home: index.md
   - Getting Started:
@@ -102,6 +111,34 @@ nav:
     - Tool-definition pins: guide/tool-definition-pins.md
     - OAuth metadata binding: guide/oauth-issuer.md
     - Post-quantum signatures and checks: guide/post-quantum.md
+    - Agent SDK credit budget: budget/agent-sdk-credit.md
+    - Docker backend: sandbox/docker.md
+  - MCP:
+    - CIMD trust-anchor pinning: mcp/cimd-trust-anchor.md
+    - Manifest-only stdio mode: mcp/manifest-only-mode.md
+    - The stateless trust boundary: mcp/stateless-trust-boundary.md
+    - Conformance scope: interop/CONFORMANCE-SCOPE.md
+    - Capability-union boundary: interop/capability-union-boundary.md
+    - OpenID AIIM interop: interop/openid-aiim-2026.md
+  - Presets:
+    - YAML format: presets/yaml-format.md
+    - High-value actions: presets/high-value-actions.md
+    - Offensive-cyber model tier: presets/offensive-cyber-model-tier.md
+    - OX MCP supply chain: presets/ox-mcp-supply-chain-2026-04.md
+  - Guards:
+    - Code-sandbox host bridge: policies/code-sandbox-bridge-guard.md
+    - Eval RCE (CVE-2026-44717): policies/eval-rce-cve-2026-44717.md
+    - Human-oversight decorator: policies/human-oversight-decorator.md
+    - Managed Agents outcomes: policies/managed-agents-outcomes-2026-05-06.md
+    - MCP Inspector exposure: policies/mcp-inspector-exposure-guard.md
+    - MCP stdio command injection: policies/mcp-stdio-command-injection-guard.md
+    - Metis-inspired corpus block rate: policies/metis-inspired-corpus-block-rate.md
+    - npm OIDC publish window: policies/npm-oidc-publish-window-guard.md
+    - OpenAPI drift: policies/openapi-drift-guard.md
+    - Read-only SQL arguments: policies/readonly-sql-tool-args.md
+    - Reasoning replay binding: policies/reasoning-replay-binding-guard.md
+    - Semantic Kernel filter eval: policies/semantic-kernel-filter-eval-rce.md
+    - Stainless provenance probe: policies/stainless-provenance-probe.md
   - API Reference:
     - Airlock Decorator: api/airlock.md
     - Configuration: api/config.md
@@ -115,7 +152,12 @@ nav:
     - PII Masking: examples/pii.md
     - Sandbox Execution: examples/sandbox.md
   - Commerce Adapters: adapters.md
-  - CVE Catalog: cves/index.md
+  - CVE Catalog:
+    - Catalog: cves/index.md
+    - CVE-2026-23744: cves/cve-2026-23744.md
+    - CVE-2026-30615: cves/cve-2026-30615.md
+    - CVE-2026-39884: cves/cve-2026-39884.md
+    - CVE-2026-6980: cves/cve-2026-6980.md
   - CVE Triage Rule: cve-triage.md
   # The three OWASP pages are generated from YAML under
   # src/agent_airlock/owasp_agentic_coverage/ and byte-diffed by
@@ -142,6 +184,7 @@ nav:
     - "Tool poisoning: MCPTox": benchmarks/mcptox.md
     - fix_hints recovery: benchmarks/fix-hints-recovery.md
     - Adaptive red-team: benchmarks/adaptive-redteam.md
+    - "Pre-registration: least-privilege head-to-head": studies/task-conditioned-least-privilege-head-to-head.md
   - Framework Integrations:
     - Compatibility matrix: COMPATIBILITY.md
     - Google ADK: integrations/google-adk.md
@@ -152,6 +195,7 @@ nav:
     - Managed Agents: integrations/managed-agents.md
     - OpenAI Agents SDK: integrations/openai-agents.md
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
+    - Claude Code plugin and skill: integrations/claude-code-plugin.md
     - agno: integrations/agno.md
   - CLI:
     - Audit summarize: cli/audit-summarize.md
@@ -166,11 +210,17 @@ nav:
     - Studio: cli/studio.md
     - Scan tools: scan-tools.md
     - Egress bench: cli/egress-bench.md
+    - Attest layer contract: attest/layer-contract.md
   - Observability:
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
     - Best practices: SECURITY.md
+    - What it does not stop: security/limits.md
     - Cryptography: security/cryptography.md
+    - Detour hijacking: security/detour-hijacking.md
+    - Agent egress bench: security/egress-bench.md
+    - "Fixed: freeze() dropped fields": security/freeze-dropped-security-fields.md
+    - Stdio taint scan: security/stdio-taint-scan.md
   - Contributing: https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md
   - Changelog: changelog.md
 

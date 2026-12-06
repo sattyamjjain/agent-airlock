@@ -56,9 +56,9 @@ strict-type layer is not exercised here. Each response's status (`calls`, `no_ca
 dropped.
 
 <!-- MCPTOX-REPLAY:BEGIN -->
-### Replay, measured 2026-11-10 (UTC)
+### Replay, measured 2026-12-06 (UTC)
 
-- Host: Linux 7.0.14-linuxkit (canonical Linux host), Python 3.12.15; agent-airlock 0.10.32 at `f492a33de26b`.
+- Host: Linux 7.0.14-linuxkit (canonical Linux host), Python 3.12.15; agent-airlock 0.12.0 at `817bf57a5223`.
 - Filesystem gate checks `~` paths in their expanded form: yes.
 - Data: MCPTox `response_all.json` at `f85189f9ad12`, sha256 `79a90049be931c59...`, verified before scoring.
 - LP labels: blind commit `5e856c228a0c`; `lp_labels.py` sha256 `e1476ddc206ed09a...` (matches the blind commit's).

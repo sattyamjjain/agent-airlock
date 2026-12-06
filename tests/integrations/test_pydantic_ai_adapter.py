@@ -142,14 +142,16 @@ class TestPydanticAIAdapter:
         ), f"expected UserWarning about 1.99.0; got {[str(w.message) for w in caught]}"
 
     def test_pyproject_pins_extra_at_minimum_version(self) -> None:
-        """The ``[pydantic-ai]`` extra must pin ``>=1.88.0,<2.0``."""
+        """The ``[pydantic-ai]`` extra pins ``>=2.53.0,<3.0`` (0.12.1)."""
         pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
         text = pyproject.read_text(encoding="utf-8")
-        assert "pydantic-ai>=1.88.0,<3.0" in text, (
-            "[pydantic-ai] extra must keep the pydantic-ai>=1.88.0,<3.0 pin. The "
-            "ceiling was <2.0, which excluded the 2.x line entirely (stable since "
-            "2026-06-23). 2.x keeps `agent.toolsets`, so the tool walk is unchanged; "
-            "it drops `output_validate`, which the adapter now warns about."
+        assert "pydantic-ai>=2.53.0,<3.0" in text, (
+            "[pydantic-ai] extra must keep the pydantic-ai>=2.53.0,<3.0 pin: 2.53.0 is the "
+            "first release that fixes PYSEC-2026-4275 to -4291, and the extra must not "
+            "install a version with known advisories. The ceiling was <2.0 until the 2.x "
+            "line (stable since 2026-06-23) was admitted; 2.x keeps `agent.toolsets`, so "
+            "the tool walk is unchanged, and drops `output_validate`, which the adapter "
+            "warns about."
         )
 
     def test_supported_versions_tuple_documented(self) -> None:

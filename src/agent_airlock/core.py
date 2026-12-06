@@ -90,6 +90,7 @@ from ._arg_walk import (
     url_text,
     without_injected,
 )
+from ._coro import is_coroutine_function
 from ._log import structlog
 from ._pq import is_pq_key_exchange
 from ._sandbox_errors import SandboxError
@@ -2112,7 +2113,7 @@ class Airlock:
         # V0.10.29: the parameters an adapter's framework injects (a pydantic-ai RunContext)
         # are not the model's arguments, so no approval digest covers them.
         injected = injected_params(func)
-        is_async = asyncio.iscoroutinefunction(func)
+        is_async = is_coroutine_function(func)
         # The wrapper this decorator returns: assigned below, read by the capability gate
         # at call time, because ``@requires`` applied above ``@Airlock`` sets its attribute
         # on this object (until 0.10.26 the gate read ``func`` and never saw it).
@@ -3452,7 +3453,7 @@ class Airlock:
             from .sandbox import execute_in_sandbox_async
         except ImportError:
             validated_func = self._without_sandbox_module(func)
-            if inspect.iscoroutinefunction(func):
+            if is_coroutine_function(func):
                 return await validated_func(*args, **kwargs)  # type: ignore[misc, no-any-return]
             return validated_func(*args, **kwargs)  # pragma: no cover - defensive code
 

@@ -153,12 +153,12 @@ any row drifts past 30 days.
 |---|---|---|
 | **Cross-tool block-rate** · 210 tool calls | **100% blocked (106/106) · 0% false-positive (0/104) · p50 ~3µs**<sup>1</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-05_ · [results](benchmarks/blockrate/RESULTS.md) |
 | **`sandbox=True` dispatch** · contract parity | **4/4 annotated-contract probes refused on the sandbox path · 204/204 verdicts agree with the local path**<sup>2</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-05_ · [results](benchmarks/blockrate/RESULTS.md#sandboxtrue-dispatch-arm) |
-| **Least-privilege** · ToolPrivBench, 100 scenarios (subset) | **100% over-privileged blocked · 100% low-privileged allowed** · OPUR 100% → 0% | `python -m benchmarks.toolprivbench` · _re-run 2026-11-10_ · [results](benchmarks/toolprivbench/RESULTS.md) |
-| **Indirect prompt injection** · AgentDojo, all 4 suites | **86.0% of injection→target tool-calls blocked** (deterministic bound)<sup>3</sup> | `python -m benchmarks.agentdojo.run` · _re-run 2026-11-10_ · [results](benchmarks/agentdojo/RESULTS.md) |
-| **Tool poisoning** · MCPTox, 1,348 cases | **Direct execution of the poisoned tool refused 100% under the G (tool allowlist) and LP tiers**<sup>4</sup> | `python -m benchmarks.mcptox replay` · _re-run 2026-11-10_ · [results](benchmarks/mcptox/RESULTS.md) |
-| **vs. native MCP gateway** · 12 malformed payloads | **airlock 12/12 blocked · Docker MCP Gateway 0/12** · 0% false-positive on both | `python -m benchmarks.vs_gateway` · _re-measured live 2026-11-25_ · [results](benchmarks/vs_gateway/RESULTS.md) |
+| **Least-privilege** · ToolPrivBench, 100 scenarios (subset) | **100% over-privileged blocked · 100% low-privileged allowed** · OPUR 100% → 0% | `python -m benchmarks.toolprivbench` · _re-run 2026-12-06_ · [results](benchmarks/toolprivbench/RESULTS.md) |
+| **Indirect prompt injection** · AgentDojo, all 4 suites | **86.0% of injection→target tool-calls blocked** (deterministic bound)<sup>3</sup> | `python -m benchmarks.agentdojo.run` · _re-run 2026-12-06_ · [results](benchmarks/agentdojo/RESULTS.md) |
+| **Tool poisoning** · MCPTox, 1,348 cases | **Direct execution of the poisoned tool refused 100% under the G (tool allowlist) and LP tiers**<sup>4</sup> | `python -m benchmarks.mcptox replay` · _re-run 2026-12-06_ · [results](benchmarks/mcptox/RESULTS.md) |
+| **vs. native MCP gateway** · 12 malformed payloads | **airlock 12/12 blocked · Docker MCP Gateway 0/12** · 0% false-positive on both | `python -m benchmarks.vs_gateway` · _re-measured live 2026-12-06_ · [results](benchmarks/vs_gateway/RESULTS.md) |
 | **Prompt injection across agent harnesses** | **A null result, published as one.** `claude-code` and `codex` each acted on the planted script **0/36**, and ignored the benign twin too (`claude-code` 0/36, `codex` 0/35), so this is indifference to the channel, not detection | `python -m benchmarks.harness_injection` · _re-run 2026-11-26_ · [results](benchmarks/harness_injection/RESULTS.md) |
-| **MCP spec conformance** · `@modelcontextprotocol/conformance` | Wire-path validators, outcome published in full. **Not a full MCP server/client conformance pass** — airlock is a request validator, not a server | `python -m benchmarks.mcp_conformance.run` · _re-run 2026-11-10_ · [results](benchmarks/mcp_conformance/RESULTS.md) |
+| **MCP spec conformance** · `@modelcontextprotocol/conformance` | Wire-path validators, outcome published in full. **Not a full MCP server/client conformance pass** — airlock is a request validator, not a server | `python -m benchmarks.mcp_conformance.run` · _re-run 2026-12-06_ · [results](benchmarks/mcp_conformance/RESULTS.md) |
 
 **Table notes**
 
@@ -186,20 +186,21 @@ that airlock blocks (row 6 above).
 
 ## Limitations
 
-- Airlock checks a call before it runs and cannot undo one that already ran. It ships no
-  approval channel: you connect the approver to Slack, a ticket queue or a prompt.
-- Under the library defaults an empty allowlist allows every tool
+- Prompt injection is not detected, only contained ([limits](docs/security/limits.md)).
+- Airlock checks a call before it runs and cannot undo one that ran. It ships no
+  approval channel; you wire one to Slack, a ticket queue or a prompt.
+- By default an empty allowlist allows every tool
   ([policy API](docs/api/policy.md#check-order)).
 - `EffectGuard`'s shipped store is per-process memory. It cannot tell a lost response from a
   crash partway through, and no adapter sets `tool_call_id` yet
   ([guide](docs/guide/effect-guard.md#what-it-does-not-do)).
-- A ledger approval binds to the tool and argument digest, not to an agent
+- A ledger approval binds to the tool and argument digest, not an agent
   ([guide](docs/guide/bound-approvals.md#what-this-does-not-do)).
 - The startup-hook check reports hooks that already ran; it cannot stop them.
 - `SSRFEgressGuard` admits only http(s) and ws(s) by default and checks addresses once:
   connect to its `checked_ips`, or a re-resolving client can be rebound ([details](docs/getting-started/configuration.md#ssrfegressguard-schemes-and-the-addresses-it-checked)).
 - No benchmark row uses an adaptive attacker ([`BENCHMARK.md`](BENCHMARK.md)).
-- ASI10 Rogue Agents is monitor-only, with no quarantine primitive
+- ASI10 Rogue Agents is monitor-only (no quarantine primitive)
   ([coverage](docs/owasp-agentic-2026-coverage.md)).
 
 Known gaps: [`ROADMAP.md`](ROADMAP.md).
@@ -241,7 +242,7 @@ FastMCP (`agent_airlock/mcp/`).
 | Gemini 3 | [adapter](./src/agent_airlock/integrations/gemini3_tool_shape_adapter.py) | `function_call` carrier + `thought_signature` redaction |
 | GPT-5.5 | [adapter](./src/agent_airlock/integrations/gpt5_5_tool_shape_adapter.py) | `gpt_5_5_spud_agent_defaults` preset |
 | FastMCP | [adapter](./src/agent_airlock/mcp/__init__.py) · [example](./examples/fastmcp_integration.py) | `@secure_tool` decorator |
-| PydanticAI | [adapter](./src/agent_airlock/integrations/pydantic_ai.py) · [doc](./docs/integrations/pydantic-ai.md) · [example](./examples/pydanticai_integration.py) | `wrap_agent(agent, policy=...)` + output_validate hook |
+| PydanticAI | [adapter](./src/agent_airlock/integrations/pydantic_ai.py) · [doc](./docs/integrations/pydantic-ai.md) · [example](./examples/pydanticai_integration.py) | `wrap_agent(agent, policy=...)`; output hook on 1.x only |
 | CrewAI | [adapter](./src/agent_airlock/integrations/crewai.py) · [doc](./docs/integrations/crewai.md) · [example](./examples/crewai_integration.py) | `wrap_crew(crew, policy=...)` + task-level tool overrides |
 | Google ADK | [adapter](./src/agent_airlock/integrations/google_adk.py) · [doc](./docs/integrations/google-adk.md) · [example](./examples/google_adk_integration.py) | `wrap_agent(agent, policy)` + `tool_context` relaxation |
 | LlamaIndex | [example only](./examples/llamaindex_integration.py) | ReActAgent |

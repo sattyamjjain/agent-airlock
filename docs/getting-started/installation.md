@@ -60,8 +60,10 @@ This installs:
 
 ### Full Installation
 
-Install every runtime extra except `modal`, `bench` and `attested`, which are installed by
-name:
+Install every runtime extra except `modal`, `bench`, `attested` and `crewai`, which are
+installed by name. `crewai` is left out because every crewai release holds pydantic-ai
+below 2.53.0, the release that fixes ten known pydantic-ai advisories; install
+`agent-airlock[crewai]` on its own:
 
 ```bash
 pip install agent-airlock[all]

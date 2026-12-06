@@ -39,6 +39,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Framework :: Pydantic",
     "Framework :: Pydantic :: 2",
     "Topic :: Security",
@@ -172,10 +174,12 @@ attested = [
 ]
 # PydanticAI canonical-leg adapter (v0.7.1+, ADD-1 2026-05-04).
 # Install with: pip install "agent-airlock[pydantic-ai]"
-# v1.88.0 floor pin: that's the release that introduced output_validate
-# / output_process hooks the adapter binds to (PR pydantic/pydantic-ai#4859).
+# 2.53.0 floor (0.12.1): the first release that fixes all ten pydantic-ai and
+# pydantic-ai-slim advisories PYSEC-2026-4275 to -4291 (two have no 1.x fix). Until
+# then the floor was 1.88.0, the release that introduced the output_validate /
+# output_process hooks (PR pydantic/pydantic-ai#4859), and [all] resolved 2.31.1.
 pydantic-ai = [
-    "pydantic-ai>=1.88.0,<3.0",
+    "pydantic-ai>=2.53.0,<3.0",
 ]
 # CrewAI canonical-leg adapter (v0.7.2+, ADD-1 2026-05-05; closes #5).
 # Install with: pip install "agent-airlock[crewai]"
@@ -193,8 +197,11 @@ crewai = [
 google-adk = [
     "google-adk>=2.0,<3.0",
 ]
+# crewai is left out of [all] since 0.12.1: every crewai release from 1.14.4 holds a
+# dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
+# pydantic-ai with ten known advisories. Install agent-airlock[crewai] on its own.
 all = [
-    "agent-airlock[logging,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,crewai,google-adk]",
+    "agent-airlock[logging,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk]",
 ]
 dev = [
     # pytest 9.2.0 (2026-10-27) dropped Node._nodeid, which pytest-benchmark 5.3.0 read in its

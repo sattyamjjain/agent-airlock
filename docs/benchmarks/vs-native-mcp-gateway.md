@@ -74,8 +74,8 @@ The airlock column runs the shipped code — no lookup table:
 | arg_injection_* | in-process guard chain (eval / subprocess / env / codegen) |
 | over_privileged | deny-by-default `SecurityPolicy` |
 
-Result: **12/12 malformed blocked, 0/3 benign false-positive**, p50 ≈ 0.04 ms per
-decision on the 2026-11-25 run (0.034 to 0.041 ms across six runs; earlier runs measured 0.03 to
+Result: **12/12 malformed blocked, 0/3 benign false-positive**, p50 ≈ 0.05 ms per
+decision on the 2026-12-06 run (0.046 to 0.065 ms across six runs; earlier runs measured 0.03 to
 0.08 ms).
 
 ## Result

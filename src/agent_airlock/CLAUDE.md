@@ -51,13 +51,22 @@ src/agent_airlock/
 ├── __init__.py        public API surface (large, explicit __all__)
 ├── config.py          AirlockConfig; some env vars override the constructor, others only
 │                      fill gaps (see its docstring); airlock.toml is read only by the
-│                      explicit from_toml() / from_toml_if_exists(), never implicitly
+│                      explicit from_toml() / from_toml_if_exists(), never implicitly;
+│                      the TOML read is strict (an unknown key in any table, a wrong type,
+│                      an unknown capability name or `unknown_args` mode raises ValueError,
+│                      as does a bad AIRLOCK_UNKNOWN_ARGS)
 ├── exceptions.py      AirlockError base only; exception classes live where they're raised
 ├── testing.py         state-reset helpers for test isolation, and `assert_policy_covers`
 ├── _log.py            structlog-or-stdlib logging shim
 ├── _sandbox_errors.py sandbox exception classes shared by core.py, sandbox.py and
 │                      sandbox_backend.py, so core.py can raise them without importing
 │                      agent_airlock.sandbox
+├── _nesting.py        stdlib-only `encode_problem` / `nesting_exceeds` with explicit
+│                      MAX_ENCODE_DEPTH and MAX_ENCODE_VALUES; mcp_spec's
+│                      tool_definition_pin_guard, supply_chain and meta_trust call it before
+│                      `json.dumps`, so Python 3.14+ refuses at the same depth as 3.13
+├── _coro.py           stdlib-only `is_coroutine_function`, used by core.py and retry.py in
+│                      place of the deprecated `asyncio.iscoroutinefunction`
 ├── _arg_walk.py       names positional arguments by parameter and walks what they hold
 │                      (containers, the tool's own models) for the value gates
 │                      (2.7, 2.75, 2.76, 3, 5)
@@ -555,7 +564,7 @@ budgets are operational controls.
 - **A new `SensitiveDataType`** joins these by hand: `PATTERNS` (a test checks it),
   `DEFAULT_MASK_CONFIG`, `_types_to_mask`
   and, for a secret, `argument_secret_guard.DEFAULT_ARGUMENT_SECRET_TYPES`
-  (`test_a_new_type_joins_every_list`). `.claude-plugin/marketplace.json` states the count
+  (`test_a_new_type_joins_every_list`). `docs/distribution/listing.json` states the count
   (`tests/test_marketplace_metadata.py`), so it moves in the same PR.
 - **Logger names.** `from .._log import structlog` one package down; `core.py` alone uses the
   bare root name (`tests/test_tooling_honesty_0_10_28.py` checks every `get_logger` call). In
