@@ -11,6 +11,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.12.1] - 2026-12-06
+
+Phase 0 of the completeness program in `ROADMAP.md`: every public statement now matches the
+code, releases are unblocked, and the supply-chain basics an open-source intake review asks
+for are in place. Two independent reviews ran on it and every finding is fixed.
+
+### Security
+
+- The `pydantic-ai` extra floors at 2.53.0, the first release that fixes all ten
+  pydantic-ai and pydantic-ai-slim advisories PYSEC-2026-4275 to -4291, and `crewai` leaves
+  `[all]`: every crewai release holds pydantic-ai below 2.53.0, so `agent-airlock[all]`
+  resolved pydantic-ai 2.31.1. Install `agent-airlock[crewai]` on its own.
+- `OTelAuditExporter` exports the redacted record when a redaction policy applies: until now
+  it ran the redaction, kept only the watermark and set every attribute, and the span name,
+  from the raw record, so a field the policy protected still left the process.
+
+### Fixed
+
+- `airlock studio` and `airlock graph serve` answer requests; they built their server and
+  never called `serve_forever()`. `graph serve` defaults to the audit log `@Airlock` writes
+  and refuses a missing log; both print the address they bound (`--port 0` works).
+- `airlock console` and the graph read the audit records `@Airlock` writes (`blocked`,
+  `block_reason`, `policy_layer`, `rule_id`, `tool_origin`): they read keys no record
+  carries, so every call showed as `allow`, no MCP server appeared and the graph dropped
+  every call without an agent id. The console reads only new lines, detects a rotated or
+  rewritten log, counts unreadable lines and refuses a missing log; an unrecognised verdict
+  draws as `warn`.
+- `OpenTelemetryProvider` spans report the installed version (they said `0.4.0`).
+- Python 3.14+: `json.dumps` no longer raises `RecursionError` where
+  `ToolDefinitionPinGuard`, the tool-manifest digest and the MCP `_meta` size check relied
+  on it, so their verdicts differed by interpreter. An explicit limit
+  (`_nesting.encode_problem`: 512 levels, one million encoded values, exact for shared
+  containers) applies on every Python. Coroutine detection no longer calls the deprecated
+  `asyncio.iscoroutinefunction`.
+
+### Changed
+
+- `airlock.toml` is read strictly: an unknown key in `[airlock]` or any nested table, a value
+  of the wrong type (a quoted boolean, a string where an array belongs, a fractional
+  integer, a non-finite number), an unknown capability name or an unknown `unknown_args` mode
+  raises `ValueError` naming it, and so does `AIRLOCK_UNKNOWN_ARGS` with an unknown mode.
+  These were logged and ignored, so `[airlock.network] allow_egres = false` left egress
+  allowed and `mask_pii = "false"` turned masking on. A whole-number float still loads as an
+  integer.
+- Python 3.14 and 3.15 are supported and tested in CI.
+- SECURITY.md states response targets (acknowledge within 3 business days, triage within 7
+  days, fix critical or high-severity issues within 30 days) and backports critical and
+  high-severity fixes to the previous minor line for 90 days after a new minor
+  (`RELEASES.md`).
+
+### Added
+
+- A Claude Code marketplace (`.claude-plugin/marketplace.json`) and plugin
+  (`plugins/agent-airlock/`) that pass `claude plugin validate --strict`, with the first
+  skill, `airlock`: how to wrap tools, choose a policy and read a refusal. The store-listing
+  copy moved to `docs/distribution/listing.json`.
+- `RELEASES.md` (versioning, support window, deprecation and Python policy),
+  `GOVERNANCE.md`, and `docs/security/limits.md`, what agent-airlock does not stop, threat
+  class by threat class.
+- CI: every action pinned by commit SHA, a read-only token, a blocking `pip-audit --strict`
+  of what `[all]` and `[crewai]` install, CodeQL and OpenSSF Scorecard workflows, and an
+  advisory-parity check (`scripts/check_security_advisories.py`). Releases carry a CycloneDX
+  SBOM and `SHA256SUMS`, built outside the job that publishes to PyPI.
+- Claims gates for prose no test read: SECURITY.md wording, the roadmap, the plugin
+  manifests, the observability page and docs navigation (every page is in the nav or listed
+  as a draft).
+
+### Documentation
+
+- Corrected statements that contradicted the code: SECURITY.md (`sandbox=True` dispatches
+  to E2B only; approval ledgers exist; the three advisories fixed in 0.10.29 listed), the
+  roadmap (now the public plan, with no issue counts), the OpenTelemetry page (it described
+  spans and attributes nothing emits), and the studio, console, graph, preset-schema and
+  PydanticAI pages.
+- Benchmarks re-run 2026-12-06 (ToolPrivBench, AgentDojo bound, MCPTox, MCP conformance, the
+  Docker MCP Gateway row), each reproducing its earlier result.
+- CVE-2026-133632 and CVE-2026-142487 dispositioned out of scope.
+
+### Deprecated
+
+- Python 3.10, end of life on 2026-10-01, is dropped in 0.13.0.
+
 ## [0.12.0] - 2026-12-05
 
 Produces evidence for AIUC-1, the AI agent standard from the Artificial Intelligence

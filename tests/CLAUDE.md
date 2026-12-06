@@ -104,7 +104,9 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   batches of each sorted batch's 99th value), not one batch's p99 and not the median of
   them: one batch's p99 is its second-worst sample, so a single scheduler hiccup set it, and
   a median tracked the host's load rather than the code. The ceiling widens under
-  `sys.gettrace()`, since coverage inflates per-call cost several-fold in CI.
+  coverage (`tests._coverage_state.coverage_active()`, which also sees coverage.py's
+  `sys.monitoring` core, the default from Python 3.14, where `sys.gettrace()` is None),
+  since coverage inflates per-call cost several-fold in CI.
   `grep -rln batch_p99s tests --include='*.py'` lists the tests that do this; copy one.
 
 <!-- END AUTO-MANAGED -->

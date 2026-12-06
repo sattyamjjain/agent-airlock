@@ -15,6 +15,7 @@ from agent_airlock.mcp_spec.oauth_state_entropy_guard import (
     OAuthStateInjectionError,
 )
 from agent_airlock.policy_presets import oauth_state_injection_guard
+from tests._coverage_state import coverage_active
 
 
 @pytest.fixture
@@ -121,9 +122,8 @@ class TestPerformance:
         is in ``tests/mcp_spec/test_elicitation_guard.py::TestPerformance``. A real
         regression still fails: the ceiling is roughly 20x the measured p99.
         """
-        import sys
 
-        ceiling_ms = 8.0 if sys.gettrace() is not None else 0.8
+        ceiling_ms = 8.0 if coverage_active() else 0.8
         # Warm up.
         for _ in range(5):
             guard.evaluate({"state": "ok"})

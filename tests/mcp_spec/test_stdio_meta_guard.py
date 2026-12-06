@@ -16,6 +16,7 @@ from agent_airlock.policy_presets import (
     mcp_stdio_meta_cve_2026_04,
     stdio_guard_ox_defaults,
 )
+from tests._coverage_state import coverage_active
 
 # ---------------------------------------------------------------------------
 # Variant PoC battery — every advertised __variants__ row is exercised here.
@@ -177,9 +178,8 @@ class TestPerformance:
     """p99 < 2 ms on a 16 KB server spec."""
 
     def test_meta_chain_under_2ms_p99(self, guard: StdioMetaGuard) -> None:
-        import sys
 
-        # Coverage instrumentation (sys.gettrace()) inflates per-call
+        # Coverage instrumentation (coverage_active()) inflates per-call
         # cost ~5–8x on shared GH Actions runners; saw 16.7 ms p99 on a
         # noisy 3.12 leg. Local-dev (no-cov) target stays 2 ms — the
         # regression-detection signal lives in the no-cov path.
@@ -194,7 +194,7 @@ class TestPerformance:
         # The ceiling is unchanged. The claim is now "this guard can achieve
         # p99 < 2 ms on a quiet host", which is what the number always meant. A
         # 1.5x regression still pushes even the best batch over it.
-        ceiling_ms = 30.0 if sys.gettrace() is not None else 2.0
+        ceiling_ms = 30.0 if coverage_active() else 2.0
         big_args = ["--flag-" + str(i) for i in range(800)]
         spec = {"command": ["uvx", "mcp-foo"], "args": big_args}
         for _ in range(5):

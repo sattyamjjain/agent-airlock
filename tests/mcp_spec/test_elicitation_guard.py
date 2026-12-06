@@ -13,6 +13,7 @@ from agent_airlock.mcp_spec.elicitation_guard import (
     ElicitationGuardError,
 )
 from agent_airlock.policy_presets import mcp_elicitation_guard_2026_04
+from tests._coverage_state import coverage_active
 
 # Spec PR #1487's own example payloads — must NOT be classified as
 # anything other than benign.
@@ -199,9 +200,8 @@ class TestPerformance:
         batch past the ceiling; what it deliberately stops detecting is the
         laptop being busy, which was never the thing under test.
         """
-        import sys
 
-        ceiling_ms = 12.0 if sys.gettrace() is not None else 1.5
+        ceiling_ms = 12.0 if coverage_active() else 1.5
         text = "Choose a workspace. " * 200  # ~4 KB
         for _ in range(5):
             guard.evaluate(text, server_origin="github")
