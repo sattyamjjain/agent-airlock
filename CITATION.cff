@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/sattyamjjain/agent-airlock"
 url: "https://sattyamjjain.github.io/agent-airlock/"
 license: Apache-2.0
-version: 0.12.1
+version: 0.13.0
 date-released: "2026-12-06"
 keywords:
   - ai-security

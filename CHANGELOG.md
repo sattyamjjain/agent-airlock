@@ -11,6 +11,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.13.0] - 2026-12-06
+
+Phase 1 of the completeness program in `ROADMAP.md`: every guard and every call-surface
+preset runs from `@Airlock` through one guard protocol, a policy can be tried without being
+enforced, and a policy can live in a reviewed TOML or JSON file that a running service
+reloads. Two independent reviews ran on it and every finding is fixed.
+
+### Breaking
+
+- Python 3.10 is no longer supported (end of life 2026-10-01): `requires-python >=3.11`,
+  CI runs 3.11 to 3.15, and `tomli` is no longer a core dependency.
+- The frozen policy digest now covers `stdio_mode` (when not `allowlist`), `sequence_guard`,
+  `action_contradiction_gate`, `deserialization_guard`, `tool_arg_sink_guard`,
+  `argument_secret_guard` and `trace_redaction` when set, plus the new `guards` and
+  `enforcement`; until now a guard could be cleared after `freeze()` and `verify_frozen()`
+  still passed. A guard that keeps its settings in private attributes is described by one
+  SHA-256 of them, worked out once. A digest pinned outside the process for a policy that
+  sets any of these fields must be re-pinned; other policies keep their digest.
+- Preset YAML files and pack manifests are validated strictly: unknown keys, wrong types,
+  repeated entry ids and repeated pack factories are refused, as is `allowlist_fallback`,
+  which was accepted and never read. A factory that needs arguments is refused instead of
+  skipped with a warning: pass them in the entry's `args`. Factory names resolve through the
+  `@preset` registry only.
+- A warn-mode `ToolArgSinkGuard`, `SequenceGuard`, `ActionContradictionGate` or
+  `AmplificationBudget` finding is recorded as a shadow refusal and reaches `on_blocked`
+  with `info["shadow"] = True`; `SequenceGuard.record_and_check` and
+  `ActionContradictionGate.check_action` return the violation in warn mode.
+
+### Added
+
+- Call guards (`agent_airlock.guards`, step 2.78 of the call path):
+  `SecurityPolicy(guards=...)`, `GuardBinding` (id, tool patterns, `enforce` or `shadow`),
+  `GuardCall`, `GuardResult`, `as_call_guard` with adapters for every shipped guard that
+  reads call arguments, and `register_guard_adapter`. A refusal is the new block reason
+  `guard_denied`; a guard that raises or returns no `GuardResult` refuses as
+  `policy_indeterminate`.
+- Every preset declares where it plugs in (`@preset(surface=..., attaches=...,
+  use_instead=...)`); the 19 call-surface presets return a `PresetBundle` whose
+  `attach(policy)` binds their guards. `build_preset`, `attach_presets`,
+  `preset_loader.compose_policy`, `InstalledPack.attach` and per-entry `args` build a policy
+  from a preset file or pack. `docs/presets/attach.md` lists every preset.
+- Shadow mode: `SecurityPolicy(enforcement="shadow")` records what the policy would refuse
+  (`AuditRecord.shadow_refusals`, a `warn` decision entry, `on_blocked` with `shadow: True`)
+  and lets the call run. The run's protections, the config's own gates, unreadable input, a
+  delegation chain's policy and anything an approver must see are never shadowed.
+  `airlock audit summarize` counts shadow refusals.
+- Declarative policy files: `load_policy_file`, `PolicyFile` (a resolver that reloads on
+  change and carries rate-limit buckets, revoked grants and stateful guards across reloads),
+  `check_policy_file` and `airlock policy check FILE [--json] [--schema]`. Values are
+  converted by exact type hint; objects come only through `refs=`, secrets through
+  `{ env = "NAME" }`. The JSON Schemas `agent_airlock/schemas/policy_v1.json` and
+  `preset_v1.json` ship in the package.
+
+### Fixed
+
+- A preset YAML file could name any attribute of `policy_presets` as its factory:
+  `factory: SecurityPolicy` built a bare policy.
+
 ## [0.12.1] - 2026-12-06
 
 Phase 0 of the completeness program in `ROADMAP.md`: every public statement now matches the
