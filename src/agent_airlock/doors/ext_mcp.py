@@ -33,7 +33,8 @@ no generated code and no protobuf runtime). In agentgateway's config::
 The server listens on loopback or a Unix socket only, without TLS (agentgateway's h2c):
 ExtMcp carries no credential of its own, so on loopback TCP any local user can reach it;
 prefer a Unix socket, which is made mode 0600. Checked against ``ext_mcp.proto`` at agentgateway
-``1511b6f9`` (the same at v1.8.1) and its client, ``mcp/guardrails/client.rs``.
+``1511b6f9`` (the same at v1.8.1) and its client, ``mcp/guardrails/client.rs``, and run
+end to end with agentgateway built from that commit.
 """
 
 from __future__ import annotations

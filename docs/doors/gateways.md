@@ -182,5 +182,7 @@ policies:
 The protocol is encoded by hand (no generated code, no protobuf runtime), and its bytes
 are held, byte for byte, to messages that protoc-generated code serialised from
 agentgateway's `crates/protos/proto/ext_mcp.proto` at commit `1511b6f9` (the same at
-v1.8.1). A real gRPC client exercised the server over TCP and a Unix socket. The
-agentgateway binary itself was not run against it.
+v1.8.1). A real gRPC client exercised the server over TCP and a Unix socket, and
+agentgateway built from source at that commit, in front of a FastMCP server, ran an allowed
+call, stripped a ghost argument, and returned a wrong type and a tool outside the policy to
+the client as `isError` results carrying Airlock's reason and fix hints.
