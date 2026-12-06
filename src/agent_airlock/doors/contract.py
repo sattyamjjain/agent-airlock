@@ -112,8 +112,8 @@ _MAX_DEPTH = 32
 
 
 def _python_name(key: str, taken: set[str]) -> str:
-    """A parameter name for property ``key``: itself when it can be one, else a mangled
-    identifier unique among ``taken``."""
+    """A model field name for property ``key`` (its alias): itself when it can be one,
+    else a mangled identifier unique among ``taken``."""
     if key.isidentifier() and not keyword.iskeyword(key) and not key.startswith("_"):
         name = key
     else:
@@ -282,58 +282,67 @@ class _Builder:
         )
 
 
+def _own_parameter(key: str) -> bool:
+    """Whether property ``key`` can be a keyword parameter of its own."""
+    return key.isidentifier() and not keyword.iskeyword(key) and not key.startswith("_")
+
+
 @dataclass(frozen=True)
 class ToolContract:
-    """A tool's call contract: the signature ``@Airlock`` checks, and how its parameters
-    map to the schema's property names.
+    """A tool's call contract: the signature ``@Airlock`` checks.
+
+    A property whose name can be a Python parameter gets a keyword-only parameter; any
+    other (``-A``, ``target-org``, a keyword, a leading underscore) travels through
+    ``**extra`` under its own name, so every gate and every policy names it as the schema
+    does, and :meth:`check_extras` holds it to its type (and refuses a key the schema does
+    not declare when it is closed).
 
     Attributes:
         name: The tool's name.
-        signature: Keyword-only parameters, one per top-level property; optional ones
-            default to :data:`ABSENT`; ``**extra`` when the schema admits undeclared keys.
-        wire_to_param: Property name to parameter name.
-        roles: Parameter name to its ``x-airlock-role``.
+        signature: Keyword-only parameters, one per property that can be one; optional ones
+            default to :data:`ABSENT`; ``**extra`` when other properties exist or the
+            schema admits undeclared keys.
+        roles: Property name to its ``x-airlock-role``.
         digest: SHA-256 of the canonical schema, so a cache can key on it.
+        extras: The model ``**extra`` is validated against, or None.
     """
 
     name: str
     signature: inspect.Signature
-    wire_to_param: Mapping[str, str]
     roles: Mapping[str, str]
     digest: str
-
-    @property
-    def param_to_wire(self) -> dict[str, str]:
-        """Parameter name to property name."""
-        return {param: wire for wire, param in self.wire_to_param.items()}
+    extras: type[BaseModel] | None = None
 
     @property
     def open_ended(self) -> bool:
         """Whether the schema admits keys it does not declare."""
-        return any(
-            p.kind is inspect.Parameter.VAR_KEYWORD for p in self.signature.parameters.values()
+        return self.extras is not None and self.extras.model_config.get("extra") == "allow"
+
+    @property
+    def own_parameters(self) -> frozenset[str]:
+        """The properties that are keyword parameters of their own."""
+        return frozenset(
+            name
+            for name, parameter in self.signature.parameters.items()
+            if parameter.kind is inspect.Parameter.KEYWORD_ONLY
         )
 
-    def shadowing(self, arguments: Mapping[str, Any]) -> list[str]:
-        """Keys of ``arguments`` that are not properties but spell another property's
-        parameter name (``p_A`` beside ``-A``): passed on, they would replace its value."""
-        params = set(self.wire_to_param.values())
-        return sorted(k for k in arguments if k not in self.wire_to_param and k in params)
+    def check_extras(self, params: Mapping[str, Any]) -> None:
+        """Validate the arguments that arrived through ``**extra``.
 
-    def to_params(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        """A call's arguments, by property name, as keyword arguments by parameter name.
-        A key the schema does not declare keeps its name (a ghost argument)."""
-        return {self.wire_to_param.get(key, key): value for key, value in arguments.items()}
+        Raises:
+            pydantic.ValidationError: A wrong type, a missing required property, or, in a
+                closed schema, a key it does not declare.
+        """
+        if self.extras is None:
+            return
+        own = self.own_parameters
+        self.extras.model_validate({k: v for k, v in params.items() if k not in own})
 
     def to_wire(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        """Keyword arguments back as the call's arguments, by property name, without the
+        """Keyword arguments back as the call's arguments, as JSON data, without the
         optional ones the call left out."""
-        back = self.param_to_wire
-        return {
-            back.get(name, name): _plain(value)
-            for name, value in params.items()
-            if value is not ABSENT
-        }
+        return {name: _plain(value) for name, value in params.items() if value is not ABSENT}
 
     @classmethod
     def from_json_schema(
@@ -360,36 +369,50 @@ class ToolContract:
         required = schema.get("required", [])
         if not isinstance(properties, Mapping) or not isinstance(required, list):
             raise ContractError(f"{name}: properties must be an object and required an array")
-        taken: set[str] = set()
-        wire_to_param: dict[str, str] = {}
         roles: dict[str, str] = {}
         parameters: list[inspect.Parameter] = []
+        others: dict[str, Any] = {}
+        taken: set[str] = set()
         for key, sub in properties.items():
-            param = _python_name(str(key), taken)
-            wire_to_param[str(key)] = param
-            annotation = builder.annotation(sub, str(key))
+            key = str(key)
+            annotation = builder.annotation(sub, key)
             if isinstance(sub, Mapping) and "x-airlock-role" in sub:
-                roles[param] = str(sub["x-airlock-role"])
+                roles[key] = str(sub["x-airlock-role"])
+            if not _own_parameter(key):
+                optional = Union[annotation, None]  # type: ignore[valid-type]  # noqa: UP007
+                field_name = _python_name(key, taken)
+                spec = Field(..., alias=key) if key in required else Field(None, alias=key)
+                others[field_name] = (annotation if key in required else optional, spec)
+                continue
+            taken.add(key)
             parameters.append(
                 inspect.Parameter(
-                    param,
+                    key,
                     inspect.Parameter.KEYWORD_ONLY,
                     annotation=annotation,
                     default=inspect.Parameter.empty if key in required else ABSENT,
                 )
             )
-        if schema.get("additionalProperties", False) is not False:
-            extra = _python_name("extra", taken)
+        open_ended = schema.get("additionalProperties", False) is not False
+        extras: type[BaseModel] | None = None
+        if others or open_ended:
+            extra_name = "extra"
+            while extra_name in properties:
+                extra_name += "_"
             parameters.append(
-                inspect.Parameter(extra, inspect.Parameter.VAR_KEYWORD, annotation=Any)
+                inspect.Parameter(extra_name, inspect.Parameter.VAR_KEYWORD, annotation=Any)
+            )
+            config = ConfigDict(extra="allow" if open_ended else "forbid", strict=True)
+            extras = create_model(
+                f"{re.sub(r'[^0-9A-Za-z_]', '_', name)}_extras", __config__=config, **others
             )
         canonical = json.dumps(schema, sort_keys=True, separators=(",", ":"), default=str)
         return cls(
             name=name,
             signature=inspect.Signature(parameters),
-            wire_to_param=types.MappingProxyType(wire_to_param),
             roles=types.MappingProxyType(roles),
             digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            extras=extras,
         )
 
 

@@ -55,13 +55,13 @@ def _engine(policy: SecurityPolicy, tmp_path: Path, **kwargs: Any) -> DecisionEn
 
 
 class TestContract:
-    def test_non_identifier_keys_round_trip(self) -> None:
+    def test_non_identifier_keys_keep_their_names(self) -> None:
         contract = ToolContract.from_json_schema(
-            "Grep", {"type": "object", "properties": {"-A": {"type": "integer"}}}
+            "Grep",
+            {"type": "object", "properties": {"-A": {"type": "integer"}, "q": {"type": "string"}}},
         )
-        params = contract.to_params({"-A": 3})
-        assert params == {"p_A": 3}
-        assert contract.to_wire(params) == {"-A": 3}
+        assert contract.own_parameters == {"q"}
+        assert contract.to_wire({"-A": 3, "q": "x"}) == {"-A": 3, "q": "x"}
 
     def test_roles_come_from_the_schema(self) -> None:
         assert dict(ToolContract.from_json_schema("Write", WRITE).roles) == {
@@ -172,6 +172,28 @@ class TestEngine:
         )
         engine = DecisionEngine(SecurityPolicy(), config=AirlockConfig(), state_dir=tmp_path)
         assert Path(engine.config.audit_log_path).parent == tmp_path
+
+    def test_a_non_identifier_property_is_typed_and_closed(self, tmp_path: Path) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"-A": {"type": "integer"}, "p_A": {"type": "integer"}},
+        }
+        engine = _engine(SecurityPolicy(), tmp_path)
+        assert engine.check(_request("Grep", {"-A": 3, "p_A": 4}, schema)).decision == "allow"
+        wrong = engine.check(_request("Grep", {"-A": "three"}, schema))
+        ghost = engine.check(_request("Grep", {"-A": 3, "-Z": 1}, schema))
+        assert (wrong.decision, wrong.block_reason) == ("deny", "validation_error")
+        assert (ghost.decision, ghost.block_reason) == ("deny", "validation_error")
+
+    def test_policies_name_arguments_as_the_schema_does(self, tmp_path: Path) -> None:
+        from agent_airlock.tool_arg_sink_guard import ToolArgSinkGuard
+
+        schema = {"type": "object", "properties": {"target-org": {"type": "string"}}}
+        policy = SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"target-org"}))
+        verdict = _engine(policy, tmp_path).check(
+            _request("sf", {"target-org": "dev$(id)"}, schema)
+        )
+        assert (verdict.decision, verdict.block_reason) == ("deny", "tool_arg_sink")
 
     def test_contracts_are_cached_per_schema(self, tmp_path: Path) -> None:
         engine = _engine(SecurityPolicy(rate_limits={"Bash": "1/hour"}), tmp_path)

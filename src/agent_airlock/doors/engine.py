@@ -33,6 +33,8 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from .._log import structlog
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
 from ..context import AirlockContext, get_current_context
@@ -40,7 +42,7 @@ from ..core import _REFUSAL_OBSERVER, Airlock
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import SecurityPolicy
 from ..roles import ROLES_ATTRIBUTE
-from ..self_heal import AirlockResponse
+from ..self_heal import AirlockResponse, handle_validation_error
 from .contract import ContractError, ToolContract
 from .schema import CheckRequest, Verdict
 
@@ -188,7 +190,12 @@ class DecisionEngine:
             if captured is not None:
                 call = get_current_context()
                 shadow = list(call._shadow_refusals) if call is not None else []
-                captured.append({"arguments": dict(kwargs), "shadow": shadow})
+                invalid: ValidationError | None = None
+                try:
+                    contract.check_extras(kwargs)
+                except ValidationError as exc:
+                    invalid = exc
+                captured.append({"arguments": dict(kwargs), "shadow": shadow, "invalid": invalid})
             return NOT_RUN
 
         proxy: Any = body
@@ -231,19 +238,6 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
-        shadowed = contract.shadowing(request.arguments)
-        if shadowed:
-            return Verdict(
-                request_id=request_id,
-                decision="deny",
-                reason=f"AIRLOCK_BLOCK: {shadowed} are not arguments of {request.tool.name!r}",
-                fix_hints=["Send only the tool's own arguments, by the names its schema gives"],
-                block_reason="ghost_arguments",
-                rule_id="door_shadowed_argument",
-                policy_layer="contract",
-                retryable=True,
-                input_digest=input_digest,
-            )
         return self._run(request, contract, wrapped, request_id, input_digest, principal)
 
     def _run(
@@ -274,13 +268,15 @@ class DecisionEngine:
                 session_id=request.context.session_id,
                 metadata=metadata,
             ):
-                wrapped(**contract.to_params(request.arguments))
+                wrapped(**request.arguments)
         finally:
             for var, token in zip(
                 (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED), tokens, strict=True
             ):
                 var.reset(token)  # type: ignore[attr-defined]
         policy_digest = used[0]._compute_policy_digest() if used else None
+        if not refusals and captured and captured[0]["invalid"] is not None:
+            refusals.append(handle_validation_error(captured[0]["invalid"], contract.name))
         if refusals or not captured:
             return self._denied(refusals, request_id, input_digest, policy_digest)
         received = contract.to_wire(captured[0]["arguments"])

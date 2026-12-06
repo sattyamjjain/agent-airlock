@@ -109,7 +109,7 @@ def logs_to_stderr(level: int = logging.WARNING) -> None:
         ],
         logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
         wrapper_class=structlog.make_filtering_bound_logger(level),
-        cache_logger_on_first_use=True,
+        cache_logger_on_first_use=False,
     )
     logging.getLogger("agent-airlock").setLevel(level)
 
@@ -129,7 +129,7 @@ def logs_to_file(path: Path, level: int = logging.INFO) -> None:
         ],
         logger_factory=structlog.PrintLoggerFactory(file=handle),
         wrapper_class=structlog.make_filtering_bound_logger(level),
-        cache_logger_on_first_use=True,
+        cache_logger_on_first_use=False,
     )
     file_handler = logging.StreamHandler(handle)
     for name in ("agent-airlock", "py.warnings"):
