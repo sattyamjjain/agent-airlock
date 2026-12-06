@@ -21,17 +21,17 @@ import time
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict as dc_asdict
-from dataclasses import dataclass, field, is_dataclass
+from dataclasses import dataclass, field
 from dataclasses import fields as dc_fields
 from datetime import datetime
 from enum import Enum
-from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from ._log import structlog
 from .amplification import AmplificationBudget, AmplificationGuard
 from .approvals import StandingGrant, consume_grant
 from .exceptions import AirlockError
+from .guards import GuardBinding, canonical_configuration, normalize_bindings
 
 if TYPE_CHECKING:
     from .action_contradiction_gate import ActionContradictionGate
@@ -450,7 +450,7 @@ class AgentIdentity:
         return role in self.roles
 
 
-#: Guard fields the digest describes through :func:`_guard_canonical` (0.13.0). The
+#: Guard fields the digest describes through ``guards.canonical_configuration`` (0.13.0). The
 #: guards with their own ``canonical()`` (data flow, run guard, shell, effect guard) are
 #: written separately and are not listed here.
 _DIGESTED_GUARD_FIELDS: tuple[str, ...] = (
@@ -461,52 +461,6 @@ _DIGESTED_GUARD_FIELDS: tuple[str, ...] = (
     "argument_secret_guard",
     "trace_redaction",
 )
-
-
-def _guard_canonical(value: Any, _depth: int = 0) -> Any:
-    """A deterministic, JSON-ready description of a guard's configuration.
-
-    Public attributes only (state such as ``_traces`` or ``_lock`` starts with ``_``).
-    A callable is reduced to ``"callable"`` and any attribute whose name says ``secret``
-    to whether it is set: identity is not stable across processes, and a digest is no
-    place for a secret, the treatment ``has_approver`` gets.
-    """
-    if _depth > 8:
-        return type(value).__qualname__
-    if value is None or isinstance(value, bool | int | float | str):
-        return value
-    if isinstance(value, Enum):
-        return value.value
-    if isinstance(value, PurePath):
-        return str(value)
-    if isinstance(value, re.Pattern):
-        return {"pattern": value.pattern, "flags": int(value.flags)}
-    if isinstance(value, Mapping):
-        return {
-            str(key): _guard_canonical(item, _depth + 1)
-            for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
-        }
-    if isinstance(value, set | frozenset):
-        items = [_guard_canonical(item, _depth + 1) for item in value]
-        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
-    if isinstance(value, list | tuple):
-        return [_guard_canonical(item, _depth + 1) for item in value]
-    is_instance = is_dataclass(value) and not isinstance(value, type)
-    if callable(value) and not is_instance:
-        return "callable"
-    if is_instance:
-        names = [f.name for f in dc_fields(value)]
-    else:
-        names = sorted(vars(value)) if hasattr(value, "__dict__") else []
-    described: dict[str, Any] = {"type": type(value).__qualname__}
-    for name in names:
-        if name.startswith("_"):
-            continue
-        item = getattr(value, name, None)
-        described[name] = (
-            bool(item) if "secret" in name.lower() else _guard_canonical(item, _depth + 1)
-        )
-    return described
 
 
 @dataclass
@@ -699,6 +653,13 @@ class SecurityPolicy:
     # host's declaration; a tool argument never counts. OFF by default (False preserves
     # prior behavior exactly).
     require_pq_key_exchange: bool = False
+    # 0.13.0 call guards (``agent_airlock.guards``). Step 2.78 runs each GuardBinding whose
+    # ``tools`` match the call over its arguments, in order; the first refusal wins
+    # (``guard_denied``), and a guard that raises or returns no GuardResult refuses as
+    # ``policy_indeterminate`` when its binding enforces. A bare guard is bound with
+    # defaults (id = its class name, every tool, enforce). A tuple, so freeze() and
+    # narrow() share it as they share the other guards. EMPTY by default (no step 2.78).
+    guards: tuple[GuardBinding, ...] = ()
 
     # Parsed/cached values
     _time_windows: dict[str, TimeWindow] = field(default_factory=dict, repr=False)
@@ -727,8 +688,10 @@ class SecurityPolicy:
                 ``policy_indeterminate`` (until 0.10.29 ``allowed_tools=None`` with the
                 default ``default_deny=False`` admitted every tool). Also when
                 ``require_pq_key_exchange`` is not a bool (V0.11.0): the digest and the
-                delegation rules read it as one.
-            ValueError: ``escalation_timeout_seconds`` is negative or NaN.
+                delegation rules read it as one. Also when ``guards`` is not a list or
+                tuple, or holds something that is not a call guard (0.13.0).
+            ValueError: ``escalation_timeout_seconds`` is negative or NaN, or two
+                ``guards`` bindings share an id.
         """
         for name in ("allowed_tools", "denied_tools"):
             value = getattr(self, name)
@@ -744,6 +707,8 @@ class SecurityPolicy:
                     f"SecurityPolicy.{name} must be a list or tuple of str, not "
                     f"{type(value).__name__}"
                 )
+        # 0.13.0: a bare guard becomes a GuardBinding; an unbindable one raises TypeError.
+        self.guards = normalize_bindings(self.guards)
         if not isinstance(self.require_pq_key_exchange, bool):
             raise TypeError(
                 "SecurityPolicy.require_pq_key_exchange must be a bool, not "
@@ -1309,7 +1274,9 @@ class SecurityPolicy:
         for name in _DIGESTED_GUARD_FIELDS:
             guard = getattr(self, name)
             if guard is not None:
-                payload[name] = _guard_canonical(guard)
+                payload[name] = canonical_configuration(guard)
+        if self.guards:
+            payload["guards"] = [canonical_configuration(binding) for binding in self.guards]
         return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def _compute_policy_digest(self) -> str:

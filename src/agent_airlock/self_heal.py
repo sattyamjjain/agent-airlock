@@ -98,6 +98,10 @@ class BlockReason(str, Enum):
     # The refusal names the argument and the kind of data, never the value.
     ARGUMENT_SECRET = "argument_secret"  # nosec B105 - enum value name, not a credential
 
+    # 0.13.0: a call guard bound to the policy (SecurityPolicy.guards, step 2.78) refused
+    # the call. Its binding id and rule go to rule_id ("<id>:<rule>"), never to the model.
+    GUARD_DENIED = "guard_denied"
+
 
 #: Whether a refusal with this block reason can pass on a retry, when the reason alone
 #: says. A rate limit says only with its reset time, so handle_rate_limit sets it, and a
@@ -250,6 +254,7 @@ _LAYER_FOR: dict[BlockReason, str] = {
     BlockReason.POLICY_INDETERMINATE: "policy",
     BlockReason.AMPLIFICATION_EXCEEDED: "amplification",
     BlockReason.OUTPUT_UNREADABLE: "output",
+    BlockReason.GUARD_DENIED: "guard",
 }
 
 

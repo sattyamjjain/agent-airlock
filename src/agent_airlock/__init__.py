@@ -191,6 +191,14 @@ from .filesystem import (
     open_contained_file,
     validate_path,
 )
+from .guards import (
+    CallGuard,
+    GuardBinding,
+    GuardCall,
+    GuardResult,
+    as_call_guard,
+    register_guard_adapter,
+)
 
 # V0.8.77 — capability handles in the argument stream (MCP 2026-07-28 / SEP-2567)
 from .handles import (
@@ -810,6 +818,13 @@ __all__ = [
     "DEFAULT_CONFIG",
     # Policy
     "SecurityPolicy",
+    # 0.13.0 call guards (step 2.78)
+    "CallGuard",
+    "GuardBinding",
+    "GuardCall",
+    "GuardResult",
+    "as_call_guard",
+    "register_guard_adapter",
     "AmplificationBudget",
     "AmplificationDecision",
     "AmplificationGuard",

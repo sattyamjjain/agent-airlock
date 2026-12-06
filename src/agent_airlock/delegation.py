@@ -365,6 +365,7 @@ _CARRIED = (
     "run_guard",
     "shell_command_policy",
     "effect_guard",
+    "guards",
 )
 
 #: Fields that cannot widen what a policy admits: a longer wait for the approver admits

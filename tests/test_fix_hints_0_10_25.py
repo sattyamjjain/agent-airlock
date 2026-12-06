@@ -899,6 +899,16 @@ def _tool_arg_sink(env: _Env) -> Any:
     return tool(repo="x; id")
 
 
+def _guard_denied(env: _Env) -> Any:
+    from agent_airlock.mcp_spec.eval_rce_guard import EvalRCEGuard
+
+    @Airlock(policy=SecurityPolicy(guards=(EvalRCEGuard(),)))
+    def tool(code: str) -> str:
+        return "ran"
+
+    return tool(code="__import__('os').system('id')")
+
+
 def _amplification_unconfigured(env: _Env) -> Any:
     @Airlock(policy=SecurityPolicy(amplification_budget=AmplificationBudget()))
     def tool() -> str:
@@ -1000,6 +1010,7 @@ _REFUSALS: list[tuple[str, Callable[[_Env], Any], BlockReason]] = [
     ("startup-hook", _startup_hook, BlockReason.STARTUP_HOOK),
     ("output-unreadable", _output_unreadable, BlockReason.OUTPUT_UNREADABLE),
     ("tool-arg-sink", _tool_arg_sink, BlockReason.TOOL_ARG_SINK),
+    ("guard-denied", _guard_denied, BlockReason.GUARD_DENIED),
     ("argument-secret", _argument_secret, BlockReason.ARGUMENT_SECRET),
     ("amplification", _amplification_unconfigured, BlockReason.AMPLIFICATION_EXCEEDED),
     ("handle-not-issued", _handle_not_issued, BlockReason.HANDLE_NOT_ISSUED),

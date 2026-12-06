@@ -71,6 +71,7 @@ from collections.abc import (
 )
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePath
+from types import MappingProxyType
 from typing import Any, Literal, ParamSpec, TypeVar, overload
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -124,6 +125,7 @@ from .delegation import ceiling_chain, delegation_agents
 from .effect_guard import EffectTicket, get_reversibility
 from .exceptions import AirlockError
 from .filesystem import PathValidationError, validate_path
+from .guards import GuardBinding, GuardCall, GuardResult
 from .honeypot import (
     create_honeypot_response,
     create_honeypot_response_async,
@@ -336,9 +338,14 @@ def _block_reason_value(refusal: AirlockResponse | None) -> str:
 
 
 def _refusal_rule(refusal: AirlockResponse | None) -> str:
-    """The rule that refused: the policy check's violation type, else the block reason."""
+    """The rule that refused: a call guard's ``rule_id``, the policy check's violation type,
+    else the block reason."""
     if refusal is None:
         return "no_refusal"
+    if refusal.policy_layer == "guard" and refusal.rule_id:
+        # 0.13.0: a call guard's refusal names its binding and rule ("<id>:<rule>", or
+        # "guard_error:<id>"); every other refusal keeps the rule it recorded before.
+        return refusal.rule_id
     violation = refusal.metadata.get("violation_type")
     if isinstance(violation, str) and violation:
         return violation
@@ -414,6 +421,33 @@ def _decision_details(
         if value:
             details[key] = value
     return details
+
+
+def _merged_metadata(context: AirlockContext[Any]) -> Mapping[str, Any]:
+    """The host tags a call guard reads: the call's own context metadata over the context
+    set around the call, as :func:`_call_metadata` reads them one key at a time."""
+    ambient = get_current_context()
+    merged: dict[str, Any] = dict(ambient.metadata) if ambient is not None else {}
+    merged.update({key: value for key, value in context.metadata.items() if value is not None})
+    return MappingProxyType(merged)
+
+
+def _guard_indeterminate(func_name: str, binding: GuardBinding) -> AirlockResponse:
+    """The refusal of a call whose enforcing guard raised or returned no ``GuardResult``."""
+    return AirlockResponse.blocked_response(
+        reason=BlockReason.POLICY_INDETERMINATE,
+        error=(
+            f"AIRLOCK_BLOCK: Tool '{func_name}' refused: guard '{binding.id}' could not decide, "
+            "so the call is refused rather than allowed"
+        ),
+        fix_hints=[
+            "A guard failed; this is not about the arguments",
+            "Retry once the operator has fixed the guard",
+        ],
+        metadata={"function": func_name, "policy": "CallGuard", "guard": binding.id},
+        rule_id=f"guard_error:{binding.id}",
+        policy_layer="guard",
+    )
 
 
 def _decision_unrecorded(func_name: str) -> AirlockResponse:
@@ -2483,6 +2517,21 @@ class Airlock:
             if shell_error is not None:
                 context._refused_at = "2.77:shell_command"
                 return arguments, start_time, context, shell_error, None, None
+
+            # Step 2.78: call guards (0.13.0, guards.py). Each GuardBinding on the resolved
+            # policy whose tools match runs over the call's arguments, in order, and the
+            # first refusal wins (guard_denied). A guard that raises or returns no
+            # GuardResult refuses as policy_indeterminate when its binding enforces: a
+            # guard that cannot decide never allows. Inert when policy.guards is empty.
+            guard_error = self._check_guards(
+                func_name=func_name,
+                resolved_policy=resolved_policy,
+                arguments=arguments,
+                context=context,
+            )
+            if guard_error is not None:
+                context._refused_at = "2.78:guards"
+                return arguments, start_time, context, guard_error, None, None
 
             # Step 2.8: Per-run resource-amplification budget (V0.8.74,
             # issue #142, arXiv:2608.12273). Counts calls against the run and
@@ -4575,13 +4624,14 @@ class Airlock:
         )
 
     def _reads_argument_values(self, func_name: str, resolved_policy: Any) -> bool:
-        """Whether a gate that reads argument values (steps 2.7, 2.75, 2.76, 3, 5) is on."""
+        """Whether a gate that reads argument values (steps 2.7, 2.75, 2.76, 2.78, 3, 5) is on."""
         return (
             self.config.filesystem_policy is not None
             or func_name in self.config.endpoint_policies
             or getattr(resolved_policy, "deserialization_guard", None) is not None
             or getattr(resolved_policy, "tool_arg_sink_guard", None) is not None
             or getattr(resolved_policy, "argument_secret_guard", None) is not None
+            or bool(getattr(resolved_policy, "guards", ()))
         )
 
     def _validate_filesystem_paths(
@@ -5377,6 +5427,107 @@ class Airlock:
                 "argument": decision.argument,
                 "token": decision.token,
             },
+        )
+        return response
+
+    def _check_guards(
+        self,
+        *,
+        func_name: str,
+        resolved_policy: SecurityPolicy | None,
+        arguments: dict[str, Any],
+        context: AirlockContext[Any],
+    ) -> AirlockResponse | None:
+        """Run the policy's call guards over the call (Step 2.78, 0.13.0).
+
+        Every :class:`~agent_airlock.guards.GuardBinding` in ``policy.guards`` whose
+        ``tools`` match ``func_name`` runs, in order. The first refusal from an enforcing
+        binding is returned as ``guard_denied``; a shadowed one (``mode="shadow"``, or a
+        guard configured ``mode="warn"``) is logged and the next binding runs.
+
+        A guard that raises, or returns anything but a ``GuardResult``, refuses the call
+        as ``policy_indeterminate`` (rule ``guard_error:<id>``) when its binding enforces,
+        and is logged as a shadow finding when it does not.
+
+        Args:
+            func_name: Name of the function being called.
+            resolved_policy: The resolved :class:`SecurityPolicy` (or None).
+            arguments: Every argument of the call, by name (``bind_arguments``).
+            context: The call's context: agent and session ids, and host metadata.
+
+        Returns:
+            The refusal, or None when every matching binding allowed the call.
+        """
+        bindings: tuple[GuardBinding, ...] = getattr(resolved_policy, "guards", ())
+        matching = [binding for binding in bindings if binding.applies_to(func_name)]
+        if not matching:
+            return None
+        call = GuardCall(
+            tool=func_name,
+            arguments=MappingProxyType(arguments),
+            agent_id=context.agent_id,
+            session_id=context.session_id,
+            metadata=_merged_metadata(context),
+        )
+        for binding in matching:
+            try:
+                result = binding.check(call)
+            except Exception as exc:  # noqa: BLE001 - a guard that cannot decide never allows
+                logger.error(
+                    "airlock_guard_error",
+                    function=func_name,
+                    guard=binding.id,
+                    error_type=type(exc).__name__,
+                    shadow=binding.shadowed,
+                )
+                if binding.shadowed:
+                    continue
+                return _guard_indeterminate(func_name, binding)
+            if result.allowed:
+                continue
+            if binding.shadowed:
+                logger.warning(
+                    "airlock_guard_shadow",
+                    function=func_name,
+                    guard=binding.id,
+                    rule=result.rule_text,
+                    detail=result.detail,
+                )
+                continue
+            return self._guard_refusal(func_name, binding, result)
+        return None
+
+    def _guard_refusal(
+        self, func_name: str, binding: GuardBinding, result: GuardResult
+    ) -> AirlockResponse:
+        """The ``guard_denied`` refusal for ``result``, logged and passed to ``on_blocked``.
+
+        The model reads the guard's ``message`` and fix hints; its ``rule`` goes to
+        ``rule_id`` and its ``detail`` to the log and ``on_blocked`` only.
+        """
+        logger.warning(
+            "airlock_guard_block",
+            function=func_name,
+            guard=binding.id,
+            rule=result.rule_text,
+            detail=result.detail,
+        )
+        message = result.message or "a guard refused this call"
+        response = AirlockResponse.blocked_response(
+            reason=BlockReason.GUARD_DENIED,
+            error=f"AIRLOCK_BLOCK: Tool '{func_name}' blocked by guard '{binding.id}': {message}",
+            fix_hints=result.hints,
+            metadata={"function": func_name, "policy": "CallGuard", "guard": binding.id},
+            rule_id=f"{binding.id}:{result.rule_text}",
+        )
+        if result.retryable is not None:
+            response.retryable = result.retryable
+        self._safe_invoke_callback(
+            self.config.on_blocked,
+            "on_blocked",
+            func_name,
+            result.detail or message,
+            {"violation_type": "guard", "guard": binding.id, "rule": result.rule_text},
         )
         return response
 
