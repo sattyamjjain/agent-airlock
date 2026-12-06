@@ -64,6 +64,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-123272](#cve-2026-123272) | mcp-go OAuth: protected resource metadata names another server's resource | 8.0 (HIGH) — AV:N/AC:H/PR:N/UI:R/S:C/C:H/I:H/A:N, CWE-346 | Partial |
 | [CVE-2026-123783](#cve-2026-123783) | Skyvern script sandbox: functions rebuilt from raw bytecode with ``types.CodeType`` | 8.8 (HIGH) — AV:N/AC:L/PR:L/UI:N, CWE-184 | Partial |
 | [CVE-2026-126197](#cve-2026-126197) | pgEdge Postgres MCP splices pl-do tool arguments between fixed dollar quotes | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H, CWE-89 | Partial |
+| [CVE-2026-128867](#cve-2026-128867) | IBM Langflow MCP tool call runs custom code through an extra argument | 8.8 (HIGH), CWE-94 | Partial |
 | [CVE-2026-129995](#cve-2026-129995) | mcp-ssh-manager splices ssh_backup_* tool arguments into a shell command | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H, CWE-78 | Strong |
 | [CVE-2026-130008](#cve-2026-130008) | sqlite-mcp's read-only mode is bypassed by a second statement | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N, CWE-89, CWE-863 | Partial |
 | [CVE-2026-134293](#cve-2026-134293) | SurrealDB's MCP server lets an escaped backtick close a quoted identifier | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N, CWE-89 | Partial |
@@ -1287,6 +1288,47 @@ the shape it takes instead (``TestATypedArgument``). A second-defence fixture, n
 guard.
 
 <a id="cve-2026-126197"></a>
+
+### CVE-2026-128867
+
+**IBM Langflow MCP tool call runs custom code through an extra argument**
+
+- **CVSS:** 8.8 (HIGH), CWE-94
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-128867](https://nvd.nist.gov/vuln/detail/CVE-2026-128867)
+- **Regression test:** [`tests/cves/test_cve_2026_128867_langflow_mcp_extra_argument.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_128867_langflow_mcp_extra_argument.py)
+
+**Vulnerability**
+
+In IBM Langflow OSS 1.0.0 through 1.13.0, the Model Context Protocol tool-call
+interface lets authenticated clients run saved flows as tools, with custom component
+code restricted to administrators when that restriction is enabled. The interface
+built the stored flow, which executed custom component code, before the
+administrator-only check was applied, so an authenticated caller without
+administrator rights could send a tool call with an additional, unexpected argument
+and run arbitrary code in the server process (configured secrets, stored data,
+internal services). The record names no fixed release; at triage time no upstream
+fix was cited.
+
+**Airlock mitigation**
+
+Two halves, and agent-airlock reaches one.
+
+**In scope: the unexpected argument.** The call carries a key the flow's tool schema
+does not declare. That is a ghost argument, and agent-airlock handles it at the
+caller's side whatever its name: stripped under the default ``unknown_args`` mode,
+so the key never reaches the server, and refused under ``UnknownArgsMode.BLOCK``.
+The same holds for a call checked by the doors (``DecisionEngine``), whose contract
+is the tool's own JSON Schema: the verdict's arguments drop the key, or the verdict
+is a refusal. The advisory does not name the argument, so this fixture uses
+placeholder names; the refusal does not depend on which one.
+
+**Out of scope: the authorization order.** Building the flow before the
+administrator check is Langflow's own defect, fixed in the server. A flow whose
+schema itself declares an argument that reaches custom code is out of this layer's
+view: a declared argument is admitted (``TestTheAuthorizationOrderIsOutOfReach``).
+
+<a id="cve-2026-128867"></a>
 
 ### CVE-2026-129995
 
