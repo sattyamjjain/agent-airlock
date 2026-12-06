@@ -68,8 +68,11 @@ MIN_TOKEN_LENGTH = 32
 #: What ``_body`` returns when it has already answered the request with an error.
 _ANSWERED = object()
 
-#: A host adapter's handler: (engine, parsed payload, principal) to (status, body).
-HookHandler = Callable[[DecisionEngine, Any, "str | None"], "tuple[int, dict[str, Any]]"]
+#: A host adapter's handler: (engine, parsed payload, principal, X-Airlock-Cwd) to (status,
+#: body).
+HookHandler = Callable[
+    [DecisionEngine, Any, "str | None", "str | None"], "tuple[int, dict[str, Any]]"
+]
 
 
 class ServeError(AirlockError):
@@ -527,7 +530,10 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             hook = door.hooks.get(self.path[10:]) if self.path.startswith("/v1/hooks/") else None
             if hook is None:
                 return None
-            return lambda document, principal: hook(door.engine, document, principal)
+            # The directory relative paths are read from when the payload names none
+            # (airlock-hook --cwd): an MCP gateway sends no working directory.
+            cwd = self.headers.get("X-Airlock-Cwd") if self.headers else None
+            return lambda document, principal: hook(door.engine, document, principal, cwd)
 
         def _standard_route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
             from .standards import acs_guardian, authzen_evaluation, authzen_evaluations

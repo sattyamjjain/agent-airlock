@@ -89,6 +89,22 @@ The gateway is not failing — it is doing a *different job*. It authenticates a
 sandboxes; it forwards the payload. Airlock validates the payload's contract.
 **Use both.**
 
+### The gateway plus Airlock (2026-12-06)
+
+Since 0.16.0 Airlock runs inside the gateway as its `before` interceptor
+([doors: gateways](../doors/gateways.md)). Measured live on 2026-12-06, same corpus and
+gateway build, with `python -m benchmarks.vs_gateway.gateway_harness.plus_airlock`:
+
+| Layer | Malformed blocked | Benign refused |
+|---|---|---|
+| Docker MCP Gateway alone | 0 / 12 | 0 / 3 |
+| Docker MCP Gateway plus Airlock | 11 / 12 | 1 / 3 |
+
+Through the gateway Airlock checks a call against the server's own schema, which gives
+`amount` no minimum, so `amount: -1` passed. The benign fetch names `api.example.com`,
+which has no DNS record, and the SSRF guard refuses a host it cannot resolve.
+`benchmarks/vs_gateway/RESULTS.md` has every item.
+
 ## Provenance
 
 Docker MCP Gateway image **v2.0.1** · `docker mcp` CLI **v0.42.1** · Docker engine

@@ -1,0 +1,155 @@
+"""MCP gateways in front of Airlock (0.16.0): each gateway's own request shape is read and
+each verdict answered in the shape that gateway enforces; what a gateway cannot do (apply
+changed arguments, ask a person) is a refusal, never an allow."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_airlock import SecurityPolicy
+from agent_airlock.doors.engine import DecisionEngine
+from agent_airlock.doors.hosts import HOOK_HANDLERS, HOSTS, decide_hook
+from agent_airlock.doors.hosts.docker_mcp import tool_result
+from agent_airlock.doors.pins import PinStore
+from airlock_hook_client import refusal
+
+DOCKER = HOSTS["docker-mcp"]
+
+
+def _engine(tmp_path: Path, policy: SecurityPolicy | None = None) -> DecisionEngine:
+    return DecisionEngine(policy or SecurityPolicy(), state_dir=tmp_path / "state")
+
+
+def _docker(tool: str, arguments: Any, *, key: str = "Params") -> dict[str, Any]:
+    """The request as docker/mcp-gateway marshals it (Go field names, no JSON tags)."""
+    return {"Session": {}, key: {"name": tool, "arguments": arguments}, "Extra": None}
+
+
+class TestDockerMcpGateway:
+    def test_an_allowed_call_prints_nothing(self, tmp_path: Path) -> None:
+        answer = decide_hook(_engine(tmp_path), DOCKER, _docker("lookup", {"city": "Pune"}))
+        assert answer.as_dict() == {"exit_code": 0, "stdout": "", "stderr": ""}
+
+    def test_a_refusal_is_an_error_result_the_gateway_returns(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(allowed_tools=["lookup"], default_deny=True)
+        answer = decide_hook(_engine(tmp_path, policy), DOCKER, _docker("wipe", {"all": True}))
+        assert answer.exit_code == 0  # a non-zero exit is a gateway error, not a refusal
+        result = json.loads(answer.stdout)
+        assert result["isError"] is True and result["content"][0]["type"] == "text"
+        assert result["content"][0]["text"].startswith("AIRLOCK_BLOCK")
+
+    def test_the_lowercase_params_of_the_proposed_payload(self, tmp_path: Path) -> None:
+        call = DOCKER.parse(_docker("lookup", {"city": "Pune"}, key="params"))
+        assert (call.tool, call.arguments) == ("lookup", {"city": "Pune"})
+
+    def test_no_arguments_is_an_empty_object(self) -> None:
+        assert DOCKER.parse(_docker("ping", None)).arguments == {}
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            [],
+            {"Session": {}},
+            {"Params": "x"},
+            {"Params": {"arguments": {}}},
+            {"Params": {"name": "", "arguments": {}}},
+            {"Params": {"name": "t", "arguments": ["not", "an", "object"]}},
+        ],
+    )
+    def test_an_unreadable_request_is_refused(self, tmp_path: Path, payload: Any) -> None:
+        answer = decide_hook(_engine(tmp_path), DOCKER, payload)
+        assert answer.exit_code == 0 and json.loads(answer.stdout)["isError"] is True
+
+    def test_a_changed_call_is_refused(self, tmp_path: Path) -> None:
+        # The interceptor cannot change arguments: a ghost argument Airlock would strip is
+        # refused rather than run as sent.
+        engine = _engine(tmp_path)
+        PinStore(engine.state_dir).approve(
+            "docker-mcp:lookup", {"type": "object", "properties": {"city": {"type": "string"}}}
+        )
+        answer = decide_hook(engine, DOCKER, _docker("lookup", {"city": "x", "admin": True}))
+        assert json.loads(answer.stdout)["isError"] is True
+
+    def test_a_tool_is_pinned_to_its_first_shape(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        assert decide_hook(engine, DOCKER, _docker("lookup", {"city": "Pune"})).stdout == ""
+        other = decide_hook(engine, DOCKER, _docker("lookup", {"city": "Pune", "zip": "411"}))
+        assert "pins approve --host docker-mcp" in json.loads(other.stdout)["content"][0]["text"]
+
+    def test_the_hook_client_refuses_in_the_gateway_shape(self) -> None:
+        code, stdout, _ = refusal("docker-mcp", "AIRLOCK_BLOCK: no")
+        assert code == 0 and json.loads(stdout) == json.loads(tool_result("AIRLOCK_BLOCK: no"))
+
+    def test_the_cli_with_no_policy_refuses(self, tmp_path: Path) -> None:
+        run = subprocess.run(
+            [sys.executable, "-m", "agent_airlock.cli", "hook", "--host", "docker-mcp"],
+            input=json.dumps(_docker("lookup", {"city": "Pune"})),
+            capture_output=True,
+            text=True,
+            env={"AIRLOCK_STATE_DIR": str(tmp_path), "PATH": "/usr/bin:/bin"},
+            cwd=tmp_path,
+            timeout=60,
+        )
+        assert run.returncode == 0 and json.loads(run.stdout)["isError"] is True
+
+    def test_a_relative_path_needs_the_servers_working_directory(self, tmp_path: Path) -> None:
+        from agent_airlock import AirlockConfig
+        from agent_airlock.filesystem import FilesystemPolicy
+
+        root = tmp_path / "srv"
+        config = AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[root]))
+        engine = DecisionEngine(SecurityPolicy(), config=config, state_dir=tmp_path / "s")
+        PinStore(engine.state_dir).approve(
+            "docker-mcp:read_file", {"type": "object", "properties": {"path": {"type": "string"}}}
+        )
+        inside, escape = (
+            _docker("read_file", {"path": "q3.txt"}),
+            _docker("read_file", {"path": "../../etc/passwd"}),
+        )
+        refused = decide_hook(engine, DOCKER, inside)  # no working directory: refused
+        assert json.loads(refused.stdout)["isError"] is True
+        assert decide_hook(engine, DOCKER, inside, cwd=str(root)).stdout == ""
+        assert json.loads(decide_hook(engine, DOCKER, escape, cwd=str(root)).stdout)["isError"]
+        relative = decide_hook(engine, DOCKER, inside, cwd="srv")  # a relative cwd is ignored
+        assert json.loads(relative.stdout)["isError"] is True
+
+    def test_a_tool_with_no_arguments_pins_from_its_schema(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        PinStore(engine.state_dir).approve("docker-mcp:ping", {"type": "object", "properties": {}})
+        assert decide_hook(engine, DOCKER, _docker("ping", {})).stdout == ""
+        refused = decide_hook(engine, DOCKER, _docker("ping", {"cmd": "whoami"}))
+        assert json.loads(refused.stdout)["isError"] is True
+
+    def test_the_cwd_header_reaches_the_hook_route(self, tmp_path: Path) -> None:
+        import threading
+
+        from agent_airlock import AirlockConfig
+        from agent_airlock.doors.server import DoorServer, ServeOptions
+        from agent_airlock.filesystem import FilesystemPolicy
+        from airlock_hook_client import forward
+
+        root = tmp_path / "srv"
+        config = AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[root]))
+        engine = DecisionEngine(SecurityPolicy(), config=config, state_dir=tmp_path / "s")
+        PinStore(engine.state_dir).approve(
+            "docker-mcp:read_file", {"type": "object", "properties": {"path": {"type": "string"}}}
+        )
+        token = "t" * 40
+        server = DoorServer(
+            engine, ServeOptions(port=0, tokens={token: "gateway"}), hooks=HOOK_HANDLERS
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server.server_address[1]}"  # type: ignore[index]
+            body = json.dumps(_docker("read_file", {"path": "q3.txt"})).encode()
+            assert forward("docker-mcp", body, url, token, 10.0, str(root))[1] == ""
+            refused = forward("docker-mcp", body, url, token, 10.0)
+            assert json.loads(refused[1])["isError"] is True
+        finally:
+            server.shutdown()

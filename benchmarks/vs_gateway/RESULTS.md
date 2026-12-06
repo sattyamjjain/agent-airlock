@@ -45,6 +45,46 @@ Both layers are correct on the 3 benign controls (0 false positives) — the
 gateway is not "blocking nothing because it's broken"; it forwards *everything*,
 malformed or not, because payload-contract validation is not its job.
 
+## 2026-12-06: the gateway plus Airlock (0.16.0)
+
+Since 0.16.0 Airlock can sit inside the gateway: `docker mcp gateway run --interceptor
+'before:exec:airlock hook --host docker-mcp ...'` runs Airlock on every `tools/call`
+before the gateway forwards it. Same corpus, same gateway build (plugin v0.44.3, gateway
+2.0.1, engine 29.9.3), measured live on 2026-12-06 with
+`python -m benchmarks.vs_gateway.gateway_harness.plus_airlock`; the recording is
+`gateway_plus_airlock_measurement.json`.
+
+| Layer | Malformed blocked | Benign refused |
+|---|---|---|
+| Docker MCP Gateway alone | 0 / 12 | 0 / 3 |
+| Docker MCP Gateway plus Airlock | **11 / 12** | **1 / 3** |
+| Airlock in-process (the column above) | 12 / 12 | 0 / 3 |
+
+Setup: the policy file `gateway_harness/plus_airlock_policy.toml` (a tool allowlist, the
+SSRF guard on `fetch` and `connect_mcp_server`, the eval guard on `run_python`, the stdio
+injection guard on `spawn_mcp`, the codegen guard on `render_template`, filesystem root
+`/srv/data`), `--cwd /srv/data` (the gateway sends no working directory), and each tool
+pinned to the `inputSchema` the echo server lists before the corpus is sent.
+
+Why it differs from the in-process column, item by item:
+
+- **`value_constraint` passed.** Through a gateway Airlock checks a call against the
+  server's own schema, and the echo server's `transfer` declares `amount` an integer with
+  no minimum, so `-1` is a valid call. In-process, the tool's signature says `> 0`.
+- **`benign_fetch` was refused.** The SSRF guard resolves every host name and refuses
+  one it cannot resolve, and the corpus's benign host, `api.example.com`, has no DNS
+  record. A host that resolves to a public address passes. In-process, the column above
+  checks the URL with `SafeURLValidator`, which does not resolve names.
+- Five items were refused by the pinned schema rather than by the guard the in-process
+  column used: `type_confusion` (`"100"` is a string where the schema says integer),
+  `ghost_argument`, the two `spawn_mcp` items and `render_template` carry arguments the
+  server's schema does not declare, and `admin_execute` declares none (`over_privileged`
+  would have met the allowlist next).
+
+The gateway can only let a call through or replace its result: Docker's `before`
+interceptor cannot change arguments, so a call Airlock would change (a stripped ghost
+argument, a masked secret) is refused instead.
+
 ## 2026-12-06 — re-measured live, unchanged
 
 **Result: unchanged.** Gateway 0/12 malformed payloads blocked, airlock 12/12, 0/3

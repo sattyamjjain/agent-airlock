@@ -24,6 +24,7 @@ from .claude_code import ClaudeCode
 from .codex import Codex
 from .copilot import Copilot
 from .cursor import Cursor
+from .docker_mcp import DockerMcp
 from .gemini import Gemini
 
 __all__ = [
@@ -40,15 +41,16 @@ __all__ = [
 ]
 
 HOSTS: dict[str, HostAdapter] = {
-    adapter.name: adapter for adapter in (ClaudeCode(), Codex(), Copilot(), Cursor(), Gemini())
+    adapter.name: adapter
+    for adapter in (ClaudeCode(), Codex(), Copilot(), Cursor(), Gemini(), DockerMcp())
 }
 
 
 def _handler(adapter: HostAdapter) -> Any:
     def handle(
-        engine: DecisionEngine, document: Any, principal: str | None
+        engine: DecisionEngine, document: Any, principal: str | None, cwd: str | None = None
     ) -> tuple[int, dict[str, Any]]:
-        return 200, decide_hook(engine, adapter, document, principal).as_dict()
+        return 200, decide_hook(engine, adapter, document, principal, cwd=cwd).as_dict()
 
     return handle
 

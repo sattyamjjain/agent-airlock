@@ -36,7 +36,7 @@ __all__ = [
     "state_dir",
 ]
 
-HOSTS = ("claude-code", "codex", "copilot", "cursor", "gemini")
+HOSTS = ("claude-code", "codex", "copilot", "cursor", "gemini", "docker-mcp")
 DEFAULT_URL = "http://127.0.0.1:8765"
 MAX_BYTES = 1_048_576
 MAX_TIMEOUT = 25.0
@@ -57,6 +57,11 @@ def refusal(host: str, text: str) -> tuple[int, str, str]:
             json.dumps({"permission": "deny", "user_message": text, "agent_message": text}),
             text,
         )
+    if host == "docker-mcp":
+        # The gateway returns any output as the call's result: an error result the model
+        # reads, instead of running the tool (docker/mcp-gateway interceptors runExec).
+        result = {"content": [{"type": "text", "text": text}], "isError": True}
+        return 0, json.dumps(result), text
     return 2, "", text
 
 
@@ -113,9 +118,16 @@ def _connection(url: str, timeout: float) -> http.client.HTTPConnection:
 
 
 def forward(
-    host: str, body: bytes, url: str, token: str | None, timeout: float
+    host: str,
+    body: bytes,
+    url: str,
+    token: str | None,
+    timeout: float,
+    cwd: str | None = None,
 ) -> tuple[int, str, str]:
     """Post ``body`` to ``url``'s ``/v1/hooks/<host>`` and return the answer it gives.
+    ``cwd`` (sent as ``X-Airlock-Cwd``) is where relative paths are read from when the
+    payload names no working directory.
 
     Raises:
         HookClientError: Anything but a well-formed 200 answer.
@@ -123,6 +135,10 @@ def forward(
     headers = {"Content-Type": "application/json", "Content-Length": str(len(body))}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    if cwd:
+        if not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd):
+            raise HookClientError("--cwd must be an absolute path")
+        headers["X-Airlock-Cwd"] = cwd
     connection = _connection(url, timeout)
     try:
         connection.request("POST", f"/v1/hooks/{host}", body=body, headers=headers)
@@ -178,7 +194,7 @@ def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
         if len(body) > MAX_BYTES:
             raise HookClientError(f"the hook payload is over {MAX_BYTES} bytes")
         token = resolve_token(args.serve, args.token_file)
-        return forward(args.host, body, args.serve, token, resolve_timeout(args.timeout))
+        return forward(args.host, body, args.serve, token, resolve_timeout(args.timeout), args.cwd)
     except Exception as exc:  # noqa: BLE001 - any failure refuses the call
         text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc}), so it is refused."
         return refusal(args.host, text)
@@ -198,6 +214,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--serve", default=os.environ.get("AIRLOCK_SERVE_URL", DEFAULT_URL))
     parser.add_argument("--token-file", default=os.environ.get("AIRLOCK_SERVE_TOKEN_FILE"))
     parser.add_argument("--timeout", default=os.environ.get("AIRLOCK_HOOK_TIMEOUT"))
+    parser.add_argument(
+        "--cwd",
+        default=os.environ.get("AIRLOCK_HOOK_CWD"),
+        help="where relative paths are read from when the payload names no working "
+        "directory (an MCP gateway's server); default $AIRLOCK_HOOK_CWD",
+    )
     args = parser.parse_args(argv)
     try:
         code, out, err = _decide(args)

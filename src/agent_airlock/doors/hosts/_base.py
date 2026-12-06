@@ -14,7 +14,7 @@ import functools
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import resources
 from typing import Any, ClassVar
 
@@ -350,14 +350,22 @@ def decide_hook(
     adapter: HostAdapter,
     payload: Any,
     principal: str | None = None,
+    *,
+    cwd: str | None = None,
 ) -> HookAnswer:
     """Decide one hook payload and answer in the host's shape. Never raises: anything
-    that goes wrong is the host's refusal."""
+    that goes wrong is the host's refusal.
+
+    ``cwd`` is the directory relative paths are read from when the payload names none (an
+    MCP gateway sends no working directory; the operator knows the server's). A payload's
+    own ``cwd`` wins, and a relative ``cwd`` is ignored, so such a path is still refused."""
     try:
         call = adapter.parse(payload)
     except HookInputError as exc:
         logger.error("door_hook_unreadable", host=adapter.name, error=str(exc))
         return adapter.deny(f"AIRLOCK_BLOCK: Airlock could not read this hook call ({exc}).")
+    if call.cwd is None and cwd and os.path.isabs(cwd):
+        call = replace(call, cwd=cwd)
     try:
         return adapter.render(hook_verdict(engine, adapter, call, principal), call)
     except Exception as exc:  # noqa: BLE001 - every failure must refuse
