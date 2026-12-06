@@ -137,7 +137,12 @@ src/agent_airlock/
 │                  is created only when read),
 │                  schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
-│                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
+│                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
+│                  run`: a line handler between an MCP client and a stdio server it starts;
+│                  strict parse and re-serialise, `tools/call` decided against the listed
+│                  `inputSchema`, a tool no listing showed refused, TOFU tool-definition
+│                  pins in `PinFile`, results masked; the process loop is in cli/run.py),
+│                  hosts/ (one adapter per coding
 │                  agent; each docstring cites the host docs it follows; built-in tool
 │                  schemas and roles come from data/host_tool_schemas_<date>.json). Every
 │                  door turns a failure into its host's refusal, never an allow
@@ -676,8 +681,9 @@ budgets are operational controls.
 - **Logger names.** `from .._log import structlog` one package down; `core.py` alone uses the
   bare root name (`tests/test_tooling_honesty_0_10_28.py` checks every `get_logger` call). In
   `src/` the shim is the only module that imports `structlog`.
-- **Forbidden-pattern greps.** `mcp_spec/manifest_only_mode.py` is the only `subprocess`
-  importer in `src/` and does not use `shell=True`; the `shell=True` grep hits in
+- **Forbidden-pattern greps.** `mcp_spec/manifest_only_mode.py` and (0.16.0) `cli/run.py`
+  (`airlock run`, which starts the MCP server after the stdio command guard) are the only
+  `subprocess` importers in `src/`, and neither uses `shell=True`; the `shell=True` grep hits in
   `capabilities.py`, `tool_arg_sink_guard.py`, `policy_presets.py` (docstrings) and
   `cli/doctor.py` (its detection rules) are text, not calls.
 - **Also by name** — `airlock attest` receipts (identity plus assume/guarantee

@@ -35,6 +35,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "doctor": ("doctor", "Scan a codebase for unprotected tools and unsafe patterns."),
     "serve": ("serve", "Serve tool-call decisions over loopback HTTP or a Unix socket."),
     "hook": ("hook", "A coding agent's pre-tool-use hook (Claude Code, Codex, Copilot, ...)."),
+    "run": ("run", "Run a stdio MCP server with every tool call checked."),
     "permission-prompt": (
         "permission_prompt",
         "The claude -p --permission-prompt-tool server, under a policy file (stdio MCP).",
