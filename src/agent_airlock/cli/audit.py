@@ -207,11 +207,60 @@ def _cmd_summarize(args: argparse.Namespace) -> int:
     return 1 if decision is not None and not decision["ok"] else 0
 
 
+def _cmd_export(args: argparse.Namespace) -> int:
+    """Write each record as an OCSF or ASIM event, one JSON object per line."""
+    from ..audit_summary import ReadCounts, iter_audit_records
+    from ..siem import to_asim, to_ocsf
+
+    convert = to_ocsf if args.format == "ocsf" else to_asim
+    counts = ReadCounts()
+    try:
+        since = parse_since(args.since) if args.since is not None else None
+        lines = []
+        for record in iter_audit_records(args.log, counts=counts):
+            if since is not None and not _at_or_after(record, since):
+                continue
+            lines.append(json.dumps(convert(record, host=args.host), sort_keys=True))
+    except (ValueError, _UsageError) as exc:
+        print(f"airlock audit export: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"airlock audit export: audit log {args.log} unreadable: {exc}", file=sys.stderr)
+        return 2
+    text = "".join(line + "\n" for line in lines)
+    if args.output:
+        try:
+            Path(args.output).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"airlock audit export: cannot write {args.output}: {exc}", file=sys.stderr)
+            return 2
+        print(f"wrote {len(lines)} {args.format} events -> {args.output}", file=sys.stderr)
+    else:
+        sys.stdout.write(text)
+    if counts.malformed_lines:
+        print(
+            f"airlock audit export: skipped {counts.malformed_lines} malformed line(s)",
+            file=sys.stderr,
+        )
+    return 0
+
+
+def _at_or_after(record: dict[str, Any], since: datetime) -> bool:
+    try:
+        moment = datetime.fromisoformat(str(record.get("timestamp")))
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment >= since
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run ``airlock audit``; return its exit code."""
     parser = argparse.ArgumentParser(
         prog="airlock audit",
-        description="Read an @Airlock audit log (offline): summarize it for a periodic review.",
+        description="Read an @Airlock audit log (offline): summarize it for a periodic review, "
+        "or export it as OCSF or Sentinel ASIM events.",
     )
     sub = parser.add_subparsers(dest="cmd", required=False)
     p_sum = sub.add_parser(
@@ -251,9 +300,30 @@ def main(argv: list[str] | None = None) -> int:
     p_sum.add_argument("--output", default=None, help="write the summary here, not stdout")
     p_sum.set_defaults(func=_cmd_summarize)
 
+    p_exp = sub.add_parser(
+        "export",
+        help="write each record as an OCSF or Microsoft Sentinel ASIM event (JSON Lines)",
+        description=(
+            "Write each audit record as an OCSF 1.10.0 API Activity event or a Sentinel ASIM "
+            "AgentEvent 1.0.0 row, one JSON object per line, for a SIEM to ingest."
+        ),
+    )
+    p_exp.add_argument("--log", required=True, help="the audit log (JSON Lines) to export")
+    p_exp.add_argument("--format", choices=["ocsf", "asim"], required=True, help="the schema")
+    p_exp.add_argument(
+        "--since",
+        default=None,
+        help="export only records at or after this moment (as for summarize)",
+    )
+    p_exp.add_argument(
+        "--host", default=None, help="the host name to report (default: this machine's)"
+    )
+    p_exp.add_argument("--output", default=None, help="write the events here, not stdout")
+    p_exp.set_defaults(func=_cmd_export)
+
     args = parser.parse_args(argv)
     if getattr(args, "func", None) is None:
-        parser.error("a subcommand is required: summarize")
+        parser.error("a subcommand is required: summarize or export")
     return int(args.func(args))
 
 

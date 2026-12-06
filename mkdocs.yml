@@ -215,6 +215,7 @@ nav:
     - Hook: cli/hook.md
     - Permission prompt: cli/permission-prompt.md
     - Audit summarize: cli/audit-summarize.md
+    - Audit export: cli/audit-export.md
     - Conformance export: cli/conformance-export.md
     - Kill switch: cli/kill-switch.md
     - Policy bundle lock: cli/policy-bundle-lock.md
@@ -230,6 +231,9 @@ nav:
     - Attest layer contract: attest/layer-contract.md
   - Observability:
     - Telemetry: observability/telemetry.md
+    - OCSF export: observability/ocsf.md
+    - Microsoft Sentinel (ASIM): observability/sentinel-asim.md
+    - Shipping to a SIEM: observability/collector-recipes.md
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
     - Best practices: SECURITY.md
