@@ -10,7 +10,16 @@ from __future__ import annotations
 from typing import Any
 
 from ..engine import DecisionEngine
-from ._base import HookAnswer, HookCall, HookInputError, HostAdapter, decide_hook, host_schemas
+from ._base import (
+    HookAnswer,
+    HookCall,
+    HookInputError,
+    HostAdapter,
+    decide_hook,
+    hook_verdict,
+    host_schemas,
+    model_text,
+)
 from .claude_code import ClaudeCode
 from .codex import Codex
 from .copilot import Copilot
@@ -25,7 +34,9 @@ __all__ = [
     "HookInputError",
     "HostAdapter",
     "decide_hook",
+    "hook_verdict",
     "host_schemas",
+    "model_text",
 ]
 
 HOSTS: dict[str, HostAdapter] = {

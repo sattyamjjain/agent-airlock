@@ -34,9 +34,15 @@ The decision, in order:
 A request denied after the policy took its rate token gives the token back, since Claude
 Code does not run a denied tool.
 
-The input itself is not screened: Claude Code's own tools (Bash, Write) are not
-Airlock-guarded functions, and the policy decides by tool name. Guard your own tools with
-``@Airlock`` as well.
+Without an ``engine`` the input itself is not screened: the policy decides by tool name.
+With one (``decide(..., engine=)``, ``permission_prompt_server(screen_input=True)``, the
+default of ``airlock permission-prompt``; 0.14.0) the engine decides instead, names and
+values together, as ``airlock hook --host claude-code`` does: Claude Code's built-in tools
+take their argument roles from the host snapshot and any other tool is pinned on first
+use. One decision charges one rate token, and a refused request gives it back. An
+escalation goes to the policy's approver; with none it is denied, since a permission
+prompt cannot ask again. Changed arguments (a masked secret) come back as
+``updatedInput``. Guard your own tools with ``@Airlock`` as well.
 """
 
 from __future__ import annotations
@@ -46,7 +52,7 @@ import inspect
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .._log import structlog
 from ..approvals import args_digest
@@ -56,6 +62,9 @@ from ..kill_switch.registry import is_frozen as _kill_switch_frozen
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import AgentIdentity, PolicyEscalation, PolicyViolation, SecurityPolicy
 from ..self_heal import handle_escalation, handle_policy_violation, refusal_text
+
+if TYPE_CHECKING:
+    from ..doors.engine import DecisionEngine
 
 logger = structlog.get_logger("agent-airlock.mcp.permission_prompt")
 
@@ -105,6 +114,7 @@ async def decide(
     tool_use_id: Any = None,
     *,
     agent: AgentIdentity | None = None,
+    engine: DecisionEngine | None = None,
 ) -> dict[str, Any]:
     """Answer one of Claude Code's permission requests from ``policy``.
 
@@ -114,6 +124,7 @@ async def decide(
         tool_input: Its ``input``, the arguments the tool would run with.
         tool_use_id: Its ``tool_use_id``, passed on to the approver.
         agent: The identity the policy checks: the server's own.
+        engine: Decide with this door engine instead, screening the input too (0.14.0).
 
     Returns:
         The result object, ``{"behavior": "allow", "updatedInput": ...}`` or
@@ -132,6 +143,11 @@ async def decide(
             "an input object and, if any, a tool_use_id string"
         )
         return _decided(_deny(message), label, tool_use_id, "malformed")
+    if engine is not None:
+        answer, why = await asyncio.to_thread(
+            _screened, engine, label, tool_input, tool_use_id, agent
+        )
+        return _decided(answer, label, tool_use_id, why)
     try:
         policy.check(label, agent=agent)
     except PolicyEscalation as escalation:
@@ -146,6 +162,36 @@ async def decide(
         )
         return _decided(_deny(refusal_text(refusal.to_dict())), label, tool_use_id, "policy")
     return _decided(_allow(tool_input), label, tool_use_id, "policy")
+
+
+def _screened(
+    engine: DecisionEngine,
+    tool: str,
+    tool_input: dict[str, Any],
+    tool_use_id: str | None,
+    agent: AgentIdentity | None,
+) -> tuple[dict[str, Any], str]:
+    """The engine's decision on the request, as a permission-prompt answer."""
+    from ..doors.hosts import HOSTS, HookCall, hook_verdict, model_text
+
+    call = HookCall(tool=tool, arguments=tool_input, tool_call_id=tool_use_id)
+    principal = agent.agent_id if agent is not None else None
+    try:
+        verdict = hook_verdict(engine, HOSTS["claude-code"], call, principal)
+    except Exception as exc:  # noqa: BLE001 - a failed check never allows
+        logger.error("permission_prompt_screen_failed", tool=tool, error_type=type(exc).__name__)
+        return _deny("AIRLOCK_BLOCK: Airlock could not check this request, so it is refused."), (
+            "screen_error"
+        )
+    if verdict.decision == "deny":
+        return _deny(model_text(verdict)), f"screen:{verdict.rule_id or verdict.block_reason}"
+    if verdict.decision == "ask":
+        message = (
+            f"AIRLOCK_BLOCK: '{tool}' needs a person's approval and this policy names no "
+            "approver, so the request is refused."
+        )
+        return _deny(message), "escalation_no_approver"
+    return _allow(verdict.updated_arguments or tool_input), "screen:allow"
 
 
 async def _ask(approver: Any, request: OversightRequest) -> Any:
@@ -232,7 +278,12 @@ async def _escalate(
 
 
 def permission_prompt_server(
-    policy: SecurityPolicy, *, name: str = "airlock", agent: AgentIdentity | None = None
+    policy: SecurityPolicy,
+    *,
+    name: str = "airlock",
+    agent: AgentIdentity | None = None,
+    screen_input: bool = False,
+    engine: DecisionEngine | None = None,
 ) -> Any:
     """A FastMCP server with the one ``permission_prompt`` tool, answering from ``policy``.
 
@@ -243,6 +294,9 @@ def permission_prompt_server(
         policy: The policy that decides each request.
         name: The server's name, the middle of the tool's full name.
         agent: The identity the policy checks; a request from Claude Code names none.
+        screen_input: Decide with a door engine built from ``policy``, screening each
+            request's input too (0.14.0).
+        engine: The door engine to decide with (implies ``screen_input``).
 
     Raises:
         ImportError: FastMCP is not installed (``pip install "agent-airlock[mcp]"``).
@@ -253,12 +307,20 @@ def permission_prompt_server(
         raise ImportError('FastMCP is required: pip install "agent-airlock[mcp]"') from exc
 
     server = FastMCP(name)
+    if engine is None and screen_input:
+        from ..doors.engine import DecisionEngine
+
+        engine = DecisionEngine(
+            policy,
+            agent_id=agent.agent_id if agent is not None else None,
+            agent_roles=tuple(agent.roles) if agent is not None else (),
+        )
 
     async def permission_prompt(
         tool_name: Any = None, input: Any = None, tool_use_id: Any = None
     ) -> str:
         """Answer a Claude Code permission prompt from the Airlock policy."""
-        answer = await decide(policy, tool_name, input, tool_use_id, agent=agent)
+        answer = await decide(policy, tool_name, input, tool_use_id, agent=agent, engine=engine)
         return json.dumps(answer)
 
     # No output schema: Claude Code refuses an answer that carries structuredContent.

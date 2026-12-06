@@ -33,6 +33,7 @@ EXPECTED: dict[str, str] = {
     "check": "check",
     "serve": "serve",
     "hook": "hook",
+    "permission-prompt": "permission_prompt",
     "doctor": "doctor",
     "verify": "verify",
     "explain": "explain",

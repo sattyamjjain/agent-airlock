@@ -21,7 +21,7 @@ from typing import Any, ClassVar
 from ..._log import structlog
 from ...exceptions import AirlockError
 from ..engine import DecisionEngine
-from ..pins import PinError, PinStore
+from ..pins import PinStore
 from ..schema import CheckRequest, Verdict
 from ..wire import DoorInputError, read_json
 
@@ -32,6 +32,7 @@ __all__ = [
     "HookInputError",
     "HostAdapter",
     "decide_hook",
+    "hook_verdict",
     "host_schemas",
     "model_text",
 ]
@@ -218,6 +219,55 @@ def _pin_refusal(call: HookCall, host: str) -> Verdict:
     )
 
 
+def hook_verdict(
+    engine: DecisionEngine,
+    adapter: HostAdapter,
+    call: HookCall,
+    principal: str | None = None,
+) -> Verdict:
+    """The verdict on one hook call: its schema (the host snapshot, else a pin), relative
+    paths made absolute against ``cwd``, the engine, and derived arguments dropped from
+    ``updated_arguments``.
+
+    Raises:
+        PinError: The pin store cannot be read or written.
+    """
+    schema = host_schemas().get(adapter.snapshot or "", {}).get(call.tool)
+    if schema is None:
+        key = f"{adapter.name}:{call.tool}"
+        schema, _ = PinStore(engine.state_dir).admit(key, call.arguments)
+        if schema is None:
+            return _pin_refusal(call, adapter.name)
+    derived = set(call.derived)
+    request = CheckRequest.model_validate(
+        {
+            "schema": "airlock.check/v1",
+            "host": adapter.name,
+            "request_id": call.tool_call_id,
+            "tool": {"name": call.tool, "input_schema": schema},
+            "arguments": _checked_arguments(call, schema),
+            "context": {
+                "session_id": call.session_id,
+                "tool_call_id": call.tool_call_id,
+                "metadata": {"door": adapter.name, "cwd": call.cwd},
+            },
+        }
+    )
+    verdict = engine.check(request, principal=principal or engine.agent_id or adapter.name)
+    if verdict.updated_arguments is not None:
+        kept = {k: v for k, v in verdict.updated_arguments.items() if k not in derived}
+        sent = {k: v for k, v in request.arguments.items() if k not in derived}
+        verdict = verdict.model_copy(update={"updated_arguments": kept if kept != sent else None})
+    logger.info(
+        "door_hook_decided",
+        host=adapter.name,
+        tool=call.tool,
+        decision=verdict.decision,
+        rule_id=verdict.rule_id,
+    )
+    return verdict
+
+
 def decide_hook(
     engine: DecisionEngine,
     adapter: HostAdapter,
@@ -232,43 +282,8 @@ def decide_hook(
         logger.error("door_hook_unreadable", host=adapter.name, error=str(exc))
         return adapter.deny(f"AIRLOCK_BLOCK: Airlock could not read this hook call ({exc}).")
     try:
-        schema = host_schemas().get(adapter.snapshot or "", {}).get(call.tool)
-        if schema is None:
-            key = f"{adapter.name}:{call.tool}"
-            schema, _ = PinStore(engine.state_dir).admit(key, call.arguments)
-            if schema is None:
-                return adapter.render(_pin_refusal(call, adapter.name), call)
-        derived = set(call.derived)
-        request = CheckRequest.model_validate(
-            {
-                "schema": "airlock.check/v1",
-                "host": adapter.name,
-                "request_id": call.tool_call_id,
-                "tool": {"name": call.tool, "input_schema": schema},
-                "arguments": _checked_arguments(call, schema),
-                "context": {
-                    "session_id": call.session_id,
-                    "tool_call_id": call.tool_call_id,
-                    "metadata": {"door": adapter.name, "cwd": call.cwd},
-                },
-            }
-        )
-        verdict = engine.check(request, principal=principal or engine.agent_id or adapter.name)
-        if verdict.updated_arguments is not None:
-            kept = {k: v for k, v in verdict.updated_arguments.items() if k not in derived}
-            sent = {k: v for k, v in request.arguments.items() if k not in derived}
-            verdict = verdict.model_copy(
-                update={"updated_arguments": kept if kept != sent else None}
-            )
-        logger.info(
-            "door_hook_decided",
-            host=adapter.name,
-            tool=call.tool,
-            decision=verdict.decision,
-            rule_id=verdict.rule_id,
-        )
-        return adapter.render(verdict, call)
-    except (PinError, Exception) as exc:  # noqa: BLE001 - every failure must refuse
+        return adapter.render(hook_verdict(engine, adapter, call, principal), call)
+    except Exception as exc:  # noqa: BLE001 - every failure must refuse
         logger.error(
             "door_hook_failed", host=adapter.name, error_type=type(exc).__name__, error=str(exc)
         )

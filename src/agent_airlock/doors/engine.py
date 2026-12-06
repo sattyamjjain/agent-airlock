@@ -38,7 +38,7 @@ from pydantic import ValidationError
 from .._log import structlog
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
 from ..context import AirlockContext, get_current_context
-from ..core import _REFUSAL_OBSERVER, Airlock
+from ..core import _REFUSAL_OBSERVER, Airlock, _refund_rate
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import SecurityPolicy
 from ..roles import ROLES_ATTRIBUTE
@@ -107,6 +107,7 @@ class DecisionEngine:
         config: The ``AirlockConfig`` the gates run under; its default audit path is moved
             to the state directory.
         agent_id: The caller's identity when the check names no principal.
+        agent_roles: The caller's roles, for a policy's role rules.
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
             enforce (the default), rather than drop the keyword.
         state_dir: Overrides :func:`default_state_dir`; the audit log and tool pins live here.
@@ -118,11 +119,13 @@ class DecisionEngine:
         *,
         config: AirlockConfig | None = None,
         agent_id: str | None = None,
+        agent_roles: tuple[str, ...] = (),
         strict_contracts: bool = True,
         state_dir: Path | None = None,
     ) -> None:
         self._source = policy
         self.agent_id = agent_id
+        self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
         self.state_dir = state_dir or default_state_dir()
         config = config or AirlockConfig()
@@ -195,6 +198,8 @@ class DecisionEngine:
                     contract.check_extras(kwargs)
                 except ValidationError as exc:
                     invalid = exc
+                    if call is not None:
+                        _refund_rate(call)  # refused: the host will not run it
                 captured.append({"arguments": dict(kwargs), "shadow": shadow, "invalid": invalid})
             return NOT_RUN
 
@@ -265,6 +270,7 @@ class DecisionEngine:
         try:
             with AirlockContext(
                 agent_id=principal or self.agent_id,
+                roles=list(self.agent_roles),
                 session_id=request.context.session_id,
                 metadata=metadata,
             ):
