@@ -144,6 +144,9 @@ PURPOSE: dict[str, str] = {
         "Signs and verifies pack manifests with HMAC-SHA-256 under `AIRLOCK_PACK_SIGNING_KEY`."
     ),
     "agent_airlock.policy": "The policy digest: SHA-256 of a policy's canonical bytes.",
+    "agent_airlock.policy_file": (
+        "SHA-256 of a policy file's bytes, reported with each load and check (0.13.0)."
+    ),
     "agent_airlock.policy_compiler.cache": (
         "Compile-cache keys: SHA-256 of the prompt hash, the backend and the request text."
     ),

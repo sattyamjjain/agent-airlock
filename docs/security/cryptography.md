@@ -59,6 +59,7 @@ It does not terminate TLS: outbound connections are made by the host's HTTP clie
 | `agent_airlock.policy` | SHA-256 (`hashlib.sha256`) | The policy digest: SHA-256 of a policy's canonical bytes. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.policy_compiler.cache` | SHA-256 (`hashlib.sha256`) | Compile-cache keys: SHA-256 of the prompt hash, the backend and the request text. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.policy_compiler.prompt` | SHA-256 (`hashlib.sha256`) | SHA-256 of the compile prompt. | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.policy_file` | SHA-256 (`hashlib.sha256`) | SHA-256 of a policy file's bytes, reported with each load and check (0.13.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.runtime.startup_hooks` | SHA-256 (`hashlib.sha256`) | SHA-256 of each startup hook file, so an allowlist entry pins the file's bytes. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.sanitizer` | HMAC-SHA-256 (`hmac.new`); OS CSPRNG (`secrets.token_bytes`) | The HASH masking strategy: an HMAC-SHA-256 tag of each masked value, under the caller's key or a random 32-byte key drawn per call. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.sequence_guard` | SHA-256 (`hashlib.sha256`) | SHA-256 of a call's argument shape. | not Shor-exposed (symmetric or hash) |

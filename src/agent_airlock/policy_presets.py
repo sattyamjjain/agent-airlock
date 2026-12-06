@@ -303,6 +303,11 @@ class PresetBundle(dict[str, Any]):
         if unknown:
             raise ValueError(f"a preset bundle cannot set {sorted(unknown)}")
 
+    @property
+    def fields(self) -> dict[str, Any]:
+        """The ``SecurityPolicy`` fields this preset sets when it attaches (a copy)."""
+        return dict(self._fields)
+
     def to_guards(self) -> tuple[GuardBinding, ...]:
         """The call guards this preset binds (step 2.78).
 

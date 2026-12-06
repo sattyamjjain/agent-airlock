@@ -21,7 +21,7 @@ import time
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict as dc_asdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from dataclasses import fields as dc_fields
 from datetime import datetime
 from enum import Enum
@@ -448,6 +448,51 @@ class AgentIdentity:
     def has_role(self, role: str) -> bool:
         """Check if agent has a specific role."""
         return role in self.roles
+
+
+#: Fields whose objects may hold run state, kept across a policy-file reload when their
+#: settings did not change (``SecurityPolicy._with_guards_of``, 0.13.0).
+_STATEFUL_FIELDS: tuple[str, ...] = (
+    "capability_policy",
+    "model_tier_budget",
+    "sequence_guard",
+    "action_contradiction_gate",
+    "deserialization_guard",
+    "tool_arg_sink_guard",
+    "argument_secret_guard",
+    "trace_redaction",
+    "amplification_budget",
+    "data_flow_policy",
+    "run_guard",
+    "shell_command_policy",
+    "effect_guard",
+)
+
+
+def _same_settings(mine: Any, theirs: Any) -> bool:
+    """Whether two guards (or bindings) are configured alike: the same type and the same
+    public settings, callables compared by identity (``canonical_configuration`` alone
+    reads every callable as the same)."""
+    if type(mine) is not type(theirs):
+        return False
+    if canonical_configuration(mine) != canonical_configuration(theirs):
+        return False
+    return _callables(mine) == _callables(theirs)
+
+
+def _callables(value: Any) -> list[int]:
+    """The ids of the callables among ``value``'s public attributes, one level down."""
+    names = [spec.name for spec in dc_fields(value)] if is_dataclass(value) else sorted(vars(value))
+    found = []
+    for name in names:
+        if name.startswith("_"):
+            continue
+        item = getattr(value, name, None)
+        if callable(item) and not isinstance(item, type) and not hasattr(item, "check_call"):
+            found.append(id(item))
+        elif hasattr(item, "check_call"):
+            found.extend(_callables(item))
+    return found
 
 
 #: Guard fields the digest describes through ``guards.canonical_configuration`` (0.13.0). The
@@ -1406,6 +1451,58 @@ class SecurityPolicy:
         from .delegation import subset_problems
 
         return not subset_problems(self, parent)
+
+    def _with_guards_of(self, previous: SecurityPolicy) -> SecurityPolicy:
+        """Take ``previous``'s guard objects wherever their settings equal this policy's
+        (0.13.0, a policy file reload), so their run state (sequence traces, contradiction
+        signals, effect stores, a custom guard's own) carries over. Returns ``self``, which
+        must not be frozen yet: the guards it takes describe the same digest.
+        """
+        if self.is_frozen():
+            raise PolicyMutationError("_with_guards_of runs before freeze()")
+        for name in _STATEFUL_FIELDS:
+            mine, theirs = getattr(self, name), getattr(previous, name)
+            if mine is not None and theirs is not None and _same_settings(mine, theirs):
+                setattr(self, name, theirs)
+        kept = {binding.id: binding for binding in previous.guards}
+        self.guards = tuple(
+            kept[binding.id]
+            if binding.id in kept and _same_settings(binding, kept[binding.id])
+            else binding
+            for binding in self.guards
+        )
+        return self
+
+    def _adopt_state(self, previous: SecurityPolicy) -> None:
+        """Carry ``previous``'s runtime state into this policy (0.13.0, a reload).
+
+        Rate-limit buckets of every pattern whose limit is unchanged (per agent too),
+        every revoked standing grant, and the run ledgers of an unchanged amplification
+        budget. None of it is in the digest, so a frozen policy can take it. Without it a
+        reload would hand every agent a full rate-limit bucket.
+        """
+        with previous._lock:
+            limiters = dict(previous._rate_limiters)
+            agent_limiters = dict(previous._agent_limiters)
+            revoked = set(previous._revoked_grants)
+        unchanged = {
+            pattern
+            for pattern, limit in self.rate_limits.items()
+            if previous.rate_limits.get(pattern) == limit
+        }
+        with self._lock:
+            for pattern in unchanged & set(limiters):
+                self._rate_limiters[pattern] = limiters[pattern]
+            if self.rate_limit_scope == previous.rate_limit_scope:
+                for key, bucket in agent_limiters.items():
+                    if key[0] in unchanged:
+                        self._agent_limiters[key] = bucket
+            self._revoked_grants |= revoked
+        if (
+            previous._amplification_guard is not None
+            and self.amplification_budget is previous.amplification_budget
+        ):
+            self._amplification_guard = previous._amplification_guard
 
     def is_frozen(self) -> bool:
         """Whether this policy was produced by :meth:`freeze`."""

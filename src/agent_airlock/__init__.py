@@ -579,6 +579,13 @@ from .policy import (
     TimeWindow,
     ViolationType,
 )
+from .policy_file import (
+    LoadedPolicy,
+    PolicyFile,
+    PolicyFileError,
+    check_policy_file,
+    load_policy_file,
+)
 
 # V0.5.0 2026 policy presets + V0.5.1 Ox STDIO sanitizer preset
 from .policy_presets import (
@@ -825,6 +832,12 @@ __all__ = [
     "GuardResult",
     "as_call_guard",
     "register_guard_adapter",
+    # 0.13.0 declarative policy file
+    "LoadedPolicy",
+    "PolicyFile",
+    "PolicyFileError",
+    "check_policy_file",
+    "load_policy_file",
     "AmplificationBudget",
     "AmplificationDecision",
     "AmplificationGuard",
