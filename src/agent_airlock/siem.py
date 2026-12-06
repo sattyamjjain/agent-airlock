@@ -19,17 +19,19 @@ agent fields (``SrcAgentId``, ``ToolName``, ``EventSessionId``); the decision's 
 in ``AdditionalFields``. ``EventVendor`` / ``EventProduct`` are agent-airlock's own names:
 ASIM allocates vendor names, and Airlock has none.
 
-Neither carries an argument's value or a result: only what the audit record already holds
-(its redacted previews are left out).
+Neither carries the record's argument or result previews (masked as they are, they are
+left out). The error text (``message``, ``EventErrorDetails``) is the refusal message as the
+audit record holds it, which can name the path or host a call was refused for.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import socket
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 __all__ = ["ASIM_FIELDS", "OCSF_FIELDS", "OCSF_VERSION", "to_asim", "to_ocsf"]
@@ -107,18 +109,38 @@ _DETAIL_KEYS = (
 )
 
 
+def _duration_ms(record: Mapping[str, Any]) -> float | None:
+    """``duration_ms`` when it is a finite, non-negative number (JSON's ``1e999`` reads as
+    infinity, Python's reader accepts ``NaN``), else None."""
+    value = record.get("duration_ms")
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        number = float(value)
+        if math.isfinite(number) and number >= 0:
+            return number
+    return None
+
+
 def _instant(record: Mapping[str, Any]) -> tuple[datetime, datetime]:
-    """The call's start and end: the record is written at the end, after ``duration_ms``."""
-    raw = record.get("timestamp")
+    """The call's start and end: the record is written at the end, after ``duration_ms``.
+
+    The timestamp is read as the audit reader reads it (``audit_summary.parse_timestamp``:
+    a trailing ``Z`` or ``z``, or no offset, is UTC). A duration that is not usable, or that
+    would reach before year 1, is read as zero.
+
+    Raises:
+        ValueError: The record has no timestamp that reads as one. An event is never dated
+            with the time of the export.
+    """
+    from .audit_summary import parse_timestamp
+
+    end = parse_timestamp(record.get("timestamp"))
+    if end is None:
+        raise ValueError("the record has no readable timestamp")
+    seconds = (_duration_ms(record) or 0.0) / 1000
     try:
-        end = datetime.fromisoformat(str(raw))
-    except ValueError:
-        end = datetime.now(UTC)
-    if end.tzinfo is None:
-        end = end.replace(tzinfo=UTC)
-    duration = record.get("duration_ms")
-    seconds = float(duration) / 1000 if isinstance(duration, int | float) else 0.0
-    return end - timedelta(seconds=seconds), end
+        return end - timedelta(seconds=seconds), end
+    except OverflowError:
+        return end, end
 
 
 def _event_uid(record: Mapping[str, Any]) -> str:
@@ -141,6 +163,9 @@ def to_ocsf(record: Mapping[str, Any], *, host: str | None = None) -> dict[str, 
     Args:
         record: One record as ``audit_summary.iter_audit_records`` yields it.
         host: The host the call ran on (``src_endpoint.hostname``); this one's by default.
+
+    Raises:
+        ValueError: The record has no readable timestamp.
     """
     from . import __version__
 
@@ -204,8 +229,9 @@ def to_ocsf(record: Mapping[str, Any], *, host: str | None = None) -> dict[str, 
             }
         event["trace"] = trace
     details = _details(record)
-    if record.get("duration_ms") is not None:
-        details["duration_ms"] = record["duration_ms"]
+    duration = _duration_ms(record)
+    if duration is not None:
+        details["duration_ms"] = duration
     if details:
         event["unmapped"] = {"airlock": details}
     return event
@@ -217,6 +243,9 @@ def to_asim(record: Mapping[str, Any], *, host: str | None = None) -> dict[str, 
     Args:
         record: One record as ``audit_summary.iter_audit_records`` yields it.
         host: The host the call ran on (``DvcHostname``); this one's by default.
+
+    Raises:
+        ValueError: The record has no readable timestamp.
     """
     from . import __version__
 
@@ -249,7 +278,10 @@ def to_asim(record: Mapping[str, Any], *, host: str | None = None) -> dict[str, 
     if record.get("error"):
         row["EventErrorDetails"] = str(record["error"])
     additional = _details(record)
-    for key in ("duration_ms", "trace_id", "span_id"):
+    duration = _duration_ms(record)
+    if duration is not None:
+        additional["duration_ms"] = duration
+    for key in ("trace_id", "span_id"):
         if record.get(key) is not None:
             additional[key] = record[key]
     additional["decision"] = "deny" if blocked else "allow"

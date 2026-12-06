@@ -14,10 +14,17 @@ The contract reads an object schema without ``additionalProperties: true`` as cl
 handled as ``@Airlock`` handles one (``unknown_args``: stripped by default, refused under
 ``BLOCK``). Both frameworks describe a Python function that way.
 
-The engine keeps the config's audit path (``keep_audit_path=True``), as ``@Airlock``
-does, rather than a door's state directory. A call's identity is the adapter's
-``agent_id``, else the agent id of the ``AirlockContext`` set around the run; its
-session is the framework's, else that context's.
+**What the audit log says.** The engine writes one record per decision, to the config's
+audit path (``keep_audit_path=True``), as ``@Airlock`` does. An escalation with no approver
+is refused by the engine and audited as a refusal, unless the adapter can ask a person
+(``defer_to_host=True``, Strands' ``on_ask="interrupt"``): then the engine's record shows
+the provisional grant, and :meth:`ToolCallGate.record` adds the person's answer. A refusal
+the engine never saw (a schema or arguments the adapter could not read, a check that
+failed, a result withheld after the tool ran) gets a record of its own. The record is the
+decision, not the tool's run: its result preview says the check ran the tool no further.
+
+A call's identity is the adapter's ``agent_id``, else the agent id of the
+``AirlockContext`` set around the run; its session is the framework's, else that context's.
 """
 
 from __future__ import annotations
@@ -26,6 +33,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .._log import structlog
+from ..audit import AuditLogger
 from ..config import AirlockConfig
 from ..context import get_current_context
 from ..doors.engine import DecisionEngine, PolicySource
@@ -50,6 +58,8 @@ class ToolCallGate:
         agent_roles: The caller's roles, for a policy's role rules.
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
             enforce (the default), rather than drop the keyword.
+        defer_to_host: Answer an escalation with no approver ``ask`` (the adapter asks a
+            person). False, the default, has the engine refuse it.
     """
 
     def __init__(
@@ -61,6 +71,7 @@ class ToolCallGate:
         agent_id: str | None = None,
         agent_roles: tuple[str, ...] = (),
         strict_contracts: bool = True,
+        defer_to_host: bool = False,
     ) -> None:
         self.host = host
         self.engine = DecisionEngine(
@@ -70,11 +81,22 @@ class ToolCallGate:
             agent_roles=tuple(agent_roles),
             strict_contracts=strict_contracts,
             keep_audit_path=True,
+            defer_to_host=defer_to_host,
         )
 
     @property
     def config(self) -> AirlockConfig:
         return self.engine.config
+
+    def identity(self, session_id: str | None) -> tuple[str | None, str | None]:
+        """The call's agent id and session: the adapter's, else the context's."""
+        ambient = get_current_context()
+        agent = self.engine.agent_id
+        if agent is None and ambient is not None and ambient.agent_id:
+            agent = ambient.agent_id
+        if session_id is None and ambient is not None:
+            session_id = ambient.session_id
+        return agent, session_id
 
     def check(
         self,
@@ -85,22 +107,26 @@ class ToolCallGate:
         tool_call_id: str | None = None,
         session_id: str | None = None,
     ) -> Verdict:
-        """Decide one call. Never raises: what cannot be checked is denied."""
-        ambient = get_current_context()
-        principal = None
-        if self.engine.agent_id is None and ambient is not None and ambient.agent_id:
-            principal = ambient.agent_id
-        if session_id is None and ambient is not None:
-            session_id = ambient.session_id
+        """Decide one call. Never raises: what cannot be checked is denied, an input schema
+        the adapter could not read (``None``) included: both frameworks describe every
+        tool's input as an object schema, so a missing one is a shape the adapter does not
+        know, and checking against "no arguments" would strip every argument and run the
+        tool on its defaults."""
+        agent, session_id = self.identity(session_id)
+        if schema is None:
+            return self._refused(
+                name, f"the input schema of '{name}' could not be read", session_id
+            )
         if not isinstance(arguments, Mapping):
-            return _deny(f"the arguments of '{name}' are not an object")
+            return self._refused(name, f"the arguments of '{name}' are not an object", session_id)
         request = {
             "schema": "airlock.check/v1",
             "host": self.host,
-            "tool": {"name": name, "input_schema": dict(schema) if schema else None},
+            "tool": {"name": name, "input_schema": dict(schema)},
             "arguments": dict(arguments),
             "context": {"session_id": session_id, "tool_call_id": tool_call_id},
         }
+        principal = agent if self.engine.agent_id is None else None
         try:
             return self.engine.check(request, principal=principal)
         except Exception as exc:  # noqa: BLE001 - a call that cannot be checked never runs
@@ -110,15 +136,55 @@ class ToolCallGate:
                 tool=name,
                 error_type=type(exc).__name__,
             )
-            return _deny(f"Airlock could not check the call to '{name}'")
+            return self._refused(name, f"Airlock could not check the call to '{name}'", session_id)
 
-    def sanitized(self, result: Any, tool: str) -> tuple[Any, str | None]:
+    def record(
+        self,
+        tool: str,
+        *,
+        blocked: bool,
+        reason: str | None,
+        block_reason: str | None,
+        rule_id: str,
+        session_id: str | None,
+        approver: str | None = None,
+    ) -> None:
+        """Audit what happened to a call after (or instead of) the engine's decision: a
+        person's answer, a refusal the engine never saw, a withheld result. Never raises:
+        a record that cannot be written is logged."""
+        agent, session_id = self.identity(session_id)
+        approvals = None
+        if approver is not None:
+            approvals = [{"verdict": "deny" if blocked else "grant", "approver": approver}]
+        try:
+            AuditLogger(
+                self.config.audit_log_path if self.config.enable_audit_log else None,
+                self.config.enable_audit_log,
+            ).log(
+                tool,
+                blocked=blocked,
+                block_reason=block_reason,
+                agent_id=agent,
+                session_id=session_id,
+                error=reason,
+                rule_id=rule_id,
+                policy_layer=self.host,
+                approvals=approvals,
+            )
+        except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
+            logger.error(
+                "tool_call_gate_unaudited", host=self.host, tool=tool, error_type=type(exc).__name__
+            )
+
+    def sanitized(
+        self, result: Any, tool: str, *, session_id: str | None = None
+    ) -> tuple[Any, str | None]:
         """``result`` masked as ``@Airlock`` masks a tool's result, keeping its type.
 
         Returns:
             ``(result, None)``, or ``(None, refusal)`` when the result cannot be read or
             holds data that cannot be masked under ``withhold_unmaskable_output``: the
-            refusal is the text the model reads instead.
+            refusal is the text the model reads instead, and it is audited.
         """
         if not self.config.sanitize_output:
             return result, None
@@ -128,8 +194,29 @@ class ToolCallGate:
             masked, _, _, _ = _sanitize_tool_output(result, self.config, tool)
         except OutputUnreadableError as exc:
             logger.warning("tool_output_withheld", host=self.host, tool=tool, reason=exc.reason)
-            return None, refusal_text({"error": f"AIRLOCK_BLOCK: {exc}"})
+            text = f"AIRLOCK_BLOCK: {exc}"
+            self.record(
+                tool,
+                blocked=True,
+                reason=text,
+                block_reason="output_unreadable",
+                rule_id="output_withheld",
+                session_id=session_id,
+            )
+            return None, refusal_text({"error": text})
         return masked, None
+
+    def _refused(self, tool: str, reason: str, session_id: str | None) -> Verdict:
+        verdict = _deny(reason)
+        self.record(
+            tool,
+            blocked=True,
+            reason=verdict.reason,
+            block_reason=verdict.block_reason,
+            rule_id="adapter_error",
+            session_id=session_id,
+        )
+        return verdict
 
 
 def message(verdict: Verdict) -> str:

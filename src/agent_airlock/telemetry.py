@@ -6,19 +6,22 @@ tool execution (``gen_ai.operation.name``, ``gen_ai.tool.name``, ``gen_ai.tool.c
 ``gen_ai.conversation.id``, ``gen_ai.agent.id``, ``error.type``; still "development" in
 that specification), plus Airlock's decision as ``airlock.*`` attributes, and three
 metrics: ``airlock.tool.duration`` (seconds), ``airlock.tool.calls`` and
-``airlock.tool.blocks``. The span is current while the call runs, so what the tool does
+``airlock.tool.blocks``. ``airlock.decision`` is ``allow`` or ``deny`` from the call's own
+audit record, ``error`` for a call that raised before one was written, and ``unknown`` for
+one that wrote none. The span is current while the call runs, so what the tool does
 (an HTTP request it makes) nests under it.
 
 Airlock uses only ``opentelemetry-api`` (the ``[otel]`` extra) and the global tracer and
 meter providers: the application sets up the SDK and exporters. It never sets a provider
 and never records an argument or a result. Telemetry never decides a call: anything that
-goes wrong in it is dropped and the call goes on. The span ends when the wrapper returns;
+goes wrong in it is dropped and the call goes on, and the first such failure in a process
+is logged at warning (``telemetry_failed``), so a setting that emits nothing says so. The span ends when the wrapper returns;
 a deferred result's items (a stream) are not counted, as in the audit record.
 """
 
 from __future__ import annotations
 
-import contextlib
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,9 +34,12 @@ __all__ = [
     "METRICS",
     "TRACER_NAME",
     "TelemetryUnavailableError",
+    "active",
     "note_call",
     "note_record",
+    "current_trace_ids",
     "require_otel",
+    "shielded",
     "tool_call",
     "trace_ids",
 ]
@@ -91,6 +97,7 @@ class _Recorder:
     """What the call's audit record and context said, for the span to report."""
 
     span: Any
+    owner: Any = None
     blocked: bool | None = None
     block_reason: str | None = None
     rule_id: str | None = None
@@ -102,28 +109,78 @@ class _Recorder:
 
 
 _RECORDER: ContextVar[_Recorder | None] = ContextVar("airlock_telemetry", default=None)
+_FAILED = threading.Event()
+
+
+def _failed(stage: str, exc: BaseException) -> None:
+    """Log the first telemetry failure in the process; later ones are only dropped."""
+    if _FAILED.is_set():
+        return
+    _FAILED.set()
+    from ._log import structlog
+
+    structlog.get_logger("agent-airlock.telemetry").warning(
+        "telemetry_failed", stage=stage, error_type=type(exc).__name__, error=str(exc)[:200]
+    )
+
+
 _INSTRUMENTS: dict[str, Any] = {}
+_INSTRUMENTS_LOCK = threading.Lock()
 
 
 def _instruments() -> dict[str, Any]:
     """The metric instruments, created once on the global meter (a proxy until the
-    application sets a meter provider, which then takes them over)."""
-    if not _INSTRUMENTS:
-        from opentelemetry import metrics
+    application sets a meter provider, which then takes them over). Built whole under a
+    lock: a thread that saw a half-filled dict lost its call's metrics to a KeyError."""
+    if _INSTRUMENTS:
+        return _INSTRUMENTS
+    with _INSTRUMENTS_LOCK:
+        if not _INSTRUMENTS:
+            from opentelemetry import metrics
 
-        from . import __version__
+            from . import __version__
 
-        meter = metrics.get_meter(TRACER_NAME, str(__version__))
-        _INSTRUMENTS["airlock.tool.duration"] = meter.create_histogram(
-            "airlock.tool.duration", unit="s", description="Time a guarded tool call took"
-        )
-        _INSTRUMENTS["airlock.tool.calls"] = meter.create_counter(
-            "airlock.tool.calls", unit="{call}", description="Guarded tool calls"
-        )
-        _INSTRUMENTS["airlock.tool.blocks"] = meter.create_counter(
-            "airlock.tool.blocks", unit="{call}", description="Guarded tool calls refused"
-        )
+            meter = metrics.get_meter(TRACER_NAME, str(__version__))
+            _INSTRUMENTS.update(
+                {
+                    "airlock.tool.duration": meter.create_histogram(
+                        "airlock.tool.duration",
+                        unit="s",
+                        description="Time a guarded tool call took",
+                    ),
+                    "airlock.tool.calls": meter.create_counter(
+                        "airlock.tool.calls", unit="{call}", description="Guarded tool calls"
+                    ),
+                    "airlock.tool.blocks": meter.create_counter(
+                        "airlock.tool.blocks",
+                        unit="{call}",
+                        description="Guarded tool calls refused",
+                    ),
+                }
+            )
     return _INSTRUMENTS
+
+
+def active() -> bool:
+    """Whether a traced call is in progress around this point."""
+    recorder = _RECORDER.get()
+    return recorder is not None and not recorder.done
+
+
+@contextmanager
+def shielded() -> Iterator[None]:
+    """Hide the traced call around this one from an untraced guarded call inside it.
+
+    The recorder is a context variable, and the audit logger reports to whichever one is
+    current: without this, a tool body that called an untraced ``@Airlock`` tool (or a
+    ``DecisionEngine``, whose proxies are guarded calls) wrote that call's refusal into
+    the outer span, which then reported a deny for a call that was allowed.
+    """
+    token = _RECORDER.set(None)
+    try:
+        yield
+    finally:
+        _RECORDER.reset(token)
 
 
 def note_call(context: Any, policy: Any) -> None:
@@ -144,11 +201,12 @@ def note_call(context: Any, policy: Any) -> None:
         digest = getattr(policy, "_frozen_digest", None)
         if isinstance(digest, str):
             recorder.attributes["airlock.policy_digest"] = digest
-    except Exception:  # noqa: BLE001 - telemetry never decides a call
-        return
+    except Exception as exc:  # noqa: BLE001 - telemetry never decides a call
+        _failed("note_call", exc)
 
 
 def note_record(
+    source: Any,
     *,
     blocked: bool,
     block_reason: str | None,
@@ -158,10 +216,12 @@ def note_record(
     shadow_refusals: Any,
 ) -> dict[str, str] | None:
     """Record the call's outcome from its audit record; returns the span's trace and
-    span ids for the record, or None outside a traced call. The first record wins: a
-    deferred result audited later never reopens a finished span."""
+    span ids for the record, or None outside a traced call. Only the audit logger of the
+    call that opened the span (``source``) reports to it: another logger written to inside
+    the call (a helper's, user code's) is not that call's outcome. The first record wins:
+    a deferred result audited later never reopens a finished span."""
     recorder = _RECORDER.get()
-    if recorder is None or recorder.done:
+    if recorder is None or recorder.done or recorder.owner is not source:
         return None
     try:
         if recorder.blocked is None:
@@ -171,6 +231,19 @@ def note_record(
             recorder.policy_layer = policy_layer
             recorder.honeypot = honeypot
             recorder.shadow = len(shadow_refusals) if isinstance(shadow_refusals, list) else 0
+        return trace_ids(recorder.span)
+    except Exception as exc:  # noqa: BLE001 - telemetry never decides a call
+        _failed("note_record", exc)
+        return None
+
+
+def current_trace_ids() -> dict[str, str] | None:
+    """The trace and span ids of the traced call in progress, or None outside one (the
+    decision log records them, so an entry joins its span)."""
+    recorder = _RECORDER.get()
+    if recorder is None or recorder.done:
+        return None
+    try:
         return trace_ids(recorder.span)
     except Exception:  # noqa: BLE001 - telemetry never decides a call
         return None
@@ -185,9 +258,14 @@ def trace_ids(span: Any) -> dict[str, str] | None:
 
 
 @contextmanager
-def tool_call(tool: str) -> Iterator[None]:
+def tool_call(tool: str, *, owner: Any = None) -> Iterator[None]:
     """The span (and metrics) of one guarded call. Never raises on its own account: if
-    OpenTelemetry fails, the call runs untraced."""
+    OpenTelemetry fails, the call runs untraced.
+
+    Args:
+        tool: The tool's name.
+        owner: The call's audit logger: only its records report the call's outcome.
+    """
     try:
         from opentelemetry import trace
         from opentelemetry.trace import SpanKind, Status, StatusCode
@@ -208,10 +286,14 @@ def tool_call(tool: str) -> Iterator[None]:
             end_on_exit=True,
         )
         span = manager.__enter__()
-    except Exception:  # noqa: BLE001 - untraced rather than refused
+    except Exception as exc:  # noqa: BLE001 - untraced rather than refused
+        _failed("start_span", exc)
+        span = None
+    if span is None:
+        # Outside the except block, so the tool's own exception carries no OTel context.
         yield
         return
-    recorder = _Recorder(span=span)
+    recorder = _Recorder(span=span, owner=owner)
     token = _RECORDER.set(recorder)
     started = time.perf_counter()
     raised: BaseException | None = None
@@ -223,11 +305,16 @@ def tool_call(tool: str) -> Iterator[None]:
     finally:
         _RECORDER.reset(token)
         recorder.done = True
-        # Telemetry never decides a call: a failure to describe or end the span is dropped.
-        with contextlib.suppress(Exception):
+        # Telemetry never decides a call: a failure to describe or end the span is dropped
+        # (the first one in the process is logged).
+        try:
             _finish(recorder, raised, time.perf_counter() - started, tool, Status, StatusCode)
-        with contextlib.suppress(Exception):
+        except Exception as exc:  # noqa: BLE001
+            _failed("finish_span", exc)
+        try:
             manager.__exit__(None, None, None)
+        except Exception as exc:  # noqa: BLE001
+            _failed("end_span", exc)
 
 
 def _finish(
@@ -242,7 +329,10 @@ def _finish(
     for key, value in recorder.attributes.items():
         span.set_attribute(key, value)
     blocked = bool(recorder.blocked)
-    decision = "deny" if blocked else "allow"
+    if recorder.blocked is not None:
+        decision = "deny" if blocked else "allow"
+    else:
+        decision = "error" if raised is not None else "unknown"
     span.set_attribute("airlock.decision", decision)
     if recorder.shadow:
         span.set_attribute("airlock.shadow_refusals", recorder.shadow)

@@ -6,22 +6,31 @@ an MCP server's tools and the community tools alike.
 
 * ``BeforeToolCallEvent``: the call is decided by
   :class:`~agent_airlock.doors.engine.DecisionEngine` against the tool's own input schema
-  (``tool_spec["inputSchema"]["json"]``). A refusal sets ``cancel_tool`` to the refusal's
-  error and fix hints, which Strands hands the model as an error tool result; arguments
-  the gates changed (a masked secret, a resolved path) replace the call's ``input``. An
-  escalation with no approver is refused under ``on_ask="deny"`` (the default), or under
-  ``on_ask="interrupt"`` put to a person through Strands' own interrupts: the hook raises
-  an interrupt named ``airlock-approval`` and, when the run resumes with an answer, admits
-  the call only if the answer approves it (``True``, "y", "yes", "approve", "approved",
-  "allow", or ``{"approved": True}``). The resumed call is decided again first.
-* ``AfterToolCallEvent``: the result's ``content`` is masked as ``@Airlock`` masks a
-  tool's result, under the config's ``sanitize_output``.
+  (``tool_spec["inputSchema"]["json"]``); a schema the hooks cannot read refuses the call.
+  A refusal sets ``cancel_tool`` to the refusal's error and fix hints, which Strands hands
+  the model as an error tool result; arguments the gates changed (a masked secret, a
+  resolved path) replace the call's ``input``. An escalation with no approver is refused
+  and audited as a refusal under ``on_ask="deny"`` (the default). Under
+  ``on_ask="interrupt"`` it is put to a person through Strands' own interrupts: the hook
+  raises an interrupt named ``airlock-approval`` and, when the run resumes with an answer,
+  decides the call again and admits it only if the answer approves it (``True``, "y",
+  "yes", "approve", "approved", "allow", or ``{"approved": True}``) and the call's input is
+  the one the person was asked about. The answer is audited (approver
+  ``strands-interrupt``).
+* ``AfterToolCallEvent``: what the result carries is masked as ``@Airlock`` masks a tool's
+  result, under the config's ``sanitize_output``: its ``content`` and, from an MCP tool, its
+  ``structuredContent`` and ``metadata``. A result withheld as unmaskable keeps none of them.
 * ``BeforeInvocationEvent`` / ``AfterInvocationEvent``: each invocation of the agent is
   one Airlock run. When nothing around the run names a ``session_id``, the calls in it
   carry ``strands-invocation:<id>``, so the policy's per-run state (the amplification
   ledger, the sequence guard's trace) counts that run alone, and it is dropped
-  (``SecurityPolicy.reset_run``) when the invocation ends. An interrupted invocation ends
-  there, so a resumed one is a new run.
+  (``SecurityPolicy.reset_run``; a resolver is asked for the run's policy) when the
+  invocation ends. An invocation an interrupt or a hook's ``resume`` paused is the same
+  run when it goes on.
+
+Register the hooks after any other hook that changes a call's input: Strands runs before-
+tool callbacks in registration order, and one that runs later can change a call these
+hooks already admitted.
 
 Strands is imported when the hooks are built, so this module imports without it.
 """
@@ -31,12 +40,13 @@ from __future__ import annotations
 import threading
 import uuid
 import warnings
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Any, Literal
 
 from .._log import structlog
 from ..config import AirlockConfig
-from ..context import get_current_context
+from ..context import AirlockContext, get_current_context
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
@@ -57,6 +67,15 @@ RUN_KEY_PREFIX = "strands-invocation:"
 
 #: The name of the interrupt raised for an approval under ``on_ask="interrupt"``.
 INTERRUPT_NAME = "airlock-approval"
+
+#: Approvals asked for and not yet answered that the hooks remember (oldest dropped first).
+_MAX_PENDING_APPROVALS = 10_000
+
+#: The approver an interrupt's answer is audited under.
+_APPROVER = "strands-interrupt"
+
+#: Keys of a tool result that frame it rather than carry what the tool returned.
+_RESULT_FRAME_KEYS = frozenset({"toolUseId", "status"})
 
 SUPPORTED_STRANDS_VERSIONS: tuple[str, ...] = ("1.65.0",)
 """strands-agents versions this adapter has been verified against, by real agent runs
@@ -168,8 +187,11 @@ class AirlockStrandsHooks:
             agent_id=agent_id,
             agent_roles=agent_roles,
             strict_contracts=strict_contracts,
+            defer_to_host=on_ask == "interrupt",
         )
         self._runs: dict[int, str] = {}
+        # toolUseId -> the input digest a person was asked about, until they answer.
+        self._asked: OrderedDict[str, str] = OrderedDict()
         self._lock = threading.Lock()
 
     def register_hooks(self, registry: Any, **_kwargs: Any) -> None:
@@ -187,19 +209,30 @@ class AirlockStrandsHooks:
         if ambient is not None and ambient.session_id:
             return  # the host named the run; its state is the host's to drop
         with self._lock:
-            self._runs[id(event.agent)] = f"{RUN_KEY_PREFIX}{uuid.uuid4().hex}"
+            # A run an interrupt or a hook's resume paused is the same run when it goes on.
+            self._runs.setdefault(id(event.agent), f"{RUN_KEY_PREFIX}{uuid.uuid4().hex}")
 
     def _end_run(self, event: Any) -> None:
+        result = getattr(event, "result", None)
+        if getattr(result, "stop_reason", None) == "interrupt" or (
+            getattr(event, "resume", None) is not None
+        ):
+            return  # paused, not ended: the run's sequence and budget carry on
         with self._lock:
             key = self._runs.pop(id(event.agent), None)
         if key is None:
             return
         try:
-            policy = (
-                self._policy if isinstance(self._policy, SecurityPolicy) else self._policy(None)
-            )
+            policy: SecurityPolicy | None
+            if isinstance(self._policy, SecurityPolicy):
+                policy = self._policy
+            else:
+                agent, _ = self._gate.identity(key)
+                policy = self._policy(AirlockContext(agent_id=agent, session_id=key))
             if isinstance(policy, SecurityPolicy):
                 policy.reset_run(key)
+            else:
+                logger.warning("strands_run_not_reset", run=key, reason="no policy for the run")
         except Exception as exc:  # noqa: BLE001 - the policy's own bounds evict it later
             logger.warning("strands_run_reset_failed", run=key, error_type=type(exc).__name__)
 
@@ -212,33 +245,63 @@ class AirlockStrandsHooks:
     def _before_tool(self, event: Any) -> None:
         tool_use = event.tool_use
         name = str(tool_use.get("name", ""))
+        use_id = tool_use.get("toolUseId")
+        session = self._run_key(event.agent)
         verdict = self._gate.check(
             name,
             _input_schema(event.selected_tool),
             tool_use.get("input", {}),
-            tool_call_id=tool_use.get("toolUseId"),
-            session_id=self._run_key(event.agent),
+            tool_call_id=use_id,
+            session_id=session,
         )
         if verdict.decision == "deny":
             event.cancel_tool = message(verdict)
             return
         if verdict.decision == "ask":
-            if self._on_ask == "deny":
-                event.cancel_tool = (
-                    f"AIRLOCK_BLOCK: {verdict.reason} No approver is configured, so the call "
-                    "is refused."
-                )
+            if self._on_ask != "interrupt" or not isinstance(use_id, str):
+                text = f"AIRLOCK_BLOCK: {verdict.reason} No person can be asked, so it is refused."
+                self._gate.record(
+                    name, blocked=True, reason=text, block_reason="escalation_required",
+                    rule_id="no_approver", session_id=session,
+                )  # fmt: skip
+                event.cancel_tool = text
                 return
+            with self._lock:
+                asked = self._asked.get(use_id)
+                if asked is None:
+                    self._asked[use_id] = verdict.input_digest
+                    while len(self._asked) > _MAX_PENDING_APPROVALS:
+                        self._asked.popitem(last=False)
             # Raises Strands' interrupt the first time; returns the answer on resume.
             answer = event.interrupt(
                 INTERRUPT_NAME,
                 reason={"tool": name, "reason": verdict.reason, "input": verdict.input_digest},
             )
-            if not approved(answer):
-                logger.info("strands_approval_refused", tool=name)
-                event.cancel_tool = f"AIRLOCK_BLOCK: a person refused the call to '{name}'."
+            with self._lock:
+                asked = self._asked.pop(use_id, None)
+            if asked is not None and asked != verdict.input_digest:
+                text = (
+                    f"AIRLOCK_BLOCK: the call to '{name}' changed while it waited for approval, "
+                    "so the approval does not cover it."
+                )
+                self._gate.record(
+                    name, blocked=True, reason=text, block_reason="escalation_denied",
+                    rule_id="approval_binding", session_id=session, approver=_APPROVER,
+                )  # fmt: skip
+                event.cancel_tool = text
                 return
-            logger.info("strands_approval_granted", tool=name)
+            if not approved(answer):
+                text = f"AIRLOCK_BLOCK: a person refused the call to '{name}'."
+                self._gate.record(
+                    name, blocked=True, reason=text, block_reason="escalation_denied",
+                    rule_id="person_refused", session_id=session, approver=_APPROVER,
+                )  # fmt: skip
+                event.cancel_tool = text
+                return
+            self._gate.record(
+                name, blocked=False, reason=None, block_reason=None,
+                rule_id="person_approved", session_id=session, approver=_APPROVER,
+            )  # fmt: skip
         if verdict.updated_arguments is not None:
             tool_use["input"] = verdict.updated_arguments
 
@@ -246,12 +309,18 @@ class AirlockStrandsHooks:
         if getattr(event, "cancel_message", None):
             return  # refused before it ran: the result is the refusal
         result = event.result
-        if not isinstance(result, Mapping):
-            return
         name = str(event.tool_use.get("name", ""))
-        content = result.get("content")
-        masked, refusal = self._gate.sanitized(content, name)
+        if not isinstance(result, Mapping):
+            logger.warning("strands_result_unmasked", tool=name, result_type=type(result).__name__)
+            return
+        # Everything the model or the session can read: the content blocks and, from an
+        # MCP tool, its structuredContent and metadata (the server's _meta).
+        readable = {k: v for k, v in result.items() if k not in _RESULT_FRAME_KEYS}
+        masked, refusal = self._gate.sanitized(
+            readable, name, session_id=self._run_key(event.agent)
+        )
         if refusal is not None:
-            event.result = {**result, "status": "error", "content": [{"text": refusal}]}
-        elif masked is not content:
-            event.result = {**result, "content": masked}
+            frame = {k: v for k, v in result.items() if k in _RESULT_FRAME_KEYS}
+            event.result = {**frame, "status": "error", "content": [{"text": refusal}]}
+        elif masked is not readable:
+            event.result = {**result, **masked}

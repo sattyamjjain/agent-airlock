@@ -46,12 +46,16 @@ agent = Agent(tools=[read_file], hooks=[hooks])
 | Hook event | What the provider does |
 |---|---|
 | `BeforeToolCallEvent` | Decides the call against the tool's own input schema (`tool_spec["inputSchema"]["json"]`): the policy and every gate, as under `@Airlock`. A refusal sets `cancel_tool` to its error and fix hints, which the model reads as an error result; the tool does not run. Arguments the gates changed (a masked secret, a resolved path) replace the call's `input`. |
-| `AfterToolCallEvent` | Masks the result's `content` as `@Airlock` masks a tool's result, when the config sanitises output. |
-| `BeforeInvocationEvent` / `AfterInvocationEvent` | Each invocation is one Airlock run (`strands-invocation:<id>`) unless the `AirlockContext` around it names a session; the run's per-run state is dropped when it ends. |
+| `AfterToolCallEvent` | Masks what the result carries (its `content` and, from an MCP tool, `structuredContent` and `metadata`) as `@Airlock` masks a tool's result, when the config sanitises output. A result withheld as unmaskable keeps none of them. |
+| `BeforeInvocationEvent` / `AfterInvocationEvent` | Each invocation is one Airlock run (`strands-invocation:<id>`) unless the `AirlockContext` around it names a session; the run's per-run state is dropped when it ends. An invocation an interrupt or a hook's `resume` paused is the same run when it goes on. |
 
 The schema is the contract: a key it does not name is a ghost argument, handled by
 `AirlockConfig.unknown_args` (stripped by default, refused under `BLOCK`), and a value of
-the wrong type is refused.
+the wrong type is refused. A schema the hooks cannot read refuses the call.
+
+Register `AirlockStrandsHooks` after any other hook that changes a call's input: Strands
+runs before-tool callbacks in registration order, so a hook registered later could change
+a call Airlock already admitted.
 
 ## Identity
 
@@ -75,9 +79,15 @@ while result.stop_reason == "interrupt":
     result = agent(responses)
 ```
 
-On resume the call is decided again, then runs only if the answer approves it: `True`,
-"y", "yes", "approve", "approved", "allow" or `{"approved": True}`.
+On resume the call is decided again, then runs only if the answer approves it (`True`,
+"y", "yes", "approve", "approved", "allow" or `{"approved": True}`) and its input is the
+one the person was asked about. The answer is audited, approver `strands-interrupt`. The
+interrupt does not end the run: its sequence and budget carry on into the resumed
+invocation.
 
 ## Audit
 
 The audit log goes where `AirlockConfig.audit_log_path` says, one record per decision.
+A refusal the decision never saw (a schema or arguments the hooks could not read, a result
+withheld after the tool ran) and a person's answer each get a record of their own. A
+record is the decision, not the tool's run.

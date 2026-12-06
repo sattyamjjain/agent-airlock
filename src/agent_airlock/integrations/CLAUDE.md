@@ -130,16 +130,23 @@ vaccination in `../vaccine.py`; neither imports from here.
   `FunctionMiddleware` by the `__new__` trick `google_adk_plugin` uses, since the framework
   categorises middleware by `isinstance`) see every call, MCP tools included, and decide it
   through `_engine_hooks.ToolCallGate`: a `doors.engine.DecisionEngine` built with
-  `keep_audit_path=True` (the config's audit path, and no state directory is created), the
-  tool's own JSON Schema as the contract (a key it does not name is a ghost argument), the
-  identity the adapter was given or the `AirlockContext` around the run. A refusal is the
-  text the model reads (`refusal_text`); "ask" is refused unless the policy has an approver
-  (Strands' `on_ask="interrupt"` raises an `airlock-approval` interrupt and decides again on
-  resume); changed arguments replace the call's; the result is masked by
-  `core._sanitize_tool_output`. Agent Framework coerces arguments (lax pydantic) before any
-  middleware runs, so strict typing there applies only to what it could not coerce: the
-  docs page says so. Strands names each invocation's run (`strands-invocation:<id>`) and
-  calls `reset_run` as it ends, as `google_adk_plugin` does. Real-SDK tests drive both
+  `keep_audit_path=True` (the config's audit path; no state directory is created) and
+  `defer_to_host=False` unless the adapter can ask a person (Strands' `on_ask="interrupt"`),
+  so an escalation with no approver is refused and audited as a refusal rather than
+  recorded as a provisional grant. The tool's own JSON Schema is the contract (a key it
+  does not name is a ghost argument); a schema the adapter cannot read (`None`) refuses.
+  `ToolCallGate.record` audits what the engine's record does not show: a refusal the engine
+  never saw, a result withheld after the tool ran, a person's answer (approver
+  `strands-interrupt`). Strands binds an approval to the input digest it asked about (a
+  call changed while it waited is refused), keeps one run across an interrupt or a hook's
+  `resume` (`reset_run` only at a terminal end, a resolver asked with the run's context),
+  and masks a result's `content`, `structuredContent` and `metadata`. Agent Framework masks
+  a text item's text and `additional_properties` and any other item through its own
+  `to_dict` / `from_dict` (a `data` item's base64 left as is); it coerces arguments (lax
+  pydantic) before any middleware runs, and keeps an MCP tool's `CallToolResult` as an
+  unmasked host payload: the docs page says both. Order matters: Strands runs before-tool
+  callbacks in registration order and Agent Framework runs middleware outside in, so the
+  adapter goes after (inside) anything that changes a call. Real-SDK tests drive both
   through a scripted model or chat client (`tests/integrations/real_sdk/`).
 - **`adapters/`** holds the commerce adapters, which satisfy the `CommerceAdapter` Protocol in
   `agent_commerce_caps.py` (contract in `docs/adapters.md`). **`scanners/`** defines a

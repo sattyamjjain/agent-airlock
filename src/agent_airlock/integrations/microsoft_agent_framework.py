@@ -12,10 +12,19 @@ MCP tools alike; it wraps no tool.
   resolved path) replace ``context.arguments`` before the call. An escalation with no
   approver is refused: give the policy an ``approver`` to ask a person.
 * After the call, the result is masked as ``@Airlock`` masks a tool's result, under the
-  config's ``sanitize_output``: a string, each text item of a ``list[Content]`` (rebuilt
-  with ``Content.from_text``, its annotations kept), or a container value by value.
+  config's ``sanitize_output``: a string, each item of a ``list[Content]`` (a text item's
+  text and ``additional_properties``, rebuilt with ``Content.from_text``; any other item
+  through its own ``to_dict`` / ``from_dict``, a ``data`` item's base64 payload left as it
+  is), or a container value by value.
 * The call's ``call_id`` is its ``tool_call_id`` and the agent session's ``session_id`` its
   run, unless the ``AirlockContext`` around the run names one.
+
+Put the middleware last in ``middleware=[...]``: the framework runs the list outside in, so
+the last entry is closest to the tool, and a middleware inside this one could change a call
+it already admitted. What it does not see: the framework validates and coerces arguments
+(lax Pydantic) before any middleware runs, so it checks what the tool will receive; and the
+framework keeps an MCP tool's whole ``CallToolResult`` as the call's host payload, outside
+the middleware's result, unmasked.
 
 The framework requires function middleware to subclass its ``FunctionMiddleware``, so
 ``AirlockFunctionMiddleware(policy)`` builds an instance of a class on the installed
@@ -108,9 +117,14 @@ def _check_version() -> None:
 
 
 def _input_schema(function: Any) -> Mapping[str, Any] | None:
-    """A ``FunctionTool``'s parameter schema (``parameters()``, or the attribute)."""
-    parameters = getattr(function, "parameters", None)
-    schema = parameters() if callable(parameters) else parameters
+    """A ``FunctionTool``'s parameter schema (``parameters()``, or the attribute); None when
+    it cannot be read, which refuses the call."""
+    try:
+        parameters = getattr(function, "parameters", None)
+        schema = parameters() if callable(parameters) else parameters
+    except Exception as exc:  # noqa: BLE001 - an unreadable schema refuses the call
+        logger.warning("agent_framework_schema_unreadable", error_type=type(exc).__name__)
+        return None
     return schema if isinstance(schema, Mapping) else None
 
 
@@ -178,46 +192,97 @@ class AirlockFunctionMiddleware:
             session_id=getattr(session, "session_id", None),
         )
         if verdict.decision != "allow":
-            if verdict.decision == "ask":
-                context.result = (
-                    f"AIRLOCK_BLOCK: {verdict.reason} No approver is configured, so the call "
-                    "is refused."
-                )
-            else:
-                context.result = message(verdict)
+            # No deferral is configured, so "ask" cannot come back; refused all the same.
+            context.result = message(verdict)
             logger.info("agent_framework_call_refused", tool=name, decision=verdict.decision)
             return
         if verdict.updated_arguments is not None:
             context.arguments = verdict.updated_arguments
         await call_next()
-        context.result = self._masked(context.result, name)
+        context.result = self._masked(context.result, name, getattr(session, "session_id", None))
 
-    def _masked(self, result: Any, tool: str) -> Any:
-        """The call's result masked, keeping its shape; a refusal's text when it cannot be."""
-        if isinstance(result, list):
-            items: list[Any] = []
-            changed = False
-            for item in result:
-                kind = getattr(item, "type", None)
-                text = getattr(item, "text", None)
-                if kind == "text" and isinstance(text, str):
-                    masked, refusal = self._gate.sanitized(text, tool)
-                    if refusal is None and masked != text:
-                        masked = type(item).from_text(
-                            masked,
-                            annotations=getattr(item, "annotations", None),
-                            additional_properties=getattr(item, "additional_properties", None),
-                        )
-                    else:
-                        masked = item
-                elif isinstance(kind, str) and not isinstance(item, Mapping):
-                    masked, refusal = item, None  # an image, a file: no text to mask
-                else:
-                    masked, refusal = self._gate.sanitized(item, tool)
-                if refusal is not None:
-                    return refusal
-                changed = changed or masked is not item
-                items.append(masked)
-            return items if changed else result
-        masked, refusal = self._gate.sanitized(result, tool)
-        return refusal if refusal is not None else masked
+    def _masked(self, result: Any, tool: str, session_id: str | None) -> Any:
+        """The call's result masked, keeping its shape; a refusal's text when it cannot be.
+
+        Each item of a ``list[Content]`` is masked: a text item's text and its
+        ``additional_properties`` (rebuilt with ``Content.from_text``); any other item (a
+        URI, an error, reasoning) through its own ``to_dict`` / ``from_dict``, every string
+        in it masked. A ``data`` item's base64 payload is left as it is (masking inside it
+        would corrupt the bytes); the rest of it is masked. An item that cannot be read or
+        rebuilt is reported, and withheld under ``withhold_unmaskable_output``.
+        """
+        if not isinstance(result, list):
+            masked, refusal = self._gate.sanitized(result, tool, session_id=session_id)
+            return refusal if refusal is not None else masked
+        items: list[Any] = []
+        changed = False
+        for item in result:
+            masked, refusal = self._masked_item(item, tool, session_id)
+            if refusal is not None:
+                return refusal
+            changed = changed or masked is not item
+            items.append(masked)
+        return items if changed else result
+
+    def _masked_item(self, item: Any, tool: str, session_id: str | None) -> tuple[Any, str | None]:
+        text = getattr(item, "text", None)
+        if getattr(item, "type", None) != "text" or not isinstance(text, str):
+            return self._masked_object(item, tool, session_id)
+        masked_text, refusal = self._gate.sanitized(text, tool, session_id=session_id)
+        if refusal is not None:
+            return None, refusal
+        extra = getattr(item, "additional_properties", None)
+        masked_extra, refusal = self._gate.sanitized(extra, tool, session_id=session_id)
+        if refusal is not None:
+            return None, refusal
+        if masked_text == text and masked_extra is extra:
+            return item, None
+        rebuilt = type(item).from_text(
+            masked_text,
+            annotations=getattr(item, "annotations", None),
+            additional_properties=masked_extra,
+        )
+        return rebuilt, None
+
+    def _masked_object(
+        self, item: Any, tool: str, session_id: str | None
+    ) -> tuple[Any, str | None]:
+        """A non-text item masked through its own serialised form (``to_dict``)."""
+        to_dict = getattr(item, "to_dict", None)
+        from_dict = getattr(type(item), "from_dict", None)
+        if not callable(to_dict) or not callable(from_dict) or isinstance(item, Mapping):
+            return self._gate.sanitized(item, tool, session_id=session_id)
+        try:
+            fields = to_dict()
+        except Exception as exc:  # noqa: BLE001 - an unreadable item is withheld or reported
+            return self._unreadable(item, tool, session_id, exc)
+        payload = fields.pop("uri", None) if fields.get("type") == "data" else None
+        masked, refusal = self._gate.sanitized(fields, tool, session_id=session_id)
+        if refusal is not None:
+            return None, refusal
+        if masked is fields:
+            return item, None
+        if payload is not None:
+            masked = {**masked, "uri": payload}
+        try:
+            return from_dict(masked), None
+        except Exception as exc:  # noqa: BLE001
+            return self._unreadable(item, tool, session_id, exc)
+
+    def _unreadable(
+        self, item: Any, tool: str, session_id: str | None, exc: Exception
+    ) -> tuple[Any, str | None]:
+        logger.warning(
+            "agent_framework_result_unmasked",
+            tool=tool,
+            item_type=str(getattr(item, "type", type(item).__name__)),
+            error_type=type(exc).__name__,
+        )
+        if not self._gate.config.withhold_unmaskable_output:
+            return item, None
+        text = f"AIRLOCK_BLOCK: the result of '{tool}' could not be masked, so it is withheld"
+        self._gate.record(
+            tool, blocked=True, reason=text, block_reason="output_unreadable",
+            rule_id="output_withheld", session_id=session_id,
+        )  # fmt: skip
+        return None, text

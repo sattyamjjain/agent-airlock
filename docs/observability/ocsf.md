@@ -35,6 +35,7 @@ class requires for 99. The agent is the actor's user with `type_id` 99 and `type
 | `message` | The record's error message, when it has one |
 | `unmapped` | `airlock`: what OCSF has no field for: `block_reason`, `rule_id`, `policy_layer`, `honeypot`, `shadow_refusals`, `stripped_args`, `sanitized_count`, `truncated`, `effect`, `standing_grant`, `tool_origin`, `tool_definition_digest`, `delegation_chain`, `approvals`, `amplification_verdict`, `duration_ms`, each only when set |
 
-No argument value or result is exported, and neither are the audit record's redacted
-argument and result previews. The OCSF version is pinned: a new OCSF release is adopted in
+The audit record's argument and result previews are not exported. `message` is the
+refusal's error text as the record holds it, which can name the path or host a call was
+refused for. The OCSF version is pinned: a new OCSF release is adopted in
 a minor release, with a note in `CHANGELOG.md`.

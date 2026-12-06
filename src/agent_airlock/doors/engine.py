@@ -125,6 +125,10 @@ class DecisionEngine:
         agent_roles: The caller's roles, for a policy's role rules.
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
             enforce (the default), rather than drop the keyword.
+        defer_to_host: When the policy names no approver, grant an escalation provisionally
+            and answer ``ask`` so the host asks the person (the default, for a door). False
+            (0.15.0) leaves the policy as it is, so the escalation is refused and audited as
+            a refusal: for an in-process adapter that has no person to ask.
         keep_audit_path: Leave the config's audit log where it says (0.15.0). A door moves
             a default path into the state directory, since a hook's working directory is
             not where its log belongs; an in-process framework adapter keeps it, as
@@ -142,12 +146,14 @@ class DecisionEngine:
         strict_contracts: bool = True,
         state_dir: Path | None = None,
         keep_audit_path: bool = False,
+        defer_to_host: bool = True,
     ) -> None:
         self._source = policy
         self.agent_id = agent_id
         self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
         self._keep_audit_path = keep_audit_path
+        self._defer_to_host = defer_to_host
         self._state_dir = state_dir
         self._fixed_config = config is not None
         self._config_from: AirlockConfig | None = (
@@ -236,7 +242,7 @@ class DecisionEngine:
         defers to the host. One copy per source policy, sharing the source's runtime state
         by reference (``SecurityPolicy._share_state``), so a resolver that alternates
         between policies, or a reloaded one, never hands a call a fresh bucket."""
-        if source.approver is not None:
+        if source.approver is not None or not self._defer_to_host:
             return source
         with self._lock:
             entry = self._derived.get(id(source))

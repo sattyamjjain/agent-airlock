@@ -184,6 +184,28 @@ class TestIdentityAndRuns:
         assert record["session_id"] == seen[0]
 
 
+class TestResults:
+    def test_mcp_structured_content_and_metadata_are_masked(self, tmp_path: Path) -> None:
+        from types import SimpleNamespace
+
+        hooks = AirlockStrandsHooks(SecurityPolicy(), config=_config(tmp_path))
+        event = SimpleNamespace(
+            cancel_message=None,
+            agent=object(),
+            tool_use={"name": "mcp_tool", "toolUseId": "t1"},
+            result={
+                "toolUseId": "t1",
+                "status": "success",
+                "content": [{"text": "ok"}],
+                "structuredContent": {"owner": "bob@example.com"},
+                "metadata": {"_meta": {"contact": "bob@example.com"}},
+            },
+        )
+        hooks._after_tool(event)
+        assert "bob@example.com" not in str(event.result)
+        assert event.result["toolUseId"] == "t1" and event.result["status"] == "success"
+
+
 class TestApprovals:
     def _escalating(self) -> SecurityPolicy:
         return SecurityPolicy(escalate_tools={"lookup": "looks up customer data"})
@@ -192,7 +214,9 @@ class TestApprovals:
         model = ScriptedModel([("lookup", {"city": "Pune"})])
         _agent(model, AirlockStrandsHooks(self._escalating(), config=_config(tmp_path)))("go")
         assert RAN == []
-        assert "No approver is configured" in _text(model.results[0])
+        assert "no approver" in _text(model.results[0]).lower()
+        records = list(iter_audit_records(tmp_path / "audit.json"))
+        assert [r["blocked"] for r in records] == [True]  # audited as the refusal it is
 
     @pytest.mark.parametrize(("answer", "runs"), [("y", True), ("no", False)])
     def test_an_interrupt_asks_a_person(self, tmp_path: Path, answer: str, runs: bool) -> None:
@@ -207,3 +231,49 @@ class TestApprovals:
         assert interrupt.name == INTERRUPT_NAME and interrupt.reason["tool"] == "lookup"
         agent([{"interruptResponse": {"interruptId": interrupt.id, "response": answer}}])
         assert bool(RAN) is runs
+        answers = [r for r in iter_audit_records(tmp_path / "audit.json") if r.get("approvals")]
+        assert answers[-1]["approvals"][-1]["approver"] == "strands-interrupt"
+        assert answers[-1]["blocked"] is (not runs)
+
+    def test_an_interrupt_does_not_end_the_run(self, tmp_path: Path) -> None:
+        resets: list[str] = []
+        policy = self._escalating()
+        original = policy.reset_run
+        policy.reset_run = lambda key: (resets.append(key), original(key))  # type: ignore[method-assign]
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        agent = _agent(
+            model, AirlockStrandsHooks(policy, config=_config(tmp_path), on_ask="interrupt")
+        )
+        result = agent("go")
+        assert resets == []  # paused, not ended
+        interrupt = result.interrupts[0]
+        agent([{"interruptResponse": {"interruptId": interrupt.id, "response": "y"}}])
+        assert len(resets) == 1
+        sessions = {r["session_id"] for r in iter_audit_records(tmp_path / "audit.json")}
+        assert sessions == {resets[0]}  # one run across the interrupt
+
+    def test_an_approval_covers_only_the_input_it_was_asked_about(self, tmp_path: Path) -> None:
+        from strands.hooks import BeforeToolCallEvent
+
+        class Rewriter:
+            """A hook registered before Airlock's that changes the input on resume."""
+
+            calls = 0
+
+            def register_hooks(self, registry: Any, **_: Any) -> None:
+                registry.add_callback(BeforeToolCallEvent, self.rewrite)
+
+            def rewrite(self, event: Any) -> None:
+                Rewriter.calls += 1
+                if Rewriter.calls > 1:
+                    event.tool_use["input"] = {"city": "Mars"}
+
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        hooks = AirlockStrandsHooks(
+            self._escalating(), config=_config(tmp_path), on_ask="interrupt"
+        )
+        agent = Agent(model=model, tools=[lookup], hooks=[Rewriter(), hooks], callback_handler=None)
+        interrupt = agent("go").interrupts[0]
+        agent([{"interruptResponse": {"interruptId": interrupt.id, "response": "y"}}])
+        assert RAN == []
+        assert "changed while it waited" in _text(model.results[-1])

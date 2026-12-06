@@ -214,13 +214,29 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
     convert = to_ocsf if args.format == "ocsf" else to_asim
     counts = ReadCounts()
+    undated = unconverted = 0
     try:
         since = parse_since(args.since) if args.since is not None else None
         lines = []
         for record in iter_audit_records(args.log, counts=counts):
-            if since is not None and not _at_or_after(record, since):
-                continue
-            lines.append(json.dumps(convert(record, host=args.host), sort_keys=True))
+            if since is not None:
+                after = _at_or_after(record, since)
+                if after is None:
+                    undated += 1
+                    continue
+                if not after:
+                    continue
+            try:
+                event = convert(record, host=args.host)
+                # allow_nan=False: a bare NaN is not JSON, and a SIEM rejects the line.
+                lines.append(json.dumps(event, sort_keys=True, allow_nan=False))
+            except Exception as exc:  # noqa: BLE001 - one odd record never ends the export
+                unconverted += 1
+                print(
+                    f"airlock audit export: a record could not be converted "
+                    f"({type(exc).__name__}); skipped",
+                    file=sys.stderr,
+                )
     except (ValueError, _UsageError) as exc:
         print(f"airlock audit export: {exc}", file=sys.stderr)
         return 2
@@ -242,17 +258,26 @@ def _cmd_export(args: argparse.Namespace) -> int:
             f"airlock audit export: skipped {counts.malformed_lines} malformed line(s)",
             file=sys.stderr,
         )
-    return 0
+    if undated:
+        print(
+            f"airlock audit export: skipped {undated} record(s) whose timestamp cannot be "
+            "compared with --since",
+            file=sys.stderr,
+        )
+    if unconverted:
+        print(
+            f"airlock audit export: skipped {unconverted} record(s) that could not be converted",
+            file=sys.stderr,
+        )
+    # A shipper run on a schedule reads the exit code: records left out are not a success.
+    return 1 if counts.malformed_lines or undated or unconverted else 0
 
 
-def _at_or_after(record: dict[str, Any], since: datetime) -> bool:
-    try:
-        moment = datetime.fromisoformat(str(record.get("timestamp")))
-    except ValueError:
-        return False
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment >= since
+def _at_or_after(record: dict[str, Any], since: datetime) -> bool | None:
+    """Whether the record is at or after ``since``; None when its timestamp does not parse
+    (read as ``airlock audit summarize`` reads it)."""
+    moment = parse_timestamp(record.get("timestamp"))
+    return None if moment is None else moment >= since
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -156,7 +156,9 @@ class TestTheMiddleware:
         policy = SecurityPolicy(escalate_tools={"lookup": "looks up customer data"})
         _run(client, AirlockFunctionMiddleware(policy, config=_config(tmp_path)))
         assert RAN == []
-        assert "No approver is configured" in _text(client.results[0])
+        assert "no approver" in _text(client.results[0]).lower()
+        records = list(iter_audit_records(tmp_path / "audit.json"))
+        assert [r["blocked"] for r in records] == [True]  # audited as the refusal it is
 
     def test_an_approver_decides_off_the_event_loop(self, tmp_path: Path) -> None:
         threads: list[str] = []
@@ -169,6 +171,40 @@ class TestTheMiddleware:
         policy = SecurityPolicy(escalate_tools={"lookup": "customer data"}, approver=approver)
         _run(client, AirlockFunctionMiddleware(policy, config=_config(tmp_path)))
         assert RAN and threads and threads[0] != threading.main_thread().name
+
+
+class TestResults:
+    def _middleware(self, tmp_path: Path) -> Any:
+        return AirlockFunctionMiddleware(SecurityPolicy(), config=_config(tmp_path))
+
+    def test_text_items_and_their_properties_are_masked(self, tmp_path: Path) -> None:
+        item = Content.from_text(
+            "mail bob@example.com", additional_properties={"_meta": {"o": "bob@example.com"}}
+        )
+        (masked,) = self._middleware(tmp_path)._masked([item], "t", None)
+        assert masked.type == "text" and "bob@example.com" not in masked.text
+        assert "bob@example.com" not in str(masked.additional_properties)
+
+    def test_other_items_are_masked_through_their_own_form(self, tmp_path: Path) -> None:
+        middleware = self._middleware(tmp_path)
+        uri = Content.from_uri(
+            "https://example.com/report?owner=bob@example.com", media_type="text/plain"
+        )
+        data = Content.from_data(data=b"bob@example.com", media_type="application/octet-stream")
+        masked_uri, same_data = middleware._masked([uri, data], "t", None)
+        assert masked_uri.type == "uri" and "bob@example.com" not in masked_uri.uri
+        assert same_data is data  # the base64 payload is left as it is
+
+    def test_a_schema_that_raises_refuses_the_call(self, tmp_path: Path) -> None:
+        class Broken:
+            name = "broken"
+
+            def parameters(self) -> Any:
+                raise RuntimeError("no schema")
+
+        from agent_airlock.integrations.microsoft_agent_framework import _input_schema
+
+        assert _input_schema(Broken()) is None
 
 
 class TestIdentity:

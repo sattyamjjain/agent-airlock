@@ -169,6 +169,180 @@ class TestTheSpan:
         assert attributes["airlock.shadow_refusals"] == 1
 
 
+class TestNestedCalls:
+    def test_an_untraced_refusal_inside_a_traced_call_is_not_its_outcome(
+        self, tmp_path: Path, spans: InMemorySpanExporter
+    ) -> None:
+        """The 0.15.0 review: the inner call's refusal was written into the outer span,
+        which then reported a deny for a call that was allowed."""
+        inner_policy = SecurityPolicy(allowed_tools=["other"], default_deny=True)
+
+        @Airlock(config=AirlockConfig(audit_log_path=tmp_path / "inner.json"), policy=inner_policy)
+        def inner(x: str) -> str:
+            return x
+
+        @Airlock(config=_traced(tmp_path))
+        def outer(x: str) -> str:
+            inner(x=x)  # refused, untraced
+            return x
+
+        assert outer(x="a") == "a"
+        (span,) = spans.get_finished_spans()
+        attributes = dict(span.attributes or {})
+        assert attributes["airlock.decision"] == "allow" and "error.type" not in attributes
+        inner_records = [
+            json.loads(line)
+            for line in (tmp_path / "inner.json").read_text().splitlines()
+            if line.startswith("{")
+        ]
+        assert inner_records and all("trace_id" not in r for r in inner_records)
+
+    def test_a_traced_call_inside_a_traced_call_is_its_own_span(
+        self, tmp_path: Path, spans: InMemorySpanExporter
+    ) -> None:
+        @Airlock(config=_traced(tmp_path), policy=SecurityPolicy(allowed_tools=["outer"]))
+        def inner(x: str) -> str:
+            return x
+
+        @Airlock(config=_traced(tmp_path), policy=SecurityPolicy(allowed_tools=["outer"]))
+        def outer(x: str) -> str:
+            inner(x=x)
+            return x
+
+        outer(x="a")
+        by_name = {s.name: s for s in spans.get_finished_spans()}
+        assert dict(by_name["execute_tool inner"].attributes or {})["airlock.decision"] == "deny"
+        assert dict(by_name["execute_tool outer"].attributes or {})["airlock.decision"] == "allow"
+        assert by_name["execute_tool inner"].parent.span_id == (
+            by_name["execute_tool outer"].context.span_id
+        )
+
+
+class TestOwnership:
+    def test_another_loggers_record_is_not_the_calls_outcome(
+        self, tmp_path: Path, spans: InMemorySpanExporter
+    ) -> None:
+        """A helper's own audit logger written to inside a traced call took over its span
+        (the 0.15.0 silent-failure review)."""
+        from agent_airlock.audit import AuditLogger
+
+        other = AuditLogger(tmp_path / "other.json", True)
+
+        @Airlock(config=_traced(tmp_path))
+        def lookup(city: str) -> str:
+            other.log("helper", blocked=True, block_reason="policy_violation")
+            return city
+
+        lookup(city="Pune")
+        (span,) = spans.get_finished_spans()
+        assert dict(span.attributes or {})["airlock.decision"] == "allow"
+        assert "trace_id" not in (tmp_path / "other.json").read_text()
+
+    def test_a_call_that_raised_before_its_record_reports_error(
+        self, spans: InMemorySpanExporter
+    ) -> None:
+        from agent_airlock import telemetry
+
+        with pytest.raises(RuntimeError), telemetry.tool_call("t", owner=object()):
+            raise RuntimeError("boom")
+        (span,) = spans.get_finished_spans()
+        assert dict(span.attributes or {})["airlock.decision"] == "error"
+
+    def test_a_call_with_no_record_reports_unknown(self, spans: InMemorySpanExporter) -> None:
+        from agent_airlock import telemetry
+
+        with telemetry.tool_call("t", owner=object()):
+            pass
+        (span,) = spans.get_finished_spans()
+        assert dict(span.attributes or {})["airlock.decision"] == "unknown"
+
+    def test_the_first_failure_is_logged_once(
+        self, monkeypatch: pytest.MonkeyPatch, spans: InMemorySpanExporter
+    ) -> None:
+        from agent_airlock import telemetry
+
+        logged: list[str] = []
+        monkeypatch.setattr(telemetry, "_FAILED", __import__("threading").Event())
+
+        def broken(*_args: Any, **_kwargs: Any) -> None:
+            raise ValueError("no")
+
+        monkeypatch.setattr(telemetry, "_finish", broken)
+        import agent_airlock._log as log
+
+        class _Spy:
+            def warning(self, event: str, **_kw: Any) -> None:
+                logged.append(event)
+
+        monkeypatch.setattr(log.structlog, "get_logger", lambda *_a, **_k: _Spy())
+        for _ in range(3):
+            with telemetry.tool_call("t", owner=object()):
+                pass
+        assert logged == ["telemetry_failed"]
+
+
+class TestInstruments:
+    def test_they_are_built_whole_under_threads(self) -> None:
+        import threading
+
+        from agent_airlock import telemetry
+
+        saved = dict(telemetry._INSTRUMENTS)
+        telemetry._INSTRUMENTS.clear()
+        seen: list[set[str]] = []
+        try:
+            threads = [
+                threading.Thread(target=lambda: seen.append(set(telemetry._instruments())))
+                for _ in range(16)
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            telemetry._INSTRUMENTS.clear()
+            telemetry._INSTRUMENTS.update(saved)
+        assert all(names == {m[0] for m in telemetry.METRICS} for names in seen)
+
+
+class TestTheDecisionLog:
+    def test_a_decision_entry_names_its_span(
+        self, tmp_path: Path, spans: InMemorySpanExporter
+    ) -> None:
+        from agent_airlock.conformance.decision_log import DecisionLog
+
+        log = DecisionLog(tmp_path / "decisions.jsonl")
+        config = AirlockConfig(
+            telemetry="otel", audit_log_path=tmp_path / "audit.json", decision_log=log
+        )
+
+        @Airlock(config=config)
+        def lookup(city: str) -> str:
+            return city
+
+        lookup(city="Pune")
+        (span,) = spans.get_finished_spans()
+        decision = next(
+            r.details for r in log.records() if (r.details or {}).get("entry") == "decision"
+        )
+        assert decision is not None
+        assert decision["trace_id"] == f"{span.context.trace_id:032x}"
+        assert decision["span_id"] == f"{span.context.span_id:016x}"
+        assert log.verify().ok
+
+    def test_an_untraced_entry_has_no_trace_fields(self, tmp_path: Path) -> None:
+        from agent_airlock.conformance.decision_log import DecisionLog
+
+        log = DecisionLog(tmp_path / "decisions.jsonl")
+
+        @Airlock(config=AirlockConfig(audit_log_path=tmp_path / "audit.json", decision_log=log))
+        def lookup(city: str) -> str:
+            return city
+
+        lookup(city="Pune")
+        assert all("trace_id" not in (r.details or {}) for r in log.records())
+
+
 class TestMetrics:
     def test_calls_blocks_and_duration(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(allowed_tools=["metered_ok"], default_deny=True)

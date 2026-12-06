@@ -118,7 +118,8 @@ class TestAsim:
             "EventCount", "EventStartTime", "EventEndTime", "EventProduct", "EventVendor",
             "EventSchema", "EventSchemaVersion", "EventResult",
         }  # fmt: skip
-        for record in (ALLOWED, BLOCKED, {"tool_name": "t", "blocked": False}):
+        minimal = {"tool_name": "t", "blocked": False, "timestamp": "2026-12-06T10:00:00+00:00"}
+        for record in (ALLOWED, BLOCKED, minimal):
             assert mandatory <= set(to_asim(record, host="h"))
 
 
@@ -133,6 +134,49 @@ class TestTheDocsListWhatTheMapperEmits:
         page = (DOCS / "sentinel-asim.md").read_text()
         for name in ASIM_FIELDS:
             assert f"`{name}`" in page, name
+
+
+class TestOddRecords:
+    @pytest.mark.parametrize(
+        "record",
+        [
+            {**ALLOWED, "duration_ms": float("inf")},
+            {**ALLOWED, "duration_ms": -5},
+            {**ALLOWED, "duration_ms": True},
+            {**ALLOWED, "timestamp": "0001-01-01T00:00:00+00:00", "duration_ms": 10_000},
+            {**ALLOWED, "duration_ms": float("nan")},
+        ],
+    )
+    def test_they_convert_to_valid_json(self, record: dict[str, Any]) -> None:
+        event = to_ocsf(record, host="h")
+        assert event["class_uid"] == 6003
+        row = to_asim(record, host="h")
+        assert row["EventStartTime"] <= row["EventEndTime"]
+        json.dumps(event, allow_nan=False)
+        json.dumps(row, allow_nan=False)
+
+    def test_a_lowercase_z_is_utc_not_the_export_time(self) -> None:
+        row = to_asim({**BLOCKED, "timestamp": "2026-12-01T10:00:00z"}, host="h")
+        assert row["EventEndTime"].startswith("2026-12-01T10:00:00")
+
+    @pytest.mark.parametrize("stamp", [None, "", "yesterday"])
+    def test_no_readable_timestamp_is_refused_not_dated_now(self, stamp: Any) -> None:
+        with pytest.raises(ValueError, match="timestamp"):
+            to_ocsf({**BLOCKED, "timestamp": stamp}, host="h")
+
+    def test_the_export_skips_and_counts_what_it_cannot_date(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        log = tmp_path / "audit.json"
+        records = [{**BLOCKED, "timestamp": "not a time"}, BLOCKED]
+        log.write_text("".join(json.dumps(r) + "\n" for r in records))
+        assert (
+            audit_main(["export", "--log", str(log), "--format", "ocsf", "--since", "2026-01-01"])
+            == 1  # a record was left out
+        )
+        captured = capsys.readouterr()
+        assert len(captured.out.splitlines()) == 1
+        assert "skipped 1" in captured.err  # the reader counts it as malformed
 
 
 class TestTheExportCommand:
@@ -167,7 +211,7 @@ class TestTheExportCommand:
         log.write_text(json.dumps(BLOCKED) + "\nnot json\n")
         assert (
             audit_main(["export", "--log", str(log), "--format", "ocsf", "--since", "2030-01-01"])
-            == 0
+            == 1  # the malformed line was skipped
         )
         captured = capsys.readouterr()
         assert captured.out == "" and "malformed" in captured.err

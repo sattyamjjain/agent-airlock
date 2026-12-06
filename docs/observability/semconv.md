@@ -41,7 +41,7 @@ streamed result are not part of it, as they are not part of the audit record.
 | `gen_ai.conversation.id` | string | When the call's context has a `session_id`. |
 | `gen_ai.agent.id` | string | When the call's context has an `agent_id`. |
 | `error.type` | string | On a refused or failed call, as above. |
-| `airlock.decision` | string | Always: `allow` or `deny`. |
+| `airlock.decision` | string | Always: `allow` or `deny` from the call's audit record; `error` for a call that raised before writing one, `unknown` for one that wrote none. |
 | `airlock.block_reason` | string | On a refusal: a `BlockReason` value. |
 | `airlock.rule_id` | string | On a refusal: the rule that refused. |
 | `airlock.policy_layer` | string | On a refusal: the call-path layer that refused. |
@@ -50,8 +50,9 @@ streamed result are not part of it, as they are not part of the audit record.
 | `airlock.honeypot` | bool | When a honeypot answered the refusal with fake success. |
 | `airlock.version` | string | Always: `agent_airlock.__version__`. |
 
-The call's audit record carries `trace_id` and `span_id` (lowercase hex) of this span, so
-a record and its trace can be joined.
+The call's audit record carries `trace_id` and `span_id` (lowercase hex) of this span, and
+so does its decision-log entry when a decision log is configured, so a record and its trace
+can be joined.
 
 ### Metrics
 

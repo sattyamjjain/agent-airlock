@@ -34,7 +34,8 @@ What you get:
   `airlock.policy_layer` and `error.type`; `gen_ai.tool.call.id`,
   `gen_ai.conversation.id` and `gen_ai.agent.id` from the call's `AirlockContext`;
 - `airlock.tool.duration`, `airlock.tool.calls` and `airlock.tool.blocks`;
-- the span's `trace_id` and `span_id` in the call's audit record.
+- the span's `trace_id` and `span_id` in the call's audit record and, with a decision log,
+  in its decision entry.
 
 Airlock uses the API only and never sets a global provider: with no SDK configured the
 spans go nowhere and cost almost nothing. Tool arguments and results are never recorded.

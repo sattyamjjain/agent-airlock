@@ -352,6 +352,7 @@ class AuditLogger:
         # Before the enabled check: a traced call's span reports its outcome whether or
         # not an audit log is kept (0.15.0).
         ids = note_record(
+            self,
             blocked=blocked,
             block_reason=block_reason,
             rule_id=rule_id,

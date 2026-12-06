@@ -228,14 +228,19 @@ def _sanitized_output(value: Any) -> Any:
 
     A string is masked; a dict, list, tuple or set value by value
     (:func:`~agent_airlock.sanitizer.sanitize_structured`); a pydantic model is dumped,
-    masked and validated back into its own class, and returned unchanged when nothing was
-    found. A model whose masked dump no longer validates (a field typed ``EmailStr``
-    holding a masked address) is withheld: returning it unmasked would leak what was
-    found. Anything else is returned as it is.
+    masked and validated back into its own class; a dataclass (both are output types
+    PydanticAI builds) is rebuilt with ``dataclasses.replace`` from its fields, each masked
+    the same way, so a nested model or dataclass keeps its type. Either is returned
+    unchanged when nothing was found. One that no longer validates once masked (a 16-digit
+    card field holding ``**** **** **** 1111``) is withheld: returning it unmasked would
+    leak what was found. Anything else is returned as it is, and what its text shows is
+    logged as not masked.
 
     Raises:
-        OutputWithheldError: The masked model does not validate as its own class.
+        OutputWithheldError: The masked model or dataclass does not validate as its own type.
     """
+    import dataclasses
+
     from pydantic import BaseModel, ValidationError
 
     from ..core import OutputWithheldError
@@ -245,6 +250,7 @@ def _sanitized_output(value: Any) -> Any:
         return sanitize_output(value).content
     if isinstance(value, dict | list | tuple | set | frozenset):
         return sanitize_structured(value)[0]
+    withheld = f"masked {type(value).__name__} no longer validates as its own type"
     if isinstance(value, BaseModel):
         masked, count = sanitize_structured(value.model_dump(mode="python"))
         if not count:
@@ -252,10 +258,29 @@ def _sanitized_output(value: Any) -> Any:
         try:
             return type(value).model_validate(masked)
         except ValidationError as exc:
-            raise OutputWithheldError(
-                "agent output",
-                f"masked {type(value).__name__} no longer validates as its own type",
-            ) from exc
+            raise OutputWithheldError("agent output", withheld) from exc
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        changes: dict[str, Any] = {}
+        for item in dataclasses.fields(value):
+            if not item.init:
+                continue
+            current = getattr(value, item.name)
+            masked_field = _sanitized_output(current)
+            if masked_field is not current and not (
+                isinstance(current, str) and masked_field == current
+            ):
+                changes[item.name] = masked_field
+        if not changes:
+            return value
+        try:
+            return dataclasses.replace(value, **changes)
+        except (ValidationError, TypeError, ValueError) as exc:
+            raise OutputWithheldError("agent output", withheld) from exc
+    found = sanitize_output(str(value)).detection_count
+    if found:
+        logger.warning(
+            "pydantic_ai_output_unmasked", output_type=type(value).__name__, detections=found
+        )
     return value
 
 
@@ -680,6 +705,10 @@ class PydanticAIAdapter:
 
         Without either surface this **warns** rather than returning quietly: believing a
         sanitiser is attached when it is not is worse than knowing it is off.
+
+        It masks what PydanticAI runs output validators on, the final output. Text streamed
+        with ``stream_text(delta=True)``, the raw responses of ``stream_responses()`` and
+        the message history keep the model's own text (``docs/integrations/pydantic-ai.md``).
         """
         if hasattr(agent, "output_validate"):
             existing = getattr(agent, "output_validate", None)

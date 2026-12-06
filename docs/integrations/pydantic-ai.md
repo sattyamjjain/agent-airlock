@@ -99,7 +99,11 @@ result = agent.run_sync("What's the weather in Bangalore?")
    value by value, and a pydantic model is dumped, masked and validated back into its own
    class; a model whose masked dump no longer validates (a 16-digit card field holding
    `**** **** **** 1111`) is withheld with `OutputWithheldError` rather than returned
-   unmasked. An agent with neither surface gets a `UserWarning`.
+   unmasked. An agent with neither surface gets a `UserWarning`. The sanitiser runs where
+   PydanticAI runs output validators, on the final output: text streamed with
+   `stream_text(delta=True)`, the raw responses of `stream_responses()` and the run's
+   message history (`all_messages()`, `new_messages()`) keep the model's own text. Mask
+   those with a history processor of your own if they leave the process.
 
 4. **Pins `SUPPORTED_PYDANTIC_AI_VERSIONS`** (listed in the module) —
    running a version outside this set emits a `UserWarning` (no hard
