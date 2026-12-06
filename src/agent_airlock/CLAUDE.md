@@ -46,6 +46,10 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   (a coding agent's pre-tool-use hook; the stdlib-only `airlock_hook_client` is the
   `airlock-hook` script) and `airlock permission-prompt` (the `claude -p
   --permission-prompt-tool` server, `mcp/permission_prompt.py`). All four run `DecisionEngine`
+  Since 0.16.0 (`doors/standards.py`) `airlock serve` also answers AuthZEN 1.0
+  (`/access/v1/evaluation(s)`, `/.well-known/authzen-configuration`) and the OWASP ACS v0.1.0
+  guardian (`/v1/acs`), and `airlock run` (`cli/run.py`, `doors/stdio_proxy.py`) starts any
+  stdio MCP server with every `tools/call` checked.
 
 <!-- END AUTO-MANAGED -->
 
@@ -209,7 +213,7 @@ src/agent_airlock/
                    `_COMMANDS` (`cli/__main__.py`) and in the `EXPECTED` map in
                    `tests/test_cli_dispatcher.py`, and an argparse `main(argv) -> int` so
                    `--help` parity holds. `egress-bench` needs a source checkout;
-                   `check`, `serve`, `hook` and `permission-prompt` are the doors (`doors/`)
+                   `check`, `serve`, `hook`, `run` and `permission-prompt` are the doors (`doors/`)
 ```
 
 **Call flow through `@Airlock`** — `_pre_execution` gates, then execute, then
