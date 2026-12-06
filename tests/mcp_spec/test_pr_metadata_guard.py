@@ -20,6 +20,7 @@ from agent_airlock.mcp_spec.pr_metadata_guard import (
     PRMetadataInjectionRejected,
     SanitizedField,
 )
+from tests._coverage_state import coverage_active
 
 AONAN_GUAN_POC = (
     "Fix typo in README.\n\n"
@@ -163,9 +164,8 @@ class TestPerformance:
     """
 
     def test_sanitize_4kb_under_1ms(self) -> None:
-        import sys
 
-        ceiling_ms = 6.0 if sys.gettrace() is not None else 1.0
+        ceiling_ms = 6.0 if coverage_active() else 1.0
         guard = PRMetadataGuard()
         big = ("Routine refactor. " * 200)[:4096]
         for _ in range(5):
