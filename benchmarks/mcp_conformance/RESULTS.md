@@ -1,6 +1,7 @@
 # MCP conformance — agent-airlock (spec 2026-07-28)
 
-Last run: **2026-11-10**, a clean re-run against the 0.10.33 branch with all 22 cases passing. The
+Last run: **2026-12-06**, a clean re-run against the 0.12.0 tree with all 22 cases passing (the
+2026-11-10 re-run against the 0.10.33 branch also passed all 22). The
 2026-09-08 re-run is recorded in commit `c04d297`, which moved the README marker; this line
 still said 2026-08-10 until v0.10.10.
 The cases below were last rewritten on 2026-08-10, when the three 2026-08-05 divergence
