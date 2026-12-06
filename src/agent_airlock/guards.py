@@ -584,8 +584,9 @@ class GuardBinding:
         id: Names the binding in refusals, logs and ``rule_id``; defaults to the guard's
             class name. Letters, digits, ``_``, ``.``, ``-``; at most 64 characters.
         tools: ``fnmatch`` patterns of the tools it checks, as ``allowed_tools`` matches.
-        mode: ``"enforce"`` refuses; ``"shadow"`` logs what it would refuse and lets the
-            call run, and so does a guard configured ``mode="warn"``.
+        mode: ``"enforce"`` refuses; ``"shadow"`` records what it would refuse (the
+            audit record's ``shadow_refusals``, ``on_blocked`` with ``info["shadow"]``) and
+            lets the call run, and so does a guard configured ``mode="warn"``.
     """
 
     guard: Any

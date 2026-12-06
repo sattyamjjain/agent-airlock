@@ -146,6 +146,11 @@ class AuditRecord:
     tool_origin: str | None = None
     tool_definition_digest: str | None = None
     delegation_chain: list[str] | None = None
+    # 0.13.0: what the call's gates would have refused but only recorded, in order, each
+    # {"layer", "block_reason", "rule_id", "policy_layer"}: a policy in shadow mode, a
+    # guard binding in shadow mode or a guard configured mode="warn". None when there was
+    # none, so other records keep their bytes.
+    shadow_refusals: list[dict[str, Any]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, excluding None values."""
@@ -296,6 +301,7 @@ class AuditLogger:
         tool_origin: str | None = None,
         tool_definition_digest: str | None = None,
         delegation_chain: list[str] | None = None,
+        shadow_refusals: list[dict[str, Any]] | None = None,
     ) -> None:
         """Write an audit record to the log file.
 
@@ -334,6 +340,8 @@ class AuditLogger:
             tool_definition_digest: The definition the tool was pinned at (V0.12.0).
             delegation_chain: The agent ids of the call's delegation chain, root to leaf
                 (V0.12.0). Recorded only when non-empty.
+            shadow_refusals: Refusals the call's gates recorded instead of enforcing
+                (0.13.0). Recorded only when non-empty.
         """
         if not self.enabled or self.path is None:
             return
@@ -373,6 +381,7 @@ class AuditLogger:
             tool_origin=tool_origin,
             tool_definition_digest=tool_definition_digest,
             delegation_chain=list(delegation_chain) if delegation_chain else None,
+            shadow_refusals=[dict(entry) for entry in shadow_refusals] if shadow_refusals else None,
         )
 
         self._write_record(record)

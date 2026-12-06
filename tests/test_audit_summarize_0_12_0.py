@@ -51,6 +51,7 @@ _TOP_KEYS = {
     "delegated_calls",
     "honeypot",
     "replayed",
+    "shadow",
 }
 
 

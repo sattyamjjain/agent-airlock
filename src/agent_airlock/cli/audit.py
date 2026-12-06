@@ -157,6 +157,9 @@ def render_table(summary: dict[str, Any]) -> str:
         _rows("Approver answers by verdict", approvals["by_verdict"]),
         _rows("Approver answers by approver", approvals["by_approver"]),
         _rows("Tool origins", summary["tool_origins"]),
+        [f"Shadow refusals: {summary['shadow']['calls']} calls let through and recorded"],
+        _rows("Shadow refusals by reason", summary["shadow"]["by_block_reason"]),
+        _rows("Shadow refusals by step", summary["shadow"]["by_layer"]),
     ]
     decision = summary.get("decision_log")
     if decision is not None:

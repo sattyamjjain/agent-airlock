@@ -141,6 +141,10 @@ class AirlockContext(Generic[T]):
     # claim, a standing grant), in the order they happened, for the audit and decision
     # records. Per call: never shared with the run or a with_metadata() clone.
     _approvals: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    # 0.13.0: what this call's gates would have refused but only recorded, in order: one
+    # {"layer", "block_reason", "rule_id", "policy_layer"} per refusal a shadow-mode policy,
+    # a shadow guard binding or a warn-mode guard let through. Per call, like _approvals.
+    _shadow_refusals: list[dict[str, Any]] = field(default_factory=list, repr=False)
     # V0.10.29: the rate tokens this call took at steps 2 and 2.1, given back when a later
     # gate or the approver refuses the call, or it is replayed, so only calls that run
     # spend one.

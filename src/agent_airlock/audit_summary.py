@@ -153,6 +153,10 @@ class _Tally:
         self.delegated = 0
         self.honeypot = 0
         self.replayed = 0
+        self.shadowed = 0
+        self.shadow_by_reason: Counter[str] = Counter()
+        self.shadow_by_rule: Counter[str] = Counter()
+        self.shadow_by_layer: Counter[str] = Counter()
 
     def add(self, record: Mapping[str, Any], when: datetime) -> None:
         self.first = when if self.first is None else min(self.first, when)
@@ -180,6 +184,21 @@ class _Tally:
             self.honeypot += 1
         if record.get("effect") == "replayed":
             self.replayed += 1
+        self._add_shadow(record.get("shadow_refusals"))
+
+    def _add_shadow(self, entries: Any) -> None:
+        """Count a record's shadow refusals (0.13.0): what its gates let through."""
+        if not isinstance(entries, list) or not entries:
+            return
+        self.shadowed += 1
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            self.shadow_by_reason[_text(entry.get("block_reason"))] += 1
+            if isinstance(entry.get("rule_id"), str):
+                self.shadow_by_rule[entry["rule_id"]] += 1
+            if isinstance(entry.get("layer"), str):
+                self.shadow_by_layer[entry["layer"]] += 1
 
     def _add_approvals(self, approvals: Any) -> None:
         if not isinstance(approvals, list):
@@ -227,6 +246,12 @@ class _Tally:
             "delegated_calls": self.delegated,
             "honeypot": self.honeypot,
             "replayed": self.replayed,
+            "shadow": {
+                "calls": self.shadowed,
+                "by_block_reason": dict(self.shadow_by_reason),
+                "by_rule": dict(self.shadow_by_rule),
+                "by_layer": dict(self.shadow_by_layer),
+            },
         }
 
 
@@ -254,6 +279,10 @@ def summarize_audit_log(path: str | Path, *, since: datetime | None = None) -> d
     - ``tool_origins``: records by ``tool_origin``.
     - ``delegated_calls``, ``honeypot``, ``replayed``: records with a delegation chain,
       answered with honeypot data, and answered with a replayed result.
+    - ``shadow`` (0.13.0): ``calls``, the records whose gates let a refusal through and only
+      recorded it (shadow mode, a shadow guard binding, a warn-mode guard), and over their
+      ``shadow_refusals`` entries ``by_block_reason``, ``by_rule`` and ``by_layer`` (the
+      call-path step, ``"2.78:guards"``). Those calls ran, so they count as allowed.
 
     Args:
         path: The audit log.

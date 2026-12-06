@@ -660,6 +660,14 @@ class SecurityPolicy:
     # defaults (id = its class name, every tool, enforce). A tuple, so freeze() and
     # narrow() share it as they share the other guards. EMPTY by default (no step 2.78).
     guards: tuple[GuardBinding, ...] = ()
+    # 0.13.0 shadow mode. "shadow" records what this policy's gates would refuse
+    # (AuditRecord.shadow_refusals, a "warn" decision entry, on_blocked with
+    # info["shadow"]=True) and lets the call run. Never shadowed: the steps before 2, the
+    # delegation ceiling (2.1), run-guard loops (2.3), the approval binding, at-most-once
+    # dispatch (6.5), a frozen policy that was changed, an approver's denial or timeout,
+    # an undecidable gate (policy_indeterminate), validation and the sandbox.
+    # "enforce" by default (no change in behaviour).
+    enforcement: Literal["enforce", "shadow"] = "enforce"
 
     # Parsed/cached values
     _time_windows: dict[str, TimeWindow] = field(default_factory=dict, repr=False)
@@ -690,8 +698,9 @@ class SecurityPolicy:
                 ``require_pq_key_exchange`` is not a bool (V0.11.0): the digest and the
                 delegation rules read it as one. Also when ``guards`` is not a list or
                 tuple, or holds something that is not a call guard (0.13.0).
-            ValueError: ``escalation_timeout_seconds`` is negative or NaN, or two
-                ``guards`` bindings share an id.
+            ValueError: ``escalation_timeout_seconds`` is negative or NaN, two
+                ``guards`` bindings share an id, or ``enforcement`` is not ``"enforce"``
+                or ``"shadow"``.
         """
         for name in ("allowed_tools", "denied_tools"):
             value = getattr(self, name)
@@ -709,6 +718,11 @@ class SecurityPolicy:
                 )
         # 0.13.0: a bare guard becomes a GuardBinding; an unbindable one raises TypeError.
         self.guards = normalize_bindings(self.guards)
+        if self.enforcement not in ("enforce", "shadow"):
+            raise ValueError(
+                f"SecurityPolicy.enforcement must be 'enforce' or 'shadow', not "
+                f"{self.enforcement!r}"
+            )
         if not isinstance(self.require_pq_key_exchange, bool):
             raise TypeError(
                 "SecurityPolicy.require_pq_key_exchange must be a bool, not "
@@ -1277,6 +1291,8 @@ class SecurityPolicy:
                 payload[name] = canonical_configuration(guard)
         if self.guards:
             payload["guards"] = [canonical_configuration(binding) for binding in self.guards]
+        if self.enforcement != "enforce":
+            payload["enforcement"] = self.enforcement
         return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def _compute_policy_digest(self) -> str:
