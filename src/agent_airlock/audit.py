@@ -151,6 +151,10 @@ class AuditRecord:
     # guard binding in shadow mode or a guard configured mode="warn". None when there was
     # none, so other records keep their bytes.
     shadow_refusals: list[dict[str, Any]] | None = None
+    # 0.15.0: the call's OpenTelemetry span, under AirlockConfig(telemetry="otel"), so a
+    # record and its trace can be joined. Recorded only for a traced call.
+    trace_id: str | None = None
+    span_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, excluding None values."""
@@ -343,6 +347,19 @@ class AuditLogger:
             shadow_refusals: Refusals the call's gates recorded instead of enforcing
                 (0.13.0). Recorded only when non-empty.
         """
+        from .telemetry import note_record
+
+        # Before the enabled check: a traced call's span reports its outcome whether or
+        # not an audit log is kept (0.15.0).
+        ids = note_record(
+            self,
+            blocked=blocked,
+            block_reason=block_reason,
+            rule_id=rule_id,
+            policy_layer=policy_layer,
+            honeypot=honeypot,
+            shadow_refusals=shadow_refusals,
+        )
         if not self.enabled or self.path is None:
             return
 
@@ -382,6 +399,8 @@ class AuditLogger:
             tool_definition_digest=tool_definition_digest,
             delegation_chain=list(delegation_chain) if delegation_chain else None,
             shadow_refusals=[dict(entry) for entry in shadow_refusals] if shadow_refusals else None,
+            trace_id=ids["trace_id"] if ids else None,
+            span_id=ids["span_id"] if ids else None,
         )
 
         self._write_record(record)

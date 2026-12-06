@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -325,54 +325,48 @@ class TestBaselineMode:
 
 class TestOtelEmission:
     def test_block_path_sets_attributes_on_current_span(self) -> None:
-        """When a span is available, the guard records its decision on it."""
-        from agent_airlock import observability
+        """The guard records its decision on whatever span is current (0.15.0: until
+        then it asked the observability provider's tracer for a get_current_span method,
+        which no real tracer has, and this test only passed against a fake one)."""
+        pytest.importorskip("opentelemetry.sdk.trace")
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+            InMemorySpanExporter,
+        )
 
-        fake_span = MagicMock()
-        fake_span.set_attribute = MagicMock()
-        fake_tracer = MagicMock()
-        fake_tracer.get_current_span = MagicMock(return_value=fake_span)
-        fake_provider = MagicMock()
-        fake_provider._tracer = fake_tracer
-
+        exporter = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
         g = SequenceGuard(
             mode="declared",
             dag={ENTRY_SENTINEL: {"read"}, "read": {"write"}},
         )
         g.record_and_check(session_key="ag1", tool_name="read", args=(), kwargs={})
-        with patch.object(observability, "get_provider", return_value=fake_provider):
+        with provider.get_tracer("test").start_as_current_span("call"):
             with pytest.raises(SequenceViolation):
                 g.record_and_check(session_key="ag1", tool_name="delete", args=(), kwargs={})
 
-        # Check the canonical attributes were set.
-        called_keys = {c.args[0] for c in fake_span.set_attribute.call_args_list}
+        (span,) = exporter.get_finished_spans()
+        called_keys = set(span.attributes or {})
         assert "airlock.sequence_guard.mode" in called_keys
         assert "airlock.sequence_guard.from_tool" in called_keys
         assert "airlock.sequence_guard.to_tool" in called_keys
         assert "airlock.sequence_guard.session_key" in called_keys
 
     def test_otel_failure_is_swallowed(self) -> None:
-        """Telemetry failure must never break enforcement."""
-        from agent_airlock import observability
-
-        fake_provider = MagicMock()
-        # Accessing _tracer raises — simulates a broken provider.
-        type(fake_provider)._tracer = property(
-            lambda _self: (_ for _ in ()).throw(RuntimeError("otel broken"))
-        )
+        """Telemetry failure must never break enforcement: a current-span lookup that
+        raises still leaves the violation raised."""
+        pytest.importorskip("opentelemetry.trace")
+        from opentelemetry import trace
 
         g = SequenceGuard(
             mode="declared",
             dag={ENTRY_SENTINEL: {"read"}},
         )
-        with patch.object(observability, "get_provider", return_value=fake_provider):
+        with patch.object(trace, "get_current_span", side_effect=RuntimeError("otel broken")):
             with pytest.raises(SequenceViolation):
                 g.record_and_check(session_key="ag1", tool_name="delete", args=(), kwargs={})
-
-
-# ---------------------------------------------------------------------------
-# Thread safety smoke
-# ---------------------------------------------------------------------------
 
 
 class TestThreadSafety:

@@ -211,20 +211,22 @@ Both paths use the same `@Airlock()` decorator. **Adapter-shipped** means a modu
 package handles the framework's glue (signature preservation, tool-registry rewrites,
 request shapes, approvals); **example-only** means the plain decorator works.
 
-**Adapter-shipped (16)** modules for 12 frameworks: LangChain (`integrations/langchain.py`),
+**Adapter-shipped (18)** modules for 14 frameworks: LangChain (`integrations/langchain.py`),
 LangGraph (`integrations/langgraph.py` at the ToolNode, `integrations/langgraph_toolnode_compat.py`),
 OpenAI Agents SDK (`integrations/openai_guardrails.py`, `integrations/openai_agents.py`),
 Anthropic Messages API (`integrations/anthropic.py`),
-Anthropic Claude Agent SDK (`integrations/anthropic_claude_agent_sdk.py`, v0.6.1+),
+Anthropic Claude Agent SDK (`integrations/anthropic_claude_agent_sdk.py`),
 smolagents (`integrations/smolagents_wrapper.py`),
 Gemini 3 Agent Mode (`integrations/gemini3_tool_shape_adapter.py`),
 GPT-5.5 (`integrations/gpt5_5_tool_shape_adapter.py`),
-PydanticAI (`integrations/pydantic_ai.py`, `integrations/pydantic_ai_approvals.py`, v0.7.1+),
-CrewAI (`integrations/crewai.py`, v0.7.2+),
-Google ADK (`integrations/google_adk.py`, `integrations/google_adk_plugin.py`, v0.9.0+),
+PydanticAI (`integrations/pydantic_ai.py`, `integrations/pydantic_ai_approvals.py`),
+CrewAI (`integrations/crewai.py`),
+Google ADK (`integrations/google_adk.py`, `integrations/google_adk_plugin.py`),
+Strands Agents (`integrations/strands_agents.py`),
+Microsoft Agent Framework (`integrations/microsoft_agent_framework.py`),
 FastMCP (`agent_airlock/mcp/`).
 
-**Example-only (2):** AutoGen, LlamaIndex — decorator-compatible without an adapter.
+**Example-only (1):** LlamaIndex, decorator-compatible without an adapter.
 
 <details>
 <summary><b>Every framework: adapter, doc and runnable example</b></summary>
@@ -242,11 +244,12 @@ FastMCP (`agent_airlock/mcp/`).
 | Gemini 3 | [adapter](./src/agent_airlock/integrations/gemini3_tool_shape_adapter.py) | `function_call` carrier + `thought_signature` redaction |
 | GPT-5.5 | [adapter](./src/agent_airlock/integrations/gpt5_5_tool_shape_adapter.py) | `gpt_5_5_spud_agent_defaults` preset |
 | FastMCP | [adapter](./src/agent_airlock/mcp/__init__.py) · [example](./examples/fastmcp_integration.py) | `@secure_tool` decorator |
-| PydanticAI | [adapter](./src/agent_airlock/integrations/pydantic_ai.py) · [doc](./docs/integrations/pydantic-ai.md) · [example](./examples/pydanticai_integration.py) | `wrap_agent(agent, policy=...)`; output hook on 1.x only |
+| PydanticAI | [adapter](./src/agent_airlock/integrations/pydantic_ai.py) · [doc](./docs/integrations/pydantic-ai.md) · [example](./examples/pydanticai_integration.py) | `wrap_agent(agent, policy=...)` |
 | CrewAI | [adapter](./src/agent_airlock/integrations/crewai.py) · [doc](./docs/integrations/crewai.md) · [example](./examples/crewai_integration.py) | `wrap_crew(crew, policy=...)` + task-level tool overrides |
 | Google ADK | [adapter](./src/agent_airlock/integrations/google_adk.py) · [doc](./docs/integrations/google-adk.md) · [example](./examples/google_adk_integration.py) | `wrap_agent(agent, policy)` + `tool_context` relaxation |
+| Strands | [doc](./docs/integrations/strands-agents.md) | hooks |
+| Agent Framework | [doc](./docs/integrations/microsoft-agent-framework.md) | middleware |
 | LlamaIndex | [example only](./examples/llamaindex_integration.py) | ReActAgent |
-| AutoGen | [example only](./examples/autogen_integration.py) | ConversableAgent |
 
 </details>
 
@@ -312,7 +315,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 | Metric | Value | | Detail |
 |---|---|---|---|
 | **Policy decision** | ~3µs p50 | | the policy or guard check alone (block-rate run), not a whole `@Airlock` call |
-| **Framework integrations** | 14 | | [see above](#framework-support) |
+| **Framework integrations** | 15 | | [see above](#framework-support) |
 | **Core dependencies** | 0 | | beyond Pydantic; everything else is an opt-in extra |
 
 ## How numbers are reported here

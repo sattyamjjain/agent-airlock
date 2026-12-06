@@ -10,29 +10,14 @@ from agent_airlock import Airlock
 
 ### Signature
 
-```python
-class Airlock:
-    def __init__(
-        self,
-        *,
-        sandbox: bool = False,
-        sandbox_required: bool = False,
-        config: AirlockConfig | None = None,
-        policy: SecurityPolicy | Callable[[AirlockContext], SecurityPolicy | None] | None = None,
-        return_dict: bool = False,
-    ) -> None:
-        """
-        Args:
-            sandbox: If True, execute the function in an E2B sandbox.
-            sandbox_required: If True and sandbox=True, refuse the call instead of
-                falling back to local execution when E2B is unavailable.
-            config: Configuration options. Uses DEFAULT_CONFIG if not provided.
-            policy: Security policy (RBAC, rate limits, time restrictions), or a
-                callable that takes an AirlockContext and returns one.
-            return_dict: If True, a successful call returns the AirlockResponse dict
-                too; if False (default), it returns the raw result.
-        """
-```
+Generated from the source at build time, so it cannot drift from the code.
+
+::: agent_airlock.core.Airlock
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 These five are the only constructor arguments. All are keyword-only, and the decorator is
 always called: `@Airlock()`, not `@Airlock`. Unknown-argument handling, output sanitization

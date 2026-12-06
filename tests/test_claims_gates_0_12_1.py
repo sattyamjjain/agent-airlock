@@ -84,17 +84,25 @@ class TestTheSemconvPageNamesWhatTheCodeEmits:
         documented = set(
             re.findall(r"`(airlock\.[a-z_][a-z0-9_.]*[a-z0-9_])`", SEMCONV.read_text())
         )
-        emitted = (SRC / "audit_otel.py").read_text() + (SRC / "observability.py").read_text()
+        emitted = "".join(
+            (SRC / name).read_text()
+            for name in ("audit_otel.py", "observability.py", "telemetry.py", "sequence_guard.py")
+        )
         missing = sorted(name for name in documented if f'"{name}"' not in emitted)
         assert documented, "the page documents no airlock.* attribute"
         assert not missing, f"semconv.md documents names no emitter sets: {missing}"
 
     def test_it_promises_no_gen_ai_attribute_the_code_does_not_set(self) -> None:
-        src = "".join(path.read_text() for path in SRC.rglob("*.py"))
+        # 0.15.0: the page lists exactly the attributes agent_airlock.telemetry sets.
+        from agent_airlock.telemetry import ATTRIBUTES, METRICS
+
         page = SEMCONV.read_text()
-        if "gen_ai." not in src:
-            assert not re.search(r"`gen_ai\.[a-z_.]+`", page)
-            assert "does not set any `gen_ai.*` attribute" in page
+        documented = set(re.findall(r"`((?:gen_ai|error)\.[a-z_.]+[a-z_])`", page))
+        assert documented == {name for name in ATTRIBUTES if name.startswith(("gen_ai.", "error."))}
+        for name in ATTRIBUTES:
+            assert f"`{name}`" in page, name
+        for name, _, _ in METRICS:
+            assert f"`{name}`" in page, name
 
 
 class TestSecurityMdStatesWhatTheCodeDoes:

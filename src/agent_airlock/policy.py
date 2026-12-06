@@ -750,7 +750,9 @@ class SecurityPolicy:
                 default ``default_deny=False`` admitted every tool). Also when
                 ``require_pq_key_exchange`` is not a bool (V0.11.0): the digest and the
                 delegation rules read it as one. Also when ``guards`` is not a list or
-                tuple, or holds something that is not a call guard (0.13.0).
+                tuple, or holds something that is not a call guard (0.13.0). Also when
+                ``escalate_tools`` is not a mapping of pattern to reason (0.15.0): a list
+                was accepted and raised ``TypeError`` from the first call it matched.
             ValueError: ``escalation_timeout_seconds`` is negative or NaN, two
                 ``guards`` bindings share an id, or ``enforcement`` is not ``"enforce"``
                 or ``"shadow"``.
@@ -769,6 +771,14 @@ class SecurityPolicy:
                     f"SecurityPolicy.{name} must be a list or tuple of str, not "
                     f"{type(value).__name__}"
                 )
+        escalate = self.escalate_tools
+        if not isinstance(escalate, Mapping) or not all(
+            isinstance(key, str) and isinstance(value, str) for key, value in escalate.items()
+        ):
+            raise TypeError(
+                "SecurityPolicy.escalate_tools must map a tool pattern to the reason shown "
+                f"to the approver (dict[str, str]), not {type(escalate).__name__}"
+            )
         # 0.13.0: a bare guard becomes a GuardBinding; an unbindable one raises TypeError.
         self.guards = normalize_bindings(self.guards)
         if self.enforcement not in ("enforce", "shadow"):

@@ -132,6 +132,7 @@ class OTelAuditExporter:
         enabled: bool = True,
         redaction_policy: TraceRedactionPolicy | None = None,
         policy: SecurityPolicy | None = None,
+        tracer_provider: Any | None = None,
     ) -> None:
         """Initialize OTel exporter.
 
@@ -148,6 +149,9 @@ class OTelAuditExporter:
                 preserves prior behavior exactly.
             policy: The policy whose ``trace_redaction`` applies when ``redaction_policy``
                 is None (v0.10.36; until then nothing read that field).
+            tracer_provider: The OpenTelemetry tracer provider to export through (0.15.0).
+                Without it, an ``endpoint`` gets a provider of the exporter's own, and
+                otherwise the global one is used; the global provider is never set.
         """
         if redaction_policy is None and policy is not None:
             redaction_policy = policy.trace_redaction
@@ -156,54 +160,58 @@ class OTelAuditExporter:
         self.enabled = enabled
         self.redaction_policy = redaction_policy
         self._tracer: Tracer | None = None
+        self._tracer_provider = tracer_provider
+        self._provider: Any | None = None
         self._initialized = False
 
     def _init_tracer(self) -> None:
-        """Lazily initialize the OTel tracer."""
+        """Lazily pick the tracer: ``tracer_provider``'s if one was given, a private SDK
+        provider exporting to ``endpoint`` if one was named, else the global API tracer.
+
+        The global provider is never set (until 0.15.0 this replaced the application's
+        own provider, and failed once one was set): the application owns it."""
         if self._initialized or not self.enabled:
             return
-
         try:
             from opentelemetry import trace
-            from opentelemetry.sdk.resources import Resource
-            from opentelemetry.sdk.trace import TracerProvider
-            from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-            # Set up resource
-            resource = Resource.create({"service.name": self.service_name})
-            provider = TracerProvider(resource=resource)
-
-            # Add exporter if endpoint specified
-            if self.endpoint:
-                try:
-                    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-                        OTLPSpanExporter,
-                    )
-
-                    exporter = OTLPSpanExporter(endpoint=self.endpoint)
-                    provider.add_span_processor(BatchSpanProcessor(exporter))
-                except ImportError:
-                    logger.warning(
-                        "otel_grpc_exporter_not_installed",
-                        hint="Install opentelemetry-exporter-otlp-proto-grpc",
-                    )
-
-            trace.set_tracer_provider(provider)
-            self._tracer = trace.get_tracer("agent-airlock")
-            self._initialized = True
-
-            logger.info(
-                "otel_audit_initialized",
-                endpoint=self.endpoint,
-                service_name=self.service_name,
-            )
-
         except ImportError:
             logger.warning(
                 "opentelemetry_not_installed",
-                hint="Install opentelemetry-api and opentelemetry-sdk for OTel support",
+                hint='Install the OpenTelemetry API: pip install "agent-airlock[otel]"',
             )
             self.enabled = False
+            return
+        provider = self._tracer_provider
+        if provider is None and self.endpoint:
+            provider = self._private_provider()
+        self._provider = provider
+        self._tracer = (
+            provider.get_tracer("agent-airlock")
+            if provider is not None
+            else trace.get_tracer("agent-airlock")
+        )
+        self._initialized = True
+        logger.info(
+            "otel_audit_initialized", endpoint=self.endpoint, service_name=self.service_name
+        )
+
+    def _private_provider(self) -> Any:
+        """An SDK provider of this exporter's own, sending to ``endpoint`` over OTLP gRPC;
+        None (the global tracer is used) when the SDK or the exporter is missing."""
+        try:
+            from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+            from opentelemetry.sdk.resources import Resource
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.export import BatchSpanProcessor
+        except ImportError:
+            logger.warning(
+                "otel_grpc_exporter_not_installed",
+                hint="Install opentelemetry-sdk and opentelemetry-exporter-otlp-proto-grpc",
+            )
+            return None
+        provider = TracerProvider(resource=Resource.create({"service.name": self.service_name}))
+        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=self.endpoint)))
+        return provider
 
     def export(self, record: EnhancedAuditRecord) -> None:
         """Export an audit record as an OTel span.
@@ -261,10 +269,10 @@ class OTelAuditExporter:
         try:
             from opentelemetry.trace import StatusCode
 
-            # The span name carries the tool name too, so it is taken from the redacted
-            # record like every attribute.
-            span_tool = value("tool_name", record.tool_name)
-            with self._tracer.start_span(f"airlock.{span_tool}") as span:
+            # One span name for every record (0.15.0; it was ``airlock.<tool>``, a name per
+            # tool, which put the tool's name outside the redacted attributes): the tool is
+            # the airlock.tool_name attribute, taken from the redacted record.
+            with self._tracer.start_span("airlock.tool_call") as span:
                 if watermark_token:
                     span.set_attribute("airlock.trace_redacted", True)
                     span.set_attribute("airlock.watermark.scheme", "redact-hmac-v1")
@@ -361,7 +369,7 @@ class OTelAuditExporter:
         try:
             from opentelemetry import trace
 
-            provider = trace.get_tracer_provider()
+            provider = self._provider if self._provider is not None else trace.get_tracer_provider()
             if hasattr(provider, "force_flush"):
                 provider.force_flush()
         except Exception as e:

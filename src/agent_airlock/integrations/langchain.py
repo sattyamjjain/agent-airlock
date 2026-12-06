@@ -322,13 +322,10 @@ def create_secure_tool(
     tool_name = name or func.__name__
     airlock = Airlock(config=config, policy=policy, sandbox=sandbox)
     secured = _guard(func, name=tool_name, airlock=airlock, settings=(policy, config, sandbox))
-    callable_kind = "coroutine" if inspect.iscoroutinefunction(secured) else "func"
-
-    return StructuredTool.from_function(
-        name=tool_name,
-        description=description or func.__doc__ or "No description",
-        **{callable_kind: secured},
-    )
+    summary = description or func.__doc__ or "No description"
+    if inspect.iscoroutinefunction(secured):
+        return StructuredTool.from_function(name=tool_name, description=summary, coroutine=secured)
+    return StructuredTool.from_function(name=tool_name, description=summary, func=secured)
 
 
 class SecureToolkit:

@@ -24,7 +24,9 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   WebSocket origin hijack, task lifecycle, handle trust
 - Framework adapters (the README's gated list, `_ADAPTER_SHIPPED_MODULES` in
   `tests/test_readme_framework_claims.py`): FastMCP, LangChain/LangGraph, Anthropic Messages
-  and Claude Agent SDK, OpenAI, Gemini, PydanticAI, CrewAI, smolagents, Google ADK; plus two
+  and Claude Agent SDK, OpenAI, Gemini, PydanticAI, CrewAI, smolagents, Google ADK, and
+  (0.15.0, hook and middleware adapters that wrap no tool) Strands Agents and Microsoft
+  Agent Framework; plus two
   user-invoked gates that wrap no tool, the Managed Agents `ManagedAgentToolGate` and the
   Model Armor scanner
 - Fleet-wide kill switch, checked before any other gate: one signed broadcast freezes; a
@@ -129,7 +131,11 @@ src/agent_airlock/
 │                  guard by reference, `SecurityPolicy._share_state`; it follows a
 │                  `PolicyFile`'s `[airlock]` table across reloads, `_refresh_config`, and
 │                  `checks_paths()` tells the hook adapters whether to anchor relative
-│                  paths), schema.py (wire models),
+│                  paths; `keep_audit_path=True` (0.15.0) keeps the config's audit path for
+│                  the in-process adapters, `defer_to_host=False` (0.15.0) refuses an
+│                  escalation with no approver instead of answering ask, and `state_dir`
+│                  is created only when read),
+│                  schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
 │                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
 │                  agent; each docstring cites the host docs it follows; built-in tool
@@ -144,9 +150,26 @@ src/agent_airlock/
 │                conversation.py, runtime/; circuit_breaker.py and retry.py are
 │                exported helpers, not part of the @Airlock call path. In runtime/, only
 │                startup_hooks.py is on it (step 0.5)
+├── telemetry.py   OpenTelemetry for every call (0.15.0, AirlockConfig(telemetry="otel")):
+│                  the decorator's outer shell opens an `execute_tool {tool}` span around
+│                  the call body (_sync_call / _async_call), note_call reads identity after
+│                  step 2, and AuditLogger.log reports the outcome (note_record, before its
+│                  enabled check) and writes trace_id / span_id into the record;
+│                  current_trace_ids() gives the span in progress, and core._decision_details
+│                  puts the same two ids in a decision-log entry (an untraced entry is
+│                  unchanged). Only the logger of the call that opened the span reports to
+│                  it (`tool_call(owner=audit_logger)`), and an untraced guarded call nested
+│                  in a traced one runs `shielded()`, so neither writes into the outer span;
+│                  `airlock.decision` is `error` / `unknown` when the call wrote no record.
+│                  API only; never sets a provider; every failure is suppressed (telemetry
+│                  never decides a call) and the first one per process logged
+│                  (`telemetry_failed`). ATTRIBUTES / METRICS are what docs/observability/
+│                  semconv.md must list (a test holds them together)
 ├── SANITIZE     sanitizer.py, hidden_html.py, audit.py, audit_otel.py, observability.py,
 │                cost_tracking.py, trace_redaction.py, audit_summary.py (0.12.0: the
-│                tolerant audit-log reader behind `airlock audit summarize`)
+│                tolerant audit-log reader behind `airlock audit summarize`),
+│                siem.py (0.15.0: OCSF 1.10.0 / ASIM AgentEvent mapper behind
+│                `airlock audit export --format ocsf|asim`)
 ├── VACCINE      filesystem.py, network.py, honeypot.py, vaccine.py,
 │                camouflage_resistant.py, ssrf_egress_guard.py, sequence_guard.py,
 │                action_contradiction_gate.py, tool_output_trust_guard.py,

@@ -76,6 +76,7 @@ jobs:
           python -c "import fastmcp; print('fastmcp', fastmcp.__version__)"
           python -c "import cryptography; print('cryptography', cryptography.__version__)"
           python -c "import duckdb; print('duckdb', duckdb.__version__)"
+          python -c "import opentelemetry.sdk.trace; from importlib.metadata import version; print('opentelemetry-sdk', version('opentelemetry-sdk'))"
           set -o pipefail
           pytest tests/test_redis_rate_limit.py tests/kill_switch/test_kill_switch_wiring.py \
             tests/scan/test_mcp_tool_annotations.py \
@@ -89,6 +90,7 @@ jobs:
             tests/test_fail_open_audit_0_11_0.py \
             tests/attest/test_mldsa_signer.py \
             tests/test_audit_attribution_0_12_0.py \
+            tests/test_telemetry_0_15_0.py \
             -rs --no-cov | tee extra-backed-tests.log
           sed -E 's/\x1b\[[0-9;]*m//g' extra-backed-tests.log > extra-backed-tests.plain.log
           grep -qE '^=+ [0-9]+ passed(, [0-9]+ deselected)?(, [0-9]+ warnings?)? in ' extra-backed-tests.plain.log || {
@@ -162,6 +164,80 @@ jobs:
   # explicitly here — without it DockerBackend.is_available() is False and every
   # one of them skips.
   # ---------------------------------------------------------------------------
+  integrations:
+    # 0.15.0: the real-SDK adapter tests. Each entry installs one SDK (the newest release
+    # its extra or pin allows) and runs the tests that drive the adapter through that SDK's
+    # own call path. Until 0.15.0 no job installed an agent SDK, so these tests skipped in
+    # every run and an SDK release that broke an adapter (PydanticAI 2.x removing
+    # output_validate) was found by hand. The summary must report passes only: an
+    # importorskip turns a missing SDK into a skip, which fails the step. Not a required
+    # check: an upstream release can break an entry without any change here, and the red
+    # entry names the SDK to look at.
+    name: integrations (${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: pydantic-ai
+            extras: ".[dev,pydantic-ai]"
+            tests: tests/integrations/real_sdk/test_pydantic_ai.py
+          - sdk: strands
+            extras: ".[dev,strands]"
+            tests: tests/integrations/real_sdk/test_strands_agents.py
+          - sdk: agent-framework
+            extras: ".[dev,agent-framework]"
+            tests: tests/integrations/real_sdk/test_microsoft_agent_framework.py
+          - sdk: claude-agent
+            extras: ".[dev,claude-agent]"
+            tests: tests/integrations/real_sdk/test_claude_agent_sdk.py
+          - sdk: google-adk
+            extras: ".[dev,google-adk]"
+            tests: tests/integrations/test_google_adk_adapter.py
+          - sdk: crewai
+            extras: ".[dev,crewai]"
+            tests: tests/integrations/real_sdk/test_crewai.py tests/test_framework_integrations_extended.py::TestCrewAIIntegration
+          - sdk: smolagents
+            extras: ".[dev]"
+            packages: smolagents
+            tests: tests/test_framework_integrations_extended.py::TestSmolagentsIntegration
+          - sdk: llama-index
+            extras: ".[dev]"
+            packages: llama-index-core
+            tests: tests/test_framework_integrations_extended.py::TestLlamaIndexIntegration
+          - sdk: openai-agents
+            extras: ".[dev]"
+            packages: openai-agents
+            tests: tests/test_call_path_0_10_28.py::TestTheOpenAIAgentsSDK
+          - sdk: anthropic
+            extras: ".[dev]"
+            packages: anthropic
+            tests: tests/test_framework_integrations_extended.py::TestAnthropicIntegration
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install the package and ${{ matrix.sdk }}
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
+          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic' || true
+
+      - name: Run the real-SDK tests, failing on any skip
+        run: |
+          set -o pipefail
+          pytest ${{ matrix.tests }} -rs --no-cov -p no:cacheprovider | tee sdk-tests.log
+          sed -E 's/\x1b\[[0-9;]*m//g' sdk-tests.log > sdk-tests.plain.log
+          grep -qE '^=+ [0-9]+ passed(, [0-9]+ warnings?)? in ' sdk-tests.plain.log || {
+            echo "::error::a ${{ matrix.sdk }} test did not pass (skipped, xfailed or none ran); see the short test summary above"
+            exit 1
+          }
+
   docker-sandbox:
     runs-on: ubuntu-latest
     steps:

@@ -102,7 +102,7 @@ from ._tool_proxy import already_guarded, mark_guarded
 logger = structlog.get_logger("agent-airlock.integrations.google_adk")
 
 
-SUPPORTED_GOOGLE_ADK_VERSIONS: tuple[str, ...] = ("2.9.0",)
+SUPPORTED_GOOGLE_ADK_VERSIONS: tuple[str, ...] = ("2.9.0", "2.15.0")
 """ADK versions this adapter has been introspected and smoke-tested against.
 
 ``2.9.0`` (published 2026-09-10) is the release every structural fact in
@@ -114,6 +114,9 @@ A user on a different version gets a :class:`UserWarning` at
 ``wrap_agent`` time and **no hard failure** — the surface relied on is
 the ``tools`` list walk. Add to this tuple once a new release is
 verified.
+
+``2.15.0`` passes this adapter's whole test module, its real-ADK tests included, in CI's
+``integrations`` job (0.15.0).
 """
 
 ADK_INJECTED_PARAMS: frozenset[str] = frozenset({"tool_context", "input_stream"})

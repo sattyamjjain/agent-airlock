@@ -68,6 +68,7 @@ It does not terminate TLS: outbound connections are made by the host's HTTP clie
 | `agent_airlock.runtime.startup_hooks` | SHA-256 (`hashlib.sha256`) | SHA-256 of each startup hook file, so an allowlist entry pins the file's bytes. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.sanitizer` | HMAC-SHA-256 (`hmac.new`); OS CSPRNG (`secrets.token_bytes`) | The HASH masking strategy: an HMAC-SHA-256 tag of each masked value, under the caller's key or a random 32-byte key drawn per call. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.sequence_guard` | SHA-256 (`hashlib.sha256`) | SHA-256 of a call's argument shape. | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.siem` | SHA-256 (`hashlib.sha256`) | SHA-256 of an audit record's canonical JSON, the stable event id of its OCSF and ASIM exports (0.15.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.trace_redaction` | constant-time compare (`hmac.compare_digest`); HMAC-SHA-256 (`hmac.new`); SHA-256 (`hashlib.sha256`) | Tenant watermarks on redacted traces: a SHA-256 tenant fingerprint and an HMAC-SHA-256 over the trace, checked in constant time. | not Shor-exposed (symmetric or hash) |
 
 ## Legacy hashes

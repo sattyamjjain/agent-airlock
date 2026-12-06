@@ -65,6 +65,12 @@ dependencies = [
 logging = [
     "structlog>=24.0",
 ]
+# OpenTelemetry for every guarded call (0.15.0, AirlockConfig(telemetry="otel")): the API
+# only. The application installs and configures the SDK and its exporters; Airlock never
+# sets a provider. Install with: pip install "agent-airlock[otel]"
+otel = [
+    "opentelemetry-api>=1.30",
+]
 # AgentDojo prompt-injection benchmark harness (v0.8.43+, issue: AgentDojo wiring).
 # Install with: pip install "agent-airlock[bench]"
 # Pulls AgentDojo, used ONLY by benchmarks/agentdojo/. NEVER a core dependency —
@@ -195,11 +201,23 @@ crewai = [
 google-adk = [
     "google-adk>=2.0,<3.0",
 ]
+# AWS Strands Agents (0.15.0): AirlockStrandsHooks, a hook provider deciding every tool
+# call. The floor is the release the adapter was verified on by real agent runs.
+# Install with: pip install "agent-airlock[strands]"
+strands = [
+    "strands-agents>=1.65,<2.0",
+]
+# Microsoft Agent Framework (0.15.0): AirlockFunctionMiddleware, function middleware
+# deciding every tool call. The core package only; providers are separate packages.
+# Install with: pip install "agent-airlock[agent-framework]"
+agent-framework = [
+    "agent-framework-core>=1.26,<2.0",
+]
 # crewai is left out of [all] since 0.12.1: every crewai release from 1.14.4 holds a
 # dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
 # pydantic-ai with ten known advisories. Install agent-airlock[crewai] on its own.
 all = [
-    "agent-airlock[logging,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk]",
+    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk]",
 ]
 dev = [
     # pytest 9.2.0 (2026-10-27) dropped Node._nodeid, which pytest-benchmark 5.3.0 read in its
@@ -211,6 +229,10 @@ dev = [
     # 0.13.0: tests/presets/test_preset_schema_0_13_0.py holds the hand-written preset
     # validator to the shipped JSON Schema; the core stays free of a schema library.
     "jsonschema>=4.0",
+    # 0.15.0: the telemetry tests read spans and metrics through the SDK's in-memory
+    # exporter and reader; the package itself needs only the API ([otel]).
+    "opentelemetry-api>=1.30",
+    "opentelemetry-sdk>=1.30",
     "mypy>=1.8",
     "ruff>=0.2",
     # structlog is no longer a core dependency (v0.8.59+, moved to the [logging]
@@ -417,6 +439,10 @@ module = [
     "pydantic_ai.*",
     "crewai",
     "crewai.*",
+    "strands",
+    "strands.*",
+    "agent_framework",
+    "agent_framework.*",
     "modal",
     "modal.*",
 ]

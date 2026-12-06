@@ -80,6 +80,7 @@ from urllib.request import url2pathname
 
 from pydantic import BaseModel, ValidationError
 
+from . import telemetry as _telemetry
 from ._arg_walk import (
     MAX_DEPTH,
     ArgumentNestingError,
@@ -397,7 +398,9 @@ def _decision_details(
 
     ``attribution`` (V0.12.0, ``Airlock._attribution``) adds ``approvals``, ``tool_origin``,
     ``tool_definition_digest`` and ``delegation_chain``, each only when the call has it, so
-    the entry of a call with none of them, and its record hash, are as before.
+    the entry of a call with none of them, and its record hash, are as before. Under
+    ``telemetry="otel"`` (0.15.0) the entry names the call's ``trace_id`` and ``span_id``,
+    so it joins its span; an untraced call's entry is unchanged.
     """
     if policy is not None:
         policy_digest = policy._compute_policy_digest()
@@ -440,6 +443,9 @@ def _decision_details(
     for key, value in (attribution or {}).items():
         if value:
             details[key] = value
+    ids = _telemetry.current_trace_ids()
+    if ids:
+        details.update(ids)
     return details
 
 
@@ -3175,10 +3181,14 @@ class Airlock:
 
             return response.to_dict()
 
+        traced = self.config.telemetry == "otel"
+        if traced:
+            _telemetry.require_otel()
+
         if is_async:
-            # Async wrapper for async functions
-            @functools.wraps(func)
-            async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
+            # Async wrapper for async functions; the call itself is _async_call, so the
+            # 0.15.0 telemetry span can wrap every return path at once.
+            async def _async_call(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
                 func_name = func.__name__
                 (
                     cleaned_kwargs,
@@ -3188,6 +3198,8 @@ class Airlock:
                     budget_estimate,
                     resolved_policy,
                 ) = await self._drive_held_async(_pre_execution(func_name, args, dict(kwargs)))
+                if traced:
+                    _telemetry.note_call(context, resolved_policy)
                 # V0.10.29: the decision is in the log before the tool can run.
                 if self.config.decision_log is not None:
                     unrecorded = await asyncio.to_thread(
@@ -3402,11 +3414,20 @@ class Airlock:
 
                 return _effect_done(context, result, deferred=deferred)
 
+            @functools.wraps(func)
+            async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
+                if not traced:
+                    if not _telemetry.active():
+                        return await _async_call(*args, **kwargs)
+                    with _telemetry.shielded():  # nested in a traced call: not its record
+                        return await _async_call(*args, **kwargs)
+                with _telemetry.tool_call(func.__name__, owner=audit_logger):
+                    return await _async_call(*args, **kwargs)
+
             wrapper = async_wrapper
         else:
-            # Sync wrapper for sync functions
-            @functools.wraps(func)
-            def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
+            # Sync wrapper for sync functions; the call itself is _sync_call (as above).
+            def _sync_call(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
                 func_name = func.__name__
                 (
                     cleaned_kwargs,
@@ -3416,6 +3437,8 @@ class Airlock:
                     budget_estimate,
                     resolved_policy,
                 ) = self._drive_held(_pre_execution(func_name, args, dict(kwargs)))
+                if traced:
+                    _telemetry.note_call(context, resolved_policy)
                 # V0.10.29: the decision is in the log before the tool can run.
                 if self.config.decision_log is not None:
                     unrecorded = _decide(
@@ -3609,6 +3632,16 @@ class Airlock:
                     )
 
                 return _effect_done(context, result, deferred=deferred)
+
+            @functools.wraps(func)
+            def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
+                if not traced:
+                    if not _telemetry.active():
+                        return _sync_call(*args, **kwargs)
+                    with _telemetry.shielded():  # nested in a traced call: not its record
+                        return _sync_call(*args, **kwargs)
+                with _telemetry.tool_call(func.__name__, owner=audit_logger):
+                    return _sync_call(*args, **kwargs)
 
             wrapper = sync_wrapper
 

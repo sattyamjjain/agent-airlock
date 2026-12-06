@@ -1,0 +1,44 @@
+# agent-airlock
+
+> agent-airlock checks an AI agent's tool calls where they become code: strict argument validation against the tool's contract, a policy (allow and deny lists, identity, rate limits, escalation to a person), path, network, shell and secret checks, and output sanitization. It runs in-process as a Python decorator (`@Airlock`), in front of coding agents as a pre-tool-use hook, and as a local decision service. Apache-2.0; the installed core depends on Pydantic only.
+
+A refused call returns a structured response (`success: false`, `block_reason`, `fix_hints`) the model can read and correct, not an exception. agent-airlock does not detect prompt injection; it bounds what an injected call can do.
+
+## Start here
+
+- [Installation](https://sattyamjjain.github.io/agent-airlock/getting-started/installation/): install the package and its extras
+- [Quick start](https://sattyamjjain.github.io/agent-airlock/getting-started/quickstart/): guard a first tool with `@Airlock`
+- [Framework quickstarts](https://sattyamjjain.github.io/agent-airlock/getting-started/framework-quickstarts/): LangChain, the Anthropic Messages API, smolagents
+- [Architecture](https://sattyamjjain.github.io/agent-airlock/explanation/architecture/): the ordered checks every call goes through
+- [Threat model](https://sattyamjjain.github.io/agent-airlock/explanation/threat-model/): who is trusted with what, and which layer answers which threat
+- [Hardening guide](https://sattyamjjain.github.io/agent-airlock/security/hardening/): what to turn on, in order
+- [Limits](https://sattyamjjain.github.io/agent-airlock/security/limits/): what agent-airlock does not stop
+
+## Guides
+
+- [Policy engine](https://sattyamjjain.github.io/agent-airlock/guide/policy/): allow and deny lists, roles, rate limits, time windows, escalation
+- [Policy files](https://sattyamjjain.github.io/agent-airlock/guide/policy-file/): a policy in TOML or JSON, reloaded when it changes
+- [Shadow mode](https://sattyamjjain.github.io/agent-airlock/guide/shadow-mode/): record what a policy would refuse without enforcing it
+- [Call guards](https://sattyamjjain.github.io/agent-airlock/guide/guards/): guards and presets bound to a policy
+- [Argument roles](https://sattyamjjain.github.io/agent-airlock/guide/argument-roles/): mark arguments as paths, URLs, commands or free text
+- [Telemetry](https://sattyamjjain.github.io/agent-airlock/observability/telemetry/): an OpenTelemetry span and metrics per call
+
+## Coding agents and services
+
+- [Doors](https://sattyamjjain.github.io/agent-airlock/doors/): `airlock check`, `airlock serve` and coding-agent hooks
+- [Decision API](https://sattyamjjain.github.io/agent-airlock/doors/decision-api/): the `airlock.check/v1` request and `airlock.verdict/v1` answer
+- [Coding-agent hooks](https://sattyamjjain.github.io/agent-airlock/doors/hooks/): Claude Code, Codex, Copilot, Cursor and Gemini CLI, and what each can enforce
+
+## Reference
+
+- [Airlock decorator](https://sattyamjjain.github.io/agent-airlock/api/airlock/)
+- [Configuration](https://sattyamjjain.github.io/agent-airlock/api/config/)
+- [Policy](https://sattyamjjain.github.io/agent-airlock/api/policy/)
+- [OTel semantic conventions](https://sattyamjjain.github.io/agent-airlock/observability/semconv/)
+- [OCSF export](https://sattyamjjain.github.io/agent-airlock/observability/ocsf/) and [Sentinel ASIM](https://sattyamjjain.github.io/agent-airlock/observability/sentinel-asim/)
+- [CVE catalog](https://sattyamjjain.github.io/agent-airlock/cves/): the advisories each guard answers
+
+## Optional
+
+- [FAQ](https://sattyamjjain.github.io/agent-airlock/faq/)
+- [Changelog](https://sattyamjjain.github.io/agent-airlock/changelog/)

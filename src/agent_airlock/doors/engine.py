@@ -125,6 +125,14 @@ class DecisionEngine:
         agent_roles: The caller's roles, for a policy's role rules.
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
             enforce (the default), rather than drop the keyword.
+        defer_to_host: When the policy names no approver, grant an escalation provisionally
+            and answer ``ask`` so the host asks the person (the default, for a door). False
+            (0.15.0) leaves the policy as it is, so the escalation is refused and audited as
+            a refusal: for an in-process adapter that has no person to ask.
+        keep_audit_path: Leave the config's audit log where it says (0.15.0). A door moves
+            a default path into the state directory, since a hook's working directory is
+            not where its log belongs; an in-process framework adapter keeps it, as
+            ``@Airlock`` does.
         state_dir: Overrides :func:`default_state_dir`; the audit log and tool pins live here.
     """
 
@@ -137,12 +145,16 @@ class DecisionEngine:
         agent_roles: tuple[str, ...] = (),
         strict_contracts: bool = True,
         state_dir: Path | None = None,
+        keep_audit_path: bool = False,
+        defer_to_host: bool = True,
     ) -> None:
         self._source = policy
         self.agent_id = agent_id
         self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
-        self.state_dir = state_dir or default_state_dir()
+        self._keep_audit_path = keep_audit_path
+        self._defer_to_host = defer_to_host
+        self._state_dir = state_dir
         self._fixed_config = config is not None
         self._config_from: AirlockConfig | None = (
             None if self._fixed_config else self._file_config()
@@ -156,9 +168,17 @@ class DecisionEngine:
 
     # -- configuration ------------------------------------------------------------------
 
+    @property
+    def state_dir(self) -> Path:
+        """Where the audit log (for a door) and the tool pins live, created on first use:
+        an in-process adapter that keeps its audit path never creates it."""
+        if self._state_dir is None:
+            self._state_dir = default_state_dir()
+        return self._state_dir
+
     def _placed(self, config: AirlockConfig) -> AirlockConfig:
         """``config`` with its default audit log moved into the state directory."""
-        if config.audit_log_path is _DEFAULT_AUDIT_LOG_PATH:
+        if config.audit_log_path is _DEFAULT_AUDIT_LOG_PATH and not self._keep_audit_path:
             return dataclasses.replace(config, audit_log_path=self.state_dir / "audit.jsonl")
         return config
 
@@ -222,7 +242,7 @@ class DecisionEngine:
         defers to the host. One copy per source policy, sharing the source's runtime state
         by reference (``SecurityPolicy._share_state``), so a resolver that alternates
         between policies, or a reloaded one, never hands a call a fresh bucket."""
-        if source.approver is not None:
+        if source.approver is not None or not self._defer_to_host:
             return source
         with self._lock:
             entry = self._derived.get(id(source))

@@ -26,7 +26,8 @@ fixes all ten pydantic-ai and pydantic-ai-slim advisories PYSEC-2026-4275 to -42
 which have no 1.x fix. The adapter itself still works with 1.88.0 or later (the release
 that introduced the `output_validate` hook, PR pydantic/pydantic-ai#4859) if you install
 pydantic-ai yourself, but the extra will not install a version with known advisories.
-On 2.x that output hook cannot attach (PydanticAI 2.x removed `output_validate`).
+PydanticAI 2.x removed `output_validate`; since 0.15.0 the adapter registers its output
+sanitiser through 2.x's `Agent.output_validator` instead (until then it only warned).
 
 ## Quickstart
 
@@ -49,7 +50,7 @@ adapter.wrap_agent(agent, policy=STRICT_POLICY)
 # - the policy (a denied tool returns a blocked AirlockResponse instead of running)
 # - strict validation of the tool's declared parameters
 # - sanitization of each tool's output
-# - sanitization of the model's structured output, where output_validate exists (1.x)
+# - sanitization of the model's final output (output_validate on 1.x, output_validator on 2.x)
 result = agent.run_sync("What's the weather in Bangalore?")
 ```
 
@@ -92,9 +93,17 @@ result = agent.run_sync("What's the weather in Bangalore?")
    validated by agent-airlock. `PydanticAIAdapter(warn_on_unwrappable=False)`
    turns that warning off.
 
-3. **Attaches `output_validate`** (default `attach_output_validate=True`).
-   The hook runs `agent_airlock.sanitizer.sanitize_output` over the
-   model's structured output before it leaves the boundary.
+3. **Masks the final output** (default `attach_output_validate=True`), keeping its type:
+   through `output_validate` on 1.x and a function registered with
+   `Agent.output_validator` on 2.x (once per agent). A string is masked, a dict or list
+   value by value, and a pydantic model is dumped, masked and validated back into its own
+   class; a model whose masked dump no longer validates (a 16-digit card field holding
+   `**** **** **** 1111`) is withheld with `OutputWithheldError` rather than returned
+   unmasked. An agent with neither surface gets a `UserWarning`. The sanitiser runs where
+   PydanticAI runs output validators, on the final output: text streamed with
+   `stream_text(delta=True)`, the raw responses of `stream_responses()` and the run's
+   message history (`all_messages()`, `new_messages()`) keep the model's own text. Mask
+   those with a history processor of your own if they leave the process.
 
 4. **Pins `SUPPORTED_PYDANTIC_AI_VERSIONS`** (listed in the module) —
    running a version outside this set emits a `UserWarning` (no hard

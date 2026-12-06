@@ -124,6 +124,30 @@ vaccination in `../vaccine.py`; neither imports from here.
   reports a non-abort `CancelledError` to no hook (google/adk-python#7770), so `close()` and the
   guards' `max_sessions` LRUs are the backstop; test it with a runner stand-in that calls the hooks
   as `_exec_with_plugin` does.
+- **Hook adapters** (0.15.0, `strands_agents`, `microsoft_agent_framework`) wrap no tool.
+  A Strands hook provider (`AirlockStrandsHooks`, a duck-typed `HookProvider`) and Agent
+  Framework function middleware (`AirlockFunctionMiddleware`, built on the installed
+  `FunctionMiddleware` by the `__new__` trick `google_adk_plugin` uses, since the framework
+  categorises middleware by `isinstance`) see every call, MCP tools included, and decide it
+  through `_engine_hooks.ToolCallGate`: a `doors.engine.DecisionEngine` built with
+  `keep_audit_path=True` (the config's audit path; no state directory is created) and
+  `defer_to_host=False` unless the adapter can ask a person (Strands' `on_ask="interrupt"`),
+  so an escalation with no approver is refused and audited as a refusal rather than
+  recorded as a provisional grant. The tool's own JSON Schema is the contract (a key it
+  does not name is a ghost argument); a schema the adapter cannot read (`None`) refuses.
+  `ToolCallGate.record` audits what the engine's record does not show: a refusal the engine
+  never saw, a result withheld after the tool ran, a person's answer (approver
+  `strands-interrupt`). Strands binds an approval to the input digest it asked about (a
+  call changed while it waited is refused), keeps one run across an interrupt or a hook's
+  `resume` (`reset_run` only at a terminal end, a resolver asked with the run's context),
+  and masks a result's `content`, `structuredContent` and `metadata`. Agent Framework masks
+  a text item's text and `additional_properties` and any other item through its own
+  `to_dict` / `from_dict` (a `data` item's base64 left as is); it coerces arguments (lax
+  pydantic) before any middleware runs, and keeps an MCP tool's `CallToolResult` as an
+  unmasked host payload: the docs page says both. Order matters: Strands runs before-tool
+  callbacks in registration order and Agent Framework runs middleware outside in, so the
+  adapter goes after (inside) anything that changes a call. Real-SDK tests drive both
+  through a scripted model or chat client (`tests/integrations/real_sdk/`).
 - **`adapters/`** holds the commerce adapters, which satisfy the `CommerceAdapter` Protocol in
   `agent_commerce_caps.py` (contract in `docs/adapters.md`). **`scanners/`** defines a
   `Scanner` Protocol and registry; nothing under `src/` registers a scanner.
@@ -187,8 +211,9 @@ vaccination in `../vaccine.py`; neither imports from here.
   default `addopts` ignore it).
   Drive adapters with stub objects instead of installing the SDK; simulate a missing SDK by
   setting its `sys.modules` entry to `None`, and fake an installed one with stub modules,
-  seeding the parent of a dotted package (`google`) as well. No CI job installs an agent
-  SDK, so an `importorskip` on one is a skipped test there.
+  seeding the parent of a dotted package (`google`) as well. A real-SDK test goes under
+  `tests/integrations/real_sdk/` and into the matrix of CI's `integrations` job (0.15.0),
+  which installs that SDK and fails on a skip; the `test` job installs no agent SDK.
 - **A new framework adapter** also needs a row in `_ADAPTER_SHIPPED_MODULES`
   (`tests/test_readme_framework_claims.py`, kept by hand), the module named in the README's
   `Adapter-shipped (N)` paragraph with N bumped, and its doc page added to the `mkdocs.yml`
@@ -203,8 +228,9 @@ vaccination in `../vaccine.py`; neither imports from here.
 <!-- AUTO-MANAGED: dependencies -->
 ## Key Dependencies
 
-**External:** `claude_agent_sdk`, `crewai`, `pydantic_ai`, `google.adk` and `google.cloud`
-(Model Armor) each have a pyproject extra; `langchain_core` and `opentelemetry` have no
+**External:** `claude_agent_sdk`, `crewai`, `pydantic_ai`, `google.adk`, `google.cloud`
+(Model Armor), `strands` (`[strands]`) and `agent_framework` (`[agent-framework]`, 0.15.0)
+each have a pyproject extra; `langchain_core` and `opentelemetry` have no
 extra of their own (`opentelemetry-api` arrives transitively through `[mcp]`'s FastMCP).
 `anthropic` and `smolagents` are never imported: those modules use duck typing,
 `importlib.util.find_spec` or `importlib.metadata` probes instead. `langgraph` (`interrupt`),

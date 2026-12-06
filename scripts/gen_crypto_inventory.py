@@ -158,6 +158,10 @@ PURPOSE: dict[str, str] = {
         "airlock serve's bearer tokens: created from the OS CSPRNG (secrets.token_urlsafe) and "
         "compared in constant time (hmac.compare_digest) (0.14.0)."
     ),
+    "agent_airlock.siem": (
+        "SHA-256 of an audit record's canonical JSON, the stable event id of its OCSF and "
+        "ASIM exports (0.15.0)."
+    ),
     "agent_airlock.guards": (
         "SHA-256 of a guard's private settings, kept once per guard so the frozen policy "
         "digest records them (0.13.0)."

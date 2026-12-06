@@ -38,11 +38,17 @@ plugins:
   - mkdocstrings:
       handlers:
         python:
+          # src layout: read the package from source (griffe; nothing is imported).
+          paths: [src]
           options:
             docstring_style: google
-            show_source: true
+            show_source: false
             show_root_heading: true
             heading_level: 2
+            merge_init_into_class: true
+            separate_signature: true
+            show_signature_annotations: true
+            filters: ["!^_"]
 
 markdown_extensions:
   - pymdownx.highlight:
@@ -88,7 +94,13 @@ nav:
   - Getting Started:
     - Installation: getting-started/installation.md
     - Quick Start: getting-started/quickstart.md
+    - Framework quickstarts: getting-started/framework-quickstarts.md
     - Configuration: getting-started/configuration.md
+  - Explanation:
+    - Architecture: explanation/architecture.md
+    - Threat model: explanation/threat-model.md
+    - Hardening guide: security/hardening.md
+    - FAQ: faq.md
   - User Guide:
     - Core Concepts: guide/concepts.md
     - Validation: guide/validation.md
@@ -189,6 +201,7 @@ nav:
   - Benchmarks:
     - Overview: benchmarks/index.md
     - Cross-tool block rate: benchmarks/blockrate.md
+    - Per-call overhead: benchmarks/overhead.md
     - Guard-suite corpus: benchmarks/full-corpus.md
     - Multi-harness prompt injection: benchmarks/injection-multi-harness.md
     - Native MCP gateway head-to-head: benchmarks/vs-native-mcp-gateway.md
@@ -206,6 +219,8 @@ nav:
     - Claude Agent SDK: integrations/anthropic-claude-agent-sdk.md
     - Managed Agents: integrations/managed-agents.md
     - OpenAI Agents SDK: integrations/openai-agents.md
+    - Strands Agents: integrations/strands-agents.md
+    - Microsoft Agent Framework: integrations/microsoft-agent-framework.md
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
     - Claude Code plugin and skill: integrations/claude-code-plugin.md
     - agno: integrations/agno.md
@@ -215,6 +230,7 @@ nav:
     - Hook: cli/hook.md
     - Permission prompt: cli/permission-prompt.md
     - Audit summarize: cli/audit-summarize.md
+    - Audit export: cli/audit-export.md
     - Conformance export: cli/conformance-export.md
     - Kill switch: cli/kill-switch.md
     - Policy bundle lock: cli/policy-bundle-lock.md
@@ -229,6 +245,10 @@ nav:
     - Egress bench: cli/egress-bench.md
     - Attest layer contract: attest/layer-contract.md
   - Observability:
+    - Telemetry: observability/telemetry.md
+    - OCSF export: observability/ocsf.md
+    - Microsoft Sentinel (ASIM): observability/sentinel-asim.md
+    - Shipping to a SIEM: observability/collector-recipes.md
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
     - Best practices: SECURITY.md

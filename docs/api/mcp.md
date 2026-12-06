@@ -16,31 +16,14 @@ from agent_airlock.mcp import secure_tool
 
 ### Signature
 
-```python
-def secure_tool(
-    mcp: Any,
-    *,
-    sandbox: bool = False,
-    config: AirlockConfig | None = None,
-    policy: SecurityPolicy | None = None,
-    name: str | None = None,
-    description: str | None = None,
-) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """
-    Convenience decorator that combines @mcp.tool and @MCPAirlock.
+Generated from the source at build time, so it cannot drift from the code.
 
-    Args:
-        mcp: FastMCP instance
-        sandbox: Execute in E2B sandbox
-        config: Airlock configuration
-        policy: Security policy
-        name: Tool name (defaults to the function name)
-        description: Tool description (defaults to the docstring)
-
-    Returns:
-        Decorator that wraps the function and registers it with the server
-    """
-```
+::: agent_airlock.mcp.secure_tool
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 The decorator wraps the function in `MCPAirlock(report_progress=True)`, registers it with
 `mcp.tool()`, and returns what `mcp.tool()` returns: a `FunctionTool` on FastMCP 2.x, the
@@ -67,30 +50,14 @@ from agent_airlock.mcp import MCPAirlock
 
 ### Signature
 
-```python
-class MCPAirlock:
-    def __init__(
-        self,
-        *,
-        sandbox: bool = False,
-        config: AirlockConfig | None = None,
-        policy: SecurityPolicy | None = None,
-        report_progress: bool = False,
-    ) -> None:
-        """
-        MCP-specific Airlock decorator.
+Generated from the source at build time, so it cannot drift from the code.
 
-        Args:
-            sandbox: Execute in E2B sandbox
-            config: Airlock configuration
-            policy: Security policy
-            report_progress: Send a progress notification before and after
-                the call (see report_progress below)
-        """
-
-    def __call__(self, func: Callable[P, R]) -> Callable[P, R]:
-        """Apply Airlock to function."""
-```
+::: agent_airlock.mcp.MCPAirlock
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 It wraps the function in `Airlock(sandbox=..., config=..., policy=...)`. A blocked call
 raises FastMCP's `ToolError` carrying the refusal, on sync and async tools alike (see
@@ -120,30 +87,14 @@ from agent_airlock.mcp import create_secure_mcp_server
 
 ### Signature
 
-```python
-def create_secure_mcp_server(
-    name: str,
-    *,
-    config: AirlockConfig | None = None,
-    default_policy: SecurityPolicy | None = None,
-    pin_guard: ToolDefinitionPinGuard | None = None,  # V0.10.29
-) -> tuple[Any, Callable[..., Any]]:
-    """
-    Create a FastMCP server with pre-configured Airlock security.
+Generated from the source at build time, so it cannot drift from the code.
 
-    Args:
-        name: Server name
-        config: Default Airlock configuration
-        default_policy: Default security policy for all tools
-        pin_guard: Pins for the server's own tools
-
-    Returns:
-        Tuple of (FastMCP instance, secure_tool decorator)
-
-    Raises:
-        ImportError: If FastMCP is not installed
-    """
-```
+::: agent_airlock.mcp.create_secure_mcp_server
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 The returned decorator applies `secure_tool` with the server, `config` and `default_policy`.
 Use it bare (`@secure`) or with keyword overrides: `sandbox`, `policy` (replaces

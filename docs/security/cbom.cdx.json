@@ -377,6 +377,9 @@
             "location": "src/agent_airlock/sequence_guard.py"
           },
           {
+            "location": "src/agent_airlock/siem.py"
+          },
+          {
             "location": "src/agent_airlock/trace_redaction.py"
           }
         ]
