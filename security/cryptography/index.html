@@ -308,7 +308,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../presets/yaml-format/" class="md-tabs__link">
+        <a href="../../presets/attach/" class="md-tabs__link">
           
   
   
@@ -940,6 +940,90 @@
     
   
     Policy Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/policy-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/guards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Call guards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/shadow-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shadow mode
   
 
     
@@ -1802,6 +1886,34 @@
 
           </label>
           <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../presets/attach/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attaching presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
             
               
                 
@@ -4144,6 +4256,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/policy-check/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/attest-receipt/" class="md-nav__link">
         
   
@@ -5061,6 +5201,12 @@
 <td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>
+<td><code>agent_airlock.guards</code></td>
+<td>SHA-256 (<code>hashlib.sha256</code>)</td>
+<td>SHA-256 of a guard's private settings, kept once per guard so the frozen policy digest records them (0.13.0).</td>
+<td>not Shor-exposed (symmetric or hash)</td>
+</tr>
+<tr>
 <td><code>agent_airlock.handles</code></td>
 <td>OS CSPRNG (<code>secrets.token_hex</code>, <code>secrets.token_urlsafe</code>)</td>
 <td>Unguessable handle values and run ids.</td>
@@ -5190,6 +5336,12 @@
 <td><code>agent_airlock.policy_compiler.prompt</code></td>
 <td>SHA-256 (<code>hashlib.sha256</code>)</td>
 <td>SHA-256 of the compile prompt.</td>
+<td>not Shor-exposed (symmetric or hash)</td>
+</tr>
+<tr>
+<td><code>agent_airlock.policy_file</code></td>
+<td>SHA-256 (<code>hashlib.sha256</code>)</td>
+<td>SHA-256 of a policy file's bytes, reported with each load and check (0.13.0).</td>
 <td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>

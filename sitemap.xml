@@ -149,6 +149,10 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/policy-check/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/policy-compile-explain/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
@@ -269,11 +273,19 @@
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/guards/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/guide/mcp/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/guide/oauth-issuer/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/policy-file/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -294,6 +306,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/guide/sanitization/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/shadow-mode/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>
@@ -454,6 +470,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/policies/stainless-provenance-probe/</loc>
+         <lastmod>2026-12-06</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/presets/attach/</loc>
          <lastmod>2026-12-06</lastmod>
     </url>
     <url>

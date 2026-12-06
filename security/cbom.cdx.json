@@ -299,6 +299,9 @@
             "location": "src/agent_airlock/effect_guard.py"
           },
           {
+            "location": "src/agent_airlock/guards.py"
+          },
+          {
             "location": "src/agent_airlock/honeypot.py"
           },
           {
@@ -351,6 +354,9 @@
           },
           {
             "location": "src/agent_airlock/policy_compiler/prompt.py"
+          },
+          {
+            "location": "src/agent_airlock/policy_file.py"
           },
           {
             "location": "src/agent_airlock/runtime/startup_hooks.py"
