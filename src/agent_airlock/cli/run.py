@@ -26,6 +26,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from .._log import structlog
+
+logger = structlog.get_logger("agent-airlock.cli.run")
+
 #: How long the server gets to exit after the client closes its side.
 _EXIT_GRACE_SECONDS = 5.0
 
@@ -149,17 +153,35 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         child = subprocess.Popen(  # nosec B603 - argv checked above, never a shell
-            server_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, shell=False, bufsize=0
+            server_argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, shell=False
         )
     except OSError as exc:
         return fail(f"cannot start the server: {exc}")
-    return _serve(child, proxy, pump)
+    code = _serve(child, proxy, pump)
+    # The client-side thread may still be blocked reading stdin: leave without the
+    # interpreter's shutdown, which would abort on that thread's buffered reader.
+    with contextlib.suppress(OSError, ValueError):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    os._exit(code)
+
+
+def _exit_status(code: int) -> int:
+    """The server's exit status as a shell reports it: killed by signal N is 128 + N."""
+    return 128 - code if code < 0 else code
 
 
 def _serve(child: Any, proxy: Any, pump: Any) -> int:
-    """Pump both directions until the server exits; forward termination signals."""
+    """Pump both directions until the server exits; forward termination signals.
+
+    Returns the server's exit status (128 + N when signal N ended it), or 2 when the proxy
+    itself failed: a pump thread that dies, or a server that stopped reading its input.
+    """
     out = sys.stdout.buffer
     out_lock = threading.Lock()
+    failed = threading.Event()
+    done = threading.Event()
+    server_done = threading.Event()
 
     def to_client(data: bytes) -> None:
         with out_lock:
@@ -170,29 +192,50 @@ def _serve(child: Any, proxy: Any, pump: Any) -> int:
         try:
             child.stdin.write(data)
             child.stdin.flush()
-        except (BrokenPipeError, ValueError, OSError):
-            pass  # the server has gone; its exit ends the run
-
-    done = threading.Event()
-    server_done = threading.Event()
+        except (BrokenPipeError, ValueError, OSError) as exc:
+            # A request the server can no longer read: end the run rather than leave the
+            # client waiting on an answer that cannot come.
+            if not failed.is_set():
+                logger.error("mcp_run_server_unwritable", error=str(exc))
+            failed.set()
+            done.set()
 
     def client_side() -> None:
         try:
             pump(sys.stdin.buffer, proxy.from_client, to_server, to_client)
+        except BaseException as exc:  # noqa: BLE001 - reported, and the run ends with 2
+            logger.error("mcp_run_client_pump_failed", error_type=type(exc).__name__)
+            failed.set()
         finally:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, ValueError):
                 child.stdin.close()
             done.set()
 
     def server_side() -> None:
         try:
-            pump(child.stdout, lambda line: ([], proxy.from_server(line)), to_server, to_client)
+            pump(
+                child.stdout,
+                lambda line: ([], proxy.from_server(line)),
+                to_server,
+                to_client,
+                too_long=proxy.server_line_too_long,
+            )
+        except BaseException as exc:  # noqa: BLE001 - reported, and the run ends with 2
+            logger.error("mcp_run_server_pump_failed", error_type=type(exc).__name__)
+            failed.set()
         finally:
             server_done.set()
             done.set()
 
+    signals: list[int] = []
+
     def stop(signum: int, _frame: Any) -> None:
-        child.send_signal(signum)
+        signals.append(signum)
+        if len(signals) > 1:
+            child.kill()  # a second signal: stop now
+        else:
+            child.send_signal(signum)
+        done.set()
 
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
@@ -203,14 +246,23 @@ def _serve(child: Any, proxy: Any, pump: Any) -> int:
     writer = threading.Thread(target=client_side, name="airlock-run-client", daemon=True)
     reader.start()
     writer.start()
-    done.wait()  # the client closed its side, or the server closed its stdout
-    try:
-        code = int(child.wait(timeout=_EXIT_GRACE_SECONDS))
-    except subprocess.TimeoutExpired:
-        child.terminate()
-        code = int(child.wait())
+    done.wait()  # the client closed its side, the server its stdout, or a signal came
+    code = _reap(child)
     server_done.wait(timeout=_EXIT_GRACE_SECONDS)  # pass on what the server wrote last
-    return code
+    return 2 if failed.is_set() else _exit_status(code)
+
+
+def _reap(child: Any) -> int:
+    """The server's exit code: waited for, then terminated, then killed."""
+    for step in (None, child.terminate, child.kill):
+        if step is not None:
+            with contextlib.suppress(OSError):
+                step()
+        try:
+            return int(child.wait(timeout=_EXIT_GRACE_SECONDS))
+        except subprocess.TimeoutExpired:
+            continue
+    return int(child.wait())
 
 
 if __name__ == "__main__":  # pragma: no cover

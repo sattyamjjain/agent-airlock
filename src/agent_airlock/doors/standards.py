@@ -37,14 +37,20 @@ ACS carries no tool schema, and AuthZEN's resource need not: the schema is the r
 ``input_schema`` when it has one, else the shape the tool was first called with, pinned in
 the state directory as the hook adapters pin an MCP tool (a later call of another shape is
 refused until ``airlock hook pins approve`` takes it).
+
+The request's ``session_id``, ``tool_call_id`` and ``input_schema`` are the PEP's word, as
+on ``/v1/check``: the PEP holds the serve token, and the model writes none of them. A check
+that fails inside Airlock (an unreadable pin store, a tool name over 256 characters) is a
+refusal, ``decision: false`` or an ACS ``deny``, and is audited like every other refusal.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypeGuard
 
 from .._log import structlog
+from ..audit import AuditLogger
 from .engine import DecisionEngine
 from .pins import PinStore
 from .schema import Verdict
@@ -67,6 +73,8 @@ _INVALID_REQUEST = -32600
 _METHOD_NOT_FOUND = -32601
 _INVALID_PARAMS = -32602
 _UNSUPPORTED_VERSION = -32001
+#: The longest tool name a check request takes (``doors.schema.ToolSpec``).
+_MAX_NAME = 256
 
 
 class _BadRequest(ValueError):
@@ -88,33 +96,113 @@ def _schema_for(
     return schema
 
 
+def _checked_name(name: Any, what: str) -> str:
+    if not isinstance(name, str) or not name:
+        raise _BadRequest(f"{what} needs a name")
+    if len(name) > _MAX_NAME:
+        raise _BadRequest(f"{what} is over {_MAX_NAME} characters")
+    return name
+
+
+def _refusal(
+    engine: DecisionEngine,
+    tool: str,
+    text: str,
+    rule_id: str,
+    principal: str | None,
+    *,
+    block_reason: str = "policy_indeterminate",
+    hints: list[str] | None = None,
+) -> Verdict:
+    """A refusal the engine did not decide, audited as the engine's are. Never raises."""
+    config = engine.config
+    try:
+        AuditLogger(
+            config.audit_log_path if config.enable_audit_log else None, config.enable_audit_log
+        ).log(
+            tool,
+            blocked=True,
+            block_reason=block_reason,
+            agent_id=principal or engine.agent_id,
+            error=text,
+            rule_id=rule_id,
+            policy_layer="contract",
+        )
+    except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
+        logger.error("door_standard_unaudited", tool=tool, error_type=type(exc).__name__)
+    return Verdict(
+        request_id="standard",
+        decision="deny",
+        reason=text,
+        fix_hints=hints or [],
+        block_reason=block_reason,
+        rule_id=rule_id,
+        policy_layer="contract",
+        retryable=False,
+        input_digest="",
+    )
+
+
 def _decide(
     engine: DecisionEngine,
     *,
     host: str,
+    pin_prefix: str,
     tool: str,
-    schema: dict[str, Any] | None,
+    given_schema: Any,
     arguments: Mapping[str, Any],
     principal: str | None,
     session_id: Any = None,
     tool_call_id: Any = None,
     metadata: Mapping[str, Any] | None = None,
 ) -> Verdict:
-    if schema is None:
-        return Verdict(
-            request_id="standard",
-            decision="deny",
-            reason=(
+    """The verdict on one call. A failure inside Airlock is a refusal.
+
+    Raises:
+        _BadRequest: The request's own schema is not an object.
+    """
+    try:
+        schema = _schema_for(engine, f"{pin_prefix}:{tool}", given_schema, arguments)
+        if schema is None:
+            return _refusal(
+                engine,
+                tool,
                 f"AIRLOCK_BLOCK: '{tool}' was called with arguments its pinned shape does "
-                "not cover, so the call is refused"
-            ),
-            fix_hints=["The operator can review it with: airlock hook pins list"],
-            block_reason="validation_error",
-            rule_id="pin_pending",
-            policy_layer="contract",
-            retryable=False,
-            input_digest="",
+                "not cover, so the call is refused",
+                "pin_pending",
+                principal,
+                block_reason="validation_error",
+                hints=["The operator can review it with: airlock hook pins list"],
+            )
+        return _engine_check(
+            engine, host, tool, schema, arguments, principal, session_id, tool_call_id, metadata
         )
+    except _BadRequest:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a check that cannot finish refuses
+        logger.error(
+            "door_standard_failed", tool=tool, error_type=type(exc).__name__, error=str(exc)
+        )
+        return _refusal(
+            engine,
+            tool,
+            "AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
+            "standard_check_failed",
+            principal,
+        )
+
+
+def _engine_check(
+    engine: DecisionEngine,
+    host: str,
+    tool: str,
+    schema: dict[str, Any],
+    arguments: Mapping[str, Any],
+    principal: str | None,
+    session_id: Any,
+    tool_call_id: Any,
+    metadata: Mapping[str, Any] | None,
+) -> Verdict:
     context: dict[str, Any] = {"metadata": dict(metadata or {})}
     if isinstance(session_id, str) and session_id:
         context["session_id"] = session_id[:256]
@@ -141,6 +229,15 @@ def _verdict_context(verdict: Verdict) -> dict[str, Any]:
 # -- AuthZEN ------------------------------------------------------------------------------
 
 
+def _typed_entity(value: Any) -> TypeGuard[Mapping[str, Any]]:
+    """An AuthZEN subject or resource: an object with a string ``type`` and ``id``."""
+    return (
+        isinstance(value, Mapping)
+        and isinstance(value.get("type"), str)
+        and isinstance(value.get("id"), str)
+    )
+
+
 def _authzen_one(
     engine: DecisionEngine, request: Mapping[str, Any], principal: str | None
 ) -> dict[str, Any]:
@@ -150,35 +247,36 @@ def _authzen_one(
         subject = request.get("subject")
         action = request.get("action")
         resource = request.get("resource")
-        context = request.get("context") or {}
-        if not isinstance(subject, Mapping) or not isinstance(subject.get("id"), str):
+        context = request.get("context", {})
+        if not _typed_entity(subject):
             raise _BadRequest("subject needs a type and an id")
         if not isinstance(action, Mapping) or not isinstance(action.get("name"), str):
             raise _BadRequest("action needs a name")
-        if not isinstance(resource, Mapping) or not isinstance(resource.get("id"), str):
+        if not _typed_entity(resource):
             raise _BadRequest("resource needs a type and an id")
         if not isinstance(context, Mapping):
             raise _BadRequest("context must be an object")
+        tool = _checked_name(resource["id"], "resource.id")
         if action["name"] != "tools/call":
-            return {
-                "decision": False,
-                "context": {"reason": "Airlock decides the tools/call action only"},
-            }
-        if resource.get("type") != "tool":
-            return {"decision": False, "context": {"reason": "the resource type must be tool"}}
+            text = "AIRLOCK_BLOCK: Airlock decides the tools/call action only"
+            _refusal(engine, tool, text, "authzen_action", principal)
+            return {"decision": False, "context": {"reason": text}}
+        if resource["type"] != "tool":
+            text = "AIRLOCK_BLOCK: the resource type must be tool"
+            _refusal(engine, tool, text, "authzen_resource_type", principal)
+            return {"decision": False, "context": {"reason": text}}
         arguments = context.get("arguments", {})
         if not isinstance(arguments, Mapping):
             raise _BadRequest("context.arguments must be an object")
-        properties = resource.get("properties") or {}
+        properties = resource.get("properties", {})
         if not isinstance(properties, Mapping):
             raise _BadRequest("resource.properties must be an object")
-        tool = resource["id"]
-        schema = _schema_for(engine, f"authzen:{tool}", properties.get("input_schema"), arguments)
         verdict = _decide(
             engine,
             host="authzen",
+            pin_prefix="authzen",
             tool=tool,
-            schema=schema,
+            given_schema=properties.get("input_schema"),
             arguments=arguments,
             principal=principal,
             session_id=context.get("session_id"),
@@ -186,6 +284,7 @@ def _authzen_one(
             metadata={"authzen_subject": {"type": subject.get("type"), "id": subject["id"]}},
         )
     except _BadRequest as exc:
+        logger.warning("door_standard_bad_request", standard="authzen", error=str(exc))
         return {"decision": False, "context": {"error": {"status": 400, "message": str(exc)}}}
     applies = context.get("airlock_apply_updated_arguments") is True
     decision = verdict.decision == "allow" and (verdict.updated_arguments is None or applies)
@@ -224,7 +323,7 @@ def authzen_evaluations(
         return authzen_evaluation(engine, document, principal)
     if not isinstance(entries, list):
         return 400, {"error": "evaluations must be an array"}
-    options = document.get("options") or {}
+    options = document.get("options", {})
     semantic = (
         options.get("evaluations_semantic", "execute_all") if isinstance(options, Mapping) else None
     )
@@ -347,25 +446,38 @@ def acs_guardian(
     ):
         return 200, _rpc_error(request_id, _INVALID_PARAMS, 'each argument is {"value": ...}')
     arguments = {name: value["value"] for name, value in wrapped.items()}
-    name = tool["name"]
-    schema = _schema_for(engine, f"acs:{name}", tool.get("input_schema"), arguments)
-    verdict = _decide(
-        engine,
-        host="owasp-acs",
-        tool=name,
-        schema=schema,
-        arguments=arguments,
-        principal=principal,
-        session_id=metadata.get("session_id"),
-        tool_call_id=acs_request_id,
-        metadata={"acs_agent_id": metadata.get("agent_id")},
-    )
+    try:
+        name = _checked_name(tool["name"], "payload.tool.name")
+        verdict = _decide(
+            engine,
+            host="owasp-acs",
+            pin_prefix="acs",
+            tool=name,
+            given_schema=tool.get("input_schema"),
+            arguments=arguments,
+            principal=principal,
+            session_id=metadata.get("session_id"),
+            tool_call_id=acs_request_id,
+            metadata={"acs_agent_id": metadata.get("agent_id")},
+        )
+    except _BadRequest as exc:
+        return 200, _rpc_error(request_id, _INVALID_PARAMS, str(exc))
+    return 200, _acs_answer(request_id, acs_request_id, name, arguments, verdict)
+
+
+def _acs_answer(
+    request_id: Any,
+    acs_request_id: Any,
+    name: str,
+    arguments: Mapping[str, Any],
+    verdict: Verdict,
+) -> dict[str, Any]:
     reasoning_hints = "\n".join(f"- {hint}" for hint in verdict.fix_hints)
     if verdict.decision != "allow":
         reasoning = verdict.reason or "AIRLOCK_BLOCK: the call was refused"
         if reasoning_hints:
             reasoning += f"\nFix hints:\n{reasoning_hints}"
-        return 200, _acs_result(
+        return _acs_result(
             request_id, acs_request_id, "deny",
             reasoning=reasoning,
             reason_codes=[verdict.block_reason or "denied"],
@@ -373,16 +485,16 @@ def acs_guardian(
         )  # fmt: skip
     updated = verdict.updated_arguments
     if updated is None:
-        return 200, _acs_result(request_id, acs_request_id, "allow")
+        return _acs_result(request_id, acs_request_id, "allow")
     if set(updated) != set(arguments):
         dropped = sorted(set(arguments) - set(updated))
-        return 200, _acs_result(
+        return _acs_result(
             request_id, acs_request_id, "deny",
             reasoning=f"AIRLOCK_BLOCK: '{name}' was called with arguments its schema does not name: {', '.join(dropped)}",
             reason_codes=["unknown_arguments"],
         )  # fmt: skip
     overrides = {key: value for key, value in updated.items() if arguments.get(key) != value}
-    return 200, _acs_result(
+    return _acs_result(
         request_id, acs_request_id, "modify",
         reasoning="Airlock changed argument values before the call (a masked secret or a resolved path)",
         modifications={"parameter_overrides": overrides},

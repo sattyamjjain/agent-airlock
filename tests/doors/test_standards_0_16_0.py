@@ -244,3 +244,66 @@ class TestAcs:
         other = {**_acs("lookup", {}), "method": "steps/turnStart"}
         assert _call(door, "/v1/acs", other)[1]["error"]["code"] == -32601
         assert _call(door, "/v1/acs", [_acs("lookup", {})])[1]["error"]["code"] == -32600
+
+
+class TestAfterReview:
+    """Failures inside Airlock and malformed requests: refused, audited, never a 500 or a
+    ``true`` (0.16.0 review)."""
+
+    @pytest.mark.parametrize("context", [[], False, 0, ""])
+    def test_a_context_that_is_not_an_object_is_400(self, door: DoorServer, context: Any) -> None:
+        call = _evaluation("lookup", {"city": "Pune"})
+        call["context"] = context
+        assert _call(door, "/access/v1/evaluation", call)[0] == 400
+
+    def test_a_subject_or_resource_needs_a_type(self, door: DoorServer) -> None:
+        call = _evaluation("lookup", {"city": "Pune"})
+        del call["subject"]["type"]
+        assert _call(door, "/access/v1/evaluation", call)[0] == 400
+        other = _evaluation("lookup", {"city": "Pune"})
+        del other["resource"]["type"]
+        assert _call(door, "/access/v1/evaluation", other)[0] == 400
+
+    @pytest.mark.parametrize("name", ["", "x" * 300])
+    def test_a_tool_name_the_engine_cannot_take(self, door: DoorServer, name: str) -> None:
+        assert _call(door, "/access/v1/evaluation", _evaluation(name, {"city": "x"}))[0] == 400
+        acs = _call(door, "/v1/acs", _acs(name, {"city": "x"}, input_schema=SCHEMA))
+        assert acs[0] == 200 and acs[1]["error"]["code"] == -32602
+
+    def test_a_bad_entry_does_not_sink_the_batch(self, door: DoorServer) -> None:
+        base = _evaluation("lookup", {"city": "Pune"})
+        batch = {
+            "subject": base["subject"], "action": base["action"], "context": base["context"],
+            "evaluations": [{"resource": base["resource"]},
+                            {"resource": {**base["resource"], "id": "x" * 300}}],
+        }  # fmt: skip
+        status, body, _ = _call(door, "/access/v1/evaluations", batch)
+        assert status == 200 and [e["decision"] for e in body["evaluations"]] == [True, False]
+
+    def test_an_unreadable_pin_store_is_a_refusal(self, door: DoorServer) -> None:
+        pins = door.standards_engine.state_dir / "pins.json"
+        pins.parent.mkdir(parents=True, exist_ok=True)
+        pins.write_text("{not json")
+        pins.chmod(0o600)
+        call = _evaluation("lookup", {"city": "Pune"})
+        del call["resource"]["properties"]
+        status, body, _ = _call(door, "/access/v1/evaluation", call)
+        assert status == 200 and body["decision"] is False
+        acs = _call(door, "/v1/acs", _acs("lookup", {"city": "Pune"}))[1]["result"]
+        assert acs["decision"] == "deny" and acs["reason_codes"] == ["policy_indeterminate"]
+        log = door.standards_engine.config.audit_log_path
+        rules = [r.get("rule_id") for r in iter_audit_records(log)]
+        assert rules.count("standard_check_failed") == 2
+
+    def test_refusals_outside_the_engine_are_audited(self, door: DoorServer) -> None:
+        call = {**_evaluation("lookup", {"city": "Pune"}), "action": {"name": "can_read"}}
+        _call(door, "/access/v1/evaluation", call)
+        first = _evaluation("lookup", {"city": "Pune"})
+        del first["resource"]["properties"]
+        _call(door, "/access/v1/evaluation", first)
+        other = _evaluation("lookup", {"city": "Pune", "zip": "1"})
+        del other["resource"]["properties"]
+        _call(door, "/access/v1/evaluation", other)
+        log = door.standards_engine.config.audit_log_path
+        rules = [r.get("rule_id") for r in iter_audit_records(log)]
+        assert "authzen_action" in rules and "pin_pending" in rules

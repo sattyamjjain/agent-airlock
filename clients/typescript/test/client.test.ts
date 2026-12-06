@@ -8,6 +8,8 @@
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -131,7 +133,45 @@ describe("the client", () => {
     });
     assert.equal(denied.decision, "deny");
     assert.match(denied.reason ?? "", /^AIRLOCK_BLOCK/);
+    assert.equal(bad.retryable, false); // a refused token fails the same way every time
+    assert.match(bad.reason ?? "", /HTTP 401/);
     served.process.kill("SIGTERM");
+  });
+
+  test("a server that trickles bytes is refused at the deadline", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      const timer = setInterval(() => res.write(" "), 100);
+      res.on("close", () => clearInterval(timer));
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const { port } = server.address() as AddressInfo;
+    const started = Date.now();
+    const verdict = await new AirlockClient({ url: `http://127.0.0.1:${port}`, timeoutMs: 500 }).check(request);
+    server.close();
+    assert.equal(verdict.decision, "deny");
+    assert.ok(Date.now() - started < 3000, "the deadline held");
+    assert.equal(verdict.retryable, true);
+  });
+
+  test("a token file that cannot be read is a deny, not an exception", async () => {
+    const client = new AirlockClient({ url: "http://127.0.0.1:9", tokenFile: "/nonexistent/token" });
+    const verdict = await client.check(request);
+    assert.equal(verdict.decision, "deny");
+    assert.match(verdict.reason ?? "", /token file/);
+    assert.equal(verdict.retryable, false);
+  });
+
+  test("an allow whose updated_arguments is not an object is a deny", async () => {
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ decision: "allow", request_id: "r", input_digest: "", updated_arguments: "x" }));
+    });
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const { port } = server.address() as AddressInfo;
+    const verdict = await new AirlockClient({ url: `http://127.0.0.1:${port}` }).check(request);
+    server.close();
+    assert.equal(verdict.decision, "deny");
   });
 });
 
@@ -172,6 +212,18 @@ describe("guardTools (Vercel AI SDK)", () => {
       stub({ decision: "ask", reason: "AIRLOCK_BLOCK: needs a person." }),
     );
     assert.match(String(await run(tools.deploy)({})), /No person can be asked/);
+  });
+
+  test("a tool's execute runs with its own this", async () => {
+    const tool = {
+      inputSchema: { jsonSchema: schema },
+      prefix: "city:",
+      execute(this: { prefix: string }, input: { city: string }) {
+        return this.prefix + input.city;
+      },
+    };
+    const tools = guardTools({ lookup: tool }, stub({ decision: "allow" }));
+    assert.equal(await run(tools.lookup)({ city: "Pune" }), "city:Pune");
   });
 
   test("a tool with no schema is refused at wrap time", () => {

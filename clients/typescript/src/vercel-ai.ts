@@ -70,8 +70,8 @@ export function guardTools<T extends Record<string, ToolLike>>(
           context: { session_id: options.sessionId ?? null, tool_call_id: callOptions?.toolCallId ?? null },
         });
         if (verdict.decision !== "allow") return refusalText(verdict);
-        const call = execute as (i: unknown, o?: unknown) => unknown;
-        return call(verdict.updated_arguments ?? input, callOptions);
+        const call = execute as (this: unknown, i: unknown, o?: unknown) => unknown;
+        return call.call(tool, verdict.updated_arguments ?? input, callOptions);
       },
     };
   }

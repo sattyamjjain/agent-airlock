@@ -16,13 +16,19 @@ language: it reads the messages.
   contract is unknown. Every ``tools/call`` is checked, so a client's retry after a task
   asked for input is checked again.
 * **Server to client.** A ``tools/list`` result is read for each tool's ``inputSchema`` and
-  checked against the tool-definition pins (``--pins tofu``, the default: the first full
-  listing is pinned, and a later listing that changes a tool's description or schema, or
-  adds a tool, has that tool dropped from the listing and refused). A ``tools/call`` result
-  is masked as ``@Airlock`` masks a tool's result. A line from the server that does not
-  parse is dropped and logged, never passed on.
+  checked against the tool-definition pins (``--pins tofu``, the default: the first
+  listing, with its pages, is pinned, and a later listing that changes a tool's
+  description or schema, or adds a tool, has that tool dropped from the listing and
+  refused). Every other answer (a ``tools/call`` or ``tasks/result`` result, an error, a
+  resource read) is masked as ``@Airlock`` masks a tool's result, and so is a logging
+  notification's data. A line from the server that does not parse is dropped; when its
+  request can be named, the client is answered with an error for it.
 * Every other message (``initialize``, notifications, the server's own requests and the
-  client's answers to them) is forwarded as parsed.
+  client's answers to them) is forwarded as parsed. A client request whose id is neither
+  a string nor an integer, or is still in flight, is refused: a reply could not be
+  matched to it.
+* A failure inside the proxy refuses the message it was handling and answers its id; it
+  never ends the session.
 
 An escalation is refused: the proxy has no person to ask (give the policy an
 ``approver``). The audit log is the door's, in the state directory; each proxy process is
@@ -34,6 +40,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import tempfile
 import threading
 import uuid
 from collections.abc import Callable, Mapping
@@ -54,6 +62,7 @@ __all__ = [
     "MAX_LINE_BYTES",
     "PinFile",
     "StdioProxy",
+    "TooLong",
     "pump",
 ]
 
@@ -64,6 +73,9 @@ MAX_DEPTH = 64
 
 _PARSE_ERROR = -32700
 _INVALID_REQUEST = -32600
+_INTERNAL_ERROR = -32603
+#: The longest tool name a check request takes (``doors.schema.ToolSpec``).
+MAX_TOOL_NAME = 256
 
 
 class _Unreadable(ValueError):
@@ -93,16 +105,46 @@ def _parse(line: bytes) -> dict[str, Any]:
 
 
 def _line(message: Mapping[str, Any]) -> bytes:
-    return json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8") + b"\n"
+    try:
+        text = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
+        return text.encode("utf-8") + b"\n"
+    except UnicodeEncodeError:  # a lone surrogate from a \ud800 escape: keep it escaped
+        return json.dumps(message, separators=(",", ":")).encode("ascii") + b"\n"
 
 
 def _id_key(request_id: Any) -> str | None:
-    """A request id as a map key (``1`` and ``"1"`` stay distinct); None for no id."""
+    """A request id as a map key (``1`` and ``"1"`` stay distinct); None for an id MCP does
+    not allow (null, a boolean, a float, an object)."""
     if request_id is None or isinstance(request_id, bool):
         return None
     if isinstance(request_id, str | int):
         return json.dumps(request_id)
     return None
+
+
+_ID_IN_TEXT = re.compile(rb'"id"\s*:\s*("(?:[^"\\]|\\.){0,256}"|-?\d{1,20})')
+
+
+def _recovered_id(raw: bytes, *, answer_only: bool = False) -> Any:
+    """The id of a line the strict reader refused, read leniently, else None. With
+    ``answer_only`` (a server line), a line that may be the server's own request has none:
+    its id is the server's, not one the client is waiting on."""
+    if answer_only and b'"method"' in raw[:65536]:
+        return None
+    try:
+        value = json.loads(raw.decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        match = _ID_IN_TEXT.search(raw[:65536])
+        if match is None:
+            return None
+        try:
+            value = {"id": json.loads(match.group(1))}
+        except ValueError:
+            return None
+    if not isinstance(value, dict):
+        return None
+    found = value.get("id")
+    return found if _id_key(found) is not None else None
 
 
 def _error(request_id: Any, code: int, message: str) -> bytes:
@@ -115,43 +157,85 @@ def _refused(request_id: Any, text: str) -> bytes:
     return _line({"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
+def _tool_name_problem(name: Any) -> str | None:
+    if not isinstance(name, str) or not name:
+        return "a tool with no name"
+    if len(name) > MAX_TOOL_NAME:
+        return f"a tool name over {MAX_TOOL_NAME} characters"
+    return None
+
+
 @dataclass
 class PinFile:
-    """Tool-definition pins kept for one server between runs (a JSON file, mode 0600)."""
+    """Tool-definition pins kept for one server between runs: a JSON file, yours, mode
+    0600, read without following a symlink and replaced atomically. Its existence means
+    the server's first listing was pinned, even one with no tools."""
 
     path: Path
 
-    def load(self) -> dict[str, tuple[str, int]]:
+    def load(self) -> dict[str, tuple[str, int]] | None:
+        """The pins, or None when the server was never pinned.
+
+        Raises:
+            ValueError: The file is not a pin file, or not yours and closed to others.
+        """
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            fd = os.open(self.path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
         except FileNotFoundError:
-            return {}
+            return None
+        except OSError as exc:
+            raise ValueError(f"{self.path}: cannot open the pin file ({exc.strerror})") from exc
+        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError(f"{self.path}: the pin file must be yours and mode 0600")
+            try:
+                data = json.load(handle)
+            except (ValueError, RecursionError) as exc:
+                raise ValueError(f"{self.path} is not a pin file") from exc
         pins = data.get("pins") if isinstance(data, dict) else None
         if not isinstance(pins, dict):
             raise ValueError(f"{self.path} is not a pin file")
         out: dict[str, tuple[str, int]] = {}
         for name, entry in pins.items():
-            if not isinstance(entry, dict):
-                raise ValueError(f"{self.path}: the pin of {name!r} is not an object")
-            out[str(name)] = (str(entry.get("digest")), int(entry.get("pin_version", 0)))
+            digest = entry.get("digest") if isinstance(entry, dict) else None
+            version = entry.get("pin_version") if isinstance(entry, dict) else None
+            if not isinstance(digest, str) or type(version) is not int:
+                raise ValueError(f"{self.path}: the pin of {name!r} is malformed")
+            out[str(name)] = (digest, version)
         return out
 
     def save(self, pins: Mapping[str, tuple[str, int]]) -> None:
+        """Write the pins atomically, mode 0600, never through a symlink.
+
+        Raises:
+            OSError: The file cannot be written.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         payload = {
             "version": 1,
             "pins": {n: {"digest": d, "pin_version": v} for n, (d, v) in sorted(pins.items())},
         }
-        tmp = self.path.with_suffix(".tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=2, sort_keys=True)
-        os.replace(tmp, self.path)
+        fd, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".pins-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, indent=2, sort_keys=True)
+            os.replace(temporary, self.path)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
 
 
 def server_key(argv: list[str]) -> str:
     """A stable name for a server command line: its pin file is named after it."""
     return hashlib.sha256(json.dumps(argv).encode("utf-8")).hexdigest()[:16]
+
+
+#: What a request in flight is, by its id: its kind and, for a call, the tool.
+_LIST, _CALL, _ANSWER, _PASS = "list", "call", "answer", "pass"
+_FROM_CLIENT, _FROM_SERVER = "the client's message", "the server's message"
+#: Requests whose answer is passed on unmasked (the protocol's own handshake).
+_UNMASKED_METHODS = frozenset({"initialize", "ping"})
 
 
 @dataclass
@@ -160,7 +244,7 @@ class StdioProxy:
 
     Args:
         engine: The decision engine (``defer_to_host=False``: no person can be asked).
-        pins: ``"tofu"`` pins the first full listing and holds the server to it; ``"off"``
+        pins: ``"tofu"`` pins the first listing and holds the server to it; ``"off"``
             checks no tool definitions.
         pin_file: Where pins persist between runs (``None``: this process only).
     """
@@ -171,11 +255,10 @@ class StdioProxy:
     session_id: str = field(default_factory=lambda: f"mcp-run:{uuid.uuid4().hex}")
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _schemas: dict[str, Any] = field(default_factory=dict, init=False)
-    _listing: dict[str, Any] = field(default_factory=dict, init=False)
-    _pending_lists: dict[str, bool] = field(default_factory=dict, init=False)
-    _pending_calls: dict[str, str] = field(default_factory=dict, init=False)
+    _pending: dict[str, tuple[str, Any, Any]] = field(default_factory=dict, init=False)
     _guard: Any = field(default=None, init=False)
     _first_use: bool = field(default=False, init=False)
+    _first_listing_open: bool = field(default=False, init=False)
     protocol_version: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
@@ -185,38 +268,60 @@ class StdioProxy:
             from ..mcp_spec.tool_definition_pin_guard import ToolDefinitionPinGuard
 
             self._guard = ToolDefinitionPinGuard(enforce=True)
-            stored = self.pin_file.load() if self.pin_file is not None else {}
-            for name, (digest, version) in stored.items():
+            stored = self.pin_file.load() if self.pin_file is not None else None
+            for name, (digest, version) in (stored or {}).items():
                 self._guard.pin(name, digest, pin_version=version)
-            self._first_use = not stored
+            self._first_use = stored is None
 
     # -- client to server -----------------------------------------------------------------
 
     def from_client(self, raw: bytes) -> tuple[list[bytes], list[bytes]]:
-        """One line from the client. Returns ``(to_server, to_client)``."""
+        """One line from the client. Returns ``(to_server, to_client)``. Never raises."""
         if not raw.strip():
             return [], []
         try:
             message = _parse(raw)
         except _Unreadable as exc:
             logger.warning("mcp_run_client_line_refused", reason=str(exc))
-            return [], [_error(None, _PARSE_ERROR, f"airlock: the message is {exc}")]
+            request_id = _recovered_id(raw)
+            return [], [_error(request_id, _PARSE_ERROR, f"airlock: the message is {exc}")]
+        try:
+            return self._from_client(message)
+        except Exception as exc:  # noqa: BLE001 - a failure refuses this message, never the session
+            return [], self._failed(message, exc, _FROM_CLIENT)
+
+    def _from_client(self, message: dict[str, Any]) -> tuple[list[bytes], list[bytes]]:
         method = message.get("method")
-        request_id = message.get("id")
+        if not isinstance(method, str):
+            return [_line(message)], []  # the client's answer to a server request
+        if "id" not in message:
+            return [_line(message)], []  # a notification
+        request_id = message["id"]
         key = _id_key(request_id)
+        if key is None:
+            return [], [
+                _error(None, _INVALID_REQUEST, "airlock: a request id must be a string or integer")
+            ]
+        with self._lock:
+            if key in self._pending:
+                return [], [
+                    _error(request_id, _INVALID_REQUEST, "airlock: this id is already in flight")
+                ]
+        if method == "tools/call":
+            return self._call(message, request_id, key)
         if method == "initialize":
             params = message.get("params")
             if isinstance(params, Mapping) and isinstance(params.get("protocolVersion"), str):
                 self.protocol_version = params["protocolVersion"]
-        elif method == "tools/list" and key is not None:
+        if method == "tools/list":
             params = message.get("params")
             continued = isinstance(params, Mapping) and params.get("cursor") is not None
-            with self._lock:
-                self._pending_lists[key] = continued
-        elif method == "tools/call":
-            if key is None:
-                return [], [_error(request_id, _INVALID_REQUEST, "airlock: tools/call needs an id")]
-            return self._call(message, request_id, key)
+            entry: tuple[str, Any, Any] = (_LIST, continued, request_id)
+        else:
+            kind = _PASS if method in _UNMASKED_METHODS else _ANSWER
+            entry = (kind, method, request_id)
+        with self._lock:
+            self._pending[key] = entry
         return [_line(message)], []
 
     def _call(
@@ -224,6 +329,8 @@ class StdioProxy:
     ) -> tuple[list[bytes], list[bytes]]:
         params = message.get("params")
         if not isinstance(params, Mapping) or not isinstance(params.get("name"), str):
+            text = "AIRLOCK_BLOCK: a tools/call with no tool name is refused"
+            self._audit("<unnamed>", text, "unreadable_call")
             return [], [_error(request_id, _INVALID_REQUEST, "airlock: tools/call needs a name")]
         name = params["name"]
         arguments = params.get("arguments", {})
@@ -231,10 +338,10 @@ class StdioProxy:
             schema = self._schemas.get(name)
         if schema is None:
             text = (
-                f"AIRLOCK_BLOCK: tool '{name}' was not in a tools/list this proxy admitted, so "
-                "its contract is unknown and the call is refused"
+                f"AIRLOCK_BLOCK: tool '{name[:MAX_TOOL_NAME]}' was not in a tools/list this proxy "
+                "admitted, so its contract is unknown and the call is refused"
             )
-            self._audit(name, text, "unknown_tool")
+            self._audit(name[:MAX_TOOL_NAME], text, "unknown_tool")
             return [], [_refused(request_id, refusal_text({"error": text}))]
         if not isinstance(arguments, Mapping):
             text = f"AIRLOCK_BLOCK: the arguments of '{name}' are not an object"
@@ -256,76 +363,151 @@ class StdioProxy:
         if verdict.updated_arguments is not None:
             forwarded["params"] = {**params, "arguments": verdict.updated_arguments}
         with self._lock:
-            self._pending_calls[key] = name
+            self._pending[key] = (_CALL, name, request_id)
         return [_line(forwarded)], []
 
     # -- server to client -----------------------------------------------------------------
 
     def from_server(self, raw: bytes) -> list[bytes]:
-        """One line from the server. Returns the lines for the client."""
+        """One line from the server. Returns the lines for the client. Never raises."""
         if not raw.strip():
             return []
         try:
             message = _parse(raw)
         except _Unreadable as exc:
-            logger.warning("mcp_run_server_line_dropped", reason=str(exc))
+            return self._dropped(_recovered_id(raw, answer_only=True), str(exc))
+        try:
+            return self._from_server(message)
+        except Exception as exc:  # noqa: BLE001 - a failure withholds this message only
+            return self._failed(message, exc, _FROM_SERVER)
+
+    def server_line_too_long(self, head: bytes) -> list[bytes]:
+        """A server line over the size limit was dropped: answer its request if named."""
+        return self._dropped(_recovered_id(head, answer_only=True), f"over {MAX_LINE_BYTES} bytes")
+
+    def _dropped(self, request_id: Any, why: str) -> list[bytes]:
+        key = _id_key(request_id)
+        with self._lock:
+            entry = self._pending.pop(key, None) if key else None
+        logger.error("mcp_run_server_line_dropped", reason=why, answered=entry is not None)
+        if entry is None:
             return []
+        text = f"AIRLOCK_BLOCK: the server's answer was {why}, so it was withheld"
+        if entry[0] == _CALL:
+            self._audit(
+                entry[1], text, "server_answer_unreadable", block_reason="output_unreadable"
+            )
+            return [_refused(entry[2], text)]
+        return [_error(entry[2], _INTERNAL_ERROR, f"airlock: {text[len('AIRLOCK_BLOCK: ') :]}")]
+
+    def _from_server(self, message: dict[str, Any]) -> list[bytes]:
+        answers = "result" in message or "error" in message
         if "method" in message:
-            return [_line(message)]  # the server's own request or notification
+            if answers:
+                return self._dropped(message.get("id"), "both a request and an answer")
+            return [_line(self._notification(message))]
         key = _id_key(message.get("id"))
         with self._lock:
-            continued = self._pending_lists.pop(key, None) if key else None
-            tool = self._pending_calls.pop(key, None) if key else None
-        if continued is not None and isinstance(message.get("result"), Mapping):
-            message = {**message, "result": self._listed(message["result"], continued)}
-        elif tool is not None and isinstance(message.get("result"), Mapping):
-            message = {**message, "result": self._masked(message["result"], tool)}
-        return [_line(message)]
+            entry = self._pending.pop(key, None) if key else None
+        kind, detail = (entry[0], entry[1]) if entry else (_ANSWER, None)
+        if kind == _PASS:
+            return [_line(message)]
+        if kind == _LIST:
+            result = message.get("result")
+            if isinstance(result, Mapping):
+                return [_line({**message, "result": self._listed(result, bool(detail))})]
+            return [_line(message)]
+        tool = str(detail) if kind == _CALL else f"mcp:{detail or 'answer'}"
+        masked = dict(message)
+        if isinstance(message.get("result"), Mapping):
+            masked["result"] = self._masked(message["result"], tool)
+        if isinstance(message.get("error"), Mapping):
+            masked["error"] = self._masked_error(message["error"], tool)
+        return [_line(masked)]
+
+    def _notification(self, message: dict[str, Any]) -> dict[str, Any]:
+        """A logging notification's data is masked: it often carries a tool's output."""
+        params = message.get("params")
+        if message.get("method") != "notifications/message" or not isinstance(params, Mapping):
+            return message
+        return {**message, "params": self._masked(params, "mcp:notifications/message")}
 
     def _listed(self, result: Mapping[str, Any], continued: bool) -> Mapping[str, Any]:
         """Record each listed tool's schema; hold the listing to the pins."""
         tools = result.get("tools")
         if not isinstance(tools, list):
-            logger.warning("mcp_run_listing_unreadable")
+            text = "AIRLOCK_BLOCK: the server's tools/list result could not be read"
+            self._audit("<tools/list>", text, "listing_unreadable")
+            with self._lock:
+                if not continued:
+                    self._schemas.clear()
             return {**result, "tools": []}
+        tools = [tool for tool in tools if self._named(tool)]
         if self._guard is not None:
-            tools = self._pinned(tools, final=result.get("nextCursor") is None)
+            tools = self._pinned(tools, continued=continued, final=result.get("nextCursor") is None)
         with self._lock:
             if not continued:
                 self._schemas.clear()
             for tool in tools:
-                if isinstance(tool, Mapping) and isinstance(tool.get("name"), str):
-                    schema = tool.get("inputSchema")
-                    self._schemas[tool["name"]] = schema if isinstance(schema, Mapping) else None
+                schema = tool.get("inputSchema")
+                self._schemas[tool["name"]] = schema if isinstance(schema, Mapping) else None
         return {**result, "tools": tools}
 
-    def _pinned(self, tools: list[Any], *, final: bool) -> list[Any]:
+    def _named(self, tool: Any) -> bool:
+        """Whether a listed tool can be checked; one that cannot is dropped and audited."""
+        problem = (
+            "not an object"
+            if not isinstance(tool, Mapping)
+            else _tool_name_problem(tool.get("name"))
+        )
+        if problem is None:
+            return True
+        text = f"AIRLOCK_BLOCK: the server listed {problem}, which cannot be checked"
+        self._audit("<tools/list>", text, "tool_unnamed")
+        return False
+
+    def _pinned(self, tools: list[Any], *, continued: bool, final: bool) -> list[Any]:
         from ..mcp_spec.tool_definition_pin_guard import admit_tools_list
 
-        if self._first_use:
+        # The first listing is pinned with its pages; a new listing (no cursor) ends it, so a
+        # client that never asks for the last page cannot keep the pins open.
+        if self._first_use and not continued:
+            self._first_use = False
+            approving = True
+        else:
+            approving = self._first_listing_open and continued
+        if approving:
             for tool in tools:
-                if isinstance(tool, Mapping) and isinstance(tool.get("name"), str):
-                    self._guard.approve(tool)
-            if final:
-                self._first_use = False
-                if self.pin_file is not None:
-                    self.pin_file.save(self._guard.pins)
-            logger.info("mcp_run_tools_pinned", count=len(tools))
+                self._guard.approve(tool)
+            self._first_listing_open = not final
+            self._save_pins()
+            logger.info("mcp_run_tools_pinned", count=len(tools), final=final)
             return tools
+        self._first_listing_open = False
         try:
             admitted = admit_tools_list(self._guard, {"tools": tools}, on_drift="filter")
         except Exception as exc:  # noqa: BLE001 - a listing that cannot be judged admits nothing
-            logger.warning("mcp_run_listing_refused", error_type=type(exc).__name__)
+            text = f"AIRLOCK_BLOCK: the server's listing could not be judged ({type(exc).__name__})"
+            self._audit("<tools/list>", text, "listing_unjudged")
             return []
         kept = list(admitted["tools"]) if isinstance(admitted, Mapping) else list(admitted)
-        if len(kept) != len(tools):
-            dropped = sorted(
-                {t.get("name") for t in tools if isinstance(t, Mapping)}
-                - {t.get("name") for t in kept if isinstance(t, Mapping)},
-                key=str,
-            )
-            logger.warning("mcp_run_tools_dropped", tools=dropped, reason="definition_changed")
+        names = {t.get("name") for t in kept if isinstance(t, Mapping)}
+        for tool in tools:
+            if tool.get("name") not in names:
+                text = (
+                    f"AIRLOCK_BLOCK: tool '{tool['name']}' differs from its pinned definition (or "
+                    "was not in the first listing), so it was dropped from the listing"
+                )
+                self._audit(tool["name"], text, "tool_definition_changed")
         return kept
+
+    def _save_pins(self) -> None:
+        if self.pin_file is None:
+            return
+        try:
+            self.pin_file.save(self._guard.pins)
+        except OSError as exc:  # the pins hold for this run; the next one pins afresh
+            logger.error("mcp_run_pins_unsaved", path=str(self.pin_file.path), error=str(exc))
 
     def _masked(self, result: Mapping[str, Any], tool: str) -> Mapping[str, Any]:
         config = self.engine.config
@@ -336,16 +518,49 @@ class StdioProxy:
         try:
             masked, _, _, _ = _sanitize_tool_output(dict(result), config, tool)
         except OutputUnreadableError as exc:
-            text = f"AIRLOCK_BLOCK: {exc}"
-            self._audit(tool, text, "output_withheld", block_reason="output_unreadable")
-            return {"content": [{"type": "text", "text": text}], "isError": True}
-        return masked if isinstance(masked, Mapping) else result
+            masked = None
+            why = str(exc)
+        else:
+            why = "the masked result is not an object"
+        if isinstance(masked, Mapping):
+            return masked
+        text = f"AIRLOCK_BLOCK: {why}"
+        self._audit(tool, text, "output_withheld", block_reason="output_unreadable")
+        return {"content": [{"type": "text", "text": text}], "isError": True}
+
+    def _masked_error(self, error: Mapping[str, Any], tool: str) -> Mapping[str, Any]:
+        masked = self._masked(error, tool)
+        if masked.get("isError") is True and "code" not in masked:
+            return {"code": _INTERNAL_ERROR, "message": "airlock: the error was withheld"}
+        return masked
+
+    def _failed(self, message: Mapping[str, Any], exc: Exception, what: str) -> list[bytes]:
+        """A failure inside the proxy: the message's request is answered, never left open."""
+        logger.error(
+            "mcp_run_internal_error", handling=what, error_type=type(exc).__name__, error=str(exc)
+        )
+        request_id = message.get("id")
+        key = _id_key(request_id)
+        if key is None or (what == _FROM_SERVER and "method" in message):
+            return []  # nothing the client asked is owed an answer: dropped, and logged
+        with self._lock:
+            entry = self._pending.pop(key, None)
+        text = "AIRLOCK_BLOCK: Airlock could not check this message, so it was refused"
+        params = message.get("params")
+        if message.get("method") == "tools/call" or (entry is not None and entry[0] == _CALL):
+            named = params.get("name") if isinstance(params, Mapping) else None
+            tool = named if isinstance(named, str) else entry[1] if entry else "<tool>"
+            self._audit(tool[:MAX_TOOL_NAME], text, "proxy_error")
+            return [_refused(request_id, text)]
+        if what == _FROM_SERVER and entry is None:
+            return []
+        return [_error(request_id, _INTERNAL_ERROR, "airlock: could not check this message")]
 
     def _audit(
         self, tool: str, text: str, rule_id: str, *, block_reason: str = "policy_indeterminate"
     ) -> None:
         """A refusal the engine never decided: an unknown tool, unreadable arguments, a
-        withheld result. Never raises."""
+        withheld result, a dropped tool. Never raises."""
         config = self.engine.config
         try:
             AuditLogger(
@@ -365,9 +580,16 @@ class StdioProxy:
             logger.error("mcp_run_unaudited", tool=tool, error_type=type(exc).__name__)
 
 
+@dataclass(frozen=True)
+class TooLong:
+    """A line over the size limit, read and dropped; ``head`` is its first bytes."""
+
+    head: bytes
+
+
 def _lines(stream: BinaryIO, limit: int) -> Any:
-    """Each line of ``stream``; a line over ``limit`` bytes is skipped and reported as
-    ``None`` (the rest of it is read and dropped)."""
+    """Each line of ``stream``; a line over ``limit`` bytes is read through, dropped and
+    reported as a :class:`TooLong` holding its first bytes."""
     while True:
         line = stream.readline(limit + 1)
         if not line:
@@ -377,7 +599,7 @@ def _lines(stream: BinaryIO, limit: int) -> Any:
                 rest = stream.readline(limit)
                 if not rest or rest.endswith(b"\n"):
                     break
-            yield None
+            yield TooLong(line[:65536])
             continue
         yield line
 
@@ -389,12 +611,25 @@ def pump(
     to_client: Callable[[bytes], None],
     *,
     limit: int = MAX_LINE_BYTES,
+    too_long: Callable[[bytes], list[bytes]] | None = None,
 ) -> None:
-    """Read ``source`` line by line until it ends, routing what ``handle`` returns."""
+    """Read ``source`` line by line until it ends, routing what ``handle`` returns.
+
+    A line over ``limit`` goes to ``too_long`` (its first bytes in, the lines for the
+    client out); without one, the client is told its own message was too long.
+    """
     for line in _lines(source, limit):
-        if line is None:
+        if isinstance(line, TooLong):
             logger.warning("mcp_run_line_too_long", limit=limit)
-            to_client(_error(None, _PARSE_ERROR, f"airlock: a message over {limit} bytes"))
+            if too_long is not None:
+                replies = too_long(line.head)
+            else:
+                request_id = _recovered_id(line.head)
+                replies = [
+                    _error(request_id, _PARSE_ERROR, f"airlock: a message over {limit} bytes")
+                ]
+            for out in replies:
+                to_client(out)
             continue
         forward, reply = handle(line)
         for out in forward:
