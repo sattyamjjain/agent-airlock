@@ -215,13 +215,17 @@ class TestListings:
 
 
 class TestPinFile:
-    def _write(self, path: Path, data: Any, mode: int = 0o600) -> None:
+    def _write(self, path: Path, data: Any) -> None:
         path.write_text(json.dumps(data))
-        os.chmod(path, mode)
+        os.chmod(path, 0o600)
 
-    def test_a_file_others_can_open_is_refused(self, tmp_path: Path) -> None:
+    def test_a_file_written_under_the_default_umask_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "pins.json"
-        self._write(path, {"version": 1, "pins": {}}, mode=0o640)  # group-readable
+        previous = os.umask(0o022)  # the usual umask: others can read what is written
+        try:
+            path.write_text(json.dumps({"version": 1, "pins": {}}))
+        finally:
+            os.umask(previous)
         with pytest.raises(ValueError, match="0600"):
             PinFile(path).load()
 
