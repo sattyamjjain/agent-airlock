@@ -80,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(str(exc))
     except ValidationError as exc:
         return _fail(f"not an airlock.check/v1 request: {exc.errors()[0]['msg']}")
+    except Exception as exc:  # noqa: BLE001 - exit 2, never a traceback's exit 1
+        return _fail(f"could not decide the call ({type(exc).__name__})")
     print(verdict.to_json())
     return 0 if verdict.decision == "allow" else 1
 

@@ -150,7 +150,7 @@ from .policy import (
     SecurityPolicy,
     ViolationType,
 )
-from .roles import names_with, roles_of, root_argument
+from .roles import names_with, role_for, roles_of
 from .sanitizer import (
     _config_known_secrets,
     _rebuild_like,
@@ -4859,7 +4859,7 @@ class Airlock:
 
         try:
             for item in iter_argument_values(arguments):
-                path = _filesystem_path(item, (roles or {}).get(root_argument(item.path)))
+                path = _filesystem_path(item, role_for(item.path, roles))
                 if path is None:
                     continue
                 try:
@@ -5858,7 +5858,7 @@ class Airlock:
         allowed = policy.allowed_endpoints or None
         try:
             for item in iter_argument_values(arguments):
-                url = _endpoint_url(item, (roles or {}).get(root_argument(item.path)))
+                url = _endpoint_url(item, role_for(item.path, roles))
                 if url is None:
                     continue
                 try:

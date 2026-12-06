@@ -224,7 +224,11 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             os.umask(previous)
 
     def verify_request(self, request: Any, client_address: Any) -> bool:  # noqa: ARG002
-        uid = _peer_uid(request)
+        try:
+            uid = _peer_uid(request)
+        except OSError:
+            logger.warning("serve_peer_unreadable")
+            return False  # a peer whose identity cannot be read is not served
         if uid is not None and uid != os.getuid():
             logger.warning("serve_peer_refused", peer_uid=uid)
             return False
@@ -443,7 +447,7 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
                 self._send(411, {"error": "send the body with Content-Length, not chunked"})
                 return _ANSWERED
             length = self.headers.get("Content-Length")
-            if length is None or not length.isdigit():
+            if length is None or not (length.isascii() and length.isdigit()):
                 self._send(411, {"error": "Content-Length is required"})
                 return _ANSWERED
             if int(length) > MAX_INPUT_BYTES:

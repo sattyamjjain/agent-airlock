@@ -7,8 +7,9 @@ for a Python tool, and
 
 - a refusal (pre-execution, validation, anything ``_log_blocked`` logs) is ``deny``, with
   the model-facing ``reason`` and ``fix_hints`` and the operator's ``rule_id`` and layer;
-- a call that reaches the body is ``allow``, or ``ask`` when step 2 escalated it and the
-  policy names no approver of its own: the engine's approver grants it provisionally, so
+- a call that reaches the body is ``allow``, or ``ask`` when the policy escalated it (an
+  escalated tool, a shell ask rule, a data-flow or irreversible-action approval) and names
+  no approver of its own: the engine's approver grants it provisionally, so
   every later gate still runs, and the host asks the person (an ``ask`` is never returned
   for a call a later gate would refuse);
 - the arguments the body received, when they differ from the call's (a secret masked, a
@@ -28,6 +29,7 @@ import json
 import os
 import threading
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from pathlib import Path
@@ -38,17 +40,21 @@ from pydantic import ValidationError
 from .._log import structlog
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
 from ..context import AirlockContext, get_current_context
-from ..core import _REFUSAL_OBSERVER, Airlock, _refund_rate
+from ..core import _REFUSAL_OBSERVER, Airlock
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import SecurityPolicy
 from ..roles import ROLES_ATTRIBUTE
 from ..self_heal import AirlockResponse, handle_validation_error
-from .contract import ContractError, ToolContract
+from .contract import ToolContract
 from .schema import CheckRequest, Verdict
 
 __all__ = ["DecisionEngine", "default_state_dir"]
 
 logger = structlog.get_logger("agent-airlock.doors.engine")
+
+#: How many tool contracts (and their wrapped proxies) one engine keeps, least recently
+#: used first out: a client sending many schemas cannot grow it without bound.
+MAX_CACHED_CONTRACTS = 512
 
 #: What the proxy's body returns: it never runs the tool.
 NOT_RUN = "airlock door: checked, not run"
@@ -133,7 +139,9 @@ class DecisionEngine:
             config = dataclasses.replace(config, audit_log_path=self.state_dir / "audit.jsonl")
         self.config = config
         self._lock = threading.Lock()
-        self._tools: dict[tuple[str, str], tuple[ToolContract, Callable[..., Any]]] = {}
+        self._tools: OrderedDict[tuple[str, str], tuple[ToolContract, Callable[..., Any]]] = (
+            OrderedDict()
+        )
         self._derived: tuple[SecurityPolicy, SecurityPolicy] | None = None
 
     # -- policy -------------------------------------------------------------------------
@@ -161,7 +169,7 @@ class DecisionEngine:
         """``source``, or, when it escalates with no approver of its own, a copy whose
         approver defers to the host. Built once per source policy; a reloaded policy's copy
         takes the previous copy's runtime state."""
-        if source.approver is not None or not source.escalate_tools:
+        if source.approver is not None:
             return source
         with self._lock:
             if self._derived is not None and self._derived[0] is source:
@@ -181,9 +189,12 @@ class DecisionEngine:
         with self._lock:
             cached = self._tools.get(key)
             if cached is not None:
+                self._tools.move_to_end(key)
                 return cached
             wrapped = Airlock(policy=self._resolve, config=self.config)(self._body(contract))
             self._tools[key] = (contract, wrapped)
+            while len(self._tools) > MAX_CACHED_CONTRACTS:
+                self._tools.popitem(last=False)
             return contract, wrapped
 
     @staticmethod
@@ -193,14 +204,7 @@ class DecisionEngine:
             if captured is not None:
                 call = get_current_context()
                 shadow = list(call._shadow_refusals) if call is not None else []
-                invalid: ValidationError | None = None
-                try:
-                    contract.check_extras(kwargs)
-                except ValidationError as exc:
-                    invalid = exc
-                    if call is not None:
-                        _refund_rate(call)  # refused: the host will not run it
-                captured.append({"arguments": dict(kwargs), "shadow": shadow, "invalid": invalid})
+                captured.append({"arguments": dict(kwargs), "shadow": shadow})
             return NOT_RUN
 
         proxy: Any = body
@@ -229,8 +233,13 @@ class DecisionEngine:
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
         try:
             contract, wrapped = self._tool(request.tool.name, request.tool.input_schema)
-        except ContractError as exc:
-            logger.error("door_contract_refused", tool=request.tool.name, error=str(exc))
+        except Exception as exc:  # noqa: BLE001 - a schema that does not build is refused
+            logger.error(
+                "door_contract_refused",
+                tool=request.tool.name,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
             return Verdict(
                 request_id=request_id,
                 decision="deny",
@@ -243,7 +252,26 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
-        return self._run(request, contract, wrapped, request_id, input_digest, principal)
+        try:
+            contract.check_extras(request.arguments)
+        except ValidationError as exc:
+            # Before the call: refused here, it spends no rate token and records no effect.
+            refusal = handle_validation_error(exc, contract.name)
+            return self._denied([refusal], request_id, input_digest, None)
+        try:
+            return self._run(request, contract, wrapped, request_id, input_digest, principal)
+        except Exception as exc:  # noqa: BLE001 - a check that failed never allows
+            logger.error("door_check_failed", tool=request.tool.name, error_type=type(exc).__name__)
+            return Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason="AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
+                fix_hints=["The operator can find the error in Airlock's log"],
+                block_reason="policy_indeterminate",
+                rule_id="door_error",
+                retryable=False,
+                input_digest=input_digest,
+            )
 
     def _run(
         self,
@@ -281,8 +309,6 @@ class DecisionEngine:
             ):
                 var.reset(token)  # type: ignore[attr-defined]
         policy_digest = used[0]._compute_policy_digest() if used else None
-        if not refusals and captured and captured[0]["invalid"] is not None:
-            refusals.append(handle_validation_error(captured[0]["invalid"], contract.name))
         if refusals or not captured:
             return self._denied(refusals, request_id, input_digest, policy_digest)
         received = contract.to_wire(captured[0]["arguments"])

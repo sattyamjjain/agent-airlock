@@ -5,7 +5,9 @@ Input: the Claude Code field names plus ``model`` and ``turn_id``
 parses ``ask`` but does not support it, so an escalation or a changed call is refused.
 ``apply_patch`` carries the patch as ``tool_input.command``: the files its headers name
 (``*** Add File:``, ``Update File:``, ``Delete File:``, ``Move to:``) are checked as
-paths, as the derived argument ``files``.
+paths, as the derived argument ``files``. A header is read after trimming its line, as a
+lenient parser would, and a patch with a ``***`` line that is no known marker, or that
+names no file, is refused rather than allowed unread.
 """
 
 from __future__ import annotations
@@ -17,12 +19,29 @@ from ._base import HookAnswer, HookCall, HookInputError, HostAdapter, object_arg
 
 __all__ = ["Codex", "patch_files"]
 
-_PATCH_FILE = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.MULTILINE)
+_FILE_HEADER = re.compile(r"\*\*\*\s*(?:(?:Add|Update|Delete)\s+File|Move\s+to)\s*:\s*(.+)")
+_MARKER = re.compile(r"\*\*\*\s*(?:Begin\s+Patch|End\s+Patch|End\s+of\s+File)\s*")
 
 
 def patch_files(patch: str) -> list[str]:
-    """The paths an ``apply_patch`` body adds, updates, deletes or moves to."""
-    return _PATCH_FILE.findall(patch)
+    """The paths an ``apply_patch`` body adds, updates, deletes or moves to.
+
+    Raises:
+        ValueError: A ``***`` line that is no marker this reader knows, or no file at all.
+    """
+    files: list[str] = []
+    for line in patch.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("***"):
+            continue
+        header = _FILE_HEADER.fullmatch(stripped)
+        if header is not None:
+            files.append(header.group(1).strip())
+        elif _MARKER.fullmatch(stripped) is None:
+            raise ValueError(f"the patch has a header this check cannot read: {stripped[:60]!r}")
+    if not files:
+        raise ValueError("the patch names no file")
+    return files
 
 
 class Codex(HostAdapter):
@@ -46,7 +65,10 @@ class Codex(HostAdapter):
             patch = arguments.get("command")
             if not isinstance(patch, str):
                 raise HookInputError("apply_patch's command is not the patch text")
-            derived["files"] = patch_files(patch)
+            try:
+                derived["files"] = patch_files(patch)
+            except ValueError as exc:
+                raise HookInputError(str(exc)) from exc
         return HookCall(
             tool=tool,
             arguments=arguments,

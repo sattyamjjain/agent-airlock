@@ -188,17 +188,45 @@ def _absolute(value: Any, cwd: str) -> Any:
     return value
 
 
-def _checked_arguments(call: HookCall, schema: Mapping[str, Any]) -> dict[str, Any]:
+def _relative(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value) and not os.path.isabs(value) and not value.startswith("~")
+    if isinstance(value, list):
+        return any(_relative(item) for item in value)
+    return False
+
+
+def _checked_arguments(call: HookCall, schema: Mapping[str, Any]) -> dict[str, Any] | None:
     """The call's arguments with the derived ones added and every relative path made
-    absolute against ``cwd``: the host resolves them there, not where the check runs."""
+    absolute against ``cwd``: the host resolves them there, not where the check runs.
+    None when a path argument is relative and the call gives no absolute ``cwd``, since
+    the check would then look in its own directory, not the host's."""
     arguments = {**call.arguments, **call.derived}
-    if not call.cwd or not os.path.isabs(call.cwd):
-        return arguments
+    usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
     properties = schema.get("properties") or {}
     for key, sub in properties.items():
         if key in arguments and isinstance(sub, Mapping) and sub.get("x-airlock-role") == "path":
-            arguments[key] = _absolute(arguments[key], call.cwd)
+            if not usable:
+                if _relative(arguments[key]):
+                    return None
+                continue
+            arguments[key] = _absolute(arguments[key], call.cwd or "")
     return arguments
+
+
+def _relative_refusal(call: HookCall) -> Verdict:
+    return Verdict(
+        request_id=call.tool_call_id or "relative-path",
+        decision="deny",
+        reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a relative path and the hook names no "
+        "working directory to read it from, so the call is refused",
+        fix_hints=["Call the tool with an absolute path."],
+        block_reason="path_violation",
+        rule_id="door_relative_path",
+        policy_layer="contract",
+        retryable=True,
+        input_digest="-",
+    )
 
 
 def _pin_refusal(call: HookCall, host: str) -> Verdict:
@@ -239,13 +267,16 @@ def hook_verdict(
         if schema is None:
             return _pin_refusal(call, adapter.name)
     derived = set(call.derived)
+    arguments = _checked_arguments(call, schema)
+    if arguments is None:
+        return _relative_refusal(call)
     request = CheckRequest.model_validate(
         {
             "schema": "airlock.check/v1",
             "host": adapter.name,
             "request_id": call.tool_call_id,
             "tool": {"name": call.tool, "input_schema": schema},
-            "arguments": _checked_arguments(call, schema),
+            "arguments": arguments,
             "context": {
                 "session_id": call.session_id,
                 "tool_call_id": call.tool_call_id,
@@ -253,7 +284,9 @@ def hook_verdict(
             },
         }
     )
-    verdict = engine.check(request, principal=principal or engine.agent_id or adapter.name)
+    # The host's name is not a fallback identity: under airlock serve the request chooses
+    # it through the route. The in-process CLI gives the engine the host name it was run for.
+    verdict = engine.check(request, principal=principal or engine.agent_id)
     if verdict.updated_arguments is not None:
         kept = {k: v for k, v in verdict.updated_arguments.items() if k not in derived}
         sent = {k: v for k, v in request.arguments.items() if k not in derived}

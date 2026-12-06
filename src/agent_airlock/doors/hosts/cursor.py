@@ -32,7 +32,9 @@ class Cursor(HostAdapter):
             raise HookInputError("the payload is not an object")
         event = text_field(payload, "hook_event_name") or "preToolUse"
         session = text_field(payload, "conversation_id", "session_id")
-        call_id = text_field(payload, "tool_use_id", "generation_id")
+        # Not generation_id: every tool call of one generation shares it, and an effect
+        # guard would read the second call as a reused id.
+        call_id = text_field(payload, "tool_use_id")
         cwd = text_field(payload, "cwd")
         if event == "beforeShellExecution":
             command = text_field(payload, "command")

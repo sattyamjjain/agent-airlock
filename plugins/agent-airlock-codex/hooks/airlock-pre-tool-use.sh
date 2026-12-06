@@ -6,8 +6,9 @@
 #                              client imports nothing from agent_airlock), else
 #   airlock hook --host HOST   (asks serve too when AIRLOCK_SERVE_URL is set, otherwise
 #                              decides in-process under AIRLOCK_POLICY_FILE).
-# Every failure here exits 2, which each supported host reads as a block: on Codex and
-# Gemini any other non-zero exit lets the call run.
+# It passes on only exit status 0 or 2: any other (a crash, a kill, an interpreter that
+# cannot start) becomes the host's refusal and exit 2, which each supported host reads as
+# a block. On Codex and Gemini any other non-zero exit would let the call run.
 # Copies of this file in other plugin directories are byte-identical (a test checks).
 
 host="${1:-}"
@@ -41,10 +42,19 @@ if [ -z "${AIRLOCK_POLICY_FILE:-}" ] && [ -n "${CLAUDE_PLUGIN_OPTION_POLICY_FILE
     export AIRLOCK_POLICY_FILE
 fi
 
+run_hook() {
+    "$@"
+    status=$?
+    case "$status" in
+        0 | 2) exit "$status" ;;
+    esac
+    refuse "the Airlock hook failed (exit status $status)"
+}
+
 if [ -n "${AIRLOCK_SERVE_URL:-}" ] && command -v airlock-hook >/dev/null 2>&1; then
-    exec airlock-hook --host "$host"
+    run_hook airlock-hook --host "$host"
 fi
 if command -v airlock >/dev/null 2>&1; then
-    exec airlock hook --host "$host"
+    run_hook airlock hook --host "$host"
 fi
 refuse "agent-airlock is not installed where this hook runs (pip install agent-airlock)"

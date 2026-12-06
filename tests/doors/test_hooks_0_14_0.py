@@ -190,8 +190,8 @@ class TestDecisions:
         for adapter in HOSTS.values():
             assert decide_hook(engine, adapter, _claude("Bash", {"command": "ls"})).exit_code == 2
 
-    def test_the_host_name_is_the_default_identity(self, tmp_path: Path) -> None:
-        engine = _engine(tmp_path, SecurityPolicy(require_agent_id=True))
+    def test_an_engine_identity_is_the_callers(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path, SecurityPolicy(require_agent_id=True), agent_id="claude-code")
         assert decide_hook(engine, CLAUDE, _claude("Bash", {"command": "ls"})).exit_code == 0
 
     def test_every_snapshot_schema_builds(self) -> None:
@@ -277,6 +277,14 @@ class TestHookCli:
         code, _, err = self._run(monkeypatch, capsys, argv, _claude("Bash", {"command": "ls"}))
         assert code == 2 and err.startswith("AIRLOCK_BLOCK")
         assert (tmp_path / "state" / "hook.log").exists()
+
+    def test_in_process_the_host_is_the_default_identity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        policy = self._policy(tmp_path, "schema_version = 1\nrequire_agent_id = true\n")
+        argv = ["--host", "claude-code", "--policy", policy]
+        code, _, _ = self._run(monkeypatch, capsys, argv, _claude("Bash", {"command": "ls"}))
+        assert code == 0
 
     def test_no_policy_and_no_server_refuses(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

@@ -33,8 +33,11 @@ are served by `GET /v1/contract`, and a test fails when they drift from the mode
 - `context.metadata` carries what the host declares (`transport`, `model_id`,
   `airlock_tier`, ...), which the gates read as they read `AirlockContext` metadata.
 - There is no identity field. A door takes the caller's identity from its own
-  configuration (`--agent-id`) or, under `airlock serve`, from the principal its bearer
-  token names. A request cannot claim one.
+  configuration (`--agent-id`; `airlock hook` in-process defaults to the host's name) or,
+  under `airlock serve`, from the principal its bearer token names. A request cannot claim
+  one. A policy's role rules see the roles the engine was built with
+  (`DecisionEngine(agent_roles=...)`); the commands set none, so a policy with
+  `allowed_roles` refuses every call made through them.
 
 ### The tool contract
 
@@ -80,7 +83,8 @@ read it right (the same roles as [`@argument_roles`](../guide/argument-roles.md)
 }
 ```
 
-- `decision` is `allow`, `ask` or `deny`. `ask` means the policy escalated the call and
+- `decision` is `allow`, `ask` or `deny`. `ask` means the policy escalated the call (an
+  escalated tool, a shell `ask` rule, a data-flow or irreversible-action approval) and
   names no approver of its own, and every later gate passed: the host should ask the
   person. A call a later gate refuses is `deny`, never `ask`. When the policy names an
   approver, the approver decides and the verdict is `allow` or `deny`.

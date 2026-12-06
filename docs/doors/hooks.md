@@ -16,8 +16,11 @@ There are two ways to run it:
   guards, budgets or the effect guard is refused unless `--stateless-ok`.
 
 Either way a hook that cannot decide refuses the call: no policy, no server, a bad answer,
-a crash in the engine. It never exits 1, which most hosts read as "carry on", and its logs
-go to `<state dir>/hook.log`, never to the streams the host reads.
+a crash in the engine. `airlock hook` and `airlock-hook` answer with exit status 0 or 2;
+an interpreter that cannot start or a killed process exits otherwise, so the plugin
+launcher passes on only 0 or 2 and turns anything else into the host's refusal, as the
+[managed-settings](managed-settings.md) snippets do with `|| exit 2`. Logs go to
+`<state dir>/hook.log`, never to the streams the host reads.
 
 ## What each host can and cannot do
 
@@ -60,9 +63,17 @@ $ airlock hook pins approve --host codex mcp__db__query --schema query.schema.js
 $ airlock hook pins revoke --host claude-code mcp__github__create_issue
 ```
 
-Relative paths are checked against the hook's `cwd`, where the host will resolve them, and
-a Codex `apply_patch` is checked by the files its headers name (`*** Add File:`,
-`Update File:`, `Delete File:`, `Move to:`).
+A relative path in an argument with the `path` role is checked against the hook's `cwd`,
+where the host will resolve it; with no absolute `cwd` in the payload the call is refused.
+An argument with no role (a pinned tool's) is read by shape, and a relative path in it is
+resolved against the deciding process's own directory. A Codex `apply_patch` is checked by
+the files its headers name (`*** Add File:`, `Update File:`, `Delete File:`, `Move to:`,
+read after trimming the line); a patch with a `***` line that is no known marker, or that
+names no file, is refused.
+
+Copilot's camelCase payloads name tools in lower case (`bash`, `edit`); those are not in
+the snapshot, so they are pinned and read by shape, and a policy written for `Bash` does not
+match `bash`.
 
 ## Latency
 

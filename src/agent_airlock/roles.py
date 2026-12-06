@@ -32,6 +32,7 @@ __all__ = [
     "ArgumentRole",
     "argument_roles",
     "roles_of",
+    "role_for",
     "root_argument",
 ]
 
@@ -104,6 +105,30 @@ def root_argument(path: str) -> str:
         if char in ".[":
             return path[:index]
     return path
+
+
+def role_for(path: str, roles: Mapping[str, str] | None) -> str | None:
+    """The role of the top-level argument a walked value sits in.
+
+    The argument is the longest role name that is ``path`` itself or a prefix of it ending
+    at ``.`` or ``[``: a ``**kwargs`` key may itself hold ``.`` or ``[`` (a schema property
+    named ``a.b`` arrives under that name), so splitting the path at its first ``.`` would
+    look up ``a`` and miss the role.
+    """
+    if not roles:
+        return None
+    if path in roles:
+        return roles[path]
+    best: str | None = None
+    for name in roles:
+        if (
+            len(path) > len(name)
+            and path.startswith(name)
+            and path[len(name)] in ".["
+            and (best is None or len(name) > len(best))
+        ):
+            best = name
+    return roles[best] if best is not None else None
 
 
 def names_with(roles: Mapping[str, str], *wanted: str) -> frozenset[str]:

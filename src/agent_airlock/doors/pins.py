@@ -33,6 +33,8 @@ logger = structlog.get_logger("agent-airlock.doors.pins")
 
 _VERSION = 1
 _LOCK = threading.Lock()
+#: Argument names a pending shape keeps: refused calls cannot grow the store without bound.
+MAX_PENDING_NAMES = 128
 
 
 class PinError(AirlockError):
@@ -170,7 +172,9 @@ class PinStore:
                 raise PinError(f"{self.path}: the pin of {key!r} has no shape")
             if _covers(shape, seen):
                 return infer_schema(shape), "matched"
-            entry["pending"] = _merge(entry.get("pending") or {}, seen)
+            merged = _merge(entry.get("pending") or {}, seen)
+            if len(merged) <= MAX_PENDING_NAMES:
+                entry["pending"] = merged
             entry["pending_since"] = entry.get("pending_since") or now
             self._write(data)
             logger.warning("door_tool_shape_changed", tool=key, pinned=_digest(shape))

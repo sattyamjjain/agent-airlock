@@ -195,7 +195,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token-file", default=os.environ.get("AIRLOCK_SERVE_TOKEN_FILE"))
     parser.add_argument("--timeout", default=os.environ.get("AIRLOCK_HOOK_TIMEOUT"))
     args = parser.parse_args(argv)
-    code, out, err = _decide(args)
+    try:
+        code, out, err = _decide(args)
+    except BaseException:  # noqa: BLE001 - even an interrupt refuses, never exits 1
+        code, out, err = refusal(args.host, "AIRLOCK_BLOCK: Airlock's hook was interrupted.")
     try:
         if out:
             sys.stdout.write(out)

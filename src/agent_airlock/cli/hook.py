@@ -138,28 +138,36 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
     except DoorInputError:
         return refuse("Airlock could not read this hook payload")
     engine = DecisionEngine(
-        loaded.policy, config=loaded.config, agent_id=args.agent_id, state_dir=state
+        loaded.policy, config=loaded.config, agent_id=args.agent_id or args.host, state_dir=state
     )
     answer = decide_hook(engine, adapter, document)
     return answer.exit_code, answer.stdout, answer.stderr
 
 
-def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
-    from airlock_hook_client import MAX_BYTES, refusal
-
+def _refusal(host: str, text: str) -> tuple[int, str, str]:
     try:
+        from airlock_hook_client import refusal
+    except BaseException:  # noqa: BLE001 - without the client, the plain refusal
+        return 2, "", text
+    return refusal(host, text)
+
+
+def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
+    try:
+        from airlock_hook_client import MAX_BYTES
+
         raw = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
-            return refusal(args.host, "AIRLOCK_BLOCK: the hook payload is too large to check.")
+            return _refusal(args.host, "AIRLOCK_BLOCK: the hook payload is too large to check.")
         if args.serve:
             from airlock_hook_client import forward, resolve_timeout, resolve_token
 
             token = resolve_token(args.serve, args.token_file)
             return forward(args.host, raw, args.serve, token, resolve_timeout(args.timeout))
         return _in_process(args, raw)
-    except Exception as exc:  # noqa: BLE001 - any failure refuses the call
+    except BaseException as exc:  # noqa: BLE001 - any failure, an interrupt too, refuses
         text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc}), so it is refused."
-        return refusal(args.host, text)
+        return _refusal(args.host, text)
 
 
 def main(argv: list[str] | None = None) -> int:

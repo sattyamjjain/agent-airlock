@@ -145,6 +145,7 @@ class _Builder:
             raise ContractError(f"{self.tool}: {where} is not a schema object")
         self._known_keywords(schema, where)
         if "$ref" in schema:
+            self._no_siblings(schema, "$ref", where)
             return self._ref(schema["$ref"], where, depth)
         if "const" in schema:
             return Literal[schema["const"]]
@@ -155,6 +156,9 @@ class _Builder:
             return Literal[tuple(values)]
         for combinator in ("anyOf", "oneOf"):
             if combinator in schema:
+                if not self._no_siblings(schema, combinator, where):
+                    rest = {k: v for k, v in schema.items() if k not in ("anyOf", "oneOf")}
+                    return self.annotation(rest, where, depth)
                 members = schema[combinator]
                 if not isinstance(members, list) or not members:
                     raise ContractError(f"{self.tool}: {where}.{combinator} must be an array")
@@ -175,6 +179,52 @@ class _Builder:
             return self._typed(schema, "object", where, depth)
         return Any
 
+    def _no_siblings(self, schema: Mapping[str, Any], keyword_: str, where: str) -> bool:
+        """Whether ``keyword_`` stands alone among the keywords the contract enforces.
+
+        A ``$ref`` or ``anyOf`` / ``oneOf`` beside ``type``, ``properties`` and the like
+        would need both enforced at once, which the contract cannot do: refused under
+        ``strict``; otherwise the combinator is dropped (False) and a ``$ref``'s siblings
+        are ignored.
+
+        Raises:
+            ContractError: Under ``strict``, when it has enforced siblings.
+        """
+        siblings = sorted(
+            key
+            for key in schema
+            if key in _ENFORCED and key not in (keyword_, "$defs", "definitions")
+        )
+        if not siblings:
+            return True
+        if self.strict:
+            raise ContractError(
+                f"{self.tool}: {where} combines {keyword_} with {siblings}, which the contract "
+                "cannot enforce together; refused under strict"
+            )
+        return keyword_ == "$ref"
+
+    def resolve(self, ref: Any, where: str) -> Mapping[str, Any]:
+        """The schema a local ``$ref`` points at.
+
+        Raises:
+            ContractError: Not a local reference, or not defined.
+        """
+        if not isinstance(ref, str) or not ref.startswith("#/"):
+            raise ContractError(
+                f"{self.tool}: {where} refers outside the schema ({ref!r}); only local "
+                "#/$defs references are read"
+            )
+        target: Any = self.root
+        for part in ref[2:].split("/"):
+            part = part.replace("~1", "/").replace("~0", "~")
+            if not isinstance(target, Mapping) or part not in target:
+                raise ContractError(f"{self.tool}: {where} refers to {ref}, which is not defined")
+            target = target[part]
+        if not isinstance(target, Mapping):
+            raise ContractError(f"{self.tool}: {where} refers to {ref}, which is not a schema")
+        return target
+
     def _known_keywords(self, schema: Mapping[str, Any], where: str) -> None:
         unknown = sorted(
             key
@@ -191,19 +241,9 @@ class _Builder:
             raise ContractError(f"{self.tool}: {where} has x-airlock-role {role!r}")
 
     def _ref(self, ref: Any, where: str, depth: int) -> Any:
-        if not isinstance(ref, str) or not ref.startswith("#/"):
-            raise ContractError(
-                f"{self.tool}: {where} refers outside the schema ({ref!r}); only local "
-                "#/$defs references are read"
-            )
+        target = self.resolve(ref, where)
         if ref in self.resolving:
             raise ContractError(f"{self.tool}: {where} refers to itself ({ref})")
-        target: Any = self.root
-        for part in ref[2:].split("/"):
-            part = part.replace("~1", "/").replace("~0", "~")
-            if not isinstance(target, Mapping) or part not in target:
-                raise ContractError(f"{self.tool}: {where} refers to {ref}, which is not defined")
-            target = target[part]
         self.resolving.add(ref)
         try:
             return self.annotation(target, ref, depth + 1)
@@ -260,8 +300,26 @@ class _Builder:
         required = schema.get("required", [])
         if not isinstance(properties, Mapping) or not isinstance(required, list):
             raise ContractError(f"{self.tool}: {where}: properties is an object, required a list")
-        open_ended = schema.get("additionalProperties", False) is not False
+        additional = schema.get("additionalProperties", False)
+        if isinstance(additional, Mapping) and additional:
+            if properties:
+                if self.strict:
+                    raise ContractError(
+                        f"{self.tool}: {where} types its additional properties beside named "
+                        "ones, which the contract cannot enforce; refused under strict"
+                    )
+            else:
+                value = self.annotation(additional, f"{where}.additionalProperties", depth + 1)
+                return dict[str, value]  # type: ignore[valid-type]
+        open_ended = additional is not False
         if not properties:
+            if "additionalProperties" in schema and additional is False:
+                # Explicitly closed and empty: an object with no keys at all.
+                self.models += 1
+                return create_model(
+                    f"{re.sub(r'[^0-9A-Za-z_]', '_', self.tool)}_{self.models}",
+                    __config__=ConfigDict(extra="forbid", strict=True),
+                )
             return dict[str, Any]
         taken: set[str] = set()
         fields: dict[str, Any] = {}
@@ -365,6 +423,25 @@ class ToolContract:
             raise ContractError(f"{name}: input schema's type is not object")
         builder = _Builder(tool=name, root=schema, strict=strict)
         builder._known_keywords(schema, "(root)")
+        if "$ref" in schema:
+            plain = {k: v for k, v in schema.items() if not (k == "type" and v == "object")}
+            builder._no_siblings(plain, "$ref", "(root)")
+            schema = {**builder.resolve(schema["$ref"], "(root)"), "$defs": schema.get("$defs", {})}
+            if schema.get("type", "object") != "object":
+                raise ContractError(f"{name}: input schema's $ref is not an object schema")
+            builder._known_keywords(schema, "(root)")
+        for combinator in ("anyOf", "oneOf", "allOf"):
+            if combinator in schema and strict:
+                raise ContractError(
+                    f"{name}: the input schema's {combinator} cannot be a call signature; "
+                    "refused under strict"
+                )
+        additional = schema.get("additionalProperties", False)
+        if isinstance(additional, Mapping) and additional and strict:
+            raise ContractError(
+                f"{name}: the input schema types its additional properties, which the "
+                "contract cannot enforce; refused under strict"
+            )
         properties = schema.get("properties", {})
         required = schema.get("required", [])
         if not isinstance(properties, Mapping) or not isinstance(required, list):
