@@ -221,7 +221,7 @@ class TestPinFile:
 
     def test_a_file_others_can_write_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "pins.json"
-        self._write(path, {"version": 1, "pins": {}}, mode=0o666)
+        self._write(path, {"version": 1, "pins": {}}, mode=0o620)  # group-writable
         with pytest.raises(ValueError, match="0600"):
             PinFile(path).load()
 

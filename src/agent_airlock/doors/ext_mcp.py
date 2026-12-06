@@ -197,7 +197,7 @@ def decode_result(data: bytes) -> dict[str, Any]:
     """
     for number, _, value in _fields(data):
         if number == 1:
-            return {"pass": True}
+            return {"pass": True}  # nosec B105 - ExtMcp's ``pass`` result field, not a password
         if number == 2:
             return {"mutated": json.loads(value)}
         if number == 3:

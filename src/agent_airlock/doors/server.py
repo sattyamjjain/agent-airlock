@@ -30,6 +30,7 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import socketserver
@@ -73,6 +74,23 @@ _ANSWERED = object()
 HookHandler = Callable[
     [DecisionEngine, Any, "str | None", "str | None"], "tuple[int, dict[str, Any]]"
 ]
+
+
+#: What an echoed X-Request-ID may hold: a header value can carry no CR or LF.
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:@/+=\-]{1,256}")
+
+
+def _echoable_request_id(value: str | None) -> str | None:
+    """The request id to echo, rebuilt from a character set a header line cannot be split
+    with; None when the value holds anything else."""
+    if value is None or _REQUEST_ID.fullmatch(value) is None:
+        return None
+    return "".join(ch for ch in value if ch in _REQUEST_ID_CHARS)
+
+
+_REQUEST_ID_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@/+=-"
+)
 
 
 class ServeError(AirlockError):
@@ -431,14 +449,11 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             data = (json.dumps(body, sort_keys=True) + "\n").encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
-            request_id = self.headers.get("X-Request-ID") if self.headers else None
-            if (
-                request_id
-                and len(request_id) <= 256
-                and request_id.isprintable()
-                and request_id.isascii()
-            ):
-                self.send_header("X-Request-ID", request_id)  # AuthZEN echoes it
+            echoed = _echoable_request_id(
+                self.headers.get("X-Request-ID") if self.headers else None
+            )
+            if echoed is not None:
+                self.send_header("X-Request-ID", echoed)  # AuthZEN echoes it
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
