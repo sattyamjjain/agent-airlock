@@ -150,6 +150,11 @@ absolute-link rule is an authoring rule.
   (a new `cryptography` module, an `hmac` digest it cannot read from the source) fails until the
   tables learn it. Run `--write` in the same PR. The gate checks that each line exists, not that
   its wording is still true, so reword a purpose when a module's crypto changes.
+- **`gen_preset_surfaces.py`** (0.13.0) renders `docs/presets/attach.md` from the `@preset`
+  registry (every preset's surface, whether it attaches, and where it plugs in);
+  `tests/presets/test_preset_surfaces_0_13_0.py` byte-diffs the page, so a preset added or
+  reclassified needs `--write` in the same PR. The page's code-like text is set in code spans
+  (`_cell`), or the link gate reads `bundle['check'](x)` as a dead link.
 - **`refresh_malware_blast.py`** is maintainer-run and uses the network (GitHub's
   `/advisories?type=malware` for npm and pip, `GITHUB_TOKEN` for the authenticated rate
   limit). No workflow runs it and no test fetches with it, but

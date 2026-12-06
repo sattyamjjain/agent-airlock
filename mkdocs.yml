@@ -93,6 +93,9 @@ nav:
     - Core Concepts: guide/concepts.md
     - Validation: guide/validation.md
     - Policy Engine: guide/policy.md
+    - Policy files: guide/policy-file.md
+    - Call guards: guide/guards.md
+    - Shadow mode: guide/shadow-mode.md
     - PII Masking: guide/sanitization.md
     - E2B Sandbox: guide/sandbox.md
     - FastMCP Integration: guide/mcp.md
@@ -205,6 +208,7 @@ nav:
     - Policy bundle lock: cli/policy-bundle-lock.md
     - Policy compile / explain: cli/policy-compile-explain.md
     - Policy coverage: cli/policy-coverage.md
+    - Policy check: cli/policy-check.md
     - Attest receipt: cli/attest-receipt.md
     - Console: cli/console.md
     - Graph serve: cli/graph-serve.md

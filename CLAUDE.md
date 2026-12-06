@@ -74,7 +74,8 @@ Claude Code marketplace manifest), `plugins/agent-airlock/` (the plugin it lists
    source-to-sink data flow → 2.5 tool-call sequence guard → 2.6 action-time contradiction
    gate → 2.7 unsafe-deserialization guard → 2.75 shell syntax, option-shaped values, package
    specs and function names in string arguments → 2.76 secrets and personal data in arguments
-   → 2.77 shell commands by rule → 2.8 per-run amplification budget
+   → 2.77 shell commands by rule → 2.78 call guards bound to the policy
+   (`SecurityPolicy.guards`, `guards.py`, 0.13.0) → 2.8 per-run amplification budget
 3. Filesystem paths → 4. capability requirements → 4.5 argument leases → 5. endpoint policy
    → 6. per-model-tier budget → 0.7 again (a halt while the call waited) → 6.5 at-most-once
    dispatch (`effect_guard`), last, so a replay meets every gate before a stored result
@@ -85,8 +86,12 @@ Claude Code marketplace manifest), `plugins/agent-airlock/` (the plugin it lists
 A blocked call, validation failures included, returns `AirlockResponse.to_dict()` rather than
 raising: a plain dict (`success: False`, `block_reason`, `error`, `fix_hints` for the model
 to retry against). A configured honeypot may answer with fake success instead; its audit
-record still says `blocked: true` and `honeypot: true`. Every step's reads and refusals, and
-every CI job and gate, are in `src/agent_airlock/CLAUDE.md` and `scripts/CLAUDE.md`.
+record still says `blocked: true` and `honeypot: true`. Under `SecurityPolicy(enforcement=
+"shadow")` (0.13.0) a refusal from step 2 on is recorded (`shadow_refusals` on the audit
+record, a `warn` decision entry) and the next gate runs, except the refusals that protect the
+run (`_NEVER_SHADOWED_*` in `core.py`). A policy can come from a TOML or JSON file
+(`policy_file.py`, `airlock policy check`). Every step's reads and refusals, and every CI job
+and gate, are in `src/agent_airlock/CLAUDE.md` and `scripts/CLAUDE.md`.
 
 **There is no committed `site/`**: `docs.yml` rebuilds the `gh-pages` branch; `site/` is
 gitignored, do not add it back. `BENCHMARK.md` and four benchmark `RESULTS.md` files reach the
