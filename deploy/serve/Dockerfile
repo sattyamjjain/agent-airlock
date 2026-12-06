@@ -3,7 +3,7 @@
 #
 # Built from the repository root after the wheel is (`python -m build`); the publish
 # workflow does both, signs the image and attests its provenance:
-#   docker build -f docker/serve/Dockerfile -t agent-airlock-serve .
+#   docker build -f deploy/serve/Dockerfile -t agent-airlock-serve .
 #
 # It runs as uid 65532 and will not start without its policy and token file:
 #   docker run --rm -p 127.0.0.1:8765:8765 \
@@ -21,7 +21,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     AIRLOCK_STATE_DIR=/var/lib/airlock
 
-COPY docker/serve/requirements.txt /tmp/requirements.txt
+COPY deploy/serve/requirements.txt /tmp/requirements.txt
 COPY dist/ /tmp/dist/
 RUN pip install --require-hashes --only-binary=:all: -r /tmp/requirements.txt \
     && pip install --no-deps /tmp/dist/agent_airlock-*.whl \

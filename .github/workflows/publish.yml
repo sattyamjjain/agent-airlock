@@ -136,7 +136,7 @@ jobs:
         run: gh release upload "$GITHUB_REF_NAME" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
 
   # 0.14.0: the airlock serve container, built from the wheel this release published
-  # (docker/serve/Dockerfile: digest-pinned base, hash-locked dependencies, uid 65532),
+  # (deploy/serve/Dockerfile: digest-pinned base, hash-locked dependencies, uid 65532),
   # for amd64 and arm64, pushed to GHCR, signed keyless with cosign (the workflow's OIDC
   # identity), with a BuildKit SBOM and an attested build provenance. Its own job, after
   # the PyPI upload, so only it holds packages: write.
@@ -175,7 +175,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: docker/serve/Dockerfile
+          file: deploy/serve/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.name.outputs.image }}:${{ steps.name.outputs.version }}

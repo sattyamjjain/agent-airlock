@@ -74,6 +74,16 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `tests/fixtures/startup_hooks/` dirs on `sys.path` are still walked; that directory's
   `README.md` says what each case is. A guarded call in a subprocess still walks the host and
   issues the `RuntimeWarning`.
+- **`tests/doors/`** (0.14.0) drives the doors in-process: real `DoorServer`s on port 0 or
+  a Unix socket under `/tmp` (macOS caps a socket path near 104 bytes, so not `tmp_path`),
+  every `DecisionEngine` given a `tmp_path` state dir. Its `conftest.py` puts back the
+  `agent-airlock` / `py.warnings` logger handlers and `logging.captureWarnings` that
+  `logs_to_file` / `logs_to_stderr` set; the door CLIs configure structlog with
+  `cache_logger_on_first_use=False`, since a logger cached under `capsys` keeps a closed
+  stream. `test_door_vectors_0_14_0.py` byte-diffs `conformance/door_vectors/v1` against
+  `scripts/export_door_vectors.py` and replays every vector through a running server on
+  `/v1/check` and each host's hook route; a new CVE fixture of tool calls joins the vectors
+  only through a `Spec` there (the configuration its own test builds) and `--write`.
 - **`tests/fixtures/<area>/`** holds payloads for guard tests outside `tests/cves/`. The CVE
   watcher's ledger reads none of it, a CVE id in a file name included.
 - **An `importorskip` needs a CI job that installs its dependency**, added in the same PR,

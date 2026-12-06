@@ -36,6 +36,10 @@ It does not terminate TLS: outbound connections are made by the host's HTTP clie
 | `agent_airlock.corpus` | SHA-256 (`hashlib.sha256`) | Checks each wild-payload corpus entry against its recorded SHA-256. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.delegation` | OS CSPRNG (`secrets.token_hex`) | Random delegation lease ids. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.done_receipt_guard` | constant-time compare (`hmac.compare_digest`); OS CSPRNG (`secrets.token_hex`) | A random per-run token that receipts must carry, compared in constant time. | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.doors.contract` | SHA-256 (`hashlib.sha256`) | SHA-256 of a tool's canonical JSON Schema, the key its contract is cached under (0.14.0). | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.doors.engine` | SHA-256 (`hashlib.sha256`) | SHA-256 of a checked call's tool name and arguments, reported as the verdict's input_digest (0.14.0). | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.doors.pins` | SHA-256 (`hashlib.sha256`) | SHA-256 of a pinned tool's argument shape, logged when it is pinned, changed or approved (0.14.0). | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.doors.server` | constant-time compare (`hmac.compare_digest`); OS CSPRNG (`secrets.token_urlsafe`) | airlock serve's bearer tokens: created from the OS CSPRNG (secrets.token_urlsafe) and compared in constant time (hmac.compare_digest) (0.14.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.effect_guard` | SHA-256 (`hashlib.sha256`) | Idempotency keys for at-most-once dispatch: SHA-256 of the tool name and the canonical arguments. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.guards` | SHA-256 (`hashlib.sha256`) | SHA-256 of a guard's private settings, kept once per guard so the frozen policy digest records them (0.13.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.handles` | OS CSPRNG (`secrets.token_hex`, `secrets.token_urlsafe`) | Unguessable handle values and run ids. | not Shor-exposed (symmetric or hash) |

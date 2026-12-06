@@ -103,7 +103,26 @@ src/agent_airlock/
 │                  _adopt_state)
 ├── schemas/       preset_v1.json and policy_v1.json (0.13.0), shipped in the wheel; the
 │                  hand validators are held to them (policy_v1 is generated:
-│                  `airlock policy check --schema`)
+│                  `airlock policy check --schema`); door/v1/ (0.14.0) the wire schemas,
+│                  generated from doors/schema.py and byte-diffed
+├── roles.py       argument roles (0.14.0): `@argument_roles(name="path"|"url"|"command"|
+│                  "free_text"|"secret_ok")` sets `__airlock_argument_roles__`; core reads
+│                  it once per tool (`roles_of`) and passes each value gate its role or
+│                  `_arg_walk.without_arguments`; adapted call guards read
+│                  `GuardCall.screened_arguments()`
+├── doors/         the decision as a service (0.14.0): contract.py (JSON Schema to the
+│                  signature @Airlock checks; a non-identifier property travels through
+│                  **extra under its own name and is checked in the proxy body), engine.py
+│                  (DecisionEngine: one @Airlock proxy per contract whose body records the
+│                  arguments and never runs a tool; refusals reach it through
+│                  core._REFUSAL_OBSERVER, set only around one check, in _log_blocked; an
+│                  escalation with no approver is granted provisionally by _DeferToHost and
+│                  becomes "ask" only when every later gate passed), schema.py (wire models),
+│                  wire.py (strict JSON, log redirection), server.py (airlock serve),
+│                  pins.py (first-use argument shapes), hosts/ (one adapter per coding
+│                  agent; each docstring cites the host docs it follows; built-in tool
+│                  schemas and roles come from data/host_tool_schemas_<date>.json). Every
+│                  door turns a failure into its host's refusal, never an allow
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
 │                oversight.py, approvals.py, identity.py, redis_rate_limit.py,
 │                amplification.py, delegation.py, lease_scope.py, nested_runs.py,

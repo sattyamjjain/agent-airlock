@@ -6,7 +6,9 @@
 **agent-airlock** — an in-process contract layer and type-checker for AI agent tool calls.
 It intercepts calls into MCP (Model Context Protocol) servers and agent frameworks,
 validates arguments strictly, applies policy, and sandboxes dangerous execution. The wedge
-is argument validation at the call boundary; every other layer wraps it. Output sanitising,
+is argument validation at the call boundary; every other layer wraps it. Since 0.14.0 the
+same decision also runs in front of calls Airlock does not own ("doors": `airlock serve`,
+`airlock check`, coding-agent hooks; `src/agent_airlock/doors/`). Output sanitising,
 the audit log and (since 0.10.36, as `warn`) the startup-hook check are on by default
 (`AirlockConfig` defaults); the rest is opt-in (`SecurityPolicy(default_deny=True)` makes an
 empty allowlist deny every tool).
@@ -47,21 +49,29 @@ make help          # every target, the claim gates included (scripts/CLAUDE.md)
 
 Docker integration tests are **opt-in** (default `addopts` carries `-m 'not docker'`; run
 them with `pytest -m docker`). CI is `ci.yml` (`test`, `lint`, `docs`, `bare-install`,
-`docker-sandbox`, `security`, `version-tag-guard`) on PRs and pushes to `main`, plus
-`publish.yml` on a published release, and `codeql.yml` / `scorecard.yml` (0.12.1). None is a required check (`main` has no branch
-protection; its one ruleset is disabled), so red blocks a merge by convention only.
+`docker-sandbox`, `security`, `plugin-validate`, `version-tag-guard`) on PRs and pushes to
+`main`, plus `publish.yml` on a published release (PyPI, release assets and, since 0.14.0,
+the signed `serve` image), and `codeql.yml` / `scorecard.yml` (0.12.1). The `main` ruleset
+is active and requires `test (3.x)`, `lint`, `docs`, `bare-install`, `security`,
+`docker-sandbox` and CodeQL's `Analyze` jobs (`gh api repos/sattyamjjain/agent-airlock/rulesets`
+lists them); the owner's bypass is pull-request only.
 
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: architecture -->
 ## Architecture
 
-`src/` layout, single package, hatchling build. The `airlock` console script is one
-dispatcher over every `agent_airlock.cli.<name>:main(argv)`. Repo-level directories outside
-the package: `tests/`, `benchmarks/`, `scripts/`, `docs/` (mkdocs source), `examples/`,
-`demo/` (runnable live demo), `presets/`, `tools/`, `.claude-plugin/` (the
-Claude Code marketplace manifest), `plugins/agent-airlock/` (the plugin it lists, with the
-`airlock` skill; `claude plugin validate --strict` passes on both).
+`src/` layout, hatchling build: the `agent_airlock` package plus, since 0.14.0, the
+stdlib-only `airlock_hook_client` (the `airlock-hook` script a coding agent runs per tool
+call; it never imports `agent_airlock`). The `airlock` console script is one dispatcher over
+every `agent_airlock.cli.<name>:main(argv)`. Repo-level directories outside the package:
+`tests/`, `benchmarks/`, `scripts/`, `docs/` (mkdocs source), `examples/`, `demo/` (runnable
+live demo), `presets/`, `tools/`, `conformance/door_vectors/` (generated, 0.14.0),
+`deploy/serve/` (the `airlock serve` image), `.claude-plugin/` (the Claude Code marketplace
+manifest), `plugins/agent-airlock/` (the plugin it lists: the `airlock` skill and a
+`PreToolUse` hook; `claude plugin validate --strict` passes on both, in CI), and the
+Codex, Copilot and Gemini bundles beside it with their marketplace files under
+`.agents/plugins/` and `.github/plugin/`.
 
 **Call flow through `@Airlock`** (`core.py`): `_pre_execution` gates, then execute, then
 `_post_execution`. Steps 0 to 6.5 match the `# Step N` comments in `core.py`; 7 and 8 have none:

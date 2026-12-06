@@ -37,7 +37,7 @@ __all__ = [
     "model_text",
 ]
 
-logger = structlog.get_logger("agent-airlock.doors.hosts")
+logger = structlog.get_logger("agent-airlock.doors.hosts._base")
 
 #: The dated snapshot of the hosts' built-in tool inputs.
 HOST_SNAPSHOT = "host_tool_schemas_2026_12_06.json"

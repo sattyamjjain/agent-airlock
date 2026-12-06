@@ -143,6 +143,22 @@ PURPOSE: dict[str, str] = {
     "agent_airlock.pack.signer": (
         "Signs and verifies pack manifests with HMAC-SHA-256 under `AIRLOCK_PACK_SIGNING_KEY`."
     ),
+    "agent_airlock.doors.contract": (
+        "SHA-256 of a tool's canonical JSON Schema, the key its contract is cached under "
+        "(0.14.0)."
+    ),
+    "agent_airlock.doors.engine": (
+        "SHA-256 of a checked call's tool name and arguments, reported as the verdict's "
+        "input_digest (0.14.0)."
+    ),
+    "agent_airlock.doors.pins": (
+        "SHA-256 of a pinned tool's argument shape, logged when it is pinned, changed or "
+        "approved (0.14.0)."
+    ),
+    "agent_airlock.doors.server": (
+        "airlock serve's bearer tokens: created from the OS CSPRNG (secrets.token_urlsafe) and "
+        "compared in constant time (hmac.compare_digest) (0.14.0)."
+    ),
     "agent_airlock.guards": (
         "SHA-256 of a guard's private settings, kept once per guard so the frozen policy "
         "digest records them (0.13.0)."
