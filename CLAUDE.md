@@ -59,8 +59,9 @@ protection; its one ruleset is disabled), so red blocks a merge by convention on
 `src/` layout, single package, hatchling build. The `airlock` console script is one
 dispatcher over every `agent_airlock.cli.<name>:main(argv)`. Repo-level directories outside
 the package: `tests/`, `benchmarks/`, `scripts/`, `docs/` (mkdocs source), `examples/`,
-`demo/` (runnable live demo), `presets/`, `schemas/`, `tools/`, `.claude-plugin/` (plugin
-and marketplace manifests).
+`demo/` (runnable live demo), `presets/`, `schemas/`, `tools/`, `.claude-plugin/` (the
+Claude Code marketplace manifest), `plugins/agent-airlock/` (the plugin it lists, with the
+`airlock` skill; `claude plugin validate --strict` passes on both).
 
 **Call flow through `@Airlock`** (`core.py`): `_pre_execution` gates, then execute, then
 `_post_execution`. Steps 0 to 6.5 match the `# Step N` comments in `core.py`; 7 and 8 have none:

@@ -120,7 +120,7 @@ what counts as in scope is in `docs/cve-triage.md`.
 - **Nothing optional.** No module imports an extra or carries `importorskip`, a skip mark
   or a `docker` mark, so every test here runs in CI's `test` job.
 - **Count gates.** `tests/test_cve_catalog_gate.py` pins literal module and distinct-CVE
-  totals, and the README's ASI04 row and `.claude-plugin/marketplace.json` repeat them.
+  totals, and the README's ASI04 row and `docs/distribution/listing.json` repeat them.
   Adding or removing a module means editing all three. `_NON_DISCLOSURE_CVE_MODULES`
   (`tests/test_marketplace_metadata.py`) exempts a module from the module total only:
   `collect_umbrella` still reads it, so a CVE its docstring names still moves the umbrella

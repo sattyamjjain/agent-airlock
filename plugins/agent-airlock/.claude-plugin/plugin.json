@@ -1,0 +1,23 @@
+{
+  "name": "agent-airlock",
+  "version": "0.12.0",
+  "description": "A type-checker and contract layer for AI agent tool calls: strict Pydantic argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks. In-process, Pydantic-only.",
+  "author": {
+    "name": "Sattyam Jain",
+    "url": "https://github.com/sattyamjjain"
+  },
+  "homepage": "https://github.com/sattyamjjain/agent-airlock",
+  "repository": "https://github.com/sattyamjjain/agent-airlock",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "security",
+    "ai-agents",
+    "validation",
+    "tool-validation",
+    "contract-layer",
+    "pii",
+    "oauth",
+    "cve"
+  ]
+}

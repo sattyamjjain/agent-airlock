@@ -555,7 +555,7 @@ budgets are operational controls.
 - **A new `SensitiveDataType`** joins these by hand: `PATTERNS` (a test checks it),
   `DEFAULT_MASK_CONFIG`, `_types_to_mask`
   and, for a secret, `argument_secret_guard.DEFAULT_ARGUMENT_SECRET_TYPES`
-  (`test_a_new_type_joins_every_list`). `.claude-plugin/marketplace.json` states the count
+  (`test_a_new_type_joins_every_list`). `docs/distribution/listing.json` states the count
   (`tests/test_marketplace_metadata.py`), so it moves in the same PR.
 - **Logger names.** `from .._log import structlog` one package down; `core.py` alone uses the
   bare root name (`tests/test_tooling_honesty_0_10_28.py` checks every `get_logger` call). In

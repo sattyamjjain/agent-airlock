@@ -108,9 +108,7 @@ class TestTheExporterSendsWhatRedactionLeft:
         assert attrs["airlock.block_reason"] == "endpoint_blocked"
         assert attrs["airlock.trace_redacted"] is True
 
-    def test_without_a_policy_the_record_is_exported_as_given(
-        self, fake_otel_trace: None
-    ) -> None:
+    def test_without_a_policy_the_record_is_exported_as_given(self, fake_otel_trace: None) -> None:
         exporter, tracer = _exporter(None)
         exporter.export(_record())
         attrs = tracer.spans[0].attributes

@@ -219,7 +219,7 @@ class TestThePublishedSplitIsAccurate:
         )
 
     def test_the_marketplace_states_both_module_numbers(self) -> None:
-        text = (_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+        text = (_ROOT / "docs" / "distribution" / "listing.json").read_text(encoding="utf-8")
         total, cve_numbered = self._module_counts()
         assert f"{total} CVE / advisory regression tests" in text
         assert f"{cve_numbered} are CVE-numbered" in text
@@ -392,5 +392,5 @@ class TestUmbrellaCves:
             assert f"| {u.cve_id} |" in catalog, u.cve_id
 
     def test_no_published_surface_says_they_were_already_rows(self) -> None:
-        marketplace = (_ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
+        marketplace = (_ROOT / "docs" / "distribution" / "listing.json").read_text(encoding="utf-8")
         assert "already listed" not in marketplace

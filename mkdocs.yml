@@ -152,6 +152,7 @@ nav:
     - Managed Agents: integrations/managed-agents.md
     - OpenAI Agents SDK: integrations/openai-agents.md
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
+    - Claude Code plugin and skill: integrations/claude-code-plugin.md
     - agno: integrations/agno.md
   - CLI:
     - Audit summarize: cli/audit-summarize.md

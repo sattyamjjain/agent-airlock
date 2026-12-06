@@ -104,7 +104,7 @@ absolute-link rule is an authoring rule.
   the import resolves, keywords match the signature, attributes exist. A fence that names
   `agent_airlock` but does not parse is a failure, not a skip.
 - **Release checklist (version bumps).** Move every surface a test pins —
-  `pyproject.toml` + `__version__`, `.claude-plugin/plugin.json`, `CITATION.cff` (the newest
+  `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`, `CITATION.cff` (the newest
   *published* version and its CHANGELOG date: a patch bump leaves it one behind, the most
   `test_version_consistency.py` allows, and an X.Y.0 bump must cite X.Y.0), the supported
   minor line in `SECURITY.md`, the README badge (`make test-badge`) — and add a dated
@@ -117,7 +117,7 @@ absolute-link rule is an authoring rule.
 - **`make test-badge`** rewrites only the README badge (test count, coverage, version). The
   hand-written copies must match it in the same commit: every count and `(vX.Y.Z = N)` pair
   under `docs/distribution/` (`test_numeric_claim_parity.py`) and the `N tests` proof point
-  in `.claude-plugin/marketplace.json` (`test_marketplace_metadata.py`).
+  in `docs/distribution/listing.json` (`test_marketplace_metadata.py`).
 - **Benchmark pages.** A new page under `docs/benchmarks/` must be added to the `mkdocs.yml`
   nav, and each README benchmark row's date must match its own row in
   `docs/benchmarks/index.md`, paired by title, so a row retitled on one page only fails too.
