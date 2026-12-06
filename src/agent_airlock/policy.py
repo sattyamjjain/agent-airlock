@@ -21,10 +21,11 @@ import time
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict as dc_asdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from dataclasses import fields as dc_fields
 from datetime import datetime
 from enum import Enum
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from ._log import structlog
@@ -447,6 +448,65 @@ class AgentIdentity:
     def has_role(self, role: str) -> bool:
         """Check if agent has a specific role."""
         return role in self.roles
+
+
+#: Guard fields the digest describes through :func:`_guard_canonical` (0.13.0). The
+#: guards with their own ``canonical()`` (data flow, run guard, shell, effect guard) are
+#: written separately and are not listed here.
+_DIGESTED_GUARD_FIELDS: tuple[str, ...] = (
+    "sequence_guard",
+    "action_contradiction_gate",
+    "deserialization_guard",
+    "tool_arg_sink_guard",
+    "argument_secret_guard",
+    "trace_redaction",
+)
+
+
+def _guard_canonical(value: Any, _depth: int = 0) -> Any:
+    """A deterministic, JSON-ready description of a guard's configuration.
+
+    Public attributes only (state such as ``_traces`` or ``_lock`` starts with ``_``).
+    A callable is reduced to ``"callable"`` and any attribute whose name says ``secret``
+    to whether it is set: identity is not stable across processes, and a digest is no
+    place for a secret, the treatment ``has_approver`` gets.
+    """
+    if _depth > 8:
+        return type(value).__qualname__
+    if value is None or isinstance(value, bool | int | float | str):
+        return value
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, PurePath):
+        return str(value)
+    if isinstance(value, re.Pattern):
+        return {"pattern": value.pattern, "flags": int(value.flags)}
+    if isinstance(value, Mapping):
+        return {
+            str(key): _guard_canonical(item, _depth + 1)
+            for key, item in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
+    if isinstance(value, set | frozenset):
+        items = [_guard_canonical(item, _depth + 1) for item in value]
+        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
+    if isinstance(value, list | tuple):
+        return [_guard_canonical(item, _depth + 1) for item in value]
+    is_instance = is_dataclass(value) and not isinstance(value, type)
+    if callable(value) and not is_instance:
+        return "callable"
+    if is_instance:
+        names = [f.name for f in dc_fields(value)]
+    else:
+        names = sorted(vars(value)) if hasattr(value, "__dict__") else []
+    described: dict[str, Any] = {"type": type(value).__qualname__}
+    for name in names:
+        if name.startswith("_"):
+            continue
+        item = getattr(value, name, None)
+        described[name] = (
+            bool(item) if "secret" in name.lower() else _guard_canonical(item, _depth + 1)
+        )
+    return described
 
 
 @dataclass
@@ -1241,6 +1301,15 @@ class SecurityPolicy:
         # the digest. Present only when set, so a policy without it keeps its 0.10.41 one.
         if self.require_pq_key_exchange:
             payload["require_pq_key_exchange"] = True
+        # 0.13.0: these guards were outside the digest, so clearing one after freeze() (or
+        # changing its settings) still passed verify_frozen(). Each is present only when
+        # set, so a policy without them keeps its earlier digest.
+        if self.stdio_mode != "allowlist":
+            payload["stdio_mode"] = self.stdio_mode
+        for name in _DIGESTED_GUARD_FIELDS:
+            guard = getattr(self, name)
+            if guard is not None:
+                payload[name] = _guard_canonical(guard)
         return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def _compute_policy_digest(self) -> str:
