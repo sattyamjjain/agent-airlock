@@ -1,6 +1,6 @@
 {
   "name": "agent-airlock",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "A type-checker and contract layer for AI agent tool calls: strict Pydantic argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks. In-process, Pydantic-only.",
   "author": {
     "name": "Sattyam Jain",
