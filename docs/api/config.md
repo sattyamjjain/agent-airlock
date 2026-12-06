@@ -10,60 +10,14 @@ from agent_airlock import AirlockConfig
 
 ### Signature
 
-```python
-@dataclass
-class AirlockConfig:
-    # Validation
-    unknown_args: UnknownArgsMode = UnknownArgsMode.STRIP_AND_LOG
-    strict_mode: bool = False  # deprecated, use unknown_args
+Generated from the source at build time, so it cannot drift from the code.
 
-    # Output Sanitization
-    max_output_tokens: int = 5000
-    max_output_chars: int = 20000
-    mask_pii: bool = True
-    mask_secrets: bool = True
-    sanitize_output: bool = True
-    withhold_unmaskable_output: bool = False
-    pii_locales: list[str] = field(default_factory=list)
-    strip_hidden_html: bool = False
-    known_secrets: tuple[str, ...] = ()  # V0.10.38, left out of the repr
-    known_secret_env: tuple[str, ...] = ()  # V0.10.38
-
-    # Audit
-    enable_audit_log: bool = True
-    audit_log_path: Path = Path("airlock_audit.json")
-    audit_otel_enabled: bool = False
-    audit_otel_endpoint: str | None = None
-    audit_include_args_hash: bool = True
-    decision_log: DecisionLog | None = None  # V0.10.29
-    output_trust_guard: ToolOutputTrustGuard | None = None  # V0.10.29
-
-    # E2B Sandbox
-    e2b_api_key: str | None = None
-    sandbox_timeout: int = 60
-    sandbox_pool_size: int = 2
-
-    # Callbacks
-    on_validation_error: Callable[[str, ValidationError], None] | None = None
-    on_blocked: Callable[[str, str, dict], None] | None = None
-    on_rate_limit: Callable[[str, int], None] | None = None
-
-    # Security policies
-    filesystem_policy: FilesystemPolicy | None = None
-    network_policy: NetworkPolicy | None = None
-    honeypot_config: HoneypotConfig | None = None
-    capability_policy: CapabilityPolicy | None = None
-    endpoint_policies: dict[str, EndpointPolicy] = field(default_factory=dict)
-    anomaly_config: AnomalyDetectorConfig | None = None
-    require_done_receipt: bool = False
-    credential_scopes: dict[str, CredentialScope] = field(default_factory=dict)
-
-    # Call-time checks (V0.10.27)
-    expected_token_audience: str | None = None
-    token_audience_mode: Literal["off", "warn", "deny"] = "warn"
-    startup_hook_check: Literal["off", "warn", "deny"] = "warn"
-    startup_hook_allowlist: dict[str, str] = field(default_factory=dict)
-```
+::: agent_airlock.config.AirlockConfig
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Attributes
 

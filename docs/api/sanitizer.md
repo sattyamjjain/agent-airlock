@@ -10,38 +10,14 @@ from agent_airlock import sanitize_output
 
 ### Signature
 
-```python
-def sanitize_output(
-    content: Any,
-    mask_pii: bool = True,
-    mask_secrets: bool = True,
-    max_chars: int | None = None,
-    mask_config: dict[SensitiveDataType, MaskingStrategy] | None = None,
-    pii_locales: list[str] | None = None,
-    *,
-    strip_hidden_html: bool = False,
-    hash_key: bytes | None = None,
-    reverse_map: dict[str, str] | None = None,
-    known_secrets: Iterable[str] | None = None,
-) -> SanitizationResult:
-    """
-    Sanitize content by masking sensitive data.
+Generated from the source at build time, so it cannot drift from the code.
 
-    Args:
-        content: Text to sanitize. Anything else is converted to text first (JSON when
-            it can be), so the result's content is always a string.
-        mask_pii: Mask PII (emails, phones, etc.)
-        mask_secrets: Mask secrets (API keys, passwords, etc.)
-        max_chars: Truncate the masked text to this many characters
-        mask_config: A masking strategy per data type, in place of the defaults
-        pii_locales: Extra PII locales to detect, e.g. ["in"] for India-specific types
-        known_secrets: Values you already hold (V0.10.38), masked wherever they appear,
-            exactly, URL-encoded or base64-encoded, while mask_secrets is on
-
-    Returns:
-        SanitizationResult with masked content and detections
-    """
-```
+::: agent_airlock.sanitizer.sanitize_output
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 `@Airlock` does not go through this conversion for a dict, list, tuple or set result: it masks
 the values and dictionary keys and keeps the type. See
@@ -112,27 +88,14 @@ from agent_airlock import WorkspacePIIConfig
 
 ### Signature
 
-```python
-@dataclass
-class WorkspacePIIConfig:
-    workspace_id: str
+Generated from the source at build time, so it cannot drift from the code.
 
-    # Email filtering
-    mask_email_domains: list[str] = field(default_factory=list)
-    allow_email_domains: list[str] = field(default_factory=list)
-
-    # Phone filtering
-    mask_phone_prefixes: list[str] = field(default_factory=list)
-    allow_phone_prefixes: list[str] = field(default_factory=list)
-
-    # Custom patterns
-    custom_patterns: dict[str, str] = field(default_factory=dict)
-    custom_strategies: dict[str, MaskingStrategy] = field(default_factory=dict)
-
-    # Type filtering
-    disabled_types: list[SensitiveDataType] = field(default_factory=list)
-    enabled_types: list[SensitiveDataType] | None = None
-```
+::: agent_airlock.sanitizer.WorkspacePIIConfig
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Example
 
@@ -160,17 +123,14 @@ from agent_airlock import sanitize_with_workspace_config
 
 ### Signature
 
-```python
-def sanitize_with_workspace_config(
-    content: Any,
-    workspace_config: WorkspacePIIConfig,
-    mask_pii: bool = True,
-    mask_secrets: bool = True,
-    max_chars: int | None = None,
-    mask_config: dict[SensitiveDataType, MaskingStrategy] | None = None,
-) -> SanitizationResult:
-    """Sanitize content with workspace-specific rules."""
-```
+Generated from the source at build time, so it cannot drift from the code.
+
+::: agent_airlock.sanitizer.sanitize_with_workspace_config
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ## StreamingAirlock
 
@@ -180,26 +140,14 @@ from agent_airlock import StreamingAirlock
 
 ### Signature
 
-```python
-class StreamingAirlock:
-    def __init__(self, config: AirlockConfig | None = None, *, tool_name: str = "unknown"):
-        """
-        Wrapper for streaming/generator sanitization.
+Generated from the source at build time, so it cannot drift from the code.
 
-        Args:
-            config: Airlock configuration
-            tool_name: Name used in logs
-        """
-
-    def wrap_generator(self, gen: Generator[T, None, None]) -> Generator[T, None, None]:
-        """Wrap a sync generator with sanitization."""
-
-    async def wrap_async_generator(self, gen: AsyncGenerator[T, None]) -> AsyncGenerator[T, None]:
-        """Wrap an async generator with sanitization."""
-
-    def reset(self) -> None:
-        """Clear the state before reusing the wrapper."""
-```
+::: agent_airlock.streaming.StreamingAirlock
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Example
 
@@ -240,22 +188,14 @@ from agent_airlock import create_streaming_wrapper
 
 ### Signature
 
-```python
-def create_streaming_wrapper(
-    func: Callable[..., Generator | AsyncGenerator],
-    config: AirlockConfig | None = None,
-) -> Callable[..., Generator | AsyncGenerator]:
-    """
-    Create a sanitized wrapper for a generator function.
+Generated from the source at build time, so it cannot drift from the code.
 
-    Args:
-        func: Generator function to wrap
-        config: Airlock configuration
-
-    Returns:
-        Wrapped generator function
-    """
-```
+::: agent_airlock.streaming.create_streaming_wrapper
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Example
 

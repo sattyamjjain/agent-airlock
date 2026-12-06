@@ -10,24 +10,14 @@ from agent_airlock.sandbox import SandboxPool
 
 ### Signature
 
-```python
-class SandboxPool:
-    def __init__(
-        self,
-        pool_size: int = 2,
-        api_key: str | None = None,
-        timeout: int = 60,
-    ) -> None:
-        """
-        Pool of pre-created E2B sandboxes, each used for one call.
+Generated from the source at build time, so it cannot drift from the code.
 
-        Args:
-            pool_size: Warm sandboxes warm_up() creates
-            api_key: E2B API key (falls back to E2B_API_KEY env var)
-            timeout: How many seconds a sandbox lives: passed to E2B's Sandbox.create(),
-                and reset to this when the pool hands a sandbox out
-        """
-```
+::: agent_airlock.sandbox.SandboxPool
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Methods
 
@@ -84,27 +74,14 @@ from agent_airlock.sandbox import execute_in_sandbox
 
 ### Signature
 
-```python
-def execute_in_sandbox(
-    func: Callable[..., R],
-    args: tuple[Any, ...] = (),
-    kwargs: dict[str, Any] | None = None,
-    config: AirlockConfig | None = None,
-) -> SandboxResult:
-    """
-    Execute a function in an E2B sandbox.
+Generated from the source at build time, so it cannot drift from the code.
 
-    Args:
-        func: Function to execute
-        args: Positional arguments
-        kwargs: Keyword arguments
-        config: Airlock configuration (DEFAULT_CONFIG when None). Picks the sandbox
-            pool: its E2B API key, sandbox timeout and pool size.
-
-    Returns:
-        SandboxResult with the execution outcome. Failures are returned, not raised.
-    """
-```
+::: agent_airlock.sandbox.execute_in_sandbox
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 `func` may be an `async def` function: its coroutine is awaited inside the sandbox, and
 `result` holds what it returned. Until 0.10.17 the coroutine was never awaited, and `result`

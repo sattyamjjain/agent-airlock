@@ -10,55 +10,14 @@ from agent_airlock import SecurityPolicy
 
 ### Signature
 
-```python
-@dataclass
-class SecurityPolicy:
-    # Tool access control
-    allowed_tools: list[str] = field(default_factory=list)
-    denied_tools: list[str] = field(default_factory=list)
-    default_deny: bool = False
+Generated from the source at build time, so it cannot drift from the code.
 
-    # Rate limiting and time windows
-    rate_limits: dict[str, str] = field(default_factory=dict)
-    rate_limit_mode: Literal["most_specific", "all"] = "most_specific"
-    rate_limit_scope: Literal["policy", "agent"] = "policy"
-    time_restrictions: dict[str, str] = field(default_factory=dict)
-
-    # Agent identity
-    require_agent_id: bool = False
-    allowed_roles: list[str] = field(default_factory=list)
-
-    # The call's transport, as the host declares it
-    require_pq_key_exchange: bool = False  # V0.11.0
-
-    # Capabilities
-    capability_policy: CapabilityPolicy | None = None
-
-    # Escalation to a human approver
-    escalate_tools: dict[str, str] = field(default_factory=dict)
-    approver: Approver | None = None
-    escalation_channel: str = "default"
-    escalation_timeout_seconds: float = 300.0
-    standing_grants: list[StandingGrant] = field(default_factory=list)
-    approval_ledger: ApprovalLedger | None = None
-    effect_guard: EffectGuard | None = None
-
-    # Budgets and guards, all off by default
-    model_tier_budget: ModelTierBudget | None = None
-    amplification_budget: AmplificationBudget | None = None
-    sequence_guard: SequenceGuard | None = None
-    action_contradiction_gate: ActionContradictionGate | None = None
-    deserialization_guard: UnsafeDeserializationGuard | None = None
-    tool_arg_sink_guard: ToolArgSinkGuard | None = None
-    argument_secret_guard: ArgumentSecretGuard | None = None
-    data_flow_policy: DataFlowPolicy | None = None  # V0.10.29
-    run_guard: RunGuard | None = None  # V0.10.29
-    shell_command_policy: ShellCommandPolicy | None = None  # V0.10.29
-    trace_redaction: TraceRedactionPolicy | None = None
-    reauth_on_untrusted_reinvocation: bool = False
-    untrusted_reinvocation_threshold: int = 1
-    stdio_mode: Literal["allowlist", "manifest_only", "disabled"] = "allowlist"
-```
+::: agent_airlock.policy.SecurityPolicy
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Attributes
 
@@ -216,16 +175,14 @@ one yourself.
 
 ### Signature
 
-```python
-@dataclass
-class RateLimit:
-    max_tokens: int
-    refill_period_seconds: float
+Generated from the source at build time, so it cannot drift from the code.
 
-    @classmethod
-    def parse(cls, limit_str: str) -> RateLimit:
-        """Parse "count/period", where period is second, minute, hour or day."""
-```
+::: agent_airlock.policy.RateLimit
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 The bucket starts full.
 
@@ -258,18 +215,14 @@ from agent_airlock.policy import TimeWindow
 
 ### Signature
 
-```python
-@dataclass
-class TimeWindow:
-    start_hour: int
-    start_minute: int
-    end_hour: int
-    end_minute: int
+Generated from the source at build time, so it cannot drift from the code.
 
-    @classmethod
-    def parse(cls, window_str: str) -> TimeWindow:
-        """Parse "HH:MM-HH:MM"."""
-```
+::: agent_airlock.policy.TimeWindow
+    options:
+      show_root_heading: true
+      show_root_toc_entry: false
+      heading_level: 4
+      members: false
 
 ### Methods
 
