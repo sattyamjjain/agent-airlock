@@ -296,6 +296,14 @@ jobs:
       - name: Declared version must not have outrun PyPI
         run: python3 scripts/check_registry_parity.py
 
+      # Every published GHSA for this repo must be in SECURITY.md's fixed-issues table
+      # (three went unlisted for five weeks after 2026-11-01). Lenient when the API is
+      # unreachable, strict on a mismatch. See scripts/check_security_advisories.py.
+      - name: Published advisories must be listed in SECURITY.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check_security_advisories.py
+
   security:
     runs-on: ubuntu-latest
     steps:

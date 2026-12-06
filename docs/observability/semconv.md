@@ -17,7 +17,7 @@ them. Tool arguments are never attached as attributes; at most their digest is.
 ## Exporter spans
 
 One span per `OTelAuditExporter.export(record)` call, named `airlock.` followed by the
-record's tool name (for a tool called `fetch`, the span is `airlock.fetch`).
+record's tool name (for a tool called `fetch`, the span is named airlock.fetch).
 
 | Status | Meaning |
 | --- | --- |

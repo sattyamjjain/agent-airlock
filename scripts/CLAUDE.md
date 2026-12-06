@@ -59,7 +59,9 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
 - `security` — bandit (`-c pyproject.toml`) and a CycloneDX SBOM; `safety` runs with
   `continue-on-error`, so it is advisory only.
 - `version-tag-guard` (pushes to `main` only) — `check_version_tagged.py`,
-  `check_changelog_heading.py`, `check_registry_parity.py`.
+  `check_changelog_heading.py`, `check_registry_parity.py`, and (0.12.1)
+  `check_security_advisories.py`: every published GHSA must appear in SECURITY.md (GitHub
+  API with `GITHUB_TOKEN`; lenient when unreachable).
 
 `publish.yml` (on a published release) adds `check_benchmark_freshness.py --release`,
 `check_registry_parity.py --distance-only`, a GitHub-description drift check and
