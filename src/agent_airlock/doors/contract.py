@@ -314,6 +314,12 @@ class ToolContract:
             p.kind is inspect.Parameter.VAR_KEYWORD for p in self.signature.parameters.values()
         )
 
+    def shadowing(self, arguments: Mapping[str, Any]) -> list[str]:
+        """Keys of ``arguments`` that are not properties but spell another property's
+        parameter name (``p_A`` beside ``-A``): passed on, they would replace its value."""
+        params = set(self.wire_to_param.values())
+        return sorted(k for k in arguments if k not in self.wire_to_param and k in params)
+
     def to_params(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """A call's arguments, by property name, as keyword arguments by parameter name.
         A key the schema does not declare keeps its name (a ghost argument)."""

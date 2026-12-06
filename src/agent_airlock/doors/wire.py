@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from pathlib import Path
 from typing import Any
 
 from .._nesting import nesting_exceeds
@@ -21,6 +22,7 @@ __all__ = [
     "MAX_INPUT_BYTES",
     "MAX_INPUT_DEPTH",
     "DoorInputError",
+    "logs_to_file",
     "logs_to_stderr",
     "read_json",
     "stateful_features",
@@ -110,3 +112,29 @@ def logs_to_stderr(level: int = logging.WARNING) -> None:
         cache_logger_on_first_use=True,
     )
     logging.getLogger("agent-airlock").setLevel(level)
+
+
+def logs_to_file(path: Path, level: int = logging.INFO) -> None:
+    """Send every log line, and Python warnings, to ``path``: an in-process hook's stdout
+    and stderr are what its host reads (on most hosts stderr is the reason the model sees)."""
+    from .._log import structlog
+
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle = open(path, "a", encoding="utf-8")  # noqa: SIM115 - lives as long as the process
+    structlog.configure(
+        processors=[
+            structlog.processors.add_log_level,
+            structlog.processors.TimeStamper(fmt="iso"),
+            structlog.dev.ConsoleRenderer(colors=False),
+        ],
+        logger_factory=structlog.PrintLoggerFactory(file=handle),
+        wrapper_class=structlog.make_filtering_bound_logger(level),
+        cache_logger_on_first_use=True,
+    )
+    file_handler = logging.StreamHandler(handle)
+    for name in ("agent-airlock", "py.warnings"):
+        stdlib = logging.getLogger(name)
+        stdlib.handlers = [file_handler]
+        stdlib.propagate = False
+        stdlib.setLevel(level)
+    logging.captureWarnings(True)

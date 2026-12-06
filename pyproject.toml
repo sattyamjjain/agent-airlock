@@ -263,6 +263,9 @@ airlock-explain = "agent_airlock.cli.explain:main"
 airlock-conformance = "agent_airlock.cli.conformance:main"
 # Static contract / type-checker for MCP tool declarations.
 airlock-scan-tools = "agent_airlock.cli.scan_tools:main"
+# 0.14.0: the stdlib-only hook client a coding agent runs on every tool call; it forwards
+# the hook payload to `airlock serve` and refuses the call on any failure.
+airlock-hook = "airlock_hook_client:main"
 
 [project.urls]
 # One row per destination. Homepage/Repository/Source previously pointed at the same
@@ -288,7 +291,9 @@ exclude = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agent_airlock"]
+# airlock_hook_client (0.14.0) is a second top-level package: standard library only, so
+# the `airlock-hook` script a coding agent runs per tool call never imports agent_airlock.
+packages = ["src/agent_airlock", "src/airlock_hook_client"]
 exclude = [
     "**/CLAUDE.md",
 ]
@@ -346,7 +351,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agent_airlock"]
+known-first-party = ["agent_airlock", "airlock_hook_client"]
 
 [tool.mypy]
 python_version = "3.11"

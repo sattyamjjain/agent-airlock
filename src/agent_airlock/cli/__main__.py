@@ -33,6 +33,8 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     ),
     "check": ("check", "Decide one tool call: an airlock.check/v1 request in, a verdict out."),
     "doctor": ("doctor", "Scan a codebase for unprotected tools and unsafe patterns."),
+    "serve": ("serve", "Serve tool-call decisions over loopback HTTP or a Unix socket."),
+    "hook": ("hook", "A coding agent's pre-tool-use hook (Claude Code, Codex, Copilot, ...)."),
     "verify": ("verify", "Verify Airlock protection status and emit a badge."),
     "explain": ("explain", "Privilege right-sizing report (least-privilege suggestions)."),
     "policy": (

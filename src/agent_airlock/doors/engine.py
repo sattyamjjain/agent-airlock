@@ -107,7 +107,7 @@ class DecisionEngine:
         agent_id: The caller's identity when the check names no principal.
         strict_contracts: Refuse a tool whose schema uses a keyword the contract cannot
             enforce (the default), rather than drop the keyword.
-        state_dir: Overrides :func:`default_state_dir`.
+        state_dir: Overrides :func:`default_state_dir`; the audit log and tool pins live here.
     """
 
     def __init__(
@@ -122,10 +122,10 @@ class DecisionEngine:
         self._source = policy
         self.agent_id = agent_id
         self._strict = strict_contracts
+        self.state_dir = state_dir or default_state_dir()
         config = config or AirlockConfig()
         if config.audit_log_path is _DEFAULT_AUDIT_LOG_PATH:
-            directory = state_dir or default_state_dir()
-            config = dataclasses.replace(config, audit_log_path=directory / "audit.jsonl")
+            config = dataclasses.replace(config, audit_log_path=self.state_dir / "audit.jsonl")
         self.config = config
         self._lock = threading.Lock()
         self._tools: dict[tuple[str, str], tuple[ToolContract, Callable[..., Any]]] = {}
@@ -133,12 +133,18 @@ class DecisionEngine:
 
     # -- policy -------------------------------------------------------------------------
 
+    def policy_digest(self) -> str | None:
+        """The digest of the policy the next check would use (None: the resolver gave none)."""
+        source = self._current(None)
+        return source._compute_policy_digest() if source is not None else None
+
+    def _current(self, context: AirlockContext[Any] | None) -> SecurityPolicy | None:
+        if isinstance(self._source, SecurityPolicy):
+            return self._source
+        return self._source(context)
+
     def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
-        source = (
-            self._source(context)
-            if callable(self._source) and not isinstance(self._source, SecurityPolicy)
-            else self._source
-        )
+        source = self._current(context)
         if source is None:
             return None
         used = _POLICY_USED.get()
@@ -223,6 +229,19 @@ class DecisionEngine:
                 rule_id="contract",
                 policy_layer="contract",
                 retryable=False,
+                input_digest=input_digest,
+            )
+        shadowed = contract.shadowing(request.arguments)
+        if shadowed:
+            return Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason=f"AIRLOCK_BLOCK: {shadowed} are not arguments of {request.tool.name!r}",
+                fix_hints=["Send only the tool's own arguments, by the names its schema gives"],
+                block_reason="ghost_arguments",
+                rule_id="door_shadowed_argument",
+                policy_layer="contract",
+                retryable=True,
                 input_digest=input_digest,
             )
         return self._run(request, contract, wrapped, request_id, input_digest, principal)

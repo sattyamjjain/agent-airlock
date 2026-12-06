@@ -1,0 +1,519 @@
+{
+  "_note": "Only the arguments listed are typed and given roles; every schema admits further keys (additionalProperties true), so a host that adds a parameter is not refused. Codex apply_patch 'files' is derived by the adapter from the patch's file headers.",
+  "_snapshot": "2026-12-06",
+  "_sources": {
+    "claude-code": "Claude Code 2.1.333 built-in tool input schemas, as the CLI exposes them",
+    "codex": "https://learn.chatgpt.com/docs/hooks (Bash and apply_patch carry tool_input.command)",
+    "copilot": "PascalCase PreToolUse payloads use Claude Code tool names: read from claude-code",
+    "cursor": "https://docs.grok.com/build/agents-window/hooks (preToolUse Shell example)",
+    "gemini": "Gemini CLI built-in tool parameters (geminicli.com/docs/tools)"
+  },
+  "hosts": {
+    "claude-code": {
+      "Agent": {
+        "additionalProperties": true,
+        "properties": {
+          "description": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "prompt": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "Bash": {
+        "additionalProperties": true,
+        "properties": {
+          "command": {
+            "type": "string",
+            "x-airlock-role": "command"
+          },
+          "dangerouslyDisableSandbox": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "run_in_background": {
+            "type": "boolean"
+          },
+          "timeout": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "Edit": {
+        "additionalProperties": true,
+        "properties": {
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "new_string": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "old_string": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "replace_all": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_path",
+          "old_string",
+          "new_string"
+        ],
+        "type": "object"
+      },
+      "Glob": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "pattern": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "Grep": {
+        "additionalProperties": true,
+        "properties": {
+          "glob": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "output_mode": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "pattern": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "MultiEdit": {
+        "additionalProperties": true,
+        "properties": {
+          "edits": {
+            "type": "array",
+            "x-airlock-role": "free_text"
+          },
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "file_path",
+          "edits"
+        ],
+        "type": "object"
+      },
+      "NotebookEdit": {
+        "additionalProperties": true,
+        "properties": {
+          "cell_id": {
+            "type": "string"
+          },
+          "cell_type": {
+            "type": "string"
+          },
+          "edit_mode": {
+            "type": "string"
+          },
+          "new_source": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "notebook_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "notebook_path",
+          "new_source"
+        ],
+        "type": "object"
+      },
+      "Read": {
+        "additionalProperties": true,
+        "properties": {
+          "allow_large": {
+            "type": "boolean"
+          },
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "pages": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "type": "object"
+      },
+      "Task": {
+        "additionalProperties": true,
+        "properties": {
+          "description": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "prompt": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "TodoWrite": {
+        "additionalProperties": true,
+        "properties": {
+          "todos": {
+            "type": "array",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "WebFetch": {
+        "additionalProperties": true,
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "url": {
+            "type": "string",
+            "x-airlock-role": "url"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "WebSearch": {
+        "additionalProperties": true,
+        "properties": {
+          "allowed_domains": {
+            "type": "array",
+            "x-airlock-role": "free_text"
+          },
+          "blocked_domains": {
+            "type": "array",
+            "x-airlock-role": "free_text"
+          },
+          "query": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "Write": {
+        "additionalProperties": true,
+        "properties": {
+          "content": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "file_path",
+          "content"
+        ],
+        "type": "object"
+      }
+    },
+    "codex": {
+      "Bash": {
+        "additionalProperties": true,
+        "properties": {
+          "command": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "string",
+              "array"
+            ],
+            "x-airlock-role": "command"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "apply_patch": {
+        "additionalProperties": true,
+        "properties": {
+          "command": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      }
+    },
+    "cursor": {
+      "Shell": {
+        "additionalProperties": true,
+        "properties": {
+          "command": {
+            "type": "string",
+            "x-airlock-role": "command"
+          },
+          "working_directory": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      }
+    },
+    "gemini": {
+      "glob": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "pattern": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "google_web_search": {
+        "additionalProperties": true,
+        "properties": {
+          "query": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "list_directory": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "read_file": {
+        "additionalProperties": true,
+        "properties": {
+          "absolute_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "read_many_files": {
+        "additionalProperties": true,
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "replace": {
+        "additionalProperties": true,
+        "properties": {
+          "expected_replacements": {
+            "type": "integer"
+          },
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "instruction": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "new_string": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "old_string": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "type": "object"
+      },
+      "run_shell_command": {
+        "additionalProperties": true,
+        "properties": {
+          "command": {
+            "type": "string",
+            "x-airlock-role": "command"
+          },
+          "description": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "directory": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "type": "object"
+      },
+      "save_memory": {
+        "additionalProperties": true,
+        "properties": {
+          "fact": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [
+          "fact"
+        ],
+        "type": "object"
+      },
+      "search_file_content": {
+        "additionalProperties": true,
+        "properties": {
+          "include": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          },
+          "pattern": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "type": "object"
+      },
+      "write_file": {
+        "additionalProperties": true,
+        "properties": {
+          "content": {
+            "type": "string",
+            "x-airlock-role": "free_text"
+          },
+          "file_path": {
+            "type": "string",
+            "x-airlock-role": "path"
+          }
+        },
+        "required": [
+          "file_path",
+          "content"
+        ],
+        "type": "object"
+      }
+    }
+  }
+}
