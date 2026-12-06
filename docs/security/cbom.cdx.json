@@ -308,6 +308,9 @@
             "location": "src/agent_airlock/doors/pins.py"
           },
           {
+            "location": "src/agent_airlock/doors/stdio_proxy.py"
+          },
+          {
             "location": "src/agent_airlock/effect_guard.py"
           },
           {

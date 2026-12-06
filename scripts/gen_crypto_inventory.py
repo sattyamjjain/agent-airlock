@@ -154,6 +154,9 @@ PURPOSE: dict[str, str] = {
         "SHA-256 of a pinned tool's argument shape, logged when it is pinned, changed or "
         "approved (0.14.0)."
     ),
+    "agent_airlock.doors.stdio_proxy": (
+        "SHA-256 of an MCP server's command line, naming its tool-definition pin file (0.16.0)."
+    ),
     "agent_airlock.doors.server": (
         "airlock serve's bearer tokens: created from the OS CSPRNG (secrets.token_urlsafe) and "
         "compared in constant time (hmac.compare_digest) (0.14.0)."
