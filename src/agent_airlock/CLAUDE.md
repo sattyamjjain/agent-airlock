@@ -39,6 +39,11 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   dispatches in space-form (`airlock scan-tools`), so flags are identical to the
   `python -m agent_airlock.cli.<name>` long form; three pre-dispatcher scripts
   (`airlock-explain`, `airlock-conformance`, `airlock-scan-tools`) survive as stable aliases
+- The decision as a service (0.14.0, `doors/`): `airlock check` (one `airlock.check/v1`
+  request in, a verdict out), `airlock serve` (loopback HTTP or Unix socket), `airlock hook`
+  (a coding agent's pre-tool-use hook; the stdlib-only `airlock_hook_client` is the
+  `airlock-hook` script) and `airlock permission-prompt` (the `claude -p
+  --permission-prompt-tool` server, `mcp/permission_prompt.py`). All four run `DecisionEngine`
 
 <!-- END AUTO-MANAGED -->
 
@@ -165,7 +170,8 @@ src/agent_airlock/
 └── cli/           subcommands behind the unified dispatcher; a new one needs a row in
                    `_COMMANDS` (`cli/__main__.py`) and in the `EXPECTED` map in
                    `tests/test_cli_dispatcher.py`, and an argparse `main(argv) -> int` so
-                   `--help` parity holds. `egress-bench` needs a source checkout
+                   `--help` parity holds. `egress-bench` needs a source checkout;
+                   `check`, `serve`, `hook` and `permission-prompt` are the doors (`doors/`)
 ```
 
 **Call flow through `@Airlock`** — `_pre_execution` gates, then execute, then
