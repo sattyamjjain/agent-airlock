@@ -165,3 +165,84 @@ class TestLiteLLMGuardrailBare:
 
         with pytest.raises(ImportError, match=r"litellm\[proxy\]"):
             AirlockGuardrail(airlock_policy_file="p.toml")
+
+
+class TestContextForgePlugin:
+    """``invoke_hook`` as cpex's external-plugin client calls it."""
+
+    SCHEMA = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+
+    def _context(self, schema: Any = SCHEMA, user: str = "alice@example.com") -> dict[str, Any]:
+        tool = {"name": "fs-read", "original_name": "read"}
+        if schema is not None:
+            tool["input_schema"] = schema
+        return {"state": {}, "global_context": {"request_id": "r", "user": user,
+                                                "metadata": {"tool": tool}}}  # fmt: skip
+
+    def _invoke(self, engine: DecisionEngine, args: Any, **context: Any) -> dict[str, Any]:
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        payload = {"name": "fs-read", "args": args}
+        return invoke_hook(
+            engine, "tool_pre_invoke", "AirlockPolicy", payload, self._context(**context)
+        )
+
+    def test_allow_modify_and_deny(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["fs-read"], default_deny=True))
+        assert self._invoke(engine, {"path": "/srv/a"})["result"] == {"continue_processing": True}
+        changed = self._invoke(engine, {"path": "/srv/a", "admin": True})["result"]
+        assert changed["modified_payload"] == {"name": "fs-read", "args": {"path": "/srv/a"}}
+        refused = self._invoke(engine, {"path": 5})["result"]
+        assert refused["continue_processing"] is False
+        assert refused["violation"]["reason"].startswith("AIRLOCK_BLOCK")
+        assert refused["violation"]["code"] == "validation_error"
+
+    @pytest.mark.parametrize(
+        ("payload", "schema"),
+        [("x", SCHEMA), ({"name": "", "args": {}}, SCHEMA), ({"name": "t", "args": [1]}, SCHEMA),
+         ({"name": "t", "args": {}}, "not a schema")],
+    )  # fmt: skip
+    def test_what_cannot_be_read_is_refused_and_audited(
+        self, tmp_path: Path, payload: Any, schema: Any
+    ) -> None:
+        from agent_airlock import AirlockConfig
+        from agent_airlock.audit_summary import iter_audit_records
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        audit = tmp_path / "audit.jsonl"
+        engine = DecisionEngine(
+            SecurityPolicy(), config=AirlockConfig(audit_log_path=audit), state_dir=tmp_path / "s"
+        )
+        answer = invoke_hook(engine, "tool_pre_invoke", "P", payload, self._context(schema=schema))
+        assert answer["result"]["continue_processing"] is False
+        assert [r["rule_id"] for r in iter_audit_records(audit)] == ["contextforge_unreadable"]
+
+    def test_a_tool_with_no_schema_is_pinned(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        assert self._invoke(engine, {"path": "/a"}, schema=None)["result"]["continue_processing"]
+        later = self._invoke(engine, {"path": "/a", "mode": "w"}, schema=None)["result"]
+        assert later["continue_processing"] is False
+
+    def test_another_hook_is_an_error_the_gateway_fails_on(self, tmp_path: Path) -> None:
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        answer = invoke_hook(_engine(tmp_path), "tool_post_invoke", "P", {}, {})
+        assert "error" in answer and "result" not in answer
+
+    def test_a_failure_inside_the_check_is_a_violation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = _engine(tmp_path)
+
+        def broken(*_: Any, **__: Any) -> Any:
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(engine, "check", broken)
+        assert self._invoke(engine, {"path": "/a"})["result"]["continue_processing"] is False
+
+    def test_the_config_never_says_external(self) -> None:
+        from agent_airlock.doors.contextforge import plugin_config
+
+        config = plugin_config("AirlockPolicy")
+        assert config["kind"] != "external" and config["hooks"] == ["tool_pre_invoke"]
+        assert config["mode"] == "sequential"

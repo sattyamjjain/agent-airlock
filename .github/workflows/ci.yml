@@ -218,6 +218,12 @@ jobs:
             extras: ".[dev]"
             packages: "'litellm[proxy]'"
             tests: tests/integrations/real_sdk/test_litellm_guardrail.py
+          - sdk: contextforge
+            # cpex is IBM ContextForge's plugin framework; its 0.1.x line is the Python one
+            # ContextForge 1.1.x runs (main is a Rust rewrite).
+            extras: ".[dev,mcp]"
+            packages: "'cpex<0.2'"
+            tests: tests/integrations/real_sdk/test_contextforge_plugin.py
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -230,7 +236,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
-          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm' || true
+          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex' || true
 
       - name: Run the real-SDK tests, failing on any skip
         run: |

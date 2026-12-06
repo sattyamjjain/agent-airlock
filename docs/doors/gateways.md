@@ -91,3 +91,45 @@ string values, without their names, numbers or booleans, which is not enough to 
 call against its schema. Checked against LiteLLM 1.112.2; a live proxy refused a wrong
 type and a tool outside the policy, and stripped a ghost argument before the server saw it.
 CI's `integrations (litellm)` job runs the guardrail through LiteLLM's own pre-call path.
+
+## IBM ContextForge
+
+ContextForge runs plugins through the `cpex` framework. An external plugin is an MCP
+server the gateway starts and calls: `get_plugin_config` once, then `invoke_hook` before
+each tool call. [`airlock contextforge-plugin`](../cli/contextforge-plugin.md) is that
+server, over stdio only, the transport where nothing but the gateway can reach it.
+
+```yaml
+# plugins/config.yaml, with PLUGINS_ENABLED=true
+plugins:
+  - name: "AirlockPolicy"
+    kind: "external"
+    hooks: ["tool_pre_invoke"]
+    mode: "sequential"   # the only mode that can both block and change a call
+    on_error: "fail"     # an error refuses the call (the default)
+    mcp:
+      proto: STDIO        # uppercase, as cpex spells it
+      cmd: ["airlock", "contextforge-plugin", "--policy", "/etc/airlock/policy.toml"]
+```
+
+Set `PLUGINS_FAIL_ON_PLUGIN_ERROR=true` as well: by default a plugin that fails to start
+is skipped and the gateway runs without it.
+
+- **What it reads**: `payload` `{name, args}` and, in
+  `context.global_context.metadata.tool`, ContextForge's tool record with its
+  `input_schema` (a tool with none is pinned to the shape of its first call). The policy
+  sees the gateway's tool name (`name`); `original_name` goes into the call's metadata.
+- **Allow** is `continue_processing: true`; **changed arguments** are a
+  `modified_payload` whose `args` replace the call's; **a refusal** is
+  `continue_processing: false` with a `violation` (`reason` the refusal, `description` the
+  fix hints, `code` the block reason), which ContextForge returns to the client as an
+  `isError` result: `tool_pre_invoke blocked by plugin AirlockPolicy: <code> - <reason>`.
+- **An escalation** is refused, and so is a call Airlock cannot read or check; a hook other
+  than `tool_pre_invoke` is an error, which fails the call under `on_error: fail`.
+- **Identity**: `--agent-id` (default `contextforge`); ContextForge's authenticated user
+  goes into the call's metadata and names the run, so per-run limits count per user.
+
+Checked against cpex 0.1.4, the framework ContextForge 1.1.2 runs: its own
+`PluginManager` started the plugin, which allowed a call, stripped a ghost argument and
+blocked a denied tool, a path outside the allowed root and a wrong type. CI's
+`integrations (contextforge)` job runs it the same way.
