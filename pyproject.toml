@@ -298,6 +298,7 @@ Repository = "https://github.com/sattyamjjain/agent-airlock"
 Changelog = "https://github.com/sattyamjjain/agent-airlock/blob/main/CHANGELOG.md"
 Issues = "https://github.com/sattyamjjain/agent-airlock/issues"
 Benchmarks = "https://github.com/sattyamjjain/agent-airlock/blob/main/BENCHMARK.md"
+Author = "https://www.sattyamjjain.in"
 "CVE catalog" = "https://sattyamjjain.github.io/agent-airlock/cves/"
 
 [tool.hatch.build.targets.sdist]
