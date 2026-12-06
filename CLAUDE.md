@@ -34,7 +34,7 @@ pip install -e ".[dev]"            # editable install with dev deps
 # Optional extras — install only what you need. Full set:
 #   logging bench sandbox modal mcp claude-agent model-armor console
 #   redis crypto attested pydantic-ai crewai google-adk all dev docs
-pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested (and dev/docs)
+pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested, crewai (and dev/docs)
 
 make test          # pytest tests/ -v --no-cov
 make lint          # ruff check + ruff format --check + mypy src/

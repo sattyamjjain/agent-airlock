@@ -21,9 +21,12 @@ external toolset) is named in a warning, not guarded.
 pip install "agent-airlock[pydantic-ai]"
 ```
 
-The extra pins `pydantic-ai>=1.88.0,<3.0`. v1.88.0 is the floor because
-that's the release that introduced the `output_validate` hook the
-adapter binds to (PR pydantic/pydantic-ai#4859).
+The extra pins `pydantic-ai>=2.53.0,<3.0` since 0.12.1: 2.53.0 is the first release that
+fixes all ten pydantic-ai and pydantic-ai-slim advisories PYSEC-2026-4275 to -4291, two of
+which have no 1.x fix. The adapter itself still works with 1.88.0 or later (the release
+that introduced the `output_validate` hook, PR pydantic/pydantic-ai#4859) if you install
+pydantic-ai yourself, but the extra will not install a version with known advisories.
+On 2.x that output hook cannot attach (PydanticAI 2.x removed `output_validate`).
 
 ## Quickstart
 
