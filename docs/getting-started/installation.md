@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Python 3.10 or higher
+- Python 3.11 or higher
 - pip, uv, or poetry
 
 ## Basic Installation
@@ -112,7 +112,7 @@ print(result)  # 10
 If you get import errors, ensure you have the correct Python version:
 
 ```bash
-python --version  # Should be 3.10+
+python --version  # Should be 3.11+
 ```
 
 ### E2B Connection Issues

@@ -53,7 +53,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from .._log import structlog
@@ -175,10 +175,10 @@ def verify_snapshot(
         )
 
     # 4. Freshness.
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     ref_created = ref.created_at
     if ref_created.tzinfo is None:
-        ref_created = ref_created.replace(tzinfo=timezone.utc)
+        ref_created = ref_created.replace(tzinfo=UTC)
     age = (now - ref_created).total_seconds()
     if age > cfg.max_age_seconds:
         raise SnapshotIntegrityError(

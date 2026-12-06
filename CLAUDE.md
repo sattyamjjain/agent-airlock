@@ -11,7 +11,7 @@ the audit log and (since 0.10.36, as `warn`) the startup-hook check are on by de
 (`AirlockConfig` defaults); the rest is opt-in (`SecurityPolicy(default_deny=True)` makes an
 empty allowlist deny every tool).
 
-**The installed core is Pydantic-only** (plus `tomli` on Python 3.10); everything else,
+**The installed core is Pydantic-only**; everything else,
 structlog included, is an extra (`src/agent_airlock/_log.py` falls back to a stdlib shim).
 `scripts/check_core_deps.py` enforces it as an exhaustive allowlist: add no core dependency.
 
@@ -97,17 +97,16 @@ site through `pymdownx.snippets` includes under `docs/benchmarks/`: never copy t
 <!-- AUTO-MANAGED: conventions -->
 ## Code Conventions
 
-- **Python 3.10+**, `from __future__ import annotations` first (every module but the
+- **Python 3.11+** (3.10 left in 0.13.0; `RELEASES.md` has the policy), `from __future__ import annotations` first (every module but the
   `__init__.py` files). Use `X | Y`, not `Optional`.
 - **mypy strict** (`disallow_untyped_defs`, `warn_return_any`, pydantic plugin): type every
   signature; `TypeVar` / `ParamSpec` / `@overload` for generics; `TYPE_CHECKING` guards for
   type-only imports.
-- **ruff**, line length 100, target `py310` (selected E, W, F, I, B, C4, UP, ARG, SIM;
-  ignored E501, SIM102, SIM103, B027). Keep `py310`: at `py311`, UP017, UP035, UP036, UP041
-  and UP042 fire, and `make format`'s `ruff check --fix` would apply UP017 (`datetime.UTC`)
-  and UP035 (`typing.NotRequired`), both 3.11+, and UP041 (`except asyncio.TimeoutError` →
-  `TimeoutError`, a different class on 3.10, so a timeout falls through), breaking 3.10
-  (`ruff check src/ --target-version py311 --select UP --statistics` shows them). Per-file
+- **ruff**, line length 100, target `py311` (selected E, W, F, I, B, C4, UP, ARG, SIM;
+  ignored E501, SIM102, SIM103, B027 and UP042: a `StrEnum` would change `str()` of members
+  that serialized values depend on, so enums stay `str, Enum`). When a Python version leaves
+  (`RELEASES.md`), move `target-version`, mypy's `python_version` and `requires-python`
+  together and apply the pyupgrade fixes that become safe. Per-file
   `ARG` ignores (top-level `integrations/*.py`, `cli/*.py`, `anomaly.py`, tests with
   `SIM117`, examples with `F841`) cover interface signatures (callbacks, test stubs, demo
   tools, a reserved `anomaly.py` parameter): do not "fix" them.

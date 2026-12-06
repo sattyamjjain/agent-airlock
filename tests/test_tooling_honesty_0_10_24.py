@@ -46,7 +46,7 @@ def _zone_where_the_local_day_differs() -> tuple[str, datetime.date]:
     the two always disagrees with UTC, so the test below can tell a UTC stamp from a local
     one at any hour. POSIX offsets are inverted: ``AAA-14`` means fourteen hours ahead.
     """
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = datetime.datetime.now(datetime.UTC)
     if now.hour >= 10:
         return "AAA-14", (now + datetime.timedelta(hours=14)).date()
     return "AAA+11", (now - datetime.timedelta(hours=11)).date()
@@ -60,7 +60,7 @@ class TestHarnessDatesAreTheUtcDay:
         self, package: str, tmp_path: Path
     ) -> None:
         tz, local_day = _zone_where_the_local_day_differs()
-        before = datetime.datetime.now(datetime.timezone.utc).date()
+        before = datetime.datetime.now(datetime.UTC).date()
         env = {
             **os.environ,
             "TZ": tz,
@@ -77,7 +77,7 @@ class TestHarnessDatesAreTheUtcDay:
             timeout=60,
             check=True,
         ).stdout
-        after = datetime.datetime.now(datetime.timezone.utc).date()
+        after = datetime.datetime.now(datetime.UTC).date()
 
         assert local_day not in (before, after), "the chosen zone must disagree with UTC"
         stamped = re.search(r"today in UTC, (\d{4}-\d{2}-\d{2})\)", out)

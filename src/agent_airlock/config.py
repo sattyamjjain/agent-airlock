@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import math
 import os
-import sys
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -37,12 +36,9 @@ if TYPE_CHECKING:
     from .network import EndpointPolicy, NetworkPolicy
     from .tool_output_trust_guard import ToolOutputTrustGuard
 
-from .unknown_args import UnknownArgsMode, mode_from_strict_bool
+import tomllib
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib  # pragma: no cover
+from .unknown_args import UnknownArgsMode, mode_from_strict_bool
 
 logger = structlog.get_logger("agent-airlock.config")
 

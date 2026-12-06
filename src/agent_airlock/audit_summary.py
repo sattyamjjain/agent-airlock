@@ -16,7 +16,7 @@ import json
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -70,8 +70,8 @@ def parse_timestamp(value: Any) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def _record(line: bytes) -> dict[str, Any] | None:
@@ -266,8 +266,8 @@ def summarize_audit_log(path: str | Path, *, since: datetime | None = None) -> d
         OSError: The log cannot be opened or read.
     """
     if since is not None:
-        aware = since if since.tzinfo is not None else since.replace(tzinfo=timezone.utc)
-        since = aware.astimezone(timezone.utc)
+        aware = since if since.tzinfo is not None else since.replace(tzinfo=UTC)
+        since = aware.astimezone(UTC)
     counts = ReadCounts()
     tally = _Tally()
     for record in iter_audit_records(path, counts=counts):

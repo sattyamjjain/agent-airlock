@@ -15,7 +15,7 @@ Primary sources
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -43,7 +43,7 @@ def _ref(
         provider=provider,  # type: ignore[arg-type]
         digest_sha256=hashlib.sha256(raw).hexdigest(),
         signed_by=signed_by,
-        created_at=created_at or datetime.now(tz=timezone.utc),
+        created_at=created_at or datetime.now(tz=UTC),
         size_bytes=len(raw),
     )
 
@@ -63,7 +63,7 @@ class TestSnapshotVerify:
 
     def test_03_stale_snapshot_rejected(self) -> None:
         raw = b"old"
-        old_time = datetime.now(tz=timezone.utc) - timedelta(days=3)
+        old_time = datetime.now(tz=UTC) - timedelta(days=3)
         ref = _ref(raw, created_at=old_time)
         with pytest.raises(SnapshotIntegrityError) as exc:
             verify_snapshot(ref, raw, SnapshotGuardConfig())

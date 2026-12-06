@@ -120,7 +120,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from typing import Any, Literal, TypeGuard
 from urllib.parse import unquote, urlsplit
@@ -1092,16 +1092,16 @@ class OIDCPublishWindowGuard:
         if not isinstance(found, datetime):
             raise ReleaseTimeUnavailableError(kind, name, version, "not a datetime")
         if found.tzinfo is None:
-            found = found.replace(tzinfo=timezone.utc)
-        return found.astimezone(timezone.utc)
+            found = found.replace(tzinfo=UTC)
+        return found.astimezone(UTC)
 
     def _now(self) -> datetime | None:
-        now = self._clock() if self._clock is not None else datetime.now(timezone.utc)
+        now = self._clock() if self._clock is not None else datetime.now(UTC)
         if not isinstance(now, datetime):
             return None
         if now.tzinfo is None:
-            now = now.replace(tzinfo=timezone.utc)
-        return now.astimezone(timezone.utc)
+            now = now.replace(tzinfo=UTC)
+        return now.astimezone(UTC)
 
     def _release_age_decision(self, query: _AgeQuery) -> OIDCPublishWindowDecision | None:
         """Refuse a version younger than ``min_release_age``, or one whose age is unknown."""

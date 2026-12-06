@@ -21,7 +21,7 @@ import json
 import os
 import re
 import sys
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -55,10 +55,10 @@ def parse_since(text: str, *, now: datetime | None = None) -> datetime:
     if relative is not None:
         count = int(relative["count"])
         delta = timedelta(days=count) if relative["unit"] == "d" else timedelta(hours=count)
-        return (now or datetime.now(timezone.utc)).astimezone(timezone.utc) - delta
+        return (now or datetime.now(UTC)).astimezone(UTC) - delta
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         day = date.fromisoformat(value)
-        return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+        return datetime(day.year, day.month, day.day, tzinfo=UTC)
     parsed = parse_timestamp(value)
     if parsed is None:
         raise ValueError(

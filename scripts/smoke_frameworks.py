@@ -68,7 +68,7 @@ import sys
 import textwrap
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -269,10 +269,7 @@ def extra_requirement(pyproject_text: str, extra: str, dist: str, install_as: st
     Raises:
         KeyError: The extra is missing, or declares no ``dist``.
     """
-    if sys.version_info >= (3, 11):
-        import tomllib
-    else:  # pragma: no cover - the core's own tomli dependency on 3.10
-        import tomli as tomllib
+    import tomllib
 
     requirements = tomllib.loads(pyproject_text)["project"]["optional-dependencies"][extra]
     for requirement in requirements:
@@ -1051,7 +1048,7 @@ def doc_meta(
         "unknown",
     )
     return {
-        "date": (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date().isoformat(),
+        "date": (now or datetime.now(UTC)).astimezone(UTC).date().isoformat(),
         "model": MODEL,
         "max_tokens": str(MAX_TOKENS),
         "max_calls": str(max_calls),

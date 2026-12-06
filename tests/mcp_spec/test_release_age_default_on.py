@@ -26,7 +26,7 @@ The clock is pinned and every lookup is a stub: no test touches the network.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -46,7 +46,7 @@ from agent_airlock.policy_presets import (
 V = OIDCPublishWindowVerdict
 SNAPSHOT = "malware_blast_2026_11_20.json"
 # When GitHub published the four PyPI advisories.
-NOW = datetime(2026, 11, 25, 18, 30, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 25, 18, 30, tzinfo=UTC)
 
 # (installs_from, the call's arguments, what the lookup is asked)
 CALLS: list[tuple[str, dict[str, str], tuple[str, str, str]]] = [

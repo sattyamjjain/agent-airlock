@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -103,7 +103,7 @@ def _ed25519_pubkey_pem(priv: Ed25519PrivateKey) -> bytes:
 
 
 def _now_unix() -> int:
-    return int(datetime.now(tz=timezone.utc).timestamp())
+    return int(datetime.now(tz=UTC).timestamp())
 
 
 @pytest.fixture
@@ -347,7 +347,7 @@ class TestExpiryBoundary:
     was accepted at ``now == exp``.
     """
 
-    _NOW = datetime(2026, 10, 31, 12, 0, 0, tzinfo=timezone.utc)
+    _NOW = datetime(2026, 10, 31, 12, 0, 0, tzinfo=UTC)
 
     def _verify(self, keypair: tuple[Ed25519PrivateKey, bytes], exp_offset: int) -> Any:
         priv, pem = keypair

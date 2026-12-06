@@ -166,7 +166,7 @@ a reconstruction of why each historical finding cleared.
 
 ### Dependency Scan
 
-The installed core is **Pydantic-only** — `pydantic>=2.0,<3.0`, plus `tomli` on Python 3.10.
+The installed core is **Pydantic-only** — `pydantic>=2.0,<3.0`.
 That is enforced by the `bare-install` CI job rather than asserted here, and it is the
 reason the dependency-vulnerability surface is close to nil: there are two runtime
 dependencies to scan. Optional extras pull more, and are the caller's choice to audit.

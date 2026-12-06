@@ -24,7 +24,7 @@ https://eur-lex.europa.eu/eli/reg/2026/1744/oj/eng
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from .decision_log import DECISION_LOG_SCHEMA_VERSION, DecisionLog
@@ -94,7 +94,7 @@ ART12_OUT_OF_SCOPE: tuple[str, ...] = (
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def export_evidence_bundle(log: DecisionLog, *, generated_ts: str | None = None) -> dict[str, Any]:

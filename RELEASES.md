@@ -53,7 +53,7 @@ newest release:
 
 | Python | Status |
 | --- | --- |
-| 3.10 | End of life 2026-10-01. Supported in 0.12.x; **dropped in 0.13.0**. |
+| 3.10 | End of life 2026-10-01. Supported up to 0.12.x; not supported from 0.13.0. |
 | 3.11, 3.12, 3.13 | Supported. |
 | 3.14, 3.15 | Supported since 0.12.1 (tested in CI on every pull request). |
 

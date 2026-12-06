@@ -24,8 +24,8 @@ preset format adheres to. Anything outside this grammar raises
 
 Why no PyYAML? Adding a runtime dep for a 50-line config grammar
 hurts the install footprint and the security-supply-chain story.
-The core install is Pydantic-only (plus ``tomli`` on Python 3.10;
-``structlog`` is an extra) — that's the keep-it-thin baseline.
+The core install is Pydantic-only (``structlog`` is an extra) — that's
+the keep-it-thin baseline.
 
 Primary source for the OX umbrella preset:
   https://www.ox.security/blog/mother-of-all-ai-supply-chains-2026-04-20

@@ -34,7 +34,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -233,7 +233,7 @@ def build_lock(
     generated_at: datetime | None = None,
 ) -> PolicyBundleLock:
     """Build a :class:`PolicyBundleLock` from a ``preset_id -> data`` map."""
-    when = generated_at or datetime.now(tz=timezone.utc)
+    when = generated_at or datetime.now(tz=UTC)
     entries = tuple(
         LockEntry(preset_id=pid, content_sha256=hash_preset(data, preset_id=pid))
         for pid, data in sorted(preset_data.items())

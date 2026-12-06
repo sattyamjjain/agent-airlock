@@ -45,7 +45,7 @@ import asyncio
 import inspect
 import json
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from .._log import structlog
@@ -192,7 +192,7 @@ async def _escalate(
     except ValueError:
         detail = "the input nests too deep or contains itself, so no approval can be bound to it"
         return refused("indeterminate", detail), "escalation_unbindable"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     timeout = float(policy.escalation_timeout_seconds)
     request = OversightRequest(
         request_id=str(uuid.uuid4()),
@@ -213,7 +213,7 @@ async def _escalate(
     )
     try:
         answer = await _ask(policy.approver, request)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         detail = f"no answer within {request.timeout_seconds:g} seconds"
         return refused("timeout", detail), "escalation_timeout"
     except Exception as exc:  # noqa: BLE001 - an approver that raised did not approve

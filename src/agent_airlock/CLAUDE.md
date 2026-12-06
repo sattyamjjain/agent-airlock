@@ -588,7 +588,7 @@ budgets are operational controls.
 <!-- AUTO-MANAGED: dependencies -->
 ## Key Dependencies
 
-**External: Pydantic only** (plus `tomli` on Python 3.10; root `CLAUDE.md`). Anything from an
+**External: Pydantic only** (root `CLAUDE.md`). Anything from an
 extra (`e2b`, `redis`, `cryptography`, framework SDKs) is imported inside the function that
 needs it, behind `try/except ImportError`: an entry point raises an error that names the
 extra to install, and an availability probe returns False so its caller refuses —

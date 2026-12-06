@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 NodeKind = Literal["agent", "tool", "mcp_server"]
@@ -150,7 +150,7 @@ def build_snapshot(events: Iterable[dict[str, Any]]) -> GraphSnapshot:
     )
     return GraphSnapshot(
         version=1,
-        generated_at=datetime.now(tz=timezone.utc).isoformat(),
+        generated_at=datetime.now(tz=UTC).isoformat(),
         nodes=sorted_nodes,
         edges=sorted_edges,
     )

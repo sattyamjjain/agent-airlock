@@ -36,7 +36,7 @@ import base64
 import hashlib
 import json
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from email.message import Message
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -1117,7 +1117,7 @@ class TestContentTypeCheckReadsEveryShape:
 # E-F15 — attested_admission claim checks (needs a valid signature)
 # ---------------------------------------------------------------------------
 
-_NOW = datetime(2026, 10, 29, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
 _NOW_TS = int(_NOW.timestamp())
 
 

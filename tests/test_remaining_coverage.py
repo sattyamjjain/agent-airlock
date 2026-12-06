@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -21,7 +21,7 @@ class TestAuditRecordEdgeCases:
 
     def test_record_with_all_fields(self) -> None:
         """Test record with all optional fields."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         record = AuditRecord(
             timestamp=timestamp,
             tool_name="test_tool",
@@ -42,7 +42,7 @@ class TestAuditRecordEdgeCases:
 
     def test_to_json(self) -> None:
         """Test to_json method."""
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         record = AuditRecord(timestamp=timestamp, tool_name="test", blocked=False)
         json_str = record.to_json()
         parsed = json.loads(json_str)
@@ -313,7 +313,7 @@ class TestAuditLoggerPathNone:
         logger = AuditLogger(None, enabled=True)
         logger.path = None
         record = AuditRecord(
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
             tool_name="test",
             blocked=False,
         )
@@ -926,30 +926,6 @@ class TestSandboxPoolCreation:
             except Exception:
                 # If it fails due to mocking issues, that's okay for coverage
                 pass
-
-
-class TestConfigTomliImport:
-    """Test for config.py line 26 - tomli import fallback.
-
-    This is Python version dependent - tomli is used on Python < 3.11.
-    """
-
-    def test_tomllib_import_path(self) -> None:
-        """Test that tomllib is imported correctly.
-
-        Since we're on Python 3.13, tomllib (built-in) is used.
-        Line 26 (tomli import) won't be covered directly.
-        """
-        import sys
-
-        if sys.version_info >= (3, 11):
-            import tomllib
-
-            assert tomllib is not None
-        else:
-            import tomli as tomllib
-
-            assert tomllib is not None
 
 
 class TestSanitizerMissingPattern:

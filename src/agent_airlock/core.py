@@ -69,7 +69,7 @@ from collections.abc import (
     Iterator,
     Mapping,
 )
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePath
 from typing import Any, Literal, ParamSpec, TypeVar, overload
 from urllib.parse import urlparse
@@ -4280,7 +4280,7 @@ class Airlock:
         """The request an escalated call asks the approver, bound to its arguments."""
         from .oversight import OversightRequest
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         timeout = float(policy.escalation_timeout_seconds)
         preview = AuditLogger._redact_args(dict(call.arguments))
         return OversightRequest(

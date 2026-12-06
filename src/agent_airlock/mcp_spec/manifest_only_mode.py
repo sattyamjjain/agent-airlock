@@ -59,7 +59,7 @@ import os
 import subprocess  # nosec B404 — manifest-only spawn is the entire point
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -152,7 +152,7 @@ class StdioManifest:
     cwd: str | None = None
     signer: str = "unknown"
     sha256: str = ""
-    registered_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    registered_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def _canonical_manifest_bytes(manifest: StdioManifest) -> bytes:

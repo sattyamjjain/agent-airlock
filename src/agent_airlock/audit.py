@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -262,7 +262,7 @@ class AuditLogger:
             return
         header = (
             f"# Agent-Airlock Audit Log\n"
-            f"# Created: {datetime.now(timezone.utc).isoformat()}\n"
+            f"# Created: {datetime.now(UTC).isoformat()}\n"
             f"# Format: JSON Lines (one record per line)\n"
             f"# \n"
         )
@@ -339,7 +339,7 @@ class AuditLogger:
             return
 
         record = AuditRecord(
-            timestamp=datetime.now(timezone.utc).isoformat(),
+            timestamp=datetime.now(UTC).isoformat(),
             tool_name=tool_name,
             blocked=blocked,
             block_reason=block_reason,

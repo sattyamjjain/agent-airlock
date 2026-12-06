@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -276,7 +276,7 @@ def render_page(coverage: McpCoverage) -> str:
 
 def stale_risks(coverage: McpCoverage, max_age_days: int = 30) -> list[McpRisk]:
     """Risks whose ``last_verified`` is older than ``max_age_days`` (UTC)."""
-    today = datetime.now(tz=timezone.utc).date()
+    today = datetime.now(tz=UTC).date()
     out: list[McpRisk] = []
     for r in coverage.risks:
         try:

@@ -40,14 +40,11 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from pathlib import Path
 
 # tomllib landed in 3.11; on 3.10 we rely on tomli (already a
 # declared <3.11 dep in pyproject.toml).
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover
-    import tomli as tomllib
+import tomllib
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CHANGELOG = REPO_ROOT / "CHANGELOG.md"
