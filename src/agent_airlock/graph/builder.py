@@ -124,10 +124,12 @@ def build_snapshot(events: Iterable[dict[str, Any]]) -> GraphSnapshot:
             else:
                 verdict_raw = "allow"
         verdict_str = str(verdict_raw).strip()
+        # An unrecognised verdict draws as "warn", never "allow" (until 0.12.1 it drew as
+        # allow, so a record the builder could not read looked admitted).
         verdict: Verdict = (
             verdict_str  # type: ignore[assignment]
             if verdict_str in {"allow", "warn", "block"}
-            else "allow"
+            else "warn"
         )
         envelope_id = ev.get("envelope_id")
         envelope_id_str = str(envelope_id) if envelope_id else None

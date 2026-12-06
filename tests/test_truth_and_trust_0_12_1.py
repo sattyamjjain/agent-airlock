@@ -287,3 +287,33 @@ class TestCoroutineDetectionDoesNotWarn:
             warnings.simplefilter("error")
             assert is_coroutine_function(coro) is True
             assert is_coroutine_function(plain) is False
+
+
+class TestReviewFollowUps:
+    """Points from the 0.12.1 review."""
+
+    def test_a_protected_tool_name_stays_out_of_the_span_name(self, fake_otel_trace: None) -> None:
+        def classifier(name: str, value: Any) -> ProtectedFieldClass | None:
+            return ProtectedFieldClass.GENERIC_PROTECTED if name == "tool_name" else None
+
+        policy = TraceRedactionPolicy(
+            enabled=True, tenant_id="t", classifier=classifier, preserved_fields=frozenset()
+        )
+        exporter, tracer = _exporter(policy)
+        exporter.export(_record())
+        assert "fetch" not in tracer.spans[0].name
+        assert tracer.spans[0].attributes["airlock.tool_name"] == policy.placeholder
+
+    def test_a_whole_number_float_still_loads_as_an_integer(self, tmp_path: Path) -> None:
+        config = TestTomlSettingsKeepTheirTypes._load(tmp_path, "max_output_chars = 2000.0\n")
+        assert config.max_output_chars == 2000
+
+    def test_a_fractional_integer_setting_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="max_output_chars"):
+            TestTomlSettingsKeepTheirTypes._load(tmp_path, "max_output_chars = 20.5\n")
+
+    def test_an_unreadable_verdict_draws_as_warn_not_allow(self) -> None:
+        from agent_airlock.graph.builder import build_snapshot
+
+        snap = build_snapshot([{"tool_name": "t", "agent_id": "a", "verdict": "garbled"}])
+        assert {e.verdict for e in snap.edges} == {"warn"}

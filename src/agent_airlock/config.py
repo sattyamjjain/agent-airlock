@@ -591,10 +591,16 @@ def _toml_bool(key: str, value: Any) -> bool:
 
 
 def _toml_int(key: str, value: Any) -> int:
-    """A TOML integer, or a ValueError naming the key (a bool is not an integer here)."""
+    """A TOML integer, or a ValueError naming the key (a bool is not an integer here).
+
+    A float with no fractional part (``sandbox_timeout = 30.0``) is accepted, as ``int()``
+    accepted it before 0.12.1; a fractional one, which ``int()`` silently truncated, raises.
+    """
     if isinstance(value, int) and not isinstance(value, bool):
         return value
-    raise ValueError(f"airlock.toml: {key} must be an integer, not {type(value).__name__}")
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    raise ValueError(f"airlock.toml: {key} must be an integer, not {value!r}")
 
 
 def _toml_float(key: str, value: Any) -> float:

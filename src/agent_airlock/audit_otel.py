@@ -257,7 +257,10 @@ class OTelAuditExporter:
         try:
             from opentelemetry.trace import StatusCode
 
-            with self._tracer.start_span(f"airlock.{record.tool_name}") as span:
+            # The span name carries the tool name too, so it is taken from the redacted
+            # record like every attribute.
+            span_tool = value("tool_name", record.tool_name)
+            with self._tracer.start_span(f"airlock.{span_tool}") as span:
                 if watermark_token:
                     span.set_attribute("airlock.trace_redacted", True)
                     span.set_attribute("airlock.watermark.scheme", "redact-hmac-v1")
