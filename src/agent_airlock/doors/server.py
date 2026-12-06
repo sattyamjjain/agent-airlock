@@ -85,12 +85,13 @@ def _echoable_request_id(value: str | None) -> str | None:
     with; None when the value holds anything else."""
     if value is None or _REQUEST_ID.fullmatch(value) is None:
         return None
-    return "".join(ch for ch in value if ch in _REQUEST_ID_CHARS)
+    # Each character is looked up in a table of constants, so the header holds only them.
+    return "".join(_REQUEST_ID_CHARS[ch] for ch in value)
 
 
-_REQUEST_ID_CHARS = frozenset(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@/+=-"
-)
+_REQUEST_ID_CHARS: dict[str, str] = {
+    ch: ch for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:@/+=-"
+}
 
 
 class ServeError(AirlockError):

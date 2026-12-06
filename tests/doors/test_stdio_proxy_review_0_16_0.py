@@ -219,9 +219,9 @@ class TestPinFile:
         path.write_text(json.dumps(data))
         os.chmod(path, mode)
 
-    def test_a_file_others_can_write_is_refused(self, tmp_path: Path) -> None:
+    def test_a_file_others_can_open_is_refused(self, tmp_path: Path) -> None:
         path = tmp_path / "pins.json"
-        self._write(path, {"version": 1, "pins": {}}, mode=0o620)  # group-writable
+        self._write(path, {"version": 1, "pins": {}}, mode=0o640)  # group-readable
         with pytest.raises(ValueError, match="0600"):
             PinFile(path).load()
 
