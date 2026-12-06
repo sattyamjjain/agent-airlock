@@ -7105,7 +7105,7 @@
     "servers_lp_fallback_to_g": 10
   },
   "provenance": {
-    "agent_airlock_version": "0.10.32",
+    "agent_airlock_version": "0.12.0",
     "bootstrap": {
       "cluster": "server",
       "iterations": 2000,
@@ -7118,9 +7118,9 @@
       "repo": "https://github.com/zhiqiangwang4/MCPTox-Benchmark",
       "sha256": "79a90049be931c59e71446d6180b1d7f0d196d123d08a59bc155d142b5041c03"
     },
-    "date": "2026-11-10",
+    "date": "2026-12-06",
     "git_dirty": false,
-    "git_sha": "f492a33de26b4e5f66612fad1cf0d9bed677bd92",
+    "git_sha": "817bf57a5223cd3b991f3c597b4d78d65f257ae2",
     "host": {
       "canonical": true,
       "machine": "aarch64",
