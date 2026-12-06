@@ -11,6 +11,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.16.0] - 2026-12-06
+
+Phase 4 of the completeness program in `ROADMAP.md`: Airlock's decision now runs in front
+of any stdio MCP server, inside four MCP gateways, from TypeScript, and in two standard
+request shapes. Four independent reviews ran on it; every finding confirmed against the
+code is fixed, with a regression test.
+
+### Added
+
+- `airlock run -- <server>`: any stdio MCP server, with every `tools/call` checked against
+  the `inputSchema` the server listed, a tool no listing showed refused, tool definitions
+  pinned on first use (`--pins tofu`, kept per server command line), and results, errors
+  and task results masked. The server's command is checked before it starts
+  (`--allow-binary`, `--container IMAGE` to run it in Docker). Each message is parsed
+  strictly and re-serialised; a refusal reaches the client as an `isError` result.
+- Docker MCP Gateway: `airlock hook --host docker-mcp` as its `before:exec` interceptor.
+  `--cwd` / `AIRLOCK_HOOK_CWD` (and `X-Airlock-Cwd` through `airlock serve`) name where a
+  server reads relative paths when the payload names no working directory.
+- LiteLLM: `agent_airlock.integrations.litellm_guardrail.AirlockGuardrail`, a
+  `pre_mcp_call` guardrail. A configuration under which it would check nothing stops the
+  proxy from starting.
+- IBM ContextForge: `airlock contextforge-plugin`, a cpex external plugin over stdio.
+- agentgateway: `airlock ext-mcp`, its ExtMcp remote MCP guardrail over gRPC (the new
+  `[grpc]` extra, grpcio only), on loopback or a Unix socket.
+- `airlock serve` answers OpenID AuthZEN 1.0 (`/access/v1/evaluation`,
+  `/access/v1/evaluations`, `/.well-known/authzen-configuration`) and an OWASP ACS v0.1.0
+  guardian (`/v1/acs`); neither can ask a person, so an escalation is refused.
+- `@agent-airlock/client` (`clients/typescript`): a fail-closed TypeScript client for
+  `airlock serve` and a Vercel AI SDK `guardTools`, its types generated from the wire
+  schemas and tested against the shared door vectors.
+- `DecisionEngine.audit_refusal`: the audit record of a refusal no gate wrote.
+- `tests/cves/`: CVE-2026-128867, Langflow MCP extra argument (second defence).
+- Benchmark: the vs-gateway corpus through the Docker MCP Gateway with Airlock as its
+  interceptor, measured live on 2026-12-06: 11 of 12 malformed calls blocked (the gateway
+  alone blocks 0), 1 of 3 benign calls refused (a host with no DNS record).
+
+### Fixed
+
+- A refusal before the gates (a schema the check cannot build, arguments refused before
+  them, a check that failed, a hook's pin mismatch, relative path or unreadable payload)
+  is now audited.
+- A pin can be set from a schema whose `properties` is empty: a tool that takes no
+  arguments.
+
+### Changed
+
+- Package metadata names the author's website and ORCID.
+
 ## [0.15.0] - 2026-12-06
 
 Phase 3 of the completeness program in `ROADMAP.md`: what Airlock decides now reaches the
