@@ -1,4 +1,5 @@
-"""``airlock policy compile / explain / coverage`` CLI (v0.5.9+; ``coverage`` V0.10.29)."""
+"""``airlock policy compile / explain / coverage / check`` CLI (v0.5.9+; ``coverage``
+V0.10.29; ``check``, a declarative policy file, 0.13.0)."""
 
 from __future__ import annotations
 
@@ -200,6 +201,43 @@ def _cmd_coverage(args: argparse.Namespace) -> int:
     return 0 if report.covered else 1
 
 
+def _cmd_check(args: argparse.Namespace) -> int:
+    """``airlock policy check FILE``: 0 valid, 1 invalid, 2 nothing to check."""
+    from ..policy_file import check_policy_file, policy_file_schema_text
+
+    if args.schema:
+        sys.stdout.write(policy_file_schema_text())
+        return 0
+    if args.file is None:
+        print("airlock policy check: name a policy file, or pass --schema", file=sys.stderr)
+        return 2
+    result = check_policy_file(args.file)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "file": args.file,
+                    "ok": result.ok,
+                    "errors": list(result.errors),
+                    "refs_needed": list(result.refs_needed),
+                    "policy_digest": result.policy_digest,
+                    "sha256": result.sha256,
+                },
+                sort_keys=True,
+            )
+        )
+    elif result.ok:
+        print(f"OK {args.file} (sha256 {result.sha256})")
+        if result.refs_needed:
+            print(f"  loads with refs= naming: {', '.join(result.refs_needed)}")
+        else:
+            print(f"  policy digest {result.policy_digest}")
+    else:
+        for error in result.errors:
+            print(f"FAIL {error}")
+    return 0 if result.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="airlock policy")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -230,6 +268,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_coverage.add_argument("--format", choices=["text", "json"], default="text")
     p_coverage.set_defaults(func=_cmd_coverage)
+
+    p_check = sub.add_parser(
+        "check",
+        help="check a declarative policy file (TOML or JSON) without loading it; exit 1 "
+        "when it is invalid",
+    )
+    p_check.add_argument("file", nargs="?", help="the policy file (.toml or .json)")
+    p_check.add_argument("--json", action="store_true", help="print the result as JSON")
+    p_check.add_argument(
+        "--schema", action="store_true", help="print the policy file's JSON Schema and exit"
+    )
+    p_check.set_defaults(func=_cmd_check)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

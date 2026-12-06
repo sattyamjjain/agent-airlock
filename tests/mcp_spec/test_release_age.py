@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import urllib.error
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -62,7 +62,7 @@ def _fixture_lookup(kind: str, name: str, version: str | None) -> datetime | Non
         wanted = version or FIXTURE["dist_tags_before_advisory"]["latest"]
         return parse_release_time(FIXTURE["time"].get(wanted))
     if kind == "npm" and name == "left-pad":
-        return datetime(2021, 3, 4, 12, 0, tzinfo=timezone.utc)
+        return datetime(2021, 3, 4, 12, 0, tzinfo=UTC)
     return None
 
 
@@ -210,7 +210,7 @@ class TestTheMalwareOf24November:
     https://github.com/advisories/GHSA-vfqh-3659-q56x
     """
 
-    NOW = datetime(2026, 11, 24, 18, 0, tzinfo=timezone.utc)
+    NOW = datetime(2026, 11, 24, 18, 0, tzinfo=UTC)
     SPECS = ("@apexfdn/copilot-mcp@1.0.0", "@guangnao/claude-cli@1.0.17")
 
     def _six_hours_old(self, kind: str, name: str, version: str | None) -> datetime | None:
@@ -529,7 +529,7 @@ class TestRegistryReleaseTimeLookup:
         opener, seen = _opener({NPM_URL: FIXTURE["npm_packument"]})
         lookup = registry_release_time_lookup(opener=opener)
         assert lookup("npm", DOCTOR, "1.0.1") == datetime(
-            2026, 11, 16, 11, 15, 51, 940000, tzinfo=timezone.utc
+            2026, 11, 16, 11, 15, 51, 940000, tzinfo=UTC
         )
         assert seen == [NPM_URL]
 
@@ -543,7 +543,7 @@ class TestRegistryReleaseTimeLookup:
         opener, seen = _opener({PYPI_URL: FIXTURE["pypi_release"]["body"]})
         lookup = registry_release_time_lookup(opener=opener)
         assert lookup("pypi", "mcp", "1.0.0") == datetime(
-            2024, 11, 25, 14, 27, 34, 367301, tzinfo=timezone.utc
+            2024, 11, 25, 14, 27, 34, 367301, tzinfo=UTC
         )
         assert seen == [PYPI_URL]
 
@@ -636,10 +636,10 @@ class TestRegistryReleaseTimeLookup:
         [
             (
                 "2026-11-16T11:15:51.940Z",
-                datetime(2026, 11, 16, 11, 15, 51, 940000, tzinfo=timezone.utc),
+                datetime(2026, 11, 16, 11, 15, 51, 940000, tzinfo=UTC),
             ),
-            ("2026-11-16T12:15:51+01:00", datetime(2026, 11, 16, 11, 15, 51, tzinfo=timezone.utc)),
-            ("2026-11-16T11:15:51", datetime(2026, 11, 16, 11, 15, 51, tzinfo=timezone.utc)),
+            ("2026-11-16T12:15:51+01:00", datetime(2026, 11, 16, 11, 15, 51, tzinfo=UTC)),
+            ("2026-11-16T11:15:51", datetime(2026, 11, 16, 11, 15, 51, tzinfo=UTC)),
             ("not a time", None),
             ("", None),
             (None, None),

@@ -14,6 +14,8 @@ The grammar accepted:
   ``description`` field that spans multiple words). Single-line
   strings without quotes are also accepted.
 - ``# ...`` line comments
+- An entry's ``args:`` as an inline JSON object (``args: {"installs_from": "npm"}``), the
+  one nested value: JSON objects are also YAML flow mappings (0.13.0)
 - Boolean ``true`` / ``false``
 - Integers
 - ``null``
@@ -24,8 +26,8 @@ preset format adheres to. Anything outside this grammar raises
 
 Why no PyYAML? Adding a runtime dep for a 50-line config grammar
 hurts the install footprint and the security-supply-chain story.
-The core install is Pydantic-only (plus ``tomli`` on Python 3.10;
-``structlog`` is an extra) — that's the keep-it-thin baseline.
+The core install is Pydantic-only (``structlog`` is an extra) — that's
+the keep-it-thin baseline.
 
 Primary source for the OX umbrella preset:
   https://www.ox.security/blog/mother-of-all-ai-supply-chains-2026-04-20
@@ -33,13 +35,18 @@ Primary source for the OX umbrella preset:
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from ._log import structlog
+from ._nesting import nesting_exceeds
 from .exceptions import AirlockError
+
+if TYPE_CHECKING:
+    from .policy import SecurityPolicy
 
 logger = structlog.get_logger("agent-airlock.preset_loader")
 
@@ -214,23 +221,139 @@ class LoadedPreset:
     presets: list[dict[str, Any]] = field(default_factory=list)
 
 
+#: What the v1 schema (``agent_airlock/schemas/preset_v1.json``) allows, checked here by
+#: hand so the core needs no JSON-schema library; a test holds the two to the same verdicts.
+_TOP_LEVEL_KEYS = frozenset(
+    {"schema_version", "preset_id", "description", "primary_source", "disclosed_at", "presets"}
+)
+_ENTRY_KEYS = frozenset(
+    {
+        "id",
+        "factory",
+        "cve_id",
+        "primary_source",
+        "disclosed_at",
+        "enabled",
+        "allowlist_fallback",
+        "args",
+    }
+)
+_PRESET_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+_DISCLOSED_AT = re.compile(r"\d{4}(?:-\d{2}(?:-\d{2})?)?")
+_CVE_ID = re.compile(r"CVE-\d{4}-\d+")
+_URI = re.compile(r"https?://\S+")
+_ARG_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+#: An entry's ``args`` is an inline JSON object, at most this many bytes.
+_MAX_ARGS_BYTES = 65_536
+
+
+def parse_entry_args(raw: Any, where: str) -> dict[str, Any]:
+    """An entry's ``args``: an inline JSON object (``args: {"installs_from": "npm"}``).
+
+    The restricted grammar has no nested maps, and a JSON object is also a YAML flow
+    mapping. ``NaN`` and ``Infinity`` are refused, and so is input nested past 32 levels.
+
+    Raises:
+        PresetParseError: It is not a JSON object of parameter names, or too large.
+    """
+    if isinstance(raw, dict):
+        value: Any = raw
+    elif isinstance(raw, str):
+        if len(raw.encode("utf-8")) > _MAX_ARGS_BYTES:
+            raise PresetParseError(f"{where}: args is over {_MAX_ARGS_BYTES} bytes")
+
+        def _refuse_constant(name: str) -> None:
+            raise PresetParseError(f"{where}: args may not contain {name}")
+
+        try:
+            value = json.loads(raw, parse_constant=_refuse_constant)
+        except json.JSONDecodeError as exc:
+            raise PresetParseError(f"{where}: args is not a JSON object: {exc}") from exc
+        except RecursionError as exc:
+            raise PresetParseError(f"{where}: args is nested too deeply to read") from exc
+    else:
+        raise PresetParseError(f"{where}: args must be a JSON object, not {type(raw).__name__}")
+    if not isinstance(value, dict) or not all(
+        isinstance(key, str) and _ARG_NAME.fullmatch(key) for key in value
+    ):
+        raise PresetParseError(f"{where}: args must be a JSON object of parameter names")
+    if nesting_exceeds(value, 32):
+        raise PresetParseError(f"{where}: args is nested more than 32 levels deep")
+    return value
+
+
+def _string(data: dict[str, Any], key: str, where: str, pattern: re.Pattern[str] | None) -> None:
+    value = data[key]
+    if not isinstance(value, str) or (pattern is not None and not pattern.fullmatch(value)):
+        raise PresetParseError(f"{where}: {key} {value!r} is not a valid value")
+
+
+def _validate_entry(entry: Any, index: int) -> None:
+    where = f"presets[{index}]"
+    if not isinstance(entry, dict):
+        raise PresetParseError(f"every ``presets`` entry must be a dict; got {entry!r}")
+    for required in ("id", "factory", "primary_source"):
+        if required not in entry:
+            raise PresetParseError(f"preset entry missing required field {required!r}: {entry!r}")
+    if "allowlist_fallback" in entry:
+        # Accepted until 0.13.0 and read by nothing: a setting that did nothing.
+        raise PresetParseError(
+            f"{where}: allowlist_fallback was never read by any factory; pass the factory's "
+            "own arguments in args instead"
+        )
+    unknown = sorted(set(entry) - _ENTRY_KEYS)
+    if unknown:
+        raise PresetParseError(f"{where}: unknown field(s) {unknown}")
+    _string(entry, "id", where, None)
+    _string(entry, "factory", where, None)
+    _string(entry, "primary_source", where, _URI)
+    if "cve_id" in entry:
+        _string(entry, "cve_id", where, _CVE_ID)
+    if "disclosed_at" in entry and not isinstance(entry["disclosed_at"], str):
+        raise PresetParseError(f"{where}: disclosed_at must be a string")
+    if "enabled" in entry and not isinstance(entry["enabled"], bool):
+        raise PresetParseError(f"{where}: enabled must be true or false")
+    if "args" in entry:
+        entry["args"] = parse_entry_args(entry["args"], where)
+
+
 def _validate_schema(data: dict[str, Any]) -> None:
+    """Hold a parsed document to the v1 schema: required keys, no unknown ones, and the
+    type and shape of each value.
+
+    Raises:
+        PresetParseError: The first rule the document breaks.
+    """
     if data.get("schema_version") != 1:
         raise PresetParseError(f"schema_version must be 1; got {data.get('schema_version')!r}")
     for required in ("preset_id", "presets", "primary_source", "disclosed_at"):
         if required not in data:
             raise PresetParseError(f"missing required top-level field: {required!r}")
+    unknown = sorted(set(data) - _TOP_LEVEL_KEYS)
+    if unknown:
+        raise PresetParseError(f"unknown top-level field(s) {unknown}")
+    _string(data, "preset_id", "preset", _PRESET_ID)
+    _string(data, "primary_source", "preset", _URI)
+    if not isinstance(data["disclosed_at"], str) or not _DISCLOSED_AT.fullmatch(
+        data["disclosed_at"]
+    ):
+        raise PresetParseError(
+            f"disclosed_at {data['disclosed_at']!r} is not a YYYY[-MM[-DD]] string (quote a "
+            'bare year: "2026")'
+        )
+    if "description" in data and not isinstance(data["description"], str):
+        raise PresetParseError("description must be a string")
     presets = data["presets"]
     if not isinstance(presets, list) or not presets:
         raise PresetParseError("``presets`` must be a non-empty list")
-    for entry in presets:
-        if not isinstance(entry, dict):
-            raise PresetParseError(f"every ``presets`` entry must be a dict; got {entry!r}")
-        for required in ("id", "factory", "primary_source"):
-            if required not in entry:
-                raise PresetParseError(
-                    f"preset entry missing required field {required!r}: {entry!r}"
-                )
+    for index, entry in enumerate(presets):
+        _validate_entry(entry, index)
+    ids = [entry["id"] for entry in presets]
+    repeated = sorted({ident for ident in ids if ids.count(ident) > 1})
+    if repeated:
+        # compose_preset_factories keys what it built by id: a repeat would replace one.
+        raise PresetParseError(f"entry id(s) {repeated} repeat")
 
 
 def load_yaml_preset(path: Path) -> LoadedPreset:
@@ -268,39 +391,65 @@ def load_yaml_preset(path: Path) -> LoadedPreset:
     )
 
 
-def compose_preset_factories(loaded: LoadedPreset) -> dict[str, Any]:
-    """Resolve each entry's ``factory`` against ``policy_presets`` and call it.
+def _enabled(loaded: LoadedPreset) -> list[dict[str, Any]]:
+    return [entry for entry in loaded.presets if entry.get("enabled") is not False]
 
-    Disabled entries (``enabled: false``) are skipped. Returns a dict
-    keyed by preset entry id with the factory's return value. Unknown
-    factories raise :class:`PresetParseError`.
+
+def compose_preset_factories(loaded: LoadedPreset) -> dict[str, Any]:
+    """Build every enabled entry's preset, with its ``args``, keyed by entry id.
+
+    Factories are resolved through the ``@preset`` registry only
+    (:func:`~agent_airlock.policy_presets.build_preset`), so a factory name cannot reach
+    another attribute of ``policy_presets``. Until 0.13.0 a factory that needed arguments
+    was skipped with a warning; an entry now passes them in ``args``, and one that does not
+    is refused.
+
+    Raises:
+        PresetParseError: An entry names an unregistered factory, or its factory does not
+            take (or refuses) its ``args``.
     """
-    from . import policy_presets  # late import to avoid module-level cycle
+    from .policy_presets import PresetBuildError, build_preset  # late import: module cycle
 
     composed: dict[str, Any] = {}
-    for entry in loaded.presets:
-        if entry.get("enabled") is False:
-            continue
-        factory_name = entry["factory"]
-        factory = getattr(policy_presets, factory_name, None)
-        if factory is None:
-            raise PresetParseError(f"unknown factory {factory_name!r} for entry {entry['id']!r}")
+    for entry in _enabled(loaded):
         try:
-            composed[entry["id"]] = factory()
-        except TypeError:
-            # Factory required an argument — caller must invoke
-            # manually for those. Skip with a non-fatal warning.
-            logger.warning(
-                "preset_factory_skipped_needs_args",
-                factory=factory_name,
-                entry_id=entry["id"],
-            )
+            composed[entry["id"]] = build_preset(entry["factory"], entry.get("args"))
+        except PresetBuildError as exc:
+            raise PresetParseError(f"entry {entry['id']!r}: {exc}") from exc
     return composed
+
+
+def compose_policy(
+    loaded: LoadedPreset,
+    policy: SecurityPolicy | None = None,
+    *,
+    unattachable: Literal["raise", "skip"] = "raise",
+) -> SecurityPolicy:
+    """A policy with every enabled entry that attaches attached (``PresetBundle.attach``).
+
+    Args:
+        loaded: The parsed preset file.
+        policy: The policy to extend (default: an empty ``SecurityPolicy``); not changed.
+        unattachable: ``"raise"`` refuses an entry whose preset checks another surface;
+            ``"skip"`` logs it, and it still needs wiring where its ``use_instead`` says.
+
+    Raises:
+        PresetParseError: An entry cannot be built.
+        PresetNotAttachable: An entry does not attach and ``unattachable`` is ``"raise"``.
+    """
+    from .policy import SecurityPolicy
+    from .policy_presets import attach_presets
+
+    composed = compose_preset_factories(loaded)
+    built = [(entry["factory"], composed[entry["id"]]) for entry in _enabled(loaded)]
+    return attach_presets(policy or SecurityPolicy(), built, unattachable=unattachable)
 
 
 __all__ = [
     "LoadedPreset",
     "PresetParseError",
+    "compose_policy",
     "compose_preset_factories",
     "load_yaml_preset",
+    "parse_entry_args",
 ]

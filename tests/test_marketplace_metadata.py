@@ -16,17 +16,12 @@ from __future__ import annotations
 
 import json
 import re
-import sys
+import tomllib
 from pathlib import Path
 
 import agent_airlock
 from agent_airlock import policy_presets
 from agent_airlock.sanitizer import _INDIA_LOCALE_PII_TYPES, MaskingStrategy, SensitiveDataType
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - exercised only on 3.10
-    import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MARKETPLACE = REPO_ROOT / "docs" / "distribution" / "listing.json"

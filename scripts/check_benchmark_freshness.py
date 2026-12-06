@@ -99,7 +99,7 @@ _MARKER_RE = re.compile(
 
 
 def _today() -> _dt.date:
-    return _dt.datetime.now(_dt.timezone.utc).date()
+    return _dt.datetime.now(_dt.UTC).date()
 
 
 def _find_marker(readme: str, identifier: str) -> tuple[str, _dt.date] | None:

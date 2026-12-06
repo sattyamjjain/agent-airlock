@@ -23,7 +23,7 @@ test touches the network or runs a command.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -38,7 +38,7 @@ from agent_airlock.policy_presets import npm_oidc_publish_window_guard_defaults
 
 V = OIDCPublishWindowVerdict
 SNAPSHOT = "malware_blast_2026_11_20.json"
-NOW = datetime(2026, 11, 28, 4, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 28, 4, 0, tzinfo=UTC)
 KEYS = (
     "blast_list",
     "blocked_packages",

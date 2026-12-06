@@ -287,7 +287,7 @@ class SequenceGuard:
         tool_name: str,
         args: tuple[Any, ...],
         kwargs: Mapping[str, Any],
-    ) -> None:
+    ) -> SequenceViolation | None:
         """Append the call to its session trace and flag if it violates.
 
         Args:
@@ -301,6 +301,10 @@ class SequenceGuard:
                 Values are never read.
             kwargs: Keyword arguments — same shape-only treatment.
 
+        Returns:
+            The violation when ``action="warn"`` flagged the transition (0.13.0, so
+            ``@Airlock`` records it as a shadow refusal), else None.
+
         Raises:
             SequenceViolation: ``action="block"`` and the transition is
                 flagged. ``action="warn"`` never raises.
@@ -313,17 +317,16 @@ class SequenceGuard:
             trace.last_tool = tool_name
 
             if self.mode == "declared":
-                self._check_declared(
+                return self._check_declared(
                     session_key=session_key,
                     previous=previous,
                     tool_name=tool_name,
                 )
-            else:
-                self._check_baseline(
-                    session_key=session_key,
-                    previous=previous,
-                    tool_name=tool_name,
-                )
+            return self._check_baseline(
+                session_key=session_key,
+                previous=previous,
+                tool_name=tool_name,
+            )
 
     def reset(self, session_key: str | None = None) -> None:
         """Drop in-memory trace(s).
@@ -371,14 +374,16 @@ class SequenceGuard:
             )
         return trace
 
-    def _check_declared(self, *, session_key: str, previous: str | None, tool_name: str) -> None:
+    def _check_declared(
+        self, *, session_key: str, previous: str | None, tool_name: str
+    ) -> SequenceViolation | None:
         assert self._normalised_dag is not None  # noqa: S101  # nosec B101 - guarded by __post_init__
         dag = self._normalised_dag
 
         if previous is None:
             permitted = dag.get(ENTRY_SENTINEL, frozenset())
             if tool_name not in permitted:
-                self._raise_or_warn(
+                return self._raise_or_warn(
                     SequenceViolation(
                         message=(
                             f"sequence_guard: tool {tool_name!r} is not in the "
@@ -390,11 +395,11 @@ class SequenceGuard:
                         session_key=session_key,
                     ),
                 )
-            return
+            return None
 
         permitted_next = dag.get(previous, frozenset())
         if tool_name not in permitted_next:
-            self._raise_or_warn(
+            return self._raise_or_warn(
                 SequenceViolation(
                     message=(
                         f"sequence_guard: transition {previous!r} -> "
@@ -407,8 +412,11 @@ class SequenceGuard:
                     session_key=session_key,
                 ),
             )
+        return None
 
-    def _check_baseline(self, *, session_key: str, previous: str | None, tool_name: str) -> None:
+    def _check_baseline(
+        self, *, session_key: str, previous: str | None, tool_name: str
+    ) -> SequenceViolation | None:
         baseline = self._load_baseline()
         per_key = baseline.setdefault(session_key, {})
 
@@ -424,11 +432,11 @@ class SequenceGuard:
 
         if total_before < self.min_baseline_samples:
             # Cold-start: do not flag until enough outbound samples exist.
-            return
+            return None
 
         observed_p = count_curr_before / total_before
         if observed_p < self.low_probability_threshold:
-            self._raise_or_warn(
+            return self._raise_or_warn(
                 SequenceViolation(
                     message=(
                         f"sequence_guard: low-probability transition "
@@ -444,6 +452,7 @@ class SequenceGuard:
                     observed_probability=observed_p,
                 ),
             )
+        return None
 
     def _load_baseline(self) -> dict[str, dict[str, dict[str, int]]]:
         """Load (or lazily initialise) the baseline JSON cache.
@@ -495,7 +504,7 @@ class SequenceGuard:
         tmp.write_text(json.dumps(baseline, separators=(",", ":")), encoding="utf-8")
         tmp.replace(self.baseline_path)
 
-    def _raise_or_warn(self, exc: SequenceViolation) -> None:
+    def _raise_or_warn(self, exc: SequenceViolation) -> SequenceViolation:
         """Emit the OTel attribute, then either raise or log per ``action``.
 
         The OTel attribute path is best-effort: we only touch the
@@ -513,6 +522,7 @@ class SequenceGuard:
             "sequence_guard.violation_warn",
             **{k: v for k, v in exc.details.items() if v is not None},
         )
+        return exc
 
     @staticmethod
     def _emit_otel(exc: SequenceViolation) -> None:

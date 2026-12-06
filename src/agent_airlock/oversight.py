@@ -231,7 +231,7 @@ async def _await_with_deadline(
         if outcome.kind == "answered" and inspect.isawaitable(outcome.value):
             value = await asyncio.wait_for(outcome.value, _left(loop, ends))
             outcome = _ApproverOutcome("answered", value=value)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return _ApproverOutcome("timeout")
     except Exception as exc:  # noqa: BLE001 - an async approver that raised
         return _ApproverOutcome("raised", error=exc)
@@ -449,7 +449,7 @@ def _decorator_request(
     """The request ``@requires_human_oversight`` asks, bound to the call's arguments."""
     from .audit import AuditLogger
 
-    now = _dt.datetime.now(_dt.timezone.utc)
+    now = _dt.datetime.now(_dt.UTC)
     return OversightRequest(
         request_id=str(uuid.uuid4()),
         tool_name=fn.__name__,

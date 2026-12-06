@@ -115,7 +115,11 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
 ## Key Dependencies
 
 CI's `test` job installs `.[dev,redis,mcp,crypto]`, plus `duckdb` (no extra; 0.10.38, for
-`tests/mcp_spec/test_readonly_sql_guard.py`'s two DuckDB tests), because the redis-backed,
+`tests/mcp_spec/test_readonly_sql_guard.py`'s two DuckDB tests). `[dev]` carries
+`jsonschema` since 0.13.0: `tests/presets/test_preset_schema_0_13_0.py` and
+`tests/test_policy_file_0_13_0.py` hold the hand-written loaders to the shipped schemas
+(`agent_airlock/schemas/`) with it, and the core never imports it. That install is needed
+because the redis-backed,
 FastMCP-backed, Ed25519-identity and attested-admission modules skip without them
 (`pytest.importorskip`). `[crypto]` joined in 0.10.26: `cryptography` had arrived only
 transitively, through `mcp`'s `pyjwt[crypto]` and FastMCP's `authlib`. `[mcp]` resolves to

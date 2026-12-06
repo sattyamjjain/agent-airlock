@@ -219,8 +219,7 @@ class CapabilityPolicy:
             return
 
         # Explicit deny takes precedence
-        # Note: mypy has known issues with Flag enum bitwise ops, runtime works correctly
-        denied_caps = required & self.denied  # type: ignore[operator]
+        denied_caps = required & self.denied
         if denied_caps:
             denied_names = _capability_flag_names(denied_caps)
             raise CapabilityDeniedError(

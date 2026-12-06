@@ -21,16 +21,18 @@ import time
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict as dc_asdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, is_dataclass
 from dataclasses import fields as dc_fields
 from datetime import datetime
 from enum import Enum
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from ._log import structlog
 from .amplification import AmplificationBudget, AmplificationGuard
 from .approvals import StandingGrant, consume_grant
 from .exceptions import AirlockError
+from .guards import GuardBinding, canonical_configuration, normalize_bindings
 
 if TYPE_CHECKING:
     from .action_contradiction_gate import ActionContradictionGate
@@ -449,6 +451,71 @@ class AgentIdentity:
         return role in self.roles
 
 
+#: Guard fields whose objects hold run state (sequence traces, contradiction signals, an
+#: effect store, an amplification budget's identity, which keys the run ledgers), kept
+#: across a policy-file reload when every setting is provably the same
+#: (``SecurityPolicy._with_guards_of``, 0.13.0). Other guards keep no state, so a reload
+#: builds them fresh.
+_STATEFUL_FIELDS: tuple[str, ...] = (
+    "sequence_guard",
+    "action_contradiction_gate",
+    "effect_guard",
+    "amplification_budget",
+)
+
+#: Values compared by equality when deciding whether a guard's settings changed.
+_PLAIN = (str, int, float, bool, bytes, type(None), Enum, PurePath)
+
+
+def _same_settings(mine: Any, theirs: Any) -> bool:
+    """Whether two guards are provably configured alike: the same dataclass type and every
+    public field the same object or equal plain data. Anything it cannot compare that way
+    (a value of another type, a secret it cannot see) counts as changed, so a reload
+    builds a fresh guard rather than keep a stale one."""
+    if type(mine) is not type(theirs) or not is_dataclass(mine):
+        return False
+    return all(
+        _same_value(getattr(mine, spec.name), getattr(theirs, spec.name))
+        for spec in dc_fields(mine)
+        if not spec.name.startswith("_")
+    )
+
+
+def _same_value(mine: Any, theirs: Any, depth: int = 0) -> bool:
+    if mine is theirs:
+        return True
+    if depth > 8 or type(mine) is not type(theirs):
+        return False
+    if isinstance(mine, _PLAIN):
+        return bool(mine == theirs)
+    if isinstance(mine, re.Pattern):
+        return bool(mine.pattern == theirs.pattern and mine.flags == theirs.flags)
+    if isinstance(mine, list | tuple):
+        return len(mine) == len(theirs) and all(
+            _same_value(a, b, depth + 1) for a, b in zip(mine, theirs, strict=True)
+        )
+    if isinstance(mine, frozenset | set):
+        return all(isinstance(item, _PLAIN) for item in mine | theirs) and mine == theirs
+    if isinstance(mine, Mapping):
+        return mine.keys() == theirs.keys() and all(
+            _same_value(mine[key], theirs[key], depth + 1) for key in mine
+        )
+    return False
+
+
+#: Guard fields the digest describes through ``guards.canonical_configuration`` (0.13.0). The
+#: guards with their own ``canonical()`` (data flow, run guard, shell, effect guard) are
+#: written separately and are not listed here.
+_DIGESTED_GUARD_FIELDS: tuple[str, ...] = (
+    "sequence_guard",
+    "action_contradiction_gate",
+    "deserialization_guard",
+    "tool_arg_sink_guard",
+    "argument_secret_guard",
+    "trace_redaction",
+)
+
+
 @dataclass
 class SecurityPolicy:
     """Security policy for tool access control.
@@ -639,6 +706,21 @@ class SecurityPolicy:
     # host's declaration; a tool argument never counts. OFF by default (False preserves
     # prior behavior exactly).
     require_pq_key_exchange: bool = False
+    # 0.13.0 call guards (``agent_airlock.guards``). Step 2.78 runs each GuardBinding whose
+    # ``tools`` match the call over its arguments, in order; the first refusal wins
+    # (``guard_denied``), and a guard that raises or returns no GuardResult refuses as
+    # ``policy_indeterminate`` when its binding enforces. A bare guard is bound with
+    # defaults (id = its class name, every tool, enforce). A tuple, so freeze() and
+    # narrow() share it as they share the other guards. EMPTY by default (no step 2.78).
+    guards: tuple[GuardBinding, ...] = ()
+    # 0.13.0 shadow mode. "shadow" records what this policy's gates would refuse
+    # (AuditRecord.shadow_refusals, a "warn" decision entry, on_blocked with
+    # info["shadow"]=True) and lets the call run. Never shadowed: the steps before 2, the
+    # delegation ceiling (2.1), run-guard loops (2.3), the approval binding, at-most-once
+    # dispatch (6.5), a frozen policy that was changed, an approver's denial or timeout,
+    # an undecidable gate (policy_indeterminate), validation and the sandbox.
+    # "enforce" by default (no change in behaviour).
+    enforcement: Literal["enforce", "shadow"] = "enforce"
 
     # Parsed/cached values
     _time_windows: dict[str, TimeWindow] = field(default_factory=dict, repr=False)
@@ -667,8 +749,11 @@ class SecurityPolicy:
                 ``policy_indeterminate`` (until 0.10.29 ``allowed_tools=None`` with the
                 default ``default_deny=False`` admitted every tool). Also when
                 ``require_pq_key_exchange`` is not a bool (V0.11.0): the digest and the
-                delegation rules read it as one.
-            ValueError: ``escalation_timeout_seconds`` is negative or NaN.
+                delegation rules read it as one. Also when ``guards`` is not a list or
+                tuple, or holds something that is not a call guard (0.13.0).
+            ValueError: ``escalation_timeout_seconds`` is negative or NaN, two
+                ``guards`` bindings share an id, or ``enforcement`` is not ``"enforce"``
+                or ``"shadow"``.
         """
         for name in ("allowed_tools", "denied_tools"):
             value = getattr(self, name)
@@ -684,6 +769,13 @@ class SecurityPolicy:
                     f"SecurityPolicy.{name} must be a list or tuple of str, not "
                     f"{type(value).__name__}"
                 )
+        # 0.13.0: a bare guard becomes a GuardBinding; an unbindable one raises TypeError.
+        self.guards = normalize_bindings(self.guards)
+        if self.enforcement not in ("enforce", "shadow"):
+            raise ValueError(
+                f"SecurityPolicy.enforcement must be 'enforce' or 'shadow', not "
+                f"{self.enforcement!r}"
+            )
         if not isinstance(self.require_pq_key_exchange, bool):
             raise TypeError(
                 "SecurityPolicy.require_pq_key_exchange must be a bool, not "
@@ -1241,6 +1333,19 @@ class SecurityPolicy:
         # the digest. Present only when set, so a policy without it keeps its 0.10.41 one.
         if self.require_pq_key_exchange:
             payload["require_pq_key_exchange"] = True
+        # 0.13.0: these guards were outside the digest, so clearing one after freeze() (or
+        # changing its settings) still passed verify_frozen(). Each is present only when
+        # set, so a policy without them keeps its earlier digest.
+        if self.stdio_mode != "allowlist":
+            payload["stdio_mode"] = self.stdio_mode
+        for name in _DIGESTED_GUARD_FIELDS:
+            guard = getattr(self, name)
+            if guard is not None:
+                payload[name] = canonical_configuration(guard)
+        if self.guards:
+            payload["guards"] = [canonical_configuration(binding) for binding in self.guards]
+        if self.enforcement != "enforce":
+            payload["enforcement"] = self.enforcement
         return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
     def _compute_policy_digest(self) -> str:
@@ -1354,6 +1459,53 @@ class SecurityPolicy:
         from .delegation import subset_problems
 
         return not subset_problems(self, parent)
+
+    def _with_guards_of(self, previous: SecurityPolicy) -> SecurityPolicy:
+        """Take ``previous``'s stateful guard objects (``_STATEFUL_FIELDS``) wherever their
+        settings provably equal this policy's (0.13.0, a policy file reload), so sequence
+        traces, contradiction signals and effect stores carry over. A call guard from
+        ``refs`` is the same object in both, so its own state carries anyway; a guard built
+        from a preset or table keeps none. Returns ``self``, which must not be frozen yet:
+        the guards it takes describe the same digest.
+        """
+        if self.is_frozen():
+            raise PolicyMutationError("_with_guards_of runs before freeze()")
+        for name in _STATEFUL_FIELDS:
+            mine, theirs = getattr(self, name), getattr(previous, name)
+            if mine is not None and theirs is not None and _same_settings(mine, theirs):
+                setattr(self, name, theirs)
+        return self
+
+    def _adopt_state(self, previous: SecurityPolicy) -> None:
+        """Carry ``previous``'s runtime state into this policy (0.13.0, a reload).
+
+        Rate-limit buckets of every pattern whose limit is unchanged (per agent too),
+        every revoked standing grant, and the run ledgers of an unchanged amplification
+        budget. None of it is in the digest, so a frozen policy can take it. Without it a
+        reload would hand every agent a full rate-limit bucket.
+        """
+        with previous._lock:
+            limiters = dict(previous._rate_limiters)
+            agent_limiters = dict(previous._agent_limiters)
+            revoked = set(previous._revoked_grants)
+        unchanged = {
+            pattern
+            for pattern, limit in self.rate_limits.items()
+            if previous.rate_limits.get(pattern) == limit
+        }
+        with self._lock:
+            for pattern in unchanged & set(limiters):
+                self._rate_limiters[pattern] = limiters[pattern]
+            if self.rate_limit_scope == previous.rate_limit_scope:
+                for key, bucket in agent_limiters.items():
+                    if key[0] in unchanged:
+                        self._agent_limiters[key] = bucket
+            self._revoked_grants |= revoked
+        if (
+            previous._amplification_guard is not None
+            and self.amplification_budget is previous.amplification_budget
+        ):
+            self._amplification_guard = previous._amplification_guard
 
     def is_frozen(self) -> bool:
         """Whether this policy was produced by :meth:`freeze`."""

@@ -410,7 +410,9 @@ class TestModes:
         assert blocked["argument"] == "repo"
         assert blocked["token"] == ";"
 
-    def test_on_blocked_hears_a_refusal_but_not_a_warning(self) -> None:
+    def test_on_blocked_hears_a_warning_as_a_shadow_refusal(self) -> None:
+        """0.13.0: a warn-mode finding reaches on_blocked flagged ``shadow``; until then
+        on_blocked never heard it, and nothing on the audit record said it happened."""
         heard: list[tuple[str, dict[str, Any]]] = []
 
         def on_blocked(name: str, reason: str, details: dict[str, Any]) -> None:
@@ -427,12 +429,15 @@ class TestModes:
             return check_issue
 
         assert tool_with("warn")(repo="x; id") == RAN
-        assert heard == []
+        [(name, warned)] = heard
+        assert (name, warned["shadow"], warned["token"]) == ("check_issue", True, ";")
+        heard.clear()
         _refused(tool_with("deny")(repo="x; id"))
         [(name, details)] = heard
         assert name == "check_issue"
         assert details["violation_type"] == "tool_arg_sink"
         assert details["token"] == ";"
+        assert "shadow" not in details
 
     def test_no_guard_changes_nothing(self, events: _Events) -> None:
         @Airlock(policy=SecurityPolicy())

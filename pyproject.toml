@@ -8,7 +8,7 @@ version = "0.12.1"
 description = "A type-checker and contract layer for AI agent tool calls: in-process, Pydantic-only. Strict argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks."
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Sattyam Jain", email = "sattyamjain96@gmail.com" }
 ]
@@ -35,7 +35,6 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -51,7 +50,6 @@ classifiers = [
 
 dependencies = [
     "pydantic>=2.0,<3.0",
-    "tomli>=2.0;python_version<'3.11'",
 ]
 
 [project.optional-dependencies]
@@ -210,6 +208,9 @@ dev = [
     "pytest-cov>=4.0",
     "pytest-asyncio>=0.23",
     "pytest-benchmark>=4.0",
+    # 0.13.0: tests/presets/test_preset_schema_0_13_0.py holds the hand-written preset
+    # validator to the shipped JSON Schema; the core stays free of a schema library.
+    "jsonschema>=4.0",
     "mypy>=1.8",
     "ruff>=0.2",
     # structlog is no longer a core dependency (v0.8.59+, moved to the [logging]
@@ -293,16 +294,11 @@ exclude = [
 ]
 
 [tool.ruff]
-# requires-python remains ">=3.10"; ruff target stays at py310 so UP036
-# (sys.version_info >= (3, 11) blocks for tomllib), UP042 (StrEnum), UP017
-# (datetime.UTC) and UP035 (typing.NotRequired) don't fire — all four *would*
-# break py310. UP017 and UP035 are the dangerous ones: their fixes are marked
-# safe, so `make format` (`ruff check --fix`) would rewrite every
-# `timezone.utc` and `typing_extensions.NotRequired` without asking, where
-# UP036/UP042 only fix under --unsafe-fixes. Check with
-# `ruff check src/ --target-version py311 --select UP --statistics`.
-# CI matrix adds 3.13 separately so newer-Python wheels still get coverage.
-target-version = "py310"
+# requires-python is ">=3.11" since 0.13.0 (3.10 reached end of life 2026-10-01), so
+# ruff targets py311 and the pyupgrade rules that only 3.10 blocked (UP017 datetime.UTC,
+# UP035 typing.NotRequired, UP041 TimeoutError) apply. UP042 (StrEnum) stays off by
+# rule choice: a StrEnum changes str() of a member, which serialized values depend on.
+target-version = "py311"
 line-length = 100
 src = ["src", "tests"]
 
@@ -323,6 +319,7 @@ ignore = [
     "SIM102", # nested if - often clearer for readability
     "SIM103", # return condition directly - clearer to be explicit
     "B027",   # empty method in ABC - intentional for optional overrides
+    "UP042",  # str + Enum, not StrEnum: StrEnum changes str(member), which values depend on
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -352,7 +349,7 @@ ignore = [
 known-first-party = ["agent_airlock"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_return_any = true
 warn_unused_ignores = true
@@ -371,8 +368,6 @@ module = [
     "fastmcp.*",
     "mcp",
     "mcp.*",
-    "tomli",
-    "tomli.*",
     "tomllib",
     "docker",
     "docker.*",

@@ -13,7 +13,6 @@ installed top-level distribution must be in the allowed set:
 
     allowed = {agent-airlock}
             ∪ closure(pydantic)          # walked dynamically from importlib.metadata
-            ∪ {tomli}  (only on <3.11)   # the one conditional core dep in pyproject
             ∪ {pip, setuptools, wheel}   # the venv tooling baseline
 
 Any installed distribution outside that set fails the build. The Pydantic closure is
@@ -33,18 +32,15 @@ from __future__ import annotations
 
 import importlib.metadata as md
 import re
-import sys
 
 # The venv/tooling baseline that a fresh interpreter environment ships with. These are
 # not runtime dependencies of agent-airlock; they are the packaging tools pip itself
 # relies on and are present in any environment before a single project dep is installed.
 BASELINE = {"pip", "setuptools", "wheel"}
 
-# agent-airlock's own conditional core dep. pyproject pins it only for <3.11:
-#   "tomli>=2.0;python_version<'3.11'"
+# The package itself. Until 0.13.0 it also admitted tomli, the core's one conditional
+# dependency on Python 3.10; 3.10 left with 0.13.0 and so did tomli.
 SELF = {"agent-airlock"}
-if sys.version_info < (3, 11):
-    SELF.add("tomli")
 
 _ROOT_DEP = "pydantic"
 
@@ -112,7 +108,7 @@ def main() -> int:
         print("\nUnexpected installed distributions:")
         for name in offenders:
             print(f"  - {name}")
-        print("\nAllowed (Pydantic transitive closure + conditional tomli + tooling baseline):")
+        print("\nAllowed (Pydantic transitive closure + tooling baseline):")
         for name in sorted(allowed):
             print(f"  - {name}")
         print(

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -323,7 +323,7 @@ def stale_reasons(coverage: Aiuc1Coverage, today: date | None = None) -> list[st
         :data:`FRESHNESS_GRACE_DAYS` ago, or a ``last_verified`` predates the pinned
         release (the pin moved without the rows being re-verified).
     """
-    today = today or datetime.now(tz=timezone.utc).date()
+    today = today or datetime.now(tz=UTC).date()
     reasons: list[str] = []
     next_release = date.fromisoformat(coverage.next_release)
     deadline = next_release + timedelta(days=FRESHNESS_GRACE_DAYS)

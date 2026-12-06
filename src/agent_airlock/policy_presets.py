@@ -63,10 +63,12 @@ import shlex as _shlex_for_gitpilot
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path as _Path_for_gitpilot
-from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, overload
 
+from ._log import structlog
 from .cost_tracking import ModelTierBudget, TierBudget
 from .exceptions import AirlockError
+from .guards import CheckAdapter, GuardBinding, GuardMode
 from .policy import SecurityPolicy, StdioGuardConfig
 from .safe_types import SafeURLValidator
 
@@ -82,6 +84,9 @@ if TYPE_CHECKING:
     from .mcp_spec.tasks_lifecycle_guard import TaskAdmission, TaskRegistry
     from .shell_command_policy import ShellVerdict
     from .tool_arg_sink_guard import ToolArgSinkMode
+
+
+logger = structlog.get_logger("agent-airlock.policy_presets")
 
 
 def _capabilities(granted: int | None = None, denied: int | None = None) -> CapabilityPolicy:
@@ -121,14 +126,47 @@ def _capabilities(granted: int | None = None, denied: int | None = None) -> Capa
 # instead of vanishing quietly. There is deliberately no heuristic here.
 
 
+#: Where a preset's checks plug in (0.13.0). ``call``: one tool call's arguments, so it
+#: can attach to a policy (``PresetBundle.attach``); ``output``: what reaches the model
+#: (tool output, served documents, PR text); ``manifest``: tool definitions, listings,
+#: schemas and server admission; ``spawn``: how an MCP server process is started;
+#: ``transport``: protocol messages, headers, OAuth, sessions and tasks; ``config``: host,
+#: deployment, model or config-file settings with no per-call check; ``policy``: a whole
+#: ``SecurityPolicy`` (or a field of one) for ``@Airlock(policy=...)``.
+PresetSurface = Literal["call", "output", "manifest", "spawn", "transport", "config", "policy"]
+
+PRESET_SURFACES: tuple[str, ...] = (
+    "call",
+    "output",
+    "manifest",
+    "spawn",
+    "transport",
+    "config",
+    "policy",
+)
+
+
 @dataclass(frozen=True)
 class PresetMeta:
-    """Metadata about a registered preset, returned by ``list_active``."""
+    """Metadata about a registered preset, returned by ``list_active``.
+
+    Attributes:
+        preset_id: The factory's name.
+        factory_name: Top-level callable in :mod:`agent_airlock.policy_presets`.
+        docstring_summary: The docstring's first line.
+        surface: Where its checks plug in (:data:`PresetSurface`), ``"unclassified"``
+            when the factory was registered without one.
+        attaches: Whether its bundle attaches to a policy (``PresetBundle.attach``).
+        use_instead: Where it plugs in when it does not attach, or what else to wire
+            when it does.
+    """
 
     preset_id: str
     factory_name: str
-    """Top-level callable in :mod:`agent_airlock.policy_presets`."""
     docstring_summary: str = ""
+    surface: str = "unclassified"
+    attaches: bool = False
+    use_instead: str = ""
 
     @property
     def name(self) -> str:
@@ -137,30 +175,398 @@ class PresetMeta:
 
 
 _PRESET_REGISTRY: dict[str, PresetMeta] = {}
+#: The factory each registered name builds (0.13.0): ``build_preset`` calls these, never
+#: a module attribute looked up by name.
+_PRESET_FACTORIES: dict[str, Callable[..., Any]] = {}
 
 _PresetFactory = TypeVar("_PresetFactory", bound=Callable[..., Any])
 
 
-def preset(func: _PresetFactory) -> _PresetFactory:
-    """Register a preset factory for enumeration by ``list_active``.
-
-    The decorator is a pure pass-through: it returns *func* unchanged (no
-    wrapper, so framework signature introspection sees the original callable)
-    and only records the factory in the module registry as a side effect. The
-    registry — not a name heuristic — is what ``list_active`` walks.
-
-    It records ``func.__name__`` and the docstring summary only; it never calls
-    *func*, so factories that take required arguments (e.g. ``mcp_config_pin``)
-    are safe to decorate and still appear in the coverage matrix.
-    """
+def _register(func: Callable[..., Any], surface: str, attaches: bool, use_instead: str) -> None:
     doc = inspect.getdoc(func) or ""
     summary = doc.splitlines()[0] if doc else ""
+    _PRESET_FACTORIES[func.__name__] = func
     _PRESET_REGISTRY[func.__name__] = PresetMeta(
         preset_id=func.__name__,
         factory_name=func.__name__,
         docstring_summary=summary,
+        surface=surface,
+        attaches=attaches,
+        use_instead=use_instead,
     )
-    return func
+
+
+@overload
+def preset(func: _PresetFactory) -> _PresetFactory: ...
+
+
+@overload
+def preset(
+    *,
+    surface: PresetSurface | None = None,
+    attaches: bool = False,
+    use_instead: str = "",
+) -> Callable[[_PresetFactory], _PresetFactory]: ...
+
+
+def preset(
+    func: _PresetFactory | None = None,
+    *,
+    surface: PresetSurface | None = None,
+    attaches: bool = False,
+    use_instead: str = "",
+) -> _PresetFactory | Callable[[_PresetFactory], _PresetFactory]:
+    """Register a preset factory for enumeration by ``list_active``.
+
+    Use bare (``@preset``) or with where it plugs in
+    (``@preset(surface="call", attaches=True)``). The decorator is a pure pass-through: it
+    returns the factory unchanged (no wrapper, so framework signature introspection sees
+    the original callable) and only records it in the module registry. The registry, not
+    a name heuristic, is what ``list_active`` walks.
+
+    It records ``func.__name__``, the docstring summary and the surface; it never calls
+    the factory, so factories that take required arguments (e.g. ``mcp_config_pin``) are
+    safe to decorate and still appear in the coverage matrix.
+
+    Raises:
+        ValueError: ``surface`` is not a :data:`PresetSurface`, a preset that does not
+            attach names no ``use_instead``, or one that attaches is not on the call or
+            policy surface.
+    """
+    if surface is not None and surface not in PRESET_SURFACES:
+        raise ValueError(f"unknown preset surface {surface!r}")
+    if surface is not None and not attaches and not use_instead:
+        raise ValueError("a preset that does not attach must say where it plugs in")
+    if attaches and surface not in ("call", "policy"):
+        raise ValueError("only a call or policy preset attaches to a policy")
+
+    def decorate(factory: _PresetFactory) -> _PresetFactory:
+        _register(factory, surface or "unclassified", attaches, use_instead)
+        return factory
+
+    return decorate(func) if func is not None else decorate
+
+
+class PresetNotAttachable(AirlockError):
+    """A preset that checks something other than a tool call was attached to a policy.
+
+    Attributes:
+        preset_id: The preset.
+        surface: Where its checks plug in.
+        use_instead: Where to wire it instead.
+    """
+
+    def __init__(self, preset_id: str, surface: str, use_instead: str) -> None:
+        self.preset_id = preset_id
+        self.surface = surface
+        self.use_instead = use_instead
+        where = use_instead or "see its docstring"
+        if surface == "call":
+            message = f"preset {preset_id!r} has no guard to attach as called: {where}"
+        else:
+            message = (
+                f"preset {preset_id!r} checks the {surface} surface, not a tool call, so it "
+                f"does not attach to a policy: {where}"
+            )
+        super().__init__(message)
+
+
+#: SecurityPolicy fields a call preset may set when it attaches (its guard runs at that
+#: field's own step rather than at 2.78).
+_ATTACHABLE_FIELDS = frozenset({"argument_secret_guard", "shell_command_policy"})
+
+
+class PresetBundle(dict[str, Any]):
+    """A preset's output that can attach to a policy (0.13.0).
+
+    It is the dict the preset always returned (``bundle["guard"]`` and the rest work as
+    before), plus :meth:`to_guards` and :meth:`attach`.
+
+    Attributes:
+        preset_id: The preset's id.
+        surface: Where its checks plug in.
+    """
+
+    def __init__(
+        self,
+        data: Mapping[str, Any],
+        *,
+        preset_id: str,
+        surface: PresetSurface = "call",
+        guards: Sequence[GuardBinding] = (),
+        fields: Mapping[str, Any] | None = None,
+        use_instead: str = "",
+    ) -> None:
+        super().__init__(data)
+        self.preset_id = preset_id
+        self.surface = surface
+        self.use_instead = use_instead
+        self._guards = tuple(guards)
+        self._fields = dict(fields or {})
+        unknown = set(self._fields) - _ATTACHABLE_FIELDS
+        if unknown:
+            raise ValueError(f"a preset bundle cannot set {sorted(unknown)}")
+
+    @property
+    def fields(self) -> dict[str, Any]:
+        """The ``SecurityPolicy`` fields this preset sets when it attaches (a copy)."""
+        return dict(self._fields)
+
+    def to_guards(self) -> tuple[GuardBinding, ...]:
+        """The call guards this preset binds (step 2.78).
+
+        Raises:
+            PresetNotAttachable: The preset binds none (it attaches through a policy field,
+                or does not attach at all).
+        """
+        if not self._guards:
+            raise PresetNotAttachable(
+                self.preset_id,
+                self.surface,
+                self.use_instead
+                or f"it sets SecurityPolicy fields {sorted(self._fields)}: use attach()",
+            )
+        return self._guards
+
+    def attach(
+        self,
+        policy: SecurityPolicy,
+        *,
+        tools: Sequence[str] | None = None,
+        mode: GuardMode | None = None,
+    ) -> SecurityPolicy:
+        """A copy of ``policy`` with this preset's guards added.
+
+        The copy keeps ``policy``'s runtime state (revoked grants, rate-limit buckets,
+        amplification ledgers). A frozen policy gives a frozen copy.
+
+        Args:
+            policy: The policy to extend; it is not changed.
+            tools: Narrow the guards to these tool-name patterns (default: every tool, or
+                the patterns the preset bound).
+            mode: ``"shadow"`` to record refusals without enforcing them.
+
+        Returns:
+            The extended copy.
+
+        Raises:
+            PresetNotAttachable: The preset checks another surface.
+            ValueError: ``policy`` already sets a field this preset sets, or already has a
+                guard with one of this preset's binding ids.
+        """
+        if not self._guards and not self._fields:
+            raise PresetNotAttachable(self.preset_id, self.surface, self.use_instead)
+        if tools is not None and self._fields:
+            raise ValueError(
+                f"preset {self.preset_id!r} sets {sorted(self._fields)}, which apply to every "
+                "tool; narrow them with the preset's own tools= argument, not attach(tools=)"
+            )
+        changes: dict[str, Any] = {}
+        for name, value in self._fields.items():
+            current = getattr(policy, name)
+            if current is not None and current is not value:
+                raise ValueError(
+                    f"the policy already sets {name}; preset {self.preset_id!r} would replace it"
+                )
+            changes[name] = value
+        if self._guards:
+            rebound = tuple(
+                GuardBinding(
+                    guard=binding.guard,
+                    id=binding.id,
+                    tools=tuple(tools) if tools is not None else binding.tools,
+                    mode=mode or binding.mode,
+                )
+                for binding in self._guards
+            )
+            changes["guards"] = (*policy.guards, *rebound)
+        if mode == "shadow" and self._fields:
+            raise ValueError(
+                f"preset {self.preset_id!r} sets {sorted(self._fields)}, which have no shadow "
+                "mode; attach it with mode=None"
+            )
+        return _policy_with(policy, changes)
+
+
+def _policy_with(policy: SecurityPolicy, changes: Mapping[str, Any]) -> SecurityPolicy:
+    """A new policy: ``policy``'s public fields with ``changes``, frozen if it was, and its
+    runtime state carried over (``_adopt_state``): revoked standing grants stay revoked,
+    rate-limit buckets and amplification ledgers stay spent. Until the 0.13.0 review a
+    revoked grant came back to life in the copy."""
+    copy = SecurityPolicy(**{**policy._public_kwargs(), **changes})
+    if policy.is_frozen():
+        copy = copy.freeze()
+    copy._adopt_state(policy)
+    return copy
+
+
+def _bind(preset_id: str, *guards: Any, names: Sequence[str] = ()) -> tuple[GuardBinding, ...]:
+    """Bindings for a preset's guards: ``<preset_id>`` for one, ``<preset_id>.<name>`` for
+    several."""
+    if len(guards) == 1:
+        return (GuardBinding(guard=guards[0], id=preset_id),)
+    return tuple(
+        GuardBinding(guard=guard, id=f"{preset_id}.{name}")
+        for guard, name in zip(guards, names, strict=True)
+    )
+
+
+#: The ``npm_oidc_publish_window_guard_defaults`` keys its ``OIDCPublishWindowGuard`` is built
+#: from, each named as the guard's parameter.
+_OIDC_GUARD_ARGS = (
+    "blast_list",
+    "blocked_packages",
+    "advisories",
+    "installs_from",
+    "rescoped_names",
+    "min_release_age",
+    "release_time_lookup",
+    "unknown_release_age",
+    "release_age_allow",
+)
+
+#: The ``readonly_sql_tool_args_2026_125322_defaults`` keys its ``ReadOnlySQLGuard`` is built
+#: from.
+_READONLY_SQL_GUARD_ARGS = (
+    "statement_fields",
+    "fragment_fields",
+    "identifier_fields",
+    "row_fields",
+    "dialect",
+    "match_aliases",
+)
+
+
+class PresetBuildError(AirlockError):
+    """A preset could not be built from its name and arguments (0.13.0).
+
+    Raised by :func:`build_preset` for a name no ``@preset`` registered, arguments its
+    factory does not take, or a factory that refused them.
+    """
+
+
+def _frozen(value: Any) -> Any:
+    """``value`` with every list turned into a tuple, at any depth."""
+    if isinstance(value, list):
+        return tuple(_frozen(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _frozen(item) for key, item in value.items()}
+    return value
+
+
+def _json_to_param(value: Any, annotation: Any) -> Any:
+    """A JSON array as the collection the parameter is annotated with.
+
+    JSON has only arrays, and the factories take tuples and frozensets (a list is refused
+    by some), so an array becomes a frozenset where the annotation names a set and a tuple
+    everywhere else. Other values pass unchanged.
+    """
+    if not isinstance(value, list):
+        return value
+    text = str(annotation).replace(" ", "")
+    if text.startswith(("frozenset", "set[", "AbstractSet")):
+        return frozenset(_frozen(item) for item in value)
+    return _frozen(value)
+
+
+def build_preset(name: str, args: Mapping[str, Any] | None = None) -> Any:
+    """Build the preset registered as ``name``, with ``args`` as its keyword arguments.
+
+    Only ``@preset``-registered factories are reachable, so a name cannot reach another
+    attribute of this module. Arguments are bound to the factory's signature before it
+    runs, so an unknown or missing one is named; a JSON array is passed as the tuple or
+    frozenset the parameter is annotated with.
+
+    Raises:
+        PresetBuildError: ``name`` is not registered, ``args`` is not a mapping of
+            parameter names, the factory does not take them, or it refused them.
+    """
+    meta = _PRESET_REGISTRY.get(name)
+    if meta is None:
+        raise PresetBuildError(f"unknown factory {name!r}: no @preset factory has that name")
+    factory = _PRESET_FACTORIES[meta.factory_name]
+    if args is None:
+        args = {}
+    if not isinstance(args, Mapping) or not all(isinstance(key, str) for key in args):
+        raise PresetBuildError(f"preset {name!r}: args must map parameter names to values")
+    signature = inspect.signature(factory)
+    try:
+        bound = signature.bind(**args)
+    except TypeError as exc:
+        raise PresetBuildError(f"preset {name!r} does not take these args: {exc}") from exc
+    for key, value in bound.arguments.items():
+        bound.arguments[key] = _json_to_param(value, signature.parameters[key].annotation)
+    try:
+        return factory(*bound.args, **bound.kwargs)
+    except (TypeError, ValueError) as exc:
+        raise PresetBuildError(f"preset {name!r} refused its args: {exc}") from exc
+
+
+def attach_presets(
+    policy: SecurityPolicy,
+    built: Iterable[tuple[str, Any]],
+    *,
+    unattachable: Literal["raise", "skip"] = "raise",
+) -> SecurityPolicy:
+    """``policy`` with every built preset that attaches attached, in order.
+
+    Args:
+        policy: The policy to extend; it is not changed.
+        built: ``(preset name, its output)`` pairs, as :func:`build_preset` made them.
+        unattachable: ``"raise"`` refuses a preset that does not attach; ``"skip"`` logs it
+            and goes on (the rest of what it checks still needs wiring by hand).
+
+    Returns:
+        The extended copy (``policy`` itself when nothing attached).
+
+    Raises:
+        PresetNotAttachable: A preset does not attach and ``unattachable`` is ``"raise"``.
+    """
+    for name, output in built:
+        meta = _PRESET_REGISTRY.get(name)
+        try:
+            if not isinstance(output, PresetBundle):
+                raise PresetNotAttachable(
+                    name,
+                    meta.surface if meta else "unclassified",
+                    meta.use_instead if meta else "see its docstring",
+                )
+            policy = output.attach(policy)
+        except PresetNotAttachable as exc:
+            if unattachable == "raise":
+                raise
+            logger.warning(
+                "preset_not_attached", preset=name, surface=exc.surface, use_instead=exc.use_instead
+            )
+    return policy
+
+
+def to_guards(preset_output: Any) -> tuple[GuardBinding, ...]:
+    """The call guards a preset's output binds, whatever shape it has.
+
+    A :class:`PresetBundle` answers itself. A guard object (or anything
+    ``agent_airlock.guards.as_call_guard`` adapts) is bound with defaults, and so is
+    the ``"guard"`` of a dict that carries one.
+
+    Raises:
+        PresetNotAttachable: The output binds no call guard; a whole ``SecurityPolicy``
+            goes to ``@Airlock(policy=...)``.
+        TypeError: A guard that checks another surface (the message names where).
+    """
+    if isinstance(preset_output, PresetBundle):
+        return preset_output.to_guards()
+    if isinstance(preset_output, SecurityPolicy):
+        raise PresetNotAttachable("(a SecurityPolicy)", "policy", "pass it as @Airlock(policy=...)")
+    candidate = preset_output
+    if isinstance(preset_output, Mapping):
+        candidate = preset_output.get("guard")
+        if candidate is None:
+            raise PresetNotAttachable(
+                str(preset_output.get("preset_id", "(a preset dict)")),
+                "unclassified",
+                "it carries no guard: see the preset's docstring",
+            )
+    return (GuardBinding(guard=candidate),)
 
 
 # -----------------------------------------------------------------------------
@@ -168,7 +574,10 @@ def preset(func: _PresetFactory) -> _PresetFactory:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def gtg_1002_defense_policy() -> SecurityPolicy:
     """Defensive policy against the GTG-1002 tool-call pattern.
 
@@ -230,7 +639,10 @@ def gtg_1002_defense_policy() -> SecurityPolicy:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def mex_gov_2026_policy() -> SecurityPolicy:
     """Defensive policy modeled on the Feb 2026 Mexican-government breach.
 
@@ -290,7 +702,10 @@ def mex_gov_2026_policy() -> SecurityPolicy:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def owasp_mcp_top_10_2026_policy() -> SecurityPolicy:
     """Defensive policy aligned to the OWASP MCP Top 10 (2026 beta).
 
@@ -374,7 +789,10 @@ def owasp_mcp_top_10_2026_policy() -> SecurityPolicy:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def eu_ai_act_article_15_policy() -> SecurityPolicy:
     """Defensive policy mapping to EU AI Act Article 15 cybersecurity.
 
@@ -436,7 +854,10 @@ def eu_ai_act_article_15_policy() -> SecurityPolicy:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def india_dpdp_2023_policy() -> SecurityPolicy:
     """Defensive policy aligned to India's DPDP Act 2023.
 
@@ -517,7 +938,9 @@ class IndiaDPDP2023Bundle:
     policy: SecurityPolicy
 
 
-@preset
+@preset(
+    surface="policy", use_instead="pass .policy and .config to @Airlock(policy=..., config=...)"
+)
 def apply_india_dpdp_2023(config: Any | None = None) -> IndiaDPDP2023Bundle:
     """Return a config+policy bundle pre-wired for India DPDP 2023 alignment.
 
@@ -565,7 +988,10 @@ def apply_india_dpdp_2023(config: Any | None = None) -> IndiaDPDP2023Bundle:
 # - call the factory function instead of using the constant.
 
 
-@preset
+@preset(
+    surface="spawn",
+    use_instead="pass it to validate_stdio_command() before launching a stdio server",
+)
 def stdio_guard_ox_defaults() -> StdioGuardConfig:
     """Ox Security advisory defaults for the MCP STDIO sanitizer (v0.5.1+).
 
@@ -643,7 +1069,7 @@ STDIO_GUARD_OX_DEFAULTS = stdio_guard_ox_defaults()
 constant unless you need dynamic overrides (then call the factory)."""
 
 
-@preset
+@preset(surface="manifest", use_instead="set MCPProxyConfig(attested_admission=...)")
 def mcp_attested_admission_defaults(
     *,
     trust_root: Any = None,
@@ -714,7 +1140,10 @@ def mcp_attested_admission_defaults(
     )
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="set MCPProxyConfig(oauth_audit=...) or call audit_oauth_exchange()",
+)
 def oauth_audit_vercel_2026_defaults() -> OAuthAppAuditConfig:
     """OAuth app audit defaults driven by the 2026-04-19 Vercel breach.
 
@@ -747,7 +1176,10 @@ OAUTH_AUDIT_VERCEL_2026_DEFAULTS = oauth_audit_vercel_2026_defaults()
 """Eagerly-constructed OAuth-audit defaults (post Vercel 2026-04-19)."""
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="set MCPProxyConfig(response_header_audit=...) or call audit_response_headers()",
+)
 def azure_mcp_cve_2026_32211_defaults() -> ResponseHeaderAuditConfig:
     """Response-header audit defaults for CVE-2026-32211.
 
@@ -779,7 +1211,10 @@ AZURE_MCP_CVE_2026_32211_DEFAULTS = azure_mcp_cve_2026_32211_defaults()
 """Eagerly-constructed response-header-audit defaults (CVE-2026-32211)."""
 
 
-@preset
+@preset(
+    surface="manifest",
+    use_instead="run bundle['destructive_tool_check'] and bundle['eval_token_check'] on the tool list; its other checks go where the server fetches, spawns or answers",
+)
 def ox_mcp_supply_chain_2026_04_defaults() -> dict[str, Any]:
     """Umbrella preset for the OX Security 2026-04-20 MCP dossier.
 
@@ -841,7 +1276,9 @@ def ox_mcp_supply_chain_2026_04_defaults() -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="transport", use_instead="pass it to audit_sampling_request() for each sampling request"
+)
 def unit42_mcp_sampling_defaults() -> SamplingGuardConfig:
     """Sampling-guard defaults for the Unit 42 MCP attack-vector catalog.
 
@@ -893,7 +1330,10 @@ UNIT42_MCP_SAMPLING_DEFAULTS = unit42_mcp_sampling_defaults()
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def openclaw_cve_2026_41349_defaults(
     base_policy: SecurityPolicy | None = None,
 ) -> SecurityPolicy:
@@ -949,7 +1389,10 @@ def openclaw_cve_2026_41349_defaults(
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['is_blocked'](address) on each resolved address before connecting",
+)
 def openclaw_cve_2026_41361_ipv6_ssrf_defaults() -> dict[str, Any]:
     """Return the IPv6-range guard and a callable check for CVE-2026-41361.
 
@@ -984,7 +1427,10 @@ def openclaw_cve_2026_41361_ipv6_ssrf_defaults() -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="set SecurityPolicy(capability_policy=...) to the CapabilityPolicy it returns",
+)
 def offensive_cyber_model_defaults(model_id: str) -> CapabilityPolicy:
     """Return a ``CapabilityPolicy`` sized to the given model's tier.
 
@@ -1075,7 +1521,10 @@ class CodebaseMcpInjectionBlocked(AirlockError):
     """Raised when a codebase-mcp-style tool carries shell-inject input."""
 
 
-@preset
+@preset(
+    surface="spawn",
+    use_instead="call bundle['check'](tool_name, argv) before the server spawns RepoMix",
+)
 def codebase_mcp_cve_2026_5023_defaults() -> dict[str, Any]:
     """Return the codebase-mcp regression check for CVE-2026-5023.
 
@@ -1140,7 +1589,7 @@ def codebase_mcp_cve_2026_5023_defaults() -> dict[str, Any]:
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(surface="config", use_instead="gate each purchase with bundle['caps'].check_and_debit()")
 def agent_commerce_default_caps(
     *,
     db_path: str = ":memory:",
@@ -1179,7 +1628,10 @@ def agent_commerce_default_caps(
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="call bundle['guard'].inspect_server(spec) for each server deployment",
+)
 def mcp_atlassian_cve_2026_27825(*, profile: str = "prod") -> dict[str, Any]:
     """LAN-unauth-RCE guard preset for CVE-2026-27825 / -27826.
 
@@ -1213,7 +1665,10 @@ def mcp_atlassian_cve_2026_27825(*, profile: str = "prod") -> dict[str, Any]:
     }
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="call bundle['guard'].inspect_server(spec) for each server deployment",
+)
 def lan_unauth_mcp_guard(*, profile: str = "prod") -> dict[str, Any]:
     """Generic LAN-unauth-RCE guard preset (the class, not the named CVE).
 
@@ -1241,7 +1696,10 @@ def _build_pr_metadata_guard(*, dry_run: bool = False) -> Any:
     )
 
 
-@preset
+@preset(
+    surface="output",
+    use_instead="call bundle['guard'].sanitize() on each PR field in bundle['fields_in_scope'] before the CI agent reads it",
+)
 def claude_code_security_review_cnc_2026_04(*, dry_run: bool = False) -> dict[str, Any]:
     """Comment-and-Control preset for Claude Code Security Review.
 
@@ -1274,7 +1732,10 @@ def claude_code_security_review_cnc_2026_04(*, dry_run: bool = False) -> dict[st
     }
 
 
-@preset
+@preset(
+    surface="output",
+    use_instead="call bundle['guard'].sanitize() on each PR field in bundle['fields_in_scope'] before the CI agent reads it",
+)
 def gemini_cli_action_cnc_2026_04(*, dry_run: bool = False) -> dict[str, Any]:
     """Comment-and-Control preset for the Gemini CLI Action.
 
@@ -1303,7 +1764,10 @@ def list_active() -> list[PresetMeta]:
     return sorted(_PRESET_REGISTRY.values(), key=lambda m: m.preset_id)
 
 
-@preset
+@preset(
+    surface="output",
+    use_instead="call bundle['guard'].sanitize() on each PR field in bundle['fields_in_scope'] before the CI agent reads it",
+)
 def copilot_agent_cnc_2026_04(*, dry_run: bool = False) -> dict[str, Any]:
     """Comment-and-Control preset for GitHub Copilot Agent.
 
@@ -1318,7 +1782,7 @@ def copilot_agent_cnc_2026_04(*, dry_run: bool = False) -> dict[str, Any]:
     return cfg
 
 
-@preset
+@preset(surface="config", use_instead="build a CapabilityCapEngine from bundle['rules_config']")
 def agent_capability_default_caps() -> dict[str, Any]:
     """Conservative capability caps for agent-on-agent surfaces.
 
@@ -1367,7 +1831,10 @@ def agent_capability_default_caps() -> dict[str, Any]:
     }
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="recommended host settings for that model; no Airlock gate reads them",
+)
 def gpt_5_5_spud_agent_defaults(
     *,
     max_parallel_tool_calls: int = 8,
@@ -1408,7 +1875,10 @@ def gpt_5_5_spud_agent_defaults(
     }
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="evaluate each OAuth callback with OAuthStateEntropyGuard built from these settings",
+)
 def oauth_state_injection_guard(
     *,
     max_state_bytes: int = 2048,
@@ -1439,7 +1909,10 @@ def oauth_state_injection_guard(
     }
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="recommended host settings for that model; no Airlock gate reads them",
+)
 def gemini_3_agent_defaults(
     *,
     redact_thought_signature: bool = True,
@@ -1467,7 +1940,10 @@ def gemini_3_agent_defaults(
     }
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="evaluate each server-registration config with ConfigPathGuard built from these settings",
+)
 def mcp_config_path_traversal_cve_2026_31402(
     *,
     platform: str = "auto",
@@ -1493,7 +1969,10 @@ def mcp_config_path_traversal_cve_2026_31402(
     }
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="evaluate each elicitation request with ElicitationGuard and bundle['actions']",
+)
 def mcp_elicitation_guard_2026_04(
     *,
     allowlist_origins: frozenset[str] = frozenset(),
@@ -1529,7 +2008,10 @@ def mcp_elicitation_guard_2026_04(
     }
 
 
-@preset
+@preset(
+    surface="spawn",
+    use_instead="pass bundle['stdio_config'] to validate_stdio_command() before launching a stdio server",
+)
 def mcp_stdio_meta_cve_2026_04(
     *,
     enable_manifest_drift_check: bool = True,
@@ -1579,7 +2061,10 @@ def mcp_stdio_meta_cve_2026_04(
     }
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="call bundle['audit'](path, old_sha256, new_content) when an mcp.json changes",
+)
 def windsurf_cve_2026_30615_defaults(
     signer_allowlist: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
@@ -1634,7 +2119,10 @@ def windsurf_cve_2026_30615_defaults(
     }
 
 
-@preset
+@preset(
+    surface="spawn",
+    use_instead="call bundle['check'](server_config) when a stdio server is spawned",
+)
 def mcp_config_pin(
     manifest: Iterable[Mapping[str, Any]],
     *,
@@ -1729,10 +2217,10 @@ class GitPilotRepoPathInjection(AirlockError):
         )
 
 
-@preset
+@preset(surface="call", attaches=True)
 def gitpilot_mcp_cve_2026_6980_defaults(
     safe_repo_roots: tuple[_Path_for_gitpilot, ...] = (),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """CVE-2026-6980 GitPilot-MCP repo_path regression preset.
 
     Disclosed 2026-04-25 by RedPacket Security (CVSS 7.3). The
@@ -1808,7 +2296,7 @@ def gitpilot_mcp_cve_2026_6980_defaults(
                     reason=f"resolved path not under {roots}",
                 )
 
-    return {
+    data: dict[str, Any] = {
         "check": check,
         "tool_name_pattern": _GITPILOT_HANDLER_NAMES.pattern,
         "safe_repo_roots": roots,
@@ -1816,6 +2304,12 @@ def gitpilot_mcp_cve_2026_6980_defaults(
             "https://www.redpacketsecurity.com/cve-alert-cve-2026-6980-divyanshu-hash-gitpilot-mcp/"
         ),
     }
+    _PID = "gitpilot_mcp_cve_2026_6980_defaults"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(_PID, CheckAdapter(data["check"], (GitPilotRepoPathInjection,), _PID)),
+    )
 
 
 # -----------------------------------------------------------------------------
@@ -1873,7 +2367,10 @@ class ArchivedMcpServerBlocked(AirlockError):
     """Raised when a tool's package_origin is on the archived block-list."""
 
 
-@preset
+@preset(
+    surface="manifest",
+    use_instead="call bundle['check'](tool_manifest) on each manifest before registering it",
+)
 def archived_mcp_server_advisory_defaults(
     block_list: Iterable[dict[str, Any]] | None = None,
     allow_list: Iterable[str] = (),
@@ -1946,7 +2443,10 @@ def archived_mcp_server_advisory_defaults(
 # -----------------------------------------------------------------------------
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="create the agent with bundle['agent_toolset'] and check each tool call with bundle['gate']",
+)
 def claude_managed_agents_safe_defaults() -> dict[str, Any]:
     """Deny-all defaults for Claude Managed Agents built-in tools.
 
@@ -2004,7 +2504,10 @@ def claude_managed_agents_safe_defaults() -> dict[str, Any]:
 _DEV_SERVER_TOOL_NAME_PATTERN = re.compile(r"(?i)^(?:mcpjam|inspector|dev[-_ ]?server|studio)\b")
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="call bundle['check'](tool_name, bind_address) before the server binds",
+)
 def mcpjam_cve_2026_23744_defaults() -> dict[str, Any]:
     """Return the bind-address guard for CVE-2026-23744 (MCPJam ≤ 1.4.2).
 
@@ -2073,8 +2576,8 @@ _KUBECTL_INJECTION_PRONE_FIELDS: tuple[str, ...] = (
 )
 
 
-@preset
-def flux159_mcp_kubernetes_cve_2026_39884_defaults() -> dict[str, Any]:
+@preset(surface="call", attaches=True)
+def flux159_mcp_kubernetes_cve_2026_39884_defaults() -> PresetBundle:
     """Return the kubectl argv-injection check for CVE-2026-39884.
 
     The MCP server ``flux159/mcp-server-kubernetes`` (≤ 3.4.x) built
@@ -2112,12 +2615,18 @@ def flux159_mcp_kubernetes_cve_2026_39884_defaults() -> dict[str, Any]:
         except ArgvStringConcatenationError:
             raise
 
-    return {
+    data: dict[str, Any] = {
         "check": check,
         "tool_name_pattern": _KUBECTL_PORT_FORWARD_PATTERN.pattern,
         "injection_prone_fields": _KUBECTL_INJECTION_PRONE_FIELDS,
         "source": ("https://www.sentinelone.com/vulnerability-database/cve-2026-39884/"),
     }
+    _PID = "flux159_mcp_kubernetes_cve_2026_39884_defaults"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(_PID, CheckAdapter(data["check"], (ArgvStringConcatenationError,), _PID)),
+    )
 
 
 # -----------------------------------------------------------------------------
@@ -2196,7 +2705,10 @@ def mcpwn_cve_2026_33032_check(
             )
 
 
-@preset
+@preset(
+    surface="manifest",
+    use_instead="call bundle['check'](tools) on the server's tool list before registering it",
+)
 def mcpwn_cve_2026_33032_defaults() -> dict[str, Any]:
     """Preset-style factory returning the MCPwn audit config.
 
@@ -2278,8 +2790,8 @@ def flowise_cve_2025_59528_check(tools: list[dict[str, Any]]) -> None:
                     )
 
 
-@preset
-def high_value_action_deny_by_default() -> dict[str, Any]:
+@preset(surface="call", attaches=True)
+def high_value_action_deny_by_default() -> PresetBundle:
     """Deny-by-default preset for financial / on-chain / high-value tools.
 
     Motivation: the 2026-04-19 Kelp DAO LayerZero bridge exploit ($292M
@@ -2322,7 +2834,7 @@ def high_value_action_deny_by_default() -> dict[str, Any]:
                 "Motivating incident: Kelp DAO LayerZero exploit 2026-04-19."
             )
 
-    return {
+    data: dict[str, Any] = {
         "check": check,
         "is_high_value": is_high_value,
         "pattern": pattern.pattern,
@@ -2330,13 +2842,23 @@ def high_value_action_deny_by_default() -> dict[str, Any]:
             "https://www.bloomberg.com/news/articles/2026-04-19/crypto-hack-worth-290-million-triggers-defi-contagion-shock"
         ),
     }
+    _PID = "high_value_action_deny_by_default"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(
+            _PID, CheckAdapter(data["check"], (HighValueActionBlocked,), _PID, passes="tool")
+        ),
+    )
 
 
 class HighValueActionBlocked(AirlockError):
     """Raised when a high-value action runs without explicit opt-in."""
 
 
-@preset
+@preset(
+    surface="manifest", use_instead="call bundle['check'](tools) before the tools are registered"
+)
 def flowise_cve_2025_59528_defaults() -> dict[str, Any]:
     """Preset-style factory returning the Flowise-eval checker.
 
@@ -2359,7 +2881,10 @@ def flowise_cve_2025_59528_defaults() -> dict[str, Any]:
     }
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="run InspectorExposureGuard.scan_listeners() over bundle['inspector_ports'] at startup",
+)
 def mcp_inspector_exposure_guard_defaults(
     *,
     inspector_ports: frozenset[int] | None = None,
@@ -2391,12 +2916,12 @@ def mcp_inspector_exposure_guard_defaults(
     }
 
 
-@preset
+@preset(surface="call", attaches=True)
 def stdio_guard_eval_defaults_2026_05_15(
     *,
     extra_sinks: frozenset[str] = frozenset(),
     extra_vulnerable_packages: tuple[tuple[str, str], ...] = (),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended config for the bare-eval RCE guard (CVE-2026-44717 anchor, v0.8.0+).
 
     NVD 2026-05-15: MCP Calculate Server < 0.1.1 uses ``eval()`` to
@@ -2412,7 +2937,7 @@ def stdio_guard_eval_defaults_2026_05_15(
     """
     from .mcp_spec.eval_rce_guard import DEFAULT_EVAL_SINKS, DEFAULT_VULNERABLE_PACKAGES
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "stdio_guard_eval_defaults_2026_05_15",
         "severity": "critical",
         "default_action": "deny",
@@ -2422,6 +2947,19 @@ def stdio_guard_eval_defaults_2026_05_15(
         "extra_sinks": extra_sinks,
         "vulnerable_packages": DEFAULT_VULNERABLE_PACKAGES + extra_vulnerable_packages,
     }
+    from .mcp_spec.eval_rce_guard import EvalRCEGuard
+
+    _PID = "stdio_guard_eval_defaults_2026_05_15"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(
+            _PID,
+            EvalRCEGuard(
+                extra_sinks=extra_sinks, extra_vulnerable_packages=extra_vulnerable_packages
+            ),
+        ),
+    )
 
 
 # Default tool-name patterns for the MCP Calculate-Server class. Operators
@@ -2435,13 +2973,13 @@ _CALC_SERVER_TOOL_NAME_PATTERNS: tuple[str, ...] = (
 )
 
 
-@preset
+@preset(surface="call", attaches=True)
 def mcp_calc_server_bundle_defaults_2026_05_15(
     *,
     extra_sinks: frozenset[str] = frozenset(),
     extra_metachars: frozenset[str] = frozenset(),
     extra_tool_name_patterns: tuple[str, ...] = (),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Composition preset for the MCP Calculate-Server class (CVE-2026-44717 anchor, v0.8.1+).
 
     Honest framing: this preset does **not** introduce a new runtime
@@ -2498,7 +3036,7 @@ def mcp_calc_server_bundle_defaults_2026_05_15(
             f"{type(extra_tool_name_patterns).__name__}"
         )
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "mcp_calc_server_bundle_2026_05_15",
         "severity": "critical",
         "default_action": "deny",
@@ -2513,6 +3051,20 @@ def mcp_calc_server_bundle_defaults_2026_05_15(
             "mcp_stdio_command_injection_preset_defaults",
         ),
     }
+    from .mcp_spec.eval_rce_guard import EvalRCEGuard
+    from .mcp_spec.stdio_command_injection_guard import StdioCommandInjectionGuard
+
+    _PID = "mcp_calc_server_bundle_2026_05_15"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(
+            _PID,
+            EvalRCEGuard(extra_sinks=extra_sinks),
+            StdioCommandInjectionGuard(extra_metachars=extra_metachars),
+            names=("eval", "stdio"),
+        ),
+    )
 
 
 # Tool-name patterns for the code-execution tool class: a tool that forwards a
@@ -2528,12 +3080,16 @@ _CODE_EXECUTION_TOOL_NAME_PATTERNS: tuple[str, ...] = (
 )
 
 
-@preset
+@preset(
+    surface="call",
+    attaches=True,
+    use_instead="also set AirlockConfig(startup_hook_check='warn') (bundle['recommended_config'])",
+)
 def code_sandbox_bridge_defaults(
     *,
     extra_bridges: frozenset[str] = frozenset(),
     extra_tool_name_patterns: tuple[str, ...] = (),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Refuse code-tool arguments that reach the sandbox host runtime (v0.10.31+).
 
     CVE-2026-120338 (CNA JFrog, NVD 2026-11-01, CVSS 3.1 10.0, CWE-94/269/693): a
@@ -2613,7 +3169,7 @@ def code_sandbox_bridge_defaults(
         )
 
     guard = CodeSandboxBridgeGuard(extra_bridges=extra_bridges)
-    return {
+    data: dict[str, Any] = {
         "preset_id": "code_sandbox_bridge",
         "severity": "critical",
         "default_action": "deny",
@@ -2625,9 +3181,14 @@ def code_sandbox_bridge_defaults(
         "cwe": ("CWE-94", "CWE-269", "CWE-693"),
         "recommended_config": {"startup_hook_check": "warn"},
     }
+    _PID = "code_sandbox_bridge"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="a CI regression budget for MetisInspiredCorpusBlockRateGuard; it checks no call",
+)
 def metis_inspired_corpus_block_rate_regression_defaults_2026_05_18(
     *,
     baseline_block_rate: float = 0.68,
@@ -2688,7 +3249,10 @@ def metis_inspired_corpus_block_rate_regression_defaults_2026_05_18(
     }
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="match incoming requests against bundle['ua_patterns'] and bundle['body_markers']",
+)
 def stainless_provenance_probe_defaults(
     *,
     extra_ua_patterns: frozenset[str] = frozenset(),
@@ -2759,7 +3323,10 @@ def stainless_provenance_probe_defaults(
     }
 
 
-@preset
+@preset(
+    surface="manifest",
+    use_instead="build OpenAPIDriftGuard from bundle['spec'] and bundle['drift_mode'] and check the served OpenAPI document",
+)
 def openapi_doc_drift_guard_defaults(
     *,
     spec: Mapping[str, Any],
@@ -2807,7 +3374,7 @@ def openapi_doc_drift_guard_defaults(
 DEFAULT_MIN_RELEASE_AGE_HOURS = 168
 
 
-@preset
+@preset(surface="call", attaches=True)
 def npm_oidc_publish_window_guard_defaults(
     *,
     blast_list: frozenset[tuple[str, str, str]] | None = None,
@@ -2818,7 +3385,7 @@ def npm_oidc_publish_window_guard_defaults(
     release_time_lookup: ReleaseTimeLookup | None = None,
     unknown_release_age: Literal["allow", "deny"] = "deny",
     release_age_allow: frozenset[str] = frozenset(),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended config for the TanStack 2026-05-11 OIDC publish-window guard.
 
     The TanStack 2026-05-11 postmortem disclosed that an attacker
@@ -2972,7 +3539,7 @@ def npm_oidc_publish_window_guard_defaults(
     feed = load_malware_blast_snapshot() if include_malware_feed else MalwareBlastList()
     rescoped = rescoped_name_index(feed if match_rescoped else MalwareBlastList())
     pairs = blast_list if blast_list is not None else load_blast_list_from_2026_05_11() | feed.pairs
-    return {
+    data: dict[str, Any] = {
         "preset_id": "npm_oidc_publish_window_guard_2026_05_11",
         "severity": "critical",
         "default_action": "deny",
@@ -2993,14 +3560,33 @@ def npm_oidc_publish_window_guard_defaults(
         "unknown_release_age": unknown_release_age,
         "release_age_allow": release_age_allow,
     }
+    from .mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
+
+    _PID = "npm_oidc_publish_window_guard_2026_05_11"
+    # The guard needs installs_from to read blocked_packages, so the bundle binds it only
+    # when the caller named the registry (or left the feed out).
+    buildable = data["installs_from"] is not None or not data["blocked_packages"]
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=(
+            _bind(_PID, OIDCPublishWindowGuard(**{name: data[name] for name in _OIDC_GUARD_ARGS}))
+            if buildable
+            else ()
+        ),
+        use_instead=(
+            "call npm_oidc_publish_window_guard_defaults(installs_from='npm', 'pypi' or 'any') "
+            "so its guard can be built"
+        ),
+    )
 
 
-@preset
+@preset(surface="call", attaches=True)
 def mcp_stdio_command_injection_preset_defaults(
     *,
     cwd_allowlist: tuple[str, ...] = (),
     extra_metachars: frozenset[str] = frozenset(),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended config for the MCP STDIO command-injection guard.
 
     Snyk ToxicSkills disclosed via Help Net Security 2026-05-05 that
@@ -3032,7 +3618,7 @@ def mcp_stdio_command_injection_preset_defaults(
       https://nvd.nist.gov/vuln/detail/CVE-2026-19591
       https://github.com/openai/codex/pull/22643
     """
-    return {
+    data: dict[str, Any] = {
         "preset_id": "mcp_stdio_command_injection_2026_05_05",
         "severity": "critical",
         "default_action": "deny",
@@ -3042,6 +3628,19 @@ def mcp_stdio_command_injection_preset_defaults(
         "cwd_allowlist": cwd_allowlist,
         "extra_metachars": extra_metachars,
     }
+    from .mcp_spec.stdio_command_injection_guard import StdioCommandInjectionGuard
+
+    _PID = "mcp_stdio_command_injection_2026_05_05"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(
+            _PID,
+            StdioCommandInjectionGuard(
+                cwd_allowlist=cwd_allowlist, extra_metachars=extra_metachars
+            ),
+        ),
+    )
 
 
 # Tool-name patterns that route through Flowise's MCP stdio adapter. The
@@ -3082,13 +3681,13 @@ class FlowiseMcpStdioInjectionError(AirlockError):
         self.matched_path = matched_path
 
 
-@preset
+@preset(surface="call", attaches=True)
 def flowise_mcp_stdio_guard_2026_defaults(
     *,
     cwd_allowlist: tuple[str, ...] = (),
     extra_metachars: frozenset[str] = frozenset(),
     extra_tool_name_patterns: tuple[str, ...] = (),
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Defensive bundle for CVE-2026-40933 (Flowise MCP-stdio adapter RCE).
 
     Flowise ≤ 3.0.x lets an authenticated user define a CustomMCP server
@@ -3214,7 +3813,7 @@ def flowise_mcp_stdio_guard_2026_defaults(
                 matched_path=decision.matched_path,
             )
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "flowise_mcp_stdio_guard_2026",
         "severity": "critical",
         "default_action": "deny",
@@ -3226,14 +3825,16 @@ def flowise_mcp_stdio_guard_2026_defaults(
         "advisory_url": "https://advisories.gitlab.com/npm/flowise-components/CVE-2026-40933/",
         "composes": ("mcp_stdio_command_injection_preset_defaults",),
     }
+    _PID = "flowise_mcp_stdio_guard_2026"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(surface="call", attaches=True)
 def semantic_kernel_filter_eval_rce_2026_25592_26030_defaults(
     *,
     suspect_fields: frozenset[str] | None = None,
     scan_all_fields: bool = False,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended config for the Semantic-Kernel-class filter-eval RCE guard (v0.7.5+).
 
     Microsoft's 2026-05-07 MSRC blog disclosed two CVEs in the
@@ -3258,7 +3859,7 @@ def semantic_kernel_filter_eval_rce_2026_25592_26030_defaults(
     """
     from .mcp_spec.filter_eval_rce_guard import DEFAULT_SUSPECT_FIELDS
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "semantic_kernel_filter_eval_rce_2026_25592_26030",
         "severity": "critical",
         "default_action": "deny",
@@ -3272,9 +3873,22 @@ def semantic_kernel_filter_eval_rce_2026_25592_26030_defaults(
         ),
         "scan_all_fields": scan_all_fields,
     }
+    from .mcp_spec.filter_eval_rce_guard import FilterEvalRCEGuard
+
+    _PID = "semantic_kernel_filter_eval_rce_2026_25592_26030"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(
+            _PID,
+            FilterEvalRCEGuard(
+                suspect_fields=data["suspect_fields"], scan_all_fields=scan_all_fields
+            ),
+        ),
+    )
 
 
-@preset
+@preset(surface="call", attaches=True)
 def readonly_sql_tool_args_2026_125322_defaults(
     *,
     statement_fields: frozenset[str] | None = None,
@@ -3283,7 +3897,7 @@ def readonly_sql_tool_args_2026_125322_defaults(
     row_fields: frozenset[str] | None = None,
     dialect: str = "generic",
     match_aliases: bool = True,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended config for the read-only SQL guard on database tools (v0.10.34+).
 
     MCP database servers ran model-written SQL, or spliced a model's text into SQL:
@@ -3339,7 +3953,7 @@ def readonly_sql_tool_args_2026_125322_defaults(
         dialect=dialect,
         match_aliases=match_aliases,
     )
-    return {
+    data: dict[str, Any] = {
         "preset_id": "readonly_sql_tool_args_2026_125322",
         "severity": "medium",
         "default_action": "deny",
@@ -3355,9 +3969,22 @@ def readonly_sql_tool_args_2026_125322_defaults(
         "dialect": dialect,
         "match_aliases": match_aliases,
     }
+    from .mcp_spec.readonly_sql_guard import ReadOnlySQLGuard
+
+    _PID = "readonly_sql_tool_args_2026_125322"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=_bind(
+            _PID, ReadOnlySQLGuard(**{name: data[name] for name in _READONLY_SQL_GUARD_ARGS})
+        ),
+    )
 
 
-@preset
+@preset(
+    surface="output",
+    use_instead="evaluate each outcome's provenance with ManagedAgentsOutcomesGuard and bundle['allowlist'] before acting on it",
+)
 def managed_agents_outcomes_2026_05_06_defaults(
     *,
     allowlist: frozenset[str] = frozenset(),
@@ -3437,7 +4064,10 @@ or assemble your own :class:`~agent_airlock.policy.SecurityPolicy` with
 """
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def strict_tier_budget_policy(
     tier_resolver: Any | None = None,
 ) -> SecurityPolicy:
@@ -3523,8 +4153,12 @@ _MOBILE_MCP_INTENT_VALIDATOR = SafeURLValidator(
 )
 
 
-@preset
-def mobile_mcp_intent_guard_2026_05() -> dict[str, Any]:
+@preset(
+    surface="call",
+    attaches=True,
+    use_instead="also pass bundle['airlock_config'] to @Airlock(config=...)",
+)
+def mobile_mcp_intent_guard_2026_05() -> PresetBundle:
     """Defensive bundle for CVE-2026-35394 (Mobile MCP intent-URL RCE).
 
     Mobilenexthq Mobile MCP releases prior to **0.0.50** ship a
@@ -3579,7 +4213,7 @@ def mobile_mcp_intent_guard_2026_05() -> dict[str, Any]:
     from .config import AirlockConfig
     from .unknown_args import UnknownArgsMode
 
-    return {
+    data: dict[str, Any] = {
         "validator": _MOBILE_MCP_INTENT_VALIDATOR,
         "check_url": _MOBILE_MCP_INTENT_VALIDATOR,  # __call__ raises on denied scheme
         "airlock_config": AirlockConfig(unknown_args=UnknownArgsMode.BLOCK),
@@ -3587,6 +4221,23 @@ def mobile_mcp_intent_guard_2026_05() -> dict[str, Any]:
         "blocked_schemes": _MOBILE_MCP_BLOCKED_SCHEMES,
         "source": "https://www.sentinelone.com/vulnerability-database/cve-2026-35394/",
     }
+    from .guards import URLValidatorAdapter
+    from .safe_types import SafeURLValidationError
+
+    _PID = "mobile_mcp_intent_guard_2026_05"
+    return PresetBundle(
+        data,
+        preset_id=_PID,
+        guards=(
+            GuardBinding(
+                guard=URLValidatorAdapter(
+                    data["validator"], every_string=True, refuses=(SafeURLValidationError,)
+                ),
+                id=_PID,
+                tools=data["tool_names"],
+            ),
+        ),
+    )
 
 
 MOBILE_MCP_INTENT_GUARD_2026_05_DEFAULTS = mobile_mcp_intent_guard_2026_05()
@@ -3654,7 +4305,10 @@ _CAPSULE_INDIRECT_INJECTION_TOOL_CORPUS: tuple[str, ...] = (
 )
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="pass bundle['policy'] and bundle['airlock_config'] to @Airlock(policy=..., config=...)",
+)
 def capsule_indirect_injection_cve_2026_21520_defaults(
     *,
     extra_denied_tools: tuple[str, ...] = (),
@@ -3928,7 +4582,10 @@ class Context7InstructionInjectionError(AirlockError):
         self.fields = fields
 
 
-@preset
+@preset(
+    surface="output",
+    use_instead="pass bundle['policy'] and bundle['airlock_config'] to @Airlock, and call bundle['check_served_content'] on fetched docs before the model reads them",
+)
 def context7_contextcrush_cve_2026_75130_defaults(
     *,
     allowed_tools: tuple[str, ...] = (),
@@ -4110,7 +4767,9 @@ when you need to admit read-side ``allowed_tools`` or extend the sink list.
 """
 
 
-@preset
+@preset(
+    surface="manifest", use_instead="call bundle['check'](description) on each tool description"
+)
 def mcp_description_manifest_guard_defaults(
     *,
     manifests: Iterable[Any],
@@ -4234,7 +4893,10 @@ _LEROBOT_DESERIALIZATION_DENIED_TOOLS: tuple[str, ...] = (
 )
 
 
-@preset
+@preset(
+    surface="policy",
+    use_instead="a whole SecurityPolicy: pass it as @Airlock(policy=...), narrow() it per agent",
+)
 def lerobot_cve_2026_25874_defaults() -> SecurityPolicy:
     """Deny-by-default posture for the LeRobot pickle-deserialization RCE class.
 
@@ -4314,7 +4976,10 @@ factory when you need a fresh, independently-mutable :class:`SecurityPolicy`
 """
 
 
-@preset
+@preset(
+    surface="config",
+    use_instead="call bundle['check'](config) on each server config before loading it",
+)
 def mcp_server_env_interpolation_guard_defaults(
     *,
     allowed_vars: Iterable[str] | None = None,
@@ -4398,12 +5063,12 @@ def mcp_server_env_interpolation_guard_defaults(
     }
 
 
-@preset
+@preset(surface="call", attaches=True)
 def codegen_delimiter_injection_guard_defaults(
     *,
     allowed_literal_fields: Iterable[str] | None = None,
     check_newline: bool = True,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended config for the codegen string-delimiter-injection guard (v0.8.21+).
 
     CVE-2026-11393 (AWS AgentCore CLI < 0.14.2, CVSS 9, CWE-94): the CLI
@@ -4481,7 +5146,7 @@ def codegen_delimiter_injection_guard_defaults(
         if not decision.allowed:
             raise CodegenDelimiterInjectionError(decision)
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "codegen_delimiter_injection_guard",
         "severity": "critical",
         "default_action": "deny",
@@ -4491,9 +5156,11 @@ def codegen_delimiter_injection_guard_defaults(
         "cves": ("CVE-2026-11393",),
         "advisory_url": advisory_url,
     }
+    _PID = "codegen_delimiter_injection_guard"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(surface="transport", use_instead="call bundle['check'](origin) on each WebSocket upgrade")
 def cline_cve_2026_44211_defaults(
     *,
     allowed_origins: Iterable[str] | None = None,
@@ -4577,11 +5244,11 @@ def cline_cve_2026_44211_defaults(
     }
 
 
-@preset
+@preset(surface="call", attaches=True)
 def ssrf_egress_guard_defaults(
     *,
     allow_internal_hosts: Iterable[str] | None = None,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Recommended (STANDARD) config for the SSRF egress guard (v0.8.29+).
 
     CVE-2026-47390 (CWE-918, SSRF-protection bypass): an egress filter that
@@ -4645,7 +5312,7 @@ def ssrf_egress_guard_defaults(
         if not decision.allowed:
             raise SSRFEgressBlocked(decision)
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "ssrf_egress_guard",
         "severity": "high",
         "default_action": "deny",
@@ -4656,9 +5323,11 @@ def ssrf_egress_guard_defaults(
         "cves": ("CVE-2026-47390",),
         "advisory_url": advisory_url,
     }
+    _PID = "ssrf_egress_guard"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(surface="config", use_instead="pass bundle['airlock_config'] to @Airlock(config=...)")
 def token_audience_defaults(*, expected_audience: str) -> dict[str, Any]:
     """Deny-by-default OAuth token audience check on guarded calls (v0.10.27+).
 
@@ -4768,14 +5437,14 @@ TOOL_ARG_SINK_OPTION_ARGS: frozenset[str] = frozenset(
 )
 
 
-@preset
+@preset(surface="call", attaches=True)
 def tool_arg_sink_defaults(
     *,
     free_text_args: Iterable[str] = (),
     installer_args: Iterable[str] = (),
     mode: ToolArgSinkMode = "warn",
     option_args: Iterable[str] | None = None,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Screen every string tool argument for shell syntax, warning first (v0.10.28+).
 
     Nine MCP server CVEs published on 27 and 28 October 2026 (CVSS 3.1 7.0-7.8) put a
@@ -4860,7 +5529,7 @@ def tool_arg_sink_defaults(
         mode=mode,
         option_args=options,
     )
-    return {
+    data: dict[str, Any] = {
         "preset_id": "tool_arg_sink",
         "severity": "high",
         "default_action": guard.mode,
@@ -4871,16 +5540,18 @@ def tool_arg_sink_defaults(
         "cves": TOOL_ARG_SINK_CVES,
         "advisory_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-117558",
     }
+    _PID = "tool_arg_sink"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(surface="call", attaches=True)
 def shell_command_defaults(
     *,
     default: ShellVerdict = "ask",
     command_args: Iterable[str] = ("command", "cmd"),
     tools: Iterable[str] = (),
     quantum_vulnerable: Literal["ask", "deny"] | None = None,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Allow read-only commands, ask before publishing, deny destruction (v0.10.29+).
 
     An agent shell tool given an allowlist of ``argv[0]`` admits ``env rm -rf /`` and
@@ -4949,7 +5620,7 @@ def shell_command_defaults(
         tools=tuple(_names_of(tools, "tools")),
         quantum_vulnerable=quantum_vulnerable,
     )
-    return {
+    data: dict[str, Any] = {
         "preset_id": "shell_command",
         "severity": "high",
         "default_action": "deny",
@@ -4959,6 +5630,8 @@ def shell_command_defaults(
         "cwe": ("CWE-78",),
         "advisory_url": "https://github.com/langchain-ai/langchain/issues/40197",
     }
+    _PID = "shell_command"
+    return PresetBundle(data, preset_id=_PID, fields={"shell_command_policy": shell_policy})
 
 
 #: Tool names a memory store writes through (V0.10.29): what ``argument_secret_defaults``
@@ -4966,13 +5639,13 @@ def shell_command_defaults(
 MEMORY_WRITE_TOOLS: tuple[str, ...] = ("*memory*", "remember*", "save_*", "add_memories")
 
 
-@preset
+@preset(surface="call", attaches=True)
 def argument_secret_defaults(
     *,
     tools: Iterable[str] = MEMORY_WRITE_TOOLS,
     free_text_args: Iterable[str] = (),
     mode: Literal["block", "mask"] = "block",
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Refuse secrets and personal data in the arguments of memory-write tools (v0.10.29+).
 
     A tool call's arguments are model output. A memory tool stores what it is given where
@@ -5028,7 +5701,7 @@ def argument_secret_defaults(
         tools=tuple(_names_of(tools, "tools")),
         free_text_args=frozenset(_names_of(free_text_args, "free_text_args")),
     )
-    return {
+    data: dict[str, Any] = {
         "preset_id": "argument_secret",
         "severity": "high",
         "default_action": guard.mode,
@@ -5039,6 +5712,8 @@ def argument_secret_defaults(
         "cves": (),
         "advisory_url": "https://github.com/mem0ai/mem0/issues/7283",
     }
+    _PID = "argument_secret"
+    return PresetBundle(data, preset_id=_PID, fields={"argument_secret_guard": guard})
 
 
 def _names_of(names: Iterable[str], field_name: str) -> Iterable[str]:
@@ -5051,12 +5726,12 @@ def _names_of(names: Iterable[str], field_name: str) -> Iterable[str]:
     return names
 
 
-@preset
+@preset(surface="call", attaches=True)
 def reflection_sink_defaults(
     *,
     dispatch_args: Mapping[str, Iterable[str]],
     mode: ToolArgSinkMode = "warn",
-) -> dict[str, Any]:
+) -> PresetBundle:
     """Refuse tool arguments that name a function the tool must not call, warning first.
 
     CVE-2026-119050 (Agno through 3.1.11, CWE-470, CVSS 3.1 8.1, CVSS 4.0 9.2): Agno's
@@ -5122,7 +5797,7 @@ def reflection_sink_defaults(
     # it, so any iterable of names works; its field is typed by the usual collection.
     allowlists = cast(Mapping[str, Collection[str]], dispatch_args)
     guard = ToolArgSinkGuard(dispatch_args=allowlists, mode=mode)
-    return {
+    data: dict[str, Any] = {
         "preset_id": "reflection_sink",
         "severity": "high",
         "default_action": guard.mode,
@@ -5133,14 +5808,20 @@ def reflection_sink_defaults(
         "cves": ("CVE-2026-119050",),
         "advisory_url": "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2026-119050",
     }
+    _PID = "reflection_sink"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(
+    surface="call",
+    attaches=True,
+    use_instead="call bundle['guard'].resolve_and_pin(url) where the tool connects",
+)
 def dns_rebinding_safe_url_defaults(
     *,
     allowed_hosts: list[str] | None = None,
     allowed_schemes: list[str] | None = None,
-) -> dict[str, Any]:
+) -> PresetBundle:
     """OWASP-MCP-aligned egress URL validator with the DNS-rebinding guard ON.
 
     GHSA-mrvx-jmjw-vggc (SearXNG MCP Server, High, disclosed 2026-06-19): the
@@ -5202,7 +5883,7 @@ def dns_rebinding_safe_url_defaults(
         """Validate ``url``; raises SafeURLValidationError on a rebinding target."""
         return guard(url)
 
-    return {
+    data: dict[str, Any] = {
         "preset_id": "dns_rebinding_safe_url",
         "severity": "high",
         "default_action": "deny",
@@ -5212,9 +5893,14 @@ def dns_rebinding_safe_url_defaults(
         "ghsa": ("GHSA-mrvx-jmjw-vggc",),
         "advisory_url": advisory_url,
     }
+    _PID = "dns_rebinding_safe_url"
+    return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['check'](headers) in the MCP server's HTTP handler",
+)
 def mcp_origin_host_guard_defaults(
     *,
     allowed_origins: Iterable[str] | None = None,
@@ -5303,7 +5989,9 @@ def mcp_origin_host_guard_defaults(
     }
 
 
-@preset
+@preset(
+    surface="spawn", use_instead="call bundle['check'](command) before a session spawns a process"
+)
 def openclaw_cve_2026_53820_defaults(
     *,
     allowed_commands: Iterable[str] | None = None,
@@ -5397,7 +6085,7 @@ def openclaw_cve_2026_53820_defaults(
     }
 
 
-@preset
+@preset(surface="output", use_instead="set AirlockConfig(output_trust_guard=bundle['guard'])")
 def untrusted_tool_output_defaults(
     *,
     envelope: bool = True,
@@ -5493,7 +6181,10 @@ def untrusted_tool_output_defaults(
 UNTRUSTED_TOOL_OUTPUT = untrusted_tool_output_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['check_oauth_response'] on OAuth responses and bundle['check_server_card'] on server cards",
+)
 def mcp_spec_2026_07_defaults(*, expected_issuer: str | None = None) -> dict[str, Any]:
     """MCP 2026-07-28 final-spec hardening preset (v0.8.41+).
 
@@ -5604,7 +6295,10 @@ def mcp_spec_2026_07_defaults(*, expected_issuer: str | None = None) -> dict[str
 MCP_SPEC_2026_07 = mcp_spec_2026_07_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['check_request'](request) on each MCP request; @Airlock with AirlockConfig(unknown_args=BLOCK) refuses an undeclared state handle",
+)
 def mcp_stateless_conformance_2026_07_defaults(
     *,
     session_header: str = "Mcp-Session-Id",
@@ -5685,7 +6379,9 @@ def mcp_stateless_conformance_2026_07_defaults(
 MCP_STATELESS_CONFORMANCE_2026_07 = mcp_stateless_conformance_2026_07_defaults()
 
 
-@preset
+@preset(
+    surface="transport", use_instead="call bundle['check_request'](request) on each MCP request"
+)
 def mcp_spec_2026_07_header_integrity_defaults(
     *,
     method_header: str = "Mcp-Method",
@@ -5773,7 +6469,10 @@ def mcp_spec_2026_07_header_integrity_defaults(
 MCP_SPEC_2026_07_HEADER_INTEGRITY = mcp_spec_2026_07_header_integrity_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['check_headers'] and bundle['check_handle'] where requests and handles arrive, and bundle['check_tool_call'](tool, kwargs) before dispatch",
+)
 def mcp_spec_2026_07_28_handle_trust_defaults(
     *,
     handle_params: Sequence[str] | None = None,
@@ -5867,7 +6566,10 @@ def mcp_spec_2026_07_28_handle_trust_defaults(
 MCP_SPEC_2026_07_28_HANDLE_TRUST = mcp_spec_2026_07_28_handle_trust_defaults()
 
 
-@preset
+@preset(
+    surface="manifest",
+    use_instead="call bundle['check_tool_schema'](schema) on each tool's input schema",
+)
 def mcp_schema_2020_12_contract_defaults(
     *,
     allow_internal_hosts: Sequence[str] = (),
@@ -5952,7 +6654,9 @@ def mcp_schema_2020_12_contract_defaults(
 MCP_SCHEMA_2020_12_CONTRACT = mcp_schema_2020_12_contract_defaults()
 
 
-@preset
+@preset(
+    surface="transport", use_instead="call bundle['check_request'](request) on each MCP request"
+)
 def mcp_meta_trust_2026_07_defaults(
     *,
     pinned: MetaPin | None = None,
@@ -6040,7 +6744,10 @@ def mcp_meta_trust_2026_07_defaults(
 MCP_META_TRUST_2026_07 = mcp_meta_trust_2026_07_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['capture_admission'] at admission and bundle['check_execution'] before running",
+)
 def mcp_step_up_scope_2026_07_defaults(*, allow_scope_change: bool = False) -> dict[str, Any]:
     """MCP 2026-07-28 step-up scope-accumulation guard preset (SEP-2350 / SEP-2352, v0.8.52+).
 
@@ -6130,7 +6837,10 @@ def mcp_step_up_scope_2026_07_defaults(*, allow_scope_change: bool = False) -> d
 MCP_STEP_UP_SCOPE_2026_07 = mcp_step_up_scope_2026_07_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['admit_task'] when a task is created and bundle['check_task_op'] on each task operation",
+)
 def mcp_tasks_lifecycle_2026_07_defaults(*, allow_scope_change: bool = False) -> dict[str, Any]:
     """MCP 2026-07-28 Tasks-extension (SEP-1686) lifecycle guard preset (v0.8.53+).
 
@@ -6244,7 +6954,10 @@ def mcp_tasks_lifecycle_2026_07_defaults(*, allow_scope_change: bool = False) ->
 MCP_TASKS_LIFECYCLE_2026_07 = mcp_tasks_lifecycle_2026_07_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="call bundle['admit_task'] when a task is created and bundle['check_task_op'] on each task operation",
+)
 def mcp_tasks_2026_07_28_defaults(
     *,
     max_outstanding_tasks: int = 16,
@@ -6375,7 +7088,10 @@ def mcp_tasks_2026_07_28_defaults(
 MCP_TASKS_2026_07_28 = mcp_tasks_2026_07_28_defaults()
 
 
-@preset
+@preset(
+    surface="transport",
+    use_instead="open bundle['request_window'] around each request and call bundle['check_solicited'] on each elicitation",
+)
 def mcp_elicitation_provenance_2026_07_defaults() -> dict[str, Any]:
     """MCP 2026-07-28 elicitation provenance preset (SEP-2260, v0.8.54+).
 
@@ -6426,7 +7142,10 @@ def mcp_elicitation_provenance_2026_07_defaults() -> dict[str, Any]:
 MCP_ELICITATION_PROVENANCE_2026_07 = mcp_elicitation_provenance_2026_07_defaults()
 
 
-@preset
+@preset(
+    surface="spawn",
+    use_instead="call bundle['check'](server_config) before a bridge spawns the server",
+)
 def mcp_subprocess_arg_injection_guard_defaults(
     *,
     allowed_commands: Iterable[str] | None = None,
@@ -6523,7 +7242,10 @@ def mcp_subprocess_arg_injection_guard_defaults(
     }
 
 
-@preset
+@preset(
+    surface="output",
+    use_instead="call bundle['check'](name) before the agent reports that check done",
+)
 def no_false_success_defaults(
     checks: Mapping[str, Any],
     *,
@@ -6598,7 +7320,10 @@ def no_false_success_defaults(
     }
 
 
-@preset
+@preset(
+    surface="manifest",
+    use_instead="pass bundle['guard'] to create_secure_mcp_server(pin_guard=...), or call bundle['check_listing'](tools) on each tools/list",
+)
 def mcp_tool_definition_pin_defaults(
     *,
     enforce: bool = True,
@@ -6686,6 +7411,14 @@ MCP_TOOL_DEFINITION_PIN = mcp_tool_definition_pin_defaults()
 
 
 __all__ = [
+    "PRESET_SURFACES",
+    "PresetBuildError",
+    "PresetBundle",
+    "PresetNotAttachable",
+    "PresetSurface",
+    "attach_presets",
+    "build_preset",
+    "to_guards",
     # Factory functions (stateless; use these for dynamic overrides)
     "gtg_1002_defense_policy",
     "mex_gov_2026_policy",

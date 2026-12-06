@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from agent_airlock.audit_otel import (
     EnhancedAuditRecord,
@@ -18,7 +18,7 @@ class TestEnhancedAuditRecord:
     def test_basic_creation(self) -> None:
         """Test creating a basic enhanced record."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
         )
@@ -28,7 +28,7 @@ class TestEnhancedAuditRecord:
     def test_with_args_hash(self) -> None:
         """Test record with args hash."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             args_hash="abc123",
@@ -38,7 +38,7 @@ class TestEnhancedAuditRecord:
     def test_with_capabilities(self) -> None:
         """Test record with capabilities."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             capabilities_required=["FILESYSTEM_READ", "NETWORK_HTTPS"],
@@ -49,7 +49,7 @@ class TestEnhancedAuditRecord:
     def test_with_egress_domains(self) -> None:
         """Test record with egress domains."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             egress_domains=["api.example.com", "cdn.example.com"],
@@ -59,7 +59,7 @@ class TestEnhancedAuditRecord:
     def test_with_policy_id(self) -> None:
         """Test record with policy ID."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             policy_id="strict-v1",
@@ -69,7 +69,7 @@ class TestEnhancedAuditRecord:
     def test_with_session_id(self) -> None:
         """Test record with session ID."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             session_id="sess-12345",
@@ -79,7 +79,7 @@ class TestEnhancedAuditRecord:
     def test_with_agent_id(self) -> None:
         """Test record with agent ID."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             agent_id="agent-001",
@@ -89,7 +89,7 @@ class TestEnhancedAuditRecord:
     def test_blocked_record(self) -> None:
         """Test record with blocked status."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=True,
             block_reason="POLICY_VIOLATION",
@@ -100,7 +100,7 @@ class TestEnhancedAuditRecord:
     def test_to_dict(self) -> None:
         """Test converting record to dictionary."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
             args_hash="sha256:abc",
@@ -129,7 +129,7 @@ class TestOTelAuditExporter:
         """Test export does nothing when disabled."""
         exporter = OTelAuditExporter(enabled=False)
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="test_tool",
             blocked=False,
         )
@@ -286,7 +286,7 @@ class TestOTelIntegration:
     def test_success_record_with_egress(self) -> None:
         """Test success record with egress domains."""
         record = EnhancedAuditRecord(
-            timestamp=datetime.now(tz=timezone.utc).isoformat(),
+            timestamp=datetime.now(tz=UTC).isoformat(),
             tool_name="fetch_data",
             blocked=False,
             egress_domains=["api.example.com"],

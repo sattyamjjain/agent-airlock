@@ -540,8 +540,8 @@ def bump_age_days(version: str) -> int | None:
         when = _dt.datetime.fromisoformat(result.stdout.strip())
     except ValueError:
         return None
-    now = _dt.datetime.now(_dt.timezone.utc)
-    return (now - when.astimezone(_dt.timezone.utc)).days
+    now = _dt.datetime.now(_dt.UTC)
+    return (now - when.astimezone(_dt.UTC)).days
 
 
 def main(argv: list[str] | None = None) -> int:

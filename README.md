@@ -9,7 +9,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-airlock?logo=pypi&logoColor=white&color=3775A9)](https://pypi.org/project/agent-airlock/)
 [![Downloads](https://img.shields.io/pypi/dm/agent-airlock?logo=python&logoColor=white&color=success)](https://pypistats.org/packages/agent-airlock)
 [![CI](https://img.shields.io/github/actions/workflow/status/sattyamjjain/agent-airlock/ci.yml?logo=github&label=CI&color=success)](https://github.com/sattyamjjain/agent-airlock/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-green)](https://opensource.org/licenses/Apache-2.0)
 
 <!-- TEST-BADGE-START -->
@@ -313,7 +313,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 |---|---|---|---|
 | **Policy decision** | ~3µs p50 | | the policy or guard check alone (block-rate run), not a whole `@Airlock` call |
 | **Framework integrations** | 14 | | [see above](#framework-support) |
-| **Core dependencies** | 0 | | beyond Pydantic (and `tomli` on Python 3.10); everything else is an opt-in extra |
+| **Core dependencies** | 0 | | beyond Pydantic; everything else is an opt-in extra |
 
 ## How numbers are reported here
 

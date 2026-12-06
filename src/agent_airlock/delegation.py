@@ -253,6 +253,13 @@ def _pq_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None:
     return None
 
 
+def _enforcement_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None:
+    """Shadow mode (0.13.0): a child of an enforcing parent enforces too."""
+    if parent.enforcement == "enforce" and child.enforcement != "enforce":
+        return "enforcement: the child only records what its enforcing parent refuses"
+    return None
+
+
 def _grant_keys(policy: SecurityPolicy) -> set[str]:
     """What each unrevoked standing grant admits, whatever its id."""
     with policy._lock:
@@ -322,6 +329,7 @@ _RULES: tuple[Callable[[SecurityPolicy, SecurityPolicy], str | None], ...] = (
     _identity_problem,
     _reauth_problem,
     _pq_problem,
+    _enforcement_problem,
     _escalation_problem,
     _budget_problem,
 )
@@ -341,6 +349,7 @@ _COMPARED = frozenset(
         "reauth_on_untrusted_reinvocation",
         "untrusted_reinvocation_threshold",
         "require_pq_key_exchange",
+        "enforcement",
         "escalate_tools",
         "approver",
         "escalation_channel",
@@ -365,6 +374,7 @@ _CARRIED = (
     "run_guard",
     "shell_command_policy",
     "effect_guard",
+    "guards",
 )
 
 #: Fields that cannot widen what a policy admits: a longer wait for the approver admits

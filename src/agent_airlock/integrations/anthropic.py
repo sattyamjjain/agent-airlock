@@ -36,10 +36,10 @@ import re
 import warnings
 from collections.abc import Callable, Mapping
 from pathlib import PurePath
-from typing import Any, TypeVar, overload
+from typing import Any, NotRequired, TypeVar, overload
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
-from typing_extensions import NotRequired, TypedDict, get_type_hints
+from typing_extensions import TypedDict, get_type_hints
 
 from agent_airlock.config import AirlockConfig
 from agent_airlock.core import Airlock

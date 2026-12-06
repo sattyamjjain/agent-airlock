@@ -63,7 +63,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any, Literal
 
@@ -359,7 +359,7 @@ def _fingerprint(blob: bytes) -> str:
 
 
 def _utcnow() -> datetime:
-    return datetime.now(tz=timezone.utc)
+    return datetime.now(tz=UTC)
 
 
 def _claim_time(claim: str, value: object) -> datetime:
@@ -379,7 +379,7 @@ def _claim_time(claim: str, value: object) -> datetime:
         seconds = float(value)
         if not math.isfinite(seconds):
             raise ValueError(f"{seconds!r} is not finite")
-        return datetime.fromtimestamp(seconds, tz=timezone.utc)
+        return datetime.fromtimestamp(seconds, tz=UTC)
     except (ValueError, OverflowError, OSError) as exc:
         raise MalformedClearance(
             f"clearance {claim!r}={value!r} is not a representable time: {exc}"

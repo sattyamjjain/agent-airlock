@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from ._log import structlog
@@ -411,7 +411,7 @@ def create_enhanced_record(
         EnhancedAuditRecord with populated fields.
     """
     record = EnhancedAuditRecord(
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
         tool_name=tool_name,
         blocked=blocked,
         **kwargs,

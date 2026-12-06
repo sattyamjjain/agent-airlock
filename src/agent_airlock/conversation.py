@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from ._log import structlog
@@ -39,7 +39,7 @@ class ConversationState:
     """State for a single conversation/session."""
 
     session_id: str
-    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     tool_calls: list[ToolCall] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
     blocked_until: datetime | None = None
@@ -70,7 +70,7 @@ class ConversationState:
         """Check if the conversation is currently blocked."""
         if self.blocked_until is None:
             return False
-        return datetime.now(timezone.utc) < self.blocked_until
+        return datetime.now(UTC) < self.blocked_until
 
     def get_calls_for_tool(self, tool_name: str) -> list[ToolCall]:
         """Get all calls for a specific tool."""
@@ -159,7 +159,7 @@ class ConversationTracker:
             return
 
         self._last_cleanup = now
-        cutoff = datetime.now(timezone.utc).timestamp() - self._ttl_seconds
+        cutoff = datetime.now(UTC).timestamp() - self._ttl_seconds
         expired = [
             sid for sid, state in self._sessions.items() if state.created_at.timestamp() < cutoff
         ]
@@ -223,7 +223,7 @@ class ConversationTracker:
             state = self.get_or_create_state(session_id)
             call = ToolCall(
                 tool_name=tool_name,
-                timestamp=datetime.now(timezone.utc),
+                timestamp=datetime.now(UTC),
                 blocked=blocked,
                 block_reason=block_reason,
                 duration_ms=duration_ms,
@@ -258,7 +258,7 @@ class ConversationTracker:
         """
         with self._lock:
             state = self.get_or_create_state(session_id)
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
 
             # Check if conversation is blocked
             if state.is_blocked:
@@ -348,7 +348,7 @@ class ConversationTracker:
             state = self.get_or_create_state(session_id)
             from datetime import timedelta
 
-            state.blocked_until = datetime.now(timezone.utc) + timedelta(seconds=duration_seconds)
+            state.blocked_until = datetime.now(UTC) + timedelta(seconds=duration_seconds)
             state.block_reason = reason
 
             logger.warning(

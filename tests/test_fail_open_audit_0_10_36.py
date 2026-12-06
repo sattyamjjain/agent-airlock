@@ -14,7 +14,7 @@ import types
 import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -148,7 +148,7 @@ class TestAnObjectIsReadByItsFieldsOrRefused:
             None,
             Decimal("1"),
             date(2026, 1, 1),
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
             UUID(int=1),
             _Filter.FINE,
             {"created_after": date(2026, 1, 1)},

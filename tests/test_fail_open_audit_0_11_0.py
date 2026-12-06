@@ -16,7 +16,7 @@ import builtins
 import json
 import math
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -209,7 +209,7 @@ class TestAnUnreadableTokenFailsTheScopeCheck:
 
 
 def _now() -> int:
-    return int(datetime.now(tz=timezone.utc).timestamp())
+    return int(datetime.now(tz=UTC).timestamp())
 
 
 def _signed(priv: Any, header: dict[str, Any], payload: dict[str, Any] | None = None) -> bytes:

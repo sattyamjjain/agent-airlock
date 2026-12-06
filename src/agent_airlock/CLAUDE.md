@@ -91,6 +91,19 @@ src/agent_airlock/
 │                      patches the module attribute (doctor imports the name: patch it there)
 │
 ├── VALIDATION   validator.py, unknown_args.py, safe_types.py, self_heal.py, handles.py
+├── guards.py      the call-guard protocol (0.13.0): GuardCall, GuardResult, CallGuard,
+│                  GuardBinding, and as_call_guard's adapter registry (keyed by qualified
+│                  class name, so it imports no guard module); stdlib-only at import.
+│                  canonical_configuration describes a guard for the digest: its
+│                  canonical(), a dataclass's public fields, or a memoized SHA-256 of
+│                  private settings (settings_digest)
+├── policy_file.py a SecurityPolicy / AirlockConfig from a TOML or JSON file (0.13.0):
+│                  values converted by exact type hint, refs only through refs=, PolicyFile
+│                  resolver reloads (state carried by SecurityPolicy._with_guards_of and
+│                  _adopt_state)
+├── schemas/       preset_v1.json and policy_v1.json (0.13.0), shipped in the wheel; the
+│                  hand validators are held to them (policy_v1 is generated:
+│                  `airlock policy check --schema`)
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
 │                oversight.py, approvals.py, identity.py, redis_rate_limit.py,
 │                amplification.py, delegation.py, lease_scope.py, nested_runs.py,
@@ -294,6 +307,14 @@ src/agent_airlock/
      deny rules and the redirect deny; its ask only raises a final allow. Since 0.11.0 an
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
      and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread)
+   - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty):
+     each `GuardBinding` whose `tools` fnmatch the call runs `check_call(GuardCall)` in
+     order; the first enforcing refusal is `guard_denied` (`rule_id` `<id>:<rule>`, also in
+     the decision record through `_refusal_rule`); its `message` reaches the model, its
+     `detail` only the log and `on_blocked`. A guard that raises or returns no
+     `GuardResult` (a coroutine is closed) refuses as `policy_indeterminate`
+     (`guard_error:<id>`) when its binding enforces, whatever the policy's mode; a shadow
+     binding, or an adapted guard configured `mode="warn"`, records a shadow refusal
    - 2.8 per-run resource-amplification budget, keyed by the call's `session_id` (one
      anonymous ledger when there is none) — after the gates above, so a call they refuse
      is never charged to the run's ledger (one that steps 3–7 refuse already has been)
@@ -456,6 +477,29 @@ An admitted call whose entry cannot be written is refused as `policy_indetermina
 entry's `layer` is `context._refused_at`, which every refusal return in `_pre_execution`
 sets: a new gate's return must set it too, or `tests/test_decision_record_0_10_29.py` fails.
 
+**Shadow mode** (0.13.0): under `SecurityPolicy(enforcement="shadow")` every refusal return
+from step 2 on is wrapped in `if not self._shadowed(func_name, context, resolved_policy, X):`;
+`_shadowed` records `{layer, block_reason, rule_id, policy_layer}` on
+`context._shadow_refusals`, clears `_refused_at` and lets the next gate run, except
+`_NEVER_SHADOWED_STEPS` (0 to 1, 2.1, 2.3, 3, 4, 4.5, 5 and 6.5: the run's protections and
+the config's own gates), `_NEVER_SHADOWED_LAYERS` (`2:approval_binding`),
+`_NEVER_SHADOWED_REASONS`, `_NEVER_SHADOWED_RULES` (a changed frozen policy, a resolver
+that failed), `_NEVER_SHADOWED_POLICIES` (a delegation chain's own refusal, `DelegationCeiling`),
+`_UNDECIDABLE` (unreadable input: `deny_uninspectable` / `uninspectable_argument` in a
+verdict, violation type or rule) and a step-2 denial of a tool `_would_escalate` (step 2
+denies before it weighs the escalation). A new shadowable gate uses the same wrapper; the
+decision-record test's regex reads it. The gates' `on_blocked` calls are held while
+`_pre_execution`'s own code runs (`_HeldCallbacks.holding()`: active, on the owning thread,
+not yet released; `_drive` / `_drive_async` clear `active` while an approver decides, so a
+call the approver makes reports at once) and released after through
+`_invoke_callback_now`, tagged `info["shadow"] = True` for a shadowed refusal. A gate
+configured to warn (`ToolArgSinkGuard`, `SequenceGuard`, `ActionContradictionGate`,
+`AmplificationBudget`) records its finding through `_record_warning` / `_shadow_guard`;
+`SequenceGuard.record_and_check` and `ActionContradictionGate.check_action` return the
+violation in warn mode for this. The entries reach the
+audit record (`shadow_refusals`, through `_attribution`) and the decision entry
+(`verdict: "warn"`).
+
 **Attribution** (0.12.0): `Airlock._attribution(context)` builds four fields every
 `audit_logger.log(` call site passes and `_decision_details` mirrors (each only when set, so a
 call with none keeps its old record bytes and decision hash): `approvals` (one entry per
@@ -510,6 +554,14 @@ budgets are operational controls.
   `FilesystemPolicy` also match the path with each component's trailing dots and spaces
   dropped (`filesystem._fold_trailing_dots`). `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath`
   arguments (step 7); step 3 reads only `FilesystemPolicy.deny_patterns`, empty by default.
+- **Preset surfaces** (0.13.0). Every `@preset` declares
+  `surface=` (`call`, `output`, `manifest`, `spawn`, `transport`, `config`, `policy`) and
+  either `attaches=True` (a `call` preset returning a `PresetBundle`: its dict plus
+  `to_guards()` / `attach(policy)`) or a `use_instead` saying where it plugs in;
+  `tests/presets/test_preset_surfaces_0_13_0.py` fails on an unclassified preset and checks
+  each `bundle['key']` a pointer names. `build_preset` is the only way the YAML loader, packs
+  and policy files reach a factory (registry names only, args bound to the signature).
+  `docs/presets/attach.md` is generated (`scripts/gen_preset_surfaces.py --write`).
 - **Guard + preset pairs.** `mcp_spec/` guards come in three shapes (see
   `mcp_spec/CLAUDE.md`); a guard's preset factory, usually `*_defaults()`, lives in
   `policy_presets.py`. Register it with `@preset` **and** list it in
@@ -588,7 +640,7 @@ budgets are operational controls.
 <!-- AUTO-MANAGED: dependencies -->
 ## Key Dependencies
 
-**External: Pydantic only** (plus `tomli` on Python 3.10; root `CLAUDE.md`). Anything from an
+**External: Pydantic only** (root `CLAUDE.md`). Anything from an
 extra (`e2b`, `redis`, `cryptography`, framework SDKs) is imported inside the function that
 needs it, behind `try/except ImportError`: an entry point raises an error that names the
 extra to install, and an availability probe returns False so its caller refuses —

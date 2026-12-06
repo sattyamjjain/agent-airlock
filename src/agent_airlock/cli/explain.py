@@ -53,16 +53,11 @@ import argparse
 import fnmatch
 import json
 import sys
+import tomllib as _tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
-try:  # Python 3.11+ stdlib
-    import tomllib as _tomllib
-except ImportError:  # pragma: no cover - <3.11 fallback (tomli pulled via base deps)
-    import tomli as _tomllib  # type: ignore[no-redef, unused-ignore]
-
 
 # ---------------------------------------------------------------------------
 # Types

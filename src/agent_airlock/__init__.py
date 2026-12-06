@@ -191,6 +191,14 @@ from .filesystem import (
     open_contained_file,
     validate_path,
 )
+from .guards import (
+    CallGuard,
+    GuardBinding,
+    GuardCall,
+    GuardResult,
+    as_call_guard,
+    register_guard_adapter,
+)
 
 # V0.8.77 — capability handles in the argument stream (MCP 2026-07-28 / SEP-2567)
 from .handles import (
@@ -571,6 +579,13 @@ from .policy import (
     TimeWindow,
     ViolationType,
 )
+from .policy_file import (
+    LoadedPolicy,
+    PolicyFile,
+    PolicyFileError,
+    check_policy_file,
+    load_policy_file,
+)
 
 # V0.5.0 2026 policy presets + V0.5.1 Ox STDIO sanitizer preset
 from .policy_presets import (
@@ -810,6 +825,19 @@ __all__ = [
     "DEFAULT_CONFIG",
     # Policy
     "SecurityPolicy",
+    # 0.13.0 call guards (step 2.78)
+    "CallGuard",
+    "GuardBinding",
+    "GuardCall",
+    "GuardResult",
+    "as_call_guard",
+    "register_guard_adapter",
+    # 0.13.0 declarative policy file
+    "LoadedPolicy",
+    "PolicyFile",
+    "PolicyFileError",
+    "check_policy_file",
+    "load_policy_file",
     "AmplificationBudget",
     "AmplificationDecision",
     "AmplificationGuard",

@@ -91,7 +91,7 @@ class LiveRecorder:
 
     def __init__(self, secret: str) -> None:
         self._secret = secret
-        self.started_at = datetime.datetime.now(datetime.timezone.utc)
+        self.started_at = datetime.datetime.now(datetime.UTC)
         self.records: list[dict[str, Any]] = []
 
     def record(self, test: str, **fields: Any) -> None:
@@ -122,7 +122,7 @@ class LiveRecorder:
         runs.append(
             {
                 "started_at": self.started_at.isoformat(),
-                "finished_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "finished_at": datetime.datetime.now(datetime.UTC).isoformat(),
                 "live_model": LIVE_MODEL,
                 "versions": versions(),
                 "records": self.records,

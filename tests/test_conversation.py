@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from agent_airlock.conversation import (
     ConversationConstraints,
@@ -22,7 +22,7 @@ class TestToolCall:
         """ToolCall can be created with required fields."""
         call = ToolCall(
             tool_name="test_tool",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             blocked=False,
         )
         assert call.tool_name == "test_tool"
@@ -33,7 +33,7 @@ class TestToolCall:
         """ToolCall can store block reason."""
         call = ToolCall(
             tool_name="blocked_tool",
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
             blocked=True,
             block_reason="Rate limit exceeded",
         )
@@ -56,7 +56,7 @@ class TestConversationState:
     def test_call_counts(self) -> None:
         """Call counts are calculated correctly."""
         state = ConversationState(session_id="test-session")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         state.tool_calls = [
             ToolCall(tool_name="tool1", timestamp=now, blocked=False),
@@ -71,7 +71,7 @@ class TestConversationState:
     def test_last_call(self) -> None:
         """last_call returns the most recent call."""
         state = ConversationState(session_id="test-session")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         state.tool_calls = [
             ToolCall(tool_name="first", timestamp=now, blocked=False),
@@ -89,17 +89,17 @@ class TestConversationState:
         assert not state.is_blocked
 
         # Blocked until future
-        state.blocked_until = datetime.now(timezone.utc) + timedelta(seconds=60)
+        state.blocked_until = datetime.now(UTC) + timedelta(seconds=60)
         assert state.is_blocked
 
         # Not blocked if blocked_until is in the past
-        state.blocked_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+        state.blocked_until = datetime.now(UTC) - timedelta(seconds=1)
         assert not state.is_blocked
 
     def test_get_calls_for_tool(self) -> None:
         """get_calls_for_tool filters by tool name."""
         state = ConversationState(session_id="test-session")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         state.tool_calls = [
             ToolCall(tool_name="tool_a", timestamp=now, blocked=False),
@@ -116,7 +116,7 @@ class TestConversationState:
     def test_get_successful_calls_for_tool(self) -> None:
         """get_successful_calls_for_tool filters by tool name and success."""
         state = ConversationState(session_id="test-session")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         state.tool_calls = [
             ToolCall(tool_name="tool_a", timestamp=now, blocked=False),

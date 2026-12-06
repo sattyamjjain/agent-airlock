@@ -54,7 +54,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -391,7 +391,7 @@ def open_untriaged_count(owner_repo: str | None, token: str | None) -> int:
 
 
 def _fetch(keyword: str, window_hours: int = WINDOW_HOURS) -> list[dict[str, Any]]:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     params = {
         "keywordSearch": keyword,
         "pubStartDate": (now - timedelta(hours=window_hours)).strftime("%Y-%m-%dT%H:%M:%S.000"),

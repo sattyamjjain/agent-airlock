@@ -40,7 +40,7 @@ import json
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar
 
 from ..exceptions import AirlockError
@@ -255,7 +255,7 @@ def build_receipt(
     when = (
         ts.replace(microsecond=0).isoformat().replace("+00:00", "Z")
         if ts is not None
-        else datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        else datetime.now(tz=UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     )
     rid = run_id or f"run_{uuid.uuid4().hex}"
     body: dict[str, Any] = {

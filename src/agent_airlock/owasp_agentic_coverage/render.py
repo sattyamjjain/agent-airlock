@@ -4,8 +4,8 @@ The renderer is byte-stable: identical input produces identical
 output across runs (deterministic ordering by ``risk_id``). That
 makes the docs page diff-friendly when CI regenerates it.
 
-A restricted-grammar YAML parser is used to keep the runtime
-dependency baseline at three (pydantic / structlog / tomli). The
+A restricted-grammar YAML parser is used to keep the installed core
+Pydantic-only (no PyYAML). The
 grammar accepts:
 
 * Top-level scalars (``key: value``).
@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import astuple, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -356,7 +356,7 @@ def render_json(coverage: Coverage) -> str:
 
 def stale_entries(coverage: Coverage, max_age_days: int = 30) -> list[CoverageEntry]:
     """Return entries whose ``last_verified`` is older than ``max_age_days``."""
-    today = datetime.now(tz=timezone.utc).date()
+    today = datetime.now(tz=UTC).date()
     out: list[CoverageEntry] = []
     for e in coverage.entries:
         try:

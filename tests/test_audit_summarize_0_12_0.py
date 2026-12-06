@@ -11,7 +11,7 @@ from __future__ import annotations
 import io
 import json
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,7 @@ _TOP_KEYS = {
     "delegated_calls",
     "honeypot",
     "replayed",
+    "shadow",
 }
 
 
@@ -151,7 +152,7 @@ class TestTheReader:
         assert summary["by_agent"] == {NONE_KEY: {"allowed": 0, "blocked": 1}}
 
     def test_timestamps_are_read_as_utc(self) -> None:
-        utc = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+        utc = datetime(2026, 12, 1, 10, tzinfo=UTC)
         assert parse_timestamp("2026-12-01T10:00:00+00:00") == utc
         assert parse_timestamp("2026-12-01T10:00:00Z") == utc
         assert parse_timestamp("2026-12-01T10:00:00") == utc
@@ -271,13 +272,11 @@ class TestTheSummary:
 
 class TestSince:
     def test_relative_and_absolute_forms(self) -> None:
-        now = datetime(2026, 12, 6, 12, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 6, 12, tzinfo=UTC)
         assert parse_since("30d", now=now) == now - timedelta(days=30)
         assert parse_since("6h", now=now) == now - timedelta(hours=6)
-        assert parse_since("2026-12-01") == datetime(2026, 12, 1, tzinfo=timezone.utc)
-        assert parse_since("2026-12-01T05:30:00+05:30") == datetime(
-            2026, 12, 1, tzinfo=timezone.utc
-        )
+        assert parse_since("2026-12-01") == datetime(2026, 12, 1, tzinfo=UTC)
+        assert parse_since("2026-12-01T05:30:00+05:30") == datetime(2026, 12, 1, tzinfo=UTC)
 
     @pytest.mark.parametrize("bad", ["", "30", "30m", "-1d", "last week", "2026-13-01"])
     def test_anything_else_is_refused(self, bad: str) -> None:
@@ -294,7 +293,7 @@ class TestTheCommand:
 
     def test_since_filters(self, tmp_path: Path) -> None:
         log = _real_log(tmp_path)
-        tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()
+        tomorrow = (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
         code, out, _ = _run(["summarize", "--log", str(log), "--since", tomorrow])
         assert code == 0
         assert json.loads(out)["records"] == 0
