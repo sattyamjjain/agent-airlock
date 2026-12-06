@@ -74,7 +74,11 @@ def main(argv: list[str] | None = None) -> int:
         server, port = serve_ext_mcp(ExtMcpPolicy(engine), args.listen)
     except (PolicyFileError, ImportError, RuntimeError) as exc:
         return fail(str(exc))
-    where = args.listen if port == 0 else f"{args.listen.rsplit(':', 1)[0]}:{port}"
+    where = (
+        args.listen
+        if args.listen.startswith("unix:")
+        else (f"{args.listen.rsplit(':', 1)[0]}:{port}")
+    )
     print(f"airlock ext-mcp: listening on {where}", file=sys.stderr, flush=True)
     import signal
 

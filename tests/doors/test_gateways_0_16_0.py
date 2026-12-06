@@ -192,6 +192,14 @@ class TestContextForgePlugin:
         assert self._invoke(engine, {"path": "/srv/a"})["result"] == {"continue_processing": True}
         changed = self._invoke(engine, {"path": "/srv/a", "admin": True})["result"]
         assert changed["modified_payload"] == {"name": "fs-read", "args": {"path": "/srv/a"}}
+
+    def test_a_modified_payload_keeps_its_headers(self, tmp_path: Path) -> None:
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["fs-read"], default_deny=True))
+        payload = {"name": "fs-read", "args": {"path": "/a", "x": 1}, "headers": {"x-t": "1"}}
+        answer = invoke_hook(engine, "tool_pre_invoke", "P", payload, self._context())
+        assert answer["result"]["modified_payload"]["headers"] == {"x-t": "1"}
         refused = self._invoke(engine, {"path": 5})["result"]
         assert refused["continue_processing"] is False
         assert refused["violation"]["reason"].startswith("AIRLOCK_BLOCK")

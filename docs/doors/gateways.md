@@ -118,7 +118,9 @@ is skipped and the gateway runs without it.
 - **What it reads**: `payload` `{name, args}` and, in
   `context.global_context.metadata.tool`, ContextForge's tool record with its
   `input_schema` (a tool with none is pinned to the shape of its first call). The policy
-  sees the gateway's tool name (`name`); `original_name` goes into the call's metadata.
+  sees the gateway's tool name (`name`), which ContextForge may prefix, so write the
+  policy's rules (a deny list too) for those names; `original_name` goes into the call's
+  metadata.
 - **Allow** is `continue_processing: true`; **changed arguments** are a
   `modified_payload` whose `args` replace the call's; **a refusal** is
   `continue_processing: false` with a `violation` (`reason` the refusal, `description` the
@@ -153,15 +155,20 @@ policies:
 ```
 
 - **The schema** of a call is the one its backend's `tools/list` showed, read by the
-  response hook (under the tool's own name and its `<backend>_<tool>` merged name). A tool
-  no listing showed is pinned to the shape of its first call.
+  response hook: under the tool's own name, or, in a listing that merges several backends,
+  only when exactly one backend's `<backend>_` prefix names it. A tool no listing showed
+  is pinned to the shape of its first call. The first schema recorded for a tool holds: a
+  later listing that changes it is not adopted, and the tool's calls are refused (and
+  audited) until `airlock ext-mcp` restarts.
 - **Allow** is `pass`; **changed arguments** are `mutated`, the call's whole `params`
   replaced; **a refusal** is `error` with code `PERMISSION_DENIED` and the refusal and fix
   hints as `reason`, which agentgateway returns to the client as an `isError` result.
   Anything Airlock cannot read or check is refused the same way, so the model reads why.
 - **Other methods** pass: the processor's `methods` choose what Airlock is sent.
 - **Transport**: cleartext gRPC (agentgateway's h2c) on loopback or a Unix socket only.
-  ExtMcp carries no credential, so `airlock ext-mcp` refuses any other address.
+  ExtMcp carries no credential, so `airlock ext-mcp` refuses any other address. On
+  loopback TCP any local user can reach it; prefer a Unix socket, which it makes mode
+  0600 (agentgateway then needs to run as the same user).
 
 The protocol is encoded by hand (no generated code, no protobuf runtime), and its bytes
 are held, byte for byte, to messages that protoc-generated code serialised from

@@ -27,7 +27,8 @@ pinned to the shape of its first call). An allow is ``continue_processing: true`
 arguments are a ``modified_payload`` (``args`` replaced whole); a refusal is
 ``continue_processing: false`` with a ``violation`` whose ``reason`` is the refusal and whose
 ``description`` carries the fix hints, which ContextForge returns to the client as an
-``isError`` result. An escalation is refused (no person can be asked), and so is anything
+``isError`` result. The policy sees the gateway's tool name (``payload.name``, which
+ContextForge may prefix); write rules for those names. An escalation is refused (no person can be asked), and so is anything
 Airlock cannot read or check. The identity is ``--agent-id`` (default ``contextforge``);
 ContextForge's authenticated user goes into the call's metadata and names the run, so per-run
 limits count per user.
@@ -162,7 +163,8 @@ def invoke_hook(
         }
     if verdict.updated_arguments is None:
         return {"plugin_name": name, "result": _allow()}
-    modified = {"name": payload["name"], "args": dict(verdict.updated_arguments)}
+    # cpex replaces the whole payload: keep its other fields (headers) as they came.
+    modified = {**payload, "args": dict(verdict.updated_arguments)}
     return {"plugin_name": name, "result": {**_allow(), "modified_payload": modified}}
 
 

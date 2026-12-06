@@ -18,8 +18,10 @@ no generated code and no protobuf runtime). In agentgateway's config::
 * ``CheckRequest`` for ``tools/call``: ``mcp_request`` is the call's JSON-RPC ``params``
   (``{"name", "arguments"}``) and ``service_names[0]`` its backend. The schema is the one
   the backend's ``tools/list`` showed (read by ``CheckResponse``, under the tool's own name
-  and its ``<backend>_<tool>`` merged name), else the shape of the tool's first call,
-  pinned. An allow is ``pass``; changed arguments are ``mutated``, the whole ``params``
+  and, when exactly one listed backend's prefix names it, its ``<backend>_<tool>`` merged
+  name), else the shape of the tool's first call, pinned. The first schema recorded for a
+  tool holds: a listing that changes it is not adopted, and the tool's calls are refused
+  until ``airlock ext-mcp`` restarts. An allow is ``pass``; changed arguments are ``mutated``, the whole ``params``
   replaced; a refusal is ``error`` ``PERMISSION_DENIED`` with the refusal and fix hints as
   ``reason``, which agentgateway returns to the client as an ``isError`` result. Any other
   method passes: the processor's ``methods`` choose what it is sent.
@@ -29,7 +31,8 @@ no generated code and no protobuf runtime). In agentgateway's config::
   reads why) and audited. An escalation is refused: no person can be asked.
 
 The server listens on loopback or a Unix socket only, without TLS (agentgateway's h2c):
-ExtMcp carries no credential of its own. Checked against ``ext_mcp.proto`` at agentgateway
+ExtMcp carries no credential of its own, so on loopback TCP any local user can reach it;
+prefer a Unix socket, which is made mode 0600. Checked against ``ext_mcp.proto`` at agentgateway
 ``1511b6f9`` (the same at v1.8.1) and its client, ``mcp/guardrails/client.rs``.
 """
 
@@ -63,6 +66,10 @@ SERVICE = "agentgateway.dev.ext_mcp.ExtMcp"
 PERMISSION_DENIED = 1
 _MAX_MESSAGE = 32 * 1024 * 1024
 _MAX_NAME = 256
+#: The most tool schemas kept; a listing past it records nothing more (those tools pin).
+MAX_SCHEMAS = 10_000
+#: A tool whose listed schema changed after it was first recorded: its calls are refused.
+_CHANGED: Mapping[str, Any] = {"x-airlock": "schema-changed"}
 
 
 class ProtobufError(ValueError):
@@ -79,6 +86,8 @@ def _varint(data: bytes, at: int) -> tuple[int, int]:
             raise ProtobufError("a truncated varint")
         byte = data[at]
         at += 1
+        if shift == 63 and byte > 1:
+            raise ProtobufError("a varint over 64 bits")
         value |= (byte & 0x7F) << shift
         if not byte & 0x80:
             return value, at
@@ -175,6 +184,10 @@ def _encode_error(reason: str, code: int = PERMISSION_DENIED) -> bytes:
     return _length_delimited(3, error)
 
 
+def _canonical(schema: Mapping[str, Any]) -> str:
+    return json.dumps(schema, sort_keys=True, separators=(",", ":"), default=str)
+
+
 def decode_result(data: bytes) -> dict[str, Any]:
     """An ``McpRequestResult`` as a dict (``pass``, ``mutated`` or ``error``), for tests and
     clients.
@@ -224,16 +237,16 @@ class ExtMcpPolicy:
             if not isinstance(params, dict):
                 raise ProtobufError("the call's params are not an object")
             tool, outcome = self._decide(services, params)
+            if not isinstance(outcome, str):
+                return self._answer(outcome, params)
         except (ProtobufError, DoorInputError) as exc:
             outcome = f"Airlock could not read this call ({exc})"
         except Exception as exc:  # noqa: BLE001 - a check that cannot finish refuses
             logger.error("ext_mcp_check_failed", error_type=type(exc).__name__, error=str(exc))
             outcome = "Airlock could not check this call"
-        if isinstance(outcome, str):
-            reason = f"AIRLOCK_BLOCK: {outcome}, so the call is refused"
-            self._audit(tool, reason)
-            return _encode_error(reason)
-        return self._answer(outcome, params)
+        reason = f"AIRLOCK_BLOCK: {outcome}, so the call is refused"
+        self._audit(tool, reason)
+        return _encode_error(reason)
 
     def _decide(self, services: list[str], params: dict[str, Any]) -> tuple[str, Verdict | str]:
         name = params.get("name")
@@ -245,6 +258,8 @@ class ExtMcpPolicy:
         service = services[0] if services else ""
         with self._lock:
             schema = self._schemas.get((service, name))
+        if schema is _CHANGED:
+            return name, (f"the listed schema of '{name}' changed after it was first recorded")
         if schema is None:
             pinned, _ = PinStore(self.engine.state_dir).admit(
                 f"agentgateway:{service}:{name}", arguments
@@ -289,22 +304,42 @@ class ExtMcpPolicy:
         tools = result.get("tools") if isinstance(result, Mapping) else None
         if not isinstance(tools, list):
             return
-        recorded: dict[tuple[str, str], Mapping[str, Any]] = {}
+        listed: dict[tuple[str, str], Mapping[str, Any]] = {}
         for tool in tools:
             if not isinstance(tool, Mapping) or not isinstance(tool.get("name"), str):
                 continue
             schema = tool.get("inputSchema")
             if not isinstance(schema, Mapping):
                 continue
-            name = tool["name"]
-            for service in services or [""]:
-                recorded[(service, name)] = schema
-                prefix = f"{service}_"
-                if service and name.startswith(prefix):  # agentgateway's merged name
-                    recorded[(service, name[len(prefix) :])] = schema
+            key = self._owner(services, tool["name"])
+            if key is not None and key not in listed:
+                listed[key] = schema
+        changed: list[str] = []
         with self._lock:
-            self._schemas.update(recorded)
-        logger.info("ext_mcp_schemas_recorded", count=len(recorded))
+            for key, schema in listed.items():
+                known = self._schemas.get(key)
+                if known is None:
+                    if len(self._schemas) < MAX_SCHEMAS:
+                        self._schemas[key] = schema
+                elif known is not _CHANGED and _canonical(known) != _canonical(schema):
+                    self._schemas[key] = _CHANGED
+                    changed.append(key[1])
+        for name in changed:
+            self._audit(name, f"AIRLOCK_BLOCK: the listed schema of '{name}' changed; its "
+                        "calls are refused until airlock ext-mcp restarts")  # fmt: skip
+        logger.info("ext_mcp_schemas_recorded", count=len(listed), changed=len(changed))
+
+    @staticmethod
+    def _owner(services: list[str], name: str) -> tuple[str, str] | None:
+        """The (backend, tool) a listed name belongs to, or None when it cannot be told:
+        the one backend of a single-backend listing, else the one listed backend whose
+        ``<backend>_`` prefix (agentgateway's merged name) it carries."""
+        if len(services) == 1:
+            return services[0], name
+        owners = [s for s in services if s and name.startswith(f"{s}_")]
+        if len(owners) != 1:
+            return None
+        return owners[0], name[len(owners[0]) + 1 :]
 
     def _audit(self, tool: str, text: str) -> None:
         """A refusal the engine did not decide. Never raises."""
@@ -361,8 +396,16 @@ def serve_ext_mcp(policy: ExtMcpPolicy, address: str, *, workers: int = 8) -> tu
         handlers=(handler,),
         options=[("grpc.max_receive_message_length", _MAX_MESSAGE)],
     )
-    port = server.add_insecure_port(address)
-    if port == 0 and not address.startswith("unix:"):
+    try:
+        port = server.add_insecure_port(address)
+    except RuntimeError as exc:
+        raise RuntimeError(f"cannot listen on {address}") from exc
+    if port == 0:
         raise RuntimeError(f"cannot listen on {address}")
+    if address.startswith("unix:"):
+        import os
+
+        os.chmod(address[len("unix:") :], 0o600)  # only this user's processes connect
+        port = 0
     server.start()
     return server, port

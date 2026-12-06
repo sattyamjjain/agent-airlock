@@ -129,9 +129,11 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             from ..self_heal import refusal_text
 
             reason = verdict.reason or "AIRLOCK_BLOCK: the call was refused"
-            raise _refuse(
-                self.guardrail_name, refusal_text({"error": reason, "fix_hints": verdict.fix_hints})
-            )
+            try:
+                text = refusal_text({"error": reason, "fix_hints": verdict.fix_hints})
+            except Exception:  # noqa: BLE001 - the refusal stands with its reason alone
+                text = reason
+            raise _refuse(self.guardrail_name, text)
         updated = verdict.updated_arguments
         if updated is None:
             return data
@@ -147,8 +149,8 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         name = data.get("mcp_tool_name")
         arguments = data.get("mcp_arguments")
         schema = data.get("mcp_input_schema")
-        if not isinstance(name, str) or not name:
-            raise ValueError("the call names no tool")
+        if not isinstance(name, str) or not name or len(name) > 256:
+            raise ValueError("the call names no tool, or one over 256 characters")
         if not isinstance(arguments, Mapping):
             raise ValueError("the arguments are not an object")
         if not isinstance(schema, Mapping):
@@ -166,7 +168,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             {
                 "schema": "airlock.check/v1",
                 "host": "litellm",
-                "tool": {"name": name[:256], "input_schema": dict(schema)},
+                "tool": {"name": name, "input_schema": dict(schema)},
                 "arguments": dict(arguments),
                 "context": context,
             }

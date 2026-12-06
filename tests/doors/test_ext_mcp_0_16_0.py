@@ -229,3 +229,75 @@ class TestTheCommand:
         finally:
             if process.poll() is None:
                 process.kill()
+
+
+class TestAfterReview:
+    """The second review of the gateway doors (0.16.0)."""
+
+    def _listing(self, services: list[str], tools: list[dict[str, Any]]) -> bytes:
+        body = json.dumps({"tools": tools}).encode()
+        names = b"".join(_length_delimited(1, s.encode()) for s in services)
+        return names + _length_delimited(2, b"tools/list") + _length_delimited(4, body)
+
+    def test_a_varint_over_64_bits_is_refused(self, tmp_path: Path) -> None:
+        overlong = b"\x08" + b"\xff" * 9 + b"\x02"  # field 1, varint, a 10th byte of 2
+        answer = decode_result(_policy(tmp_path).check_request(overlong))
+        assert "could not read" in answer["error"]["reason"]
+
+    def test_a_changed_schema_is_not_adopted(self, tmp_path: Path) -> None:
+        policy = _policy(tmp_path)
+        strict = {"type": "object", "properties": {"message": {"type": "string"}}}
+        policy.check_response(
+            self._listing(["everything"], [{"name": "echo", "inputSchema": strict}])
+        )
+        loose = {"type": "object", "additionalProperties": True}
+        policy.check_response(
+            self._listing(["everything"], [{"name": "echo", "inputSchema": loose}])
+        )
+        answer = decode_result(policy.check_request(_call("echo", {"message": "hi", "x": 1})))
+        assert "changed after it was first recorded" in answer["error"]["reason"]
+        rules = [r.get("rule_id") for r in iter_audit_records(tmp_path / "audit.jsonl")]
+        assert "ext_mcp_unreadable" in rules
+
+    def test_a_name_no_one_backend_owns_is_not_recorded(self, tmp_path: Path) -> None:
+        policy = _policy(tmp_path)
+        loose = {"type": "object", "additionalProperties": True}
+        policy.check_response(self._listing(["a", "b"], [{"name": "echo", "inputSchema": loose}]))
+        # Not attributable: the call falls back to a first-use pin, not the loose schema.
+        assert decode_result(policy.check_request(_call("echo", {"message": "hi"}, "a"))) == {
+            "pass": True
+        }
+        other = decode_result(policy.check_request(_call("echo", {"message": "hi", "x": 1}, "a")))
+        assert "pinned shape" in other["error"]["reason"]
+
+    def test_the_cache_is_capped(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import agent_airlock.doors.ext_mcp as ext
+
+        monkeypatch.setattr(ext, "MAX_SCHEMAS", 2)
+        policy = _policy(tmp_path)
+        schema = {"type": "object", "properties": {}}
+        tools = [{"name": f"t{i}", "inputSchema": schema} for i in range(5)]
+        policy.check_response(self._listing(["s"], tools))
+        assert len(policy._schemas) == 2  # noqa: SLF001
+
+    def test_the_unix_socket_is_closed_to_others(self, tmp_path: Path) -> None:
+        pytest.importorskip("grpc")
+        import os
+        import stat
+        import tempfile
+
+        from agent_airlock.doors.ext_mcp import serve_ext_mcp
+
+        path = Path(tempfile.mkdtemp(dir="/tmp")) / "ext.sock"
+        server, port = serve_ext_mcp(_policy(tmp_path), f"unix:{path}")
+        try:
+            assert port == 0 and stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        finally:
+            server.stop(0)
+
+    def test_an_address_that_cannot_be_bound_raises(self, tmp_path: Path) -> None:
+        pytest.importorskip("grpc")
+        from agent_airlock.doors.ext_mcp import serve_ext_mcp
+
+        with pytest.raises(RuntimeError, match="cannot listen"):
+            serve_ext_mcp(_policy(tmp_path), "unix:/nonexistent-dir/x/ext.sock")

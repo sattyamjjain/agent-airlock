@@ -105,6 +105,12 @@ class TestAirlockGuardrail:
         (record,) = [r for r in iter_audit_records(tmp_path / "audit.jsonl") if r["blocked"]]
         assert record["agent_id"] == "litellm" and record["tool_name"] == "wipe"
 
+    async def test_a_tool_name_over_256_characters_is_refused(
+        self, guardrail: AirlockGuardrail
+    ) -> None:
+        with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
+            await _call("lookup" + "x" * 300, {"city": "Pune"})
+
     def test_no_policy_file_is_an_error(self) -> None:
         with pytest.raises(ValueError, match="airlock_policy_file"):
             AirlockGuardrail(guardrail_name="airlock", event_hook="pre_mcp_call")
