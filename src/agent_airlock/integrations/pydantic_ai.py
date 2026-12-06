@@ -41,9 +41,11 @@ renamed one.
 Optional dep
 ------------
 ``pip install "agent-airlock[pydantic-ai]"`` pulls
-``pydantic-ai>=1.88.0,<3.0``. v1.88.0 introduced the
-``output_validate`` / ``output_process`` hooks the adapter binds to;
-older versions raise :class:`PydanticAIMissingError` with a "needs
+``pydantic-ai>=2.53.0,<3.0`` (0.12.1): 2.53.0 is the first release that fixes
+the ten pydantic-ai / pydantic-ai-slim advisories PYSEC-2026-4275 to -4291.
+The adapter itself still binds to v1.88.0 or later, which introduced the
+``output_validate`` / ``output_process`` hooks, if you install pydantic-ai
+yourself; older versions raise :class:`PydanticAIMissingError` with a "needs
 >=1.88.0" hint rather than silently mis-wiring.
 
 Primary sources
