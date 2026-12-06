@@ -2018,6 +2018,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../../doors/mcp-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Any MCP server (airlock run)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/standards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AuthZEN and OWASP ACS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/gateways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP gateways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/typescript/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/hooks/" class="md-nav__link">
         
   
@@ -4137,6 +4249,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Result">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-gateway-plus-airlock-2026-12-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The gateway plus Airlock (2026-12-06)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4856,6 +4985,90 @@
     
   
     Hook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/contextforge-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ContextForge plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/ext-mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ExtMcp (agentgateway)
   
 
     
@@ -5921,6 +6134,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Result">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-gateway-plus-airlock-2026-12-06" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The gateway plus Airlock (2026-12-06)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -6067,6 +6297,35 @@ decision on the 2026-12-06 run (0.046 to 0.065 ms across six runs; earlier runs 
 <p>The gateway is not failing — it is doing a <em>different job</em>. It authenticates and
 sandboxes; it forwards the payload. Airlock validates the payload's contract.
 <strong>Use both.</strong></p>
+<h3 id="the-gateway-plus-airlock-2026-12-06">The gateway plus Airlock (2026-12-06)<a class="headerlink" href="#the-gateway-plus-airlock-2026-12-06" title="Permanent link">&para;</a></h3>
+<p>Since 0.16.0 Airlock runs inside the gateway as its <code>before</code> interceptor
+(<a href="../../doors/gateways/">doors: gateways</a>). Measured live on 2026-12-06, same corpus and
+gateway build, with <code>python -m benchmarks.vs_gateway.gateway_harness.plus_airlock</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Malformed blocked</th>
+<th>Benign refused</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Docker MCP Gateway alone</td>
+<td>0 / 12</td>
+<td>0 / 3</td>
+</tr>
+<tr>
+<td>Docker MCP Gateway plus Airlock</td>
+<td>11 / 12</td>
+<td>1 / 3</td>
+</tr>
+</tbody>
+</table>
+<p>Through the gateway Airlock checks a call against the server's own schema, which gives
+<code>amount</code> no minimum, so <code>amount: -1</code> passed. The benign fetch names <code>api.example.com</code>,
+which has no DNS record, and the SSRF guard refuses a host it cannot resolve.
+<code>benchmarks/vs_gateway/RESULTS.md</code> has every item.</p>
 <h2 id="provenance">Provenance<a class="headerlink" href="#provenance" title="Permanent link">&para;</a></h2>
 <p>Docker MCP Gateway image <strong>v2.0.1</strong> · <code>docker mcp</code> CLI <strong>v0.42.1</strong> · Docker engine
 <strong>29.4.3</strong> · MCP protocol <code>2025-06-18</code> · measured <strong>2026-07-16</strong>. Full method and

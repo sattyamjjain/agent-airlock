@@ -2018,6 +2018,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../../doors/mcp-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Any MCP server (airlock run)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/standards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AuthZEN and OWASP ACS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/gateways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP gateways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/typescript/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/hooks/" class="md-nav__link">
         
   
@@ -4754,6 +4866,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/contextforge-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ContextForge plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/ext-mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ExtMcp (agentgateway)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/permission-prompt/" class="md-nav__link">
         
   
@@ -6050,6 +6246,12 @@
 <td><code>agent_airlock.doors.server</code></td>
 <td>constant-time compare (<code>hmac.compare_digest</code>); OS CSPRNG (<code>secrets.token_urlsafe</code>)</td>
 <td>airlock serve's bearer tokens: created from the OS CSPRNG (secrets.token_urlsafe) and compared in constant time (hmac.compare_digest) (0.14.0).</td>
+<td>not Shor-exposed (symmetric or hash)</td>
+</tr>
+<tr>
+<td><code>agent_airlock.doors.stdio_proxy</code></td>
+<td>SHA-256 (<code>hashlib.sha256</code>)</td>
+<td>SHA-256 of an MCP server's command line, naming its tool-definition pin file (0.16.0).</td>
 <td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>

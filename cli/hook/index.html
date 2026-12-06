@@ -16,7 +16,7 @@
         <link rel="prev" href="../serve/">
       
       
-        <link rel="next" href="../permission-prompt/">
+        <link rel="next" href="../run/">
       
       
         
@@ -1998,6 +1998,118 @@
     
   
     airlock serve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/mcp-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Any MCP server (airlock run)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/standards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AuthZEN and OWASP ACS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../doors/gateways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP gateways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../clients/typescript/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript client
   
 
     
@@ -4837,6 +4949,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contextforge-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ContextForge plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ext-mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ExtMcp (agentgateway)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../permission-prompt/" class="md-nav__link">
         
   
@@ -5877,8 +6073,9 @@
 
 
 <h1 id="airlock-hook-a-coding-agents-pre-tool-use-hook"><code>airlock hook</code>: a coding agent's pre-tool-use hook<a class="headerlink" href="#airlock-hook-a-coding-agents-pre-tool-use-hook" title="Permanent link">&para;</a></h1>
-<p><code>airlock hook --host claude-code|codex|copilot|cursor|gemini</code> reads the host's hook payload
-on stdin and answers in that host's shape. With a serve URL it asks
+<p><code>airlock hook --host claude-code|codex|copilot|cursor|gemini|docker-mcp</code> reads the host's hook
+payload on stdin and answers in that host's shape (<code>docker-mcp</code> is the Docker MCP Gateway's
+<code>before</code> interceptor: <a href="../../doors/gateways/">doors: gateways</a>). With a serve URL it asks
 <a href="../serve/"><code>airlock serve</code></a>; otherwise it decides in-process under the policy file. Which
 host can do what: <a href="../../doors/hooks/">doors: hooks</a>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span><span class="nb">echo</span><span class="w"> </span><span class="s1">'{"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}'</span><span class="w"> </span><span class="se">\</span>
@@ -5899,7 +6096,7 @@ that imports nothing from <code>agent_airlock</code>, which is what a host shoul
 <tbody>
 <tr>
 <td><code>--host HOST</code></td>
-<td>the coding agent</td>
+<td>the coding agent, or <code>docker-mcp</code></td>
 </tr>
 <tr>
 <td><code>--policy FILE</code></td>
@@ -5918,6 +6115,10 @@ that imports nothing from <code>agent_airlock</code>, which is what a host shoul
 <td>seconds to wait for <code>airlock serve</code>; default <code>$AIRLOCK_HOOK_TIMEOUT</code>, else 10</td>
 </tr>
 <tr>
+<td><code>--cwd DIR</code></td>
+<td>where relative paths are read from when the payload names no working directory (an MCP gateway sends none: give the server's); default <code>$AIRLOCK_HOOK_CWD</code>. A payload's own wins</td>
+</tr>
+<tr>
 <td><code>--agent-id ID</code></td>
 <td>the identity in-process; default <code>$AIRLOCK_AGENT_ID</code>, else the host's name</td>
 </tr>
@@ -5933,7 +6134,7 @@ that imports nothing from <code>agent_airlock</code>, which is what a host shoul
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="gp">$ </span>airlock<span class="w"> </span>hook<span class="w"> </span>pins<span class="w"> </span>revoke<span class="w"> </span>--host<span class="w"> </span>HOST<span class="w"> </span>TOOL
 </code></pre></div>
 <p><code>approve</code> widens a tool's pin by the shape it was refused for, or sets it from a JSON
-Schema's top-level properties; <code>revoke</code> forgets it, so the next call pins afresh.</p>
+Schema's top-level properties (an empty <code>properties</code> pins a tool that takes no arguments); <code>revoke</code> forgets it, so the next call pins afresh.</p>
 <h2 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <p>The host's own: 0 lets the call go on to the host's permission rules, 2 blocks it (with
 the reason where the host reads one). <code>airlock hook pins</code> exits 0 on success, 1 when

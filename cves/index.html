@@ -2018,6 +2018,118 @@
   
   
     <li class="md-nav__item">
+      <a href="../doors/mcp-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Any MCP server (airlock run)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../doors/standards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AuthZEN and OWASP ACS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../doors/gateways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP gateways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../clients/typescript/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    TypeScript client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../doors/hooks/" class="md-nav__link">
         
   
@@ -3885,6 +3997,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-128867" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-128867
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-129995" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5630,6 +5753,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../cli/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/contextforge-plugin/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ContextForge plugin
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/ext-mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ExtMcp (agentgateway)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../cli/permission-prompt/" class="md-nav__link">
         
   
@@ -6992,6 +7199,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-128867" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-128867
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-129995" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7678,6 +7896,12 @@ catalog and the tests stay in lockstep.</p>
 <td><a href="#cve-2026-126197">CVE-2026-126197</a></td>
 <td>pgEdge Postgres MCP splices pl-do tool arguments between fixed dollar quotes</td>
 <td>8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H, CWE-89</td>
+<td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-128867">CVE-2026-128867</a></td>
+<td>IBM Langflow MCP tool call runs custom code through an extra argument</td>
+<td>8.8 (HIGH), CWE-94</td>
 <td>Partial</td>
 </tr>
 <tr>
@@ -8924,6 +9148,39 @@ are free text: text with a <code>;</code> in it is refused too, and a tool that 
 the shape it takes instead (<code>TestATypedArgument</code>). A second-defence fixture, not a new
 guard.</p>
 <p><a id="cve-2026-126197"></a></p>
+<h3 id="cve-2026-128867">CVE-2026-128867<a class="headerlink" href="#cve-2026-128867" title="Permanent link">&para;</a></h3>
+<p><strong>IBM Langflow MCP tool call runs custom code through an extra argument</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 8.8 (HIGH), CWE-94</li>
+<li><strong>Airlock fit:</strong> partial</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-128867">https://nvd.nist.gov/vuln/detail/CVE-2026-128867</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_128867_langflow_mcp_extra_argument.py"><code>tests/cves/test_cve_2026_128867_langflow_mcp_extra_argument.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>In IBM Langflow OSS 1.0.0 through 1.13.0, the Model Context Protocol tool-call
+interface lets authenticated clients run saved flows as tools, with custom component
+code restricted to administrators when that restriction is enabled. The interface
+built the stored flow, which executed custom component code, before the
+administrator-only check was applied, so an authenticated caller without
+administrator rights could send a tool call with an additional, unexpected argument
+and run arbitrary code in the server process (configured secrets, stored data,
+internal services). The record names no fixed release; at triage time no upstream
+fix was cited.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p>Two halves, and agent-airlock reaches one.</p>
+<p><strong>In scope: the unexpected argument.</strong> The call carries a key the flow's tool schema
+does not declare. That is a ghost argument, and agent-airlock handles it at the
+caller's side whatever its name: stripped under the default <code>unknown_args</code> mode,
+so the key never reaches the server, and refused under <code>UnknownArgsMode.BLOCK</code>.
+The same holds for a call checked by the doors (<code>DecisionEngine</code>), whose contract
+is the tool's own JSON Schema: the verdict's arguments drop the key, or the verdict
+is a refusal. The advisory does not name the argument, so this fixture uses
+placeholder names; the refusal does not depend on which one.</p>
+<p><strong>Out of scope: the authorization order.</strong> Building the flow before the
+administrator check is Langflow's own defect, fixed in the server. A flow whose
+schema itself declares an argument that reaches custom code is out of this layer's
+view: a declared argument is admitted (<code>TestTheAuthorizationOrderIsOutOfReach</code>).</p>
+<p><a id="cve-2026-128867"></a></p>
 <h3 id="cve-2026-129995">CVE-2026-129995<a class="headerlink" href="#cve-2026-129995" title="Permanent link">&para;</a></h3>
 <p><em><em>mcp-ssh-manager splices ssh_backup_</em> tool arguments into a shell command</em>*</p>
 <ul>
