@@ -41,8 +41,8 @@ Positioning anchor: Microsoft's
 - `--host 0.0.0.0` binds publicly with **no authentication**, and the form accepts
   whatever is pasted into it. Keep it on loopback unless you have put something in
   front of it.
-- FastAPI is gated behind an extra; the stdlib server is the always-available default
-  and is what these instructions describe.
+- The server is stdlib-only (`http.server`); there is no extra to install and no FastAPI
+  variant.
 
 ## See also
 
