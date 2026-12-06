@@ -201,6 +201,7 @@ nav:
   - Benchmarks:
     - Overview: benchmarks/index.md
     - Cross-tool block rate: benchmarks/blockrate.md
+    - Per-call overhead: benchmarks/overhead.md
     - Guard-suite corpus: benchmarks/full-corpus.md
     - Multi-harness prompt injection: benchmarks/injection-multi-harness.md
     - Native MCP gateway head-to-head: benchmarks/vs-native-mcp-gateway.md

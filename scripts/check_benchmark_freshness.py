@@ -92,6 +92,18 @@ BENCHMARKS: dict[str, tuple[str, str]] = {
     ),
 }
 
+#: Rows published only on ``docs/benchmarks/index.md`` (0.15.0), because the README has no
+#: room for them: ``title -> (label, how to re-run it)``. The title is matched against the
+#: start of a row's first cell, normalised as :func:`_row_title` normalises it; the date is
+#: the row's "Last re-run" cell. Each must be on the page with a date, and ``--release``
+#: age-checks it like a README row.
+DOCS_ONLY_BENCHMARKS: dict[str, tuple[str, str]] = {
+    "per call overhead": (
+        "Per-call overhead",
+        "python -m benchmarks.overhead --write  (free; minutes on one host)",
+    ),
+}
+
 #: The three shapes a freshness marker takes in the README.
 _MARKER_RE = re.compile(
     r"_?(?:re-run|re-measured live|last verified)\s+(\d{4}-\d{2}-\d{2})",
@@ -217,6 +229,21 @@ def _index_date_mismatches(readme: str, readme_path: Path) -> list[str]:
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _docs_only_dates(index_text: str) -> dict[str, _dt.date | None]:
+    """Each :data:`DOCS_ONLY_BENCHMARKS` row's "Last re-run" date on the landing page;
+    None for a row that is missing or carries no date there."""
+    found: dict[str, _dt.date | None] = dict.fromkeys(DOCS_ONLY_BENCHMARKS)
+    for row in index_text.splitlines():
+        if not row.startswith("| **"):
+            continue
+        cells = row.split("|")
+        for title in DOCS_ONLY_BENCHMARKS:
+            if found[title] is None and _row_title(row).startswith(title) and len(cells) > 4:
+                dates = _DATE_RE.findall(cells[3])
+                found[title] = _dt.date.fromisoformat(dates[0]) if dates else None
+    return found
+
+
 def _row_title(row: str) -> str:
     """A table row's first cell, normalised so a README row and its landing-page twin pair."""
     cells = row.split("|")
@@ -251,6 +278,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             ok.append((label, date, age))
 
+    if _README == _ROOT / "README.md" and _BENCHMARK_INDEX.is_file():
+        index_text = _BENCHMARK_INDEX.read_text(encoding="utf-8")
+        for title, found_date in _docs_only_dates(index_text).items():
+            label, howto = DOCS_ONLY_BENCHMARKS[title]
+            if found_date is None:
+                undated.append(f"{label}  (docs/benchmarks/index.md, a dated row titled {title!r})")
+                continue
+            age = (today - found_date).days
+            if args.release and age > MAX_AGE_DAYS:
+                stale.append((label, found_date, age, howto))
+            else:
+                ok.append((label, found_date, age))
+
     for label, date, age in sorted(ok, key=lambda row: row[2], reverse=True):
         print(f"  ok    {label}: {date.isoformat()} ({age}d)")
     # Flush before touching stderr so a CI log shows the passing rows above the
@@ -258,7 +298,11 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.flush()
 
     if undated:
-        print("\nFAIL: benchmark rows with no freshness marker in README.md:", file=sys.stderr)
+        print(
+            "\nFAIL: benchmark rows with no freshness marker in README.md "
+            "(or, for a docs-only row, no dated row in docs/benchmarks/index.md):",
+            file=sys.stderr,
+        )
         for item in undated:
             print(f"  - {item}", file=sys.stderr)
         print(

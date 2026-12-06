@@ -48,6 +48,16 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
 - **`vs_gateway/`** — airlock measured live against a gateway column replayed from
   `gateway_measurement.json`, which only `gateway_harness/regen.py` rewrites.
 - **`mcp_conformance/run.py`** — runs the `mcp_spec.conformance` cases; exits 1 on a failure.
+- **`overhead/`** (0.15.0) — per-call latency of `@Airlock` under its defaults and with each
+  common gate, plus `DecisionEngine.check` and `telemetry="otel"`: each call timed alone,
+  configurations round-robin, logging filtered at WARNING (unconfigured structlog prints
+  every line). It exits 1 if any configuration's call is refused, since a refusal times an
+  early return. `--write` inserts a dated block below the `OVERHEAD-RUNS` marker of
+  `RESULTS.md` (earlier runs stay; the method above the marker is hand-written), which
+  `docs/benchmarks/overhead.md` snippet-includes. It has no README row (no room): its row
+  is on `docs/benchmarks/index.md` only, registered in `check_benchmark_freshness.py`'s
+  `DOCS_ONLY_BENCHMARKS`, which reads the date from the row's "Last re-run" cell and
+  age-checks it under `--release`.
 - **`scantools_mcptox/`** — `airlock scan-tools` coverage on MCPTox-style fixtures (always
   printed; CI pins it) and, with `--mcptox-data`, on the real corpus; `--write` rewrites
   only the dated section between the `SCANTOOLS-MCPTOX-REAL` markers of `RESULTS.md`, the

@@ -37,9 +37,11 @@ has to pass the policy, the path, network and shell checks, and the secret scree
 ## How much does it slow a call down?
 
 The checks are in-process and mostly string and set operations; each guard you turn on
-adds its own cost. For coding agents, a hook through `airlock serve` took 39 ms at the
-median on a laptop, most of it starting the hook process
-([hooks](doors/hooks.md#latency)).
+adds its own cost. On one arm64 Mac, `@Airlock()` under its defaults added 94 µs to a call
+at the median, most of it the audit-log write (27 µs with the audit log and masking off),
+and common gates added 8 to 158 µs more ([per-call overhead](benchmarks/overhead.md)).
+For coding agents, a hook through `airlock serve` took 39 ms at the median, most of it
+starting the hook process ([hooks](doors/hooks.md#latency)).
 
 ## Which Python versions?
 
