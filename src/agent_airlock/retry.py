@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+from ._coro import is_coroutine_function
 from ._log import structlog
 
 logger = structlog.get_logger("agent-airlock.retry")
@@ -266,7 +267,7 @@ class RetryPolicy:
     def __call__(self, func: Callable[..., T]) -> Callable[..., T]:
         """Decorator to wrap a function with retry logic."""
 
-        if asyncio.iscoroutinefunction(func):
+        if is_coroutine_function(func):
 
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> T:

@@ -226,3 +226,64 @@ def test_the_local_servers_answer_requests(tmp_path: Path, argv: list[str], bann
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def _nested(depth: int) -> Any:
+    value: Any = "leaf"
+    for _ in range(depth):
+        value = {"k": value}
+    return value
+
+
+class TestNestingIsJudgedTheSameOnEveryPython:
+    """From Python 3.14 json.dumps no longer raised RecursionError at the depths three
+    guards relied on, so a definition refused as uninspectable on 3.13 was digested on
+    3.14. The limit is explicit now (``_nesting.MAX_ENCODE_DEPTH``)."""
+
+    def test_the_limit_is_explicit(self) -> None:
+        from agent_airlock._nesting import MAX_ENCODE_DEPTH, nesting_exceeds
+
+        assert not nesting_exceeds(_nested(MAX_ENCODE_DEPTH - 1))
+        assert nesting_exceeds(_nested(MAX_ENCODE_DEPTH + 1))
+
+    def test_a_cycle_ends_the_walk(self) -> None:
+        from agent_airlock._nesting import nesting_exceeds
+
+        loop: dict[str, Any] = {}
+        loop["self"] = loop
+        assert nesting_exceeds(loop) is False  # json.dumps refuses the cycle itself
+
+    def test_each_guard_refuses_past_the_limit(self) -> None:
+        from agent_airlock._nesting import MAX_ENCODE_DEPTH
+        from agent_airlock.mcp_spec.supply_chain import (
+            ToolManifestUnreadable,
+            compute_tool_manifest_digest,
+        )
+        from agent_airlock.mcp_spec.tool_definition_pin_guard import (
+            ToolDefinitionPinGuard,
+            ToolDefinitionVerdict,
+        )
+
+        deep = _nested(MAX_ENCODE_DEPTH + 10)
+        decision = ToolDefinitionPinGuard().check({"name": "t", "inputSchema": deep})
+        assert decision.verdict == ToolDefinitionVerdict.DENY_UNINSPECTABLE
+        with pytest.raises(ToolManifestUnreadable):
+            compute_tool_manifest_digest({"params": deep})
+
+
+class TestCoroutineDetectionDoesNotWarn:
+    def test_no_deprecation_warning_and_the_same_answer(self) -> None:
+        import warnings
+
+        from agent_airlock._coro import is_coroutine_function
+
+        async def coro() -> None:
+            return None
+
+        def plain() -> None:
+            return None
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert is_coroutine_function(coro) is True
+            assert is_coroutine_function(plain) is False
