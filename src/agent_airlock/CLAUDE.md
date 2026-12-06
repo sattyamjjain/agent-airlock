@@ -49,7 +49,16 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   Since 0.16.0 (`doors/standards.py`) `airlock serve` also answers AuthZEN 1.0
   (`/access/v1/evaluation(s)`, `/.well-known/authzen-configuration`) and the OWASP ACS v0.1.0
   guardian (`/v1/acs`), and `airlock run` (`cli/run.py`, `doors/stdio_proxy.py`) starts any
-  stdio MCP server with every `tools/call` checked.
+  stdio MCP server with every `tools/call` checked. The same decision also runs in front of
+  four MCP gateways (0.16.0): Docker MCP Gateway's `before` interceptor
+  (`airlock hook --host docker-mcp`, `doors/hosts/docker_mcp.py`; `decide_hook(cwd=)` /
+  `--cwd` / `AIRLOCK_HOOK_CWD` / `X-Airlock-Cwd` anchor relative paths, since the gateway
+  sends no working directory), LiteLLM's `pre_mcp_call` guardrail
+  (`integrations/litellm_guardrail.py`), IBM ContextForge's `tool_pre_invoke` as a cpex
+  external plugin over stdio (`airlock contextforge-plugin`, `doors/contextforge.py`) and
+  agentgateway's remote MCP guardrail over gRPC (`airlock ext-mcp`, `doors/ext_mcp.py`; the
+  protobuf messages are encoded by hand, so the new `[grpc]` extra, in `[all]` and `[dev]`,
+  is grpcio only). Each refuses what it cannot read or check, and an escalation too.
 
 <!-- END AUTO-MANAGED -->
 
@@ -144,6 +153,9 @@ src/agent_airlock/
 │                  standards.py (0.16.0: AuthZEN 1.0 evaluation(s) + metadata and the OWASP
 │                  ACS v0.1.0 guardian at /v1/acs, run by `standards_engine`, the
 │                  `without_deferral()` sibling: an escalation is refused, not ask),
+│                  contextforge.py (0.16.0: IBM ContextForge cpex external plugin, stdio),
+│                  ext_mcp.py (0.16.0: agentgateway ExtMcp gRPC service, hand-written
+│                  protobuf codec, `[grpc]`; loopback or Unix socket only),
 │                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
 │                  run`: a line handler between an MCP client and a stdio server it starts;
 │                  strict parse and re-serialise, `tools/call` decided against the listed
@@ -213,7 +225,8 @@ src/agent_airlock/
                    `_COMMANDS` (`cli/__main__.py`) and in the `EXPECTED` map in
                    `tests/test_cli_dispatcher.py`, and an argparse `main(argv) -> int` so
                    `--help` parity holds. `egress-bench` needs a source checkout;
-                   `check`, `serve`, `hook`, `run` and `permission-prompt` are the doors (`doors/`)
+                   `check`, `serve`, `hook`, `run`, `permission-prompt`, `ext-mcp` and
+                   `contextforge-plugin` are the doors (`doors/`)
 ```
 
 **Call flow through `@Airlock`** — `_pre_execution` gates, then execute, then

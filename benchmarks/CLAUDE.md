@@ -46,7 +46,10 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   run instead of being skipped; it keeps no old cell). A harness whose every cell errored
   renders as "measured nothing", never as a 0 of 0 that reads as finishing every cell.
 - **`vs_gateway/`** — airlock measured live against a gateway column replayed from
-  `gateway_measurement.json`, which only `gateway_harness/regen.py` rewrites.
+  `gateway_measurement.json`, which only `gateway_harness/regen.py` rewrites. The same corpus
+  through the gateway with Airlock's Docker MCP `before` interceptor in front is recorded
+  separately: `gateway_harness/plus_airlock.py` (same Docker prerequisites as `regen.py`)
+  writes `gateway_plus_airlock_measurement.json` and never touches the gateway-only file.
 - **`mcp_conformance/run.py`** — runs the `mcp_spec.conformance` cases; exits 1 on a failure.
 - **`overhead/`** (0.15.0) — per-call latency of `@Airlock` under its defaults and with each
   common gate, plus `DecisionEngine.check` and `telemetry="otel"`: each call timed alone,
