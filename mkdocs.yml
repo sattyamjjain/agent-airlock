@@ -215,6 +215,7 @@ nav:
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
     - Best practices: SECURITY.md
+    - What it does not stop: security/limits.md
     - Cryptography: security/cryptography.md
     - Detour hijacking: security/detour-hijacking.md
     - Agent egress bench: security/egress-bench.md

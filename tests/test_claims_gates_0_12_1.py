@@ -147,3 +147,18 @@ class TestTheAdvisoryParityGate:
 
         assert gate.main([], fetch=offline) == 0
         assert "SKIP" in capsys.readouterr().out
+
+
+class TestTheRoadmapStatesNoIssueCount:
+    """ROADMAP.md said "zero open issues" while three were open (0.12.0)."""
+
+    def test_no_count_of_open_issues(self) -> None:
+        text = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
+        assert not re.search(
+            r"\b(?:zero|no|one|two|three|\d+)\s+open\s+issues?\b", text, re.IGNORECASE
+        )
+
+    def test_it_links_the_limits_page(self) -> None:
+        text = (ROOT / "ROADMAP.md").read_text(encoding="utf-8")
+        assert "docs/security/limits.md" in text
+        assert (DOCS / "security" / "limits.md").is_file()

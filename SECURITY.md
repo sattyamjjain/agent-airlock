@@ -75,6 +75,9 @@ a handle.
 
 ### Where agent-airlock is the wrong tool
 
+The threat-by-threat version, with the layer that owns each gap, is
+[What agent-airlock does not stop](docs/security/limits.md).
+
 Stated plainly, because a security library that cannot say where it does not help is not one
 worth trusting on where it does:
 

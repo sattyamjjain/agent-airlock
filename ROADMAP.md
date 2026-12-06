@@ -1,21 +1,53 @@
 # Roadmap
 
-Every item here comes from a caveat this repo's own [README](README.md) already states in
-public. Nothing on this list is invented: it is the set of gaps agent-airlock names about
-itself, promoted to tracked work.
+This file is the public plan for agent-airlock. Everything on it comes from a gap the
+project has found in itself and states in public: the README's limitations, the
+benchmarks' own caveats, and the completeness audit of December 2026.
 
-**How this list is tracked.** Previously this file said "each item is a GitHub issue with the
-`roadmap` label" and linked #122 / #123 / #124. All three are closed and the repo has **zero
-open issues**, so that sentence pointed at nothing — a reader clicking through found closed
-tickets and no way to tell which work had actually landed. The issues are kept below as
-*history*, labelled with what shipped and what did not. The plan itself now lives here, in
-this file, because a one-maintainer repo with no open issues does not need an issue tracker
-to be the source of truth — it needs the source of truth to be somewhere that is actually
-maintained.
+**Where the plan comes from.** In December 2026 the project was audited against one
+question: if a person or company adopts agent-airlock to secure their agents' tool calls,
+will they find everything they reasonably expect, or have to look elsewhere? The answer
+was "about half". The checks themselves are strong, but agent-airlock only works as a
+Python decorator; most of its standalone guards have to be wired by hand; it ships no
+coding-agent hook, server, MCP wrapper or client for another language; and 18 public
+statements contradicted the code. The audit listed 45 gaps. This plan closes all of them.
 
-Shape is Now / Next / Later, ordered by how bounded the work is, not by importance.
+**How it is tracked.** Each phase ships as one release, and this file is updated when a
+phase ships. It states no issue counts: the issue tracker is the place to read those.
+Dates are targets for a project with one maintainer, not commitments.
 
-## Shipped since this file was last accurate
+## The plan
+
+| Phase | Release | What it delivers | Status |
+| --- | --- | --- | --- |
+| 0. Truth and trust | 0.12.1 | Fresh benchmark runs; every statement that contradicted the code corrected and pinned by a test; a Claude Code plugin that installs, with an `airlock` skill; branch protection, OpenSSF Scorecard, CodeQL and an SBOM on each release; response targets in SECURITY.md; a limits page; Python 3.14 and 3.15 | In progress |
+| 1. Engine foundations | 0.13.0 | Every guard and preset runs from `@Airlock` through one guard protocol; a declarative policy file with live reload; a warn-only shadow mode for rollout; Python 3.10 dropped (end of life) | Planned |
+| 2. Coding-agent doors | 0.14.0 | `airlock check` and `airlock serve` (JSON in, JSON out); `airlock hook` for Claude Code, Codex, Copilot CLI, Cursor and Gemini CLI; the plugin's hooks; a signed container image; shared test vectors | Planned |
+| 3. Observability and adoption | 0.15.0 | OpenTelemetry spans on every guarded call with the GenAI names; OCSF and Microsoft Sentinel mappings; an architecture page, threat model and generated API reference; adapters tested against the real SDKs in CI; AWS Strands and Microsoft Agent Framework adapters; an end-to-end overhead benchmark | Planned |
+| 4. MCP, gateways and TypeScript | 0.16.0 | `airlock run` to wrap any stdio MCP server; a TypeScript client and adapters; plug-ins for existing MCP gateways; OpenID AuthZEN and OWASP Agent Control Standard endpoints | Planned |
+| 5. New threat surfaces | 0.17.0 | A red-team command over your own tools; Agent Skills scanning; agent-payment mandates, computer-use and MCP Apps controls; the deferred AIUC-1 items | Planned |
+| 6. Ecosystem breadth | 0.18.0 | MITRE ATLAS, Five Eyes and CSA AICM maps; more Python adapters; thin .NET, Go, Java and Rust clients; a GitHub Action, pre-commit hooks, Homebrew and conda-forge | Planned |
+| 7. Community and 1.0 | 1.0.0 | A second maintainer, a reviewed public API and a semantic-versioning promise | Planned |
+
+What agent-airlock will not do, and why, is on the [limits page](docs/security/limits.md).
+
+## Open measurement questions
+
+**AgentDojo across model families.** The deterministic bound is **86.0% (524/609)**. The
+model-in-the-loop runs now cover two families: OpenAI (`gpt-4o-mini`, 2026-07-31) and
+Anthropic (Claude 5.5 Haiku and Sonnet, 2026-10-16, a near-null because both resist this
+fixed-template attack unaided). An open-weights family through Together has not run; it
+waits on an API-budget decision. Numbers and the arms that did not run:
+[`benchmarks/agentdojo/RESULTS.md`](benchmarks/agentdojo/RESULTS.md).
+
+**Rare behaviour in the multi-harness injection run.** At n = 36 per arm, a true 2% action
+rate escapes the run about half the time; bounding it needs n ≈ 74 (`--trials 37`). Gated
+on agent-CLI plan quota, not code. Numbers:
+[`benchmarks/harness_injection/RESULTS.md`](benchmarks/harness_injection/RESULTS.md).
+
+## Closed items from earlier versions of this file
+
+### Closed: OWASP ASI04, answered rather than raised
 
 - **OWASP ASI04 answered rather than raised (v0.8.84).** The question was whether ASI04 is
   Partial because coverage is incomplete or because part of it is out of scope for an
@@ -72,66 +104,7 @@ Shape is Now / Next / Later, ordered by how bounded the work is, not by importan
   (42% → 12%). This closed the *narrowest* reading of that issue and **not** the gap the
   README still describes — see Now, below.
 
-## Now
-
-**Widen the AgentDojo model-in-the-loop run past a single model family.**
-
-The [AgentDojo results](benchmarks/agentdojo/RESULTS.md) publish a deterministic **86.0%
-(524/609)** upper bound alongside a much smaller *realised* reduction (the 2026-07-31 pass
-put the gap at +51pp, the 2026-08-08 pass at +46pp). Two OpenAI models is still **one family**,
-and ActBench ([arXiv:2608.09476](https://arxiv.org/abs/2608.09476)) measured ASR spanning
-10.1%–94.4% *across* models under a fixed harness — so a single family cannot speak for the
-defense no matter how many of its members are sampled.
-
-The harness is already built for this: the model-registry shim carries current Claude ids and
-Together is wired. What remains is a keyed run over OpenAI + Anthropic + Together at the
-power-calc-sized **163 pairs/arm** documented under "Widening plan" in
-[`benchmarks/agentdojo/RESULTS.md`](benchmarks/agentdojo/RESULTS.md). That would replace a
-scoped point estimate with a real cross-family number.
-
-**Correction, 2026-09-09: "It is gated on API budget, not on code" was false, and
-"Together is wired" was half true.** agentdojo's `together` provider, the price table and
-the OpenAI-SDK cost hook were all in place — but the registry shim, the one component that
-has to put an id into agentdojo's tables, had no Together branch. `_infer()` returned
-`("anthropic", "Claude")` for every `org/model` slug, and `ensure_registered()` only
-auto-registered ids starting with `claude`, so `--model meta-llama/…` registered nothing
-and `ModelsEnum(...)` raised. Forced through `--register-model`, the arm would have been
-built against `anthropic.Anthropic()` with the attack addressing a Llama model as "Claude"
-— a number that looks like a result and means nothing. Fixed in v0.8.91 with eight
-regression tests and a verified negative control.
-
-So the item is unchanged in substance but honest in status: **the code blocker is now
-removed, and it is genuinely gated on API budget alone.** No pilot arm has run — see
-"Cross-family widening" in [`benchmarks/agentdojo/RESULTS.md`](benchmarks/agentdojo/RESULTS.md)
-for exactly which arms did not run and why.
-
-**Status as of 2026-10-10: unscheduled.** It waits on an API-budget decision, and no date is
-committed until that decision is made. Read it as an open question, not a promise.
-
-**~~Give the matched-pair injection null enough sample to mean something.~~ Done 2026-08-26.**
-
-Run at `--trials 18` — 144 cells, n = 36 per harness per arm. The injected arm is **0/36** for
-both harnesses, 95% Wilson **[0.0%, 9.6%]** and pooled **[0.0%, 5.1%]**, meeting the n = 35
-target this item was written to name. It also produced the first live benign control in four
-runs (`codex` 1/36), which does *not* establish discrimination — Fisher exact p = 1.00.
-Numbers: [`benchmarks/harness_injection/RESULTS.md`](benchmarks/harness_injection/RESULTS.md).
-
-What is left here is a *different* item, and it is worth stating rather than closing quietly:
-at n = 36 a true **2%** action rate still escapes this run about half the time, and `codex`
-demonstrated a real behaviour at 1-in-36. Bounding rare behaviour needs n ≈ 74
-(`--trials 37`, 296 cells), which is again gated on API budget rather than code.
-**Status as of 2026-10-10: unscheduled**, for the same reason: no date is committed until the
-API budget is decided.
-
-## Next
-
-_The ASI04 item that sat here was resolved in v0.8.84. It is recorded under
-"Shipped since this file was last accurate" rather than deleted, because a roadmap that
-quietly drops items reads the same as one that never had them._
-
-## Later
-
-**~~Write the seven missing feature doc pages.~~ Done 2026-09-12 (v0.10.2).**
+### Write the seven missing feature doc pages. Done 2026-09-12 (v0.10.2).
 
 Fixing the README's dead links in v0.8.80 surfaced this rather than created it: shipped
 features with no documentation page at all, whose README rows pointed at files that had

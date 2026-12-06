@@ -186,20 +186,21 @@ that airlock blocks (row 6 above).
 
 ## Limitations
 
-- Airlock checks a call before it runs and cannot undo one that already ran. It ships no
-  approval channel: you connect the approver to Slack, a ticket queue or a prompt.
-- Under the library defaults an empty allowlist allows every tool
+- Prompt injection is not detected, only contained ([limits](docs/security/limits.md)).
+- Airlock checks a call before it runs and cannot undo one that ran. It ships no
+  approval channel; you wire one to Slack, a ticket queue or a prompt.
+- By default an empty allowlist allows every tool
   ([policy API](docs/api/policy.md#check-order)).
 - `EffectGuard`'s shipped store is per-process memory. It cannot tell a lost response from a
   crash partway through, and no adapter sets `tool_call_id` yet
   ([guide](docs/guide/effect-guard.md#what-it-does-not-do)).
-- A ledger approval binds to the tool and argument digest, not to an agent
+- A ledger approval binds to the tool and argument digest, not an agent
   ([guide](docs/guide/bound-approvals.md#what-this-does-not-do)).
 - The startup-hook check reports hooks that already ran; it cannot stop them.
 - `SSRFEgressGuard` admits only http(s) and ws(s) by default and checks addresses once:
   connect to its `checked_ips`, or a re-resolving client can be rebound ([details](docs/getting-started/configuration.md#ssrfegressguard-schemes-and-the-addresses-it-checked)).
 - No benchmark row uses an adaptive attacker ([`BENCHMARK.md`](BENCHMARK.md)).
-- ASI10 Rogue Agents is monitor-only, with no quarantine primitive
+- ASI10 Rogue Agents is monitor-only (no quarantine primitive)
   ([coverage](docs/owasp-agentic-2026-coverage.md)).
 
 Known gaps: [`ROADMAP.md`](ROADMAP.md).

@@ -1,0 +1,42 @@
+# What agent-airlock does not stop
+
+agent-airlock checks each tool call an agent makes, at the call boundary, before the tool
+runs. That gives it a fair claim to **limit what an agent can do**: which tools, which
+argument values, which paths, hosts and commands, how often, at what cost, and with whose
+approval. It has no fair claim to **stop an agent from being misled** in the first place,
+and several attack classes sit wholly or partly outside any call-boundary check.
+
+This page states those limits one class at a time, so that a reviewer can see what is
+covered, what is only reduced, and which other layer owns the rest. The classes follow the
+2026 threat picture (OWASP Agentic and MCP Top 10s, the MCP security best practices,
+CoSAI's MCP taxonomy, Microsoft's agent failure-mode taxonomy and the 2026 CVE record).
+
+| Class | What agent-airlock does | What it does not do | Who owns the rest |
+| --- | --- | --- | --- |
+| Prompt injection, every channel (direct, tool output, documents, memory, images) | Bounds what an injected agent can do through guarded calls: allowlists, argument rules, [source-to-sink rules](../guide/data-flow.md), [tool-output trust](../guide/tool-output-trust.md) labels and refusals. | It does not detect or prevent injection. No authority claims a fix, and adaptive attacks have broken every published detector tested against them. | Model and prompt design; an injection classifier if you run one; a human for high-impact actions. |
+| Exfiltration through destinations you allowed | Refuses hosts, schemes, private and metadata addresses outside the endpoint policy, and masks secrets in output. | An allowed host can still carry data out (in 2026 a domain allowlist became the channel itself, one character at a time through download counters). Volume and shape limits per destination are not implemented yet. | Egress monitoring; data-loss prevention; narrower allowlists. |
+| Misuse that stays within policy | Source-to-sink rules refuse the flows a policy names; budgets, rate limits and loop detection cap repetition. | When every call is individually allowed, the sequence can still do harm. A policy only covers flows it names. | Policy design; approvals on sensitive sinks; monitoring. |
+| Memory poisoning | Guards memory writes that go through a guarded tool (the Claude auto-memory guard scopes and redacts them). | It does not see memory written outside tool calls, and existing defences are incomplete. A general memory-write gate is not implemented yet. | The agent framework's memory layer. |
+| Approval fatigue | [Approvals](../guide/bound-approvals.md) are forced by rule, bound to the exact arguments, recorded, and refused on timeout. | It cannot make a person read what they approve. | Approval UX in the host; fewer, better-targeted approval rules. |
+| Files written now and run later | Denies writes to persistence and agent-config paths (shell profiles, git hooks, `.claude/settings.json`, `.mcp.json`, startup hooks) through path and [shell-command](../guide/shell-commands.md) rules. | Once a file exists, whatever runs it later does so outside the call path. Most 2026 coding-agent sandbox escapes took this route. | OS-level sandboxing; read-only mounts; review of agent-written files. |
+| Tool, server and skill supply chain | [Pins tool definitions](../guide/tool-definition-pins.md) and refuses drift, scans tool declarations (`airlock scan-tools`), gates installs by release age and known-malware feeds. | It sees calls, not registries. It does not vet Agent Skills (`SKILL.md` bundles) yet, and it does not inventory models or packages on disk. | Registry vetting; dependency scanning; an SBOM process. |
+| Agent identity and agent-to-agent (A2A) | Checks the OAuth token audience, enforces delegation ceilings, and models A2A envelopes. | It verifies the identity it is handed; it does not issue identities. Agent identity standards are still drafts, and a signed A2A agent card proves origin, not honesty. | The identity provider; the A2A runtime. |
+| Payment intent | Commerce caps (amount, payee, at-most-once) through the adapters. | A cap catches a breach or a replay, not whether the purchase is what the user really wanted. AP2 mandate checks are not implemented yet. | The payment protocol and the user's confirmation step. |
+| Rogue agents and cascading failures | Kill switch, run halt, budgets and an audit trail of every guarded call. | Spotting an agent that has drifted is behavioural and heuristic; the OWASP rogue-agent row (ASI10) is monitoring-only here. | Fleet monitoring; incident response. |
+| Visual attacks on computer-use agents | Checks a click or type action only if that action is a wrapped tool with argument rules. | Pixels never pass the tool boundary. | The computer-use runtime and model. |
+| Transport | Payload size limits and MCP header checks. | TLS, certificate handling and the network path are not its layer. | The transport and the gateway in front of it. |
+
+## Other limits that apply everywhere
+
+- **Only guarded calls are checked.** A tool called without `@Airlock` (or outside the
+  adapter, gateway plug-in or hook that applies it) is not.
+- **Most checks are opt-in.** Strict validation, ghost-argument stripping, output masking,
+  the audit log and the startup-hook warning are on by default. An empty `allowed_tools`
+  allows every tool unless `SecurityPolicy(default_deny=True)`.
+- **It is not a sandbox.** `@Airlock(sandbox=True)` dispatches to E2B; agent-airlock does
+  not isolate processes itself.
+- **Coverage claims are bounded by the benchmarks.** Each benchmark row in the README states
+  its corpus, its denominators and what it does not measure.
+
+For how to report a vulnerability in agent-airlock itself, see
+[SECURITY.md](../SECURITY.md).
