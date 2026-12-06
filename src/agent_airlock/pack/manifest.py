@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ..exceptions import AirlockError
+from ..preset_loader import PresetParseError, parse_entry_args
 
 
 class PackManifestError(AirlockError):
@@ -16,12 +19,18 @@ class PackManifestError(AirlockError):
 
 @dataclass(frozen=True)
 class PresetEntry:
-    """One preset reference inside a pack manifest."""
+    """One preset reference inside a pack manifest.
+
+    ``args`` (0.13.0) are the factory's keyword arguments, written in the manifest as an
+    inline JSON object (``args: {"installs_from": "npm"}``). They are signed with the rest
+    of the entry when present.
+    """
 
     factory: str
     cve_id: str = ""
     primary_source: str = ""
     enabled: bool = True
+    args: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
 
 @dataclass
@@ -115,12 +124,22 @@ def load_manifest(path: Path) -> PackManifest:
             raise PackManifestError(f"manifest preset entry must be a dict: {p!r}")
         if "factory" not in p:
             raise PackManifestError(f"manifest preset entry missing 'factory': {p!r}")
+        enabled = p.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise PackManifestError(f"manifest preset entry 'enabled' must be true or false: {p!r}")
+        args: dict[str, Any] = {}
+        if "args" in p:
+            try:
+                args = parse_entry_args(p["args"], f"preset {p['factory']!r}")
+            except PresetParseError as exc:
+                raise PackManifestError(str(exc)) from exc
         entries.append(
             PresetEntry(
                 factory=str(p["factory"]),
                 cve_id=str(p.get("cve_id", "")),
                 primary_source=str(p.get("primary_source", "")),
-                enabled=bool(p.get("enabled", True)),
+                enabled=enabled,
+                args=args,
             )
         )
     return PackManifest(
@@ -132,6 +151,20 @@ def load_manifest(path: Path) -> PackManifest:
     )
 
 
+def _entry_payload(entry: PresetEntry) -> dict[str, object]:
+    """One entry as it is signed: ``args`` only when it has some, so a manifest without them
+    keeps the bytes (and signature) it had before 0.13.0."""
+    payload: dict[str, object] = {
+        "factory": entry.factory,
+        "cve_id": entry.cve_id,
+        "primary_source": entry.primary_source,
+        "enabled": entry.enabled,
+    }
+    if entry.args:
+        payload["args"] = dict(entry.args)
+    return payload
+
+
 def manifest_canonical_bytes(manifest: PackManifest) -> bytes:
     """Stable serialisation for HMAC signing."""
     return json.dumps(
@@ -140,15 +173,7 @@ def manifest_canonical_bytes(manifest: PackManifest) -> bytes:
             "version": manifest.version,
             "description": manifest.description,
             "primary_source": manifest.primary_source,
-            "presets": [
-                {
-                    "factory": p.factory,
-                    "cve_id": p.cve_id,
-                    "primary_source": p.primary_source,
-                    "enabled": p.enabled,
-                }
-                for p in manifest.presets
-            ],
+            "presets": [_entry_payload(p) for p in manifest.presets],
         },
         sort_keys=True,
         separators=(",", ":"),

@@ -47,19 +47,25 @@ presets:                              # list of preset entries
     cve_id: CVE-2026-XYZAB           # optional, CVE-prefixed
     disclosed_at: 2026-04-15          # optional override of file-level
     enabled: true                     # optional, default true
-    allowlist_fallback: true          # forwarded to factories that accept it
+    args: {"installs_from": "npm"}    # optional: the factory's keyword arguments (0.13.0)
 ```
 
-An informative JSON Schema for the format is at
-[`schemas/preset_v1.json`](https://github.com/sattyamjjain/agent-airlock/blob/main/schemas/preset_v1.json).
-The loader does not validate against it yet: the rules below are what it enforces.
+The JSON Schema for the format ships in the package at
+[`agent_airlock/schemas/preset_v1.json`](https://github.com/sattyamjjain/agent-airlock/blob/main/src/agent_airlock/schemas/preset_v1.json).
+The loader checks the same rules by hand, so the core needs no JSON-schema library, and a
+test holds the two to the same verdicts: an unknown key, a wrong type or a malformed id,
+URL, date or CVE id is refused. `allowlist_fallback`, accepted until 0.13.0, was read by
+nothing and is now refused; pass a factory's own arguments in `args`.
 
 ## What the parser accepts
 
 - Top-level scalar `key: value` pairs
 - Multi-line **double-quoted** string values (continuation lines
   glued with single spaces, terminated by a closing `"`)
-- A single `presets:` list whose entries are dicts of scalar fields
+- A single `presets:` list whose entries are dicts of scalar fields, except `args`, an
+  inline JSON object (also a YAML flow mapping). It is at most 64 KiB, nested at most 32
+  levels, with no `NaN` or `Infinity`; a JSON array is passed as the tuple or frozenset
+  the factory's parameter is annotated with
 - `# ...` line and inline comments
 - `true` / `false`, integer literals, `null`, quoted strings
 
@@ -83,7 +89,10 @@ coverage.
 - Empty / non-list `presets`
 - Preset entry missing `id`, `factory`, or `primary_source`
 - File not found
-- Unknown factory name (raised by `compose_preset_factories`)
+- Unknown field, or a field of the wrong type or shape
+- An unregistered factory name, or `args` the factory does not take or refuses (raised by
+  `compose_preset_factories`; until 0.13.0 a factory that needed arguments was skipped
+  with a warning)
 - Grammar errors (lines the parser cannot interpret)
 
 ## OX-MCP composite preset

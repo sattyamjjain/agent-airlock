@@ -35,6 +35,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 __all__ = [
     "CallGuard",
+    "CheckAdapter",
     "DecisionAdapter",
     "DeserializationAdapter",
     "GuardBinding",
@@ -42,6 +43,7 @@ __all__ = [
     "GuardMode",
     "GuardResult",
     "SSRFCheckAdapter",
+    "URLValidatorAdapter",
     "as_call_guard",
     "register_guard_adapter",
 ]
@@ -184,6 +186,14 @@ class CallGuard(Protocol):
         ...
 
 
+def _safe_url_error() -> type[BaseException]:
+    """``SafeURLValidationError``, imported when an adapter is built (``safe_types`` is
+    core, but this module imports no guard module at load)."""
+    from .safe_types import SafeURLValidationError
+
+    return SafeURLValidationError
+
+
 def _qualified(cls: type) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
 
@@ -314,6 +324,110 @@ class SSRFCheckAdapter:
         return _decision_result("SSRFEgressGuard", decision, what="a URL")
 
 
+#: A string that starts with a scheme and ``//``: what :class:`URLValidatorAdapter` checks
+#: by default (the shape ``SSRFEgressGuard`` reads as a URL).
+_URL_SHAPED = re.compile(r"\s*[a-z][a-z0-9+.-]*:(?:[a-z][a-z0-9+.-]*:)*//", re.IGNORECASE)
+
+
+def _strings(value: Any, _depth: int = 0) -> list[str]:
+    """Every string ``value`` holds, through mappings (keys too), lists, tuples and sets.
+
+    Raises:
+        ValueError: The value is nested more than 32 levels deep (refused, never skipped).
+    """
+    if _depth > 32:
+        raise ValueError("argument nested more than 32 levels deep")
+    if isinstance(value, str):
+        return [value]
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            found += _strings(key, _depth + 1) + _strings(item, _depth + 1)
+    elif isinstance(value, list | tuple | set | frozenset):
+        for item in value:
+            found += _strings(item, _depth + 1)
+    return found
+
+
+@dataclass(frozen=True)
+class URLValidatorAdapter:
+    """Runs a URL validator (``SafeURLValidator``: ``validator(url)`` raises) as a guard.
+
+    By default every URL-shaped string in the arguments (a scheme and ``//``) is checked.
+    With ``every_string`` each top-level string argument is checked whatever its shape,
+    for a tool whose string arguments are all URLs (``mobile_open_url``), so an
+    ``intent:`` or ``javascript:`` URI with no ``//`` is read too.
+
+    Attributes:
+        guard: The validator; called with each string, it raises ``refuses`` to refuse.
+        every_string: Check every top-level string argument, not only URL-shaped ones.
+        refuses: The exception types that mean "refused"; anything else it raises is a
+            guard failure (``policy_indeterminate``).
+    """
+
+    guard: Any
+    every_string: bool = False
+    refuses: tuple[type[BaseException], ...] = (ValueError,)
+
+    def check_call(self, call: GuardCall) -> GuardResult:
+        """Validate each URL the arguments carry; the first refusal wins."""
+        if self.every_string:
+            candidates = [value for value in call.arguments.values() if isinstance(value, str)]
+        else:
+            candidates = [
+                value for value in _strings(dict(call.arguments)) if _URL_SHAPED.match(value)
+            ]
+        name = type(self.guard).__name__
+        for url in candidates:
+            try:
+                self.guard(url)
+            except self.refuses as exc:
+                reason = getattr(exc, "reason", None) or type(exc).__name__
+                return GuardResult.deny(
+                    str(reason),
+                    f"{name} refused a URL in this call's arguments ({reason}).",
+                    detail=str(exc),
+                    retryable=True,
+                )
+        return _ALLOW
+
+
+@dataclass(frozen=True)
+class CheckAdapter:
+    """Runs a function-style check (a preset's ``check``) as a :class:`CallGuard`.
+
+    The check raises one of ``refuses`` to refuse and returns to admit; anything else it
+    raises is a guard failure, refused as ``policy_indeterminate`` by an enforcing binding.
+
+    Attributes:
+        check: The callable.
+        refuses: The exception types that mean "refused".
+        name: Names the check in the model-facing message.
+        passes: What the check is called with: ``"tool"`` (the tool's name) or
+            ``"tool_and_arguments"`` (the name and a dict of the arguments by name).
+    """
+
+    check: Callable[..., Any]
+    refuses: tuple[type[BaseException], ...]
+    name: str
+    passes: Literal["tool", "tool_and_arguments"] = "tool_and_arguments"
+
+    def check_call(self, call: GuardCall) -> GuardResult:
+        """Call the check; its refusal becomes a deny."""
+        try:
+            if self.passes == "tool":
+                self.check(call.tool)
+            else:
+                self.check(call.tool, dict(call.arguments))
+        except self.refuses as exc:
+            return GuardResult.deny(
+                type(exc).__name__,
+                f"{self.name} refused this call.",
+                detail=str(exc),
+            )
+        return _ALLOW
+
+
 #: Adapters by guard class, ``module.QualName`` (so this module imports none of them).
 _ADAPTERS: dict[str, Callable[[Any], CallGuard]] = {
     "agent_airlock.tool_arg_sink_guard.ToolArgSinkGuard": lambda g: DecisionAdapter(
@@ -321,6 +435,9 @@ _ADAPTERS: dict[str, Callable[[Any], CallGuard]] = {
     ),
     "agent_airlock.safe_types.UnsafeDeserializationGuard": DeserializationAdapter,
     "agent_airlock.ssrf_egress_guard.SSRFEgressGuard": SSRFCheckAdapter,
+    "agent_airlock.safe_types.SafeURLValidator": lambda g: URLValidatorAdapter(
+        g, refuses=(_safe_url_error(),)
+    ),
     **{
         f"agent_airlock.mcp_spec.{module}.{name}": DecisionAdapter
         for module, name in (

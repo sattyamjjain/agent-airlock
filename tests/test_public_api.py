@@ -158,6 +158,10 @@ class TestPresetRegistryCoversExports:
     # reader itself (-> list[PresetMeta]) are deliberately not preset factories.
     _POLICY_CONFIG_SUFFIXES = ("Policy", "Config", "Bundle")
     _PRESET_DICT = "dict[str, Any]"
+    # Callables that return a policy but build no preset of their own, each with why.
+    _NOT_PRESETS = {
+        "attach_presets": "0.13.0: attaches presets already built to a policy; builds none",
+    }
 
     @classmethod
     def _returns_policy_or_config(cls, fn: object) -> bool:
@@ -185,6 +189,8 @@ class TestPresetRegistryCoversExports:
                 continue
             if getattr(obj, "__module__", "") != module.__name__:
                 continue  # imported symbol, not a factory defined here
+            if name in self._NOT_PRESETS:
+                continue
             if self._returns_policy_or_config(obj) and name not in registered:
                 ret = inspect.signature(obj).return_annotation
                 missing.append(f"{name} -> {ret}")

@@ -121,6 +121,7 @@ nav:
     - Capability-union boundary: interop/capability-union-boundary.md
     - OpenID AIIM interop: interop/openid-aiim-2026.md
   - Presets:
+    - Attaching presets: presets/attach.md
     - YAML format: presets/yaml-format.md
     - High-value actions: presets/high-value-actions.md
     - Offensive-cyber model tier: presets/offensive-cyber-model-tier.md
