@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -22,18 +23,28 @@ from packaging.utils import canonicalize_name
 REPO = Path(__file__).resolve().parents[1]
 LOCKS = REPO / "requirements"
 WORKFLOWS = sorted((REPO / ".github" / "workflows").glob("*.yml"))
-DOCKERFILES = [
-    REPO / "Dockerfile",
-    REPO / "deploy" / "serve" / "Dockerfile",
-    REPO / "benchmarks" / "vs_gateway" / "gateway_harness" / "Dockerfile",
-    REPO / ".clusterfuzzlite" / "Dockerfile",
-]
+
+
+def _dockerfiles() -> list[Path]:
+    """Every Dockerfile git tracks, so a new one is checked without editing this test."""
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*Dockerfile*"],
+        cwd=REPO,
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+    names = [name for name in listed.split("\0") if name]
+    return sorted(REPO / n for n in names if not n.endswith(".dockerignore"))
+
+
+DOCKERFILES = _dockerfiles()
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
 
 
-def _pins(lock: Path) -> dict[str, str]:
-    """``{name: version}`` for every requirement in ``lock``; each must carry a hash."""
-    pins: dict[str, str] = {}
+def _pins(lock: Path) -> dict[str, list[str]]:
+    """``{name: [version, ...]}`` for every requirement in ``lock`` (a universal lock pins a
+    package once per marker); each must carry a hash."""
+    pins: dict[str, list[str]] = {}
     entries = re.split(r"\n(?=\S)", lock.read_text(encoding="utf-8"))
     for entry in entries:
         if not entry.strip() or entry.startswith("#"):
@@ -41,8 +52,20 @@ def _pins(lock: Path) -> dict[str, str]:
         match = _PIN.match(entry)
         assert match, f"{lock.name}: not an exact pin: {entry.splitlines()[0]!r}"
         assert "--hash=sha256:" in entry, f"{lock.name}: {match.group(1)} has no hash"
-        pins[canonicalize_name(match.group(1))] = match.group(2)
+        pins.setdefault(canonicalize_name(match.group(1)), []).append(match.group(2))
     return pins
+
+
+def _lock_for(source: Path) -> Path:
+    """The lock compiled from ``source``: its ``.txt`` sibling, or the lock whose header
+    (uv writes the compile command there) names it."""
+    sibling = source.with_suffix(".txt")
+    if sibling.is_file():
+        return sibling
+    for lock in sorted(LOCKS.glob("*.txt")):
+        if f"requirements/{source.name}" in lock.read_text(encoding="utf-8").split("\n", 3)[1]:
+            return lock
+    raise AssertionError(f"no lock is compiled from {source.name}")
 
 
 def _inputs(source: Path) -> list[Requirement]:
@@ -59,28 +82,32 @@ class TestTheLocks:
         sources = sorted(LOCKS.glob("*.in"))
         assert sources, "requirements/*.in is gone"
         for source in sources:
-            pins = _pins(source.with_suffix(".txt"))
+            pins = _pins(_lock_for(source))
             for requirement in _inputs(source):
                 name = canonicalize_name(requirement.name)
                 assert name in pins, f"{source.name}: {name} is not in the lock"
-                assert requirement.specifier.contains(pins[name], prereleases=True), (
-                    f"{source.name}: {name}=={pins[name]} breaks {requirement.specifier}"
-                )
+                for version in pins[name]:
+                    assert requirement.specifier.contains(version, prereleases=True), (
+                        f"{source.name}: {name}=={version} breaks {requirement.specifier}"
+                    )
 
     def test_the_docs_lock_covers_the_docs_extra_and_the_core(self) -> None:
         project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
         wanted = [
             *project["project"]["dependencies"],
             *project["project"]["optional-dependencies"]["docs"],
+            *project["build-system"]["requires"],
+            "editables",
         ]
         pins = _pins(LOCKS / "docs.txt")
         for line in wanted:
             requirement = Requirement(line)
             name = canonicalize_name(requirement.name)
             assert name in pins, f"docs.txt lacks {name}: regenerate it (requirements/README)"
-            assert requirement.specifier.contains(pins[name], prereleases=True), (
-                f"docs.txt pins {name}=={pins[name]}, outside {requirement.specifier}"
-            )
+            for version in pins[name]:
+                assert requirement.specifier.contains(version, prereleases=True), (
+                    f"docs.txt pins {name}=={version}, outside {requirement.specifier}"
+                )
 
     def test_every_lock_a_workflow_names_exists_and_every_lock_is_used(self) -> None:
         text = _workflow_text()
@@ -133,6 +160,13 @@ class TestTheWorkflows:
 
     def test_no_workflow_upgrades_pip_from_the_index(self) -> None:
         assert "pip install --upgrade pip" not in _workflow_text()
+
+    def test_the_release_and_docs_builds_use_the_locked_backend(self) -> None:
+        text = _workflow_text()
+        assert "python -m build --no-isolation" in text
+        assert "python -m build\n" not in text
+        editable = re.findall(r"pip install [^\n]*--no-deps -e \.", text)
+        assert editable and all("--no-build-isolation" in line for line in editable)
 
 
 class TestTheImages:

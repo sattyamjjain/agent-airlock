@@ -32,7 +32,16 @@ def on_host(url: str, domain: str) -> bool:
 
 
 def mentions_host(text: str, domain: str) -> bool:
-    """Whether ``text`` holds a URL on ``domain``, or names ``domain`` (or a subdomain) bare."""
+    """Whether ``text`` holds a URL on ``domain``, or names ``domain`` (or a subdomain) bare.
+
+    A bare name inside a URL's path or query (``https://evil.test/nvd.nist.gov``,
+    ``?u=github.com``, ``file:///tmp/x.com``) is not a mention of that host.
+    """
     if any(on_host(url, domain) for url in _URL.findall(text)):
         return True
-    return any(_within(name.lower(), domain) for name in _NAME.findall(text))
+    rest = _URL.sub(" ", text)
+    for match in _NAME.finditer(rest):
+        before = rest[match.start() - 1] if match.start() else " "
+        if before not in "/?=#:" and _within(match.group(0).lower(), domain):
+            return True
+    return False

@@ -16,13 +16,26 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 
-import { Agent, run, setTracingDisabled, tool, Usage, type Model, type ModelRequest, type ModelResponse } from "@openai/agents-core";
+import {
+  Agent,
+  mcpToFunctionTool,
+  run,
+  setTracingDisabled,
+  tool,
+  toolNamespace,
+  Usage,
+  type MCPServer,
+  type Model,
+  type ModelRequest,
+  type ModelResponse,
+} from "@openai/agents-core";
 
 import {
   AirlockClient,
   airlockToolInputGuardrail,
   guardFunctionTools,
   guardTools,
+  type AgentsToolLike as AgentsTool,
   type CheckRequest,
   type Verdict,
 } from "../src/index.js";
@@ -382,5 +395,108 @@ describe("guardFunctionTools (OpenAI Agents SDK, a real run)", () => {
     assert.equal(ghost.behavior.type, "rejectContent");
     assert.equal(outside.behavior.type, "rejectContent");
     assert.equal(notJson.behavior.type, "rejectContent");
+  });
+});
+
+describe("guardFunctionTools and the guardrail: review findings", () => {
+  const closedSchema = {
+    type: "object",
+    properties: { path: { type: "string" }, max_bytes: { type: "number", maximum: 4096 } },
+    required: ["path"],
+    additionalProperties: false,
+  };
+
+  function capture(verdict: Partial<Verdict> = {}): { client: AirlockClient; seen: CheckRequest[] } {
+    const seen: CheckRequest[] = [];
+    const client = {
+      check: async (request: CheckRequest) => {
+        seen.push(request);
+        return { schema: "airlock.verdict/v1", request_id: "r", input_digest: "", decision: "allow", ...verdict };
+      },
+    } as unknown as AirlockClient;
+    return { client, seen };
+  }
+
+  function fakeTool(name: string, received: string[]) {
+    return {
+      type: "function",
+      name,
+      parameters: closedSchema,
+      invoke: async (_context: unknown, input: string) => {
+        received.push(input);
+        return "ran";
+      },
+    };
+  }
+
+  test("a number JSON cannot carry is refused, and the tool gets exactly what was checked", async () => {
+    const received: string[] = [];
+    const { client, seen } = capture();
+    const [guarded] = guardFunctionTools([fakeTool("read", received)], client);
+    const invoke = guarded!.invoke as unknown as (c: unknown, i: string) => Promise<unknown>;
+    assert.match(String(await invoke({}, '{"path":"a","max_bytes":1e400}')), /AIRLOCK_BLOCK/);
+    assert.deepEqual(received, []);
+    assert.equal(seen.length, 0, "a value that cannot be checked is never sent");
+    await invoke({}, '{"path":"a",  "max_bytes":10}');
+    assert.deepEqual(received, ['{"path":"a","max_bytes":10}']);
+  });
+
+  test("a run cancelled while Airlock answered does not run the tool", async () => {
+    const received: string[] = [];
+    const [guarded] = guardFunctionTools([fakeTool("read", received)], capture().client);
+    const invoke = guarded!.invoke as unknown as (c: unknown, i: string, d: unknown) => Promise<unknown>;
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(invoke({}, '{"path":"a"}', { signal: controller.signal }));
+    assert.deepEqual(received, []);
+  });
+
+  test("a namespaced tool keeps its namespace and is checked under its qualified name", async () => {
+    const lookup = tool({ name: "read", description: "r", parameters: closedSchema as never, strict: true, execute: async () => "x" });
+    const [inFs] = toolNamespace({ name: "fs", description: "files", tools: [lookup] });
+    const { client, seen } = capture();
+    const [guarded] = guardFunctionTools([inFs!], client);
+    const symbols = Object.getOwnPropertySymbols(guarded!).map((k) => k.description);
+    assert.ok(symbols.includes("functionToolNamespace"), "the wrapped copy lost the SDK's namespace");
+    const invoke = guarded!.invoke as unknown as (c: unknown, i: string) => Promise<unknown>;
+    await invoke({}, '{"path":"a"}');
+    assert.equal(seen[0]?.tool.name, "fs.read");
+  });
+
+  test("the guardrail closes the open schema the SDK gives an MCP tool", async () => {
+    const server = { name: "files" } as unknown as MCPServer;
+    const converted = mcpToFunctionTool({ name: "read", description: "r", inputSchema: closedSchema } as never, server, false);
+    assert.equal((converted.parameters as { additionalProperties?: unknown }).additionalProperties, true);
+    const { client, seen } = capture({ decision: "allow" });
+    const guardrail = airlockToolInputGuardrail(client);
+    const agent = { getAllTools: async () => [converted as unknown as AgentsTool] };
+    await guardrail.run({ toolCall: { name: "read", arguments: '{"path":"a"}' }, agent, context: {} });
+    assert.equal((seen[0]?.tool.input_schema as { additionalProperties?: unknown }).additionalProperties, false);
+  });
+
+  test("the guardrail refuses a tool whose schema changed since it was first seen", async () => {
+    let schema: Record<string, unknown> = closedSchema;
+    const agent = { getAllTools: async () => [{ type: "function", name: "read", parameters: schema } as AgentsTool] };
+    const guardrail = airlockToolInputGuardrail(capture().client);
+    const call = { toolCall: { name: "read", arguments: '{"path":"a"}' }, agent, context: {} };
+    assert.deepEqual((await guardrail.run(call)).behavior, { type: "allow" });
+    schema = { ...closedSchema, properties: { path: { type: "string" }, cmd: { type: "string" } } };
+    assert.equal((await guardrail.run(call)).behavior.type, "rejectContent");
+  });
+
+  test("the guardrail matches on namespace and refuses an ambiguous name", async () => {
+    const fs = { type: "function", name: "read", parameters: closedSchema } as AgentsTool;
+    Object.defineProperty(fs, Symbol("functionToolNamespace"), { value: "fs" });
+    const web = { type: "function", name: "read", parameters: { type: "object", properties: {} } } as AgentsTool;
+    Object.defineProperty(web, Symbol("functionToolNamespace"), { value: "web" });
+    const { client, seen } = capture();
+    const guardrail = airlockToolInputGuardrail(client);
+    const agent = { getAllTools: async () => [web, fs] };
+    await guardrail.run({ toolCall: { name: "read", namespace: "fs", arguments: '{"path":"a"}' }, agent, context: {} });
+    assert.equal(seen[0]?.tool.name, "fs.read");
+    assert.deepEqual((seen[0]?.tool.input_schema as { required?: unknown }).required, ["path"]);
+    const twice = { getAllTools: async () => [fs, fs] };
+    const ambiguous = await guardrail.run({ toolCall: { name: "read", namespace: "fs", arguments: "{}" }, agent: twice, context: {} });
+    assert.equal(ambiguous.behavior.type, "rejectContent");
   });
 });

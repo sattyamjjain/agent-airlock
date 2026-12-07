@@ -63,7 +63,15 @@ Airlock's sight, and pass through; a tool that runs locally but is not a functio
 
 A tool input guardrail can only allow or reject a call, so `airlockToolInputGuardrail`
 refuses a call whose arguments Airlock would change. It reads the tool's schema from the
-agent's tools, or from its `schemaOf` option. Checked against `@openai/agents-core` 0.23.1:
+agent's tools, or from its `schemaOf` option. The SDK opens every MCP schema it converts
+(`additionalProperties: true` unless `convertSchemasToStrict`), so a schema read from the
+agent's tools is closed before the check; the first schema seen for a tool is pinned, and a
+later, different one is refused. Tools are matched by namespace and name, a name two tools
+share is refused, and a namespaced tool is checked under its qualified name (`fs.read`).
+
+Both forms check exactly what the tool receives: the arguments are parsed once, a number
+JSON cannot carry (`1e400`) is refused, and the tool gets the checked value re-serialized,
+never the model's raw string. A run cancelled while Airlock answered does not run the tool. Checked against `@openai/agents-core` 0.23.1:
 the tests run a real agent, with a scripted model, against a real `airlock serve`, both
 with the wrapped tools and with the guardrail on a function tool.
 

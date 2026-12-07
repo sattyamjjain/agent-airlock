@@ -18,11 +18,19 @@ from hypothesis import strategies as st
 
 from agent_airlock.doors.ext_mcp import ProtobufError, decode_request, decode_result
 from agent_airlock.doors.wire import DoorInputError, read_json
-from agent_airlock.policy_file import PolicyFileError, load_policy_file
+from agent_airlock.policy_file import (
+    PolicyFileError,
+    PolicyFileInternalError,
+    load_policy_file,
+)
 from agent_airlock.sanitizer import sanitize_output
 
 _JSON = st.recursive(
-    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=16),
+    st.none()
+    | st.booleans()
+    | st.integers()
+    | st.floats(allow_nan=False, allow_infinity=False)
+    | st.text(max_size=16),
     lambda inner: (
         st.lists(inner, max_size=4) | st.dictionaries(st.text(max_size=12), inner, max_size=4)
     ),
@@ -66,8 +74,12 @@ def _load(tmp: Path, suffix: str, data: bytes) -> None:
         os.write(fd, data)
     finally:
         os.close(fd)
-    with contextlib.suppress(PolicyFileError):
+    try:
         load_policy_file(path)
+    except PolicyFileInternalError:
+        raise  # a crash in the builder, not a refusal
+    except PolicyFileError:
+        pass
 
 
 class TestTheDoorJsonReader:
@@ -78,8 +90,7 @@ class TestTheDoorJsonReader:
 
     @given(_JSON)
     def test_json_round_trips(self, value: object) -> None:
-        with contextlib.suppress(DoorInputError):  # nested past the depth limit
-            assert read_json(json.dumps(value)) == value
+        assert read_json(json.dumps(value)) == value
 
 
 class TestTheExtMcpDecoder:
@@ -118,13 +129,28 @@ class TestFoundByFuzzing:
         [
             "1025",  # field 2 (mutated) as a varint
             "1838",  # field 3 (error) as a varint
-            "1568f84604",  # field 2 bytes that are not UTF-8
-            "15631a6c34b6f483178c",  # field 2 bytes that are UTF-8 but not JSON
+            "1568f84604",  # field 2 as a fixed32
+            "15631a6c34b6f483178c",  # field 2 as a fixed32, with trailing bytes
+            "1202f846",  # field 2 bytes that are not UTF-8
+            "12017b",  # field 2 bytes that are UTF-8 but not JSON
+            "0800",  # field 1 (pass) as a varint
+            "1a000a00",  # an error and a pass: protobuf keeps the last, so refuse both
+            "0a00ff",  # a pass followed by a truncated field
         ],
     )
     def test_decode_result_raises_only_protobuf_error(self, hex_input: str) -> None:
         with pytest.raises(ProtobufError):
             decode_result(bytes.fromhex(hex_input))
+
+    def test_a_scalar_field_written_null_is_refused_not_crashed(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.json"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.write(fd, b'{"schema_version": 1, "time_restrictions": null}')
+        os.close(fd)
+        with pytest.raises(PolicyFileError) as raised:
+            load_policy_file(path)
+        assert not isinstance(raised.value, PolicyFileInternalError)
+        assert "time_restrictions is null" in str(raised.value)
 
     def test_a_deeply_nested_mutated_body_is_a_protobuf_error(self) -> None:
         body = b"[" * 5000  # json.loads raises RecursionError on this

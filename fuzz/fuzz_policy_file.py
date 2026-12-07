@@ -1,12 +1,12 @@
 """Atheris target: the TOML and JSON policy-file loader.
 
-``load_policy_file`` may only return a policy or raise ``PolicyFileError``. Each input is
+``load_policy_file`` may only return a policy or refuse the file with ``PolicyFileError``;
+``PolicyFileInternalError`` (a crash in the builder, still refused) counts as a crash. Each input is
 written to a private temporary file, as TOML or JSON by its first byte.
 """
 
 from __future__ import annotations
 
-import contextlib
 import os
 import sys
 import tempfile
@@ -14,7 +14,11 @@ import tempfile
 import atheris
 
 with atheris.instrument_imports():
-    from agent_airlock.policy_file import PolicyFileError, load_policy_file
+    from agent_airlock.policy_file import (
+        PolicyFileError,
+        PolicyFileInternalError,
+        load_policy_file,
+    )
 
 _DIR = tempfile.mkdtemp(prefix="airlock-fuzz-")
 
@@ -29,8 +33,12 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name libFuzzer calls
         os.write(fd, data[1:])
     finally:
         os.close(fd)
-    with contextlib.suppress(PolicyFileError):
+    try:
         load_policy_file(path)
+    except PolicyFileInternalError:
+        raise
+    except PolicyFileError:
+        pass
 
 
 def main() -> None:

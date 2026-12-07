@@ -69,8 +69,10 @@ jobs:
         run: |
           pip install --require-hashes -r requirements/release-build.txt
 
+      # --no-isolation: build with the hatchling the lock above installed, not one the
+      # build would fetch from the index unpinned.
       - name: Build package
-        run: python -m build
+        run: python -m build --no-isolation
 
       # README.md is the PyPI long_description, and it carries raw HTML (<div>, <sub>,
       # <details>). Nothing validated that it renders: a malformed README would have been

@@ -31,7 +31,7 @@ jobs:
       - name: Install docs deps
         run: |
           pip install --require-hashes -r requirements/docs.txt
-          pip install --no-deps -e .
+          pip install --no-build-isolation --no-deps -e .
 
       - name: Deploy to gh-pages
         run: mkdocs gh-deploy --force

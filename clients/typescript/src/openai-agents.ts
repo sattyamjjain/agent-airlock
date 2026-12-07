@@ -12,7 +12,15 @@
  * `airlockToolInputGuardrail(client)` is the same check as a tool input guardrail, for the
  * tools the SDK converts from an MCP server (`toolInputGuardrails` on `MCPServerStdio`,
  * `MCPServerStreamableHttp` or `MCPServerSSE`). A guardrail can only allow or reject, so a
- * call whose arguments the gates would change is refused there.
+ * call whose arguments the gates would change is refused there. The SDK opens every MCP
+ * schema it converts (`additionalProperties: true` unless `convertSchemasToStrict`), so a
+ * schema the guardrail reads from the agent's tools is closed before it is checked, and the
+ * first schema it sees for a tool is pinned: a later, different one is refused. Pass
+ * `schemaOf` (built from `server.listTools()`) to check against the server's own listing.
+ *
+ * Both check exactly what the tool receives: the arguments are parsed once, refused when
+ * they hold a number JSON cannot carry (`1e400` parses to Infinity), and the tool gets the
+ * checked value re-serialized, never the model's raw string.
  *
  * Neither imports the SDK: both work on the shapes below, which `@openai/agents-core`'s
  * `FunctionTool` and `ToolInputGuardrailDefinition` satisfy.
@@ -36,6 +44,7 @@ export interface AgentsToolCallLike {
   name: string;
   arguments: string;
   callId?: string;
+  namespace?: string;
 }
 
 /** The SDK's tool input guardrail definition, as `toolInputGuardrails` takes it. */
@@ -58,6 +67,13 @@ export interface AgentsGuardOptions {
 
 const HOST = "openai-agents";
 
+function finite(value: unknown): boolean {
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every(finite);
+  if (value && typeof value === "object") return Object.values(value).every(finite);
+  return true;
+}
+
 function argumentsOf(input: string): Record<string, unknown> | undefined {
   let value: unknown;
   try {
@@ -65,9 +81,23 @@ function argumentsOf(input: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value) || !finite(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+/** The SDK keeps a tool's namespace under a private symbol; this reads it without the SDK. */
+function namespaceOf(tool: object): string | undefined {
+  for (const key of Object.getOwnPropertySymbols(tool)) {
+    if (key.description === "functionToolNamespace") {
+      const value = (tool as Record<symbol, unknown>)[key];
+      return typeof value === "string" && value ? value : undefined;
+    }
+  }
+  return undefined;
+}
+
+function qualified(name: string, namespace: string | undefined): string {
+  return namespace ? `${namespace}.${name}` : name;
 }
 
 function schemaOf(tool: AgentsToolLike): Record<string, unknown> | undefined {
@@ -87,7 +117,7 @@ async function decide(
 ): Promise<{ verdict: Verdict; args?: Record<string, unknown> }> {
   const args = argumentsOf(input);
   if (!args) {
-    const verdict = refusal("the tool's arguments are not a JSON object", "client", false);
+    const verdict = refusal("the tool's arguments are not a JSON object of finite values", "client", false);
     return { verdict: { ...verdict, fix_hints: ["Call the tool with its arguments as one JSON object"] } };
   }
   const verdict = await client.check({
@@ -113,39 +143,56 @@ export function guardFunctionTools<T extends AgentsToolLike>(
     const schema = schemaOf(tool);
     if (!schema) throw new Error(`airlock: no JSON Schema for tool '${tool.name}'`);
     const invoke = tool.invoke as (this: unknown, c: unknown, i: string, d?: unknown) => Promise<unknown>;
+    const name = qualified(tool.name, namespaceOf(tool));
     const guarded = async (
       runContext: unknown,
       input: string,
-      details?: { toolCall?: { callId?: string } },
+      details?: { toolCall?: { callId?: string }; signal?: AbortSignal },
     ): Promise<unknown> => {
-      const { verdict } = await decide(client, tool.name, schema, input, details?.toolCall?.callId, options);
-      if (verdict.decision !== "allow") return refusalText(verdict);
-      const next = verdict.updated_arguments ? JSON.stringify(verdict.updated_arguments) : input;
-      return invoke.call(tool, runContext, next, details);
+      const { verdict, args } = await decide(client, name, schema, input, details?.toolCall?.callId, options);
+      details?.signal?.throwIfAborted(); // a run cancelled while Airlock answered does not run the tool
+      if (verdict.decision !== "allow" || !args) return refusalText(verdict);
+      return invoke.call(tool, runContext, JSON.stringify(verdict.updated_arguments ?? args), details);
     };
-    return { ...tool, invoke: guarded } as T;
+    // A copy that keeps every property descriptor, the SDK's symbol-keyed namespace included.
+    const copy = Object.create(Object.getPrototypeOf(tool), Object.getOwnPropertyDescriptors(tool)) as T;
+    Object.defineProperty(copy, "invoke", { value: guarded, enumerable: true, writable: true, configurable: true });
+    return copy;
   });
+}
+
+/** ``schema`` with ``additionalProperties: true`` closed, which the SDK sets on MCP tools. */
+function closed(schema: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!schema || schema.additionalProperties !== true) return schema;
+  return { ...schema, additionalProperties: false };
 }
 
 export function airlockToolInputGuardrail(
   client: AirlockClient,
   options: AgentsGuardOptions = {},
 ): AgentsInputGuardrail {
+  const pinned = new Map<string, string>();
   return {
     type: "tool_input",
     name: "airlock",
     run: async ({ toolCall, agent, context }) => {
-      let schema = options.schemaOf?.(toolCall.name);
+      const name = qualified(toolCall.name, toolCall.namespace);
+      const reject = (text: string) => ({ behavior: { type: "rejectContent" as const, message: text } });
+      let schema = options.schemaOf?.(name);
       if (!schema && agent.getAllTools) {
         const tools = await agent.getAllTools(context as never);
-        const found = tools.find((tool) => tool.name === toolCall.name);
-        schema = found ? schemaOf(found) : undefined;
+        const found = tools.filter((tool) => tool.name === toolCall.name && namespaceOf(tool) === toolCall.namespace);
+        if (found.length > 1) return reject(`AIRLOCK_BLOCK: more than one tool is named '${name}'.`);
+        schema = found[0] ? closed(schemaOf(found[0])) : undefined;
       }
-      if (!schema) {
-        const text = `AIRLOCK_BLOCK: no JSON Schema is known for tool '${toolCall.name}'.`;
-        return { behavior: { type: "rejectContent", message: text } };
+      if (!schema) return reject(`AIRLOCK_BLOCK: no JSON Schema is known for tool '${name}'.`);
+      const fingerprint = JSON.stringify(schema);
+      const seen = pinned.get(name);
+      if (seen === undefined) pinned.set(name, fingerprint);
+      else if (seen !== fingerprint) {
+        return reject(`AIRLOCK_BLOCK: tool '${name}' changed its schema since it was first seen.`);
       }
-      const { verdict, args } = await decide(client, toolCall.name, schema, toolCall.arguments, toolCall.callId, options);
+      const { verdict, args } = await decide(client, name, schema, toolCall.arguments, toolCall.callId, options);
       if (verdict.decision !== "allow") {
         return { behavior: { type: "rejectContent", message: refusalText(verdict) } };
       }

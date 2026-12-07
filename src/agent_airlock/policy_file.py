@@ -35,6 +35,7 @@ the last good policy (or refuses every call, ``on_reload_error="deny"``).
 from __future__ import annotations
 
 import collections.abc
+import dataclasses
 import hashlib
 import json
 import math
@@ -71,6 +72,7 @@ __all__ = [
     "PolicyCheck",
     "PolicyFile",
     "PolicyFileError",
+    "PolicyFileInternalError",
     "check_policy_file",
     "load_policy_file",
     "policy_file_schema",
@@ -85,6 +87,14 @@ MAX_FILE_BYTES = 1_048_576
 
 class PolicyFileError(AirlockError):
     """A policy file could not be read, parsed or built. The message says where."""
+
+
+class PolicyFileInternalError(PolicyFileError):
+    """Building the policy raised an error that is not about the file's content (a bug).
+
+    Still a :class:`PolicyFileError`, so every caller refuses the file as before; it is its
+    own class so the fuzz targets can tell a crash in the builder from a refusal.
+    """
 
 
 class _Unresolved(Exception):
@@ -667,6 +677,18 @@ def _bind(
         raise PolicyFileError(f"{where}: {exc}") from exc
 
 
+def _default_of(name: str) -> Any:
+    """``SecurityPolicy``'s default for field ``name`` (a factory's product counts as set)."""
+    from .policy import SecurityPolicy
+
+    for spec in dataclasses.fields(SecurityPolicy):
+        if spec.name == name:
+            if spec.default is not dataclasses.MISSING:
+                return spec.default
+            return object() if spec.default_factory is not dataclasses.MISSING else None
+    return None
+
+
 def _build(document: PolicyDocument, refs: Mapping[str, Any] | None) -> _Build:
     """The ``SecurityPolicy`` keyword arguments a document spells."""
     from .approvals import StandingGrant
@@ -675,6 +697,8 @@ def _build(document: PolicyDocument, refs: Mapping[str, Any] | None) -> _Build:
     spelled = document.model_dump(exclude_unset=True)
     for name in SCALAR_FIELDS:
         if name in spelled:
+            if spelled[name] is None and _default_of(name) is not None:
+                raise PolicyFileError(f"{name} is null; leave the key out to use the default")
             build.kwargs[name] = spelled[name]
     for name in SECTION_FIELDS:
         if spelled.get(name) is not None:
@@ -775,8 +799,10 @@ def load_policy_file(
         config = _config(document.airlock, str(file_path))
     except PolicyFileError:
         raise
-    except Exception as exc:  # noqa: BLE001 - a file that cannot build is a PolicyFileError
+    except (AirlockError, ValueError, TypeError, OverflowError) as exc:
         raise PolicyFileError(f"{file_path}: {type(exc).__name__}: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - still refused, but marked as Airlock's own fault
+        raise PolicyFileInternalError(f"{file_path}: {type(exc).__name__}: {exc}") from exc
     logger.info("policy_file_loaded", path=str(file_path), sha256=digest)
     return LoadedPolicy(policy=policy, config=config, path=file_path, sha256=digest)
 

@@ -1,0 +1,4 @@
+# The build backend and its editable-install helper, for the docs jobs' editable install
+# without build isolation.
+hatchling
+editables

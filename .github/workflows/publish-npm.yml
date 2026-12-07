@@ -46,7 +46,7 @@ jobs:
       - name: npm can publish through a trusted publisher
         run: |
           npm --version
-          node -e 'const [a,b]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&b>=5)?0:1)' "$(npm --version)"
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)"
       - name: The tag names the package version
         run: |
           version=$(node -p "require('./package.json').version")

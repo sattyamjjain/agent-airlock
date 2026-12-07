@@ -3,11 +3,12 @@
 The tools CI and the release run install from these files with
 `pip install --require-hashes -r requirements/<name>.txt`, so a moved version or a
 replaced upload fails the job instead of running. Each `.txt` is compiled from the `.in`
-beside it (`docs.txt` from `pyproject.toml`'s core and `[docs]` extra):
+beside it (`docs.txt` from `pyproject.toml`'s core and `[docs]` extra plus
+`build-backend.in`, so the editable install runs without build isolation):
 
 ```console
 $ uv pip compile --universal --python-version 3.11 --generate-hashes requirements/lint.in -o requirements/lint.txt
-$ uv pip compile --universal --python-version 3.11 --generate-hashes --extra docs pyproject.toml -o requirements/docs.txt
+$ uv pip compile --universal --python-version 3.11 --generate-hashes --extra docs pyproject.toml requirements/build-backend.in -o requirements/docs.txt
 ```
 
 Dependabot updates them weekly. `tests/test_supply_chain_pins.py` fails when a lock no

@@ -521,7 +521,7 @@ jobs:
       - name: Install docs deps
         run: |
           pip install --require-hashes -r requirements/docs.txt
-          pip install --no-deps -e .
+          pip install --no-build-isolation --no-deps -e .
 
       - name: Build docs (strict)
         run: mkdocs build --strict

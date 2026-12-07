@@ -196,27 +196,41 @@ def decode_result(data: bytes) -> dict[str, Any]:
     Raises:
         ProtobufError: ``data`` is not such a message.
     """
+    results: list[dict[str, Any]] = []
     for number, wire, value in _fields(data):
-        if number == 1:
-            return {"pass": True}  # nosec B105 - ExtMcp's ``pass`` result field, not a password
-        if number == 2:
-            try:
-                return {"mutated": read_json(_text(value, "mutated"))}
-            except DoorInputError as exc:
-                raise ProtobufError(f"mutated: {exc}") from exc
-        if number == 3:
-            if wire != 2:
-                raise ProtobufError("error is not length-delimited")
-            error: dict[str, Any] = {"code": 0, "reason": ""}
-            for inner, inner_wire, item in _fields(value):
-                if inner == 1:
-                    if inner_wire != 0:
-                        raise ProtobufError("error code is not a varint")
-                    error["code"] = item
-                elif inner == 2:
-                    error["reason"] = _text(item, "reason")
-            return {"error": error}
-    raise ProtobufError("no result")
+        if number not in (1, 2, 3):
+            continue  # an unknown field is skipped, as protobuf does
+        if wire != 2:
+            raise ProtobufError(f"result field {number} is not length-delimited")
+        results.append(_result(number, value))
+    if not results:
+        raise ProtobufError("no result")
+    if len(results) > 1:
+        # The result is a oneof: protobuf keeps the last field, so a decoder that read the
+        # first would disagree with agentgateway about what the guardrail answered.
+        raise ProtobufError("more than one result field")
+    return results[0]
+
+
+def _result(number: int, value: bytes) -> dict[str, Any]:
+    if number == 1:
+        return {"pass": True}  # nosec B105 - ExtMcp's ``pass`` result field, not a password
+    if number == 2:
+        try:
+            return {"mutated": read_json(_text(value, "mutated"))}
+        except DoorInputError as exc:
+            raise ProtobufError(f"mutated: {exc}") from exc
+    error: dict[str, Any] = {"code": 0, "reason": ""}
+    for inner, inner_wire, item in _fields(value):
+        if inner == 1:
+            if inner_wire != 0:
+                raise ProtobufError("error code is not a varint")
+            error["code"] = item
+        elif inner == 2:
+            if inner_wire != 2:
+                raise ProtobufError("reason is not length-delimited")
+            error["reason"] = _text(item, "reason")
+    return {"error": error}
 
 
 # -- the decision -------------------------------------------------------------------------
