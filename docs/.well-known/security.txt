@@ -1,0 +1,17 @@
+# security.txt for agent-airlock, in the format of RFC 9116
+# (https://www.rfc-editor.org/rfc/rfc9116).
+#
+# mkdocs publishes this file with the documentation site. GitHub Pages serves the site
+# under /agent-airlock/, so the file lives at the Canonical URL below, not at the
+# /.well-known/ path of the domain root that RFC 9116 section 3 names.
+#
+# Renewal: Expires must stay less than a year ahead. tests/test_trust_files_0_18_0.py
+# starts failing 30 days before Expires. Re-check every line against SECURITY.md, move
+# Expires forward to a date less than a year from that day, and merge to main so
+# docs.yml redeploys the site.
+Contact: https://github.com/sattyamjjain/agent-airlock/security/advisories/new
+Contact: https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md
+Expires: 2027-11-30T23:59:59Z
+Policy: https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md
+Preferred-Languages: en
+Canonical: https://sattyamjjain.github.io/agent-airlock/.well-known/security.txt

@@ -8,7 +8,9 @@
 #                              decides in-process under AIRLOCK_POLICY_FILE).
 # It passes on only exit status 0 or 2: any other (a crash, a kill, an interpreter that
 # cannot start) becomes the host's refusal and exit 2, which each supported host reads as
-# a block. On Codex and Gemini any other non-zero exit would let the call run.
+# a block. On Codex, Gemini CLI, Augment and Devin any other exit would let the call run,
+# and so would a launcher sh cannot start, so their hook commands end in `|| exit 2`
+# (airlock hook-lint checks that). Each refusal is airlock_hook_client.refusal()'s.
 # Copies of this file in other plugin directories are byte-identical (a test checks).
 
 host="${1:-}"
@@ -18,13 +20,14 @@ refuse() {
     case "$host" in
         copilot) printf '{"permissionDecision": "deny", "permissionDecisionReason": "%s"}' "$message" ;;
         cursor) printf '{"permission": "deny", "user_message": "%s", "agent_message": "%s"}' "$message" "$message" ;;
+        devin) printf '{"decision": "block", "reason": "%s"}' "$message" ;;
     esac
     printf '%s\n' "$message" >&2
     exit 2
 }
 
 case "$host" in
-    claude-code | codex | copilot | cursor | gemini) ;;
+    claude-code | codex | copilot | cursor | gemini | augment | devin | droid | kiro) ;;
     *) refuse "the Airlock hook was started without a host it knows" ;;
 esac
 

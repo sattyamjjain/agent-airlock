@@ -49,6 +49,10 @@ _COMMANDS: dict[str, tuple[str, str]] = {
         "ext_mcp",
         "Decide agentgateway MCP tool calls as its remote guardrail (gRPC).",
     ),
+    "hook-lint": (
+        "hook_lint",
+        "Check that coding-agent hook files run Airlock fail-closed.",
+    ),
     "contextforge-plugin": (
         "contextforge_plugin",
         "Decide IBM ContextForge tool calls as its external plugin (stdio).",
@@ -61,7 +65,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "explain": ("explain", "Privilege right-sizing report (least-privilege suggestions)."),
     "policy": (
         "policy",
-        "Compile, explain and check the coverage of security policies; check a policy file.",
+        "Draft (experimental) and explain policies, check their coverage, and check a policy file.",
     ),
     # Attestation / evidence / packaging.
     "attest": ("attest", "Emit identity + LayerContract attestation receipts."),
@@ -76,7 +80,10 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "negotiation-bench": ("negotiation_bench", "Agent-to-agent negotiation guard bench."),
     "replay": ("replay", "Corpus regression replay bench."),
     # Ops / interactive / diagnostics.
-    "graph": ("graph", "Render the guard/policy graph."),
+    "graph": (
+        "graph",
+        "Serve or dump the agent, tool and MCP-server graph of an audit log, pushed live.",
+    ),
     "trace": ("trace", "Watermark detection + trace redaction report."),
     "kill-switch": ("kill_switch", "Arm or disarm the global kill switch."),
     "console": ("console", "Interactive policy-rehearsal TUI (needs the [console] extra)."),

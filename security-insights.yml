@@ -1,0 +1,190 @@
+# OpenSSF Security Insights for agent-airlock, schema version 2.2.0.
+# Specification: https://github.com/ossf/security-insights (tag v2.2.0, spec/schema.cue).
+#
+# Every value is read from a file in this repository: SECURITY.md, GOVERNANCE.md,
+# MAINTAINERS.md, RELEASES.md, requirements/, .github/dependabot.yml and the workflows
+# under .github/workflows/. tests/test_trust_files_0_18_0.py validates this file against
+# the schema (vendored under tests/fixtures/security_insights/), checks that each linked
+# repository file and docs page exists, and that the tool versions match the locks.
+# Update last-updated and last-reviewed whenever a value changes or is re-checked.
+header:
+  schema-version: 2.2.0
+  last-updated: '2026-12-08'
+  last-reviewed: '2026-12-08'
+  url: https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/security-insights.yml
+  comment: |
+    One repository holds the whole project: the Python package, its documentation site and
+    the airlock serve container image. There is one maintainer (GOVERNANCE.md).
+
+project:
+  name: agent-airlock
+  homepage: https://sattyamjjain.github.io/agent-airlock/
+  roadmap: https://github.com/sattyamjjain/agent-airlock/blob/main/ROADMAP.md
+  administrators:
+    - name: sattyamjjain
+      social: https://github.com/sattyamjjain
+      primary: true
+  repositories:
+    - name: agent-airlock
+      url: https://github.com/sattyamjjain/agent-airlock
+      comment: |
+        The agent-airlock Python package, its documentation and the airlock serve image.
+  vulnerability-reporting:
+    reports-accepted: true
+    bug-bounty-available: false
+    policy: https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md
+    comment: |
+      Report privately through GitHub private vulnerability reporting:
+      https://github.com/sattyamjjain/agent-airlock/security/advisories/new
+      Do not open a public issue. SECURITY.md states the response targets (acknowledge
+      within 3 business days, triage within 7 days, fix critical and high-severity issues
+      within 30 days) and lists every fixed advisory.
+  documentation:
+    design: https://sattyamjjain.github.io/agent-airlock/explanation/architecture/
+    detailed-guide: https://sattyamjjain.github.io/agent-airlock/
+    code-of-conduct: https://github.com/sattyamjjain/agent-airlock/blob/main/CODE_OF_CONDUCT.md
+    quickstart-guide: https://sattyamjjain.github.io/agent-airlock/getting-started/quickstart/
+    release-process: https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md
+    support-policy: https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md
+    signature-verification: https://sattyamjjain.github.io/agent-airlock/doors/serve/
+
+repository:
+  url: https://github.com/sattyamjjain/agent-airlock
+  status: active
+  accepts-change-request: true
+  accepts-automated-change-request: true
+  bug-fixes-only: false
+  no-third-party-packages: false
+  core-team:
+    - name: sattyamjjain
+      social: https://github.com/sattyamjjain
+      primary: true
+  license:
+    url: https://github.com/sattyamjjain/agent-airlock/blob/main/LICENSE
+    expression: Apache-2.0
+  documentation:
+    contributing-guide: https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md
+    dependency-management-policy: https://github.com/sattyamjjain/agent-airlock/blob/main/requirements/README.md
+    governance: https://github.com/sattyamjjain/agent-airlock/blob/main/GOVERNANCE.md
+    review-policy: https://github.com/sattyamjjain/agent-airlock/blob/main/GOVERNANCE.md
+    security-policy: https://github.com/sattyamjjain/agent-airlock/blob/main/SECURITY.md
+  release:
+    automated-pipeline: true
+    changelog: https://github.com/sattyamjjain/agent-airlock/blob/main/CHANGELOG.md
+    distribution-points:
+      - uri: https://pypi.org/project/agent-airlock/
+        comment: |
+          The Python package. publish.yml uploads it through PyPI Trusted Publishing when a
+          GitHub release is published.
+      - uri: https://github.com/sattyamjjain/agent-airlock/releases
+        comment: |
+          GitHub releases. Since 0.12.1 publish.yml attaches a CycloneDX SBOM and SHA256SUMS
+          of the built files to each one.
+      - uri: ghcr.io/sattyamjjain/agent-airlock-serve
+        comment: |
+          The airlock serve container image for amd64 and arm64 (since 0.14.0), built by
+          publish.yml from the published wheel and signed keyless with cosign.
+    attestations:
+      - name: PyPI publish attestation (PEP 740)
+        location: https://pypi.org/integrity/agent-airlock/{version}/{filename}/provenance
+        predicate-uri: https://docs.pypi.org/attestations/publish/v1
+        comment: |
+          One per distribution file, signed with Sigstore during the Trusted Publishing upload
+          in publish.yml. Replace {version} and {filename}.
+      - name: airlock serve image build provenance
+        location: https://github.com/sattyamjjain/agent-airlock/attestations
+        predicate-uri: https://slsa.dev/provenance/v1
+        comment: |
+          actions/attest-build-provenance in publish.yml attests the image by digest and
+          pushes the attestation to the registry. The image also carries the SBOM and
+          provenance attestations that its BuildKit build attaches.
+      - name: Release SBOM (CycloneDX)
+        location: https://github.com/sattyamjjain/agent-airlock/releases/download/v{version}/agent-airlock-v{version}.cdx.json
+        predicate-uri: https://cyclonedx.org/
+        comment: |
+          A CycloneDX JSON SBOM of the wheel installed in a clean virtual environment, built
+          by publish.yml after the PyPI upload since 0.12.1. It is a plain file, not an in-toto
+          statement, and SHA256SUMS of the built files sits beside it. Replace {version}.
+  security:
+    assessments:
+      self:
+        comment: |
+          No formal self-assessment report is published. The nearest documents are the
+          threat model (docs/explanation/threat-model.md), what the library does not stop
+          (docs/security/limits.md) and the code-scanning record
+          (docs/security/code-scanning.md). No third-party assessment has been made.
+    tools:
+      - name: CodeQL
+        type: SAST
+        rulesets:
+          - security-extended
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          codeql.yml analyses Python, JavaScript and TypeScript, and GitHub Actions on pull
+          requests, on pushes to main and weekly. CodeQL's Analyze jobs are required checks.
+      - name: Bandit
+        type: SAST
+        version: 1.9.4
+        rulesets:
+          - default
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          The security job in ci.yml runs bandit -c pyproject.toml over src/agent_airlock on
+          every pull request. [tool.bandit] skips no test; suppressions are per line.
+      - name: pip-audit
+        type: SCA
+        version: 2.10.1
+        rulesets:
+          - default
+        integration:
+          adhoc: false
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          The security job in ci.yml audits the dependency closures users install, .[all]
+          and .[crewai], with --strict, and fails on a finding.
+      - name: Dependabot
+        type: SCA
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: false
+          release: false
+        results: {}
+        comment: |
+          Weekly update pull requests for pip, GitHub Actions, Docker base images and npm
+          (.github/dependabot.yml).
+      - name: OpenSSF Scorecard
+        type: other
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          scorecard.yml runs on pushes to main, on branch-protection changes and weekly, and
+          publishes its results.
+      - name: ClusterFuzzLite
+        type: fuzzing
+        rulesets:
+          - default
+        integration:
+          adhoc: true
+          ci: true
+          release: false
+        results: {}
+        comment: |
+          cflite.yml fuzzes the Atheris harnesses in fuzz/ on pull requests that touch the
+          package or the harnesses, and weekly.

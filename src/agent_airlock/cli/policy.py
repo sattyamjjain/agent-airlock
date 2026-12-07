@@ -1,5 +1,10 @@
 """``airlock policy compile / explain / coverage / check`` CLI (v0.5.9+; ``coverage``
-V0.10.29; ``check``, a declarative policy file, 0.13.0)."""
+V0.10.29; ``check``, a declarative policy file, 0.13.0).
+
+``compile`` is experimental (0.18.0): it prints a ``PolicyChain`` draft that nothing in
+agent-airlock loads or enforces, says so on stderr every run, and may change or be removed
+in a later minor release.
+"""
 
 from __future__ import annotations
 
@@ -8,9 +13,11 @@ import importlib
 import json
 import os
 import sys
+import warnings
 
 from ..policy import SecurityPolicy
 from ..policy_compiler import (
+    EXPERIMENTAL_NOTE,
     PolicyCompiler,
     explain_preset,
     register_llm_backend,
@@ -70,9 +77,14 @@ _CATCH_ALL_MARKER = "rule_id: catch_all"
 
 def _cmd_compile(args: argparse.Namespace) -> int:
     _ensure_default_backend()
-    compiler = PolicyCompiler(backend=args.backend)
+    # The library's FutureWarning would repeat the note below in Python's warning format;
+    # the CLI says it once, in its own words, on every run (0.18.0).
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        compiler = PolicyCompiler(backend=args.backend)
     compiled = compiler.compile(args.text)
     print(compiled.yaml, end="")
+    print(f"note: {EXPERIMENTAL_NOTE}", file=sys.stderr)
 
     # Say what produced this. The default backend is a keyword matcher, not a
     # model: it recognises a handful of phrases and otherwise emits a catch-all
@@ -242,12 +254,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="airlock policy")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_compile = sub.add_parser("compile")
+    p_compile = sub.add_parser(
+        "compile",
+        help="EXPERIMENTAL: draft a PolicyChain from English; nothing loads or enforces it",
+        description="EXPERIMENTAL. Draft a PolicyChain (YAML) from an English policy "
+        "statement. Nothing in agent-airlock loads or enforces the result, and this command "
+        "may change or be removed in a later minor release. To enforce a policy, write a "
+        "policy file and check it with 'airlock policy check'.",
+    )
     p_compile.add_argument("text", help="English policy statement")
-    p_compile.add_argument("--backend", default="stub")
+    p_compile.add_argument(
+        "--backend",
+        default="stub",
+        help="a backend registered with register_llm_backend(); the default 'stub' is a "
+        "keyword matcher, not a model",
+    )
     p_compile.set_defaults(func=_cmd_compile)
 
-    p_explain = sub.add_parser("explain")
+    p_explain = sub.add_parser(
+        "explain",
+        help="render a compiled PolicyChain draft (see the experimental 'compile') as prose",
+    )
     p_explain.add_argument(
         "preset_yaml",
         type=argparse.FileType("r"),

@@ -39,7 +39,7 @@ moved on.
 **One-liner (awesome-list bullet format):**
 
 ```markdown
-- [agent-airlock](https://github.com/sattyamjjain/agent-airlock) - A deny-by-default contract layer for AI agent tool calls: in-process argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks. Ships CVE-targeted guards with a reproducible block-rate benchmark. (Python, Apache-2.0)
+- [agent-airlock](https://github.com/sattyamjjain/agent-airlock) - An in-process contract layer for AI agent tool calls: in-process argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks. Ships CVE-targeted guards with a reproducible block-rate benchmark. (Python, Apache-2.0)
 ```
 
 **Shorter variant (for terse lists):**
@@ -50,10 +50,10 @@ moved on.
 
 **Plain description (for forms / "about" fields):**
 
-> agent-airlock is a deny-by-default contract layer for the arguments an LLM passes to your
+> agent-airlock is an in-process contract layer for the arguments an LLM passes to your
 > tools, applied in-process: it strips hallucinated ("ghost") arguments, enforces strict
 > Pydantic types, returns self-healing error hints the model can retry, and ships guards for
-> known MCP CVE classes — with a reproducible block-rate benchmark. Apache-2.0, Python 3.10+.
+> known MCP CVE classes — with a reproducible block-rate benchmark. Apache-2.0, Python 3.11+.
 
 ## Target lists + how to submit
 
@@ -79,7 +79,7 @@ Each of these already matches its target list's in-file format. Paste as-is.
 **`corca-ai/awesome-llm-security` → `## Tools`**
 
 ```markdown
-- [agent-airlock](https://github.com/sattyamjjain/agent-airlock): a deny-by-default contract layer for AI agent tool calls, validating arguments in-process with ghost-argument stripping, strict Pydantic types, and self-healing retries.
+- [agent-airlock](https://github.com/sattyamjjain/agent-airlock): an in-process contract layer for AI agent tool calls, validating arguments in-process with ghost-argument stripping, strict Pydantic types, and self-healing retries.
 ```
 
 **`ottosulin/awesome-ai-security` → `### MCP Security`**
@@ -117,7 +117,7 @@ would accept this project. Recorded so the next read does not re-add them.
 2. One small PR per list, title like `Add agent-airlock (tool-call validation / MCP security)`.
 3. Don't inflate: no "best", no "powerful". Factual description only. These lists reject
    hype, and the honesty matches the project's positioning.
-4. Lead the PR description with the *what* (a deny-by-default contract layer for tool-call
+4. Lead the PR description with the *what* (an in-process contract layer for tool-call
    arguments) and the *benchmark* (reproducible), not "please add my project".
 5. Update the State column in this file when you submit, and again when it merges or is
    rejected. That column is the point of the file.

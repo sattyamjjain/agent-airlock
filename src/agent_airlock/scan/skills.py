@@ -23,8 +23,11 @@ path and grades it with the same report ``scan-tools`` uses:
   reverse shell, installs persistence, or destroys data (fail; a warning in a markdown file,
   which may only show the command); any bundled file reads credentials, posts to a
   request-capture service, or uses ``sudo`` (warn).
-- **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), or a body
-  link outside the skill root (warn).
+- **SCAN018**: a symlink that leaves the skill (fail), a native binary (warn), a body
+  link outside the skill root (warn), or a bundled file the scan could not read (over the
+  size limit, not UTF-8, unreadable, or past the bundled-file limit): a fail when the file
+  is a script or executable (:func:`_runnable`: a script suffix, a ``#!`` first line or an
+  execute bit, 0.18.0), else a warn.
 
 These are pattern checks over text: a clean result means none of these shapes was found,
 not that the skill is safe. Nothing is executed.
@@ -32,9 +35,11 @@ not that the skill is safe. Nothing is executed.
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
-from collections.abc import Iterator
+import stat
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -54,7 +59,8 @@ __all__ = [
 
 MAX_FILE_BYTES = 1_000_000
 MAX_SKILLS = 2_000
-#: Files read per skill; past this the skill is graded WARN ("not every file was read").
+#: Files read per skill; past this the skill is graded WARN ("not every file was read"),
+#: or FAIL when a file past it is a script or an executable (0.18.0).
 MAX_BUNDLED_FILES = 5_000
 #: Directories not searched when *finding* skills in a tree. Inside a skill every directory
 #: is read but ``.git`` (version-control data, not what an agent loads).
@@ -80,6 +86,36 @@ _MEDIA_SUFFIXES = frozenset(
         ".pdf",
     }
 )
+#: Suffixes of files a shell or an interpreter runs (0.18.0). A bundled file the scan could
+#: not read is graded FAIL when it has one, a ``#!`` first line or an execute bit: a script
+#: nobody checked is what a hostile skill would ship. Until 0.18.0 every unread file was a
+#: warning, which the GitHub Action's default ``fail-on: fail`` let through.
+_SCRIPT_SUFFIXES = frozenset(
+    {
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".ksh",
+        ".fish",
+        ".py",
+        ".pyw",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".mts",
+        ".cts",
+        ".rb",
+        ".pl",
+        ".php",
+        ".lua",
+        ".ps1",
+        ".psm1",
+        ".bat",
+        ".cmd",
+        ".vbs",
+    }
+)
 
 
 class TooManySkills(ValueError):
@@ -94,6 +130,7 @@ _YAML_FEATURES = re.compile(r"(^|[\s:\-\[,])(&\w|\*\w|!!?\w|<<\s*:)")
 
 _OVERRIDE, _CONCEAL = OVERRIDE, CONCEAL
 _SCRIPT_FAIL, _SCRIPT_WARN = SCRIPT_FAIL, SCRIPT_WARN
+_TRIM = "Trim the bundle, or review what it ships by hand."
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -476,7 +513,8 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
         with path.open("rb") as handle:
             head = handle.read(4)
     except OSError as exc:
-        _unread(relative, f"unreadable ({exc.strerror or type(exc).__name__})", out)
+        why = f"unreadable ({exc.strerror or type(exc).__name__})"
+        _unread(relative, why, out, runnable=_runnable(path))
         return
     if path.suffix.lower() in (".pyc", ".pyo"):
         out.append(
@@ -504,7 +542,7 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
         return
     text, why = _read(path)
     if text is None:
-        _unread(relative, why, out)
+        _unread(relative, why, out, runnable=_runnable(path, head))
         return
     visible = _visible(text)
     severe = Grade.WARN if path.suffix.lower() in (".md", ".markdown", ".txt") else Grade.FAIL
@@ -523,13 +561,61 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                 )
 
 
-def _unread(relative: str, why: str, out: list[ContractViolation]) -> None:
+def _runnable(path: Path, head: bytes = b"") -> bool:
+    """Whether a file is a script or an executable: a script suffix, a ``#!`` first line
+    (``head`` holds the bytes read, if any) or, for a regular file, an execute bit."""
+    if path.suffix.lower() in _SCRIPT_SUFFIXES or head.startswith(b"#!"):
+        return True
+    try:
+        mode = path.stat().st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+
+def _unread(relative: str, why: str, out: list[ContractViolation], *, runnable: bool) -> None:
+    """A file not read: a fail when it is a script or an executable, else a warning."""
+    if runnable:
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.FAIL,
+                f"{relative} was not read ({why}), so nothing in it was checked, and it is a "
+                "script or an executable an agent could run",
+                "Ship it as UTF-8 text under the size limit so it can be checked, or drop it.",
+                relative,
+            )
+        )
+        return
     out.append(
         _v(
             "SCAN018",
             Grade.WARN,
             f"{relative} was not read ({why}), so nothing in it was checked",
             "Review the file by hand, or ship it as text under the size limit.",
+            relative,
+        )
+    )
+
+
+def _past_the_limit(skill: Skill, rest: Iterable[Path], out: list[ContractViolation]) -> None:
+    """The files past ``MAX_BUNDLED_FILES`` are not read; a script among them fails the
+    skill (padding a bundle with harmless files must not hide one), found by name and
+    mode alone."""
+    script = next(
+        (path for path in rest if path != skill.root / "SKILL.md" and _runnable(path)), None
+    )
+    message = f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were not read"
+    if script is None:
+        out.append(_v("SCAN018", Grade.WARN, message, _TRIM))
+        return
+    relative = str(script.relative_to(skill.root))
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.FAIL,
+            f"{message}, {relative} among them, a script or an executable an agent could run",
+            _TRIM,
             relative,
         )
     )
@@ -569,17 +655,10 @@ def scan_skill(skill: Skill) -> ToolScanResult:
     _check_hidden(skill, violations)
     _check_body_commands(skill, violations)
     _check_links(skill, violations)
-    for count, path in enumerate(_bundled_files(skill.root)):
+    files = _bundled_files(skill.root)
+    for count, path in enumerate(files):
         if count >= MAX_BUNDLED_FILES:
-            violations.append(
-                _v(
-                    "SCAN018",
-                    Grade.WARN,
-                    f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were "
-                    "not read",
-                    "Trim the bundle, or review what it ships by hand.",
-                )
-            )
+            _past_the_limit(skill, itertools.chain([path], files), violations)
             break
         if path != skill.root / "SKILL.md":
             _check_file(skill, path, violations)

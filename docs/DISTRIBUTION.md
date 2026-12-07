@@ -5,8 +5,9 @@ block-rate-led entry point; the deeper ready-to-paste bullets and launch
 sequencing live in [`docs/launch/distribution-submissions.md`](launch/distribution-submissions.md)
 and the essay draft in [`docs/launch/show-hn-tool-call-validation.md`](launch/show-hn-tool-call-validation.md).
 
-The wedge in one line: **a deny-by-default contract / type-checker layer for AI
-tool calls** — Pydantic-based, in-process, zero-core-deps. Lead with the payload
+The wedge in one line: **an in-process contract / type-checker layer for AI
+tool calls**: Pydantic-based, a Pydantic-only core, deny-by-default when you set
+`SecurityPolicy(default_deny=True)`. Lead with the payload
 contract, keep "firewall" only as a search keyword.
 
 ---
@@ -47,7 +48,7 @@ Candidate lists (full table in [`launch/distribution-submissions.md`](launch/dis
 
 ## (c) Problem-essay outline — HN / r/LocalLLaMA (first person)
 
-Working title: **"I benchmarked my deny-by-default tool-call contract layer
+Working title: **"I benchmarked my tool-call contract layer
 against Meta's LlamaFirewall and found the interesting part wasn't the score."**
 
 Post the essay, put links in the **first comment** (HN/Reddit both suppress
@@ -62,7 +63,7 @@ link-first posts). Lead with the problem, not the project.
    PromptGuard, Invariant) scan the *text*. Neither type-checks the tool-call
    arguments the model actually emitted, in-process, before the tool runs.
 3. **What I built.** A decorator: strict Pydantic (no coercion), ghost-arg
-   stripping, deny-by-default tool/capability scope, self-healing error the
+   stripping, tool/capability scope (deny-by-default when configured), self-healing error the
    model retries against. Zero new network hop.
 4. **The benchmark — and the honest part.** On a shared 210-call corpus it
    blocks 100% / 0% false-positive at ~3µs/decision. **But** that's a

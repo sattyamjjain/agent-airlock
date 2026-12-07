@@ -33,9 +33,8 @@ airlock-scan-tools ./tools/ --policy strict
 python -m agent_airlock.cli.scan_tools ./mcp.json --output json
 ```
 
-> The shipped console script is `airlock-scan-tools` (hyphenated), matching
-> `airlock-explain` / `airlock-conformance`. The unified `airlock scan-tools`
-> space-form lands with the deferred CLI-dispatcher PR (see `pyproject.toml`).
+> `airlock scan-tools` (the `airlock` dispatcher) and the older `airlock-scan-tools`
+> console script run the same command with the same flags.
 
 ### Inputs
 
@@ -50,8 +49,11 @@ python -m agent_airlock.cli.scan_tools ./mcp.json --output json
   `claude_desktop_config.json`, `.mcp.json` — are loaded first, then any `*.json`).
 
 A config that only registers server *commands* with no inlined tool schemas yields
-zero tools to check — there is nothing to statically type-check, and the loader says
-so rather than inventing schemas.
+zero tools to check: there is nothing to statically type-check, and the loader says
+so rather than inventing schemas. Since 0.18.0 a path that yields no tool at all exits 2
+unless you pass `--allow-empty`, and a file that cannot be read or parsed (not UTF-8, not
+JSON, nested too deeply, a symlink to nothing) or a directory that cannot be listed exits 2
+whatever the flags. Before 0.18.0 both were notes and the command printed `PASSED`.
 
 ## Grades and checks
 
@@ -122,9 +124,22 @@ tool. Without them no tool's lowering hints are used.
 
 ## Exit codes (CI)
 
-- `0` — all tools pass.
-- `1` — warnings only (under-specified contracts).
-- `2` — at least one failure.
+- `0`: all tools pass.
+- `1`: warnings only (under-specified contracts).
+- `2`: at least one failure; or an input that could not be read or parsed; or (0.18.0) a
+  path holding no tool declaration, unless `--allow-empty` is given.
+
+`--allow-empty` accepts a path with no tool declaration (for example an `mcp.json` that
+only registers server commands): the command then exits by the report, `0` for no tool.
+It never accepts an unreadable file. The JSON report's `exit_code` is the command's exit
+code and `unreadable` lists the inputs that could not be read.
+
+With `--output sarif` the run carries `properties.toolsScanned` (the number of tools
+graded) and one `invocations` entry: every loader note is a `toolExecutionNotifications`
+entry (`error` for an input that could not be read, `warning` for the rest, with the file
+as its location), and `executionSuccessful` is `false` when any input could not be read.
+Both are SARIF 2.1.0 fields
+([OASIS schema](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json)).
 
 ### CI example
 
@@ -140,9 +155,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install "agent-airlock>=0.8.42"
-      # Fail the build on any contract FAIL (exit 2). Drop `|| [ $? -eq 1 ]`
-      # to also fail on warnings.
-      - run: airlock-scan-tools --policy strict ./tools/
+      # Fail the build on any contract FAIL or unreadable input (exit 2). Drop
+      # `|| [ $? -eq 1 ]` to also fail on warnings.
+      - run: airlock-scan-tools --policy strict ./tools/ || [ $? -eq 1 ]
 ```
 
 ## Coverage — measured, reported as-is

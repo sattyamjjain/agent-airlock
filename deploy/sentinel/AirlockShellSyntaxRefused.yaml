@@ -1,0 +1,36 @@
+id: e90a7ad1-f55c-4262-814a-0f41e1752a90
+name: "agent-airlock: tool argument refused for shell syntax"
+description: |
+  'agent-airlock refused a call because a string argument carried shell syntax, an
+  option-shaped value, an installer spec or a function name where the tool takes a plain
+  value (ToolArgSinkGuard, block reason tool_arg_sink). An agent passing command syntax to a
+  tool is the shape of a command injection. Reads the ASIM AgentEvent rows that
+  `airlock audit export --format asim` writes, in the custom table AirlockAgentEvents_CL.'
+severity: Medium
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Execution
+relevantTechniques:
+  - T1059
+query: |
+  AirlockAgentEvents_CL
+  | where EventResult == "Failure" and EventResultDetails == "tool_arg_sink"
+  | extend Details = todynamic(AdditionalFields)
+  | extend RuleId = tostring(Details.rule_id), PolicyLayer = tostring(Details.policy_layer)
+  | project TimeGenerated, SrcAgentId, ToolName, DvcHostname, EventSessionId, EventResultDetails, RuleId, PolicyLayer, EventErrorDetails
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DvcHostname
+customDetails:
+  AgentId: SrcAgentId
+  ToolName: ToolName
+  RuleId: RuleId
+  SessionId: EventSessionId
+version: 1.0.0
+kind: Scheduled

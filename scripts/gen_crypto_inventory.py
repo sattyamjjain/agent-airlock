@@ -99,6 +99,10 @@ PURPOSE: dict[str, str] = {
         "Idempotency keys for at-most-once dispatch: SHA-256 of the tool name and the "
         "canonical arguments."
     ),
+    "agent_airlock.graph.websocket": (
+        "SHA-1 of the client's Sec-WebSocket-Key and RFC 6455's GUID, the handshake's "
+        "Sec-WebSocket-Accept value; RFC 6455 fixes the hash (0.18.0)."
+    ),
     "agent_airlock.handles": "Unguessable handle values and run ids.",
     "agent_airlock.honeypot": "A short SHA-256-derived tracking id embedded in honeypot data.",
     "agent_airlock.identity": (

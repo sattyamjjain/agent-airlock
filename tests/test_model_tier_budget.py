@@ -18,10 +18,9 @@ from agent_airlock import (
     TierBudget,
     TokenUsage,
     UnknownTierError,
-    reset_context,
-    set_current_context,
 )
 from agent_airlock.config import AirlockConfig
+from agent_airlock.context import reset_context, set_current_context
 from agent_airlock.cost_tracking import _reset_tracker, set_global_tracker
 from agent_airlock.policy_presets import (
     STRICT_MODEL_TIER_BUDGET,

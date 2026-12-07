@@ -1,0 +1,12 @@
+{
+  "name": "agent-airlock-opencode",
+  "private": true,
+  "description": "agent-airlock's pre-tool-use plugin for OpenCode and Kilo Code: each tool call is checked against an Airlock policy and refused before it runs.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js"
+  },
+  "homepage": "https://github.com/sattyamjjain/agent-airlock",
+  "repository": "https://github.com/sattyamjjain/agent-airlock",
+  "license": "Apache-2.0"
+}

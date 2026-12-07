@@ -1,0 +1,36 @@
+id: 62f8b682-7ad3-477d-a3ae-679ee0e09651
+name: "agent-airlock: burst of refused tool calls from one agent"
+description: |
+  'One agent had 20 or more tool calls refused by agent-airlock within an hour. A burst of
+  refusals can mean the agent is being steered (by a prompt injection, for example) toward
+  actions its policy forbids, or that a policy change broke a workflow. Reads the ASIM
+  AgentEvent rows that `airlock audit export --format asim` writes, in the custom table
+  AirlockAgentEvents_CL (docs/observability/dashboards.md in the agent-airlock repository).'
+severity: Medium
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Execution
+relevantTechniques: []
+query: |
+  let threshold = 20;
+  AirlockAgentEvents_CL
+  | where EventResult == "Failure"
+  | summarize Refusals = count(), Tools = make_set(ToolName, 20), Reasons = make_set(EventResultDetails, 20), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated) by SrcAgentId, DvcHostname
+  | where Refusals >= threshold
+  | extend ToolList = strcat_array(Tools, ", "), ReasonList = strcat_array(Reasons, ", ")
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DvcHostname
+customDetails:
+  AgentId: SrcAgentId
+  Refusals: Refusals
+  Tools: ToolList
+  BlockReasons: ReasonList
+version: 1.0.0
+kind: Scheduled

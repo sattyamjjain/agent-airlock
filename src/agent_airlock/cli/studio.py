@@ -6,17 +6,28 @@ import argparse
 import sys
 
 from ..studio import StudioApp, StudioState
+from ..studio.app import StudioServeError
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="airlock studio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="bind one non-loopback interface (the studio has no authentication); "
+        "0.0.0.0 and :: are refused always",
+    )
     args = parser.parse_args(argv)
 
     state = StudioState()
-    app = StudioApp(state, host=args.host, port=args.port)
-    httpd = app.serve()
+    app = StudioApp(state, host=args.host, port=args.port, allow_remote=args.allow_remote)
+    try:
+        httpd = app.serve()
+    except StudioServeError as exc:
+        print(f"airlock studio: {exc}", file=sys.stderr)
+        return 2
     host, port = str(httpd.server_address[0]), int(httpd.server_address[1])
     print(f"airlock studio serving on http://{host}:{port}", file=sys.stderr, flush=True)
     print(

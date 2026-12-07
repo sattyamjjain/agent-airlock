@@ -87,3 +87,31 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     labels: ["dependencies"]
+
+  - package-ecosystem: maven
+    directory: "/clients/java"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:43"
+    open-pull-requests-limit: 3
+    groups:
+      java-client:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
+    labels: ["dependencies"]
+
+  - package-ecosystem: nuget
+    directory: "/clients/dotnet"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:47"
+    open-pull-requests-limit: 3
+    groups:
+      dotnet-client:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
+    labels: ["dependencies"]

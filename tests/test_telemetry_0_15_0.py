@@ -369,6 +369,23 @@ class TestMetrics:
         }
         assert {"metered_ok", "metered_no"} <= durations
 
+    def test_the_duration_histogram_has_second_scale_buckets(self, tmp_path: Path) -> None:
+        """0.18.0: the SDK's default boundaries are millisecond-sized, so every call under
+        5 s fell in one bucket; the instrument now advises second-scale ones."""
+        from agent_airlock.telemetry import DURATION_BUCKETS
+
+        @Airlock(config=_traced(tmp_path))
+        def timed(n: int) -> int:
+            return n
+
+        timed(n=1)
+        points = [
+            p
+            for p in _metric_points("airlock.tool.duration")
+            if p.attributes.get("gen_ai.tool.name") == "timed"
+        ]
+        assert points and tuple(points[0].explicit_bounds) == DURATION_BUCKETS
+
 
 class TestOffAndFailures:
     def test_off_by_default(self, tmp_path: Path, spans: InMemorySpanExporter) -> None:

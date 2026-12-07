@@ -200,8 +200,10 @@ class TestLegacyHashesAreListed:
 
         assert _uses(source, "pkg.m") == {"MD5": {"hashlib.md5(usedforsecurity=False)"}}
 
-    def test_a_repo_without_legacy_hashes_says_so(self) -> None:
-        assert "None: no module calls MD5 or SHA-1." in render_page(build())
+    def test_the_only_legacy_hash_is_the_websocket_handshake(self) -> None:
+        """0.18.0: RFC 6455 fixes SHA-1 for Sec-WebSocket-Accept (graph serve's push); any
+        other MD5 or SHA-1 call is new and must be argued for here."""
+        assert build().legacy() == [("agent_airlock.graph.websocket", "SHA-1")]
 
 
 class TestWhatTheReaderSees:

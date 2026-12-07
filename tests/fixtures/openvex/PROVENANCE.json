@@ -1,0 +1,14 @@
+{
+  "specification": "OpenVEX",
+  "spec_version": "0.2.0",
+  "spec": "https://github.com/openvex/spec/blob/v0.2.0/OPENVEX-SPEC.md",
+  "license": "CC0 1.0 Universal (https://github.com/openvex/spec/blob/main/LICENSE)",
+  "fetched": "2026-12-08",
+  "files": {
+    "openvex_json_schema_0.2.0.json": {
+      "source": "https://raw.githubusercontent.com/openvex/spec/a68ccd19b15a9604d28ef66ebf33f27a772ba4ec/openvex_json_schema.json",
+      "sha256": "9373597734ed1d3ea5161a8b46d3866c4a8cfe76fd632fdd16aef01fb34b3238",
+      "what": "The OpenVEX JSON Schema ($id openvex_json_schema_0.2.0.json), verbatim. It is not in the v0.2.0 tag; it was added to main later, last changed in commit a68ccd19b15a on 2025-03-31, and is pinned to that commit here."
+    }
+  }
+}

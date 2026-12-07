@@ -44,9 +44,11 @@ Positioning anchor: Microsoft's
 - The transcript is **text you supply**, so fidelity is your responsibility — a
   hand-written transcript rehearses the policy against what you imagine an agent
   sends, not against what it sends.
-- `--host 0.0.0.0` binds publicly with **no authentication**, and the form accepts
-  whatever is pasted into it. Keep it on loopback unless you have put something in
-  front of it.
+- It has **no authentication**. Since 0.18.0 it binds loopback unless you pass
+  `--allow-remote` (one interface's address), and refuses `0.0.0.0` and `::` always. It
+  answers only a `Host` that names it (so a DNS-rebinding page cannot read it) and refuses
+  an `Origin` other than its own (so another site cannot post a transcript into it). A
+  body over 1 MiB is a 413 and malformed JSON a 400.
 - The server is stdlib-only (`http.server`); there is no extra to install and no FastAPI
   variant.
 

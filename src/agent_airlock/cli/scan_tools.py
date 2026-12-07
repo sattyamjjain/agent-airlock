@@ -17,7 +17,9 @@ separate, deferred PR — see ``pyproject.toml``)::
     airlock-scan-tools ./tools/ --policy strict
     python -m agent_airlock.cli.scan_tools ./mcp.json --output json
 
-Exit codes: ``0`` = all pass, ``1`` = warnings only, ``2`` = at least one failure.
+Exit codes: ``0`` = all pass, ``1`` = warnings only, ``2`` = at least one failure, a
+file that could not be read or parsed, or (0.18.0) a path that holds no tool declaration
+at all, unless ``--allow-empty`` is given. A scan that read nothing never passes.
 
 A tool's MCP annotations lower its inferred risk only when its ``mcpServers`` entry is
 named with ``--trust-server``; otherwise it is read at the spec defaults (destructive,
@@ -77,6 +79,15 @@ def _build_parser() -> argparse.ArgumentParser:
             "open-world)."
         ),
     )
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help=(
+            "Do not fail when the path holds no tool declaration, such as an mcp.json "
+            "that only registers server commands. A file that cannot be read or parsed "
+            "still exits 2."
+        ),
+    )
     return parser
 
 
@@ -100,11 +111,25 @@ def run(
     )
     seen = {server for server in loaded.servers if server is not None}
     for name in sorted(set(trusted_servers) - seen):
-        loaded.warnings.append(f"--trust-server {name}: no mcpServers entry of that name")
+        loaded.note(f"--trust-server {name}: no mcpServers entry of that name")
     return report, loaded
 
 
-def _print_text(report: ScanReport, loaded: LoadedTools) -> None:
+def exit_code(report: ScanReport, loaded: LoadedTools, *, allow_empty: bool = False) -> int:
+    """The command's exit code (0.18.0): 2 when an input could not be read or parsed, or
+    when no tool was found and ``allow_empty`` is False; otherwise the report's own.
+
+    Until 0.18.0 both ended as loader notes and the command exited 0, "PASSED", on input
+    it never checked.
+    """
+    if loaded.unreadable:
+        return 2
+    if not loaded.tools and not allow_empty:
+        return 2
+    return report.exit_code
+
+
+def _print_text(report: ScanReport, loaded: LoadedTools, *, allow_empty: bool = False) -> None:
     print("\n=== Airlock scan-tools (contract checker) ===\n")
     print(f"Policy: {report.policy_name}")
     print(f"Tools scanned: {report.tools_scanned}")
@@ -122,7 +147,14 @@ def _print_text(report: ScanReport, loaded: LoadedTools) -> None:
     for warning in loaded.warnings:
         print(f"  note: {warning}")
     print()
-    if report.exit_code == 2:
+    if loaded.unreadable:
+        count = len(loaded.unreadable)
+        print(f"Status: FAILED: {count} input(s) could not be read, so nothing in them was checked")
+    elif not loaded.tools and not allow_empty:
+        print("Status: FAILED: no tool declarations found, so nothing was checked (--allow-empty)")
+    elif not loaded.tools:
+        print("Status: PASSED: no tool declarations found (--allow-empty)")
+    elif report.exit_code == 2:
         print("Status: FAILED — contract violations found")
     elif report.exit_code == 1:
         print("Status: WARNING — under-specified contracts")
@@ -141,9 +173,11 @@ def _untrusted_note(result: ToolScanResult) -> str:
     )
 
 
-def _print_json(report: ScanReport, loaded: LoadedTools) -> None:
+def _print_json(report: ScanReport, loaded: LoadedTools, code: int) -> None:
     data = report.to_dict()
+    data["exit_code"] = code
     data["loader_warnings"] = loaded.warnings
+    data["unreadable"] = loaded.unreadable
     data["sources"] = loaded.sources
     print(json.dumps(data, indent=2))
 
@@ -152,7 +186,13 @@ def _print_sarif(report: ScanReport, loaded: LoadedTools, scanned_path: str) -> 
     from .. import __version__
     from ..scan.sarif import to_sarif
 
-    log = to_sarif(report, version=__version__, sources=loaded.sources, scanned_path=scanned_path)
+    log = to_sarif(
+        report,
+        version=__version__,
+        sources=loaded.sources,
+        scanned_path=scanned_path,
+        notes=loaded.all_notes(),
+    )
     print(json.dumps(log, indent=2))
 
 
@@ -176,7 +216,7 @@ def _quiet_stdout_logging() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point. Returns the report exit code (0 / 1 / 2)."""
+    """CLI entry point. Returns the exit code (0 / 1 / 2, see :func:`exit_code`)."""
     _quiet_stdout_logging()
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -185,13 +225,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    code = exit_code(report, loaded, allow_empty=args.allow_empty)
     if args.output == "json":
-        _print_json(report, loaded)
+        _print_json(report, loaded, code)
     elif args.output == "sarif":
         _print_sarif(report, loaded, args.path)
     else:
-        _print_text(report, loaded)
-    return report.exit_code
+        _print_text(report, loaded, allow_empty=args.allow_empty)
+    return code
 
 
 if __name__ == "__main__":

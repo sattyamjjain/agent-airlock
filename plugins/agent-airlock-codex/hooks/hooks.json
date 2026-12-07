@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh \"${PLUGIN_ROOT}/hooks/airlock-pre-tool-use.sh\" codex",
+            "command": "sh \"${PLUGIN_ROOT}/hooks/airlock-pre-tool-use.sh\" codex || exit 2",
             "timeout": 30
           }
         ]

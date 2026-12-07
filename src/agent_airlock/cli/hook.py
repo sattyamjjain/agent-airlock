@@ -1,13 +1,24 @@
 """``airlock hook``: a coding agent's pre-tool-use hook (0.14.0).
 
-``airlock hook --host claude-code|codex|copilot|cursor|gemini`` reads the host's hook
-payload on stdin and answers in that host's shape (exit status, stdout, stderr). With
+``airlock hook --host <host>`` reads the host's hook payload on stdin and answers in that
+host's shape (exit status, stdout, stderr). The hosts are Claude Code, Codex, Copilot,
+Cursor and Gemini CLI (0.14.0), the Docker MCP Gateway (0.16.0), and Kiro, Factory Droid,
+Augment, Devin, and through Airlock's plugins Amp, OpenCode and Kilo Code (0.18.0). With
 ``--serve URL`` or ``$AIRLOCK_SERVE_URL`` it asks ``airlock serve`` (as the lighter
 ``airlock-hook`` script does); otherwise it decides in this process under ``--policy`` or
 ``$AIRLOCK_POLICY_FILE``. One process per call cannot keep counts across calls, so a
 policy with rate limits, sequence or run guards, budgets or the effect guard is refused
 in-process unless ``--stateless-ok``. Any failure is the host's refusal, never an allow,
-and logs go to ``<state dir>/hook.log``, never to the streams the host reads.
+and logs go to ``<state dir>/hook.log``, never to the streams the host reads. Either way
+``--timeout`` bounds the whole decision, the exchange with ``airlock serve`` included
+(0.18.0), so a slow or trickling answer is refused before the host's own hook timeout.
+
+``airlock hook --host <host> --self-test`` (0.18.0) decides no call: it checks that the
+policy loads and can be decided in-process (or, with a serve URL, that ``airlock serve``
+answers ``GET /v1/contract`` with the token and serves the host's route), within the
+timeout, and exits 0 with a line on stdout, else 2 with the reason on stderr. Airlock's
+plugins run it once when they load. A payload on stdin is answered with the host's
+refusal, so a hook command that runs it by mistake blocks every call.
 
 ``airlock hook pins list|approve|revoke`` manages the shapes pinned for tools the host
 snapshot does not describe (MCP tools above all).
@@ -19,11 +30,30 @@ import argparse
 import json
 import os
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 __all__ = ["main"]
 
-_HOSTS = ("claude-code", "codex", "copilot", "cursor", "gemini", "docker-mcp")
+_T = TypeVar("_T")
+
+_HOSTS = (
+    "claude-code",
+    "codex",
+    "copilot",
+    "cursor",
+    "gemini",
+    "docker-mcp",
+    "amp",
+    "augment",
+    "devin",
+    "droid",
+    "kilo",
+    "kiro",
+    "opencode",
+)
 
 
 def _pins(argv: list[str]) -> int:
@@ -110,6 +140,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="decide in-process even when the policy counts across calls",
     )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="decide no call: check that the policy loads (or that airlock serve answers), "
+        "exit 0 if so (a plugin runs it once when it loads)",
+    )
     return parser
 
 
@@ -150,29 +186,109 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
     return answer.exit_code, answer.stdout, answer.stderr
 
 
-def _with_deadline(args: argparse.Namespace, raw: bytes, seconds: float) -> tuple[int, str, str]:
-    """``_in_process`` within ``seconds``: a decision still running then is a refusal, so
-    the hook answers before its host times it out (a timed-out hook runs the call on
-    Copilot, and on Cursor without failClosed). A daemon thread, so it cannot hold the
-    process open."""
-    import threading
+class _Late(Exception):
+    """The work was still running when its time ran out."""
 
-    result: list[tuple[int, str, str]] = []
+
+def _within(seconds: float, work: Callable[[], _T]) -> _T:
+    """``work()`` within ``seconds``, in a daemon thread so it cannot hold the process open.
+
+    Raises:
+        _Late: It was still running after ``seconds``.
+        BaseException: Whatever it raised.
+    """
+    result: list[_T] = []
     failure: list[BaseException] = []
 
-    def decide() -> None:
+    def run() -> None:
         try:
-            result.append(_in_process(args, raw))
+            result.append(work())
         except BaseException as exc:  # noqa: BLE001 - reported to the waiting thread
             failure.append(exc)
 
-    worker = threading.Thread(target=decide, name="airlock-hook", daemon=True)
+    worker = threading.Thread(target=run, name="airlock-hook", daemon=True)
     worker.start()
     worker.join(seconds)
     if result:
         return result[0]
-    why = f"failed ({type(failure[0]).__name__})" if failure else f"took over {seconds:g} seconds"
+    if failure:
+        raise failure[0]
+    raise _Late(f"took over {seconds:g} seconds")
+
+
+def _with_deadline(args: argparse.Namespace, raw: bytes, seconds: float) -> tuple[int, str, str]:
+    """``_in_process`` within ``seconds``: a decision still running then is a refusal, so
+    the hook answers before its host times it out (a timed-out hook runs the call on
+    Copilot, and on Cursor without failClosed)."""
+    try:
+        return _within(seconds, lambda: _in_process(args, raw))
+    except _Late as exc:
+        why = str(exc)
+    except BaseException as exc:  # noqa: BLE001 - any failure refuses
+        why = f"failed ({type(exc).__name__})"
     return _refusal(args.host, f"AIRLOCK_BLOCK: Airlock's check {why}, so the call is refused.")
+
+
+class _NotReady(Exception):
+    """The self-test found what would refuse every call; the message says what."""
+
+
+def _ready_in_process(args: argparse.Namespace) -> str:
+    """What ``_in_process`` needs before it can decide a call, checked without one.
+
+    Raises:
+        _NotReady: A call would be refused before it was decided.
+    """
+    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.hosts import HOSTS
+    from ..doors.wire import logs_to_file, stateful_features
+    from ..policy_file import PolicyFileError, load_policy_file
+
+    if not args.policy:
+        raise _NotReady("Airlock has no policy (set AIRLOCK_POLICY_FILE or AIRLOCK_SERVE_URL)")
+    state = default_state_dir()
+    logs_to_file(state / "hook.log")
+    try:
+        loaded = load_policy_file(args.policy)
+    except PolicyFileError as exc:
+        raise _NotReady(f"the policy file {args.policy} did not load ({exc})") from exc
+    counted = stateful_features(loaded.policy)
+    if counted and not args.stateless_ok:
+        raise _NotReady(
+            f"the policy counts across calls ({', '.join(counted)}), which a hook run once "
+            "per call cannot do: run airlock serve"
+        )
+    DecisionEngine(
+        loaded.policy, config=loaded.config, agent_id=args.agent_id or args.host, state_dir=state
+    )
+    adapter = HOSTS[args.host]
+    return f"airlock hook decides {adapter.name}'s calls in-process under {args.policy}"
+
+
+def _self_test(args: argparse.Namespace) -> tuple[int, str, str]:
+    """``--self-test``: exit 0 and a line on stdout when a call could be decided, exit 2 and
+    the reason on stderr when every call would be refused, and the host's refusal when
+    stdin holds a payload (a hook command running it by mistake)."""
+    try:
+        from airlock_hook_client import SelfTestMisuse, read_self_test_stdin, resolve_timeout
+
+        try:
+            read_self_test_stdin()
+        except SelfTestMisuse as exc:
+            return _refusal(args.host, str(exc))
+        if args.cwd and (not os.path.isabs(args.cwd) or any(ord(c) < 32 for c in args.cwd)):
+            raise _NotReady("--cwd must be an absolute path")
+        seconds = resolve_timeout(args.timeout)
+        if args.serve:
+            from airlock_hook_client import resolve_token, self_test
+
+            token = resolve_token(args.serve, args.token_file)
+            line = self_test(args.host, args.serve, token, seconds)
+        else:
+            line = _within(seconds, lambda: _ready_in_process(args))
+    except BaseException as exc:  # noqa: BLE001 - any failure, an interrupt too, fails it
+        return 2, "", f"AIRLOCK: the self-test failed: {exc}\n"
+    return 0, line + "\n", ""
 
 
 def _refusal(host: str, text: str) -> tuple[int, str, str]:
@@ -184,6 +300,8 @@ def _refusal(host: str, text: str) -> tuple[int, str, str]:
 
 
 def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
+    if args.self_test:
+        return _self_test(args)
     try:
         from airlock_hook_client import MAX_BYTES, resolve_timeout
 
@@ -197,6 +315,8 @@ def _decide(args: argparse.Namespace) -> tuple[int, str, str]:
         if args.serve:
             from airlock_hook_client import forward, resolve_token
 
+            # forward's timeout bounds the whole exchange with the server, not each socket
+            # operation, so a server that trickles its answer is refused in time.
             token = resolve_token(args.serve, args.token_file)
             return forward(
                 args.host, raw, args.serve, token, resolve_timeout(args.timeout), args.cwd

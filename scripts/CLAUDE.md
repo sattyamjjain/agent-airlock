@@ -63,6 +63,11 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   own venv, so nothing is skipped silently (it replaced `safety`, which ran with
   `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
   comment giving the reason and a review date.
+- `go` (1.22, stable), `rust`, `java` (17, 21) and `dotnet` (net8.0) (0.18.0): one per
+  `clients/<lang>/` client: each starts a real `airlock serve` from the checkout and runs the
+  door vectors over TCP and a Unix socket. Locally, `clients/dotnet/test-in-docker.sh` runs the
+  .NET one (SDK image pinned by digest). `codeql.yml` also scans `java-kotlin` and `csharp`
+  (`build-mode: none`).
 - `plugin-validate` (0.14.0) — `claude plugin validate --strict` on `plugins/agent-airlock`
   and the repository's marketplace, at a pinned stable `@anthropic-ai/claude-code` installed
   with a SHA-pinned `setup-node`. The other hosts' bundles have no validator; their shape is
@@ -133,7 +138,12 @@ absolute-link rule is an authoring rule.
   and (0.14.0) `plugins/agent-airlock-codex/plugin.json`,
   `plugins/agent-airlock-copilot/plugin.json` and
   `plugins/agent-airlock-gemini/gemini-extension.json`, (0.16.0) `clients/typescript/package.json`
-  and its `package-lock.json` (`npm install --package-lock-only`), `CITATION.cff` (the newest
+  and its `package-lock.json` (`npm install --package-lock-only`), (0.18.0)
+  `clients/java/pom.xml` `<version>`, `clients/dotnet/src/AgentAirlock.Client/AgentAirlock.Client.csproj`
+  `<Version>`, `clients/rust/Cargo.toml` and `Cargo.lock` (`cargo update --workspace`; `cargo
+  test --locked` fails on a stale lock), with the Go module tag `clients/go/vX.Y.Z` pushed beside
+  `vX.Y.Z` (`tests/test_jvm_dotnet_clients_0_18_0.py`, `tests/test_go_rust_clients_0_18_0.py`),
+  `CITATION.cff` (the newest
   *published* version and its CHANGELOG date: a patch bump leaves it one behind, the most
   `test_version_consistency.py` allows, and an X.Y.0 bump must cite X.Y.0), the supported
   minor line in `SECURITY.md`, the README badge (`make test-badge`) — and add a dated
@@ -165,6 +175,26 @@ absolute-link rule is an authoring rule.
   tables learn it. Run `--write` in the same PR. The gate checks that each line exists, not that
   its wording is still true, so reword a purpose when a module's crypto changes. A new crypto
   module gets its `PURPOSE` line the same way (`attest.keyring` and `cli.attest` did in 0.17.0).
+- **`gen_vex.py`** (0.18.0, stdlib only) writes `vex/<GHSA id>.openvex.json` (OpenVEX v0.2.0, one
+  fixed statement) for each GHSA row of SECURITY.md's "Fixed security issues" table. `--check` /
+  `--write`; it keeps a file's timestamp and version while its content is unchanged, and reports
+  an orphan file without deleting it. A new advisory row needs `--write` in the same PR
+  (`tests/test_trust_files_0_18_0.py`).
+- **`gen_ssdf_map.py`** (0.18.0) renders `docs/compliance/ssdf.md` from `scripts/ssdf_coverage.yaml`
+  (NIST SSDF 1.1: every task, Covered / Partly / Not covered; each evidence path must exist). It
+  imports the package's restricted YAML parser, so it needs the editable install, and it does not
+  ship. Say "maps to", never "compliant". `--check` / `--write`.
+- **`gen_frameworks_coverage.py`** (0.18.0) renders `docs/compliance/{mitre-atlas,
+  five-eyes-agentic,csa-aicm,ai-caiq-answers}.md` from
+  `src/agent_airlock/frameworks_coverage/frameworks_coverage.yaml`; `--check` / `--write`. Say
+  "maps to", never "compliant".
+- **`gen_public_api.py`** (0.18.0) renders `docs/reference/public-api.md` from
+  `agent_airlock/_api_status.py`; `--write` / `--check`
+  (`tests/test_public_api_status_0_18_0.py`).
+- **Distribution surfaces (0.18.0).** `actions/scan/` (a composite GitHub Action),
+  `.pre-commit-hooks.yaml`, `packaging/homebrew` and `packaging/conda-forge`. The two packaging
+  recipes stay on the previous release until the new one has been on PyPI for a day;
+  `tests/test_packaging_0_18_0.py` checks their sha256 against PyPI and skips offline.
 - **`export_door_vectors.py`** (0.14.0) writes `conformance/door_vectors/v1/` from the
   ToolArgSinkGuard CVE fixtures: each fixture's guard configuration is hand-written in its
   `Spec`, copied from that fixture's `tests/cves/` test, and each fixture group maps to the

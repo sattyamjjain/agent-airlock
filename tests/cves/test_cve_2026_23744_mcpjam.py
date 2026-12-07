@@ -103,3 +103,14 @@ class TestFixture:
             else:
                 # allowed — must not raise
                 cfg["check"](tool_name, addr, auth_required=auth)
+
+
+class TestAnEmptyHostBindsEveryInterface:
+    """0.18.0 review: an empty bind host is INADDR_ANY to Python's socket layer, and the
+    guard read it as not public, so `--host "" --allow-remote` bound every interface."""
+
+    @pytest.mark.parametrize("addr", ["", "[]", "   "])
+    def test_it_is_public(self, addr: str) -> None:
+        from agent_airlock.mcp_spec.bind_address_guard import _is_public_bind
+
+        assert _is_public_bind(addr)

@@ -98,3 +98,82 @@ class TestHTTPServer:
             assert "r1" in snap["runs"]
         finally:
             app.shutdown()
+
+
+class TestRequestsMeantForTheStudio:
+    """0.18.0: the studio checked no Host or Origin (a DNS-rebinding page could read it and
+    another site could post into it), read any body size and crashed on bad JSON."""
+
+    def _app(self) -> tuple[Any, int]:
+        from agent_airlock.studio import StudioApp, StudioState
+
+        app = StudioApp(StudioState(), port=0)
+        httpd, _thread = app.serve_in_thread()
+        return app, int(httpd.server_address[1])
+
+    def _request(
+        self, port: int, method: str, path: str, headers: dict[str, str], body: bytes = b""
+    ) -> int:
+        import http.client
+
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest(method, path, skip_host=True)
+        for name, value in headers.items():
+            conn.putheader(name, value)
+        if body or method == "POST":
+            conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders(body or None)
+        status = conn.getresponse().status
+        conn.close()
+        return status
+
+    def test_its_own_host_is_served_and_a_rebound_one_refused(self) -> None:
+        app, port = self._app()
+        try:
+            assert self._request(port, "GET", "/api/healthz", {"Host": f"127.0.0.1:{port}"}) == 200
+            assert self._request(port, "GET", "/api/healthz", {"Host": f"localhost:{port}"}) == 200
+            rebound = {"Host": f"attacker.example:{port}"}
+            assert self._request(port, "GET", "/api/snapshot", rebound) == 403
+        finally:
+            app.shutdown()
+
+    def test_a_cross_site_post_is_refused(self) -> None:
+        app, port = self._app()
+        try:
+            headers = {
+                "Host": f"127.0.0.1:{port}",
+                "Origin": "https://evil.example",
+                "Content-Type": "application/x-www-form-urlencoded",
+            }
+            body = b"transcript_id=x&transcript=hi"
+            assert self._request(port, "POST", "/rehearse", headers, body) == 403
+            assert app.state.runs == {}
+        finally:
+            app.shutdown()
+
+    def test_bad_json_and_oversize_bodies_are_refused(self) -> None:
+        app, port = self._app()
+        try:
+            own = {"Host": f"127.0.0.1:{port}"}
+            assert self._request(port, "POST", "/api/rehearse", own, b"{not json") == 400
+            assert self._request(port, "POST", "/api/rehearse", own, b"[1, 2]") == 400
+            big = {**own, "Content-Length": str(2 << 20)}
+            import http.client
+
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.putrequest("POST", "/api/rehearse", skip_host=True)
+            for name, value in big.items():
+                conn.putheader(name, value)
+            conn.endheaders()
+            assert conn.getresponse().status == 413
+            conn.close()
+        finally:
+            app.shutdown()
+
+    @pytest.mark.parametrize("host", ["0.0.0.0", "::", "", "[]", "  "])
+    def test_every_interface_is_refused(self, host: str) -> None:
+        from agent_airlock.studio import StudioApp, StudioState
+        from agent_airlock.studio.app import StudioServeError
+
+        with pytest.raises(StudioServeError):
+            StudioApp(StudioState(), host=host, port=0, allow_remote=True).serve()

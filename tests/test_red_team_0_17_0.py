@@ -357,3 +357,13 @@ class TestTheCommand:
         assert document["schema"] == "airlock.red_team/v1"
         assert document["gaps"] > 0
         assert any("no policy" in w for w in document["warnings"])
+
+
+def test_an_unreadable_tools_file_fails_the_run(tmp_path: Path) -> None:
+    """0.18.0: the scan loader reports a file it cannot read instead of raising, so
+    red-team checks for it (before, the raise exited 2; it must stay 2)."""
+    folder = tmp_path / "tools"
+    folder.mkdir()
+    (folder / "good.json").write_text(json.dumps({"tools": TOOLS[:1]}), encoding="utf-8")
+    (folder / "bad.json").write_bytes(b"\xff\xfe{}")
+    assert cli.main([str(folder)]) == 2

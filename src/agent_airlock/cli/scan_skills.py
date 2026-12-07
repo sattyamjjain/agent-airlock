@@ -3,9 +3,9 @@
 Reads every ``SKILL.md`` at or under a path, its frontmatter, its body and the files bundled
 beside it, and grades each skill (``agent_airlock.scan.skills``). Nothing is executed.
 
-Exit codes: 0 every skill passed, 1 warnings only (a file the scan could not read is a
-warning), 2 a skill failed, the path could not be read, or it holds more skills than
-``--max-skills``.
+Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed (a script or an
+executable the scan could not read fails it), the path could not be read, or it holds more
+skills than ``--max-skills``.
 """
 
 from __future__ import annotations
@@ -70,7 +70,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(skills_report_json(report, list(skills)), indent=2))
     elif args.output == "sarif":
         sources = [str(s.root / "SKILL.md") for s in skills]
-        print(json.dumps(to_sarif(report, version=__version__, sources=sources), indent=2))
+        sarif = to_sarif(report, version=__version__, sources=sources, result_uris=sources)
+        print(json.dumps(sarif, indent=2))
     else:
         _print_text(report, list(skills))
     return report.exit_code

@@ -76,6 +76,14 @@ vaccination in `../vaccine.py`; neither imports from here.
   returns changed arguments as `modified_arguments` (so a call the checks would strip bare
   is refused), and raises `GuardrailRaisedException` to refuse. It imports without LiteLLM
   and refuses to be built without it.
+- **`haystack` and `semantic_kernel` (0.18.0) wrap no tool.** `AirlockToolHooks` sets
+  Haystack's Agent `before_tool` / `after_tool` hooks (Haystack 3.0 removed `ToolInvoker`);
+  `AirlockKernelFilter` is a Semantic Kernel auto function invocation filter, and
+  `register(kernel, every_function=True)` adds a function invocation filter that dedupes
+  against the first. Both decide through `ToolCallGate`. Extras `[haystack]` and
+  `[semantic-kernel]` are not in `[all]` (semantic-kernel pins `pydantic<2.14` and
+  `mcp<2.0`). Neither SDK is in `_arg_walk._FRAMEWORK_DISTRIBUTIONS`, on purpose: it would
+  stop the walk of Haystack dataclasses such as `Document` passed to `@Airlock` tools.
 - **`@Airlock` enforces only the signature it is handed.** Re-tag a tool with
   `_tool_proxy.named_tool_proxy`, which carries the tool's signature (annotations resolved)
   and is async when the tool is; pass framework-injected context parameters as

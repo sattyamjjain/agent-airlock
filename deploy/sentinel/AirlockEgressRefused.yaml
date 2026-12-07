@@ -1,0 +1,35 @@
+id: 29e5c762-1eac-4bd7-a1a9-b79d94736958
+name: "agent-airlock: network egress refused"
+description: |
+  'agent-airlock refused a call because it would reach a network destination its policy
+  does not allow (block reasons network_blocked and endpoint_blocked). Repeated attempts at
+  an unlisted destination can be an agent steered toward an attacker-controlled host.
+  Reads the ASIM AgentEvent rows that `airlock audit export --format asim` writes, in the
+  custom table AirlockAgentEvents_CL.'
+severity: Medium
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - CommandAndControl
+relevantTechniques:
+  - T1071
+query: |
+  AirlockAgentEvents_CL
+  | where EventResult == "Failure" and EventResultDetails in ("network_blocked", "endpoint_blocked")
+  | summarize Refusals = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Details = make_set(EventErrorDetails, 10) by SrcAgentId, ToolName, DvcHostname, EventResultDetails
+  | extend DetailList = strcat_array(Details, " | ")
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DvcHostname
+customDetails:
+  AgentId: SrcAgentId
+  ToolName: ToolName
+  Refusals: Refusals
+  Refused: DetailList
+version: 1.0.0
+kind: Scheduled

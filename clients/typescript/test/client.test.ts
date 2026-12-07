@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,6 +39,7 @@ import {
   type CheckRequest,
   type Verdict,
 } from "../src/index.js";
+import { parseStrict, RepeatedKey } from "../src/strict-json.js";
 
 const REPO = resolve(import.meta.dirname, "..", "..", "..", "..");
 const VECTORS = join(REPO, "conformance", "door_vectors", "v1");
@@ -50,8 +51,13 @@ interface Served {
 }
 
 const running: ChildProcess[] = [];
+const stubs: Server[] = [];
 after(() => {
   for (const child of running) child.kill("SIGTERM");
+  for (const server of stubs) {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 function serve(policy: unknown, options: { tcp?: boolean } = {}): Promise<Served> {
@@ -195,6 +201,117 @@ describe("the client", () => {
     const verdict = await new AirlockClient({ url: `http://127.0.0.1:${port}` }).check(request);
     server.close();
     assert.equal(verdict.decision, "deny");
+  });
+
+  const ALLOW = '{"schema":"airlock.verdict/v1","request_id":"r","decision":"allow","input_digest":"d"}';
+
+  /** A stub that answers every check with `body`, status 200; closed when the file ends. */
+  async function answering(body: string): Promise<string> {
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
+        res.end(body);
+      });
+    });
+    stubs.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const { port } = server.address() as AddressInfo;
+    return `http://127.0.0.1:${port}`;
+  }
+
+  function refusedByTheClient(verdict: Verdict, says: RegExp): void {
+    assert.equal(verdict.decision, "deny");
+    assert.equal(verdict.rule_id, "client_error");
+    assert.equal(verdict.block_reason, "policy_indeterminate");
+    assert.equal(verdict.retryable, false);
+    assert.match(verdict.reason ?? "", /^AIRLOCK_BLOCK: .*, so the call is refused$/);
+    assert.match(verdict.reason ?? "", says);
+  }
+
+  test("an answer with a key repeated in any object is a deny", async () => {
+    const answers = [
+      '{"decision":"deny","decision":"allow","request_id":"r","input_digest":""}',
+      '{"decision":"deny","\\u0064ecision":"allow","request_id":"r","input_digest":""}',
+      '{"decision":"allow","request_id":"r","input_digest":"","updated_arguments":{"path":"a","path":"/etc/passwd"}}',
+    ];
+    for (const answer of answers) {
+      const verdict = await new AirlockClient({ url: await answering(answer) }).check(request);
+      refusedByTheClient(verdict, /not JSON \(a key repeats in one object\)/);
+    }
+  });
+
+  test("a verdict for another request is a deny", async () => {
+    const client = new AirlockClient({ url: await answering(ALLOW) });
+    const other = await client.check({ ...request, request_id: "mine" });
+    refusedByTheClient(other, /airlock serve answered for another request/);
+    assert.equal(other.request_id, "mine");
+    // A request that names no id (absent, null or empty) takes the verdict's own.
+    assert.equal((await client.check(request)).decision, "allow");
+    assert.equal((await client.check({ ...request, request_id: null })).decision, "allow");
+    assert.equal((await client.check({ ...request, request_id: "" })).decision, "allow");
+    assert.equal((await client.check({ ...request, request_id: "r" })).decision, "allow");
+  });
+
+  test("a verdict that names another schema, or a known field of the wrong type, is a deny", async () => {
+    const answers = [
+      '{"schema":"airlock.verdict/v2","request_id":"r","decision":"allow","input_digest":""}',
+      '{"schema":null,"request_id":"r","decision":"allow","input_digest":""}',
+      '{"request_id":"r","decision":"allow"}',
+      '{"request_id":null,"decision":"allow","input_digest":""}',
+      '{"request_id":"r","Decision":"allow","input_digest":""}',
+      '{"request_id":"r","decision":"maybe","input_digest":""}',
+      '{"request_id":"r","decision":"allow","input_digest":"","fix_hints":[1]}',
+      '{"request_id":"r","decision":"allow","input_digest":"","fix_hints":null}',
+      '{"request_id":"r","decision":"allow","input_digest":"","retryable":"no"}',
+      '{"request_id":"r","decision":"allow","input_digest":"","reason":7}',
+      '{"request_id":"r","decision":"allow","input_digest":"","shadow_refusals":[1]}',
+      '{"request_id":"r","decision":"allow","input_digest":"","updated_arguments":[1]}',
+      '["airlock.verdict/v1","r","allow"]',
+    ];
+    for (const answer of answers) {
+      const verdict = await new AirlockClient({ url: await answering(answer) }).check(request);
+      refusedByTheClient(verdict, /not a verdict/);
+    }
+    const later = await answering('{"request_id":"r","decision":"allow","input_digest":"","added_later":1}');
+    assert.equal((await new AirlockClient({ url: later }).check(request)).decision, "allow");
+  });
+});
+
+describe("the strict JSON reader", () => {
+  test("a key repeated in any object is refused, however it is spelled", () => {
+    for (const good of [
+      '{"a":1}',
+      '{"a":{"a":1},"b":[{"a":1},{"a":2}]}',
+      '{"a":"a","b":"a","c":["a","a"]}',
+      '{"a":"}","b":"{\\"a\\":1,\\"a\\":2}"}',
+      '{"a\\"b":1,"a\\\\":2,"a":3}',
+      '{"__proto__":1,"constructor":2}',
+      "[]",
+      " null ",
+      '"text"',
+    ]) {
+      assert.deepEqual(parseStrict(good), JSON.parse(good), good);
+    }
+    for (const repeated of [
+      '{"a":1,"a":2}',
+      '{"x":{"a":1,"a":2}}',
+      '[{"a":1,"b":2,"a":3}]',
+      '{"a":[1,{"b":1}],"a":2}',
+      '{"k":"v","x":{"k":1},"k":2}',
+      '{"a":1,"\\u0061":2}',
+      '{"a\\"":1,"a\\"":2}',
+      '{"__proto__":1,"__proto__":2}',
+      '{ "a" : 1 , "a" : 2 }',
+    ]) {
+      assert.throws(() => parseStrict(repeated), RepeatedKey, repeated);
+    }
+  });
+
+  test("anything JSON.parse refuses is refused", () => {
+    for (const bad of ['{"a":1} {"a":2}', '{"a":1', "", '{"a":1,}', "{'a':1}", '{"a":"\\x"}', "﻿{}", "NaN"]) {
+      assert.throws(() => parseStrict(bad), SyntaxError, bad);
+    }
   });
 });
 

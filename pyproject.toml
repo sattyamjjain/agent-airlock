@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-airlock"
-version = "0.17.0"
+version = "0.18.0"
 description = "A type-checker and contract layer for AI agent tool calls: in-process, Pydantic-only. Strict argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks."
 readme = "README.md"
 license = "Apache-2.0"
@@ -212,6 +212,34 @@ strands = [
 # Install with: pip install "agent-airlock[agent-framework]"
 agent-framework = [
     "agent-framework-core>=1.26,<2.0",
+]
+# agno (0.18.0): AirlockAgnoHook, an agno tool hook deciding every tool call. The floor is
+# the release it was verified on by real agent runs. Install with: pip install "agent-airlock[agno]"
+agno = [
+    "agno>=3.3.1,<4.0",
+]
+# DSPy (0.18.0): AirlockDSPyTools, guarded dspy.Tool copies for ReAct and ToolCalls.execute.
+# Install with: pip install "agent-airlock[dspy]"
+dspy = [
+    "dspy>=3.5,<4.0",
+]
+# LlamaIndex (0.18.0): AirlockLlamaIndexTools, guarded tools for the agent workflows. A 0.x
+# minor may change the tool classes, so the ceiling is the next minor.
+# Install with: pip install "agent-airlock[llama-index]"
+llama-index = [
+    "llama-index-core>=0.14.26,<0.15",
+]
+# Haystack (0.18.0): AirlockToolHooks, a before_tool and an after_tool Agent hook deciding
+# every tool call (Haystack 3.0 removed ToolInvoker). The floor is the release the adapter
+# was verified on by real agent runs. Install with: pip install "agent-airlock[haystack]"
+haystack = [
+    "haystack-ai>=3.5,<4.0",
+]
+# Semantic Kernel for Python (0.18.0): AirlockKernelFilter, an auto function invocation
+# filter deciding every function call a model makes. Not in [all]: semantic-kernel 1.47.0
+# pins pydantic<2.14 and mcp<2.0. Install with: pip install "agent-airlock[semantic-kernel]"
+semantic-kernel = [
+    "semantic-kernel>=1.47,<2.0",
 ]
 # agentgateway's remote MCP guardrail (0.16.0): `airlock ext-mcp` serves the ExtMcp gRPC
 # service. grpcio only: the messages are encoded by hand, so no protobuf runtime.
@@ -476,6 +504,16 @@ module = [
     "cedarpy.*",
     "celpy",
     "celpy.*",
+    "agno",
+    "agno.*",
+    "dspy",
+    "dspy.*",
+    "llama_index",
+    "llama_index.*",
+    "haystack",
+    "haystack.*",
+    "semantic_kernel",
+    "semantic_kernel.*",
 ]
 ignore_missing_imports = true
 

@@ -233,7 +233,7 @@ class TestGeneratorDetection:
 
     def test_is_generator_function_true(self) -> None:
         """Test detecting generator function."""
-        from agent_airlock import is_generator_function
+        from agent_airlock.streaming import is_generator_function
 
         def gen() -> Generator[int, None, None]:
             yield 1
@@ -242,7 +242,7 @@ class TestGeneratorDetection:
 
     def test_is_generator_function_false(self) -> None:
         """Test detecting non-generator function."""
-        from agent_airlock import is_generator_function
+        from agent_airlock.streaming import is_generator_function
 
         def regular() -> int:
             return 1
@@ -251,7 +251,7 @@ class TestGeneratorDetection:
 
     def test_is_async_generator_function_true(self) -> None:
         """Test detecting async generator function."""
-        from agent_airlock import is_async_generator_function
+        from agent_airlock.streaming import is_async_generator_function
 
         async def async_gen() -> AsyncGenerator[int, None]:
             yield 1
@@ -260,7 +260,7 @@ class TestGeneratorDetection:
 
     def test_is_async_generator_function_false(self) -> None:
         """Test detecting non-async-generator function."""
-        from agent_airlock import is_async_generator_function
+        from agent_airlock.streaming import is_async_generator_function
 
         async def regular() -> int:
             return 1

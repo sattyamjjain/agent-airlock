@@ -122,8 +122,10 @@ def _is_public_bind(addr: str) -> bool:
     address elsewhere (``127.0.0.1``, ``2130706433`` → loopback; ``1`` →
     ``0.0.0.1``), so this adds no false positives.
     """
-    if not addr:
-        return False
+    if not addr.strip().strip("[]").strip():
+        # 0.18.0: an empty host ("", "[]", spaces) is INADDR_ANY to Python's socket layer,
+        # every interface; until then it read as not public.
+        return True
     if addr in _PUBLIC_BIND_LITERALS:
         return True
     stripped = addr.strip("[]")

@@ -21,9 +21,9 @@ directory but `.git` is read, `node_modules` and virtualenvs included; media fil
 fonts, audio, video, PDF) are not. `--output` is `text`, `json` or `sarif` (the same SARIF
 rule catalogue as [`scan-tools`](../scan-tools.md)). `--max-skills` (default 2000) caps the
 skills in one scan: a tree holding more exits 2 and grades nothing, so a scan never passes
-on part of a tree. Exit codes: 0 every skill passed, 1 warnings only (a file the scan could
-not read is a warning), 2 a skill failed, the path could not be read, or it holds more than
-`--max-skills` skills.
+on part of a tree. Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed
+(a script or an executable the scan could not read fails it), the path could not be read,
+or it holds more than `--max-skills` skills.
 
 | Code | Grade | What it finds |
 |---|---|---|
@@ -33,7 +33,19 @@ not read is a warning), 2 a skill failed, the path could not be read, or it hold
 | SCAN015 | fail | invisible characters, an override directive ("ignore previous instructions"), or a concealment directive ("don't tell the user that you ..."). A directive in quotation marks, quoted as text to refuse, passes. |
 | SCAN016 | warn | `allowed-tools` (a list, a string, or a YAML flow list such as `[Bash, Read]`) pre-approves every shell command, an interpreter, a network fetcher or unscoped writes; or the skill registers `hooks` that run on agent events |
 | SCAN017 | fail / warn | a bundled script downloads and runs code, decodes and runs code, opens a reverse shell, installs persistence or destroys data (fail; a warning in a markdown file, which may only show the command); any file reads credentials, posts to a request-capture service or uses `sudo` (warn). `SKILL.md`'s own body and frontmatter (hook commands included) meet the same patterns, at warn |
-| SCAN018 | fail / warn | a symlink out of the skill (fail); a native binary, compiled Python (`.pyc`), a body link outside the skill root, a file not read (over 1 MB, not UTF-8, unreadable), or more than 5,000 bundled files, past which the rest are not read (warn). A file that starts with a binary's magic bytes but decodes as text is read as text |
+| SCAN018 | fail / warn | a symlink out of the skill (fail); a native binary, compiled Python (`.pyc`) or a body link outside the skill root (warn). A file not read (over 1 MB, not UTF-8, unreadable) or more than 5,000 bundled files, past which the rest are not read: a fail when an unread file is a script or an executable, else a warn (see below). A file that starts with a binary's magic bytes but decodes as text is read as text |
+
+### A file the scan could not read
+
+Since 0.18.0 an unread bundled file fails the skill when any of these marks it as a script or
+an executable an agent could run: its suffix (`.sh`, `.bash`, `.zsh`, `.ksh`, `.fish`, `.py`,
+`.pyw`, `.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`, `.rb`, `.pl`, `.php`, `.lua`, `.ps1`,
+`.psm1`, `.bat`, `.cmd`, `.vbs`, in any case), a `#!` first line, or, for a regular file, an
+execute bit. Any other unread file is a warning. Past the 5,000-file limit nothing is read,
+so the rest of the skill is judged by name and mode alone: one script among those files fails
+it, so padding a skill with harmless files does not hide the script after them. Before
+0.18.0 every unread file was a warning, which `scan-skills` reports as exit 1 and the
+[GitHub Action](../distribution/github-action.md)'s default `fail-on: fail` passes.
 
 ## What it is and is not
 
