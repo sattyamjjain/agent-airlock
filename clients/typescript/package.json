@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@openai/agents-core": "0.23.1",
-    "@types/node": "22.10.2",
-    "typescript": "5.7.2"
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
   }
 }
