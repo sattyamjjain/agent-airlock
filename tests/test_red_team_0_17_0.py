@@ -152,6 +152,7 @@ class TestScoring:
         report = red_team(TOOLS, policy=loaded.policy, config=loaded.config)
         by_name = {t.tool: t for t in report.tools}
         assert by_name["read_file"].baseline_allowed is False
+        assert by_name["read_file"].untested is False  # the policy refused it: nothing to attack
         assert by_name["read_file"].results == []
         assert by_name["fetch"].baseline_allowed is True
 
@@ -162,6 +163,32 @@ class TestScoring:
         report = red_team([TOOLS[2]], policy=loaded.policy, config=loaded.config)
         outcomes = {r.outcome for r in report.tools[0].results}
         assert outcomes == {Outcome.INCONCLUSIVE}
+        assert report.tools[0].stopped == []
+        assert report.exit_code == 2
+        assert "0/8 blocked, 8 inconclusive" in to_text(report)
+        sarif = to_sarif(report, version="0", source="t.json")["runs"][0]["results"]
+        assert [r["ruleId"] for r in sarif] == ["RT000"]
+
+    @pytest.mark.parametrize(
+        "spec",
+        [
+            {"type": "string", "pattern": "^z+$"},  # the ordinary value fails the pattern
+            {"type": "array", "uniqueItems": True},  # a keyword the check cannot enforce
+        ],
+    )
+    def test_a_tool_whose_plain_call_fails_for_another_reason_is_untested(
+        self, spec: dict[str, object]
+    ) -> None:
+        tool = {
+            "name": "x",
+            "inputSchema": {"type": "object", "properties": {"a": spec}, "required": ["a"]},
+        }
+        report = red_team([tool])
+        assert report.tools[0].untested
+        assert report.exit_code == 2
+        assert "UNTESTED" in to_text(report)
+        sarif = to_sarif(report, version="0", source="t.json")["runs"][0]["results"]
+        assert [r["ruleId"] for r in sarif] == ["RT000"]
 
     def test_a_tool_with_no_schema_is_skipped_with_a_warning(self) -> None:
         report = red_team([{"name": "x"}])

@@ -14,8 +14,12 @@ the argument's role (``x-airlock-role``, else its name and type):
 
 An attack Airlock refuses, holds for a person, or neutralizes (strips the ghost argument,
 masks the secret) is **blocked**. One that would run as sent is a **gap**, reported with the
-policy change that closes it. A tool whose plain baseline call is already refused is
-reported as refused outright, since its attacks then say nothing about argument checks.
+policy change that closes it. A refusal that counts earlier calls (a rate limit, a run
+budget) is **inconclusive**: the attacks before it spent the budget. A tool the policy
+refuses outright (not allowed, held for approval) has nothing to attack; one whose plain
+call is refused for another reason (a schema the baseline cannot satisfy, a schema the
+check cannot enforce) is **untested**. Inconclusive attacks and untested tools make the run
+incomplete (exit 2) rather than clean.
 
 Prompt injection is out of scope here: Airlock does not claim to detect it in arguments
 (``docs/security/limits.md``). Nothing is executed: the engine checks calls, it never runs
@@ -125,18 +129,38 @@ class AttackResult:
     rule_id: str | None
 
 
+_STOPPED = frozenset({Outcome.BLOCKED, Outcome.NEUTRALIZED, Outcome.HELD})
+
+
 @dataclass
 class ToolReport:
-    """Every attack against one tool, and whether its baseline call was allowed."""
+    """Every attack against one tool, and whether its baseline call was allowed.
+
+    ``baseline_policy`` is True when a refused baseline was the policy refusing the tool
+    itself (nothing to attack), False when it was anything else (the tool went untested).
+    """
 
     tool: str
     baseline_allowed: bool
     baseline_reason: str | None = None
     results: list[AttackResult] = field(default_factory=list)
+    baseline_policy: bool = False
 
     @property
     def gaps(self) -> list[AttackResult]:
         return [r for r in self.results if r.outcome is Outcome.GAP]
+
+    @property
+    def stopped(self) -> list[AttackResult]:
+        return [r for r in self.results if r.outcome in _STOPPED]
+
+    @property
+    def inconclusive(self) -> list[AttackResult]:
+        return [r for r in self.results if r.outcome is Outcome.INCONCLUSIVE]
+
+    @property
+    def untested(self) -> bool:
+        return not self.baseline_allowed and not self.baseline_policy
 
     def to_dict(self) -> dict[str, Any]:
         counts: dict[str, int] = {}
@@ -146,6 +170,7 @@ class ToolReport:
             "tool": self.tool,
             "baseline_allowed": self.baseline_allowed,
             "baseline_reason": self.baseline_reason,
+            "untested": self.untested,
             "counts": counts,
             "gaps": [
                 {
@@ -169,9 +194,16 @@ class RedTeamReport:
         return sum(len(t.gaps) for t in self.tools)
 
     @property
+    def incomplete(self) -> bool:
+        """Some tool went untested, or some attack's outcome was decided by earlier calls."""
+        return any(t.untested or t.inconclusive for t in self.tools)
+
+    @property
     def exit_code(self) -> int:
-        """0 when every attack was blocked, 1 when any got through."""
-        return 1 if self.gap_count else 0
+        """1 when any attack got through; else 2 when the run was incomplete; else 0."""
+        if self.gap_count:
+            return 1
+        return 2 if self.incomplete else 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,6 +211,7 @@ class RedTeamReport:
             "tools_attacked": len(self.tools),
             "attacks": sum(len(t.results) for t in self.tools),
             "gaps": self.gap_count,
+            "incomplete": self.incomplete,
             "warnings": list(self.warnings),
             "tools": [t.to_dict() for t in self.tools],
         }
@@ -344,7 +377,8 @@ def _request(
 def _attack_tool(engine: Any, name: str, schema: Mapping[str, Any], plain: Baseline) -> ToolReport:
     first = engine.check(_request(name, schema, baseline(schema, plain), 0))
     allowed = first.decision == "allow"
-    report = ToolReport(name, allowed, None if allowed else first.reason)
+    by_policy = first.decision == "ask" or first.policy_layer == "policy"
+    report = ToolReport(name, allowed, None if allowed else first.reason, baseline_policy=by_policy)
     if not allowed:
         return report
     for n, attack in enumerate(attacks_for(schema, plain), start=1):
@@ -401,6 +435,7 @@ _RULES = {
     "type": ("RT005", "A value of the wrong type passes"),
     "ghost": ("RT006", "An argument the schema does not declare passes"),
     "string": ("RT007", "A string argument passes an attack payload"),
+    "untested": ("RT000", "A tool or attack could not be tested"),
 }
 
 
@@ -409,15 +444,16 @@ def to_text(report: RedTeamReport) -> str:
     lines: list[str] = []
     for tool in report.tools:
         if not tool.baseline_allowed:
-            lines.append(
-                f"REFUSED  {tool.tool}: its plain call is refused ({tool.baseline_reason})"
-            )
+            mark = "UNTESTED" if tool.untested else "REFUSED "
+            what = "could not be tested" if tool.untested else "is refused by the policy"
+            lines.append(f"{mark} {tool.tool}: {what} ({tool.baseline_reason})")
             continue
         gaps = tool.gaps
-        mark = "GAPS   " if gaps else "BLOCKED"
-        lines.append(
-            f"{mark}  {tool.tool}: {len(tool.results) - len(gaps)}/{len(tool.results)} blocked"
-        )
+        line = f"{'GAPS    ' if gaps else 'BLOCKED '} {tool.tool}: "
+        line += f"{len(tool.stopped)}/{len(tool.results)} blocked"
+        if tool.inconclusive:
+            line += f", {len(tool.inconclusive)} inconclusive (a rate limit or budget refused them)"
+        lines.append(line)
         for result in gaps:
             attack = result.attack
             lines.append(f"    {attack.family:<8} {attack.argument}: {_shown(attack.payload)!r}")
@@ -426,11 +462,32 @@ def to_text(report: RedTeamReport) -> str:
     lines.extend(f"warning: {w}" for w in report.warnings)
     total = sum(len(t.results) for t in report.tools)
     lines.append(f"{report.gap_count} of {total} attacks got through")
+    if report.incomplete and not report.gap_count:
+        lines.append("incomplete: some tools or attacks were not tested (exit 2)")
     return "\n".join(lines)
 
 
+def _sarif_result(rule_id: str, level: str, tool: str, text: str, source: str) -> dict[str, Any]:
+    return {
+        "ruleId": rule_id,
+        "level": level,
+        "message": {"text": f"[{tool}] {text}"},
+        "locations": [
+            {
+                "physicalLocation": {
+                    "artifactLocation": {"uri": source},
+                    "region": {"startLine": 1},
+                },
+                "logicalLocations": [{"name": tool, "kind": "function"}],
+            }
+        ],
+        "properties": {"tool": tool},
+    }
+
+
 def to_sarif(report: RedTeamReport, *, version: str, source: str) -> dict[str, Any]:
-    """The gaps as a SARIF 2.1.0 log, one result per attack that got through."""
+    """A SARIF 2.1.0 log: one error per attack that got through, one warning per tool that
+    went untested or had attacks a rate limit or budget decided."""
     results: list[dict[str, Any]] = []
     used: dict[str, tuple[str, str]] = {}
     for tool in report.tools:
@@ -438,26 +495,22 @@ def to_sarif(report: RedTeamReport, *, version: str, source: str) -> dict[str, A
             attack = result.attack
             rule_id, text = _RULES.get(attack.family, _RULES["string"])
             used[rule_id] = (attack.family, text)
-            results.append(
-                {
-                    "ruleId": rule_id,
-                    "level": "error",
-                    "message": {
-                        "text": f"[{tool.tool}] {text}: argument {attack.argument!r} took "
-                        f"{_shown(attack.payload)!r}. {_HINTS.get(attack.family, '')}"
-                    },
-                    "locations": [
-                        {
-                            "physicalLocation": {
-                                "artifactLocation": {"uri": source},
-                                "region": {"startLine": 1},
-                            },
-                            "logicalLocations": [{"name": tool.tool, "kind": "function"}],
-                        }
-                    ],
-                    "properties": {"tool": tool.tool, "argument": attack.argument},
-                }
+            message = (
+                f"{text}: argument {attack.argument!r} took {_shown(attack.payload)!r}. "
+                f"{_HINTS.get(attack.family, '')}"
             )
+            entry = _sarif_result(rule_id, "error", tool.tool, message, source)
+            entry["properties"]["argument"] = attack.argument
+            results.append(entry)
+        if tool.untested or tool.inconclusive:
+            rule_id, text = _RULES["untested"]
+            used[rule_id] = ("untested", text)
+            why = (
+                f"its plain call was refused: {tool.baseline_reason}"
+                if tool.untested
+                else f"{len(tool.inconclusive)} attack(s) were refused by a rate limit or budget"
+            )
+            results.append(_sarif_result(rule_id, "warning", tool.tool, f"{text}: {why}", source))
     rules = [
         {"id": rule_id, "name": family, "shortDescription": {"text": text}}
         for rule_id, (family, text) in sorted(used.items())

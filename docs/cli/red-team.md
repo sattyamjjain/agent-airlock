@@ -19,17 +19,21 @@ GAPS     fetch: 9/12 blocked
 |---|---|
 | `path` | a tool-definition JSON file, or a directory of MCP configs |
 | `--policy FILE` | the policy file to attack (default `$AIRLOCK_POLICY_FILE`); without one, only Airlock's defaults are attacked, and the report says so |
-| `--output` | `text` (default), `json` (`airlock.red_team/v1`) or `sarif` (one result per attack that got through, rules `RT001` to `RT007`) |
+| `--output` | `text` (default), `json` (`airlock.red_team/v1`) or `sarif` (one result per attack that got through, rules `RT001` to `RT007` for gaps, `RT000` for what could not be tested) |
 
-Exit codes: 0 when every attack was blocked, 1 when any got through, 2 when the tools or
-the policy could not be read.
+Exit codes: 0 when every attack was blocked, 1 when any got through, 2 when the run is
+incomplete: the tools or the policy could not be read, a tool could not be tested, or a rate
+limit or budget decided some attacks. A clean run exits 0 only when every attack was
+actually tried and stopped.
 
 ## What it sends
 
 Each tool first gets a plain call: every required argument with an ordinary value, a path
-under the policy's first allowed root and a host its network policy allows. A tool whose
-plain call is already refused is reported as refused outright, since its attacks would say
-nothing about argument checks. Then each attack changes one argument, chosen by the
+under the policy's first allowed root and a host its network policy allows. A tool the
+policy refuses outright (not allowed, or held for approval on every call) is reported as
+`REFUSED`: there is nothing to attack. A tool whose plain call is refused for any other
+reason (a `pattern` the ordinary value does not match, a schema keyword the check cannot
+enforce) is `UNTESTED`, and the run exits 2. Then each attack changes one argument, chosen by the
 argument's role (`x-airlock-role`, else its name):
 
 | Family | Argument | Payloads |
@@ -45,7 +49,8 @@ An attack Airlock refuses or holds for a person is **blocked**; one it neutraliz
 ghost argument stripped, the secret masked) counts as blocked too. One that would run as
 sent is a **gap**, and the report names the policy change that closes it. A refusal that
 comes from counting earlier calls (a rate limit, a run budget) is **inconclusive**, since the
-attacks before it spent the budget.
+attacks before it spent the budget; it is never counted as blocked, and SARIF reports it
+under `RT000` with untested tools.
 
 Reports cut every secret payload to its first six characters.
 

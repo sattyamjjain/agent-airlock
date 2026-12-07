@@ -4,8 +4,9 @@ Loads tool definitions the way ``airlock scan-tools`` does (a JSON file or a dir
 MCP configs), sends each tool attack calls through the decision every door uses, and
 reports the attacks that would run as sent. Nothing is executed.
 
-Exit codes: 0 every attack was blocked, 1 at least one got through, 2 the tools or the
-policy could not be read.
+Exit codes: 0 every attack was blocked, 1 at least one got through, 2 the run is
+incomplete (the tools or the policy could not be read, a tool could not be tested, or a
+rate limit or budget decided some attacks).
 """
 
 from __future__ import annotations
