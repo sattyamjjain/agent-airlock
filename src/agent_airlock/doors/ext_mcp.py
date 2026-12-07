@@ -196,15 +196,22 @@ def decode_result(data: bytes) -> dict[str, Any]:
     Raises:
         ProtobufError: ``data`` is not such a message.
     """
-    for number, _, value in _fields(data):
+    for number, wire, value in _fields(data):
         if number == 1:
             return {"pass": True}  # nosec B105 - ExtMcp's ``pass`` result field, not a password
         if number == 2:
-            return {"mutated": json.loads(value)}
+            try:
+                return {"mutated": json.loads(_text(value, "mutated"))}
+            except json.JSONDecodeError as exc:
+                raise ProtobufError("mutated is not JSON") from exc
         if number == 3:
+            if wire != 2:
+                raise ProtobufError("error is not length-delimited")
             error: dict[str, Any] = {"code": 0, "reason": ""}
-            for inner, _, item in _fields(value):
+            for inner, inner_wire, item in _fields(value):
                 if inner == 1:
+                    if inner_wire != 0:
+                        raise ProtobufError("error code is not a varint")
                     error["code"] = item
                 elif inner == 2:
                     error["reason"] = _text(item, "reason")
