@@ -75,6 +75,42 @@ _RULES: dict[str, tuple[str, str, str]] = {
         "Tool schema uses a construct the contract checker cannot soundly bound.",
         "error",
     ),
+    # Agent Skills (airlock scan-skills, 0.17.0).
+    "SCAN012": (
+        "skill-missing-frontmatter",
+        "SKILL.md has no frontmatter, name or description.",
+        "error",
+    ),
+    "SCAN013": (
+        "skill-field-out-of-spec",
+        "A SKILL.md field breaks the Agent Skills spec's limits.",
+        "warning",
+    ),
+    "SCAN014": (
+        "skill-yaml-features",
+        "Skill frontmatter uses YAML anchors, aliases, tags or merge keys.",
+        "error",
+    ),
+    "SCAN015": (
+        "skill-hidden-instructions",
+        "SKILL.md hides characters or carries an override or concealment directive.",
+        "error",
+    ),
+    "SCAN016": (
+        "skill-pre-approved-tools",
+        "The skill pre-approves broad tool access or registers hooks.",
+        "warning",
+    ),
+    "SCAN017": (
+        "skill-risky-script",
+        "A bundled file downloads, decodes or runs code, persists, destroys data or reads secrets.",
+        "error",
+    ),
+    "SCAN018": (
+        "skill-escapes-root",
+        "The skill links outside its root, ships a symlink out of it, or a native binary.",
+        "error",
+    ),
 }
 
 

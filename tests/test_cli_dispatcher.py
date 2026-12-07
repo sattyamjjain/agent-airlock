@@ -31,6 +31,7 @@ from agent_airlock.cli import __main__ as dispatcher
 EXPECTED: dict[str, str] = {
     "scan-tools": "scan_tools",
     "red-team": "red_team",
+    "scan-skills": "scan_skills",
     "check": "check",
     "serve": "serve",
     "hook": "hook",

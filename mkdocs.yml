@@ -231,6 +231,7 @@ nav:
   - CLI:
     - Check: cli/check.md
     - Red team: cli/red-team.md
+    - Scan skills: cli/scan-skills.md
     - Serve: cli/serve.md
     - Hook: cli/hook.md
     - Run: cli/run.md
