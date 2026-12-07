@@ -127,6 +127,7 @@ where it plugs in instead.
 | `openclaw_cve_2026_53820_defaults` | spawn | no | call `bundle['check'](command)` before a session spawns a process |
 | `owasp_mcp_top_10_2026_policy` | policy | no | a whole SecurityPolicy: pass it as `@Airlock(policy=...)`, `narrow()` it per agent |
 | `ox_mcp_supply_chain_2026_04_defaults` | manifest | no | run `bundle['destructive_tool_check']` and `bundle['eval_token_check']` on the tool list; its other checks go where the server fetches, spawns or answers |
+| `quarantine_defaults` | call | yes |  |
 | `readonly_sql_tool_args_2026_125322_defaults` | call | yes |  |
 | `reflection_sink_defaults` | call | yes |  |
 | `semantic_kernel_filter_eval_rce_2026_25592_26030_defaults` | call | yes |  |
@@ -142,4 +143,4 @@ where it plugs in instead.
 | `untrusted_tool_output_defaults` | output | no | set `AirlockConfig(output_trust_guard=bundle['guard'])` |
 | `windsurf_cve_2026_30615_defaults` | config | no | call `bundle['audit'](path, old_sha256, new_content)` when an mcp.json changes |
 
-88 presets (call 23, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 23 attach to a policy.
+89 presets (call 24, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 24 attach to a policy.

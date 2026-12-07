@@ -39,6 +39,7 @@ _COMMANDS: dict[str, tuple[str, str]] = {
         "scan_skills",
         "Check Agent Skills (SKILL.md) for hidden instructions and risky scripts.",
     ),
+    "quarantine": ("quarantine", "Quarantine an agent, run or tool until a person releases it."),
     "check": ("check", "Decide one tool call: an airlock.check/v1 request in, a verdict out."),
     "doctor": ("doctor", "Scan a codebase for unprotected tools and unsafe patterns."),
     "serve": ("serve", "Serve tool-call decisions over loopback HTTP or a Unix socket."),

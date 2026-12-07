@@ -7549,6 +7549,24 @@ def ap2_mandate_defaults(
     return PresetBundle(data, preset_id="ap2_mandate", guards=_bind("ap2_mandate", guard))
 
 
+@preset(surface="call", attaches=True)
+def quarantine_defaults(*, store_path: str | None = None) -> PresetBundle:
+    """Refuse every call from a quarantined agent or run, or to a quarantined tool (0.17.0,
+    OWASP ASI10). ``store_path`` is a SQLite file ``airlock quarantine`` writes and every
+    process reads; without one the store lives in this process. See
+    :mod:`agent_airlock.quarantine`."""
+    from .quarantine import QuarantineGuard, QuarantineStore
+
+    guard = QuarantineGuard(store=QuarantineStore(store_path))
+    data = {
+        "preset_id": "quarantine",
+        "severity": "critical",
+        "default_action": "deny",
+        "guard": guard,
+    }
+    return PresetBundle(data, preset_id="quarantine", guards=_bind("quarantine", guard))
+
+
 __all__ = [
     "PRESET_SURFACES",
     "PresetBuildError",
@@ -7716,4 +7734,5 @@ __all__ = [
     "memory_write_defaults",
     "egress_volume_defaults",
     "ap2_mandate_defaults",
+    "quarantine_defaults",
 ]
