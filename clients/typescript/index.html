@@ -2165,6 +2165,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#openai-agents-sdk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenAI Agents SDK
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#install" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5805,6 +5816,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../security/code-scanning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code scanning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../security/detour-hijacking/" class="md-nav__link">
         
   
@@ -5998,6 +6037,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#openai-agents-sdk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenAI Agents SDK
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#install" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6031,7 +6081,7 @@
 <h1 id="typescript-client">TypeScript client<a class="headerlink" href="#typescript-client" title="Permanent link">&para;</a></h1>
 <p><code>@agent-airlock/client</code> (in <code>clients/typescript/</code>) asks a running
 <a href="../../doors/serve/"><code>airlock serve</code></a> whether a tool call may run, from TypeScript, and
-guards Vercel AI SDK tools with it. Its types are generated from the Python package's
+guards Vercel AI SDK and OpenAI Agents SDK tools with it. Its types are generated from the Python package's
 wire schemas (<code>scripts/gen_ts_types.py</code>), and its tests run every shared
 <a href="../../doors/hooks/#door-vectors">door vector</a> through a real <code>airlock serve</code>, so the
 client reads exactly the verdicts the Python decision gives.</p>
@@ -6077,6 +6127,38 @@ all come back as a <code>deny</code>, never as an exception and never as an allo
 <code>jsonSchema()</code> and <code>zodSchema()</code> produce), or from the <code>schemaOf</code> option; a tool with neither
 is refused when it is wrapped, not run unchecked. An <code>ask</code> verdict is refused: the guard has
 no person to ask.</p>
+<h2 id="openai-agents-sdk">OpenAI Agents SDK<a class="headerlink" href="#openai-agents-sdk" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Agent</span><span class="p">,</span><span class="w"> </span><span class="nx">MCPServerStdio</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@openai/agents"</span><span class="p">;</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">AirlockClient</span><span class="p">,</span><span class="w"> </span><span class="nx">airlockToolInputGuardrail</span><span class="p">,</span><span class="w"> </span><span class="nx">guardFunctionTools</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">"@agent-airlock/client"</span><span class="p">;</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="kd">const</span><span class="w"> </span><span class="nx">airlock</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">AirlockClient</span><span class="p">();</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="c1">// Function tools: Airlock checks each call before invoke, against the tool's parameters</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="kd">const</span><span class="w"> </span><span class="nx">agent</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">Agent</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">"ops"</span><span class="p">,</span><span class="w"> </span><span class="nx">tools</span><span class="o">:</span><span class="w"> </span><span class="kt">guardFunctionTools</span><span class="p">([</span><span class="nx">readFile</span><span class="p">,</span><span class="w"> </span><span class="nx">deploy</span><span class="p">],</span><span class="w"> </span><span class="nx">airlock</span><span class="p">)</span><span class="w"> </span><span class="p">});</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="c1">// Tools from an MCP server: the same check as a tool input guardrail</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="kd">const</span><span class="w"> </span><span class="nx">server</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">MCPServerStdio</span><span class="p">({</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">  </span><span class="nx">fullCommand</span><span class="o">:</span><span class="w"> </span><span class="s2">"npx -y @modelcontextprotocol/server-filesystem ./data"</span><span class="p">,</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">  </span><span class="nx">toolInputGuardrails</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="nx">airlockToolInputGuardrail</span><span class="p">(</span><span class="nx">airlock</span><span class="p">)],</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="p">});</span>
+</code></pre></div>
+<p><code>guardFunctionTools</code> wraps each function tool's <code>invoke</code>: a refusal becomes the tool's output
+and the tool does not run, and arguments the checks changed (a stripped ghost argument, a
+masked secret) are what the tool receives. Hosted tools run at the model provider, out of
+Airlock's sight, and pass through; a tool that runs locally but is not a function tool
+(computer, shell, apply_patch) is refused when it is wrapped.</p>
+<p>A tool input guardrail can only allow or reject a call, so <code>airlockToolInputGuardrail</code>
+refuses a call whose arguments Airlock would change. It reads the tool's schema from the
+agent's tools, or from its <code>schemaOf</code> option. The SDK opens every MCP schema it converts
+(<code>additionalProperties: true</code> unless <code>convertSchemasToStrict</code>), so a schema read from the
+agent's tools is closed before the check; the first schema seen for a tool is pinned, and a
+later, different one is refused. Tools are matched by namespace and name, a name two tools
+share is refused, and a namespaced tool is checked under its qualified name (<code>fs.read</code>).</p>
+<p>Both forms check exactly what the tool receives: the arguments are parsed once, a number
+JSON cannot carry (<code>1e400</code>) is refused, and the tool gets the checked value re-serialized,
+never the model's raw string. A run cancelled while Airlock answered does not run the tool. Checked against <code>@openai/agents-core</code> 0.23.1:
+the tests run a real agent, with a scripted model, against a real <code>airlock serve</code>, both
+with the wrapped tools and with the guardrail on a function tool.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p>The package is published as <code>@agent-airlock/client</code> once the npm organization exists;
 until then, build it from the repository (<code>npm ci &amp;&amp; npm run build</code> in <code>clients/typescript</code>).
