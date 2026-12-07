@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -405,13 +406,60 @@ class AuditLogger:
 
         self._write_record(record)
 
+    def set_retention(
+        self,
+        *,
+        max_bytes: int | None,
+        backups: int = 5,
+        retention_days: float | None = None,
+    ) -> None:
+        """Rotate this log at ``max_bytes`` into ``<log>.1`` .. ``<log>.<backups>`` and delete
+        rotated files older than ``retention_days`` (0.17.0, AIUC-1 E015.3).
+
+        One process should own a log file it rotates; across processes, rotate with an
+        external tool (logrotate) instead.
+
+        Raises:
+            ValueError: ``max_bytes`` or ``backups`` below 1, or ``retention_days`` not positive.
+        """
+        if max_bytes is not None and max_bytes < 1:
+            raise ValueError("audit max_bytes must be at least 1")
+        if backups < 1:
+            raise ValueError("audit backup count must be at least 1")
+        if retention_days is not None and retention_days <= 0:
+            raise ValueError("audit retention_days must be positive")
+        self._rotation = (max_bytes, backups, retention_days)
+
+    def _rotate_if_due(self) -> None:
+        """Called under ``_file_lock`` before a write."""
+        rotation = getattr(self, "_rotation", None)
+        if rotation is None or self.path is None:
+            return
+        max_bytes, backups, retention_days = rotation
+        if max_bytes is not None and self.path.exists() and self.path.stat().st_size >= max_bytes:
+            for index in range(backups, 0, -1):
+                older = self.path.with_name(f"{self.path.name}.{index}")
+                if index == backups:
+                    older.unlink(missing_ok=True)
+                elif older.exists():
+                    older.rename(self.path.with_name(f"{self.path.name}.{index + 1}"))
+            self.path.rename(self.path.with_name(f"{self.path.name}.1"))
+            self._write_header()
+        if retention_days is not None:
+            cutoff = time.time() - retention_days * 86_400
+            for rotated in self.path.parent.glob(f"{self.path.name}.*"):
+                if rotated.name.rsplit(".", 1)[-1].isdigit() and rotated.stat().st_mtime < cutoff:
+                    rotated.unlink(missing_ok=True)
+
     def _write_record(self, record: AuditRecord) -> None:
         """Thread-safe write of a record to the log file."""
         if self.path is None:
             return
         try:
-            with self._file_lock, open(self.path, "a", encoding="utf-8") as f:
-                f.write(record.to_json() + "\n")
+            with self._file_lock:
+                self._rotate_if_due()
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(record.to_json() + "\n")
         except OSError as e:
             # Log failure but don't crash the tool call
             logger.error(

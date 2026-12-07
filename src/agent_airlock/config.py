@@ -199,6 +199,12 @@ class AirlockConfig:
     # results, the tool's return type, confidentiality markers. A result it refuses is
     # withheld (block_reason output_refused). See :mod:`agent_airlock.output_policy`.
     output_policy: OutputPolicy | None = None
+    # 0.17.0 (AIUC-1 E015.3) — rotate the audit log at audit_max_bytes into
+    # <log>.1 .. <log>.<audit_backup_count>, and delete rotated files older than
+    # audit_retention_days. Unset, the log grows and nothing expires (as before).
+    audit_max_bytes: int | None = None
+    audit_backup_count: int = 5
+    audit_retention_days: float | None = None
     # V0.10.29 — remove the HTML elements a person cannot see (inline-styled out of view,
     # the ``hidden`` attribute, comments) from a string result before it is masked, so
     # instructions hidden in a fetched page do not reach the model. Applied with
@@ -451,6 +457,9 @@ class AirlockConfig:
             # V0.3.0 nested config sections
             "filesystem",
             "output_policy",  # 0.17.0
+            "audit_max_bytes",  # 0.17.0
+            "audit_backup_count",  # 0.17.0
+            "audit_retention_days",  # 0.17.0
             "network",
             "honeypot",
             # V0.4.0 nested config sections
@@ -517,9 +526,16 @@ class AirlockConfig:
             "max_output_chars",
             "sandbox_timeout",
             "sandbox_pool_size",
+            "audit_max_bytes",
+            "audit_backup_count",
         ):
             if key in data:
                 result[key] = _toml_int(key, data[key])
+        if "audit_retention_days" in data:
+            days = data["audit_retention_days"]
+            if isinstance(days, bool) or not isinstance(days, int | float) or days <= 0:
+                raise ValueError("airlock.toml: audit_retention_days must be a positive number")
+            result["audit_retention_days"] = float(days)
 
         # String fields
         if "e2b_api_key" in data:

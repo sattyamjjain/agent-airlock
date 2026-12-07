@@ -2383,6 +2383,12 @@ class Airlock:
             self.config.audit_log_path if self.config.enable_audit_log else None,
             self.config.enable_audit_log,
         )
+        if self.config.audit_max_bytes is not None or self.config.audit_retention_days:
+            audit_logger.set_retention(
+                max_bytes=self.config.audit_max_bytes,
+                backups=self.config.audit_backup_count,
+                retention_days=self.config.audit_retention_days,
+            )
 
         def _audit_honeypot(
             func_name: str,
