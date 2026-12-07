@@ -55,6 +55,7 @@ where it plugs in instead.
 |---|---|---|---|
 | `agent_capability_default_caps` | config | no | build a CapabilityCapEngine from `bundle['rules_config']` |
 | `agent_commerce_default_caps` | config | no | gate each purchase with `bundle['caps'].check_and_debit()` |
+| `ap2_mandate_defaults` | call | yes |  |
 | `apply_india_dpdp_2023` | policy | no | pass .policy and .config to `@Airlock(policy=..., config=...)` |
 | `archived_mcp_server_advisory_defaults` | manifest | no | call `bundle['check'](tool_manifest)` on each manifest before registering it |
 | `argument_secret_defaults` | call | yes |  |
@@ -66,9 +67,11 @@ where it plugs in instead.
 | `code_sandbox_bridge_defaults` | call | yes | also set `AirlockConfig(startup_hook_check='warn')` (`bundle['recommended_config']`) |
 | `codebase_mcp_cve_2026_5023_defaults` | spawn | no | call `bundle['check'](tool_name, argv)` before the server spawns RepoMix |
 | `codegen_delimiter_injection_guard_defaults` | call | yes |  |
+| `computer_use_defaults` | call | yes |  |
 | `context7_contextcrush_cve_2026_75130_defaults` | output | no | pass `bundle['policy']` and `bundle['airlock_config']` to @Airlock, and call `bundle['check_served_content']` on fetched docs before the model reads them |
 | `copilot_agent_cnc_2026_04` | output | no | call `bundle['guard'].sanitize()` on each PR field in `bundle['fields_in_scope']` before the CI agent reads it |
 | `dns_rebinding_safe_url_defaults` | call | yes | call `bundle['guard'].resolve_and_pin(url)` where the tool connects |
+| `egress_volume_defaults` | call | yes |  |
 | `eu_ai_act_article_15_policy` | policy | no | a whole SecurityPolicy: pass it as `@Airlock(policy=...)`, `narrow()` it per agent |
 | `flowise_cve_2025_59528_defaults` | manifest | no | call `bundle['check'](tools)` before the tools are registered |
 | `flowise_mcp_stdio_guard_2026_defaults` | call | yes |  |
@@ -109,6 +112,7 @@ where it plugs in instead.
 | `mcp_tool_definition_pin_defaults` | manifest | no | pass `bundle['guard']` to `create_secure_mcp_server(pin_guard=...)`, or call `bundle['check_listing'](tools)` on each tools/list |
 | `mcpjam_cve_2026_23744_defaults` | config | no | call `bundle['check'](tool_name, bind_address)` before the server binds |
 | `mcpwn_cve_2026_33032_defaults` | manifest | no | call `bundle['check'](tools)` on the server's tool list before registering it |
+| `memory_write_defaults` | call | yes |  |
 | `metis_inspired_corpus_block_rate_regression_defaults_2026_05_18` | config | no | a CI regression budget for MetisInspiredCorpusBlockRateGuard; it checks no call |
 | `mex_gov_2026_policy` | policy | no | a whole SecurityPolicy: pass it as `@Airlock(policy=...)`, `narrow()` it per agent |
 | `mobile_mcp_intent_guard_2026_05` | call | yes | also pass `bundle['airlock_config']` to `@Airlock(config=...)` |
@@ -138,4 +142,4 @@ where it plugs in instead.
 | `untrusted_tool_output_defaults` | output | no | set `AirlockConfig(output_trust_guard=bundle['guard'])` |
 | `windsurf_cve_2026_30615_defaults` | config | no | call `bundle['audit'](path, old_sha256, new_content)` when an mcp.json changes |
 
-84 presets (call 19, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 19 attach to a policy.
+88 presets (call 23, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 23 attach to a policy.

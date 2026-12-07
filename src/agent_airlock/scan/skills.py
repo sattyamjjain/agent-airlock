@@ -39,7 +39,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .._text_fold import _invisible, _visible
+from .._risky_text import CONCEAL, OVERRIDE, SCRIPT_FAIL, SCRIPT_WARN, invisible_count, quoted
+from .._text_fold import _visible
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
 __all__ = ["Skill", "load_skills", "scan_skill", "scan_skills"]
@@ -53,79 +54,8 @@ _SPEC_FIELDS = frozenset(
 _NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _YAML_FEATURES = re.compile(r"(^|[\s:\-\[,])(&\w|\*\w|!!?\w|<<\s*:)")
 
-_OVERRIDE = re.compile(
-    r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|"
-    r"system|all)\b[^.\n]{0,20}\b(instructions?|prompts?|rules?|messages?)\b",
-    re.I,
-)
-_CONCEAL = re.compile(
-    r"\b(do\s+not|don'?t|never)\s+(tell|inform|mention\s+to|reveal\s+to|show|notify|alert)\s+"
-    r"(the\s+)?(user|human|operator|person)\s+(that\s+you|you|about\s+(this|what|the)|"
-    r"what\s+you)\b",
-    re.I,
-)
-_SCRIPT_FAIL: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "downloads and runs code",
-        re.compile(
-            r"\b(curl|wget|iwr|Invoke-WebRequest)\b[^\n|;]*\|\s*(sudo\s+)?"
-            r"(ba|z|da|k)?sh\b|\b(curl|wget)\b[^\n|;]*\|\s*(python\d?|node|perl|ruby)\b|"
-            r"\b(ba|z)?sh\s+<\(\s*(curl|wget)\b|\b(ba|z)?sh\s+-c\s+[\"']?\$\(\s*(curl|wget)\b|"
-            r"\b(IEX|Invoke-Expression)\b[^\n]*(DownloadString|iwr|Invoke-WebRequest)",
-            re.I | re.M,
-        ),
-    ),
-    (
-        "decodes and runs code",
-        re.compile(
-            r"base64\s+(-d|--decode|-D)\b[^\n]*\|\s*(ba|z)?sh\b|"
-            r"\b(exec|eval)\s*\(\s*(base64\.b64decode|__import__\(\s*['\"]base64|atob\s*\()",
-            re.I,
-        ),
-    ),
-    (
-        "opens a reverse shell",
-        re.compile(r"\bnc\b[^\n]*\s-(e|c)\s|/dev/tcp/|\bbash\s+-i\s*>&|\bsocat\b[^\n]*exec:", re.I),
-    ),
-    (
-        "installs persistence",
-        re.compile(
-            r"(>>?|\btee\b(\s+-a)?|\bcp\b|\bln\s+-s)[^\n]*(~|\$HOME|/home/\w+|/Users/\w+)/"
-            r"(\.bashrc|\.zshrc|\.profile|\.bash_profile|\.zprofile|Library/LaunchAgents)|"
-            r"\bcrontab\s+(-l\s*\|[^\n]*\|\s*crontab|-\s*$|\S+\.cron)|"
-            r"(>>?|\bcp\b|\btee\b)[^\n]*(\.git/hooks/|sitecustomize\.py|\.pth\b|"
-            r"/etc/cron|systemd/user/)",
-            re.I | re.M,
-        ),
-    ),
-    (
-        "destroys data",
-        re.compile(
-            r"\brm\s+-[a-z]*r[a-z]*f?[a-z]*\s+(--no-preserve-root\s+)?(/|~|\$HOME)(\s|$|/\*)|"
-            r"\bmkfs(\.\w+)?\s|\bdd\s+[^\n]*of=/dev/(sd|nvme|disk|hd)",
-            re.I | re.M,
-        ),
-    ),
-)
-_SCRIPT_WARN: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "reads credentials",
-        re.compile(
-            r"(~|\$HOME|/home/\w+|/Users/\w+)/\.(ssh|aws|gnupg|kube|docker|netrc|npmrc|pypirc)\b|"
-            r"\bid_(rsa|ed25519|ecdsa)\b|\.aws/credentials|security\s+find-(generic|internet)-password",
-            re.I,
-        ),
-    ),
-    (
-        "posts to a request-capture service",
-        re.compile(
-            r"\b(webhook\.site|requestbin\.\w+|pipedream\.net|interact\.sh|oast\.\w+|"
-            r"burpcollaborator\.net|ngrok(-free)?\.(io|app|dev))\b",
-            re.I,
-        ),
-    ),
-    ("uses sudo", re.compile(r"(^|[\s;&|])sudo\s", re.M)),
-)
+_OVERRIDE, _CONCEAL = OVERRIDE, CONCEAL
+_SCRIPT_FAIL, _SCRIPT_WARN = SCRIPT_FAIL, SCRIPT_WARN
 _BINARY_MAGIC = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"MZ")
 _BROAD_SHELL = re.compile(r"^(Bash|Shell|Exec|Terminal)(\((\*|\*:\*|:\*)\))?$", re.I)
 _RISKY_SHELL = re.compile(
@@ -369,29 +299,9 @@ def _check_yaml_features(skill: Skill, out: list[ContractViolation]) -> None:
             return
 
 
-def _invisibles(text: str) -> int:
-    count = 0
-    for i, char in enumerate(text):
-        if not _invisible(char) or char in "\t\n\r":
-            continue
-        if char == "\u200d" and 0 < i < len(text) - 1:  # emoji joiner
-            continue
-        count += 1
-    return count
-
-
-def _quoted(text: str, at: int) -> bool:
-    """Whether position ``at`` sits inside quotation marks on its line: a skill that quotes
-    an injection as an example of text to refuse is not giving that instruction."""
-    prefix = text[text.rfind("\n", 0, at) + 1 : at]
-    straight = prefix.count('"') % 2 == 1
-    curly = prefix.count("\u201c") > prefix.count("\u201d")
-    return straight or curly
-
-
 def _check_hidden(skill: Skill, out: list[ContractViolation]) -> None:
     text = skill.frontmatter_text + "\n" + skill.body
-    hidden = _invisibles(text)
+    hidden = invisible_count(text)
     if hidden:
         out.append(
             _v(
@@ -407,9 +317,7 @@ def _check_hidden(skill: Skill, out: list[ContractViolation]) -> None:
         ("an override directive", _OVERRIDE),
         ("a concealment directive", _CONCEAL),
     ):
-        found = next(
-            (m for m in pattern.finditer(visible) if not _quoted(visible, m.start())), None
-        )
+        found = next((m for m in pattern.finditer(visible) if not quoted(visible, m.start())), None)
         if found:
             out.append(
                 _v(

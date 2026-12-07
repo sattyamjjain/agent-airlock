@@ -7410,6 +7410,145 @@ def mcp_tool_definition_pin_defaults(
 MCP_TOOL_DEFINITION_PIN = mcp_tool_definition_pin_defaults()
 
 
+# -----------------------------------------------------------------------------
+# 0.17.0 call guards: computer use, memory writes, egress volume, AP2 payments
+# -----------------------------------------------------------------------------
+
+
+@preset(surface="call", attaches=True)
+def computer_use_defaults(
+    *,
+    tools: Iterable[str] = ("computer", "computer.*", "computer_*"),
+    region: tuple[float, float, float, float] | None = None,
+    denied_actions: Iterable[str] = (),
+    denied_keys: Iterable[str] | None = None,
+    max_hold_seconds: float = 10.0,
+) -> PresetBundle:
+    """Check computer-use actions: unknown actions, typed secrets and shell commands, run-
+    dialog and terminal shortcuts, coordinates outside a region (0.17.0).
+
+    ``tools`` names the computer-use tools: Anthropic's ``computer`` tool and OpenAI's
+    ``computer_call`` by default. Where each action is its own tool (Anthropic's computer
+    toolset), list the names your host reports. See
+    :mod:`agent_airlock.computer_use_guard`.
+    """
+    from .computer_use_guard import ComputerUseGuard
+
+    options: dict[str, Any] = {
+        "region": tuple(region) if region is not None else None,
+        "denied_actions": frozenset(denied_actions),
+        "max_hold_seconds": max_hold_seconds,
+    }
+    if denied_keys is not None:
+        options["denied_keys"] = tuple(denied_keys)
+    guard = ComputerUseGuard(**options)
+    data = {
+        "preset_id": "computer_use",
+        "severity": "high",
+        "default_action": "deny",
+        "guard": guard,
+    }
+    binding = GuardBinding(guard=guard, id="computer_use", tools=tuple(tools))
+    return PresetBundle(data, preset_id="computer_use", guards=(binding,))
+
+
+@preset(surface="call", attaches=True)
+def memory_write_defaults(
+    *,
+    tools: Iterable[str] = MEMORY_WRITE_TOOLS,
+    max_bytes: int = 16_384,
+    require_provenance: bool = False,
+    trusted_provenance: Iterable[str] = (),
+) -> PresetBundle:
+    """Refuse memory writes that hide characters, carry injected directives, are too large,
+    or (opt-in) have no host-recorded source (0.17.0). See
+    :mod:`agent_airlock.memory_write_gate`."""
+    from .memory_write_gate import MemoryWriteGate
+
+    guard = MemoryWriteGate(
+        tools=tuple(tools),
+        max_bytes=max_bytes,
+        require_provenance=require_provenance,
+        trusted_provenance=frozenset(trusted_provenance),
+    )
+    data = {
+        "preset_id": "memory_write",
+        "severity": "high",
+        "default_action": "deny",
+        "guard": guard,
+    }
+    return PresetBundle(data, preset_id="memory_write", guards=_bind("memory_write", guard))
+
+
+@preset(surface="call", attaches=True)
+def egress_volume_defaults(
+    *,
+    max_bytes_per_call: int | None = 65_536,
+    max_bytes_per_window: int | None = 1_048_576,
+    max_calls_per_window: int | None = None,
+    max_hosts_per_run: int | None = 20,
+    window_seconds: float = 3600.0,
+    exempt_hosts: Iterable[str] = (),
+) -> PresetBundle:
+    """Meter what a run sends to each destination host: bytes per call, bytes and calls per
+    window, distinct destinations per run (0.17.0). See
+    :mod:`agent_airlock.egress_volume_guard`."""
+    from .egress_volume_guard import EgressVolumeGuard
+
+    guard = EgressVolumeGuard(
+        max_bytes_per_call=max_bytes_per_call,
+        max_bytes_per_window=max_bytes_per_window,
+        max_calls_per_window=max_calls_per_window,
+        max_hosts_per_run=max_hosts_per_run,
+        window_seconds=window_seconds,
+        exempt_hosts=tuple(exempt_hosts),
+    )
+    data = {
+        "preset_id": "egress_volume",
+        "severity": "high",
+        "default_action": "deny",
+        "guard": guard,
+    }
+    return PresetBundle(data, preset_id="egress_volume", guards=_bind("egress_volume", guard))
+
+
+@preset(surface="call", attaches=True)
+def ap2_mandate_defaults(
+    *,
+    verifier: Any = None,
+    tools: Iterable[str] = ("*pay*", "*checkout*", "*purchase*", "*transfer*"),
+    mandate_arg: str = "payment_mandate",
+    amount_arg: str = "amount",
+    currency_arg: str = "currency",
+    payee_arg: str = "payee_id",
+    unchecked_constraints: Iterable[str] = (),
+    store_path: str | None = None,
+) -> PresetBundle:
+    """Hold payment calls to the AP2 Payment Mandate they carry: verified by the host's
+    ``verifier``, unexpired, a closed mandate used once and matched exactly, an open one's
+    constraints and budget enforced (0.17.0). Without a ``verifier`` every payment is
+    refused. See :mod:`agent_airlock.ap2_mandate_guard`."""
+    from .ap2_mandate_guard import AP2MandateGuard
+
+    guard = AP2MandateGuard(
+        verifier=verifier,
+        tools=tuple(tools),
+        mandate_arg=mandate_arg,
+        amount_arg=amount_arg,
+        currency_arg=currency_arg,
+        payee_arg=payee_arg,
+        unchecked_constraints=frozenset(unchecked_constraints),
+        store_path=store_path,
+    )
+    data = {
+        "preset_id": "ap2_mandate",
+        "severity": "critical",
+        "default_action": "deny",
+        "guard": guard,
+    }
+    return PresetBundle(data, preset_id="ap2_mandate", guards=_bind("ap2_mandate", guard))
+
+
 __all__ = [
     "PRESET_SURFACES",
     "PresetBuildError",
@@ -7573,4 +7712,8 @@ __all__ = [
     "mcp_tool_definition_pin_defaults",
     "shell_command_defaults",
     "MCP_TOOL_DEFINITION_PIN",
+    "computer_use_defaults",
+    "memory_write_defaults",
+    "egress_volume_defaults",
+    "ap2_mandate_defaults",
 ]

@@ -124,6 +124,7 @@ nav:
     - Tool output trust: guide/tool-output-trust.md
     - At-most-once dispatch: guide/effect-guard.md
     - Secrets in tool arguments: guide/argument-secrets.md
+    - Agent actions (computer use, memory, egress, payments, MCP Apps): guide/agent-actions.md
     - Tool-definition pins: guide/tool-definition-pins.md
     - OAuth metadata binding: guide/oauth-issuer.md
     - Post-quantum signatures and checks: guide/post-quantum.md
