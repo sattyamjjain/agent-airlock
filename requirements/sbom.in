@@ -1,2 +1,2 @@
 # Writes the CycloneDX SBOM attached to each GitHub release (publish.yml release-assets).
-cyclonedx-bom==8.0.1
+cyclonedx-bom==9.0.2
