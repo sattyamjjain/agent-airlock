@@ -165,6 +165,10 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/hook-lint/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/hook/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
@@ -217,6 +221,22 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/clients/dotnet/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/clients/go/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/clients/java/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/clients/rust/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/clients/typescript/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
@@ -225,7 +245,27 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/compliance/ai-caiq-answers/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/compliance/aiuc-1/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/compliance/csa-aicm/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/compliance/five-eyes-agentic/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/compliance/mitre-atlas/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/compliance/ssdf/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -261,6 +301,10 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/distribution/awesome-mcp-devtools/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/distribution/awesome-mcp-security/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
@@ -269,7 +313,39 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/distribution/conda-forge/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/distribution/github-action/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/distribution/homebrew/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/distribution/pre-commit/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/distribution/submissions/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/doors/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/amp/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/augment/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/cline/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -277,11 +353,31 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/devin/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/droid/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/doors/gateways/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/goose/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/doors/hooks/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/junie/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/kiro/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -290,6 +386,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/doors/mcp-run/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/opencode/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -302,6 +402,14 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/doors/standards/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/warp/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/doors/zed/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -477,11 +585,23 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/integrations/dspy/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/integrations/google-adk/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/integrations/haystack/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/integrations/langgraph/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/integrations/llamaindex/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -498,6 +618,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/integrations/pydantic-ai/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/integrations/semantic-kernel/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -533,6 +657,10 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/legal/export-control/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/mcp/cimd-trust-anchor/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
@@ -546,6 +674,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/observability/collector-recipes/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/observability/dashboards/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -638,6 +770,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/presets/yaml-format/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/reference/public-api/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
