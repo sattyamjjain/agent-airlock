@@ -315,8 +315,8 @@ _UNSUPPORTED = {
 }
 
 
-def _is_op(token: str | None, *names: str) -> bool:
-    return isinstance(token, _Op) and (not names or token in names)
+def _is_op(lexeme: str | None, *names: str) -> bool:
+    return isinstance(lexeme, _Op) and (not names or lexeme in names)
 
 
 def _split_run(run: str) -> list[str]:
@@ -492,33 +492,33 @@ def _scan(command: str, *, posix: bool, powershell: bool = False) -> list[str]:
             else:
                 tokens.append(word)
     if powershell:
-        for index, token in enumerate(tokens):
+        for index, lexeme in enumerate(tokens):
             at_start = index == 0 or _is_op(tokens[index - 1], ";", "\n", "|", "||", "&&", "(")
-            if _is_op(token, "&") and at_start:
+            if _is_op(lexeme, "&") and at_start:
                 tokens[index] = "&"
     return tokens
 
 
-def _basename(token: str) -> str:
-    return token.replace("\\", "/").rsplit("/", 1)[-1]
+def _basename(lexeme: str) -> str:
+    return lexeme.replace("\\", "/").rsplit("/", 1)[-1]
 
 
-def _stem(token: str) -> str:
-    base = _basename(token).lower()
+def _stem(lexeme: str) -> str:
+    base = _basename(lexeme).lower()
     return base[:-4] if base.endswith(".exe") else base
 
 
 def _option(tokens: Sequence[str], start: int, name: str) -> str | None:
     """The value of ``name`` (``--host x`` or ``--host=x``) in the command at ``start``."""
     for index in range(start, len(tokens)):
-        token = tokens[index]
-        if isinstance(token, _Op):
+        lexeme = tokens[index]
+        if isinstance(lexeme, _Op):
             return None
-        if token == name and index + 1 < len(tokens):
+        if lexeme == name and index + 1 < len(tokens):
             value = tokens[index + 1]
             return None if isinstance(value, _Op) else value
-        if token.startswith(name + "="):
-            return token[len(name) + 1 :]
+        if lexeme.startswith(name + "="):
+            return lexeme[len(name) + 1 :]
     return None
 
 
@@ -562,10 +562,10 @@ def _looked_up(tokens: Sequence[str], index: int) -> bool:
 def _invocation(tokens: Sequence[str]) -> _Invocation:
     """Every Airlock invocation in ``tokens``, wherever it sits, by the host it names."""
     found = _Invocation()
-    for index, token in enumerate(tokens):
-        if isinstance(token, _Op) or _looked_up(tokens, index):
+    for index, lexeme in enumerate(tokens):
+        if isinstance(lexeme, _Op) or _looked_up(tokens, index):
             continue
-        if token.lower().endswith(_LAUNCHER):
+        if lexeme.lower().endswith(_LAUNCHER):
             after = tokens[index + 1] if index + 1 < len(tokens) else None
             found.hosts.append(None if after is None or isinstance(after, _Op) else after)
             continue
@@ -597,8 +597,8 @@ def _shell_options(words: Sequence[str], start: int) -> tuple[bool, int]:
 
 def _c_scripts(tokens: Sequence[str]) -> Iterator[str]:
     """The ``SCRIPT`` of each ``<shell> -c SCRIPT`` in ``tokens`` that mentions airlock."""
-    for index, token in enumerate(tokens):
-        if isinstance(token, _Op) or _stem(token) not in _C_SHELLS:
+    for index, lexeme in enumerate(tokens):
+        if isinstance(lexeme, _Op) or _stem(lexeme) not in _C_SHELLS:
             continue
         script, at = _shell_options(tokens, index + 1)
         if script and at < len(tokens) and not isinstance(tokens[at], _Op):
@@ -836,8 +836,8 @@ class _Parser:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
 
     def _word(self, *names: str) -> bool:
-        token = self._peek()
-        return token is not None and not isinstance(token, _Op) and token in names
+        lexeme = self._peek()
+        return lexeme is not None and not isinstance(lexeme, _Op) and lexeme in names
 
     def _expect_word(self, name: str) -> None:
         if not self._word(name):
@@ -855,8 +855,8 @@ class _Parser:
         return seq
 
     def _at_end(self, stop: frozenset[str]) -> bool:
-        token = self._peek()
-        return token is None or _is_op(token, ")") or self._word(*stop)
+        lexeme = self._peek()
+        return lexeme is None or _is_op(lexeme, ")") or self._word(*stop)
 
     def seq(self, stop: frozenset[str], *, empty_ok: bool = False) -> _Seq:
         """A list, as POSIX's grammar has it: each and-or list ends in one ``;`` or ``&``,
@@ -900,32 +900,32 @@ class _Parser:
         return _Pipeline(tuple(commands), negated)
 
     def _command(self) -> _Node:
-        token = self._peek()
-        if isinstance(token, _Op) and ("<" in token or ">" in token):
+        lexeme = self._peek()
+        if isinstance(lexeme, _Op) and ("<" in lexeme or ">" in lexeme):
             return self._simple()  # `>/dev/null`: a command of redirections only
-        if token is None or (isinstance(token, _Op) and token != "("):
+        if lexeme is None or (isinstance(lexeme, _Op) and lexeme != "("):
             raise _Unreadable("a command is missing")
         if self.depth >= _MAX_DEPTH:
             raise _Unreadable("commands nested too deep")
-        if token in _UNSUPPORTED and not isinstance(token, _Op):
-            raise _Unreadable(_UNSUPPORTED[token])
-        if token in ("then", "elif", "else", "fi", "}", "!") and not isinstance(token, _Op):
-            raise _Unreadable(f"an unexpected {token!r}")
-        if _is_op(token) or token in ("{", "if"):
+        if lexeme in _UNSUPPORTED and not isinstance(lexeme, _Op):
+            raise _Unreadable(_UNSUPPORTED[lexeme])
+        if lexeme in ("then", "elif", "else", "fi", "}", "!") and not isinstance(lexeme, _Op):
+            raise _Unreadable(f"an unexpected {lexeme!r}")
+        if _is_op(lexeme) or lexeme in ("{", "if"):
             self.depth += 1
             try:
-                return self._compound(token)
+                return self._compound(lexeme)
             finally:
                 self.depth -= 1
         return self._simple()
 
-    def _compound(self, token: str) -> _Node:
+    def _compound(self, lexeme: str) -> _Node:
         self.pos += 1
-        if token == "{":
+        if lexeme == "{":
             body = self.seq(frozenset({"}"}))
             self._expect_word("}")
             return _Group(body)
-        if token == "if":
+        if lexeme == "if":
             return self._if()
         body = self.seq(frozenset())
         if not _is_op(self._peek(), ")"):
@@ -956,17 +956,17 @@ class _Parser:
                 self.pos += 1
             self._expect_word("]]")
             return _Simple("other")
-        while (token := self._peek()) is not None:
-            if not isinstance(token, _Op):
-                words.append(token)
-            elif token.startswith("<<"):
+        while (lexeme := self._peek()) is not None:
+            if not isinstance(lexeme, _Op):
+                words.append(lexeme)
+            elif lexeme.startswith("<<"):
                 raise _Unreadable("a here-document")
-            elif "<" in token or ">" in token:
+            elif "<" in lexeme or ">" in lexeme:
                 target = self.tokens[self.pos + 1] if self.pos + 1 < len(self.tokens) else None
                 if target is None or isinstance(target, _Op):
                     raise _Unreadable("a redirection without a target")
                 self.pos += 1
-            elif token == "(":
+            elif lexeme == "(":
                 raise _Unreadable("a function definition")
             else:
                 break
