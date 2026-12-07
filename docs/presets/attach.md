@@ -61,6 +61,8 @@ where it plugs in instead.
 | `argument_secret_defaults` | call | yes |  |
 | `azure_mcp_cve_2026_32211_defaults` | transport | no | set `MCPProxyConfig(response_header_audit=...)` or call `audit_response_headers()` |
 | `capsule_indirect_injection_cve_2026_21520_defaults` | policy | no | pass `bundle['policy']` and `bundle['airlock_config']` to `@Airlock(policy=..., config=...)` |
+| `cedar_policy_defaults` | call | yes |  |
+| `cel_policy_defaults` | call | yes |  |
 | `claude_code_security_review_cnc_2026_04` | output | no | call `bundle['guard'].sanitize()` on each PR field in `bundle['fields_in_scope']` before the CI agent reads it |
 | `claude_managed_agents_safe_defaults` | config | no | create the agent with `bundle['agent_toolset']` and check each tool call with `bundle['gate']` |
 | `cline_cve_2026_44211_defaults` | transport | no | call `bundle['check'](origin)` on each WebSocket upgrade |
@@ -121,6 +123,7 @@ where it plugs in instead.
 | `oauth_audit_vercel_2026_defaults` | transport | no | set `MCPProxyConfig(oauth_audit=...)` or call `audit_oauth_exchange()` |
 | `oauth_state_injection_guard` | transport | no | evaluate each OAuth callback with OAuthStateEntropyGuard built from these settings |
 | `offensive_cyber_model_defaults` | policy | no | set `SecurityPolicy(capability_policy=...)` to the CapabilityPolicy it returns |
+| `opa_policy_defaults` | call | yes |  |
 | `openapi_doc_drift_guard_defaults` | manifest | no | build OpenAPIDriftGuard from `bundle['spec']` and `bundle['drift_mode']` and check the served OpenAPI document |
 | `openclaw_cve_2026_41349_defaults` | policy | no | a whole SecurityPolicy: pass it as `@Airlock(policy=...)`, `narrow()` it per agent |
 | `openclaw_cve_2026_41361_ipv6_ssrf_defaults` | transport | no | call `bundle['is_blocked'](address)` on each resolved address before connecting |
@@ -143,4 +146,4 @@ where it plugs in instead.
 | `untrusted_tool_output_defaults` | output | no | set `AirlockConfig(output_trust_guard=bundle['guard'])` |
 | `windsurf_cve_2026_30615_defaults` | config | no | call `bundle['audit'](path, old_sha256, new_content)` when an mcp.json changes |
 
-89 presets (call 24, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 24 attach to a policy.
+92 presets (call 27, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 27 attach to a policy.

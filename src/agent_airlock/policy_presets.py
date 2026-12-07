@@ -7567,6 +7567,61 @@ def quarantine_defaults(*, store_path: str | None = None) -> PresetBundle:
     return PresetBundle(data, preset_id="quarantine", guards=_bind("quarantine", guard))
 
 
+@preset(surface="call", attaches=True)
+def cel_policy_defaults(*, expression: str, tools: Iterable[str] = ("*",)) -> PresetBundle:
+    """Decide calls with a CEL expression over checked facts (0.17.0, ``[cel]`` extra).
+    See :mod:`agent_airlock.policy_engines`."""
+    from .policy_engines import CelEvaluator, ExternalPolicyGuard
+
+    guard = ExternalPolicyGuard(CelEvaluator(expression), name="cel")
+    data = {"preset_id": "cel_policy", "severity": "high", "default_action": "deny", "guard": guard}
+    binding = GuardBinding(guard=guard, id="cel_policy", tools=tuple(tools))
+    return PresetBundle(data, preset_id="cel_policy", guards=(binding,))
+
+
+@preset(surface="call", attaches=True)
+def cedar_policy_defaults(
+    *,
+    policies: str = "",
+    policies_file: str | None = None,
+    tools: Iterable[str] = ("*",),
+) -> PresetBundle:
+    """Decide calls with Cedar policies over checked facts (0.17.0, ``[cedar]`` extra): the
+    principal is ``Agent::"<agent_id>"``, the action ``Action::"call"``, the resource
+    ``Tool::"<tool>"``. See :mod:`agent_airlock.policy_engines`."""
+    from .policy_engines import CedarEvaluator, ExternalPolicyGuard
+
+    guard = ExternalPolicyGuard(
+        CedarEvaluator(policies=policies, policies_file=policies_file), name="cedar"
+    )
+    data = {
+        "preset_id": "cedar_policy",
+        "severity": "high",
+        "default_action": "deny",
+        "guard": guard,
+    }
+    binding = GuardBinding(guard=guard, id="cedar_policy", tools=tuple(tools))
+    return PresetBundle(data, preset_id="cedar_policy", guards=(binding,))
+
+
+@preset(surface="call", attaches=True)
+def opa_policy_defaults(
+    *,
+    url: str,
+    path: str,
+    timeout: float = 2.0,
+    tools: Iterable[str] = ("*",),
+) -> PresetBundle:
+    """Decide calls with an OPA server's Rego policy over checked facts (0.17.0): POSTs
+    ``{"input": facts}`` to ``<url>/v1/data/<path>``. See :mod:`agent_airlock.policy_engines`."""
+    from .policy_engines import ExternalPolicyGuard, OpaEvaluator
+
+    guard = ExternalPolicyGuard(OpaEvaluator(url=url, path=path, timeout=timeout), name="opa")
+    data = {"preset_id": "opa_policy", "severity": "high", "default_action": "deny", "guard": guard}
+    binding = GuardBinding(guard=guard, id="opa_policy", tools=tuple(tools))
+    return PresetBundle(data, preset_id="opa_policy", guards=(binding,))
+
+
 __all__ = [
     "PRESET_SURFACES",
     "PresetBuildError",
@@ -7735,4 +7790,7 @@ __all__ = [
     "egress_volume_defaults",
     "ap2_mandate_defaults",
     "quarantine_defaults",
+    "cel_policy_defaults",
+    "cedar_policy_defaults",
+    "opa_policy_defaults",
 ]
