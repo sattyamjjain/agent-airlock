@@ -25,6 +25,7 @@ from agent_airlock.integrations.managed_agents_outcomes_guard import (
     OutcomesRubricDecision,
     OutcomesRubricVerdict,
 )
+from tests._hosts import on_host
 
 
 class TestManagedAgentsOutcomesGuardDenyAllDefault:
@@ -170,7 +171,7 @@ class TestManagedAgentsOutcomesPresetFactory:
         assert config["preset_id"] == "managed_agents_outcomes_2026_05_06"
         assert config["severity"] == "high"
         assert config["default_action"] == "deny"
-        assert "platform.claude.com" in config["advisory_url"]
+        assert on_host(config["advisory_url"], "platform.claude.com")
         assert config["allowlist"] == frozenset({"rub-1", "rub-42"})
         assert config["provenance_field"] == MANAGED_AGENTS_OUTCOMES_2026_05_06_DEFAULT_FIELD
 

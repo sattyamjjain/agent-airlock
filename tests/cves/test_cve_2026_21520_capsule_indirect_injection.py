@@ -36,6 +36,7 @@ from agent_airlock.policy_presets import (
     list_active,
 )
 from agent_airlock.unknown_args import UnknownArgsMode
+from tests._hosts import on_host
 
 # ---------------------------------------------------------------------------
 # Structural / discovery
@@ -61,7 +62,7 @@ class TestPresetStructure:
 
     def test_capsule_blog_link_is_present(self) -> None:
         g = capsule_indirect_injection_cve_2026_21520_defaults()
-        assert "capsulesecurity.io" in g["capsule_disclosure"]
+        assert on_host(g["capsule_disclosure"], "capsulesecurity.io")
         assert "shareleak" in g["capsule_disclosure"].lower()
 
     def test_canonical_corpus_covers_both_shareleak_and_pipeleak(self) -> None:

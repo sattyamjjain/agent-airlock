@@ -40,12 +40,12 @@ from agent_airlock.policy_presets import cline_cve_2026_44211_defaults
 
 CVE = "CVE-2026-44211"
 # The Cline agent UI Origin (allow-listed); a drive-by attacker page Origin.
-TRUSTED_ORIGIN = "vscode-webview://0ff1ce"
+ALLOWED_ORIGIN = "vscode-webview://0ff1ce"
 FORGED_ORIGIN = "https://evil.example"
 
 
 def _guard() -> WebSocketOriginGuard:
-    return WebSocketOriginGuard(allowed_origins=[TRUSTED_ORIGIN], advisory=CVE)
+    return WebSocketOriginGuard(allowed_origins=[ALLOWED_ORIGIN], advisory=CVE)
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +61,7 @@ class TestUpgradeOriginGate:
         assert d.matched_origin == FORGED_ORIGIN
 
     def test_allowlisted_origin_passes(self) -> None:
-        d = _guard().check_upgrade(TRUSTED_ORIGIN)
+        d = _guard().check_upgrade(ALLOWED_ORIGIN)
         assert d.allowed is True
         assert d.verdict is WebSocketOriginVerdict.ALLOW_ORIGIN_ALLOWLISTED
 
@@ -79,7 +79,7 @@ class TestUpgradeOriginGate:
 
     def test_empty_allowlist_rejects_everything(self) -> None:
         guard = WebSocketOriginGuard(advisory=CVE)  # no allow-list
-        assert guard.check_upgrade(TRUSTED_ORIGIN).allowed is False
+        assert guard.check_upgrade(ALLOWED_ORIGIN).allowed is False
 
     def test_enforce_raises_on_forged(self) -> None:
         with pytest.raises(WebSocketOriginHijackError) as exc:
@@ -88,7 +88,7 @@ class TestUpgradeOriginGate:
         assert any(CVE in h for h in exc.value.fix_hints)
 
     def test_enforce_passes_on_allowlisted(self) -> None:
-        _guard().enforce_upgrade(TRUSTED_ORIGIN)  # no raise
+        _guard().enforce_upgrade(ALLOWED_ORIGIN)  # no raise
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +144,7 @@ class TestRuntimeWrapper:
             def __init__(self, origin: str) -> None:
                 self.headers = {"Origin": origin}
 
-        assert handler(Request(TRUSTED_ORIGIN)) == "served"
+        assert handler(Request(ALLOWED_ORIGIN)) == "served"
 
     def test_wrapper_extracts_origin_from_asgi_scope(self) -> None:
         # ASGI scope header list of (bytes, bytes) pairs.
@@ -153,7 +153,7 @@ class TestRuntimeWrapper:
             return "ok"
 
         forged = {"type": "websocket", "headers": [(b"origin", FORGED_ORIGIN.encode())]}
-        good = {"type": "websocket", "headers": [(b"origin", TRUSTED_ORIGIN.encode())]}
+        good = {"type": "websocket", "headers": [(b"origin", ALLOWED_ORIGIN.encode())]}
         with pytest.raises(WebSocketOriginHijackError):
             app(forged)
         assert app(good) == "ok"
@@ -166,7 +166,7 @@ class TestRuntimeWrapper:
 
         with pytest.raises(WebSocketOriginHijackError):
             await handler(origin=FORGED_ORIGIN)
-        assert await handler(origin=TRUSTED_ORIGIN) == "served"
+        assert await handler(origin=ALLOWED_ORIGIN) == "served"
 
 
 # ---------------------------------------------------------------------------
@@ -176,7 +176,7 @@ class TestRuntimeWrapper:
 
 class TestPreset:
     def test_canonical_metadata(self) -> None:
-        p = cline_cve_2026_44211_defaults(allowed_origins=[TRUSTED_ORIGIN])
+        p = cline_cve_2026_44211_defaults(allowed_origins=[ALLOWED_ORIGIN])
         assert p["preset_id"] == "ws_origin_hijack_guard"
         assert p["severity"] == "critical"
         assert p["default_action"] == "deny"
@@ -186,8 +186,8 @@ class TestPreset:
         assert isinstance(p["guard"], WebSocketOriginGuard)
 
     def test_check_raises_on_forged_passes_on_allowlisted(self) -> None:
-        p = cline_cve_2026_44211_defaults(allowed_origins=[TRUSTED_ORIGIN])
-        assert p["check"](TRUSTED_ORIGIN) is None
+        p = cline_cve_2026_44211_defaults(allowed_origins=[ALLOWED_ORIGIN])
+        assert p["check"](ALLOWED_ORIGIN) is None
         with pytest.raises(WebSocketOriginHijackError) as exc:
             p["check"](FORGED_ORIGIN)
         assert any(CVE in h for h in exc.value.fix_hints)
@@ -197,7 +197,7 @@ class TestPreset:
             WebSocketOriginGuard(allowed_origins="vscode-webview://x")  # type: ignore[arg-type]
 
     def test_decision_is_frozen_dataclass(self) -> None:
-        d = _guard().check_upgrade(TRUSTED_ORIGIN)
+        d = _guard().check_upgrade(ALLOWED_ORIGIN)
         assert isinstance(d, WebSocketOriginDecision)
         with pytest.raises(FrozenInstanceError):
             d.allowed = False  # type: ignore[misc]

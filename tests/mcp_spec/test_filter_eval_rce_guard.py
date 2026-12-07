@@ -30,6 +30,7 @@ from agent_airlock.mcp_spec.filter_eval_rce_guard import (
     FilterEvalRCEGuard,
     FilterEvalRCEVerdict,
 )
+from tests._hosts import on_host
 
 
 class TestCVE_2026_25592_PythonLambdaFilter:
@@ -196,7 +197,7 @@ class TestFactoryShape:
         assert config["preset_id"] == "semantic_kernel_filter_eval_rce_2026_25592_26030"
         assert config["severity"] == "critical"
         assert config["default_action"] == "deny"
-        assert "microsoft.com" in config["advisory_url"]
+        assert on_host(config["advisory_url"], "microsoft.com")
         assert config["scan_all_fields"] is False
         assert isinstance(config["suspect_fields"], frozenset)
         # Spec-required defaults

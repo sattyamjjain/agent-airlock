@@ -74,6 +74,7 @@ from agent_airlock.self_heal import (
 )
 from agent_airlock.tool_output_trust_guard import ToolOutputTrustGuard
 from agent_airlock.validator import _generate_fix_hint
+from tests._hosts import mentions_host
 
 ISSUER = "fixhints.mint"
 SCOPE = "workspace"
@@ -643,7 +644,7 @@ class TestOtherRefusalsWithholdDenyLists:
 
         assert result["block_reason"] == "endpoint_blocked"
         assert "*.exfil-host.test" not in json.dumps(result)
-        assert any("api.example.com" in hint for hint in result["fix_hints"])
+        assert any(mentions_host(hint, "api.example.com") for hint in result["fix_hints"])
 
 
 @dataclass

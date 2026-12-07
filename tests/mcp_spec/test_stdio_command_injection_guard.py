@@ -21,6 +21,7 @@ from agent_airlock.mcp_spec.stdio_command_injection_guard import (
     StdioCommandInjectionGuard,
     StdioCommandInjectionVerdict,
 )
+from tests._hosts import on_host
 
 
 class TestShellMetacharDeny:
@@ -112,7 +113,7 @@ class TestFactoryShape:
         assert config["preset_id"] == "mcp_stdio_command_injection_2026_05_05"
         assert config["severity"] == "critical"
         assert config["default_action"] == "deny"
-        assert "helpnetsecurity.com" in config["advisory_url"]
+        assert on_host(config["advisory_url"], "helpnetsecurity.com")
         assert config["cwd_allowlist"] == ()
         assert config["extra_metachars"] == frozenset()
 

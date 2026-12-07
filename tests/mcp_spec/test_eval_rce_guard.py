@@ -33,6 +33,7 @@ from agent_airlock.mcp_spec.eval_rce_guard import (
     EvalRCEGuard,
     EvalRCEVerdict,
 )
+from tests._hosts import on_host
 
 
 class TestCVE_2026_44717_PrimaryAnchor:
@@ -229,7 +230,7 @@ class TestFactoryShape:
         assert config["severity"] == "critical"
         assert config["default_action"] == "deny"
         assert "CVE-2026-44717" in config["cves"]
-        assert "nvd.nist.gov" in config["advisory_url"]
+        assert on_host(config["advisory_url"], "nvd.nist.gov")
         assert isinstance(config["sinks"], frozenset)
         assert "eval" in config["sinks"]
         assert "parse_expr" in config["sinks"]

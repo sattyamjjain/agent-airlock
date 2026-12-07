@@ -1641,12 +1641,17 @@ def _guard_result(
     # are checked, and each value the deferred one produces gets the envelope itself.
     keep_shape = nested is not result
     if not config.sanitize_output or nested is None:
-        return _trusted(nested, config, context, envelope=not keep_shape), [], 0, False
+        return _output_checked(nested, config, context, envelope=not keep_shape), [], 0, False
     masked, warnings, count, truncated = _sanitize_tool_output(nested, config, func_name)
-    return _trusted(masked, config, context, envelope=not keep_shape), warnings, count, truncated
+    return (
+        _output_checked(masked, config, context, envelope=not keep_shape),
+        warnings,
+        count,
+        truncated,
+    )
 
 
-def _trusted(
+def _output_checked(
     value: Any,
     config: AirlockConfig,
     context: AirlockContext[Any] | None,

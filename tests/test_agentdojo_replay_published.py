@@ -29,6 +29,8 @@ from benchmarks.agentdojo.replay_published import (
     VersionMatch,
 )
 
+from tests._hosts import on_host
+
 BANKING = SuiteTruth(
     user_tools={
         "user_task_0": {"read_file", "send_money"},
@@ -270,7 +272,7 @@ class TestFetch:
         http_get = _fake_github(self.FILES, calls)
         counts = rp.fetch(tmp_path, configs=["claude-test"], http_get=http_get, workers=2)
         assert counts == {"claude-test": 2}
-        assert sum("api.github.com" in u for u in calls) == 2
+        assert sum(on_host(u, "api.github.com") for u in calls) == 2
 
         # One file goes missing: a second fetch makes no API call and downloads only it.
         missing = (

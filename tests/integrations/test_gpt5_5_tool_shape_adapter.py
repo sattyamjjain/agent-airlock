@@ -14,6 +14,7 @@ from agent_airlock.integrations.gpt5_5_tool_shape_adapter import (
 )
 from agent_airlock.integrations.model_tier import classify_model
 from agent_airlock.policy_presets import gpt_5_5_spud_agent_defaults
+from tests._hosts import on_host
 
 # ---------------------------------------------------------------------------
 # Fixtures captured from public GPT-5.5 docs (https://openai.com/index/gpt-5-5/).
@@ -157,7 +158,7 @@ class TestPresetDefaults:
         assert preset["context_window_budget_tokens"] == 900_000
         assert preset["requires_baseline"] is True
         assert preset["schema_pinned_at"] == SCHEMA_PINNED_AT
-        assert "openai.com" in preset["advisory_url"]
+        assert on_host(preset["advisory_url"], "openai.com")
 
     def test_preset_blocks_9_parallel_calls(self, adapter: GPT55ToolShapeAdapter) -> None:
         preset = gpt_5_5_spud_agent_defaults()

@@ -12,6 +12,7 @@ from agent_airlock.cli.verify import (
     VerificationScanner,
     verify,
 )
+from tests._hosts import mentions_host
 
 
 class TestVerificationResult:
@@ -324,7 +325,7 @@ class TestVerifyFunction:
         with tempfile.TemporaryDirectory() as tmpdir:
             verify(path=tmpdir, output_format="badge")
             captured = capsys.readouterr()
-            assert "img.shields.io" in captured.out
+            assert mentions_host(captured.out, "img.shields.io")
 
 
 class TestProtectionLevelChecking:

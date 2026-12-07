@@ -35,6 +35,7 @@ from agent_airlock.mcp_spec.oidc_publish_window_guard import (
     OIDCPublishWindowVerdict,
     load_blast_list_from_2026_05_11,
 )
+from tests._hosts import mentions_host, on_host
 
 
 class TestCVE_TanStack_2026_05_11_BlastList:
@@ -174,7 +175,7 @@ class TestFixtureLoadsFromPackagedData:
         raw = (files(_FIXTURE_PACKAGE) / _FIXTURE_RESOURCE_NAME).read_text(encoding="utf-8")
         payload = json.loads(raw)
         assert payload["source"] == "https://github.com/advisories/GHSA-g7cv-rxg3-hmpx"
-        assert "tanstack.com" in payload["postmortem"]
+        assert mentions_host(payload["postmortem"], "tanstack.com")
         assert payload["as_of"].startswith("2026-10-28")
         assert payload["supersedes"] == "oidc_publish_blast_2026_05_11.json"
         assert "entries" in payload
@@ -191,7 +192,7 @@ class TestFactoryShape:
         assert config["preset_id"] == "npm_oidc_publish_window_guard_2026_05_11"
         assert config["severity"] == "critical"
         assert config["default_action"] == "deny"
-        assert "tanstack.com" in config["advisory_url"]
+        assert on_host(config["advisory_url"], "tanstack.com")
         assert isinstance(config["blast_list"], frozenset)
         assert len(config["blast_list"]) >= 84
 
