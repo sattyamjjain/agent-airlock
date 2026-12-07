@@ -86,19 +86,31 @@ class MandateStore:
 
     def _spend_file(self, key: str, amount: int, limit: int | None) -> bool:
         assert self._path is not None  # nosec B101 - narrowing for mypy, set in __init__
-        with sqlite3.connect(self._path, isolation_level="IMMEDIATE") as db:
+        # BEGIN IMMEDIATE takes the write lock before the read: Python's default opens the
+        # transaction only before a write, so two processes could both spend the same budget.
+        db = sqlite3.connect(self._path, timeout=30.0, isolation_level=None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT amount FROM spent WHERE key = ?", (key,)).fetchone()
             spent = row[0] if row else None
             if (limit is None and spent is not None) or (
                 limit is not None and (spent or 0) + amount > limit
             ):
+                db.execute("ROLLBACK")
                 return False
             db.execute(
                 "INSERT INTO spent (key, amount) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET amount = amount + excluded.amount",
                 (key, amount),
             )
+            db.execute("COMMIT")
             return True
+        except BaseException:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
+            raise
+        finally:
+            db.close()
 
 
 @dataclass

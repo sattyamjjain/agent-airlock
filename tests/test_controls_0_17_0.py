@@ -332,3 +332,27 @@ args = { verifier = { ref = "ap2" } }
         assert self._decide(tmp_path, loaded, "make_payment", arguments).decision == "allow"
         again = self._decide(tmp_path, loaded, "make_payment", arguments)
         assert again.decision == "deny" and again.rule_id == "ap2_mandate:ap2_reused"
+
+
+class TestTheSpendStoreUnderConcurrency:
+    def test_a_budget_is_never_overspent(self, tmp_path: Path) -> None:
+        import threading
+
+        from agent_airlock.ap2_mandate_guard import MandateStore
+
+        path = tmp_path / "spend.sqlite"
+        MandateStore(path)
+        results: list[bool] = []
+        lock = threading.Lock()
+
+        def spend() -> None:
+            ok = MandateStore(path).spend("open:x", 1, 10)
+            with lock:
+                results.append(ok)
+
+        threads = [threading.Thread(target=spend) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert results.count(True) == 10
