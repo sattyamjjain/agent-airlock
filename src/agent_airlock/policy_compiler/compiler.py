@@ -1,7 +1,25 @@
-"""Deterministic English -> airlock-policy compiler."""
+"""Deterministic English -> airlock-policy compiler. EXPERIMENTAL (see the package docstring).
+
+A compiled :class:`PolicyChain` is a draft that nothing in agent-airlock loads or
+enforces. Mapped against the call path (0.18.0):
+
+- ``bind_address_public`` is a startup check (``bind_address_guard``), not a call gate;
+- ``missing_auth_header``: the nearest gate, step 0.6's token audience, needs the expected
+  audience, which a chain does not carry;
+- ``shell_metachar_in_argv``: ``ToolArgSinkGuard`` needs the argument names, which a chain
+  does not carry;
+- ``parallel_tool_calls_above`` and ``model_id_prefix``: no Airlock gate reads them;
+- ``egress_per_call_above`` alone maps, to the ``egress_volume`` preset's
+  ``max_bytes_per_call``.
+
+So the compiler stays a drafting aid: write a policy file (``agent_airlock.policy_file``,
+``airlock policy check``) to enforce a policy.
+"""
 
 from __future__ import annotations
 
+import typing
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -49,6 +67,17 @@ Condition = Literal[
     "egress_per_call_above",
 ]
 
+#: What a ``PolicyCompiler`` warns and ``airlock policy compile`` prints on every run.
+EXPERIMENTAL_NOTE = (
+    "airlock policy compile is experimental: it writes a PolicyChain draft that nothing in "
+    "agent-airlock loads or enforces, and it may change or be removed in a later minor "
+    "release. To enforce a policy, write a policy file and check it with "
+    "'airlock policy check'."
+)
+
+_ACTIONS: frozenset[str] = frozenset(typing.get_args(Action))
+_CONDITIONS: frozenset[str] = frozenset(typing.get_args(Condition))
+
 
 @dataclass(frozen=True)
 class PolicyRule:
@@ -93,13 +122,19 @@ class CompiledPolicy:
 
 
 class PolicyCompiler:
-    """Deterministic compiler with a hash-pinned prompt + cache."""
+    """Deterministic compiler with a hash-pinned prompt + cache. Experimental.
+
+    Raises a ``FutureWarning`` (:data:`EXPERIMENTAL_NOTE`) when constructed: its output is
+    a draft nothing enforces, and the API may change or be removed in a later minor
+    release (no earlier than ``RELEASES.md`` allows).
+    """
 
     def __init__(
         self,
         backend: str = "stub",
         cache: CompileCache | None = None,
     ) -> None:
+        warnings.warn(EXPERIMENTAL_NOTE, FutureWarning, stacklevel=2)
         self._backend_name = backend
         # ``cache or CompileCache()`` would swap in a fresh cache because
         # an empty cache is falsy via ``__len__``. Use ``is None`` instead.
@@ -180,6 +215,19 @@ def _parse_yaml_to_chain(yaml_text: str) -> PolicyChain:
         for required in ("rule_id", "condition", "action"):
             if required not in r:
                 raise PolicyCompileError(f"rule missing required key {required!r}")
+        # Until 0.18.0 any condition or action string was accepted (the docs said a rule
+        # outside the vocabulary failed to parse; it did not), so a backend could hand back
+        # a rule nothing could ever evaluate.
+        if r["condition"] not in _CONDITIONS:
+            raise PolicyCompileError(
+                f"rule {r['rule_id']!r}: unknown condition {r['condition']!r}; "
+                f"expected one of {sorted(_CONDITIONS)}"
+            )
+        if r["action"] not in _ACTIONS:
+            raise PolicyCompileError(
+                f"rule {r['rule_id']!r}: unknown action {r['action']!r}; "
+                f"expected one of {sorted(_ACTIONS)}"
+            )
         threshold_raw = r.get("threshold")
         threshold: float | None = None
         if threshold_raw is not None and threshold_raw != "":
@@ -205,6 +253,7 @@ def _parse_yaml_to_chain(yaml_text: str) -> PolicyChain:
 
 
 __all__ = [
+    "EXPERIMENTAL_NOTE",
     "Action",
     "CompiledPolicy",
     "Condition",

@@ -1,33 +1,38 @@
 {
-  "_comment": "Store-listing copy for plugin directories and marketplaces. The installable Claude Code plugin is plugins/agent-airlock/ and the marketplace manifest is .claude-plugin/marketplace.json; neither carries this copy, which tests/test_marketplace_metadata.py and tests/test_cve_catalog_gate.py keep honest.",
+  "_comment": "Store-listing copy for plugin directories and marketplaces. The installable Claude Code plugin is plugins/agent-airlock/ and the marketplace manifest is .claude-plugin/marketplace.json; neither carries this copy, which tests/test_marketplace_metadata.py and tests/test_cve_catalog_gate.py keep honest. Submission routes in submission_targets were read from each target on 2026-12-08; submissions.md in this directory tracks every external listing.",
   "plugin": "agent-airlock",
   "listing": {
     "title": "Agent-Airlock",
-    "tagline": "A type-checker and contract layer for AI agent tool calls — the in-process check that runs beneath your MCP gateway.",
+    "tagline": "A type-checker and contract layer for AI agent tool calls: the check that runs in your process, or in front of your MCP server.",
     "hero_image": "https://github.com/sattyamjjain/agent-airlock/raw/main/docs/media/hero.png",
     "demo_gif": "https://github.com/sattyamjjain/agent-airlock/raw/main/docs/media/blocked-cve.gif",
     "screenshots": [],
     "feature_bullets": [
       "Stops hallucinated tool arguments before Pydantic ever sees them",
       "Pydantic V2 strict validation + self-healing fix_hints for LLM retry",
+      "The same decision outside your process: airlock serve, airlock check, and pre-tool-use hooks for Claude Code, Codex, Copilot, Cursor and Gemini CLI that refuse the call when they cannot decide",
+      "airlock run puts the check in front of any stdio MCP server, against the inputSchema each tool listed; plug-ins for Docker MCP Gateway, LiteLLM, IBM ContextForge and agentgateway",
       "Dispatches dangerous tools to an E2B sandbox with sandbox=True (opt-in)",
       "Output sanitization: 19 PII / secret types (6 of them India-locale, opt-in), 4 masking strategies",
       "RBAC + rate limits + time windows + capability gating",
+      "Policies in TOML or JSON files a running service reloads, and a shadow mode that records what a policy would refuse without refusing it",
       "CVE regression suite reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), catalogued at docs/cves/index.md",
       "OAuth 2.1 + PKCE S256 + RFC 8707 validators for MCP 2026-07-28 (2025-11-25 still accepted)",
-      "OpenTelemetry audit exporter with documented attribute names",
-      "Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Anthropic SDK and Claude Agent SDK, Google ADK, PydanticAI, CrewAI, smolagents and FastMCP"
+      "OpenTelemetry spans and metrics per guarded call, and audit records exported as OCSF 1.10.0 or Microsoft Sentinel ASIM rows",
+      "airlock red-team attacks your own tools' arguments under your policy; airlock scan-skills checks Agent Skills bundles before you install them",
+      "Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Anthropic SDK and Claude Agent SDK, Google ADK, PydanticAI, CrewAI, smolagents, Strands Agents, Microsoft Agent Framework and FastMCP, plus a TypeScript client for airlock serve"
     ],
     "why_this_plugin": [
       "Runtime, not prompt-layer. We sit in front of tool execution, not in the system prompt.",
       "Zero-cost defaults. The core validator does not need an LLM judge model.",
       "Pydantic-only core. Everything else is an optional extra.",
-      "Offline-capable. The policy presets and validators run air-gapped, and so does the CVE suite apart from a few allow-path tests that resolve real public hosts; offline, the SSRF guards refuse a host they cannot resolve rather than admit it."
+      "Offline-capable. The policy presets and validators run air-gapped, and so does the CVE suite apart from a few allow-path tests that resolve real public hosts; offline, the SSRF guards refuse a host they cannot resolve rather than admit it.",
+      "Opt-in where it widens the check. Validation, output masking and the audit log are on by default; tool allowlists and the guards are opt-in, and SecurityPolicy(default_deny=True) makes an empty allowlist refuse every tool."
     ],
     "proof_points": [
-      "14,729 tests (CI-enforced coverage floor 82%)",
+      "15,660 tests (CI-enforced coverage floor 82%)",
       "79 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 73 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 6 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
-      "84 policy presets (curated security defaults), enumerated at runtime by policy_presets.list_active()"
+      "92 policy presets (curated security defaults), enumerated at runtime by policy_presets.list_active()"
     ],
     "audience": [
       "AI platform engineers",
@@ -37,24 +42,24 @@
   },
   "submission_targets": [
     {
-      "marketplace": "anthropics/claude-plugins-official",
+      "marketplace": "Claude plugin directory (claude.ai)",
       "status": "pending",
-      "notes": "Requires a PR to https://github.com/anthropics/claude-plugins-official (maintainer action)."
+      "notes": "Submit at https://claude.ai/directory/manage (maintainer action, needs a signed-in account). The anthropics/claude-plugins-official README, read 2026-12-08, says third-party plugins are submitted there, pull requests to that repository are not monitored, and its marketplace.json is being reduced to Anthropic's own plugins. The form's fields were not readable without signing in."
     },
     {
       "marketplace": "claudemarketplaces.com",
       "status": "pending",
-      "notes": "Submission form at https://claudemarketplaces.com/submit (maintainer action)."
+      "notes": "Form at https://claudemarketplaces.com/submit, read 2026-12-08: sign in with GitHub and submit the plugin marketplace repository (this repo, which carries .claude-plugin/marketplace.json). Standard review is free; a paid priority review exists and is not needed."
     },
     {
-      "marketplace": "aitmpl.com",
+      "marketplace": "aitmpl.com (davila7/claude-code-templates)",
       "status": "pending",
-      "notes": "Outreach via community Discord."
+      "notes": "Read 2026-12-08: a skill whose code lives in its own repository is listed through a source.json (repo, path, commit, license) under cli-tool/components/skills/{category}/{name}/, added by pull request with scripts/external_skills.py; commit must be a full 40-hex SHA, and every skill is scanned by NVIDIA SkillSpector. For this repo: path plugins/agent-airlock/skills/airlock, license Apache-2.0, commit 87fa4bc984df165fde4d0a792e87f431c453c201 (tag v0.17.0) or the newest release tag. The whole plugin with its PreToolUse hook would go under plugins/ instead and needs a maintainer's manual review there."
     },
     {
-      "marketplace": "buildwithclaude.com",
+      "marketplace": "buildwithclaude.com (davepoon/buildwithclaude)",
       "status": "pending",
-      "notes": "Submission form (maintainer action)."
+      "notes": "Read 2026-12-08: CONTRIBUTING.md takes plugins by pull request as a copy under plugins/<plugin-name>/ (.claude-plugin/plugin.json plus agents, commands or hooks). A copy goes stale at every release, so prefer the two routes above that point at this repository; submit here only if keeping the copy current is acceptable."
     }
   ]
 }

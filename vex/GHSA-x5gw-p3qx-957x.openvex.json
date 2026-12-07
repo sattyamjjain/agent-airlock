@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-x5gw-p3qx-957x.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-07T19:38:42Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-x5gw-p3qx-957x",
+        "name": "GHSA-x5gw-p3qx-957x",
+        "description": "EndpointPolicy admitted loopback, private and metadata addresses written in alternate encodings."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@0.10.29",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@0.10.29"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-x5gw-p3qx-957x (severity medium) as fixed in v0.10.29. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

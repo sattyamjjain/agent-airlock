@@ -1,0 +1,126 @@
+# agent-airlock scan: a composite action, used as
+#   uses: sattyamjjain/agent-airlock/actions/scan@<tag or commit SHA>
+# GitHub Marketplace lists only an action.yml at a repository's root; one in a subfolder is
+# usable by path but not listed
+# (https://docs.github.com/en/actions/how-tos/create-and-publish-actions/publish-in-github-marketplace).
+# This repository's root is the Python project, so the action lives here.
+#
+# Every action below is pinned to a commit SHA with its release tag in a comment, and every
+# input reaches a script through env, never spliced into it.
+name: agent-airlock scan
+description: >-
+  Check MCP tool declarations (airlock scan-tools), Airlock policy files (airlock policy
+  check) and, optionally, Agent Skills (airlock scan-skills), and upload the findings as SARIF.
+author: Sattyam Jain
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  version:
+    description: >-
+      The exact agent-airlock version to install from PyPI (for example 0.17.0). Empty
+      installs the version in this action's own pyproject.toml, which at a release tag is
+      that release.
+    required: false
+    default: ""
+  paths:
+    description: >-
+      Paths for airlock scan-tools, one per line: a tool-definition JSON file, a directory of
+      them, or an mcp.json-style config with tool schemas.
+    required: false
+    default: ""
+  scan-policy:
+    description: The least-privilege policy scan-tools checks against (permissive, read-only, strict, deny-by-default).
+    required: false
+    default: strict
+  trust-servers:
+    description: >-
+      mcpServers entries whose tools' MCP annotations (readOnlyHint, destructiveHint,
+      openWorldHint) scan-tools may use, one per line (--trust-server). Without one, every
+      tool is read at the MCP spec defaults, destructive and open-world.
+    required: false
+    default: ""
+  policy-file:
+    description: Airlock policy files (TOML or JSON) for airlock policy check, one per line.
+    required: false
+    default: ""
+  skills-paths:
+    description: Paths for airlock scan-skills, one per line (a SKILL.md, a skill directory or a tree). Empty skips it.
+    required: false
+    default: ""
+  fail-on:
+    description: "fail: the action fails when a check fails. warn: it fails on a warning too."
+    required: false
+    default: fail
+  sarif-file:
+    description: Where to write the SARIF file of the scan-tools and scan-skills results.
+    required: false
+    default: airlock-results.sarif
+  upload-sarif:
+    description: Upload the SARIF file to code scanning (needs security-events write permission).
+    required: false
+    default: "true"
+  category:
+    description: The code scanning category the upload is filed under.
+    required: false
+    default: agent-airlock
+  python-version:
+    description: The Python that installs agent-airlock (3.11 or later).
+    required: false
+    default: "3.12"
+
+outputs:
+  outcome:
+    description: pass, warn or fail, the worst result of every check.
+    value: ${{ steps.scan.outputs.outcome }}
+  sarif-file:
+    description: The SARIF file written, or empty when no scan printed SARIF.
+    value: ${{ steps.scan.outputs.sarif-file }}
+  version:
+    description: The agent-airlock version installed.
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+        update-environment: false
+
+    - id: install
+      shell: bash
+      env:
+        SETUP_PYTHON: ${{ steps.python.outputs.python-path }}
+        INPUT_VERSION: ${{ inputs.version }}
+      run: '"$SETUP_PYTHON" "$GITHUB_ACTION_PATH/airlock_action.py" install'
+
+    - id: scan
+      shell: bash
+      env:
+        SETUP_PYTHON: ${{ steps.python.outputs.python-path }}
+        AIRLOCK_PYTHON: ${{ steps.install.outputs.python }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_SCAN_POLICY: ${{ inputs.scan-policy }}
+        INPUT_TRUST_SERVERS: ${{ inputs.trust-servers }}
+        INPUT_POLICY_FILE: ${{ inputs.policy-file }}
+        INPUT_SKILLS_PATHS: ${{ inputs.skills-paths }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        AIRLOCK_AUDIT_LOG_PATH: ${{ runner.temp }}/airlock_audit.json
+      run: '"$SETUP_PYTHON" "$GITHUB_ACTION_PATH/airlock_action.py" scan'
+
+    - if: inputs.upload-sarif == 'true' && steps.scan.outputs.sarif-file != ''
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: ${{ inputs.category }}
+
+    - id: gate
+      shell: bash
+      env:
+        SETUP_PYTHON: ${{ steps.python.outputs.python-path }}
+        AIRLOCK_OUTCOME: ${{ steps.scan.outputs.outcome }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: '"$SETUP_PYTHON" "$GITHUB_ACTION_PATH/airlock_action.py" gate'

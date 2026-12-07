@@ -203,9 +203,14 @@ jobs:
             packages: smolagents
             tests: tests/test_framework_integrations_extended.py::TestSmolagentsIntegration
           - sdk: llama-index
-            extras: ".[dev]"
-            packages: llama-index-core
-            tests: tests/test_framework_integrations_extended.py::TestLlamaIndexIntegration
+            extras: ".[dev,llama-index]"
+            tests: tests/integrations/real_sdk/test_llamaindex.py tests/test_framework_integrations_extended.py::TestLlamaIndexIntegration
+          - sdk: agno
+            extras: ".[dev,agno]"
+            tests: tests/integrations/real_sdk/test_agno.py
+          - sdk: dspy
+            extras: ".[dev,dspy]"
+            tests: tests/integrations/real_sdk/test_dspy.py
           - sdk: openai-agents
             extras: ".[dev]"
             packages: openai-agents
@@ -224,6 +229,14 @@ jobs:
             extras: ".[dev,mcp]"
             packages: "'cpex<0.2'"
             tests: tests/integrations/real_sdk/test_contextforge_plugin.py
+          - sdk: haystack
+            extras: ".[dev,haystack]"
+            tests: tests/integrations/real_sdk/test_haystack.py
+          - sdk: semantic-kernel
+            # semantic-kernel needs azure-ai-agents>=1.2.0b3; pip takes that pre-release
+            # because the specifier names one (checked: resolves 1.2.0b6).
+            extras: ".[dev,semantic-kernel]"
+            tests: tests/integrations/real_sdk/test_semantic_kernel.py
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -235,7 +248,7 @@ jobs:
       - name: Install the package and ${{ matrix.sdk }}
         run: |
           pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
-          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex' || true
+          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex|haystack-ai|semantic-kernel|^agno|^dspy' || true
 
       - name: Run the real-SDK tests, failing on any skip
         run: |
@@ -281,6 +294,133 @@ jobs:
           npm ci --no-audit --no-fund
           npm run typecheck
           npm test
+
+  go:
+    # 0.18.0: the Go client for airlock serve (clients/go). Its tests run every shared door
+    # vector through a real airlock serve (started from this checkout) over TCP and a Unix
+    # socket, and hold its types to the wire schemas. 1.22 is go.mod's floor.
+    name: go (${{ matrix.go }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ["1.22", "stable"]
+    defaults:
+      run:
+        working-directory: clients/go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Format, vet and test
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -count=1 ./...
+
+  rust:
+    # 0.18.0: the Rust client for airlock serve (clients/rust), held to the same door
+    # vectors and wire schemas, against a real airlock serve started from this checkout.
+    name: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+          cache: false
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Lint and test
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+
+  java:
+    # 0.18.0: the Java client for airlock serve (clients/java). Its tests run every shared
+    # door vector through a real airlock serve (started from this checkout) over a Unix
+    # socket and over TCP, and fail when the client's records drift from the wire schemas.
+    name: java (jdk ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["17", "21"]
+    defaults:
+      run:
+        working-directory: clients/java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+          cache-dependency-path: clients/java/pom.xml
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Build and test
+        env:
+          AIRLOCK_PYTHON: python
+        run: mvn -B -ntp verify
+
+  dotnet:
+    # 0.18.0: the .NET client for airlock serve (clients/dotnet), tested the same way.
+    name: dotnet (net8.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+          cache: true
+          cache-dependency-path: clients/dotnet/test/AgentAirlock.Client.Tests/packages.lock.json
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Restore, build and test
+        env:
+          AIRLOCK_PYTHON: python
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: |
+          dotnet restore --locked-mode test/AgentAirlock.Client.Tests
+          dotnet test test/AgentAirlock.Client.Tests -c Release --no-restore --logger "console;verbosity=normal"
 
   docker-sandbox:
     runs-on: ubuntu-latest

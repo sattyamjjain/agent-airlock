@@ -1,4 +1,12 @@
-"""Stdlib-backed studio app — paste-a-transcript rehearsal sandbox."""
+"""Stdlib-backed studio app: a paste-a-transcript rehearsal sandbox.
+
+It has no authentication, so (0.18.0) it answers only requests meant for it: ``Host`` must
+name this server (its bind address, ``127.0.0.1``, ``localhost`` or ``[::1]`` with its
+port), so a DNS-rebinding page cannot read it; an ``Origin``, when sent, must be this
+server's own, so another site cannot post a transcript into it; a request body is capped
+at 1 MiB and malformed JSON is a 400. It binds loopback unless ``allow_remote``, and never
+every interface (``0.0.0.0``, ``::``), the same rules ``airlock graph serve`` follows.
+"""
 
 from __future__ import annotations
 
@@ -120,6 +128,13 @@ table{border-collapse:collapse;width:100%}th,td{border:1px solid #e3e3e3;padding
 """
 
 
+MAX_BODY_BYTES = 1 << 20
+
+
+class StudioServeError(ValueError):
+    """The studio cannot serve on that address."""
+
+
 class StudioApp:
     """Stdlib HTTP server wrapping a :class:`StudioState`."""
 
@@ -129,11 +144,15 @@ class StudioApp:
         *,
         host: str = "127.0.0.1",
         port: int = 8765,
+        allow_remote: bool = False,
     ) -> None:
         self.state = state
         self.host = host
         self.port = port
+        self.allow_remote = allow_remote
         self._httpd: ThreadingHTTPServer | None = None
+        self._hosts: frozenset[str] = frozenset()
+        self._origins: frozenset[str] = frozenset()
 
     # ------------------------------------------------------------------
     # Render helpers
@@ -169,11 +188,38 @@ class StudioApp:
     # ------------------------------------------------------------------
 
     def serve(self) -> ThreadingHTTPServer:
+        """Bind and return the server (not yet serving).
+
+        Raises:
+            StudioServeError: The address binds every interface, or is not loopback and
+                ``allow_remote`` is not set.
+        """
+        from ..graph.server import GraphServeError, _check_bind
+
+        try:
+            _check_bind(self.host, self.allow_remote)
+        except GraphServeError as exc:
+            raise StudioServeError(str(exc).replace("the graph", "the studio")) from exc
         handler = _make_handler(self)
-        httpd = ThreadingHTTPServer((self.host, self.port), handler)
+        httpd = ThreadingHTTPServer((self.host.strip("[]"), self.port), handler)
+        port = int(httpd.server_address[1])
+        names = {"127.0.0.1", "localhost", "[::1]", self.host}
+        hosts = {_authority(name, port) for name in names}
+        self._hosts = frozenset(h.lower() for h in hosts)
+        self._origins = frozenset(f"http://{h}" for h in self._hosts)
         self._httpd = httpd
-        logger.info("studio_started", host=self.host, port=self.port)
+        logger.info("studio_started", host=self.host, port=port)
         return httpd
+
+    def request_problem(self, hosts: list[str], origins: list[str]) -> str | None:
+        """Why a request's ``Host`` / ``Origin`` headers are refused, or None."""
+        if len(hosts) != 1 or len(origins) > 1:
+            return "the request must carry one Host header and at most one Origin header"
+        if hosts[0].strip().lower() not in self._hosts:
+            return "the request's Host is not this server"
+        if origins and origins[0].strip().rstrip("/").lower() not in self._origins:
+            return "the request's Origin is not this server"
+        return None
 
     def serve_in_thread(self) -> tuple[ThreadingHTTPServer, threading.Thread]:
         httpd = self.serve()
@@ -187,12 +233,32 @@ class StudioApp:
             self._httpd = None
 
 
+def _authority(host: str, port: int) -> str:
+    bare = host.strip("[]")
+    return f"[{bare}]:{port}" if ":" in bare else f"{bare}:{port}"
+
+
 def _make_handler(app: StudioApp) -> type[BaseHTTPRequestHandler]:
     class _StudioHandler(BaseHTTPRequestHandler):
+        # 0.18.0 review: a client that declared a body and stalled held a thread forever.
+        timeout = 10
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: ARG002
             logger.debug("studio_request", line=format % args)
 
+        def _refused(self) -> bool:
+            problem = app.request_problem(
+                self.headers.get_all("Host") or [], self.headers.get_all("Origin") or []
+            )
+            if problem is None:
+                return False
+            logger.warning("studio_request_refused", path=self.path, reason=problem)
+            self._send(403, "application/json", json.dumps({"error": problem}).encode())
+            return True
+
         def do_GET(self) -> None:  # noqa: N802
+            if self._refused():
+                return
             if self.path == "/api/healthz":
                 self._json({"status": "ok"})
                 return
@@ -216,10 +282,26 @@ def _make_handler(app: StudioApp) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
 
         def do_POST(self) -> None:  # noqa: N802
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length).decode("utf-8")
+            if self._refused():
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY_BYTES:
+                self._send(413, "application/json", b'{"error": "body too large or unreadable"}')
+                return
+            try:
+                raw = self.rfile.read(length).decode("utf-8")
+                payload_json = json.loads(raw or "{}") if self.path == "/api/rehearse" else None
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send(400, "application/json", b'{"error": "the body is not UTF-8 JSON"}')
+                return
             if self.path == "/api/rehearse":
-                payload = json.loads(raw or "{}")
+                if not isinstance(payload_json, dict):
+                    self._send(400, "application/json", b'{"error": "the body is not an object"}')
+                    return
+                payload = payload_json
                 tid = str(payload.get("transcript_id", "run"))
                 transcript = str(payload.get("transcript", ""))
                 run = app.state.rehearse(tid, transcript)
@@ -259,6 +341,7 @@ def _make_handler(app: StudioApp) -> type[BaseHTTPRequestHandler]:
 __all__ = [
     "RehearsalRun",
     "StudioApp",
+    "StudioServeError",
     "StudioState",
     "TranscriptLine",
     "VerdictFn",

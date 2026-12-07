@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 import agent_airlock
+from airlock_hook_client import HOSTS, refusal
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGINS = ROOT / "plugins"
@@ -27,6 +28,11 @@ COPIES = [
     PLUGINS / "agent-airlock-codex" / "hooks" / "airlock-pre-tool-use.sh",
     PLUGINS / "agent-airlock-gemini" / "hooks" / "airlock-pre-tool-use.sh",
 ]
+#: The hosts the launcher accepts, in the order its `case` lists them.
+LAUNCHER_HOSTS = (
+    *("claude-code", "codex", "copilot", "cursor", "gemini"),
+    *("augment", "devin", "droid", "kiro"),
+)
 HOOK_FILES = {
     "claude-code": PLUGINS / "agent-airlock" / "hooks" / "hooks.json",
     "codex": PLUGINS / "agent-airlock-codex" / "hooks" / "hooks.json",
@@ -55,7 +61,11 @@ class TestTheHookFiles:
         for entry in entries:
             command = entry.get("bash") if host == "copilot" else entry["command"]
             assert entry.get("type", "command") == "command"
-            assert f"--host {host}" in command or command.endswith(f" {host}")
+            assert (
+                f"--host {host}" in command
+                or command.endswith(f" {host}")
+                or command.endswith(f" {host} || exit 2")
+            )
             assert "args" not in entry, "shell form only: the host is an argument"
 
     def test_claude_code_blocks_on_any_failure(self) -> None:
@@ -66,6 +76,12 @@ class TestTheHookFiles:
     @pytest.mark.parametrize("host", ["codex", "gemini"])
     def test_hosts_that_fail_open_go_through_the_launcher(self, host: str) -> None:
         assert all("airlock-pre-tool-use.sh" in entry["command"] for entry in _entries(host))
+
+    @pytest.mark.parametrize("host", ["codex", "gemini"])
+    def test_a_launcher_that_cannot_start_still_refuses(self, host: str) -> None:
+        """0.18.0: Codex and Gemini run the call on any exit but 2, so a launcher `sh`
+        could not start (missing, unreadable) let it through until `|| exit 2` was added."""
+        assert all(entry["command"].endswith("|| exit 2") for entry in _entries(host))
 
     def test_every_copy_of_the_launcher_is_identical(self) -> None:
         for copy in COPIES:
@@ -123,14 +139,59 @@ class TestTheLauncher:
         result = _launch(host, tmp_path, stubs=("airlock",))
         assert result.returncode == 2 and result.stderr.startswith("AIRLOCK_BLOCK")
 
-    @pytest.mark.parametrize("host", ["claude-code", "codex", "copilot", "cursor", "gemini"])
+    @pytest.mark.parametrize("host", LAUNCHER_HOSTS)
     def test_without_agent_airlock_every_host_is_refused(self, tmp_path: Path, host: str) -> None:
+        """Each host's own refusal, as airlock_hook_client.refusal() renders it."""
         result = _launch(host, tmp_path)
         assert result.returncode == 2 and "pip install agent-airlock" in result.stderr
+        code, stdout, _ = refusal(host, result.stderr.strip())
+        assert code == result.returncode
+        assert (json.loads(result.stdout) if stdout else "") == (
+            json.loads(stdout) if stdout else ""
+        )
         if host == "copilot":
             assert json.loads(result.stdout)["permissionDecision"] == "deny"
         if host == "cursor":
             assert json.loads(result.stdout)["permission"] == "deny"
+        if host == "devin":
+            assert json.loads(result.stdout)["decision"] == "block"
+
+    @pytest.mark.parametrize("host", LAUNCHER_HOSTS)
+    def test_a_failing_hook_becomes_the_hosts_refusal(self, tmp_path: Path, host: str) -> None:
+        """0.18.0: Augment, Devin, Droid and Kiro were refused as unknown hosts, though
+        hook-lint told Augment and Devin users to run the launcher."""
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        crash = bin_dir / "airlock"
+        crash.write_text('#!/bin/sh\necho "$*" >&2\nexit 70\n')
+        crash.chmod(0o755)
+        result = _launch(host, tmp_path)
+        assert result.returncode == 2
+        assert f"hook --host {host}" in result.stderr
+        assert "the Airlock hook failed (exit status 70)" in result.stderr
+        assert bool(result.stdout) == (host in ("copilot", "cursor", "devin"))
+
+    @pytest.mark.parametrize("host", LAUNCHER_HOSTS)
+    def test_a_refusal_passes_through_unchanged(self, tmp_path: Path, host: str) -> None:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        refusing = bin_dir / "airlock"
+        refusing.write_text('#!/bin/sh\necho \'{"from": "airlock"}\'\necho no >&2\nexit 2\n')
+        refusing.chmod(0o755)
+        result = _launch(host, tmp_path)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            2,
+            '{"from": "airlock"}\n',
+            "no\n",
+        )
+
+    def test_the_launcher_accepts_every_host_with_a_command_hook(self) -> None:
+        """Every host airlock-hook serves through a pre-tool command hook, the plugin-driven
+        ones (Amp, OpenCode, Kilo) and the MCP gateway aside."""
+        plugin_driven = {"amp", "opencode", "kilo", "docker-mcp"}
+        assert set(LAUNCHER_HOSTS) == set(HOSTS) - plugin_driven
+        text = SCRIPT.read_text(encoding="utf-8")
+        assert f"    {' | '.join(LAUNCHER_HOSTS)}) ;;\n" in text
 
     def test_it_runs_airlock_hook_in_process(self, tmp_path: Path) -> None:
         result = _launch("codex", tmp_path, stubs=("airlock", "airlock-hook"))

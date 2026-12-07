@@ -1,0 +1,665 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$defs": {
+        "Assessment": {
+            "type": "object",
+            "description": "Assessment represents the results of a security assessment, including comments, evidence, and date.",
+            "additionalProperties": false,
+            "properties": {
+                "comment": {
+                    "type": "string",
+                    "description": "Notes or commentary about the findings or purpose of the assessment."
+                },
+                "date": {
+                    "description": "The date the assessment was published.",
+                    "$ref": "#/$defs/Date"
+                },
+                "evidence": {
+                    "description": "The URL where the assessment report or artifact is located.",
+                    "$ref": "#/$defs/URL"
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The name or identifier of the assessment artifact."
+                }
+            },
+            "required": [
+                "comment"
+            ]
+        },
+        "Attestation": {
+            "type": "object",
+            "description": "Attestation describes an [in-toto attestation](https://github.com/in-toto/attestation/blob/main/spec/README.md#in-toto-attestation-framework-spec), including its name, location, predicate URI, and any additional comments.",
+            "additionalProperties": false,
+            "properties": {
+                "comment": {
+                    "type": "string",
+                    "description": "Additional context or instructions for using the attestation."
+                },
+                "location": {
+                    "description": "A web location where the attestation can be found.",
+                    "$ref": "#/$defs/URL"
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The name or identifier of the attestation."
+                },
+                "predicate-uri": {
+                    "type": "string",
+                    "description": "A URI to a resource describing the attestation’s predicate or specification."
+                }
+            },
+            "required": [
+                "location",
+                "name",
+                "predicate-uri"
+            ]
+        },
+        "Contact": {
+            "type": "object",
+            "description": "Contact represents a person or entity responsible for the project, including their name, affiliation, and contact details.",
+            "additionalProperties": false,
+            "properties": {
+                "affiliation": {
+                    "type": "string",
+                    "description": "The entity with which the contact is affiliated, such as a school or employer."
+                },
+                "email": {
+                    "description": "A preferred email address to reach the contact.",
+                    "$ref": "#/$defs/Email"
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The contact person's name."
+                },
+                "primary": {
+                    "type": "boolean",
+                    "description": "Indicates whether this admin is the first point of contact for inquiries. Only one entry should be marked as primary."
+                },
+                "social": {
+                    "type": "string",
+                    "description": "A social media handle or profile for the contact."
+                }
+            },
+            "required": [
+                "name",
+                "primary"
+            ]
+        },
+        "Date": {
+            "type": "string",
+            "description": "Date is a date in the format YYYY-MM-DD",
+            "format": "date"
+        },
+        "Email": {
+            "type": "string",
+            "description": "Email is a valid email address",
+            "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
+        },
+        "Header": {
+            "type": "object",
+            "description": "The Header object captures high-level metadata about the schema.",
+            "additionalProperties": false,
+            "properties": {
+                "comment": {
+                    "type": "string",
+                    "description": "Additional information about the schema."
+                },
+                "last-reviewed": {
+                    "description": "The date when the document or data was last reviewed.",
+                    "$ref": "#/$defs/Date"
+                },
+                "last-updated": {
+                    "description": "The date when the document or data was last updated.",
+                    "$ref": "#/$defs/Date"
+                },
+                "project-si-source": {
+                    "description": "A URL to the security insights file that contains project information for this file to inherit. The URL provided here should respond to an unauthenticated GET request and return a valid security insights file using a content-type of \"text/plain\" or \"application/yaml\". This is useful for projects that are part of a larger organization or ecosystem, where much of the security insights data is shared across multiple projects.",
+                    "$ref": "#/$defs/URL"
+                },
+                "schema-version": {
+                    "description": "The version of the Security Insights schema being used.",
+                    "$ref": "#/$defs/SchemaVersion"
+                },
+                "url": {
+                    "description": "The original URL for the current Security Insights file. This should point to the canonical location where the file is hosted (e.g., a raw file URL in a version control system). This helps preserve context when the file is extracted from its source. This may also be referenced to help readers find the latest version of the security insights file, in the event that they are accessing it from an outdated source, such as a past release artifact. This is not to be confused with the URL for the project. Project URLs should be specified in `project.repositories` instead.",
+                    "$ref": "#/$defs/URL"
+                }
+            },
+            "required": [
+                "last-reviewed",
+                "last-updated",
+                "schema-version",
+                "url"
+            ]
+        },
+        "License": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "expression": {
+                    "type": "string",
+                    "description": "The SPDX license expression for the license."
+                },
+                "url": {
+                    "description": "A web address where the license can be found.",
+                    "$ref": "#/$defs/URL"
+                }
+            },
+            "required": [
+                "expression",
+                "url"
+            ]
+        },
+        "Link": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "comment": {
+                    "type": "string",
+                    "description": "Instructions or information about the link."
+                },
+                "uri": {
+                    "type": "string",
+                    "description": "A link to a resource, not restricted to http/s."
+                }
+            },
+            "required": [
+                "comment",
+                "uri"
+            ]
+        },
+        "Project": {
+            "type": "object",
+            "description": "Project describes the overall project, including basic info, documentation links, repositories, vulnerability reporting, and security details.",
+            "additionalProperties": false,
+            "properties": {
+                "administrators": {
+                    "type": "array",
+                    "description": "A list of 1 or more individuals who have administrative access to the project's resources.",
+                    "prefixItems": [
+                        {
+                            "$ref": "#/$defs/Contact"
+                        }
+                    ],
+                    "minItems": 1
+                },
+                "documentation": {
+                    "description": "the project's documentation resources",
+                    "$ref": "#/$defs/ProjectDocumentation"
+                },
+                "funding": {
+                    "description": "A URL to information about sponsorships, donations, or other funding topics.",
+                    "$ref": "#/$defs/URL"
+                },
+                "homepage": {
+                    "description": "A path to the project’s landing page. This may be a project website, a version control system repository, or a project/organization page in the VCS.",
+                    "$ref": "#/$defs/URL"
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The name of the project."
+                },
+                "repositories": {
+                    "type": "array",
+                    "description": "A list of 1 or more repositories that are part of this project, including the repository this file is published in.",
+                    "prefixItems": [
+                        {
+                            "$ref": "#/$defs/ProjectRepository"
+                        }
+                    ],
+                    "minItems": 1
+                },
+                "roadmap": {
+                    "description": "A URL pointing to a roadmap or schedule for planned features and releases.",
+                    "$ref": "#/$defs/URL"
+                },
+                "steward": {
+                    "description": "This field is to communicate the relationship between the project and \"a legal person, other than a manufacturer, that has the purpose or objective of systematically providing support on a sustained basis for the development of specific products with digital elements, qualifying as free and open-source software and intended for commercial activities, and that ensures the viability of those products\" This definition is drawn from the [European Union Cyber Resilience Act, Article 3](https://eur-lex.europa.eu/eli/reg/2024/2847/oj/eng#art_3).",
+                    "$ref": "#/$defs/Link"
+                },
+                "vulnerability-reporting": {
+                    "description": "An object describing how security vulnerabilities can be reported and how they are handled by the project.",
+                    "$ref": "#/$defs/VulnerabilityReporting"
+                }
+            },
+            "required": [
+                "administrators",
+                "name",
+                "repositories",
+                "vulnerability-reporting"
+            ]
+        },
+        "ProjectDocumentation": {
+            "type": "object",
+            "description": "ProjectDocumentation contains links to various documents related to the project, including detailed guides, code of conduct, quickstart guides, release processes, support policies, and signature verification.",
+            "additionalProperties": false,
+            "properties": {
+                "code-of-conduct": {
+                    "description": "URL to the document outlining contributor and user conduct guidelines.",
+                    "$ref": "#/$defs/URL"
+                },
+                "design": {
+                    "description": "URL to design documentation for this project.",
+                    "$ref": "#/$defs/URL"
+                },
+                "detailed-guide": {
+                    "description": "URL to more extensive or advanced documentation.",
+                    "$ref": "#/$defs/URL"
+                },
+                "quickstart-guide": {
+                    "description": "URL to a concise guide to basic functionality for new users.",
+                    "$ref": "#/$defs/URL"
+                },
+                "release-process": {
+                    "description": "URL describing how releases are planned, prepared, and published.",
+                    "$ref": "#/$defs/URL"
+                },
+                "signature-verification": {
+                    "description": "URL to documentation explaining how to verify digital signatures on assets.",
+                    "$ref": "#/$defs/URL"
+                },
+                "support-policy": {
+                    "description": "URL to documentation describing how releases are supported. See [Recommendations for publishing End-of-life dates and support timelines](https://endoflife.date/recommendations) for best practices.",
+                    "$ref": "#/$defs/URL"
+                }
+            }
+        },
+        "ProjectRepository": {
+            "type": "object",
+            "description": "The ProjectRepository object describes a repository that is part of a project, including its name, comment, and URL.",
+            "additionalProperties": false,
+            "properties": {
+                "comment": {
+                    "type": "string",
+                    "description": "Explanation of the repository purpose or contents and its relation to the rest of the project."
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The name or short label of the repository."
+                },
+                "url": {
+                    "description": "The URL where the repository is hosted.",
+                    "$ref": "#/$defs/URL"
+                }
+            },
+            "required": [
+                "comment",
+                "name",
+                "url"
+            ]
+        },
+        "ReleaseDetails": {
+            "type": "object",
+            "description": "ReleaseDetails describes the release process for the repository, including automated pipelines, distribution points, changelogs, licenses, and attestations.",
+            "additionalProperties": false,
+            "properties": {
+                "attestations": {
+                    "type": "array",
+                    "description": "List of attestations for the repository’s releases.",
+                    "items": {
+                        "$ref": "#/$defs/Attestation"
+                    }
+                },
+                "automated-pipeline": {
+                    "type": "boolean",
+                    "description": "Indicates if the repository uses an automated release pipeline."
+                },
+                "changelog": {
+                    "description": "A URL to the repository’s release changelog. The URL value should include placeholders such as `{version}` if relevant.",
+                    "$ref": "#/$defs/URL"
+                },
+                "distribution-points": {
+                    "type": "array",
+                    "description": "A list of 1 or more links describing where the repository’s releases are distributed. This may be the VCS releases page, a package manager, or other distribution points.",
+                    "prefixItems": [
+                        {
+                            "$ref": "#/$defs/Link"
+                        }
+                    ],
+                    "minItems": 1
+                },
+                "license": {
+                    "description": "Describes the license details specifically for releases. This should be used when the release license differs from the repository license.",
+                    "$ref": "#/$defs/License"
+                }
+            },
+            "required": [
+                "automated-pipeline",
+                "distribution-points"
+            ]
+        },
+        "Repository": {
+            "type": "object",
+            "description": "The Repository object specifies repository-related configurations, including status, policies, team members, documentation, license, releases, and security posture.",
+            "additionalProperties": false,
+            "properties": {
+                "accepts-automated-change-request": {
+                    "type": "boolean",
+                    "description": "Indicates whether the repository accepts automated or machine-generated change requests."
+                },
+                "accepts-change-request": {
+                    "type": "boolean",
+                    "description": "Indicates whether the repository currently accepts any change requests."
+                },
+                "bug-fixes-only": {
+                    "type": "boolean",
+                    "description": "Specifies whether the repository only accepts bug-fixes and not feature work."
+                },
+                "core-team": {
+                    "type": "array",
+                    "description": "A list of 1 or more core team members for this repository, such as maintainers or approvers.",
+                    "prefixItems": [
+                        {
+                            "$ref": "#/$defs/Contact"
+                        }
+                    ],
+                    "minItems": 1
+                },
+                "documentation": {
+                    "description": "Documentation links for the repository, including links to contributing guides, dependency management policies, governance documents, and review policies.",
+                    "$ref": "#/$defs/RepositoryDocumentation"
+                },
+                "license": {
+                    "description": "The license information for this repository.",
+                    "$ref": "#/$defs/License"
+                },
+                "no-third-party-packages": {
+                    "type": "boolean",
+                    "description": "Indicates whether the repository universally avoids package dependencies from outside of the project."
+                },
+                "release": {
+                    "description": "Release describes the release process for the repository.",
+                    "$ref": "#/$defs/ReleaseDetails"
+                },
+                "security": {
+                    "description": "An object describing security-related artifacts, champions, and tooling for the repository.",
+                    "$ref": "#/$defs/SecurityPosture"
+                },
+                "status": {
+                    "description": "Indicates the repository’s current [Repo Status](https://repostatus.org).",
+                    "enum": [
+                        "active",
+                        "abandoned",
+                        "concept",
+                        "inactive",
+                        "moved",
+                        "suspended",
+                        "unsupported",
+                        "WIP"
+                    ]
+                },
+                "url": {
+                    "description": "The main URL for this repository.",
+                    "$ref": "#/$defs/URL"
+                }
+            },
+            "required": [
+                "accepts-automated-change-request",
+                "accepts-change-request",
+                "core-team",
+                "license",
+                "security",
+                "status",
+                "url"
+            ]
+        },
+        "RepositoryDocumentation": {
+            "type": "object",
+            "description": "RepositoryDocumentation contains links to various documents related to the repository, including contributing guides, dependency management policies, governance documents, and review policies.",
+            "additionalProperties": false,
+            "properties": {
+                "contributing-guide": {
+                    "description": "URL to a document outlining the process for contributing to the repository.",
+                    "$ref": "#/$defs/URL"
+                },
+                "dependency-management-policy": {
+                    "description": "URL to a document outlining the process for managing dependencies in the repository.",
+                    "$ref": "#/$defs/URL"
+                },
+                "governance": {
+                    "description": "URL to any governance documents regarding roles, responsibilities, processes, and decision-making.",
+                    "$ref": "#/$defs/URL"
+                },
+                "review-policy": {
+                    "description": "URL to a document outlining the process for reviewing changes to the repository.",
+                    "$ref": "#/$defs/URL"
+                },
+                "security-policy": {
+                    "description": "URL with information about the repository's security, including the policy for reporting security vulnerabilities.",
+                    "$ref": "#/$defs/URL"
+                }
+            }
+        },
+        "SchemaVersion": {
+            "type": "string",
+            "description": "SchemaVersion is a version string in the format X.Y.Z",
+            "pattern": "^[1-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "SecurityPosture": {
+            "type": "object",
+            "description": "SecurityPosture describes the security posture of the repository, including assessments, champions, and tools.",
+            "additionalProperties": false,
+            "properties": {
+                "assessments": {
+                    "type": "object",
+                    "description": "An object describing security assessments for the repository.",
+                    "additionalProperties": false,
+                    "properties": {
+                        "self": {
+                            "description": "Results of the contributor team's assessment of software produced by this repository.",
+                            "$ref": "#/$defs/Assessment"
+                        },
+                        "third-party": {
+                            "type": "array",
+                            "description": "Results of third-party assessments of software produced by this repository.",
+                            "items": {
+                                "$ref": "#/$defs/Assessment"
+                            }
+                        }
+                    },
+                    "required": [
+                        "self"
+                    ]
+                },
+                "champions": {
+                    "type": "array",
+                    "description": "A list of core team members who advocate for continuous improvement of security practices. These individuals may take responsibility for security reviews, training, interfacing with stakeholders on security topics, or other similar activities.",
+                    "items": {
+                        "$ref": "#/$defs/Contact"
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "description": "A list of objects describing security-related tools used in the repository.",
+                    "items": {
+                        "$ref": "#/$defs/SecurityTool"
+                    }
+                }
+            },
+            "required": [
+                "assessments"
+            ]
+        },
+        "SecurityTool": {
+            "type": "object",
+            "description": "SecurityTool describes a security-related tool used in the repository, including its name, type, version, rulesets, integration details, and results.",
+            "additionalProperties": false,
+            "properties": {
+                "comment": {
+                    "type": "string",
+                    "description": "Additional notes about the tool’s usage or configuration."
+                },
+                "integration": {
+                    "description": "An object describing how the tool is integrated with the project.",
+                    "$ref": "#/$defs/SecurityToolIntegration"
+                },
+                "name": {
+                    "type": "string",
+                    "description": "The name of the tool."
+                },
+                "results": {
+                    "$ref": "#/$defs/SecurityToolResults"
+                },
+                "rulesets": {
+                    "description": "The set of rules or configurations applied by the tool. If customization is not enabled, the only value here should be \"default\".",
+                    "anyOf": [
+                        {
+                            "const": [
+                                "default"
+                            ]
+                        },
+                        {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "The general category or type of the tool.",
+                    "enum": [
+                        "fuzzing",
+                        "container",
+                        "secret",
+                        "SCA",
+                        "SAST",
+                        "other"
+                    ]
+                },
+                "version": {
+                    "type": "string",
+                    "description": "The version of the tool that is used."
+                }
+            },
+            "required": [
+                "integration",
+                "name",
+                "rulesets",
+                "type"
+            ]
+        },
+        "SecurityToolIntegration": {
+            "type": "object",
+            "description": "SecurityToolIntegration describes how a security tool is integrated into the repository, including whether it is used in scheduled processes, continuous integration, or during the release process.",
+            "additionalProperties": false,
+            "properties": {
+                "adhoc": {
+                    "type": "boolean",
+                    "description": "Indicates whether the tool is used in a scheduled process or supports an on-demand."
+                },
+                "ci": {
+                    "type": "boolean",
+                    "description": "Indicates whether the tool is used in the continuous integration process."
+                },
+                "release": {
+                    "type": "boolean",
+                    "description": "Indicates whether the tool is run before or during the release process."
+                }
+            },
+            "required": [
+                "adhoc",
+                "ci",
+                "release"
+            ]
+        },
+        "SecurityToolResults": {
+            "type": "object",
+            "description": "SecurityToolResults describes the results of security scans, including those run on-demand, in continuous integration, and during the release process.",
+            "additionalProperties": false,
+            "properties": {
+                "adhoc": {
+                    "description": "Results of scheduled or on-demand security scans.",
+                    "$ref": "#/$defs/Attestation"
+                },
+                "ci": {
+                    "description": "Results of security scans run in the continuous integration process.",
+                    "$ref": "#/$defs/Attestation"
+                },
+                "release": {
+                    "description": "Results of security scans run in the build and release process.",
+                    "$ref": "#/$defs/Attestation"
+                }
+            }
+        },
+        "URL": {
+            "type": "string",
+            "description": "URL is a TLS URL",
+            "pattern": "^https?://[^\\s]+$"
+        },
+        "VulnerabilityReporting": {
+            "type": "object",
+            "description": "VulnerabilityReporting describes how security vulnerabilities can be reported and how they are handled by the project.",
+            "additionalProperties": false,
+            "properties": {
+                "bug-bounty-available": {
+                    "type": "boolean",
+                    "description": "Specifies whether a bug bounty program is offered."
+                },
+                "bug-bounty-program": {
+                    "description": "Path to a page providing details about any bug bounty program.",
+                    "$ref": "#/$defs/URL"
+                },
+                "comment": {
+                    "type": "string",
+                    "description": "Additional comments or instructions about vulnerability reporting."
+                },
+                "contact": {
+                    "description": "Point of contact for reporting vulnerabilities. This may be a single person or a mailgroup.",
+                    "$ref": "#/$defs/Contact"
+                },
+                "in-scope": {
+                    "type": "array",
+                    "description": "A list of issues or components that are covered by the vulnerability reporting process.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "out-of-scope": {
+                    "type": "array",
+                    "description": "A list of issues or components not covered by the vulnerability reporting process.",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pgp-key": {
+                    "type": "string",
+                    "description": "The PGP public key for secure communication."
+                },
+                "policy": {
+                    "description": "Path to a page containing rules for security-related disclosures.",
+                    "$ref": "#/$defs/URL"
+                },
+                "reports-accepted": {
+                    "type": "boolean",
+                    "description": "Indicates whether this project currently accepts vulnerability reports."
+                }
+            },
+            "required": [
+                "bug-bounty-available",
+                "reports-accepted"
+            ]
+        }
+    },
+    "type": "object",
+    "description": "SecurityInsights defines a schema that projects can use to report information about their security in a machine-processable way. The data tracked within this specification is intended to fill the gaps between simplified solutions such as SECURITY.md and comprehensive automated solutions such as SBOMs. In that gap lay elements that must be self-reported by projects to allow end-users to make informed security decisions.",
+    "additionalProperties": false,
+    "properties": {
+        "header": {
+            "description": "header captures high level metadata about the schema.",
+            "$ref": "#/$defs/Header"
+        },
+        "project": {
+            "description": "project describes the overall project, including basic info, documentation links, repositories, vulnerability reporting, and security details. This field is not required if `header.project-si-source` is supplied.",
+            "$ref": "#/$defs/Project"
+        },
+        "repository": {
+            "description": "repository describes repository-related configurations, including status, policies, team members, documentation, license, releases, and security posture. This field is not required if `header.project-si-source` is supplied. This field is required if the file is intended for use as a parent security insights file with project information to be inherited by multiple repositories via their respective `header.project-si-source`.",
+            "$ref": "#/$defs/Repository"
+        }
+    },
+    "required": [
+        "header"
+    ]
+}

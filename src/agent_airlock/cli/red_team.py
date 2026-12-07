@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(str(exc))
     if not loaded_tools.tools:
         return _fail(f"no tool definitions found in {args.path}")
+    if loaded_tools.unreadable:
+        return _fail("could not read " + ", ".join(loaded_tools.unreadable))
     policy = config = None
     if args.policy:
         try:

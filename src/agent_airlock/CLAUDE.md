@@ -26,7 +26,7 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   `tests/test_readme_framework_claims.py`): FastMCP, LangChain/LangGraph, Anthropic Messages
   and Claude Agent SDK, OpenAI, Gemini, PydanticAI, CrewAI, smolagents, Google ADK, and
   (0.15.0, hook and middleware adapters that wrap no tool) Strands Agents and Microsoft
-  Agent Framework; plus two
+  Agent Framework, and (0.18.0, the same kind) Haystack and Semantic Kernel; plus two
   user-invoked gates that wrap no tool, the Managed Agents `ManagedAgentToolGate` and the
   Model Armor scanner
 - Fleet-wide kill switch, checked before any other gate: one signed broadcast freezes; a
@@ -178,7 +178,20 @@ src/agent_airlock/
 │                  pins in `PinFile`, results masked; the process loop is in cli/run.py),
 │                  hosts/ (one adapter per coding
 │                  agent; each docstring cites the host docs it follows; built-in tool
-│                  schemas and roles come from data/host_tool_schemas_<date>.json). Every
+│                  schemas and roles come from data/host_tool_schemas_<date>.json; 0.18.0:
+│                  Kiro, Droid, Augment and Devin subclass `_claude_shape.ClaudeShapedHost`,
+│                  and Amp, OpenCode and Kilo read the payload Airlock's own plugins write
+│                  (`docs/doors/amp-plugin.ts`, `plugins/agent-airlock-opencode/index.js`);
+│                  those hosts set `snapshot = None`, so every tool is pinned on first use;
+│                  `airlock_hook_client.HOSTS` / `refusal()` and `cli/hook._HOSTS` must list
+│                  every host, `TestTheRegistry` checks it; 0.18.0 hosts read arguments
+│                  through `_base.required_object_argument` (a missing or null key is
+│                  refused), the 0.14.0 hosts keep `object_argument`, where None reads as
+│                  {}; `airlock_hook_client._exchange` bounds the whole serve exchange in a
+│                  daemon thread and shuts the socket at the deadline; `airlock hook
+│                  --self-test` checks readiness without deciding a call, and the
+│                  OpenCode / Kilo and Amp plugins run it at load and refuse every call
+│                  after a failure). Every
 │                  door turns a failure into its host's refusal, never an allow
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
 │                oversight.py, approvals.py, identity.py, redis_rate_limit.py,
@@ -198,6 +211,9 @@ src/agent_airlock/
 │                  the call body (_sync_call / _async_call), note_call reads identity after
 │                  step 2, and AuditLogger.log reports the outcome (note_record, before its
 │                  enabled check) and writes trace_id / span_id into the record;
+│                  `DURATION_BUCKETS` is the advisory histogram for `airlock.tool.duration`
+│                  (seconds); `deploy/dashboards/` and `deploy/sentinel/` may use only
+│                  names in `METRICS` / `ATTRIBUTES` (`tests/test_dashboards_0_18_0.py`);
 │                  current_trace_ids() gives the span in progress, and core._decision_details
 │                  puts the same two ids in a decision-log entry (an untraced entry is
 │                  unchanged). Only the logger of the call that opened the span reports to
@@ -242,8 +258,26 @@ src/agent_airlock/
 │                conformance/ (decision log, the Art. 12 bundle, and since 0.12.0
 │                `aiuc1.py`, the AIUC-1 bundle), baseline/, pack/, packs/, scan/ (0.17.0: skills.py), graph/,
 │                studio/, owasp_agentic_coverage/ (OWASP Agentic, MCP and LLM matrices) and
-│                aiuc1_coverage/ (0.12.0): standards maps as YAML, rendered to docs pages
+│                aiuc1_coverage/ (0.12.0) and frameworks_coverage/ (0.18.0: MITRE ATLAS,
+│                the Five Eyes agentic-adoption guidance, CSA AICM and the AI-CAIQ answers,
+│                one YAML): standards maps as YAML, rendered to docs pages
 │                that tests byte-diff; edit the YAML, never the page
+├── _api_status.py (0.18.0) the status of every root export (stable / provisional /
+│                internal), `DEPRECATED` (names the root still resolves through
+│                `__getattr__` with a `FutureWarning`, removal no earlier than 0.20.0) and
+│                `SUBMODULES`. A new root export needs a row there and
+│                `python3 scripts/gen_public_api.py --write`; a name leaves the root only by
+│                `DEPRECATED` (`tests/test_public_api_status_0_18_0.py`). `RELEASES.md`
+│                holds the semantic-versioning promise that takes effect at 1.0.0
+├── graph/, studio/  (0.18.0) local servers: `GraphServer` applies the `McpOriginHostGuard` /
+│                `WebSocketOriginGuard` Host and Origin checks and `_check_bind` (never
+│                `0.0.0.0` / `::`; a non-loopback bind only with `--allow-remote`);
+│                `/api/stream` pushes over `graph/websocket.py` (stdlib RFC 6455; its SHA-1
+│                accept key has a line in `scripts/gen_crypto_inventory.py` `PURPOSE`);
+│                `studio/app.py` reuses `_check_bind`, the same Host and Origin rules and a
+│                1 MiB body cap. `policy_compiler` / `airlock policy compile` is
+│                experimental: `PolicyCompiler()` issues a `FutureWarning` and the loader
+│                refuses an unknown condition or action (`PolicyCompileError`)
 ├── integrations/  every other framework adapter, plus adapters/ (commerce caps) and
 │                  scanners/ (pluggable IDE-scanner protocol) — own CLAUDE.md
 └── cli/           subcommands behind the unified dispatcher; a new one needs a row in
@@ -251,7 +285,28 @@ src/agent_airlock/
                    `tests/test_cli_dispatcher.py`, and an argparse `main(argv) -> int` so
                    `--help` parity holds. `egress-bench` needs a source checkout;
                    `check`, `serve`, `hook`, `run`, `permission-prompt`, `ext-mcp` and
-                   `contextforge-plugin` are the doors (`doors/`)
+                   `contextforge-plugin` are the doors (`doors/`). `hook-lint`
+                   (0.18.0, `cli/hook_lint.py`) checks a host's hook config: its
+                   `PRE_TOOL_EVENTS` and `_EXIT_2_HOSTS` tables must list a new host; Droid
+                   needs `onFailure: block`, and Augment, Devin, Codex and Gemini need
+                   `|| exit 2` or the launcher (the Codex and Gemini bundles end their
+                   commands with `|| exit 2` since 0.18.0: a launcher `sh` cannot start
+                   ran the call). Each command's exit status is walked as `sh` runs it
+                   (`_Eval`; tests replay a corpus under /bin/sh, dash and zsh). Kiro is
+                   linted only in its V3 list shape (`_lint_kiro`). A file with no
+                   recognisable hooks exits 2 (unknown format); one with no Airlock hook is
+                   rule `no-airlock-hook` unless `--allow-none`; a switch that disables
+                   hooks is rule `hooks-disabled`. `scan-tools` exits 2 on unreadable
+                   input or a path with no tool (`--allow-empty` excuses only the latter);
+                   its SARIF carries `properties.toolsScanned` and `invocations[0]`
+                   notifications, which `actions/scan` reads to fail a scan that read
+                   nothing. `scan-skills` grades an unread script or executable FAIL;
+                   `red-team` exits 2 when a tools file is unreadable
+
+Root-level trust files (0.18.0): `security-insights.yml` (OpenSSF Security Insights 2.2.0;
+the CUE schema is vendored under `tests/fixtures/security_insights/`),
+`docs/.well-known/security.txt` (RFC 9116; `mkdocs.yml` `exclude_docs` re-includes
+`.well-known`) and `vex/` (OpenVEX, one file per GHSA; `scripts/CLAUDE.md`).
 ```
 
 **Call flow through `@Airlock`** — `_pre_execution` gates, then execute, then

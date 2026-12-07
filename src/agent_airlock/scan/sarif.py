@@ -10,13 +10,27 @@ scan-tools analyses tool *declarations*, not source lines. Each finding's precis
 locator is therefore a **logical location** (the tool name); a physical location is
 attached best-effort (the scanned artifact, at line 1) so GitHub can ingest and display
 it. No line numbers are fabricated.
+
+Since 0.18.0 the run also says what was scanned and how the scan went, so a consumer can
+tell "every tool passed" from "nothing was read": ``properties.toolsScanned`` counts the
+tools (or skills) graded, and, when the caller passes the loader's notes,
+``invocations[0]`` carries them as ``toolExecutionNotifications`` with
+``executionSuccessful`` false when any input could not be read. Both are SARIF 2.1.0
+(OASIS schema, ``invocation`` requires ``executionSuccessful``; a ``notification``
+requires ``message`` and takes ``level`` and ``locations``:
+https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json).
+GitHub code scanning accepts any valid SARIF 2.1.0 file and uses the properties it
+supports
+(https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning).
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from .contract import Grade, ScanReport
+from .loaders import LoaderNote
 
 __all__ = ["to_sarif", "SARIF_SCHEMA_URI"]
 
@@ -108,7 +122,8 @@ _RULES: dict[str, tuple[str, str, str]] = {
     ),
     "SCAN018": (
         "skill-escapes-root",
-        "The skill links outside its root, ships a symlink out of it, or a native binary.",
+        "The skill links outside its root, ships a symlink out of it or a native binary, "
+        "or bundles a file the scan could not read.",
         "error",
     ),
 }
@@ -118,12 +133,33 @@ def _level_for(grade: Grade) -> str:
     return "error" if grade is Grade.FAIL else "warning"
 
 
+def _notification(note: LoaderNote) -> dict[str, Any]:
+    """A SARIF ``notification``: an unreadable input is an error, any other note a warning."""
+    entry: dict[str, Any] = {
+        "level": "error" if note.unreadable else "warning",
+        "message": {"text": note.message},
+    }
+    if note.path:
+        entry["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": note.path}}}]
+    return entry
+
+
+def _invocation(notes: Sequence[LoaderNote]) -> dict[str, Any]:
+    """The run's one ``invocation``: unsuccessful when any input could not be read."""
+    invocation: dict[str, Any] = {"executionSuccessful": not any(note.unreadable for note in notes)}
+    if notes:
+        invocation["toolExecutionNotifications"] = [_notification(note) for note in notes]
+    return invocation
+
+
 def to_sarif(
     report: ScanReport,
     *,
     version: str,
     sources: list[str] | None = None,
     scanned_path: str | None = None,
+    result_uris: list[str] | None = None,
+    notes: Sequence[LoaderNote] | None = None,
 ) -> dict[str, Any]:
     """Render a :class:`ScanReport` as a SARIF 2.1.0 log dict.
 
@@ -133,15 +169,28 @@ def to_sarif(
         sources: The source files the tools were loaded from (used, best-effort, as
             the physical-location artifact URI).
         scanned_path: The path argument that was scanned (fallback artifact URI).
+        result_uris: One artifact URI per ``report.results`` entry, in order (0.18.0,
+            ``airlock scan-skills``: each skill's own SKILL.md); otherwise every result
+            points at ``sources[0]``.
+        notes: The loader's notes (``LoadedTools.all_notes()``, 0.18.0). When given, the
+            run gets an ``invocations`` entry carrying them as
+            ``toolExecutionNotifications``, with ``executionSuccessful`` false when any
+            note is about an input that could not be read.
+
+    Raises:
+        ValueError: ``result_uris`` does not have one entry per result.
 
     Returns:
         A SARIF 2.1.0 log as a plain dict (JSON-serializable).
     """
     artifact_uri = (sources[0] if sources else None) or scanned_path or "mcp-tools"
+    if result_uris is not None and len(result_uris) != len(report.results):
+        raise ValueError("result_uris needs one URI per scan result")
 
     results: list[dict[str, Any]] = []
     seen_rule_ids: list[str] = []
-    for tool_result in report.results:
+    for index, tool_result in enumerate(report.results):
+        uri = result_uris[index] if result_uris is not None else artifact_uri
         for violation in tool_result.violations:
             if violation.code not in seen_rule_ids:
                 seen_rule_ids.append(violation.code)
@@ -155,7 +204,7 @@ def to_sarif(
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": artifact_uri},
+                            "artifactLocation": {"uri": uri},
                             "region": {"startLine": 1},
                         },
                         "logicalLocations": [
@@ -202,9 +251,11 @@ def to_sarif(
             }
         },
         "results": results,
-        "properties": {"policy": report.policy_name},
+        "properties": {"policy": report.policy_name, "toolsScanned": report.tools_scanned},
     }
     if artifacts:
         run["artifacts"] = artifacts
+    if notes is not None:
+        run["invocations"] = [_invocation(notes)]
 
     return {"$schema": SARIF_SCHEMA_URI, "version": "2.1.0", "runs": [run]}

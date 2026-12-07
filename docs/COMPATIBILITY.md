@@ -293,28 +293,32 @@ For Agent Framework, use the adapter: [Microsoft Agent Framework](integrations/m
 
 ## LlamaIndex Integration
 
-LlamaIndex provides tools for RAG and agent workflows.
+LlamaIndex provides tools for RAG and agent workflows. Since 0.18.0 the adapter
+`agent_airlock.integrations.llamaindex` guards any `BaseTool` (`pip install
+"agent-airlock[llama-index]"`): a refused call comes back as `ToolOutput(is_error=True)` and
+the tool does not run. Full page: [LlamaIndex](integrations/llamaindex.md).
 
-> **Full example:** [`examples/llamaindex_integration.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/llamaindex_integration.py)
-
-### FunctionTool
+### Guarded tools
 
 ```python
-from llama_index.core.tools import FunctionTool
-from llama_index.core.agent import ReActAgent
-from agent_airlock import Airlock
+from llama_index.core.agent.workflow import FunctionAgent
 
-@Airlock()
+from agent_airlock import SecurityPolicy
+from agent_airlock.integrations.llamaindex import AirlockLlamaIndexTools
+
+
 def search_docs(query: str) -> str:
     """Search documents."""
     return f"Found docs for '{query}'"
 
-# Wrap as FunctionTool
-search_tool = FunctionTool.from_defaults(fn=search_docs)
 
-# Use with ReActAgent
-agent = ReActAgent.from_tools([search_tool], llm=llm)
+airlock = AirlockLlamaIndexTools(SecurityPolicy(allowed_tools=["search_docs"]))
+agent = FunctionAgent(tools=airlock.wrap_tools([search_docs]), llm=llm)
 ```
+
+The decorator path (`@Airlock` under `FunctionTool.from_defaults`, as in
+[`examples/llamaindex_integration.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/llamaindex_integration.py))
+still works; its refusal reaches the model as a normal result rather than an error.
 
 ### References
 - [LlamaIndex Tools](https://developers.llamaindex.ai/python/framework/module_guides/deploying/agents/tools/)
@@ -494,7 +498,7 @@ def execute_code(python_code: str) -> str:
 | CrewAI | 0.50+ | ✅ Full | `@tool()` → `@Airlock` |
 | OpenAI Agents SDK | 0.7+ | ✅ Full | `@function_tool` → `@Airlock` |
 | PydanticAI | 0.3+ | ✅ Full | `@agent.tool_plain` → `@Airlock` |
-| LlamaIndex | 0.11+ | ✅ Full | `@Airlock` → `FunctionTool.from_defaults()` |
+| LlamaIndex | 0.14.26+ | ✅ Full | `AirlockLlamaIndexTools.wrap_tools(tools)` (`[llama-index]`) |
 | smolagents | 1.x | ✅ Full | `@tool` → `@Airlock` |
 | Anthropic Claude | 0.40+ | ✅ Full | `@Airlock` → schema dict |
 | FastMCP | 2.x–4.x | ✅ Full | `@mcp.tool` → `@Airlock` or `@secure_tool` |

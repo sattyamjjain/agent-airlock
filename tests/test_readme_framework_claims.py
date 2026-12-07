@@ -54,6 +54,11 @@ _ADAPTER_SHIPPED_MODULES: tuple[tuple[str, str], ...] = (
     ("integrations/google_adk_plugin.py", "google_adk_plugin.py"),
     ("integrations/strands_agents.py", "integrations/strands_agents.py"),
     ("integrations/microsoft_agent_framework.py", "integrations/microsoft_agent_framework.py"),
+    ("integrations/haystack.py", "integrations/haystack.py"),
+    ("integrations/semantic_kernel.py", "integrations/semantic_kernel.py"),
+    ("integrations/agno.py", "integrations/agno.py"),
+    ("integrations/dspy.py", "integrations/dspy.py"),
+    ("integrations/llamaindex.py", "integrations/llamaindex.py"),
     ("mcp/__init__.py", "agent_airlock/mcp"),
 )
 
@@ -61,7 +66,8 @@ _ADAPTER_SHIPPED_MODULES: tuple[tuple[str, str], ...] = (
 # Frameworks whose only integration path is `examples/<name>_integration.py`.
 # AutoGen left in 0.15.0: Microsoft moved it to maintenance in favour of Agent Framework,
 # which has an adapter (integrations/microsoft_agent_framework.py).
-_EXAMPLE_ONLY_FRAMEWORKS: tuple[str, ...] = ("LlamaIndex",)
+# LlamaIndex left in 0.18.0: it has an adapter (integrations/llamaindex.py).
+_EXAMPLE_ONLY_FRAMEWORKS: tuple[str, ...] = ()
 
 
 def _readme_text() -> str:
@@ -87,16 +93,14 @@ class TestReadmeFrameworkClaims:
             f"README must mention {readme_token!r} to match the on-disk module {module_rel!r}"
         )
 
-    @pytest.mark.parametrize("framework", _EXAMPLE_ONLY_FRAMEWORKS)
-    def test_example_only_framework_has_example_file(self, framework: str) -> None:
-        # Map framework name to the example file convention used in the repo.
-        slug = framework.lower().replace(".", "")
-        # smolagents in examples uses "smolagents_integration" — the four
-        # example-only frameworks all follow `<lower-name>_integration.py`.
-        expected = _REPO / "examples" / f"{slug}_integration.py"
-        assert expected.exists(), (
-            f"example-only framework {framework!r} must ship examples/{slug}_integration.py"
-        )
+    def test_example_only_framework_has_example_file(self) -> None:
+        # A loop, not a parametrize: an empty parametrize is reported as a skip.
+        for framework in _EXAMPLE_ONLY_FRAMEWORKS:
+            slug = framework.lower().replace(".", "")
+            expected = _REPO / "examples" / f"{slug}_integration.py"
+            assert expected.exists(), (
+                f"example-only framework {framework!r} must ship examples/{slug}_integration.py"
+            )
 
     def test_split_prose_present_in_readme(self) -> None:
         """README must explicitly call out adapter-shipped vs example-only."""
@@ -106,9 +110,12 @@ class TestReadmeFrameworkClaims:
         assert f"Adapter-shipped ({adapter_count})" in text, (
             f"README must say 'Adapter-shipped ({adapter_count})' to match the on-disk module set"
         )
-        assert f"Example-only ({example_count})" in text, (
-            f"README must say 'Example-only ({example_count})' to match the example frameworks"
-        )
+        if example_count:
+            assert f"Example-only ({example_count})" in text, (
+                f"README must say 'Example-only ({example_count})' to match the example frameworks"
+            )
+        else:
+            assert "**Example-only (" not in text, "README still lists an example-only framework"
 
     def test_pydantic_ai_promoted_to_adapter_shipped(self) -> None:
         """v0.7.1 ADD-1 — PydanticAI must show as adapter-shipped, not example-only."""

@@ -80,6 +80,11 @@ markdown_extensions:
   - toc:
       permalink: true
 
+# MkDocs leaves out every path that starts with a dot (its default exclude is ".*"). Put
+# back docs/.well-known/ so the site serves security.txt (RFC 9116); other dot paths stay out.
+exclude_docs: |
+  !/.well-known/
+
 # Pages published but deliberately left out of the navigation: listing drafts, launch
 # copy and an unfiled comment draft. tests/test_docs_nav_coverage.py fails when a docs
 # page is in neither nav nor this list.
@@ -96,6 +101,10 @@ nav:
     - Quick Start: getting-started/quickstart.md
     - Framework quickstarts: getting-started/framework-quickstarts.md
     - Configuration: getting-started/configuration.md
+    - GitHub Action: distribution/github-action.md
+    - pre-commit: distribution/pre-commit.md
+    - Homebrew: distribution/homebrew.md
+    - conda-forge: distribution/conda-forge.md
   - Explanation:
     - Architecture: explanation/architecture.md
     - Threat model: explanation/threat-model.md
@@ -140,9 +149,25 @@ nav:
     - AuthZEN and OWASP ACS: doors/standards.md
     - MCP gateways: doors/gateways.md
     - TypeScript client: clients/typescript.md
+    - Go client: clients/go.md
+    - Rust client: clients/rust.md
+    - Java client: clients/java.md
+    - .NET client: clients/dotnet.md
     - Coding-agent hooks: doors/hooks.md
     - Plugins and extensions: doors/plugins.md
     - Managed settings: doors/managed-settings.md
+    - More coding agents:
+      - Amp: doors/amp.md
+      - OpenCode and Kilo Code: doors/opencode.md
+      - Kiro: doors/kiro.md
+      - Factory Droid: doors/droid.md
+      - Augment: doors/augment.md
+      - Devin and Windsurf: doors/devin.md
+      - Cline: doors/cline.md
+      - Zed: doors/zed.md
+      - Goose: doors/goose.md
+      - JetBrains Junie: doors/junie.md
+      - Warp: doors/warp.md
   - MCP:
     - CIMD trust-anchor pinning: mcp/cimd-trust-anchor.md
     - Manifest-only stdio mode: mcp/manifest-only-mode.md
@@ -177,6 +202,7 @@ nav:
     - Sanitizer: api/sanitizer.md
     - Sandbox: api/sandbox.md
     - MCP: api/mcp.md
+    - Public API and stability: reference/public-api.md
   - Examples:
     - Basic Usage: examples/basic.md
     - Policy Examples: examples/policy.md
@@ -193,13 +219,22 @@ nav:
   # The three OWASP pages are generated from YAML under
   # src/agent_airlock/owasp_agentic_coverage/ and byte-diffed by
   # tests/owasp_agentic_coverage/, and the AIUC-1 page from
-  # src/agent_airlock/aiuc1_coverage/ (tests/aiuc1_coverage/); edit the YAML, never the page.
+  # src/agent_airlock/aiuc1_coverage/ (tests/aiuc1_coverage/), and the SSDF page from
+  # scripts/ssdf_coverage.yaml (scripts/gen_ssdf_map.py, tests/test_trust_files_0_18_0.py);
+  # the ATLAS, Five Eyes, AICM and AI-CAIQ pages from src/agent_airlock/frameworks_coverage/
+  # (scripts/gen_frameworks_coverage.py, tests/frameworks_coverage/);
+  # edit the YAML, never the page.
   - Standards:
     - Agentic Top 10: owasp-agentic-2026-coverage.md
     - MCP Top 10: owasp-mcp-top-10-coverage.md
     - LLM Top 10: owasp-llm-top-10-coverage.md
     - AIUC-1: compliance/aiuc-1.md
+    - MITRE ATLAS: compliance/mitre-atlas.md
+    - Five Eyes agentic AI: compliance/five-eyes-agentic.md
+    - CSA AICM: compliance/csa-aicm.md
+    - AI-CAIQ answers: compliance/ai-caiq-answers.md
     - EU AI Act Art. 12: compliance/EU-AI-ACT-ART12.md
+    - NIST SSDF (SP 800-218): compliance/ssdf.md
   # Every file under docs/benchmarks/ must appear below. mkdocs publishes a page
   # whether or not it is in nav, so three of these built and were reachable only
   # by direct URL for months, with nothing linking to them. That gap is now a
@@ -228,9 +263,13 @@ nav:
     - OpenAI Agents SDK: integrations/openai-agents.md
     - Strands Agents: integrations/strands-agents.md
     - Microsoft Agent Framework: integrations/microsoft-agent-framework.md
+    - Haystack: integrations/haystack.md
+    - Semantic Kernel: integrations/semantic-kernel.md
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
     - Claude Code plugin and skill: integrations/claude-code-plugin.md
-    - agno: integrations/agno.md
+    - Agno: integrations/agno.md
+    - DSPy: integrations/dspy.md
+    - LlamaIndex: integrations/llamaindex.md
   - CLI:
     - Check: cli/check.md
     - Red team: cli/red-team.md
@@ -238,6 +277,7 @@ nav:
     - Quarantine: cli/quarantine.md
     - Serve: cli/serve.md
     - Hook: cli/hook.md
+    - Hook lint: cli/hook-lint.md
     - Run: cli/run.md
     - ContextForge plugin: cli/contextforge-plugin.md
     - ExtMcp (agentgateway): cli/ext-mcp.md
@@ -263,6 +303,7 @@ nav:
     - Microsoft Sentinel (ASIM): observability/sentinel-asim.md
     - Proposal, guard decisions in OTel: observability/otel-guard-decision-proposal.md
     - Shipping to a SIEM: observability/collector-recipes.md
+    - Dashboards and SIEM rules: observability/dashboards.md
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
     - Best practices: SECURITY.md
@@ -273,6 +314,7 @@ nav:
     - Agent egress bench: security/egress-bench.md
     - "Fixed: freeze() dropped fields": security/freeze-dropped-security-fields.md
     - Stdio taint scan: security/stdio-taint-scan.md
+    - Export control: legal/export-control.md
   - Contributing: https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md
   - Changelog: changelog.md
 

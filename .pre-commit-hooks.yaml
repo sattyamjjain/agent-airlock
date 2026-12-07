@@ -1,0 +1,46 @@
+# agent-airlock's pre-commit hooks (https://pre-commit.com/#creating-new-hooks).
+#
+# scan-tools, scan-skills and policy check read one path per run, so those hooks loop over
+# the files pre-commit passes and exit with the worst status. Options for them go in
+# `args`, ended by `--`, for example `args: [--policy, permissive, --]`; the files follow.
+# docs/distribution/pre-commit.md has the details and tests/test_pre_commit_hooks_0_18_0.py
+# runs each entry.
+- id: airlock-scan-tools
+  name: airlock scan-tools
+  description: Contract-check MCP tool declarations (inline tool schemas) against a least-privilege policy.
+  entry: >-
+    python -c "import sys; from agent_airlock.cli.scan_tools import main; a = sys.argv[1:];
+    o, f = (a[:a.index('--')], a[a.index('--') + 1:]) if '--' in a else ([], a);
+    sys.exit(max((main([*o, x]) for x in f), default=0))"
+  language: python
+  files: (^|/)(\.?mcp|claude_desktop_config)\.json$
+  types: [json]
+
+- id: airlock-scan-skills
+  name: airlock scan-skills
+  description: Check Agent Skills (SKILL.md) for hidden instructions, risky scripts and broad pre-approved tools.
+  entry: >-
+    python -c "import sys; from agent_airlock.cli.scan_skills import main; a = sys.argv[1:];
+    o, f = (a[:a.index('--')], a[a.index('--') + 1:]) if '--' in a else ([], a);
+    sys.exit(max((main([x, *o]) for x in f), default=0))"
+  language: python
+  files: (^|/)SKILL\.md$
+
+- id: airlock-policy-check
+  name: airlock policy check
+  description: Check Airlock policy files (TOML or JSON) without loading them.
+  entry: >-
+    python -c "import sys; from agent_airlock.cli.policy import main; a = sys.argv[1:];
+    o, f = (a[:a.index('--')], a[a.index('--') + 1:]) if '--' in a else ([], a);
+    sys.exit(max((main(['check', *o, x]) for x in f), default=0))"
+  language: python
+  files: (^|/)[^/]*polic(y|ies)[^/]*\.(toml|json)$
+
+- id: airlock-hook-config-lint
+  name: airlock hook-lint
+  description: Fail when a coding-agent hook file runs Airlock in a way a failure or a timeout would let a tool call past.
+  entry: python -m agent_airlock.cli.hook_lint
+  language: python
+  files: >-
+    (^|/)(\.claude/settings(\.local)?\.json|managed-settings\.json|hooks/hooks\.json|\.codex/hooks\.json|\.cursor/hooks\.json|\.github/hooks/[^/]+\.json|\.github/copilot/settings\.json|\.gemini/settings\.json|\.factory/(hooks|settings(\.local)?)\.json|\.augment/settings(\.local)?\.json|\.devin/hooks\.v1\.json|\.kiro/hooks/[^/]+\.json)$
+  types: [json]

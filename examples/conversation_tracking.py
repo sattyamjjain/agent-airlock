@@ -12,8 +12,8 @@ from agent_airlock import (
     ConversationConstraints,
     ConversationTracker,
     get_conversation_tracker,
-    reset_conversation_tracker,
 )
+from agent_airlock.conversation import reset_conversation_tracker
 
 
 def demonstrate_cooldown_after() -> None:

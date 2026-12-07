@@ -149,7 +149,10 @@ class HostAdapter:
 
 
 def object_argument(value: Any, what: str) -> dict[str, Any]:
-    """A tool input given as an object or as a JSON-encoded object."""
+    """A tool input given as an object or as a JSON-encoded object; None reads as no
+    arguments. The 0.14.0 hosts read their input this way: none of their documentation says
+    the key is always sent, so a payload without it stays a call with no arguments there.
+    A host whose payload must carry its arguments uses :func:`required_object_argument`."""
     if isinstance(value, str):
         try:
             value = read_json(value)
@@ -159,6 +162,33 @@ def object_argument(value: Any, what: str) -> dict[str, Any]:
         return {}
     if not isinstance(value, dict):
         raise HookInputError(f"{what} is not an object")
+    return value
+
+
+def required_object_argument(payload: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """The tool input under ``key``, which must be there and be an object (or a JSON-encoded
+    one) (0.18.0).
+
+    Read as no arguments, a payload that carried its arguments under another key
+    (``toolInput`` for ``tool_input``) was checked as a call with none and allowed, while the
+    host ran the arguments it held. No 0.18.0 host's documentation says it sends the key
+    null or leaves it out, so both are refused.
+
+    Raises:
+        HookInputError: ``key`` is missing, null, or not an object.
+    """
+    if key not in payload:
+        raise HookInputError(f"{key} is missing, so the call's arguments cannot be read")
+    value = payload[key]
+    if isinstance(value, str):
+        try:
+            value = read_json(value)
+        except DoorInputError as exc:
+            raise HookInputError(f"{key} is a string that is not a JSON object: {exc}") from exc
+    if value is None:
+        raise HookInputError(f"{key} is null, so the call's arguments cannot be read")
+    if not isinstance(value, dict):
+        raise HookInputError(f"{key} is not an object")
     return value
 
 

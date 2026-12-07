@@ -66,6 +66,22 @@ ATTRIBUTES: tuple[str, ...] = (
 )
 
 #: Every metric this module records, with its instrument kind and unit.
+#: Bucket boundaries, in seconds, advised for ``airlock.tool.duration`` (0.18.0).
+DURATION_BUCKETS: tuple[float, ...] = (
+    0.001,
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1.0,
+    2.5,
+    5.0,
+    10.0,
+)
+
 METRICS: tuple[tuple[str, str, str], ...] = (
     ("airlock.tool.duration", "histogram", "s"),
     ("airlock.tool.calls", "counter", "{call}"),
@@ -147,6 +163,11 @@ def _instruments() -> dict[str, Any]:
                         "airlock.tool.duration",
                         unit="s",
                         description="Time a guarded tool call took",
+                        # 0.18.0: second-scale buckets. Without the advice the SDK's
+                        # default boundaries (0, 5, 10 ... 10000) are sized for
+                        # milliseconds, every call under 5 s fell in one bucket, and a
+                        # percentile read from them meant nothing. A View still wins.
+                        explicit_bucket_boundaries_advisory=DURATION_BUCKETS,
                     ),
                     "airlock.tool.calls": meter.create_counter(
                         "airlock.tool.calls", unit="{call}", description="Guarded tool calls"

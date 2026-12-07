@@ -41,10 +41,20 @@ V0.3.0 "Vaccine" Features:
     - Network egress control (prevent data exfiltration)
     - Honeypot deception (return fake data instead of errors)
     - Framework vaccination (automatic security for LangChain, OpenAI SDK, etc.)
+
+Stability (0.18.0): every name below has a status in ``_api_status.ROOT`` (stable,
+provisional or internal), rendered to ``docs/reference/public-api.md``. Internal names are
+out of ``__all__``; ``__getattr__`` still resolves them from the root with a
+``FutureWarning`` naming the import path to use, until the release in
+``_api_status.DEPRECATED``. A name added to ``__all__`` needs a row there too
+(``tests/test_public_api_status_0_18_0.py``).
 """
 
 from typing import TYPE_CHECKING
 
+# 0.18.0: the test-isolation helpers are read from agent_airlock.testing, not the root.
+# Importing the module keeps `agent_airlock.testing` reachable after `import agent_airlock`.
+from . import testing as testing
 from .amplification import (
     AmplificationBudget,
     AmplificationDecision,
@@ -98,8 +108,6 @@ from .capabilities import (
     CapabilityDeniedError,
     CapabilityPolicy,
     ModelCapabilityTier,
-    capabilities_to_list,
-    get_required_capabilities,
     requires,
 )
 from .capability_caps import (
@@ -127,11 +135,7 @@ from .circuit_breaker import (
 from .config import DEFAULT_CONFIG, AirlockConfig
 from .context import (
     AirlockContext,
-    ContextExtractor,
-    create_context_from_args,
     get_current_context,
-    reset_context,
-    set_current_context,
 )
 from .conversation import (
     ConversationConstraints,
@@ -139,7 +143,6 @@ from .conversation import (
     ConversationTracker,
     ToolCall,
     get_conversation_tracker,
-    reset_conversation_tracker,
 )
 from .core import (
     Airlock,
@@ -186,7 +189,6 @@ from .filesystem import (
     SANDBOX_FILESYSTEM_POLICY,
     FilesystemPolicy,
     PathValidationError,
-    is_path_within_roots,
     open_contained,
     open_contained_file,
     validate_path,
@@ -208,11 +210,9 @@ from .handles import (
     HandleRejectionReason,
     IssuedHandle,
     assert_handles_declared,
-    bind_ledger,
     current_ledger,
     handle_run,
     issue_handle,
-    reset_ledger,
 )
 
 # V0.3.0 Honeypot deception
@@ -224,10 +224,6 @@ from .honeypot import (
     DefaultHoneypotGenerator,
     HoneypotConfig,
     HoneypotDataGenerator,
-    create_honeypot_response,
-    create_honeypot_response_async,
-    should_soft_block,
-    should_use_honeypot,
 )
 
 # V0.7.0 — Signed agent identity (#33). The cryptography import is
@@ -749,21 +745,7 @@ from .ssrf_egress_guard import (
 )
 from .streaming import (
     StreamingAirlock,
-    StreamingState,
     create_streaming_wrapper,
-    is_async_generator_function,
-    is_generator_function,
-)
-
-# Testing utilities
-from .testing import (
-    reset_all,
-    reset_audit_logger,
-    reset_circuit_breakers,
-    reset_cost_tracker,
-    reset_network_interceptors,
-    reset_observability,
-    reset_sandbox_pool,
 )
 
 # V0.10.28 — Shell syntax and package specs in string tool arguments (step 2.75).
@@ -790,8 +772,6 @@ from .trace_redaction import (
     verify_watermark,
 )
 
-# Note: reset_context is imported from .context above
-# Note: reset_conversation_tracker is imported from .conversation above
 # V0.4.0 Unknown args handling
 from .unknown_args import (
     DEVELOPMENT_MODE,
@@ -799,12 +779,10 @@ from .unknown_args import (
     STAGING_MODE,
     UnknownArgsMode,
     get_recommended_mode,
-    mode_from_strict_bool,
 )
 
 # V0.3.0 Framework vaccination
 from .vaccine import (
-    FRAMEWORK_DECORATORS,
     VaccinationResult,
     get_supported_frameworks,
     get_vaccinated_tools,
@@ -814,7 +792,7 @@ from .vaccine import (
 )
 from .validator import GhostArgumentError
 
-__version__ = "0.17.0"
+__version__ = "0.18.0"
 
 __all__ = [
     # Core
@@ -1187,31 +1165,22 @@ __all__ = [
     "get_audit_logger",
     # Context
     "AirlockContext",
-    "ContextExtractor",
     "get_current_context",
-    "set_current_context",
-    "reset_context",
-    "create_context_from_args",
     # Streaming
     "StreamingAirlock",
-    "StreamingState",
     "create_streaming_wrapper",
-    "is_generator_function",
-    "is_async_generator_function",
     # Conversation
     "ConversationTracker",
     "ConversationState",
     "ConversationConstraints",
     "ToolCall",
     "get_conversation_tracker",
-    "reset_conversation_tracker",
     # V0.3.0 Filesystem
     "FilesystemPolicy",
     "PathValidationError",
     "validate_path",
     "open_contained",
     "open_contained_file",
-    "is_path_within_roots",
     "RESTRICTIVE_FILESYSTEM_POLICY",
     "SANDBOX_FILESYSTEM_POLICY",
     # V0.3.0 Network
@@ -1237,10 +1206,6 @@ __all__ = [
     "HoneypotConfig",
     "HoneypotDataGenerator",
     "DefaultHoneypotGenerator",
-    "create_honeypot_response",
-    "create_honeypot_response_async",
-    "should_use_honeypot",
-    "should_soft_block",
     "STRICT_HONEYPOT_CONFIG",
     "MONITORING_CONFIG",
     "TRANSPARENT_CONFIG",
@@ -1251,10 +1216,8 @@ __all__ = [
     "get_supported_frameworks",
     "get_vaccinated_tools",
     "is_vaccinated",
-    "FRAMEWORK_DECORATORS",
     # V0.4.0 Unknown Args
     "UnknownArgsMode",
-    "mode_from_strict_bool",
     "get_recommended_mode",
     "PRODUCTION_MODE",
     "STAGING_MODE",
@@ -1266,11 +1229,9 @@ __all__ = [
     "HandleRejectionReason",
     "IssuedHandle",
     "assert_handles_declared",
-    "bind_ledger",
     "current_ledger",
     "handle_run",
     "issue_handle",
-    "reset_ledger",
     # V0.4.0 Safe Types
     "SafePath",
     "SafePathStrict",
@@ -1318,8 +1279,6 @@ __all__ = [
     "DataFlowPolicy",
     "source",
     "sink",
-    "get_required_capabilities",
-    "capabilities_to_list",
     "PERMISSIVE_CAPABILITY_POLICY",
     "STRICT_CAPABILITY_POLICY",
     "READ_ONLY_CAPABILITY_POLICY",
@@ -1401,16 +1360,6 @@ __all__ = [
     "record_metric",
     "track_event",
     "observe",
-    # Testing utilities
-    "reset_all",
-    "reset_audit_logger",
-    "reset_sandbox_pool",
-    "reset_conversation_tracker",
-    "reset_cost_tracker",
-    "reset_observability",
-    "reset_network_interceptors",
-    "reset_circuit_breakers",
-    # Note: reset_context is in Context section above
     # Version
     "__version__",
 ]
@@ -1484,5 +1433,48 @@ def create_secure_mcp_server(
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    # 0.18.0: the internal names the root no longer exports (`_api_status.DEPRECATED`).
+    # At run time `__getattr__` resolves each with a FutureWarning; a type checker sees
+    # them here with their real types until they leave the root.
+    from .capabilities import capabilities_to_list as capabilities_to_list
+    from .capabilities import get_required_capabilities as get_required_capabilities
+    from .context import ContextExtractor as ContextExtractor
+    from .context import create_context_from_args as create_context_from_args
+    from .context import reset_context as reset_context
+    from .context import set_current_context as set_current_context
+    from .conversation import reset_conversation_tracker as reset_conversation_tracker
+    from .filesystem import is_path_within_roots as is_path_within_roots
+    from .handles import bind_ledger as bind_ledger
+    from .handles import reset_ledger as reset_ledger
+    from .honeypot import create_honeypot_response as create_honeypot_response
+    from .honeypot import create_honeypot_response_async as create_honeypot_response_async
+    from .honeypot import should_soft_block as should_soft_block
+    from .honeypot import should_use_honeypot as should_use_honeypot
     from .mcp_spec.tool_definition_pin_guard import ToolDefinitionPinGuard
     from .sandbox import SandboxPool
+    from .streaming import StreamingState as StreamingState
+    from .streaming import is_async_generator_function as is_async_generator_function
+    from .streaming import is_generator_function as is_generator_function
+    from .testing import reset_all as reset_all
+    from .testing import reset_audit_logger as reset_audit_logger
+    from .testing import reset_circuit_breakers as reset_circuit_breakers
+    from .testing import reset_cost_tracker as reset_cost_tracker
+    from .testing import reset_network_interceptors as reset_network_interceptors
+    from .testing import reset_observability as reset_observability
+    from .testing import reset_sandbox_pool as reset_sandbox_pool
+    from .unknown_args import mode_from_strict_bool as mode_from_strict_bool
+    from .vaccine import FRAMEWORK_DECORATORS as FRAMEWORK_DECORATORS
+else:
+
+    def __getattr__(name: str) -> object:
+        """Resolve an internal name the root no longer exports, with a FutureWarning.
+
+        Only names in ``_api_status.DEPRECATED`` resolve; any other missing name raises
+        ``AttributeError``, so ``from agent_airlock import <submodule>`` still imports it.
+        Hidden from type checkers, which would otherwise accept any name from the root.
+        """
+        if name.startswith("__"):
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        from ._api_status import resolve_deprecated
+
+        return resolve_deprecated(name)

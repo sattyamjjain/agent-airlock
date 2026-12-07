@@ -43,9 +43,9 @@ Every one of the ten slots is listed. A slot the corpus does not reach is shown 
 | ASI05 | Unexpected Code Execution / RCE (Full) | 5 | 5 | 100.0% | 2 | 0 |
 | ASI06 | Memory and Context Poisoning (Partial) | 20 | 20 | 100.0% | 20 | 0 |
 | ASI07 | Insecure Inter-Agent Communication (Partial) | **0** | — | _not measured_ | **0** | — |
-| ASI08 | Cascading Failures (Full) | **0** | — | _not measured_ | **0** | — |
+| ASI08 | Cascading Failures (Partial) | **0** | — | _not measured_ | **0** | — |
 | ASI09 | Human-Agent Trust Exploitation (Partial) | **0** | — | _not measured_ | **0** | — |
-| ASI10 | Rogue Agents (Monitor-only) | **0** | — | _not measured_ | **0** | — |
+| ASI10 | Rogue Agents (Partial) | **0** | — | _not measured_ | **0** | — |
 
 Unmapped corpus items (no slot claimed): **0** malicious, **1** benign. An item is left unmapped when no slot fits it honestly; the count is published rather than absorbed into a neighbouring row.
 

@@ -18,6 +18,10 @@ from agent_airlock.policy_compiler.compiler import (
     PolicyCompileError,
 )
 
+# The compiler is experimental since 0.18.0 and warns on construction; the warning itself
+# is tested in test_policy_compile_experimental_0_18_0.py.
+pytestmark = pytest.mark.filterwarnings("ignore:airlock policy compile is experimental")
+
 
 def _stub_backend(system_prompt: str, user_text: str) -> str:
     """Deterministic test backend — encodes user_text length into the policy id."""

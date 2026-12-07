@@ -74,8 +74,11 @@ live demo), `presets/`, `tools/`, `conformance/door_vectors/` (generated, 0.14.0
 `deploy/serve/` (the `airlock serve` image), `.claude-plugin/` (the Claude Code marketplace
 manifest), `plugins/agent-airlock/` (the plugin it lists: the `airlock` skill and a
 `PreToolUse` hook; `claude plugin validate --strict` passes on both, in CI), and the
-Codex, Copilot and Gemini bundles beside it with their marketplace files under
-`.agents/plugins/` and `.github/plugin/`.
+Codex, Copilot and Gemini bundles beside it (and, since 0.18.0, `plugins/agent-airlock-opencode/`)
+with their marketplace files under `.agents/plugins/` and `.github/plugin/`. Also since 0.18.0:
+`clients/` (Go, Rust, Java and .NET clients for `airlock serve`, beside the TypeScript one),
+`actions/scan/` (a composite GitHub Action), `.pre-commit-hooks.yaml`, `packaging/` (Homebrew
+and conda-forge), `deploy/dashboards/` and `deploy/sentinel/`, and `vex/` (OpenVEX).
 
 **Call flow through `@Airlock`** (`core.py`): `_pre_execution` gates, then execute, then
 `_post_execution`. Steps 0 to 6.5 match the `# Step N` comments in `core.py`; 7 and 8 have none:

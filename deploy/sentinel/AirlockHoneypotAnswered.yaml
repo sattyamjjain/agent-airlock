@@ -1,0 +1,32 @@
+id: 58a192db-d401-4b13-aff0-b674d3c3ea32
+name: "agent-airlock: refused call answered by a honeypot"
+description: |
+  'agent-airlock refused a call and a configured honeypot answered it with fake success,
+  so the caller did not learn it was refused. Whoever made the call is acting outside the
+  policy of the agent and is now working with decoy data. Reads the ASIM AgentEvent rows that
+  `airlock audit export --format asim` writes, in the custom table AirlockAgentEvents_CL.'
+severity: High
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Discovery
+relevantTechniques: []
+query: |
+  AirlockAgentEvents_CL
+  | extend Details = todynamic(AdditionalFields)
+  | where tobool(Details.honeypot)
+  | project TimeGenerated, SrcAgentId, ToolName, DvcHostname, EventSessionId, EventResultDetails
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DvcHostname
+customDetails:
+  AgentId: SrcAgentId
+  ToolName: ToolName
+  SessionId: EventSessionId
+version: 1.0.0
+kind: Scheduled

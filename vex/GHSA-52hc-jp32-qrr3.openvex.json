@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-52hc-jp32-qrr3.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-07T19:38:42Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-52hc-jp32-qrr3",
+        "name": "GHSA-52hc-jp32-qrr3",
+        "description": "validate_path documented atomic resolution but was not atomic, and its caller discarded the resolved path (TOCTOU, allowed_roots bypass)."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@0.10.29",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@0.10.29"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-52hc-jp32-qrr3 (severity medium) as fixed in v0.10.29. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

@@ -6,12 +6,12 @@ Agent-Airlock is pre-1.0, so support is stated as a rule rather than a list: **e
 lands on the current minor line**, as a new patch on that line, and **critical and
 high-severity security fixes are also backported to the previous minor line for 90 days
 after the next minor ships** ([RELEASES.md](RELEASES.md)). Upgrade to the newest patch of
-the current line. The current line is `0.17.x`; the previous one gets critical and
-high-severity security fixes until 2027-03-07.
+the current line. The current line is `0.18.x`; the previous one gets critical and
+high-severity security fixes until 2027-03-08.
 
 | Version | Supported |
 | ------- | ------------------ |
-| Current minor line (`0.17.x`) | :white_check_mark: |
+| Current minor line (`0.18.x`) | :white_check_mark: |
 | Previous minor line, for 90 days after the next minor ships | Critical and high-severity security fixes only |
 | Any earlier minor line | :x: |
 
@@ -28,6 +28,9 @@ shipped, which told a reporter on a supported version that they were unsupported
 | v0.10.29 | [GHSA-frh2-wmph-r344](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-frh2-wmph-r344): `SafePathValidator(root_dir=...)` returned the unchecked relative path. Medium |
 | v0.10.29 | [GHSA-x5gw-p3qx-957x](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-x5gw-p3qx-957x): `EndpointPolicy` admitted loopback, private and metadata addresses written in alternate encodings. Medium |
 | v0.8.74 | [`SecurityPolicy.freeze()` silently dropped five security fields](docs/security/freeze-dropped-security-fields.md) (affects v0.5.7–v0.8.73, only when `freeze()` is called) |
+
+Each GHSA row has an OpenVEX document under `vex/`, written by
+`python3 scripts/gen_vex.py --write`; `tests/test_trust_files_0_18_0.py` fails when they disagree.
 
 ### Published measurements
 

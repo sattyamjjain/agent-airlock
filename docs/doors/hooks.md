@@ -3,7 +3,10 @@
 `airlock hook --host <host>` is a pre-tool-use hook: the host writes its hook payload to
 stdin before a tool runs, and the hook answers in that host's own shape. Command-line
 reference: [`airlock hook`](../cli/hook.md). Install it as a [plugin](plugins.md), or
-roll it out with [managed settings](managed-settings.md).
+roll it out with [managed settings](managed-settings.md). Amp, OpenCode and Kilo Code run
+no command hook; Airlock's plugin for each runs it ([Amp](amp.md),
+[OpenCode and Kilo Code](opencode.md)). Each 0.18.0 host has its own page:
+[Kiro](kiro.md), [Factory Droid](droid.md), [Augment](augment.md), [Devin](devin.md).
 
 There are two ways to run it:
 
@@ -16,11 +19,26 @@ There are two ways to run it:
   guards, budgets or the effect guard is refused unless `--stateless-ok`.
 
 Either way a hook that cannot decide refuses the call: no policy, no server, a bad answer,
-a crash in the engine. `airlock hook` and `airlock-hook` answer with exit status 0 or 2;
-an interpreter that cannot start or a killed process exits otherwise, so the plugin
-launcher passes on only 0 or 2 and turns anything else into the host's refusal, as the
-[managed-settings](managed-settings.md) snippets do with `|| exit 2`. Logs go to
+a crash in the engine, no answer within `--timeout` (`$AIRLOCK_HOOK_TIMEOUT`, 10 seconds
+by default, at most 25). Since 0.18.0 that timeout bounds the whole exchange with
+`airlock serve`, not each socket read, so a server that sends its answer a byte at a time
+is refused in time rather than outlasting the host's own hook timeout (on hosts where a
+hook that times out lets the call run). `airlock hook` and `airlock-hook` answer with exit
+status 0 or 2; an interpreter that cannot start or a killed process exits otherwise, so
+the plugin launcher passes on only 0 or 2 and turns anything else into the host's refusal,
+as the [managed-settings](managed-settings.md) snippets do with `|| exit 2`. Logs go to
 `<state dir>/hook.log`, never to the streams the host reads.
+[`airlock hook-lint`](../cli/hook-lint.md) checks a hook file for each host's fail-closed
+setting.
+
+`--self-test` (0.18.0) checks a setup without deciding a call: `airlock hook --host HOST
+--self-test` checks that the policy loads and could be decided in-process, and with a
+serve URL (or `airlock-hook --host HOST --self-test`) that `airlock serve` answers
+`GET /v1/contract` with the token and serves the host's route. It pins nothing and writes
+no audit record, exits 0 with a line on stdout when ready and 2 with the reason on stderr
+when not, and refuses in the host's shape when stdin holds a hook payload, so a hook
+command that runs it by mistake blocks every call. The Amp, OpenCode and Kilo Code plugins
+run it once when they load and report a failure on the console.
 
 ## What each host can and cannot do
 
@@ -34,9 +52,17 @@ Hosts differ in what a hook can say and in what happens when it fails. A claim t
 | Copilot (CLI, cloud agent, VS Code) | `preToolUse` (camelCase or Claude-compatible) | exit 2 and `permissionDecision: "deny"` | no: refused (a denial under the cloud agent and autopilot) | no: refused | any non-zero exit denies; a timeout runs the call | |
 | Cursor | `preToolUse`, `beforeShellExecution`, `beforeMCPExecution` | exit 2 and `permission: "deny"` | no: refused (`ask` is not enforced for `preToolUse`) | no: refused | the call runs unless the hook entry sets `failClosed: true` | MCP hooks in cloud agents |
 | Gemini CLI | `BeforeTool` | exit 2, reason on stderr | no: refused | no: refused | any exit but 2 runs the call, so the launcher exits 2 on every failure it can see | |
+| [Kiro](kiro.md) (IDE, CLI, Web) | `PreToolUse` | exit 2, reason on stderr | no: refused | no: refused | a non-zero exit blocks; what a timeout does is not documented | |
+| [Factory Droid](droid.md) | `PreToolUse` | exit 2, reason on stderr | no: refused (Droid's `ask` keeps its normal permissions) | no: refused | the call runs unless the entry sets `onFailure: "block"` | a `Task` subagent's calls: not documented |
+| [Augment](augment.md) (Auggie CLI) | `PreToolUse` | exit 2, reason on stderr | no: refused | no: refused | any exit but 2, a timeout or a crash runs the call, so the command ends in `\|\| exit 2` | MCP tools, unless the matcher is `.*` or omitted |
+| [Devin](devin.md) (CLI and Desktop; Windsurf's hooks page redirects here) | `PreToolUse` | exit 2, `{"decision": "block", "reason"}` on stdout and the reason on stderr | no: refused | no: refused | any exit but 2, a timeout or unreadable output runs the call, so the command ends in `\|\| exit 2` | a Devin Desktop workspace in Restricted Mode |
+| [Amp](amp.md) | `tool.call`, through Airlock's plugin | the plugin returns `reject-and-continue` with the reason | no: refused | no: refused | the plugin rejects on every failure it sees, and after a failed self-test at load it logs an `AIRLOCK:` line and rejects every call; a plugin that is not active checks nothing | tools Amp runs on its servers (`Task` itself, `code_exec`, `skill`) and MCP servers connected in Amp's settings |
+| [OpenCode](opencode.md) | `execute.before` (OpenCode 2) or `tool.execute.before` (1), through Airlock's plugin | the plugin throws with the reason | no: refused | no: refused | the plugin throws on every failure it sees, and after a failed self-test at load it logs an `AIRLOCK:` line and refuses every call; a plugin that fails to load checks nothing | a subagent's calls: not documented |
+| [Kilo Code](opencode.md) (CLI, VS Code) | `tool.execute.before`, through Airlock's plugin | the plugin throws with the reason | no: refused | no: refused | as OpenCode; `KILO_PURE=1` skips every external plugin | |
 
 Each adapter's module docstring (`agent_airlock/doors/hosts/`) cites the host documentation
-it follows. The host contracts were read on 6 December 2026; a host can change them.
+it follows. The first five hosts' contracts were read on 6 December 2026 and the 0.18.0
+hosts' on 8 December 2026; a host can change them.
 
 An allowed call goes on to the host's own permission rules where the host lets a hook say
 nothing: Airlock never answers Claude Code's `allow`, which would skip them. Cursor needs a
@@ -80,6 +106,18 @@ Copilot's camelCase payloads name tools in lower case (`bash`, `edit`); those ar
 the snapshot, so they are pinned and read by shape, and a policy written for `Bash` does not
 match `bash`.
 
+A 0.18.0 host's payload must carry the call's arguments under its own key (`tool_input`,
+or `input` for Amp and `args` for OpenCode and Kilo Code): a payload without it, or with
+it null, is refused, since none of those hosts' documentation says it sends one. The first
+five hosts still read a missing key as a call with no arguments: their references do not
+say the key is always sent.
+
+The 0.18.0 hosts (Kiro, Factory Droid, Augment, Devin, Amp, OpenCode, Kilo Code) have no
+snapshot table yet, so their built-in tools are pinned too: a later call that adds an
+optional argument the first call did not pass is refused until the operator approves the
+wider shape. Each names its tools its own way (Droid's `Execute`, Devin's `exec`,
+Auggie's `bash`), so write the policy in the names the host sends.
+
 ## Latency
 
 Measured on 6 December 2026 on an Apple Silicon Mac (10 cores, macOS 27.2, Python 3.12,
@@ -99,4 +137,21 @@ importing `agent_airlock`.
 with the policy its test builds, the verdict `/v1/check` must give and the exit status each
 host's hook must give. A client in any language can replay them against `airlock serve`;
 `tests/doors/test_door_vectors_0_14_0.py` does on every CI run, and
-`python3 scripts/export_door_vectors.py --write` regenerates them.
+`python3 scripts/export_door_vectors.py --write` regenerates them. The committed files
+carry the payloads of the first five hosts; `tests/doors/test_hook_hosts_0_18_0.py`
+replays every vector through the Kiro, Droid, Augment, Devin, Amp, OpenCode and Kilo Code
+routes as well, each tool named as that host names an MCP tool.
+
+## Coding agents with no hook Airlock can use
+
+Read on 8 December 2026. Where an agent has no documented way for a command or plugin to
+refuse a call before it runs, Airlock guards what it can reach and says what it cannot.
+
+| Agent | What there is | What Airlock does |
+| --- | --- | --- |
+| [Cline](cline.md) | file hooks now point to SDK plugins, whose `beforeTool` has a 3-second timeout and ignores a failing hook by default | MCP servers through [`airlock run`](mcp-run.md); its own tools are not covered |
+| [Zed](zed.md) | tool approval (`agent.tool_permissions`), no hook | MCP servers through `airlock run` |
+| [Goose](goose.md) | `GOOSE_MODE` and permission levels, no hook | stdio extensions through `airlock run` |
+| [JetBrains Junie](junie.md) | guidelines the agent reads, no hook | Junie CLI's MCP servers through `airlock run`; a guideline on reading refusals |
+| [Warp](warp.md) | agent profile allow and deny lists, rules, no hook | MCP servers through `airlock run`; a rule on reading refusals |
+| Roo Code | shut down: its repository, `RooCodeInc/Roo-Code`, is archived (last push 15 May 2026) | nothing |

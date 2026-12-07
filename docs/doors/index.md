@@ -10,7 +10,7 @@ limits, escalations) and answers allow, ask or deny.
 | --- | --- |
 | [`airlock check`](../cli/check.md) | one call, JSON on stdin, a verdict on stdout: scripts and CI |
 | [`airlock serve`](serve.md) | a local service on loopback or a Unix socket, for hooks, gateways and other languages |
-| [`airlock hook --host ...`](hooks.md) | Claude Code, Codex, Copilot, Cursor and Gemini CLI pre-tool-use hooks |
+| [`airlock hook --host ...`](hooks.md) | Claude Code, Codex, Copilot, Cursor, Gemini CLI, [Kiro](kiro.md), [Factory Droid](droid.md), [Augment](augment.md) and [Devin](devin.md) pre-tool-use hooks, and [Amp](amp.md), [OpenCode and Kilo Code](opencode.md) through Airlock's plugins |
 | [`airlock permission-prompt`](../cli/permission-prompt.md) | `claude -p --permission-prompt-tool` |
 
 All of them share one engine (`agent_airlock.doors.DecisionEngine`) and one wire format
@@ -42,7 +42,9 @@ cannot apply a setting that counts across calls (see [hooks](hooks.md#latency)).
 ## What a door cannot do
 
 A door sees the call the host shows it, nothing else. It does not see a hosted tool the
-host runs itself (Codex web search), a subagent a host does not hook (OpenCode), or the
-tool's own behaviour once it runs. [Hooks](hooks.md#what-each-host-can-and-cannot-do)
+host runs itself (Codex web search, Amp's `code_exec`), a call the host's hook event does
+not cover (Amp's MCP servers), or the tool's own behaviour once it runs. Agents with no
+hook at all (Cline, Zed, Goose, Junie, Warp) are covered only where their MCP servers run
+behind [`airlock run`](mcp-run.md). [Hooks](hooks.md#what-each-host-can-and-cannot-do)
 lists each host's gaps; the [limits page](../security/limits.md) lists the problems no
 door solves.

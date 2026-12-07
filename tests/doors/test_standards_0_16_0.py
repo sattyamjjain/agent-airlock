@@ -281,6 +281,13 @@ class TestAfterReview:
         assert status == 200 and [e["decision"] for e in body["evaluations"]] == [True, False]
 
     def test_an_unreadable_pin_store_is_a_refusal(self, door: DoorServer) -> None:
+        log = door.standards_engine.config.audit_log_path
+        # AIRLOCK_AUDIT_LOG_PATH can point every test at one log: count only this test's.
+        before = (
+            [r.get("rule_id") for r in iter_audit_records(log)].count("standard_check_failed")
+            if log.exists()
+            else 0
+        )
         pins = door.standards_engine.state_dir / "pins.json"
         pins.parent.mkdir(parents=True, exist_ok=True)
         pins.write_text("{not json")
@@ -291,9 +298,8 @@ class TestAfterReview:
         assert status == 200 and body["decision"] is False
         acs = _call(door, "/v1/acs", _acs("lookup", {"city": "Pune"}))[1]["result"]
         assert acs["decision"] == "deny" and acs["reason_codes"] == ["policy_indeterminate"]
-        log = door.standards_engine.config.audit_log_path
         rules = [r.get("rule_id") for r in iter_audit_records(log)]
-        assert rules.count("standard_check_failed") == 2
+        assert rules.count("standard_check_failed") - before == 2
 
     def test_refusals_outside_the_engine_are_audited(self, door: DoorServer) -> None:
         call = {**_evaluation("lookup", {"city": "Pune"}), "action": {"name": "can_read"}}

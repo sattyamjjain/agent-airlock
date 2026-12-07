@@ -107,3 +107,56 @@ user's `settings.json`:
 
 The timeout is in milliseconds. Gemini lets the call run on any exit but 2, hence
 `|| exit 2`.
+
+## Factory Droid
+
+In Enterprise Controls' managed settings (hooks there cannot be removed at lower levels):
+
+```json
+{
+  "allowManagedHooksOnly": true,
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": "*", "hooks": [{"type": "command", "command": "airlock-hook --host droid", "timeout": 30, "onFailure": "block"}]}
+    ]
+  }
+}
+```
+
+`allowManagedHooksOnly` leaves only org-managed hooks and those of org-enabled plugins;
+in a user's own `~/.factory/settings.json` leave it out. Without `onFailure: "block"` a
+hook that fails or times out lets the call run. Field names from Droid's
+[hooks reference](https://docs.factory.com/reference/hooks-reference), read on 8 December
+2026; it does not show the managed settings file verbatim. See [Factory Droid](droid.md).
+
+## Augment
+
+`/etc/augment/settings.json` (`C:\ProgramData\Augment\settings.json` on Windows) is the
+system-wide file, which nothing below it can override:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {"matcher": ".*", "hooks": [{"type": "command", "command": "airlock-hook --host augment || exit 2", "timeout": 30000}]}
+    ]
+  }
+}
+```
+
+The timeout is in milliseconds. Auggie also runs the hooks in users' and workspaces'
+settings files, and its documentation describes no way to stop that. See
+[Augment](augment.md).
+
+## Kiro and Devin
+
+Neither documents an administrator-only hooks location. Kiro CLI V3 reads
+`~/.kiro/hooks/` for every workspace and `.kiro/hooks/` per workspace ([Kiro](kiro.md));
+Devin reads `.devin/hooks.v1.json` per project and a user-level configuration
+([Devin](devin.md)), whose command needs `|| exit 2`: any other exit lets the call run.
+
+## Amp
+
+Workspace admins manage workspace plugins in Workspace Settings, and those apply to
+everyone in the workspace ([Amp plugins](https://ampcode.com/docs/customize/plugins)).
+Add [`amp-plugin.ts`](amp-plugin.ts) there. See [Amp](amp.md).

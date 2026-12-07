@@ -7,8 +7,14 @@ wire schemas (`scripts/gen_ts_types.py`), and its tests run every shared
 [door vector](../doors/hooks.md#door-vectors) through a real `airlock serve`, so the
 client reads exactly the verdicts the Python decision gives.
 
-It fails closed: no server, a refused token, a timeout or an answer that is not a verdict
-all come back as a `deny`, never as an exception and never as an allow.
+It fails closed: no server, a refused token, a timeout, an answer that is not a verdict or a
+verdict for another request all come back as a `deny`, never as an exception and never as
+an allow. The answer is read strictly: a key repeated in any object makes it "not JSON"
+(`JSON.parse` would keep the last one, so `{"decision":"deny","decision":"allow"}` would
+read as an allow); not one JSON object, `request_id`, `decision` or `input_digest` missing,
+a decision other than `allow`, `deny` or `ask`, a known field of the wrong type or a
+`schema` other than `airlock.verdict/v1` makes it "not a verdict" (an unknown field is
+ignored). When the request names a `request_id`, a verdict for any other id is refused.
 
 ```ts
 import { AirlockClient, guardTools } from "@agent-airlock/client";

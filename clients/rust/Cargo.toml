@@ -1,0 +1,19 @@
+[package]
+name = "agent-airlock-client"
+version = "0.18.0"
+edition = "2021"
+description = "Client for airlock serve: ask agent-airlock whether an AI agent's tool call may run. Fails closed."
+license = "Apache-2.0"
+repository = "https://github.com/sattyamjjain/agent-airlock"
+homepage = "https://sattyamjjain.github.io/agent-airlock/clients/rust/"
+readme = "README.md"
+keywords = ["ai-security", "agent", "mcp", "tool-calls", "policy"]
+categories = ["network-programming", "api-bindings"]
+include = ["src/**/*.rs", "Cargo.toml", "README.md"]
+
+[lib]
+name = "agent_airlock_client"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"

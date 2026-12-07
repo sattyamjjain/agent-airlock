@@ -44,6 +44,7 @@ It does not terminate TLS: outbound connections are made by the host's HTTP clie
 | `agent_airlock.doors.server` | constant-time compare (`hmac.compare_digest`); OS CSPRNG (`secrets.token_urlsafe`) | airlock serve's bearer tokens: created from the OS CSPRNG (secrets.token_urlsafe) and compared in constant time (hmac.compare_digest) (0.14.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.doors.stdio_proxy` | SHA-256 (`hashlib.sha256`) | SHA-256 of an MCP server's command line, naming its tool-definition pin file (0.16.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.effect_guard` | SHA-256 (`hashlib.sha256`) | Idempotency keys for at-most-once dispatch: SHA-256 of the tool name and the canonical arguments. | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.graph.websocket` | SHA-1 (`hashlib.sha1(usedforsecurity=False)`) **legacy hash** | SHA-1 of the client's Sec-WebSocket-Key and RFC 6455's GUID, the handshake's Sec-WebSocket-Accept value; RFC 6455 fixes the hash (0.18.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.guards` | SHA-256 (`hashlib.sha256`) | SHA-256 of a guard's private settings, kept once per guard so the frozen policy digest records them (0.13.0). | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.handles` | OS CSPRNG (`secrets.token_hex`, `secrets.token_urlsafe`) | Unguessable handle values and run ids. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.honeypot` | SHA-256 (`hashlib.sha256`) | A short SHA-256-derived tracking id embedded in honeypot data. | not Shor-exposed (symmetric or hash) |
@@ -76,7 +77,9 @@ It does not terminate TLS: outbound connections are made by the host's HTTP clie
 
 ## Legacy hashes
 
-None: no module calls MD5 or SHA-1.
+These modules call MD5 or SHA-1:
+
+- `agent_airlock.graph.websocket`: SHA-1
 
 ## How this page is made
 

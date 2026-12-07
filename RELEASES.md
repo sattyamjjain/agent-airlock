@@ -15,8 +15,55 @@ agent-airlock is pre-1.0. Until 1.0:
 - Every release is tagged `vX.Y.Z`, published to PyPI through Trusted Publishing with
   PEP 740 attestations, and described in `CHANGELOG.md` under its dated heading.
 
-At 1.0 the project adopts [Semantic Versioning](https://semver.org/): no breaking change
-outside a major release.
+At 1.0.0 the project adopts [Semantic Versioning](https://semver.org/); the next section
+says what that will cover.
+
+## Semantic versioning from 1.0.0
+
+This promise takes effect at 1.0.0. Until then the pre-1.0 rules above apply.
+
+From 1.0.0, a change that breaks the covered surface ships only in a major release
+(`2.0.0`, `3.0.0`), and only after a minor release has deprecated it.
+
+What it covers:
+
+- **Python names marked stable** in the public API reference
+  ([`docs/reference/public-api.md`](docs/reference/public-api.md), generated from
+  `src/agent_airlock/_api_status.py`): the package-root names whose status is stable, and
+  the names that page lists for each stable submodule. Each keeps resolving from that
+  path, and its existing parameters, fields and members keep their meaning. Adding an
+  optional parameter, a field with a default or an enum member is not a breaking change.
+- **The policy file schema `policy_v1`** (`src/agent_airlock/schemas/policy_v1.json`,
+  printed by `airlock policy check --schema`): its keys keep their meaning, and a file
+  valid under it stays valid. A new schema version gets a new name.
+- **The door wire schemas `door/v1`** (`src/agent_airlock/schemas/door/v1/`, the check
+  request and the verdict): a request valid under `v1` stays valid, and every verdict
+  keeps to the `v1` schema. A change a `v1` client could not handle gets a new schema
+  version.
+- **The `airlock` command line**: its subcommands and their flags.
+- **Audit record fields**: the fields an audit log record carries (`AuditRecord`) keep
+  their names and types. New fields may be added.
+
+What it does not cover:
+
+- names marked provisional or internal on the public API page, names with a leading
+  underscore, and a submodule's names that the page does not list;
+- the text of log messages;
+- the exact wording of a refusal (its `error` text and its `fix_hints`);
+- a check that refuses input an earlier release admitted, on a path that already failed
+  closed: that is a fix, and `CHANGELOG.md` calls it out (see Upgrading);
+- the contents of the dated data snapshots (pricing tables, advisory lists), which a
+  release refreshes as new dated files.
+
+How a breaking change happens:
+
+- A stable name or behaviour that will change is deprecated first, in a minor release:
+  a `FutureWarning` at the point of use names the replacement, and `CHANGELOG.md` and the
+  public API page say so. It changes or goes in the next major release, no earlier.
+- A provisional name may change or go in a minor release, after the deprecation period
+  below.
+- Which lines get fixes stays as stated under Which versions get fixes: the current minor,
+  and the previous minor for critical and high-severity security fixes for 90 days.
 
 ## Which versions get fixes
 
@@ -40,6 +87,9 @@ high-severity issues within 30 days.
   it, and never in a patch release.
 - A setting that stores a value nothing applies is listed in `config._NOT_APPLIED`, warns
   when set, and is removed at 1.0.
+- A name the package root stops exporting still resolves from the root through the
+  package's `__getattr__`, with a `FutureWarning` that names the import path to use and the
+  earliest release that removes it. The public API page lists each one (0.18.0).
 
 ## Python support
 

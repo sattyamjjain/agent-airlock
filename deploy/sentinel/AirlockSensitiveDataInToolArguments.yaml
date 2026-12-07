@@ -1,0 +1,35 @@
+id: 75263245-73cf-40dd-a382-b9f28e5871b7
+name: "agent-airlock: secret or personal data in a tool argument"
+description: |
+  'agent-airlock refused a call because a tool argument held a secret or personal data
+  (ArgumentSecretGuard, block reason argument_secret). An agent passing a credential it
+  holds to a tool can be leaking it. Reads the ASIM AgentEvent rows that
+  `airlock audit export --format asim` writes, in the custom table AirlockAgentEvents_CL;
+  the rows never carry the argument values.'
+severity: High
+requiredDataConnectors: []
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - CredentialAccess
+relevantTechniques:
+  - T1552
+query: |
+  AirlockAgentEvents_CL
+  | where EventResult == "Failure" and EventResultDetails == "argument_secret"
+  | extend Details = todynamic(AdditionalFields)
+  | extend RuleId = tostring(Details.rule_id)
+  | project TimeGenerated, SrcAgentId, ToolName, DvcHostname, EventSessionId, EventResultDetails, RuleId
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: DvcHostname
+customDetails:
+  AgentId: SrcAgentId
+  ToolName: ToolName
+  SessionId: EventSessionId
+version: 1.0.0
+kind: Scheduled

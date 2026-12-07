@@ -1,7 +1,34 @@
 # `airlock policy compile / explain` — English in, typed policy out
 
-**Landed in v0.5.9.** Implementation `src/agent_airlock/policy_compiler/`; CLI
-`src/agent_airlock/cli/policy.py`.
+**Landed in v0.5.9. Experimental since 0.18.0.** Implementation
+`src/agent_airlock/policy_compiler/`; CLI `src/agent_airlock/cli/policy.py`.
+
+!!! warning "Experimental: the output is a draft nothing enforces"
+    `compile` writes a `PolicyChain`, and nothing in agent-airlock loads or enforces a
+    `PolicyChain`: not `@Airlock`, not a policy file, not `airlock serve`. To enforce a
+    policy, write a [policy file](policy-check.md) and check it with
+    `airlock policy check`. Every `compile` run says this on stderr, constructing
+    `PolicyCompiler` in Python issues a `FutureWarning`, and the command and its API may
+    change or be removed in a later minor release, no earlier than
+    [RELEASES.md](https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md)
+    allows.
+
+## Why it is not wired to the policy file
+
+In 0.18.0 the compiler's six conditions were mapped against the call path to see whether
+a compiled chain could be written out as a policy file the loader accepts. One maps:
+
+| condition | what the call path has |
+|---|---|
+| `bind_address_public` | a startup check (`bind_address_guard`), not a call gate |
+| `missing_auth_header` | step 0.6's token audience check, which needs the expected audience; a chain does not carry it |
+| `shell_metachar_in_argv` | `ToolArgSinkGuard`, which needs the argument names; a chain does not carry them |
+| `parallel_tool_calls_above` | no gate reads it |
+| `model_id_prefix` | no gate reads it |
+| `egress_per_call_above` | the `egress_volume` preset's `max_bytes_per_call` |
+
+A policy file written from a chain would drop five of every six rules or invent the
+values they lack, so the compiler stays a drafting aid and is marked experimental.
 
 ## Read this before you use `compile`
 
@@ -18,6 +45,10 @@ rules:
   - rule_id: catch_all
     condition: missing_auth_header      # <- nothing to do with deletes
     action: warn
+note: airlock policy compile is experimental: it writes a PolicyChain draft that nothing
+in agent-airlock loads or enforces, and it may change or be removed in a later minor
+release. To enforce a policy, write a policy file and check it with 'airlock policy
+check'.
 warning: no LLM backend is registered, so this was produced by the built-in keyword
 matcher — and none of its keywords matched your text. The rule above is a
 placeholder, NOT a translation of what you asked for.
@@ -77,16 +108,16 @@ This path involves no backend and no keyword matching; it reads what is in the f
 
 ## Honest scope
 
-- `compile` output is a **draft**, whichever backend produced it. It is a
-  `PolicyChain` you should read before loading, not a policy you should trust because
-  a machine emitted it. With a real backend that is the usual LLM caveat; with the
+- `compile` output is a **draft**, whichever backend produced it, and nothing loads it.
+  It is a `PolicyChain` to read, not a policy you should trust because a machine
+  emitted it. With a real backend that is the usual LLM caveat; with the
   stub it is stronger — see the table above.
 - `_REGISTRY` is module-global mutable state. A process that registers a backend named
   `"stub"` replaces the built-in one for everything in that process, including the
   CLI. The regression tests isolate against this explicitly.
-- The restricted-grammar YAML loader accepts a fixed rule vocabulary. A backend that
-  emits conditions outside it fails to parse rather than loading a rule the engine
-  cannot evaluate.
+- The restricted-grammar YAML loader accepts a fixed rule vocabulary: a backend that
+  emits a condition or an action outside it fails to parse (`PolicyCompileError`). Until
+  0.18.0 this page said so while the loader accepted any string.
 
 ## See also
 

@@ -78,6 +78,26 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `tests/fixtures/startup_hooks/` dirs on `sys.path` are still walked; that directory's
   `README.md` says what each case is. A guarded call in a subprocess still walks the host and
   issues the `RuntimeWarning`.
+- **`tests/test_trust_files_0_18_0.py` fails on the calendar** (0.18.0): `docs/.well-known/
+  security.txt` `Expires` must be more than 30 days ahead and under a year out (the renewal steps
+  are in that file's comments), and the SSDF map fails 180 days after `last_verified` in
+  `scripts/ssdf_coverage.yaml`.
+- **`tests/frameworks_coverage/` fails on the calendar** (0.18.0): the ATLAS source 92 days and
+  the Five Eyes, AICM and AI-CAIQ sources 183 days after their `last_verified`. Re-fetch the
+  source, re-read its rows, move `version` / `released` / `source_sha256` / `last_verified`, then
+  `python3 scripts/gen_frameworks_coverage.py --write`.
+- **The Go and Rust clients test themselves in CI** (`go` and `rust` jobs; the Java and .NET ones
+  likewise). `tests/test_go_rust_clients_0_18_0.py` and `tests/test_jvm_dotnet_clients_0_18_0.py`
+  only pin versions to `__version__` and dependency shape (serde-only for Rust, no `require` in
+  `go.mod`).
+- **`tests/doors/test_hook_hosts_0_18_0.py`** (0.18.0) runs the OpenCode / Kilo and Amp plugins
+  under Node (skipped without `node` on PATH) against shims that run this interpreter's
+  `agent_airlock.cli` and `airlock_hook_client`, and replays the door vectors through the
+  0.18.0 hosts' routes with each host's MCP tool naming. The plugins run `--self-test` at load,
+  so `_recording_stub` answers it separately (`<name>.selftest`, `self_test_exit`); `_Trickler`
+  is a real local server that answers a byte at a time.
+  `tests/doors/test_standards_0_16_0.py` counts only its own audit records, since
+  `AIRLOCK_AUDIT_LOG_PATH` can point every test at one log.
 - **`tests/doors/`** (0.14.0) drives the doors in-process: real `DoorServer`s on port 0 or
   a Unix socket under `/tmp` (macOS caps a socket path near 104 bytes, so not `tmp_path`),
   every `DecisionEngine` given a `tmp_path` state dir. Its `conftest.py` puts back the
@@ -157,7 +177,8 @@ depends on an SDK's module layout in a fresh venv.
 Since 0.15.0 CI's `integrations` job (one matrix entry per SDK, Python 3.12, newest
 release the pin allows) installs each agent SDK and runs its real-SDK tests with the same
 passes-only summary check: `tests/integrations/real_sdk/` (PydanticAI, Strands Agents,
-Microsoft Agent Framework, Claude Agent SDK, CrewAI, and since 0.16.0 LiteLLM
+Microsoft Agent Framework, Claude Agent SDK, CrewAI, since 0.18.0 Haystack
+(`haystack-ai`) and Semantic Kernel (its entry installs a pre-release `azure-ai-agents`), and since 0.16.0 LiteLLM
 (`litellm[proxy]`) and IBM ContextForge's cpex (`contextforge`): each drives the adapter through the
 SDK's own call path, with a scripted model or chat client where a run needs one),
 `tests/integrations/test_google_adk_adapter.py`, and the SDK classes of

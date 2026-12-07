@@ -1,0 +1,32 @@
+{
+  "specification": "OpenSSF Security Insights",
+  "spec_version": "2.2.0",
+  "release": "https://github.com/ossf/security-insights/releases/tag/v2.2.0",
+  "tag_commit": "701ac2a02ef17fc8b316f5df685428773c51372a",
+  "license": "Community Specification License 1.0 (https://github.com/ossf/security-insights/blob/v2.2.0/LICENSE)",
+  "fetched": "2026-12-08",
+  "files": {
+    "schema.cue": {
+      "source": "https://raw.githubusercontent.com/ossf/security-insights/v2.2.0/spec/schema.cue",
+      "sha256": "4e4b61470b5484fc8969f2a8a77ffbe0712a7c8a870c2079188f246c14cd58b1",
+      "what": "The published schema, verbatim. Upstream publishes it in CUE only and documents validation with: cue vet -d '#SecurityInsights' ./spec <file>"
+    },
+    "security-insights-2.2.0.schema.json": {
+      "source": "derived from schema.cue above; upstream publishes no JSON Schema for 2.x",
+      "sha256": "24d8b725bd2de71cd4de3416e05000fc709892cc8bc9a95f6a46f6198c5667e7",
+      "generated_by": "cue v0.18.0 (cuelang.org/go/cmd/cue@v0.18.0)",
+      "command": "cue def ./spec -e '#SecurityInsights' --out jsonschema -o security-insights-2.2.0.schema.json",
+      "what": "JSON Schema (draft 2020-12) of #SecurityInsights, so the test suite can validate without the cue binary. CUE marks its JSON Schema output experimental."
+    },
+    "upstream-example-minimum.yml": {
+      "source": "https://raw.githubusercontent.com/ossf/security-insights/v2.2.0/examples/example-minimum.yml",
+      "sha256": "2ce919e995588b2f4d208860631021dcc1f6874c34a98e8168607854646e587e",
+      "what": "Upstream's minimum example, which upstream's CI checks with cue vet; the test checks the derived JSON Schema accepts it too."
+    },
+    "upstream-example-full.yml": {
+      "source": "https://raw.githubusercontent.com/ossf/security-insights/v2.2.0/examples/example-full.yml",
+      "sha256": "7b8702e496a5ad31888bb4cb3fc9b74679090c87f1cdc49435bc306149b600d0",
+      "what": "Upstream's example with every field, used the same way."
+    }
+  }
+}
