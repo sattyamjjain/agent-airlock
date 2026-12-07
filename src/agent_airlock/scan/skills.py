@@ -43,7 +43,14 @@ from .._risky_text import CONCEAL, OVERRIDE, SCRIPT_FAIL, SCRIPT_WARN, invisible
 from .._text_fold import _visible
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
-__all__ = ["Skill", "TooManySkills", "load_skills", "scan_skill", "scan_skills"]
+__all__ = [
+    "Skill",
+    "TooManySkills",
+    "load_skills",
+    "scan_skill",
+    "scan_skills",
+    "skills_report_json",
+]
 
 MAX_FILE_BYTES = 1_000_000
 MAX_SKILLS = 2_000
@@ -581,6 +588,29 @@ def scan_skill(skill: Skill) -> ToolScanResult:
     return ToolScanResult(
         tool_name=skill.name, grade=grade, violations=violations, inferred_capability="SKILL"
     )
+
+
+def skills_report_json(report: ScanReport, skills: list[Skill]) -> dict[str, Any]:
+    """The ``--output json`` document: the scan-tools report's counts and results without
+    its server-trust fields, which mean nothing for a skill."""
+    return {
+        "policy": report.policy_name,
+        "tools_scanned": report.tools_scanned,
+        "passed": len(report.passed),
+        "warned": len(report.warned),
+        "failed": len(report.failed),
+        "worst_grade": report.worst_grade.value,
+        "exit_code": report.exit_code,
+        "results": [
+            {
+                "tool": result.tool_name,
+                "grade": result.grade.value,
+                "violations": [v.to_dict() for v in result.violations],
+            }
+            for result in report.results
+        ],
+        "skills": [str(skill.root) for skill in skills],
+    }
 
 
 def scan_skills(skills: list[Skill]) -> ScanReport:

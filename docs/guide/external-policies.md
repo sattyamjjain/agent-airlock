@@ -22,6 +22,10 @@ differently (a backslash, `%5c` or user information in its authority), a value d
 `paths.all(p, p.startsWith("/srv/"))` is true of an empty list, so a fact dropped would be
 a fact allowed.
 
+The `[cel]` extra installs nothing on Python 3.15 yet: `cel-python` depends on
+`google-re2`, which has no CPython 3.15 wheel and does not build from source there. On
+3.15 a CEL preset raises `ImportError` when it is built; use Cedar or OPA there.
+
 ```toml
 # CEL ([cel] extra): an expression that is true to allow
 [[guards]]

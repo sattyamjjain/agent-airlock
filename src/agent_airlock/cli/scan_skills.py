@@ -53,7 +53,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from .. import __version__
     from ..scan.sarif import to_sarif
-    from ..scan.skills import TooManySkills, load_skills, scan_skills
+    from ..scan.skills import TooManySkills, load_skills, scan_skills, skills_report_json
     from .scan_tools import _quiet_stdout_logging
 
     _quiet_stdout_logging()
@@ -67,9 +67,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     report = scan_skills(skills)
     if args.output == "json":
-        data = report.to_dict()
-        data["skills"] = [str(s.root) for s in skills]
-        print(json.dumps(data, indent=2))
+        print(json.dumps(skills_report_json(report, list(skills)), indent=2))
     elif args.output == "sarif":
         sources = [str(s.root / "SKILL.md") for s in skills]
         print(json.dumps(to_sarif(report, version=__version__, sources=sources), indent=2))
