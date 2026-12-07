@@ -59,6 +59,16 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
   agentgateway's remote MCP guardrail over gRPC (`airlock ext-mcp`, `doors/ext_mcp.py`; the
   protobuf messages are encoded by hand, so the new `[grpc]` extra, in `[all]` and `[dev]`,
   is grpcio only). Each refuses what it cannot read or check, and an escalation too.
+- Phase 5 threat coverage (0.17.0, each opt-in): call guards for computer-use actions
+  (`computer_use_guard.py`), memory writes (`memory_write_gate.py`), per-destination egress
+  volume (`egress_volume_guard.py`) and AP2 payment mandates (`ap2_mandate_guard.py`);
+  `quarantine.py` (an agent, run or tool refused until released), `alerts.py` (rules on
+  `on_blocked`), `output_policy.py` (result size, type and confidentiality, withheld as
+  `output_refused`), `pinned_dns.py` (connect to the addresses the SSRF guard checked),
+  `policy_engines.py` (Cedar, Rego and CEL over checked facts), `attest/keyring.py`
+  (Ed25519 receipt keys, a JWKS, rotation and revocation), and the new CLI subcommands
+  `red-team` (attack your own tools under a policy), `scan-skills` (static checks of
+  `SKILL.md` bundles), `quarantine` and `attest keys`
 
 <!-- END AUTO-MANAGED -->
 
@@ -157,7 +167,7 @@ src/agent_airlock/
 │                  ext_mcp.py (0.16.0: agentgateway ExtMcp gRPC service, hand-written
 │                  protobuf codec, `[grpc]`; loopback or Unix socket only),
 │                  pins.py (first-use argument shapes), stdio_proxy.py (0.16.0, `airlock
-│                  run`: a line handler between an MCP client and a stdio server it starts;
+│                  run`; 0.17.0 adds MCP Apps rules: a line handler between an MCP client and a stdio server it starts;
 │                  strict parse and re-serialise, `tools/call` decided against the listed
 │                  `inputSchema`, a tool no listing showed refused, TOFU tool-definition
 │                  pins in `PinFile`, results masked; the process loop is in cli/run.py),
@@ -168,10 +178,14 @@ src/agent_airlock/
 ├── POLICY       policy.py, policy_presets.py, preset_loader.py, capabilities.py,
 │                oversight.py, approvals.py, identity.py, redis_rate_limit.py,
 │                amplification.py, delegation.py, lease_scope.py, nested_runs.py,
-│                run_guard.py, data_flow.py, effect_guard.py, policy_coverage.py,
-│                capability_caps/, policy_compiler/, budget/
+│                run_guard.py, data_flow.py, effect_guard.py (0.17.0: `SQLiteEffectStore`,
+│                `BEGIN IMMEDIATE` per claim), policy_coverage.py, quarantine.py,
+│                alerts.py, policy_engines.py (0.17.0: Cedar / Rego / CEL, the `[cedar]`
+│                and `[cel]` extras), capability_caps/, policy_compiler/, budget/
 ├── EXECUTION    sandbox.py, sandbox_backend.py, streaming.py, context.py,
-│                conversation.py, runtime/; circuit_breaker.py and retry.py are
+│                conversation.py (context.py's `tool_call_scope(id)` sets the framework's
+│                call id, read by `core._framework_call_id` for step 6.5), runtime/;
+│                circuit_breaker.py and retry.py are
 │                exported helpers, not part of the @Airlock call path. In runtime/, only
 │                startup_hooks.py is on it (step 0.5)
 ├── telemetry.py   OpenTelemetry for every call (0.15.0, AirlockConfig(telemetry="otel")):
@@ -190,7 +204,9 @@ src/agent_airlock/
 │                  (`telemetry_failed`). ATTRIBUTES / METRICS are what docs/observability/
 │                  semconv.md must list (a test holds them together)
 ├── SANITIZE     sanitizer.py, hidden_html.py, audit.py, audit_otel.py, observability.py,
-│                cost_tracking.py, trace_redaction.py, audit_summary.py (0.12.0: the
+│                cost_tracking.py, trace_redaction.py, output_policy.py (0.17.0, via
+│                `AirlockConfig(output_policy=)`; audit rotation is `audit_max_bytes` /
+│                `audit_backup_count`), audit_summary.py (0.12.0: the
 │                tolerant audit-log reader behind `airlock audit summarize`),
 │                siem.py (0.15.0: OCSF 1.10.0 / ASIM AgentEvent mapper behind
 │                `airlock audit export --format ocsf|asim`)
@@ -198,7 +214,10 @@ src/agent_airlock/
 │                camouflage_resistant.py, ssrf_egress_guard.py, sequence_guard.py,
 │                action_contradiction_gate.py, tool_output_trust_guard.py,
 │                done_receipt_guard.py, tool_arg_sink_guard.py, argument_secret_guard.py,
-│                shell_command_policy.py
+│                shell_command_policy.py, pinned_dns.py (0.17.0); call guards for step
+│                2.78 (0.17.0): computer_use_guard.py, memory_write_gate.py,
+│                egress_volume_guard.py, ap2_mandate_guard.py; their shared text patterns
+│                live in `_risky_text.py`, also read by `scan/skills.py`
 ├── mcp_spec/    per-CVE / per-spec-revision MCP guards — largest subpackage, own CLAUDE.md
 ├── mcp/         FastMCP integration (MCPAirlock, secure_tool, create_secure_mcp_server,
 │                whose `pin_guard` checks the server's own tools at startup and on every
@@ -214,8 +233,9 @@ src/agent_airlock/
 ├── fixtures/    dated pattern files (redaction patterns)
 ├── ADVERSARIAL  anomaly.py, regression_corpus.py, sdk_provenance.py, a2a.py,
 │                mcp_proxy_guard.py, negotiation_bench.py, corpus/wild_payload_corpus/
-├── ATTEST       attest/, conformance/ (decision log, the Art. 12 bundle, and since 0.12.0
-│                `aiuc1.py`, the AIUC-1 bundle), baseline/, pack/, packs/, scan/, graph/,
+├── ATTEST       attest/ (0.17.0: keyring.py), red_team.py (0.17.0, `airlock red-team`),
+│                conformance/ (decision log, the Art. 12 bundle, and since 0.12.0
+│                `aiuc1.py`, the AIUC-1 bundle), baseline/, pack/, packs/, scan/ (0.17.0: skills.py), graph/,
 │                studio/, owasp_agentic_coverage/ (OWASP Agentic, MCP and LLM matrices) and
 │                aiuc1_coverage/ (0.12.0): standards maps as YAML, rendered to docs pages
 │                that tests byte-diff; edit the YAML, never the page
@@ -387,7 +407,10 @@ src/agent_airlock/
      deny rules and the redirect deny; its ask only raises a final allow. Since 0.11.0 an
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
      and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread)
-   - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty):
+   - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
+     0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
+     `AP2MandateGuard`, bound the same way; their text patterns come from
+     `_risky_text.py`, never a copy):
      each `GuardBinding` whose `tools` fnmatch the call runs `check_call(GuardCall)` in
      order; the first enforcing refusal is `guard_denied` (`rule_id` `<id>:<rule>`, also in
      the decision record through `_refusal_rule`); its `message` reaches the model, its
@@ -476,7 +499,7 @@ src/agent_airlock/
    checked again
    - 6.5 at-most-once dispatch (V0.10.29, `effect_guard.py`, inert until the policy sets
      `effect_guard`), the last gate, so a replay meets every gate first. Keyed on the
-     `tool_call_id` in context metadata, never an argument: a committed id returns its
+     `tool_call_id` in context metadata (or the id `tool_call_scope` set), never an argument: a committed id returns its
      stored result without running (audited `effect="replayed"`); a `pending` / `unknown`
      one refuses as `effect_status_unknown` unless the tool is reversible; a non-reversible
      call with no id (`require_tool_call_id`), a reused id, or an irreversible call naming
@@ -621,7 +644,8 @@ budgets are operational controls.
 - **A new `BlockReason`** (`self_heal.py`) fails `test_every_block_reason_is_covered` until
   `tests/test_fix_hints_0_10_25.py` has a `_REFUSALS` row whose call is refused with it
   (each row is checked for the `AIRLOCK_BLOCK` prefix and non-empty `fix_hints`), or lists
-  it in `_NOT_ON_THE_CALL_PATH` with a reason.
+  it in `_NOT_ON_THE_CALL_PATH` with a reason. `OUTPUT_REFUSED` (0.17.0) is raised after the
+  tool ran, by `output_policy`.
 - **Deny-by-default, in detail.** Unknown tier, unregistered manifest and unpinned spec
   revision fail closed, and so does an input shape a guard cannot read, such as a list where
   a string was expected: it is refused rather than skipped (see `mcp_spec/CLAUDE.md`). The
@@ -706,6 +730,10 @@ budgets are operational controls.
   `subprocess` importers in `src/`, and neither uses `shell=True`; the `shell=True` grep hits in
   `capabilities.py`, `tool_arg_sink_guard.py`, `policy_presets.py` (docstrings) and
   `cli/doctor.py` (its detection rules) are text, not calls.
+- **New text-pattern checks** (injected directives, dangerous shell shapes) extend
+  `_risky_text.py` so the skill scanner, the computer-use guard and the memory-write gate
+  agree; `policy_engines` imports `cedarpy` / `cel-python` inside the function and refuses
+  when the extra is missing.
 - **Also by name** — `airlock attest` receipts (identity plus assume/guarantee
   `LayerContract`; HMAC signers with a 32-byte floor and, since 0.11.0, `MLDSASigner` /
   `MLDSAVerifier`, which verifies with the public key alone; `verify_envelope(require="all")`
@@ -726,7 +754,8 @@ extra (`e2b`, `redis`, `cryptography`, framework SDKs) is imported inside the fu
 needs it, behind `try/except ImportError`: an entry point raises an error that names the
 extra to install, and an availability probe returns False so its caller refuses —
 `pip install -e ".[sandbox]"` for E2B Firecracker micro-VM execution, `pip install -e
-".[redis]"` for the distributed rate limiter. `structlog` is the exception: `_log.py` tries it
+.[redis]"` for the distributed rate limiter, `".[cedar]"` and `".[cel]"` (0.17.0, both in
+`[all]` and `[dev]`) for `policy_engines`, `".[crypto]"` for Ed25519 receipt keys. `structlog` is the exception: `_log.py` tries it
 once at import and falls back to the stdlib shim instead of raising.
 
 **Enforced by `bare-install`:** `check_core_deps.py` fails on a new core dependency, its

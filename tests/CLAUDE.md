@@ -17,6 +17,10 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `HYPOTHESIS_PROFILE` (`tests/fuzz/conftest.py`) picks `ci`, the derandomized default that
   CI runs, or `deep` (5,000 examples, no deadline) for a manual run; nothing in the repo
   invokes `deep`.
+- **`tests/test_supply_chain_pins.py`** (0.17.0) holds the hash-pinned lock files under
+  `requirements/` to their `.in` sources; a new tool pin edits the `.in` and regenerates the
+  `.txt` (`requirements/README.md` has the command). The coverage-guided harnesses are in
+  `fuzz/` (repo root, run by ClusterFuzzLite from `.clusterfuzzlite/`), not `tests/fuzz/`.
 - **`tests/live/`** calls the Anthropic API and spends credit, so default `addopts` ignores
   it and each test also skips without `AIRLOCK_LIVE=1` and `ANTHROPIC_API_KEY`: no workflow
   runs it, `make test-live` does (recipe in `tests/live/README.md`).
