@@ -14,7 +14,7 @@ them with that reason instead of re-investigating.
 | CodeQL overly permissive file (2) | A test made its audit log world-readable to force a write error. | It uses `0o400`. |
 | Scorecard pinned dependencies | Tools CI runs, and the release's build and SBOM tools, installed unpinned; the plugin check used `npm install --global`; two base images had no digest. | Hash-pinned locks in `requirements/`, `npm ci` from lockfiles, digests on every base image, all kept current by Dependabot and held by `tests/test_supply_chain_pins.py`. |
 | Scorecard token permissions | `docs.yml`, `publish.yml` and `cve-watcher.yml` let the default token write. | Read-only by default; the jobs that write get it per job. |
-| Scorecard fuzzing | No fuzzer. | ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader and output masking. Hypothesis found four inputs that escaped `ext_mcp.decode_result` with the wrong exception; fixed. |
+| Scorecard fuzzing | No fuzzer. | ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader and output masking. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped `ext_mcp.decode_result` with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only `ProtobufError`. |
 
 ## Open on purpose
 

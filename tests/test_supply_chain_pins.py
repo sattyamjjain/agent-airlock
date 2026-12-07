@@ -113,6 +113,20 @@ class TestTheWorkflows:
         writes = sorted(key for key, value in permissions.items() if value == "write")
         assert not writes, f"{workflow.name} grants {writes} to every job; grant them per job"
 
+    @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
+    def test_a_job_reads_a_lock_only_after_checking_the_repository_out(
+        self, workflow: Path
+    ) -> None:
+        document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        for name, job in (document.get("jobs") or {}).items():
+            checked_out = False
+            for step in job.get("steps") or []:
+                if str(step.get("uses", "")).startswith("actions/checkout@"):
+                    checked_out = True
+                run = str(step.get("run", ""))
+                if "requirements/" in run or "tools/ci/" in run:
+                    assert checked_out, f"{workflow.name}: job {name} reads a lock before checkout"
+
     def test_npm_installs_only_from_a_lockfile(self) -> None:
         installs = re.findall(r"\bnpm (?:install|i)\b[^\n]*", _workflow_text())
         assert not installs, f"npm install without a lockfile: {installs}"

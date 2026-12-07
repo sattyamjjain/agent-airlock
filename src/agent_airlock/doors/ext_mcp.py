@@ -201,9 +201,9 @@ def decode_result(data: bytes) -> dict[str, Any]:
             return {"pass": True}  # nosec B105 - ExtMcp's ``pass`` result field, not a password
         if number == 2:
             try:
-                return {"mutated": json.loads(_text(value, "mutated"))}
-            except json.JSONDecodeError as exc:
-                raise ProtobufError("mutated is not JSON") from exc
+                return {"mutated": read_json(_text(value, "mutated"))}
+            except DoorInputError as exc:
+                raise ProtobufError(f"mutated: {exc}") from exc
         if number == 3:
             if wire != 2:
                 raise ProtobufError("error is not length-delimited")

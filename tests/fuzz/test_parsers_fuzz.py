@@ -44,6 +44,15 @@ _POLICY_KEYS = st.sampled_from(
 )
 
 
+def _varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte, value = value & 0x7F, value >> 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
 def _decode_both(data: bytes) -> None:
     for decode in (decode_request, decode_result):
         with contextlib.suppress(ProtobufError):
@@ -116,3 +125,8 @@ class TestFoundByFuzzing:
     def test_decode_result_raises_only_protobuf_error(self, hex_input: str) -> None:
         with pytest.raises(ProtobufError):
             decode_result(bytes.fromhex(hex_input))
+
+    def test_a_deeply_nested_mutated_body_is_a_protobuf_error(self) -> None:
+        body = b"[" * 5000  # json.loads raises RecursionError on this
+        with pytest.raises(ProtobufError):
+            decode_result(b"\x12" + _varint(len(body)) + body)
