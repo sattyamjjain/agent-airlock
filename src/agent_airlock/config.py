@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .honeypot import HoneypotConfig
     from .mcp_proxy_guard import CredentialScope
     from .network import EndpointPolicy, NetworkPolicy
+    from .output_policy import OutputPolicy
     from .tool_output_trust_guard import ToolOutputTrustGuard
 
 import tomllib
@@ -194,6 +195,16 @@ class AirlockConfig:
     # run halted (run_halted); none is replaced by a placeholder. See
     # :class:`agent_airlock.tool_output_trust_guard.ToolOutputTrustGuard`.
     output_trust_guard: ToolOutputTrustGuard | None = None
+    # 0.17.0 — checks on a masked result before it is returned: a size cap for structured
+    # results, the tool's return type, confidentiality markers. A result it refuses is
+    # withheld (block_reason output_refused). See :mod:`agent_airlock.output_policy`.
+    output_policy: OutputPolicy | None = None
+    # 0.17.0 (AIUC-1 E015.3) — rotate the audit log at audit_max_bytes into
+    # <log>.1 .. <log>.<audit_backup_count>, and delete rotated files older than
+    # audit_retention_days. Unset, the log grows and nothing expires (as before).
+    audit_max_bytes: int | None = None
+    audit_backup_count: int = 5
+    audit_retention_days: float | None = None
     # V0.10.29 — remove the HTML elements a person cannot see (inline-styled out of view,
     # the ``hidden`` attribute, comments) from a string result before it is masked, so
     # instructions hidden in a fetched page do not reach the model. Applied with
@@ -312,6 +323,14 @@ class AirlockConfig:
 
         self._validate_call_time_checks()
         self._validate_output_trust_guard()
+        if self.audit_backup_count != 5 and self.audit_max_bytes is None:
+            # 0.17.0: a backup count rotates nothing on its own; say so rather than ignore it.
+            warnings.warn(
+                "audit_backup_count is applied only with audit_max_bytes; set both to rotate "
+                "the audit log",
+                UserWarning,
+                stacklevel=2,
+            )
         self.known_secrets = _str_tuple("known_secrets", self.known_secrets)
         self.known_secret_env = _str_tuple("known_secret_env", self.known_secret_env)
         self._warn_on_settings_not_applied()
@@ -445,6 +464,10 @@ class AirlockConfig:
             "audit_include_args_hash",  # V0.4.0
             # V0.3.0 nested config sections
             "filesystem",
+            "output_policy",  # 0.17.0
+            "audit_max_bytes",  # 0.17.0
+            "audit_backup_count",  # 0.17.0
+            "audit_retention_days",  # 0.17.0
             "network",
             "honeypot",
             # V0.4.0 nested config sections
@@ -511,9 +534,16 @@ class AirlockConfig:
             "max_output_chars",
             "sandbox_timeout",
             "sandbox_pool_size",
+            "audit_max_bytes",
+            "audit_backup_count",
         ):
             if key in data:
                 result[key] = _toml_int(key, data[key])
+        if "audit_retention_days" in data:
+            days = data["audit_retention_days"]
+            if isinstance(days, bool) or not isinstance(days, int | float) or days <= 0:
+                raise ValueError("airlock.toml: audit_retention_days must be a positive number")
+            result["audit_retention_days"] = float(days)
 
         # String fields
         if "e2b_api_key" in data:
@@ -567,6 +597,9 @@ class AirlockConfig:
 
         if "network" in data:
             result["network_policy"] = _parse_network_policy(data["network"])
+
+        if "output_policy" in data:
+            result["output_policy"] = _parse_output_policy(data["output_policy"])
 
         if "honeypot" in data:
             result["honeypot_config"] = _parse_honeypot_config(data["honeypot"])
@@ -706,6 +739,30 @@ def _parse_filesystem_policy(data: dict[str, Any]) -> FilesystemPolicy:
         bind_resolved_paths=_toml_bool(
             "filesystem.bind_resolved_paths", data.get("bind_resolved_paths", False)
         ),
+    )
+
+
+def _parse_output_policy(data: dict[str, Any]) -> OutputPolicy:
+    """Parse ``[airlock.output_policy]`` (0.17.0)."""
+    from .output_policy import OutputPolicy
+
+    if not isinstance(data, dict):
+        raise ValueError("[airlock.output_policy] must be a table")
+    _reject_unknown_keys(
+        "[airlock.output_policy]",
+        data,
+        {"max_structured_chars", "check_return_type", "confidential_markers"},
+    )
+    markers = data.get("confidential_markers", [])
+    if not isinstance(markers, list) or not all(isinstance(m, str) for m in markers):
+        raise ValueError("[airlock.output_policy] confidential_markers must be a list of strings")
+    check = data.get("check_return_type", False)
+    if not isinstance(check, bool):
+        raise ValueError("[airlock.output_policy] check_return_type must be true or false")
+    return OutputPolicy(
+        max_structured_chars=data.get("max_structured_chars"),
+        check_return_type=check,
+        confidential_markers=tuple(markers),
     )
 
 

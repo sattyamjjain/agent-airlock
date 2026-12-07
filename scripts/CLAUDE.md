@@ -88,7 +88,7 @@ both together. Every action
 in every workflow is pinned to a commit SHA with its tag in a comment (Dependabot updates
 both), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
 Actions; `security-extended`) and `scorecard.yml` (OpenSSF Scorecard, results published)
-run on pushes to `main` and weekly; CodeQL also runs on pull requests. The freshness gate age-checks every marker, `last verified` included, and its
+run on pushes to `main` and weekly; CodeQL also runs on pull requests. `cflite.yml` (0.17.0, ClusterFuzzLite, config in `.clusterfuzzlite/`) fuzzes the harnesses in `fuzz/`. The freshness gate age-checks every marker, `last verified` included, and its
 failure message says so (until 0.10.33 it offered that marker as a way out): plan a release
 around a fresh run, or take a row that cannot be re-run out of the README. The upload authenticates through PyPI Trusted Publishing (OIDC), so the job
 needs `id-token: write` and there is no PyPI token to add back. Its gate steps run before
@@ -163,7 +163,8 @@ absolute-link rule is an authoring rule.
   needs a one-line `PURPOSE` entry, and a stale entry fails too; a primitive outside its tables
   (a new `cryptography` module, an `hmac` digest it cannot read from the source) fails until the
   tables learn it. Run `--write` in the same PR. The gate checks that each line exists, not that
-  its wording is still true, so reword a purpose when a module's crypto changes.
+  its wording is still true, so reword a purpose when a module's crypto changes. A new crypto
+  module gets its `PURPOSE` line the same way (`attest.keyring` and `cli.attest` did in 0.17.0).
 - **`export_door_vectors.py`** (0.14.0) writes `conformance/door_vectors/v1/` from the
   ToolArgSinkGuard CVE fixtures: each fixture's guard configuration is hand-written in its
   `Spec`, copied from that fixture's `tests/cves/` test, and each fixture group maps to the

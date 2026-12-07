@@ -232,7 +232,11 @@ def server_key(argv: list[str]) -> str:
 
 
 #: What a request in flight is, by its id: its kind and, for a call, the tool.
-_LIST, _CALL, _ANSWER, _PASS = "list", "call", "answer", "pass"
+_LIST, _CALL, _ANSWER, _PASS, _UI = "list", "call", "answer", "pass", "ui"
+#: MCP Apps (extension ``io.modelcontextprotocol/ui``, spec 2026-01-26): a UI resource's
+#: MIME type, and the CSP keys a host builds the iframe's policy from.
+MCP_APP_MIME = "text/html;profile=mcp-app"
+_CSP_KEYS = ("connectDomains", "resourceDomains", "frameDomains", "baseUriDomains")
 _FROM_CLIENT, _FROM_SERVER = "the client's message", "the server's message"
 #: Requests whose answer is passed on unmasked (the protocol's own handshake).
 _UNMASKED_METHODS = frozenset({"initialize", "ping"})
@@ -252,9 +256,17 @@ class StdioProxy:
     engine: DecisionEngine
     pins: str = "tofu"
     pin_file: PinFile | None = None
+    #: An app-only tool (MCP Apps ``visibility: ["app"]``) is meant to be called by the UI,
+    #: never the model; the proxy cannot tell who sends a ``tools/call``, so it refuses
+    #: one unless this is True.
+    allow_app_only_tools: bool = False
+    #: Globs (``*.example.com``) every domain a UI resource's CSP declares must match; None
+    #: checks only that each is an https or wss origin and not a wildcard for everything.
+    ui_domains: tuple[str, ...] | None = None
     session_id: str = field(default_factory=lambda: f"mcp-run:{uuid.uuid4().hex}")
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False)
     _schemas: dict[str, Any] = field(default_factory=dict, init=False)
+    _app_only: set[str] = field(default_factory=set, init=False)
     _pending: dict[str, tuple[str, Any, Any]] = field(default_factory=dict, init=False)
     _guard: Any = field(default=None, init=False)
     _first_use: bool = field(default=False, init=False)
@@ -313,10 +325,16 @@ class StdioProxy:
             params = message.get("params")
             if isinstance(params, Mapping) and isinstance(params.get("protocolVersion"), str):
                 self.protocol_version = params["protocolVersion"]
+        params = message.get("params")
         if method == "tools/list":
-            params = message.get("params")
             continued = isinstance(params, Mapping) and params.get("cursor") is not None
             entry: tuple[str, Any, Any] = (_LIST, continued, request_id)
+        elif (
+            method == "resources/read"
+            and isinstance(params, Mapping)
+            and str(params.get("uri", "")).lower().startswith("ui://")
+        ):
+            entry = (_UI, str(params["uri"]), request_id)
         else:
             kind = _PASS if method in _UNMASKED_METHODS else _ANSWER
             entry = (kind, method, request_id)
@@ -343,6 +361,13 @@ class StdioProxy:
             )
             self._audit(name[:MAX_TOOL_NAME], text, "unknown_tool")
             return [], [_refused(request_id, refusal_text({"error": text}))]
+        if name in self._app_only and not self.allow_app_only_tools:
+            text = (
+                f"AIRLOCK_BLOCK: tool '{name}' is for the server's UI only (MCP Apps visibility "
+                "'app'), and this proxy cannot tell the UI's calls from the model's"
+            )
+            self._audit(name, text, "app_only_tool")
+            return [], [_refused(request_id, text)]
         if not isinstance(arguments, Mapping):
             text = f"AIRLOCK_BLOCK: the arguments of '{name}' are not an object"
             self._audit(name, text, "unreadable_arguments")
@@ -417,6 +442,13 @@ class StdioProxy:
             if isinstance(result, Mapping):
                 return [_line({**message, "result": self._listed(result, bool(detail))})]
             return [_line(message)]
+        if kind == _UI and isinstance(message.get("result"), Mapping):
+            problem = self._ui_problem(message["result"])
+            if problem is not None:
+                text = f"AIRLOCK_BLOCK: UI resource {str(detail)[:200]} was refused: {problem}"
+                self._audit("<resources/read>", text, "ui_resource_refused")
+                return [_error(message.get("id"), _INVALID_REQUEST, text)]
+            return [_line(message)]
         tool = str(detail) if kind == _CALL else f"mcp:{detail or 'answer'}"
         masked = dict(message)
         if isinstance(message.get("result"), Mapping):
@@ -448,10 +480,36 @@ class StdioProxy:
         with self._lock:
             if not continued:
                 self._schemas.clear()
+            if not continued:
+                self._app_only.clear()
             for tool in tools:
                 schema = tool.get("inputSchema")
                 self._schemas[tool["name"]] = schema if isinstance(schema, Mapping) else None
+                if _visibility(tool) == {"app"}:
+                    self._app_only.add(tool["name"])
         return {**result, "tools": tools}
+
+    def _ui_problem(self, result: Mapping[str, Any]) -> str | None:
+        """Why a ``ui://`` resource cannot be served, or None. The host enforces the CSP;
+        the proxy refuses one that asks for more than it may."""
+        contents = result.get("contents")
+        if not isinstance(contents, list) or not contents:
+            return "it has no contents"
+        for item in contents:
+            if not isinstance(item, Mapping):
+                return "a content item is not an object"
+            if item.get("mimeType") != MCP_APP_MIME:
+                return f"its MIME type is not {MCP_APP_MIME}"
+            if not str(item.get("uri", "")).lower().startswith("ui://"):
+                return "a content item's URI is not ui://"
+            meta = item.get("_meta")
+            ui = meta.get("ui") if isinstance(meta, Mapping) else None
+            csp = ui.get("csp") if isinstance(ui, Mapping) else None
+            if csp is not None:
+                problem = _csp_problem(csp, self.ui_domains)
+                if problem is not None:
+                    return problem
+        return None
 
     def _named(self, tool: Any) -> bool:
         """Whether a listed tool can be checked; one that cannot is dropped and audited."""
@@ -636,3 +694,55 @@ def pump(
             to_server(out)
         for out in reply:
             to_client(out)
+
+
+def _visibility(tool: Mapping[str, Any]) -> set[str]:
+    """A listed tool's MCP Apps visibility (default ``{"model", "app"}``). A visibility the
+    proxy cannot read (not a list of ``"model"`` / ``"app"``) is read as ``{"app"}``: the
+    model's calls to it are refused rather than let through on a guess."""
+    meta = tool.get("_meta")
+    ui = meta.get("ui") if isinstance(meta, Mapping) else None
+    if not isinstance(ui, Mapping) or "visibility" not in ui:
+        return {"model", "app"}
+    value = ui["visibility"]
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(v, str) and v in ("model", "app") for v in value)
+    ):
+        return set(value)
+    return {"app"}
+
+
+#: One CSP source the proxy can read whole: an https or wss origin or a bare host, an
+#: optional leading ``*.`` and port, nothing else (no path, no ``;``, no space).
+_CSP_SOURCE = re.compile(
+    r"^(?:(?P<scheme>https|wss)://)?(?P<host>(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::\d{1,5})?$",
+    re.I,
+)
+
+
+def _csp_problem(csp: Any, allowed: tuple[str, ...] | None) -> str | None:
+    """Why a UI resource's declared CSP is refused, or None: a key the spec does not
+    define, a source that is not one https or wss origin (a ``;`` or a space would add
+    directives), or a wildcard over a whole top-level domain (``*.com``)."""
+    from fnmatch import fnmatchcase
+
+    if not isinstance(csp, Mapping):
+        return "its _meta.ui.csp is not an object"
+    unknown = sorted(str(k) for k in csp if k not in _CSP_KEYS)
+    if unknown:
+        return f"its CSP has keys this proxy does not check: {unknown}"
+    for key in _CSP_KEYS:
+        domains = csp.get(key, [])
+        if not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
+            return f"its CSP {key} is not a list of domains"
+        for domain in domains:
+            match = _CSP_SOURCE.match(domain)
+            host = match.group("host").lower() if match else ""
+            if not match or (host.startswith("*.") and host.count(".") < 2):
+                return f"its CSP {key} allows {domain!r}, which is not one https or wss origin"
+            if allowed is not None and not any(fnmatchcase(host, pattern) for pattern in allowed):
+                return f"its CSP {key} allows {domain!r}, which is not on this proxy's UI domains"
+    return None

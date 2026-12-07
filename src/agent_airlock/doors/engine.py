@@ -379,6 +379,26 @@ class DecisionEngine:
             refused = self._denied([refusal], request_id, input_digest, None)
             self.audit_refusal(request.tool.name, refused, principal=principal)
             return refused
+        limits = contract.limit_violations(request.arguments)
+        if limits:
+            # The schema's own x-airlock limits, before any gate spends a token.
+            refused = Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason=f"AIRLOCK_BLOCK: {'; '.join(limits)}, so the call is refused",
+                fix_hints=[
+                    "Send a smaller value, or a URL on a host the tool's schema allows "
+                    "(its x-airlock limits)"
+                ],
+                block_reason="validation_error",
+                rule_id="x-airlock",
+                policy_layer="contract",
+                retryable=True,
+                input_digest=input_digest,
+            )
+            logger.warning("door_limits_refused", tool=request.tool.name, count=len(limits))
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
         try:
             return self._run(request, contract, wrapped, request_id, input_digest, principal)
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows

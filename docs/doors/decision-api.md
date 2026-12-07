@@ -50,6 +50,22 @@ dropped, and so is a `$ref` outside the document, which would make a lookup fetc
 A property whose name cannot be a Python parameter (`-A`, `target-org`) keeps its name:
 policies name it as the schema does.
 
+### `x-airlock`: role and limits
+
+`x-airlock` on a top-level property is an object (0.17.0): `role` (as `x-airlock-role`),
+`max_bytes` (the argument's UTF-8 JSON encoding may not be longer) and `allow_hosts` (a URL
+argument's host must be one of these; `*.example.com` matches subdomains; a URL with a
+backslash, `%5c` or user information in its authority is refused, since parsers disagree on
+its host). The limits are
+checked before any gate runs, so a refused call spends no rate token; the verdict's
+`rule_id` is `x-airlock`. An unknown key, a wrong type, two different roles, or a limit on
+a nested property (which nothing would check) refuses the schema itself.
+
+```json
+{"url": {"type": "string", "x-airlock": {"role": "url", "allow_hosts": ["api.example.com"]}},
+ "body": {"type": "string", "x-airlock": {"max_bytes": 4096}}}
+```
+
 ### Argument roles
 
 `x-airlock-role` on a top-level property says what the argument is, so the value gates

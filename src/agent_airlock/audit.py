@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -405,13 +406,108 @@ class AuditLogger:
 
         self._write_record(record)
 
+    def set_retention(
+        self,
+        *,
+        max_bytes: int | None,
+        backups: int = 5,
+        retention_days: float | None = None,
+    ) -> None:
+        """Rotate this log at ``max_bytes`` into ``<log>.1`` .. ``<log>.<backups>`` and delete
+        rotated files older than ``retention_days`` (0.17.0, AIUC-1 E015.3).
+
+        One process should own a log file it rotates; across processes, rotate with an
+        external tool (logrotate) instead.
+
+        Raises:
+            ValueError: ``max_bytes`` or ``backups`` below 1, or ``retention_days`` not positive.
+        """
+        if max_bytes is not None and max_bytes < 1:
+            raise ValueError("audit max_bytes must be at least 1")
+        if backups < 1:
+            raise ValueError("audit backup count must be at least 1")
+        if retention_days is not None and retention_days <= 0:
+            raise ValueError("audit retention_days must be positive")
+        rotation = (max_bytes, backups, retention_days)
+        previous = getattr(self, "_rotation", None)
+        if previous is not None and previous != rotation:
+            # One logger serves every decorator writing this path; the last setting wins.
+            logger.warning(
+                "audit_retention_conflict",
+                path=str(self.path),
+                previous=previous,
+                now=rotation,
+            )
+        self._rotation = rotation
+
+    def _rotate_if_due(self) -> None:
+        """Called under ``_file_lock`` before a write. A rotation or retention step that
+        fails is logged (once until one succeeds) and never stops the write after it."""
+        rotation = getattr(self, "_rotation", None)
+        if rotation is None or self.path is None:
+            return
+        max_bytes, backups, retention_days = rotation
+        try:
+            if (
+                max_bytes is not None
+                and self.path.exists()
+                and self.path.stat().st_size >= max_bytes
+            ):
+                for index in range(backups, 0, -1):
+                    older = self.path.with_name(f"{self.path.name}.{index}")
+                    if index == backups:
+                        older.unlink(missing_ok=True)
+                    elif older.exists():
+                        older.rename(self.path.with_name(f"{self.path.name}.{index + 1}"))
+                self.path.rename(self.path.with_name(f"{self.path.name}.1"))
+                self._write_header()
+            self._failing_steps().discard("audit_rotation_failed")
+        except OSError as exc:
+            self._note_rotation_failure("audit_rotation_failed", exc)
+        if retention_days is not None:
+            self._expire(backups, retention_days)
+
+    def _expire(self, backups: int, retention_days: float) -> None:
+        """Delete this log's rotated files (``<log>.1`` .. ``<log>.<backups>``, never another
+        name: a per-worker live log named ``<log>.<pid>`` is not one) past the retention."""
+        assert self.path is not None  # nosec B101 - narrowing; _rotate_if_due checked it
+        cutoff = time.time() - retention_days * 86_400
+        failed = False
+        for index in range(1, backups + 1):
+            rotated = self.path.with_name(f"{self.path.name}.{index}")
+            try:
+                if rotated.is_file() and rotated.stat().st_mtime < cutoff:
+                    rotated.unlink(missing_ok=True)
+            except OSError as exc:
+                failed = True
+                self._note_rotation_failure("audit_retention_failed", exc)
+        if not failed:
+            self._failing_steps().discard("audit_retention_failed")
+
+    def _failing_steps(self) -> set[str]:
+        """The rotation steps that failed last time and have not succeeded since."""
+        steps: set[str] | None = getattr(self, "_failing", None)
+        if steps is None:
+            steps = set()
+            self._failing = steps
+        return steps
+
+    def _note_rotation_failure(self, event: str, exc: OSError) -> None:
+        """Log a failed rotation or retention step once, until that step succeeds."""
+        steps = self._failing_steps()
+        if event not in steps:
+            logger.error(event, path=str(self.path), error=str(exc))
+        steps.add(event)
+
     def _write_record(self, record: AuditRecord) -> None:
         """Thread-safe write of a record to the log file."""
         if self.path is None:
             return
         try:
-            with self._file_lock, open(self.path, "a", encoding="utf-8") as f:
-                f.write(record.to_json() + "\n")
+            with self._file_lock:
+                self._rotate_if_due()
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(record.to_json() + "\n")
         except OSError as e:
             # Log failure but don't crash the tool call
             logger.error(

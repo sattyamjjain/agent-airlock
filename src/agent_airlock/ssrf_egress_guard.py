@@ -43,8 +43,9 @@ Two rules since 0.10.41:
 - **The check covers the addresses it checked, nothing else.** An allowed decision lists
   them in ``checked_ips``. A client that resolves the name again before it connects can
   get another answer (DNS rebinding: a public address for the check, 127.0.0.1 for the
-  fetch), and this guard cannot see that lookup. Connect to one of ``checked_ips``, or
-  hand them to the client's resolver.
+  fetch), and this guard cannot see that lookup. Wrap the fetch in
+  :func:`agent_airlock.pinned_dns.pinned_resolution` (0.17.0), connect to one of
+  ``checked_ips``, or hand them to the client's resolver.
 
 Composition
 -----------

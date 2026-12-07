@@ -34,8 +34,8 @@ def send_email(to: str, body: str) -> str: ...
   has no such key, so other records keep their bytes.
 - **The decision record**: `verdict` is `"warn"` (not `"allow"` or `"block"`), with the same
   `shadow_refusals`.
-- **`on_blocked`**: called for each shadowed refusal with `info["shadow"] = True`. An
-  enforced refusal's call carries no `shadow` key.
+- **`on_blocked`**: called for each shadowed refusal with `info["shadow"] = True` and that
+  refusal's own `block_reason`. An enforced refusal's call carries no `shadow` key.
 - **`airlock audit summarize`**: a `shadow` block counts the calls, and their refusals by
   reason, rule and step.
 
@@ -56,6 +56,7 @@ Shadow mode does not record these; they refuse as they would under `"enforce"`:
 | 6.5 at-most-once dispatch | a replayed side effect cannot be undone |
 | a frozen policy that was changed | the change could be the switch to shadow mode itself |
 | an approver's denial or timeout | a person decided |
+| a [quarantine](../cli/quarantine.md) (a call guard's `quarantined` refusal) | it is containment, like the kill switch: the agent, run or tool stays out of service until it is released or the quarantine expires |
 | `policy_indeterminate` (a gate that could not decide), and input a gate could not read (nested too deeply, self-containing, an unreadable shape) | nothing decided |
 | a step-2 denial of a tool an approver would be asked about (`escalate_tools`, or an irreversible tool under `EffectGuard(require_approval_for_irreversible=True)`) | step 2 denies before it weighs the escalation, so shadowing the denial would skip the approver |
 | validation errors and sandbox failures | the tool cannot run as called |

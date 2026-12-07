@@ -47,6 +47,7 @@ from agent_airlock.policy import SecurityPolicy
 from agent_airlock.sanitizer import sanitize_output
 
 from .._log import structlog
+from ..context import tool_call_scope
 from ..exceptions import AirlockError
 from ..self_heal import is_refusal, refusal_text
 
@@ -269,7 +270,8 @@ class ToolRegistry:
             return result.block
         if inspect.isawaitable(result):
             try:
-                result = await result
+                with tool_call_scope(tool_use_id):  # an async tool's checks run on await
+                    result = await result
             except Exception as exc:  # noqa: BLE001 - reported to the model, never raised
                 return _call_failed(tool_use_id, name, exc)
         return _result_block(tool_use_id, result, self.config)
@@ -301,7 +303,10 @@ class ToolRegistry:
 
     def _call(self, tool_use_id: str, name: str, inputs: dict[str, Any]) -> Any:
         try:
-            return self._tools[name](**inputs)
+            # The API's tool_use id names the call, so an irreversible tool is dispatched at
+            # most once per id (the effect guard, step 6.5).
+            with tool_call_scope(tool_use_id):
+                return self._tools[name](**inputs)
         except Exception as exc:  # noqa: BLE001 - reported to the model, never raised
             return _Failed(_call_failed(tool_use_id, name, exc))
 

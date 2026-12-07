@@ -975,6 +975,19 @@ def _output_untrusted(env: _Env) -> Any:
     return fetch_issue()
 
 
+def _output_refused(env: _Env) -> Any:
+    """A result the output policy withholds: a confidentiality marker (0.17.0)."""
+    from agent_airlock.output_policy import OutputPolicy
+
+    @Airlock(
+        config=AirlockConfig(output_policy=OutputPolicy(confidential_markers=("CONFIDENTIAL",)))
+    )
+    def fetch_memo() -> str:
+        return "CONFIDENTIAL: board minutes"
+
+    return fetch_memo()
+
+
 def _handle_expired(env: _Env) -> Any:
     with handle_run("run-1"):
         handle = issue_handle(issuer=ISSUER, scope=SCOPE, ttl_seconds=0.01)
@@ -1021,6 +1034,7 @@ _REFUSALS: list[tuple[str, Callable[[_Env], Any], BlockReason]] = [
     ("run-halted", _run_halted, BlockReason.RUN_HALTED),
     ("run-budget-exhausted", _run_budget_exhausted, BlockReason.RUN_BUDGET_EXHAUSTED),
     ("output-untrusted", _output_untrusted, BlockReason.OUTPUT_UNTRUSTED),
+    ("output-refused", _output_refused, BlockReason.OUTPUT_REFUSED),
 ]
 
 #: Block reasons the @Airlock call path never returns: OUTPUT_SANITIZED names no refusal,

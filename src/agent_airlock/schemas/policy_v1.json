@@ -864,6 +864,19 @@
                 }
               ]
             },
+            "store_path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/Ref"
+                },
+                {
+                  "$ref": "#/$defs/Env"
+                }
+              ]
+            },
             "target_args": {
               "anyOf": [
                 {

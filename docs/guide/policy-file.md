@@ -99,8 +99,9 @@ resolver. At most every `check_interval` seconds a call checks the file's size,
 modification time and inode; on a change the new policy is built and swapped in under a
 lock. What carries over:
 
-- every guard (and guard binding) whose settings did not change keeps its object, so
-  sequence traces, contradiction signals, effect stores and a custom guard's own state
+- every guard whose settings did not change, and every guard binding whose id, tools, mode
+  and settings did not, keeps its object, so sequence traces, contradiction signals, effect
+  stores, egress meters, AP2 spend, in-memory quarantines and a custom guard's own state
   survive;
 - rate-limit buckets of every pattern whose limit did not change, per agent too;
 - revoked standing grants;

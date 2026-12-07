@@ -36,6 +36,7 @@ pip install -e ".[dev]"            # editable install with dev deps
 # Optional extras — install only what you need. Full set:
 #   logging otel bench sandbox modal mcp claude-agent model-armor console
 #   redis crypto attested pydantic-ai crewai google-adk strands agent-framework grpc
+#   cedar cel
 #   all dev docs
 pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested, crewai,
                                    # strands, agent-framework (and dev/docs)

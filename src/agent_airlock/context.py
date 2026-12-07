@@ -24,10 +24,11 @@ Example:
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import enum
 import numbers
-from collections.abc import Iterable, Mapping, Sequence, Set
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
@@ -369,6 +370,43 @@ class AirlockContext(Generic[T]):
             "roles": self.roles,
             "metadata": self.metadata,
         }
+
+
+#: The tool-call id an agent framework gave the call being run (0.17.0): set by an adapter
+#: with :func:`tool_call_scope` around the guarded tool, read by ``_call_metadata`` as the
+#: ``tool_call_id`` fallback, after any the host set on the call or its context.
+_FRAMEWORK_CALL_ID: ContextVar[str | None] = ContextVar("airlock_framework_call_id", default=None)
+
+
+@contextlib.contextmanager
+def tool_call_scope(tool_call_id: str | None) -> Iterator[None]:
+    """Run the enclosed tool call under ``tool_call_id``, the framework's own id for it.
+
+    The effect guard (step 6.5) keys at-most-once dispatch on ``tool_call_id``; an adapter
+    whose framework names each call (Anthropic ``tool_use.id``) wraps the invocation in this.
+    A value the host set on the call wins. Its own context variable, not an ambient
+    ``AirlockContext``, so the run's context is never replaced around the call.
+    """
+    value = tool_call_id if isinstance(tool_call_id, str) and tool_call_id else None
+    token = _FRAMEWORK_CALL_ID.set(value)
+    try:
+        yield
+    finally:
+        _FRAMEWORK_CALL_ID.reset(token)
+
+
+def framework_call_id() -> str | None:
+    """The id :func:`tool_call_scope` set for the call being run, if any."""
+    return _FRAMEWORK_CALL_ID.get()
+
+
+def _clear_framework_call_id() -> Token[str | None]:
+    """Clear the scope's id (``@Airlock`` does, once it has taken it for its own call)."""
+    return _FRAMEWORK_CALL_ID.set(None)
+
+
+def _restore_framework_call_id(token: Token[str | None]) -> None:
+    _FRAMEWORK_CALL_ID.reset(token)
 
 
 def get_current_context() -> AirlockContext[Any] | None:

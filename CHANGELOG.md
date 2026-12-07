@@ -11,6 +11,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.17.0] - 2026-12-07
+
+Phase 5 of the completeness program in `ROADMAP.md`: new threat surfaces (red-teaming your
+own tools, Agent Skills, computer use, memory writes, egress volume, payment mandates, MCP
+Apps), durability, the AIUC-1 items 0.12.0 deferred, external policy engines and receipt
+keys. Two independent reviews ran on it; every finding confirmed against the code is fixed,
+with a regression test.
+
+### Added
+
+- `airlock red-team`: attack calls against each of your tools' arguments (path traversal,
+  SSRF targets, shell injection, live-looking secrets, type confusion, ghost arguments),
+  into arrays, object fields and unions, checked under your policy file by the decision
+  engine every door uses. A gap is reported with the policy change that closes it; a
+  skipped definition, an untested tool or an attack a rate limit decided makes the run
+  incomplete (exit 2), never clean. Text, JSON and SARIF.
+- `airlock scan-skills`: static checks on Agent Skills (`SKILL.md` bundles): the spec's
+  frontmatter limits, YAML anchors and tags, invisible characters and override or
+  concealment directives, broad `allowed-tools` and hooks, scripts (and the skill body) that
+  download and run code, persist, destroy data or read secrets, symlinks out of the skill,
+  compiled Python, and every file it could not read.
+- `x-airlock` schema keyword for a tool's arguments: `role`, `max_bytes`, `allow_hosts`.
+- Call guards and presets: `ComputerUseGuard` (`computer_use_defaults`), `MemoryWriteGate`
+  (`memory_write_defaults`), `EgressVolumeGuard` (`egress_volume_defaults`),
+  `AP2MandateGuard` for AP2 v0.2 payment mandates (`ap2_mandate_defaults`), quarantine of an
+  agent, run or tool (`quarantine_defaults`, `airlock quarantine`).
+- MCP Apps in `airlock run`: app-only tools refused unless `--allow-app-only-tools`, `ui://`
+  resources held to the MCP App MIME type and to https or wss CSP origins (`--ui-domain`).
+- `SQLiteEffectStore`: at-most-once dispatch across restarts and processes.
+- `pinned_resolution`: a fetch connects only to the addresses the SSRF guard checked,
+  asyncio lookups and lookups inside an airgap included.
+- `OutputPolicy` (structured-result size, return type, confidentiality markers; block
+  reason `output_refused`), `AlertRouter` with `log_sink` and `webhook_sink` for
+  `on_blocked`, audit-log rotation and retention (`audit_max_bytes`, `audit_backup_count`,
+  `audit_retention_days`).
+- Cedar, Rego (OPA) and CEL policies over checked facts (`ExternalPolicyGuard`,
+  `cel_policy_defaults`, `cedar_policy_defaults`, `opa_policy_defaults`); `[cedar]` and
+  `[cel]` extras.
+- Ed25519 receipt keys published as a JWKS with validity windows and revocation:
+  `airlock attest keys generate | add | revoke`, `airlock attest receipt verify --jwks`.
+- OpenAI Agents SDK adapter for `@agent-airlock/client` (`guardFunctionTools`,
+  `airlockToolInputGuardrail`).
+- ClusterFuzzLite fuzzing of the doors' JSON reader, the ext-mcp decoder, the policy-file
+  loader and output masking.
+- A draft OpenTelemetry proposal for guard-decision attributes
+  (`docs/observability/otel-guard-decision-proposal.md`).
+
+### Changed
+
+- Adapters pass the framework's own tool-call id to the effect guard (`tool_call_scope`); a
+  guarded call takes that id for itself, so a guarded call the tool makes does not inherit
+  it.
+- Every `on_blocked` info carries `agent_id`, `session_id` and `block_reason`, and a result
+  refused after the tool ran reaches `on_blocked` too (`after_run: True`).
+- On a policy-file reload a call-guard binding with the same id, tools, mode and settings
+  keeps its guard object, so meters, spend and in-memory quarantines carry over.
+- A quarantine is enforced under `enforcement="shadow"`.
+- A `GuardBinding` naming a tool its guard's own filter never matches raises `ValueError`.
+- CI and release tools install from hash-pinned locks (`requirements/`); base images are
+  pinned by digest; workflows' default tokens are read-only.
+
+### Fixed
+
+- `doors.ext_mcp.decode_result` raised `TypeError`, `UnicodeDecodeError` or
+  `JSONDecodeError` on malformed results; it raises only `ProtobufError`, as documented.
+
 ## [0.16.0] - 2026-12-06
 
 Phase 4 of the completeness program in `ROADMAP.md`: Airlock's decision now runs in front

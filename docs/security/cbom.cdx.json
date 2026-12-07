@@ -22,6 +22,9 @@
       "evidence": {
         "occurrences": [
           {
+            "location": "src/agent_airlock/attest/keyring.py"
+          },
+          {
             "location": "src/agent_airlock/identity.py"
           },
           {
@@ -285,6 +288,9 @@
           },
           {
             "location": "src/agent_airlock/attest/envelope.py"
+          },
+          {
+            "location": "src/agent_airlock/attest/keyring.py"
           },
           {
             "location": "src/agent_airlock/attest/receipt.py"

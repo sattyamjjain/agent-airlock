@@ -8,7 +8,7 @@ What agent-airlock does with cryptography, module by module, read from the sourc
 
 Airlock hashes (canonical digests, pins, hash chains and fingerprints), computes and checks HMAC tags, and draws random tokens and keys from the operating system's CSPRNG through `secrets`. It encrypts nothing. The public-key algorithms it calls, and the modules that call them:
 
-- Ed25519: `agent_airlock.identity`, `agent_airlock.mcp_spec.attested_admission`
+- Ed25519: `agent_airlock.attest.keyring`, `agent_airlock.identity`, `agent_airlock.mcp_spec.attested_admission`
 - RSA-PSS: `agent_airlock.mcp_spec.attested_admission`
 - ML-DSA: `agent_airlock.attest.signer`, `agent_airlock.mcp_spec.attested_admission`
 - ML-DSA-44: `agent_airlock._pq`
@@ -30,8 +30,10 @@ It does not terminate TLS: outbound connections are made by the host's HTTP clie
 | `agent_airlock._pq` | ML-DSA-44 (cryptography `asymmetric.mldsa`); ML-DSA-65 (cryptography `asymmetric.mldsa`); ML-DSA-87 (cryptography `asymmetric.mldsa`) | Probes once per process whether the installed backend can sign and verify ML-DSA (one ML-DSA-44 key and signature), names a key's parameter set and loads raw ML-DSA public keys. | post-quantum (FIPS 204/203/205) |
 | `agent_airlock.approvals` | SHA-256 (`hashlib.sha256`) | Binds an approval to the exact arguments with a SHA-256 digest of their canonical JSON, and derives a standing grant's id the same way. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.attest.envelope` | SHA-256 (`hashlib.sha256`) | SHA-256 of an attestation envelope's canonical payload. | not Shor-exposed (symmetric or hash) |
+| `agent_airlock.attest.keyring` | Ed25519 (cryptography `asymmetric.ed25519`); SHA-256 (`hashlib.sha256`); key encoding (cryptography `serialization`) | Signs and verifies receipts with Ed25519 (0.17.0), names each key by a SHA-256 of its raw public key, and reads and writes PKCS#8 / SubjectPublicKeyInfo PEM keys for a published JWKS. | Shor-exposed (classical public key): Ed25519; not Shor-exposed (symmetric or hash): SHA-256 |
 | `agent_airlock.attest.receipt` | SHA-256 (`hashlib.sha256`) | SHA-256 of a receipt's canonical inputs. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.attest.signer` | ML-DSA (`_pq ML-DSA helpers`); constant-time compare (`hmac.compare_digest`); HMAC-SHA-256 (`hmac.new`); SHA-256 (`hashlib.sha256`); key encoding (cryptography `serialization`) | Signs and verifies `airlock attest` envelopes and receipts with HMAC-SHA-256 under a key of at least 32 bytes read from a file or the environment (or the development-only stub key), and, since 0.11.0, with ML-DSA-44/65/87 under a PKCS#8 private key, verifiable with the public key alone. | post-quantum (FIPS 204/203/205): ML-DSA; not Shor-exposed (symmetric or hash): constant-time compare, HMAC-SHA-256, SHA-256 |
+| `agent_airlock.cli.attest` | key encoding (cryptography `serialization`) | Reads an Ed25519 public key from PEM for `airlock attest keys add`. | n/a (no algorithm) |
 | `agent_airlock.conformance.decision_log` | constant-time compare (`hmac.compare_digest`); HMAC-SHA-256 (`hmac.new`); SHA-256 (`hashlib.sha256`) | Hash-chains decision records with SHA-256 and signs checkpoints of the chain head with HMAC-SHA-256 under the operator's checkpoint key. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.corpus` | SHA-256 (`hashlib.sha256`) | Checks each wild-payload corpus entry against its recorded SHA-256. | not Shor-exposed (symmetric or hash) |
 | `agent_airlock.delegation` | OS CSPRNG (`secrets.token_hex`) | Random delegation lease ids. | not Shor-exposed (symmetric or hash) |

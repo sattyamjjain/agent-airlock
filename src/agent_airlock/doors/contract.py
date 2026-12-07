@@ -14,6 +14,12 @@ they check a Python tool:
 - a property name that is not a Python identifier (Grep's ``-A``) gets a parameter name of
   its own, mapped back when the call's arguments are reported;
 - ``x-airlock-role`` on a top-level property declares its role (``roles.py``);
+- ``x-airlock`` on a top-level property (0.17.0) is an object: ``role`` (as
+  ``x-airlock-role``), ``max_bytes`` (the argument's JSON encoding may not be longer) and
+  ``allow_hosts`` (a URL argument's host must match one; ``*.example.com`` matches
+  subdomains). Both limits are checked before any gate runs (:meth:`ToolContract.limits`);
+  an unknown key, a wrong type, or a limit on a nested property (which nothing would
+  enforce) is refused when the contract is built;
 - an object without ``additionalProperties: true`` is closed, whatever JSON Schema's
   default says: a key the schema does not declare is a ghost argument.
 
@@ -36,6 +42,7 @@ from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
 
+from .._url_host import UnreadableURL, http_host
 from ..exceptions import AirlockError
 from ..roles import ROLES
 
@@ -70,8 +77,13 @@ _ANNOTATIONS = frozenset(
         "readOnly",
         "writeOnly",
         "x-airlock-role",
+        "x-airlock",
     }
 )
+
+#: The keys an ``x-airlock`` object may hold, and the limits among them.
+_EXTENSION_KEYS = frozenset({"role", "max_bytes", "allow_hosts"})
+_LIMIT_KEYS = frozenset({"max_bytes", "allow_hosts"})
 
 #: Keywords the contract enforces.
 _ENFORCED = frozenset(
@@ -144,6 +156,12 @@ class _Builder:
         if not isinstance(schema, Mapping):
             raise ContractError(f"{self.tool}: {where} is not a schema object")
         self._known_keywords(schema, where)
+        extension = schema.get("x-airlock")
+        if depth > 0 and isinstance(extension, Mapping) and _LIMIT_KEYS & set(extension):
+            raise ContractError(
+                f"{self.tool}: {where} sets an x-airlock limit on a nested property; limits "
+                "apply to top-level properties only, so it would never be checked"
+            )
         if "$ref" in schema:
             self._no_siblings(schema, "$ref", where)
             return self._ref(schema["$ref"], where, depth)
@@ -239,6 +257,8 @@ class _Builder:
         role = schema.get("x-airlock-role")
         if role is not None and role not in ROLES:
             raise ContractError(f"{self.tool}: {where} has x-airlock-role {role!r}")
+        if "x-airlock" in schema:
+            _check_extension(self.tool, where, schema["x-airlock"], role)
 
     def _ref(self, ref: Any, where: str, depth: int) -> Any:
         target = self.resolve(ref, where)
@@ -385,9 +405,10 @@ class ToolContract:
         signature: Keyword-only parameters, one per property that can be one; optional ones
             default to :data:`ABSENT`; ``**extra`` when other properties exist or the
             schema admits undeclared keys.
-        roles: Property name to its ``x-airlock-role``.
+        roles: Property name to its ``x-airlock-role`` (or ``x-airlock`` ``role``).
         digest: SHA-256 of the canonical schema, so a cache can key on it.
         extras: The model ``**extra`` is validated against, or None.
+        limits: Property name to its ``x-airlock`` limits (``max_bytes``, ``allow_hosts``).
     """
 
     name: str
@@ -395,6 +416,27 @@ class ToolContract:
     roles: Mapping[str, str]
     digest: str
     extras: type[BaseModel] | None = None
+    limits: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+
+    def limit_violations(self, arguments: Mapping[str, Any]) -> list[str]:
+        """What breaks an ``x-airlock`` limit in ``arguments``, one line each (empty: none).
+
+        Checked on the arguments as sent, before any gate runs.
+        """
+        problems: list[str] = []
+        for name, limits in self.limits.items():
+            if name not in arguments:
+                continue
+            value = arguments[name]
+            cap = limits.get("max_bytes")
+            if cap is not None:
+                size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+                if size > cap:
+                    problems.append(f"argument {name!r} is {size} bytes; the tool allows {cap}")
+            hosts = limits.get("allow_hosts")
+            if hosts is not None and not _host_allowed(value, hosts):
+                problems.append(f"argument {name!r} is not a URL on a host the tool allows")
+        return problems
 
     @property
     def open_ended(self) -> bool:
@@ -473,6 +515,7 @@ class ToolContract:
             raise ContractError(f"{name}: properties must be an object and required an array")
         _required_declared(name, "(root)", properties, required)
         roles: dict[str, str] = {}
+        limits: dict[str, Mapping[str, Any]] = {}
         parameters: list[inspect.Parameter] = []
         others: dict[str, Any] = {}
         taken: set[str] = set()
@@ -481,6 +524,13 @@ class ToolContract:
             annotation = builder.annotation(sub, key)
             if isinstance(sub, Mapping) and "x-airlock-role" in sub:
                 roles[key] = str(sub["x-airlock-role"])
+            extension = sub.get("x-airlock") if isinstance(sub, Mapping) else None
+            if isinstance(extension, Mapping):
+                if "role" in extension:
+                    roles[key] = str(extension["role"])
+                found = {k: extension[k] for k in _LIMIT_KEYS if k in extension}
+                if found:
+                    limits[key] = types.MappingProxyType(found)
             if not _own_parameter(key):
                 optional = Union[annotation, None]  # type: ignore[valid-type]  # noqa: UP007
                 field_name = _python_name(key, taken)
@@ -516,7 +566,54 @@ class ToolContract:
             roles=types.MappingProxyType(roles),
             digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             extras=extras,
+            limits=types.MappingProxyType(limits),
         )
+
+
+def _check_extension(tool: str, where: str, extension: Any, role: Any) -> None:
+    """Refuse an ``x-airlock`` object the contract could not enforce as written."""
+    if not isinstance(extension, Mapping):
+        raise ContractError(f"{tool}: {where} has an x-airlock that is not an object")
+    unknown = sorted(set(extension) - _EXTENSION_KEYS)
+    if unknown:
+        raise ContractError(f"{tool}: {where} has x-airlock keys it does not define: {unknown}")
+    if "role" in extension:
+        if extension["role"] not in ROLES:
+            raise ContractError(f"{tool}: {where} has x-airlock role {extension['role']!r}")
+        if role is not None and role != extension["role"]:
+            raise ContractError(f"{tool}: {where} gives two different roles")
+    cap = extension.get("max_bytes")
+    if "max_bytes" in extension and (type(cap) is not int or cap < 1):
+        raise ContractError(f"{tool}: {where} x-airlock max_bytes must be a positive integer")
+    hosts = extension.get("allow_hosts")
+    if "allow_hosts" in extension and (
+        not isinstance(hosts, list)
+        or not hosts
+        or not all(isinstance(h, str) and h.strip(".*") for h in hosts)
+    ):
+        raise ContractError(f"{tool}: {where} x-airlock allow_hosts must list host names")
+
+
+def _host_allowed(value: Any, hosts: list[str]) -> bool:
+    """Whether ``value`` is an http(s) URL whose host is one of ``hosts``, read as every
+    common parser reads it (``_url_host.http_host``: a backslash or user information in
+    the authority is refused, since a WHATWG client would connect elsewhere)."""
+    if not isinstance(value, str):
+        return False
+    try:
+        host = http_host(value)
+    except UnreadableURL:
+        return False
+    if host is None:
+        return False
+    for allowed in hosts:
+        allowed = allowed.rstrip(".").lower()
+        if allowed.startswith("*."):
+            if host.endswith(allowed[1:]):
+                return True
+        elif host == allowed:
+            return True
+    return False
 
 
 def _plain(value: Any) -> Any:

@@ -35,6 +35,17 @@ An escalation (`escalate_tools`) is refused unless the policy names an `approver
 proxy has no person to ask. Each `airlock run` process is one run (`session_id`
 `mcp-run:<id>`), so per-run budgets and sequence rules count that connection alone.
 
+## MCP Apps
+
+A tool listed with `_meta.ui.visibility: ["app"]` is refused unless the proxy runs with
+`--allow-app-only-tools`: the proxy cannot tell the server's UI calling it from the model.
+A visibility that is not a non-empty list of `"model"` and `"app"` is read as app-only.
+A `ui://` resource (matched in any case) must use `text/html;profile=mcp-app`. Its
+`_meta.ui.csp` may use only the spec's four keys; each source must be one https or wss
+origin or a bare host (an optional `*.` and port, no path, `;` or space, no `*.com`) and
+match `--ui-domain` globs when given. See
+[agent actions](../guide/agent-actions.md#mcp-apps-in-airlock-run).
+
 ## In a container
 
 `--container IMAGE` runs the server with Docker instead: `docker run -i --rm --network none

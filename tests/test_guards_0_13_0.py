@@ -318,7 +318,15 @@ class TestStep278:
         assert seen == [
             (
                 "matched DROP at 0",
-                {"violation_type": "guard", "guard": "no_drop", "rule": "no_drop"},
+                {
+                    "violation_type": "guard",
+                    "guard": "no_drop",
+                    "rule": "no_drop",
+                    # 0.17.0: every info names the caller and the block reason.
+                    "agent_id": None,
+                    "session_id": None,
+                    "block_reason": "guard_denied",
+                },
             )
         ]
 

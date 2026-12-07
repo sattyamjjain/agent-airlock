@@ -67,6 +67,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--container", metavar="IMAGE", help="run the server in this image")
     parser.add_argument(
+        "--allow-app-only-tools",
+        action="store_true",
+        help="let calls reach MCP Apps tools marked visibility ['app'] (refused by default: "
+        "the proxy cannot tell the UI's calls from the model's)",
+    )
+    parser.add_argument(
+        "--ui-domain",
+        action="append",
+        dest="ui_domains",
+        metavar="GLOB",
+        help="a domain a UI resource's CSP may declare (repeatable; e.g. '*.example.com')",
+    )
+    parser.add_argument(
         "--container-network", default="none", help="the container's network (default none)"
     )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- the server command")
@@ -145,7 +158,13 @@ def main(argv: list[str] | None = None) -> int:
                 or default_state_dir() / "run-pins" / f"{server_key(server_argv)}.json"
             )
         engine = DecisionEngine(policy, agent_id=args.agent_id, defer_to_host=False)
-        proxy = StdioProxy(engine, pins=args.pins, pin_file=pin_file)
+        proxy = StdioProxy(
+            engine,
+            pins=args.pins,
+            pin_file=pin_file,
+            allow_app_only_tools=args.allow_app_only_tools,
+            ui_domains=tuple(args.ui_domains) if args.ui_domains else None,
+        )
     except StdioInjectionError as exc:
         return fail(f"the server command is refused ({exc.rule}): {exc}")
     except (PolicyFileError, ValueError, OSError) as exc:

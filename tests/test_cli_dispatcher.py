@@ -30,6 +30,9 @@ from agent_airlock.cli import __main__ as dispatcher
 # (independent of the dispatcher's own registry) so a wrong mapping is caught.
 EXPECTED: dict[str, str] = {
     "scan-tools": "scan_tools",
+    "red-team": "red_team",
+    "scan-skills": "scan_skills",
+    "quarantine": "quarantine",
     "check": "check",
     "serve": "serve",
     "hook": "hook",

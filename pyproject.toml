@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-airlock"
-version = "0.16.0"
+version = "0.17.0"
 description = "A type-checker and contract layer for AI agent tool calls: in-process, Pydantic-only. Strict argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks."
 readme = "README.md"
 license = "Apache-2.0"
@@ -219,11 +219,21 @@ agent-framework = [
 grpc = [
     "grpcio>=1.66,<2.0",
 ]
+# 0.17.0: Cedar and CEL policies over checked facts (policy_engines.py); Rego goes through
+# an OPA server's REST API and needs nothing.
+cedar = [
+    "cedarpy>=4.12,<5",
+]
+cel = [
+    # cel-python needs google-re2, which has no CPython 3.15 wheel yet and fails to build
+    # from source there (bazel): the extra installs nothing on 3.15 until it ships one.
+    "cel-python>=0.5,<0.6; python_version < '3.15'",
+]
 # crewai is left out of [all] since 0.12.1: every crewai release from 1.14.4 holds a
 # dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
 # pydantic-ai with ten known advisories. Install agent-airlock[crewai] on its own.
 all = [
-    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk,grpc]",
+    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk,grpc,cedar,cel]",
 ]
 dev = [
     # pytest 9.2.0 (2026-10-27) dropped Node._nodeid, which pytest-benchmark 5.3.0 read in its
@@ -270,6 +280,8 @@ dev = [
     "httpx>=0.27",
     # 0.16.0: the ExtMcp tests run a real gRPC server and client (airlock ext-mcp).
     "grpcio>=1.66,<2.0",
+    "cedarpy>=4.12,<5",
+    "cel-python>=0.5,<0.6; python_version < '3.15'",
 ]
 docs = [
     "mkdocs>=1.5",
@@ -460,6 +472,10 @@ module = [
     # grpcio ([grpc] extra, 0.16.0: airlock ext-mcp) ships no type stubs.
     "grpc",
     "grpc.*",
+    "cedarpy",
+    "cedarpy.*",
+    "celpy",
+    "celpy.*",
 ]
 ignore_missing_imports = true
 

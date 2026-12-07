@@ -28,12 +28,16 @@ to send to its backend: it is the same for the same business input whatever the
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import hashlib
+import json
+import sqlite3
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 from ._log import structlog
@@ -50,6 +54,7 @@ __all__ = [
     "EffectStore",
     "EffectTicket",
     "InMemoryEffectStore",
+    "SQLiteEffectStore",
     "Reversibility",
     "get_reversibility",
     "idempotency_key",
@@ -200,6 +205,113 @@ class InMemoryEffectStore:
             return self._records.get(tool_call_id)
 
 
+#: What a replay returns for a committed call whose result could not be stored as JSON.
+UNSTORED_RESULT = {"airlock_effect": "already ran; its result could not be stored"}
+
+
+class SQLiteEffectStore:
+    """An :class:`EffectStore` in a SQLite file (0.17.0): the at-most-once ledger survives a
+    restart and is shared by every process on the host that opens the same file.
+
+    ``begin`` runs in an ``IMMEDIATE`` transaction, so two processes cannot both claim one
+    ``tool_call_id``. A committed result is stored as JSON; one that is not JSON-serialisable
+    replays as :data:`UNSTORED_RESULT` (the call is still never run twice).
+    """
+
+    def __init__(self, path: str | Path, *, timeout: float = 30.0) -> None:
+        self._path = Path(path)
+        self._timeout = timeout
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS effects (tool_call_id TEXT PRIMARY KEY, "
+                "tool_name TEXT, idempotency_key TEXT, status TEXT, result TEXT, "
+                "updated_at REAL)"
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self._path, timeout=self._timeout)
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[sqlite3.Connection]:
+        """One transaction holding SQLite's write lock from its first statement: Python's
+        default opens a transaction only before a write, so a read-then-claim would race."""
+        db = sqlite3.connect(self._path, timeout=self._timeout, isolation_level=None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+            db.execute("COMMIT")
+        finally:
+            db.close()
+
+    @staticmethod
+    def _record(row: tuple[Any, ...]) -> EffectRecord:
+        tool_call_id, tool_name, key, status, result, updated_at = row
+        return EffectRecord(
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+            idempotency_key=key,
+            status=EffectStatus(status),
+            result=json.loads(result) if result is not None else None,
+            updated_at=updated_at,
+        )
+
+    def begin(self, record: EffectRecord, *, rerun: bool) -> EffectRecord | None:
+        with self._locked() as db:
+            row = db.execute(
+                "SELECT tool_call_id, tool_name, idempotency_key, status, result, updated_at "
+                "FROM effects WHERE tool_call_id = ?",
+                (record.tool_call_id,),
+            ).fetchone()
+            held = self._record(row) if row else None
+            if held is None or (
+                rerun
+                and held.status is not EffectStatus.COMMITTED
+                and held.idempotency_key == record.idempotency_key
+            ):
+                db.execute(
+                    "INSERT OR REPLACE INTO effects VALUES (?, ?, ?, ?, NULL, ?)",
+                    (
+                        record.tool_call_id,
+                        record.tool_name,
+                        record.idempotency_key,
+                        record.status.value,
+                        record.updated_at,
+                    ),
+                )
+                return None
+            return held
+
+    def finish(self, tool_call_id: str, status: EffectStatus, result: Any = None) -> None:
+        try:
+            stored = None if result is None else json.dumps(result, allow_nan=False)
+        except (TypeError, ValueError):
+            stored = json.dumps(UNSTORED_RESULT)
+        with self._connect() as db:
+            db.execute(
+                "UPDATE effects SET status = ?, result = ?, updated_at = ? WHERE tool_call_id = ?",
+                (status.value, stored, time.time(), tool_call_id),
+            )
+
+    def release(self, tool_call_id: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM effects WHERE tool_call_id = ?", (tool_call_id,))
+
+    def get(self, tool_call_id: str) -> EffectRecord | None:
+        """The held entry for ``tool_call_id``, for inspection."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT tool_call_id, tool_name, idempotency_key, status, result, updated_at "
+                "FROM effects WHERE tool_call_id = ?",
+                (tool_call_id,),
+            ).fetchone()
+        return self._record(row) if row else None
+
+
 #: Errors that leave the effect in doubt: the request may have gone out.
 DEFAULT_AMBIGUOUS_ERRORS: tuple[type[BaseException], ...] = (
     TimeoutError,
@@ -232,8 +344,15 @@ class EffectGuard:
     require_approval_for_irreversible: bool = False
     target_args: tuple[str, ...] = ()
     ambiguous_errors: tuple[type[BaseException], ...] = DEFAULT_AMBIGUOUS_ERRORS
+    #: A SQLite file to keep statuses in (0.17.0): a :class:`SQLiteEffectStore` there, so a
+    #: policy file (``[effect_guard] store_path = ...``) gets a durable store without code.
+    store_path: str | None = None
 
     def __post_init__(self) -> None:
+        if self.store_path is not None:
+            if not isinstance(self.store, InMemoryEffectStore):
+                raise TypeError("EffectGuard takes a store or a store_path, not both")
+            object.__setattr__(self, "store", SQLiteEffectStore(self.store_path))
         if isinstance(self.target_args, str) or not all(
             isinstance(name, str) and name for name in self.target_args
         ):
@@ -247,6 +366,7 @@ class EffectGuard:
             "require_approval_for_irreversible": self.require_approval_for_irreversible,
             "target_args": sorted(self.target_args),
             "ambiguous_errors": sorted(e.__qualname__ for e in self.ambiguous_errors),
+            **({"store_path": self.store_path} if self.store_path is not None else {}),
         }
 
     def admit(

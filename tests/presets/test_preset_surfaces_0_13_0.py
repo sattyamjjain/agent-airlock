@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,9 @@ ARGS: dict[str, dict[str, Any]] = {
     },
     "no_false_success_defaults": {"checks": {"tests_green": lambda: True}},
     "offensive_cyber_model_defaults": {"model_id": "gpt-4"},
+    "cel_policy_defaults": {"expression": "true"},
+    "cedar_policy_defaults": {"policies": "permit(principal, action, resource);"},
+    "opa_policy_defaults": {"url": "http://127.0.0.1:8181", "path": "airlock/allow"},
     "openapi_doc_drift_guard_defaults": {"spec": {"openapi": "3.1.0", "paths": {}}},
     "reflection_sink_defaults": {"dispatch_args": {"method": ["head"]}},
     "token_audience_defaults": {"expected_audience": "https://mcp.example.test"},
@@ -45,7 +49,14 @@ ARGS: dict[str, dict[str, Any]] = {
 }
 
 
+#: cel-python has no CPython 3.15 build yet (its google-re2 dependency), so the [cel]
+#: extra installs nothing there and the CEL preset cannot be built (pyproject.toml).
+NO_CEL_HERE = sys.version_info >= (3, 15)
+
+
 def _build(name: str) -> Any:
+    if name == "cel_policy_defaults" and NO_CEL_HERE:
+        pytest.skip("cel-python has no CPython 3.15 build yet (google-re2)")
     return getattr(pp, name)(**ARGS.get(name, {}))
 
 

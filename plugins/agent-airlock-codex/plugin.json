@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agent-airlock-codex",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "agent-airlock's pre-tool-use hook: each tool call is checked against an Airlock policy (argument contracts, paths, URLs, shell syntax, secrets) and refused before it runs.",
   "author": {
     "name": "Sattyam Jain",

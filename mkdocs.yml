@@ -124,6 +124,9 @@ nav:
     - Tool output trust: guide/tool-output-trust.md
     - At-most-once dispatch: guide/effect-guard.md
     - Secrets in tool arguments: guide/argument-secrets.md
+    - Agent actions (computer use, memory, egress, payments, MCP Apps): guide/agent-actions.md
+    - Results, alerts and audit retention: guide/results-alerts-retention.md
+    - Cedar, Rego and CEL policies: guide/external-policies.md
     - Tool-definition pins: guide/tool-definition-pins.md
     - OAuth metadata binding: guide/oauth-issuer.md
     - Post-quantum signatures and checks: guide/post-quantum.md
@@ -230,6 +233,9 @@ nav:
     - agno: integrations/agno.md
   - CLI:
     - Check: cli/check.md
+    - Red team: cli/red-team.md
+    - Scan skills: cli/scan-skills.md
+    - Quarantine: cli/quarantine.md
     - Serve: cli/serve.md
     - Hook: cli/hook.md
     - Run: cli/run.md
@@ -255,6 +261,7 @@ nav:
     - Telemetry: observability/telemetry.md
     - OCSF export: observability/ocsf.md
     - Microsoft Sentinel (ASIM): observability/sentinel-asim.md
+    - Proposal, guard decisions in OTel: observability/otel-guard-decision-proposal.md
     - Shipping to a SIEM: observability/collector-recipes.md
     - OTel Semantic Conventions: observability/semconv.md
   - Security:

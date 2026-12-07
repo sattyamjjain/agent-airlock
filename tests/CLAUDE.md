@@ -17,6 +17,10 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `HYPOTHESIS_PROFILE` (`tests/fuzz/conftest.py`) picks `ci`, the derandomized default that
   CI runs, or `deep` (5,000 examples, no deadline) for a manual run; nothing in the repo
   invokes `deep`.
+- **`tests/test_supply_chain_pins.py`** (0.17.0) holds the hash-pinned lock files under
+  `requirements/` to their `.in` sources; a new tool pin edits the `.in` and regenerates the
+  `.txt` (`requirements/README.md` has the command). The coverage-guided harnesses are in
+  `fuzz/` (repo root, run by ClusterFuzzLite from `.clusterfuzzlite/`), not `tests/fuzz/`.
 - **`tests/live/`** calls the Anthropic API and spends credit, so default `addopts` ignores
   it and each test also skips without `AIRLOCK_LIVE=1` and `ANTHROPIC_API_KEY`: no workflow
   runs it, `make test-live` does (recipe in `tests/live/README.md`).
@@ -95,7 +99,10 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   watcher's ledger reads none of it, a CVE id in a file name included.
 - **An `importorskip` needs a CI job that installs its dependency**, added in the same PR,
   and an extra-backed file joins the `test` job's step that runs those files and fails on
-  any skip: a skipped module reads like a passing one in the summary line.
+  any skip: a skipped module reads like a passing one in the summary line. The list is
+  `EXTRA_BACKED_FILES` in `tests/test_tooling_honesty_0_10_28.py` and the `ci.yml` step
+  "Assert the extra-backed tests are not silently skipped": a file that `importorskip`s an
+  extra's module (`mcp.types` in `tests/test_output_policy_0_17_0.py`) belongs in both.
 - **Test framework verification against a fake distribution, not an SDK.** The `framework`
   fixture in `tests/test_review_runtime_0_10_28.py` lays out a `smolagents` distribution,
   RECORD included, under `tmp_path` in a `file-symlink`, `package-symlink` or `copy` layout:

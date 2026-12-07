@@ -454,8 +454,8 @@ class AgentIdentity:
 #: Guard fields whose objects hold run state (sequence traces, contradiction signals, an
 #: effect store, an amplification budget's identity, which keys the run ledgers), kept
 #: across a policy-file reload when every setting is provably the same
-#: (``SecurityPolicy._with_guards_of``, 0.13.0). Other guards keep no state, so a reload
-#: builds them fresh.
+#: (``SecurityPolicy._with_guards_of``, 0.13.0). Since 0.17.0 the call guards in
+#: ``guards`` carry over the same way, binding by binding; other guards keep no state.
 _STATEFUL_FIELDS: tuple[str, ...] = (
     "sequence_guard",
     "action_contradiction_gate",
@@ -472,7 +472,12 @@ def _same_settings(mine: Any, theirs: Any) -> bool:
     public field the same object or equal plain data. Anything it cannot compare that way
     (a value of another type, a secret it cannot see) counts as changed, so a reload
     builds a fresh guard rather than keep a stale one."""
-    if type(mine) is not type(theirs) or not is_dataclass(mine):
+    if type(mine) is not type(theirs):
+        return False
+    key = getattr(type(mine), "settings_key", None)
+    if callable(key):  # a guard that says what its settings are (0.17.0, QuarantineGuard)
+        return bool(mine.settings_key() == theirs.settings_key())
+    if not is_dataclass(mine):
         return False
     return all(
         _same_value(getattr(mine, spec.name), getattr(theirs, spec.name))
@@ -1484,6 +1489,20 @@ class SecurityPolicy:
             mine, theirs = getattr(self, name), getattr(previous, name)
             if mine is not None and theirs is not None and _same_settings(mine, theirs):
                 setattr(self, name, theirs)
+        # 0.17.0: a call guard binding with the same id, tools, mode and settings keeps the
+        # previous guard object, so its meters, spend and quarantines survive the reload.
+        earlier = {binding.id: binding for binding in previous.guards}
+        carried: list[Any] = []
+        for binding in self.guards:
+            old = earlier.get(binding.id)
+            same = (
+                old is not None
+                and old.tools == binding.tools
+                and old.mode == binding.mode
+                and (old.guard is binding.guard or _same_settings(binding.guard, old.guard))
+            )
+            carried.append(old if same else binding)
+        self.guards = tuple(carried)
         return self
 
     def _adopt_state(self, previous: SecurityPolicy) -> None:
