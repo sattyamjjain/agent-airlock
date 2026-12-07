@@ -102,6 +102,10 @@ class BlockReason(str, Enum):
     # the call. Its binding id and rule go to rule_id ("<id>:<rule>"), never to the model.
     GUARD_DENIED = "guard_denied"
 
+    # 0.17.0: the tool ran, and its masked result broke the config's OutputPolicy (too large
+    # as JSON, not the declared return type, or a confidentiality marker), so it is withheld.
+    OUTPUT_REFUSED = "output_refused"
+
 
 #: Whether a refusal with this block reason can pass on a retry, when the reason alone
 #: says. A rate limit says only with its reset time, so handle_rate_limit sets it, and a
@@ -255,6 +259,7 @@ _LAYER_FOR: dict[BlockReason, str] = {
     BlockReason.AMPLIFICATION_EXCEEDED: "amplification",
     BlockReason.OUTPUT_UNREADABLE: "output",
     BlockReason.GUARD_DENIED: "guard",
+    BlockReason.OUTPUT_REFUSED: "output",
 }
 
 

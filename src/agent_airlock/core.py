@@ -1351,6 +1351,16 @@ def _unreadable_warning(
     )
 
 
+class OutputPolicyError(AirlockError):
+    """A tool's masked result broke the config's :class:`~agent_airlock.output_policy.OutputPolicy`
+    (0.17.0), so it is withheld."""
+
+    def __init__(self, func_name: str, problem: str) -> None:
+        self.func_name = func_name
+        self.problem = problem
+        super().__init__(f"tool '{func_name}' ran, but {problem}, so its result is withheld")
+
+
 class OutputUnreadableError(AirlockError):
     """A tool's result could not be read to be masked, so the call is refused.
 
@@ -2905,6 +2915,16 @@ class Airlock:
                             "a dict (which are masked) instead of an object may succeed."
                         ],
                     )
+                elif isinstance(error, OutputPolicyError):
+                    response = AirlockResponse.blocked_response(
+                        reason=reason,
+                        error=f"AIRLOCK_BLOCK: {error}",
+                        fix_hints=[
+                            "The tool ran, but its result broke the output policy, so it was "
+                            "withheld. A call that asks for less, or for a different record, "
+                            "may succeed."
+                        ],
+                    )
                 elif isinstance(error, OutputUnreadableError):
                     response = AirlockResponse.blocked_response(
                         reason=reason,
@@ -2977,6 +2997,12 @@ class Airlock:
                 reason = BlockReason.RUN_HALTED if error.aborted else BlockReason.OUTPUT_UNTRUSTED
                 refusal = _refuse_after_run(error, reason)
                 raise _ResultRefused(refusal.to_dict()) from error
+            output_policy = self.config.output_policy
+            problem = output_policy.problem(result, func) if output_policy is not None else None
+            if problem is not None:
+                withheld = OutputPolicyError(func_name, problem)
+                refusal = _refuse_after_run(withheld, BlockReason.OUTPUT_REFUSED)
+                raise _ResultRefused(refusal.to_dict()) from withheld
 
             elapsed = time.time() - start_time
             logger.info(

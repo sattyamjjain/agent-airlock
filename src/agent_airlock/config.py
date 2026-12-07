@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .honeypot import HoneypotConfig
     from .mcp_proxy_guard import CredentialScope
     from .network import EndpointPolicy, NetworkPolicy
+    from .output_policy import OutputPolicy
     from .tool_output_trust_guard import ToolOutputTrustGuard
 
 import tomllib
@@ -194,6 +195,10 @@ class AirlockConfig:
     # run halted (run_halted); none is replaced by a placeholder. See
     # :class:`agent_airlock.tool_output_trust_guard.ToolOutputTrustGuard`.
     output_trust_guard: ToolOutputTrustGuard | None = None
+    # 0.17.0 — checks on a masked result before it is returned: a size cap for structured
+    # results, the tool's return type, confidentiality markers. A result it refuses is
+    # withheld (block_reason output_refused). See :mod:`agent_airlock.output_policy`.
+    output_policy: OutputPolicy | None = None
     # V0.10.29 — remove the HTML elements a person cannot see (inline-styled out of view,
     # the ``hidden`` attribute, comments) from a string result before it is masked, so
     # instructions hidden in a fetched page do not reach the model. Applied with
@@ -445,6 +450,7 @@ class AirlockConfig:
             "audit_include_args_hash",  # V0.4.0
             # V0.3.0 nested config sections
             "filesystem",
+            "output_policy",  # 0.17.0
             "network",
             "honeypot",
             # V0.4.0 nested config sections
@@ -567,6 +573,9 @@ class AirlockConfig:
 
         if "network" in data:
             result["network_policy"] = _parse_network_policy(data["network"])
+
+        if "output_policy" in data:
+            result["output_policy"] = _parse_output_policy(data["output_policy"])
 
         if "honeypot" in data:
             result["honeypot_config"] = _parse_honeypot_config(data["honeypot"])
@@ -706,6 +715,30 @@ def _parse_filesystem_policy(data: dict[str, Any]) -> FilesystemPolicy:
         bind_resolved_paths=_toml_bool(
             "filesystem.bind_resolved_paths", data.get("bind_resolved_paths", False)
         ),
+    )
+
+
+def _parse_output_policy(data: dict[str, Any]) -> OutputPolicy:
+    """Parse ``[airlock.output_policy]`` (0.17.0)."""
+    from .output_policy import OutputPolicy
+
+    if not isinstance(data, dict):
+        raise ValueError("[airlock.output_policy] must be a table")
+    _reject_unknown_keys(
+        "[airlock.output_policy]",
+        data,
+        {"max_structured_chars", "check_return_type", "confidential_markers"},
+    )
+    markers = data.get("confidential_markers", [])
+    if not isinstance(markers, list) or not all(isinstance(m, str) for m in markers):
+        raise ValueError("[airlock.output_policy] confidential_markers must be a list of strings")
+    check = data.get("check_return_type", False)
+    if not isinstance(check, bool):
+        raise ValueError("[airlock.output_policy] check_return_type must be true or false")
+    return OutputPolicy(
+        max_structured_chars=data.get("max_structured_chars"),
+        check_return_type=check,
+        confidential_markers=tuple(markers),
     )
 
 
