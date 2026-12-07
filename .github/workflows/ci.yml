@@ -578,6 +578,20 @@ jobs:
         run: |
           pip install --require-hashes -r requirements/security-tools.txt
 
+      # Every tool lock must install on the oldest supported Python. Dependabot recompiles a
+      # lock without the header's `--universal --python-version 3.11`, which can drop a pin
+      # that only older Pythons need (#610 dropped `typing-extensions ; python_full_version
+      # < '3.13'` from sbom.txt). Some locks are installed only by publish.yml, so without
+      # this step the first job to notice would be a release.
+      - name: Every tool lock installs on Python 3.11
+        run: |
+          set -euo pipefail
+          for lock in requirements/*.txt; do
+            echo "::group::${lock}"
+            python -m pip install --dry-run --ignore-installed --quiet --require-hashes -r "${lock}"
+            echo "::endgroup::"
+          done
+
       - name: Run Bandit security scan
         # -c makes [tool.bandit] in pyproject.toml authoritative. Without it that block was
         # silently inert, so the repo's stated scan config and the scan actually run had
