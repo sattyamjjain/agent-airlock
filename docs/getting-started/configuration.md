@@ -303,8 +303,11 @@ its own. Since 0.10.41:
 - An allowed decision lists the addresses it checked in `checked_ips`. The guard resolves a
   name when it checks it, and your HTTP client resolves it again when it connects: a name
   whose record changes in between (DNS rebinding) passes the check and reaches the new
-  address. Connect to one of `checked_ips`, or give them to your client's resolver while it
-  keeps the URL's host for TLS; this library ships no such transport. `checked_ips` is empty
+  address. Since 0.17.0, wrap the fetch in `pinned_resolution(decision)`
+  (`agent_airlock.pinned_dns`): inside it, a lookup of that host returns only
+  `checked_ips`, and the URL's host is kept for TLS. It covers clients that resolve through
+  `socket.getaddrinfo` (the standard library, `httpx`, `requests`, `aiohttp`'s default
+  resolver); for one with its own DNS stack, give it `checked_ips` yourself. `checked_ips` is empty
   when nothing was checked (`deny_on_resolution_failure=False` admitting a name that did not
   resolve) and on an allow from `check(args)`, so call `check_url` on the URL you fetch. A
   name that resolves to no address is `deny_unresolvable`; until 0.10.41 it was allowed.
