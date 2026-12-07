@@ -41,3 +41,49 @@ updates:
     commit-message:
       prefix: "ci(deps)"
     labels: ["dependencies", "ci"]
+
+  # Hash-pinned locks for the tools CI and the release run (requirements/*.txt, each
+  # compiled from its .in with `uv pip compile --universal --generate-hashes`).
+  - package-ecosystem: pip
+    directory: "/requirements"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:27"
+    open-pull-requests-limit: 3
+    groups:
+      tool-locks:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
+    labels: ["dependencies"]
+
+  # Base images pinned by digest: the sandbox test image, the serve image, the gateway
+  # benchmark's echo server and the ClusterFuzzLite build image.
+  - package-ecosystem: docker
+    directories: ["/", "/deploy/serve", "/benchmarks/vs_gateway/gateway_harness", "/.clusterfuzzlite"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:35"
+    open-pull-requests-limit: 3
+    groups:
+      base-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
+    labels: ["dependencies"]
+
+  - package-ecosystem: npm
+    directories: ["/clients/typescript", "/tools/ci/claude-code"]
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:39"
+    open-pull-requests-limit: 3
+    groups:
+      typescript-client:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(deps)"
+    labels: ["dependencies"]

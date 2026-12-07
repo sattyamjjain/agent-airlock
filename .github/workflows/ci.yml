@@ -54,7 +54,6 @@ jobs:
         # importorskip it to run the guard's refusals and the engine control against a real
         # DuckDB, so it is installed here and that file runs in the no-skip step below.
         run: |
-          python -m pip install --upgrade pip
           pip install -e ".[dev,redis,mcp,crypto]"
           pip install duckdb
 
@@ -234,7 +233,6 @@ jobs:
 
       - name: Install the package and ${{ matrix.sdk }}
         run: |
-          python -m pip install --upgrade pip
           pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
           pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex' || true
 
@@ -274,7 +272,6 @@ jobs:
       - name: Install agent-airlock (the server the tests talk to)
         working-directory: .
         run: |
-          python -m pip install --upgrade pip
           pip install -e .
       - name: Install, type-check and test
         env:
@@ -295,14 +292,13 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           pip install -e ".[dev]" docker
 
-      # PYTHON_VERSION matches the interpreter above so host and container
-      # agree; cloudpickle's by-reference payloads tolerate a mismatch, but
-      # pinning both sides removes the variable.
+      # The Dockerfile's base image is Python 3.11, the interpreter above, so host
+      # and container agree; cloudpickle's by-reference payloads tolerate a mismatch,
+      # but pinning both sides removes the variable.
       - name: Build the sandbox image
-        run: docker build --build-arg PYTHON_VERSION=3.11 -t agent-airlock-sandbox:local .
+        run: docker build -t agent-airlock-sandbox:local .
 
       # A skip is not a pass. `_skip_unless_docker` skips when the daemon or
       # the image is missing, which would let this job go green having executed
@@ -354,7 +350,6 @@ jobs:
         # pulls — not whatever the runner's base interpreter happened to carry.
         run: |
           python -m venv /tmp/bare
-          /tmp/bare/bin/python -m pip install --upgrade pip
           /tmp/bare/bin/pip install -e .
 
       - name: Installed set must be Pydantic-only (exhaustive allowlist)
@@ -382,8 +377,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      # Tools CI runs, but does not test against, install from hash-pinned locks in
+      # requirements/ (Dependabot keeps them current). The package's own dependencies stay
+      # unpinned on purpose: the test jobs resolve the newest releases users would get.
       - name: Install ruff
-        run: pip install ruff
+        run: pip install --require-hashes -r requirements/lint.txt
 
       - name: Check formatting
         run: ruff format --check src/ tests/
@@ -437,8 +435,7 @@ jobs:
 
       - name: Install security tools
         run: |
-          python -m pip install --upgrade pip
-          pip install bandit cyclonedx-bom
+          pip install --require-hashes -r requirements/security-tools.txt
 
       - name: Run Bandit security scan
         # -c makes [tool.bandit] in pyproject.toml authoritative. Without it that block was
@@ -460,7 +457,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m venv /tmp/auditor
-          /tmp/auditor/bin/pip install --quiet pip-audit
+          /tmp/auditor/bin/pip install --quiet --require-hashes -r requirements/pip-audit.txt
           for extra in all crewai; do
             python -m venv "/tmp/audit-$extra"
             "/tmp/audit-$extra/bin/pip" install --quiet -e ".[$extra]"
@@ -493,12 +490,16 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      # Pinned in tools/ci/claude-code/package-lock.json, which carries each package's
+      # integrity hash; npm ci refuses anything that does not match it.
       - name: Install Claude Code (pinned)
-        run: npm install --global @anthropic-ai/claude-code@2.1.332
+        run: npm ci --prefix tools/ci/claude-code --no-audit --no-fund
       - name: Validate the plugin and the marketplace
         run: |
-          claude plugin validate --strict plugins/agent-airlock
-          claude plugin validate --strict .
+          claude=tools/ci/claude-code/node_modules/.bin/claude
+          "$claude" --version
+          "$claude" plugin validate --strict plugins/agent-airlock
+          "$claude" plugin validate --strict .
 
   docs:
     # Strict build: a broken internal link fails CI, rather than shipping a docs
@@ -519,8 +520,8 @@ jobs:
 
       - name: Install docs deps
         run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[docs]"
+          pip install --require-hashes -r requirements/docs.txt
+          pip install --no-deps -e .
 
       - name: Build docs (strict)
         run: mkdocs build --strict

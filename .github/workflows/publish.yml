@@ -4,6 +4,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -64,8 +67,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install build twine
+          pip install --require-hashes -r requirements/release-build.txt
 
       - name: Build package
         run: python -m build
@@ -123,7 +125,7 @@ jobs:
           python -m venv /tmp/sbom-env
           /tmp/sbom-env/bin/pip install --quiet dist/*.whl
           python -m venv /tmp/cyclonedx
-          /tmp/cyclonedx/bin/pip install --quiet "cyclonedx-bom==8.0.1"
+          /tmp/cyclonedx/bin/pip install --quiet --require-hashes -r requirements/sbom.txt
           mkdir -p release-assets
           /tmp/cyclonedx/bin/cyclonedx-py environment /tmp/sbom-env/bin/python \
             --output-format JSON --mc-type library \

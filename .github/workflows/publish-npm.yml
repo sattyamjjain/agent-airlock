@@ -3,7 +3,7 @@ name: Publish the TypeScript client
 # A tag ts-client-vX.Y.Z publishes clients/typescript to npm as @agent-airlock/client,
 # with npm provenance. It needs the @agent-airlock organization on npmjs.com and either
 # an NPM_TOKEN repository secret (an automation token) or a trusted publisher configured
-# for this workflow there; trusted publishing needs npm 11.5.1 or later, installed below.
+# for this workflow there; trusted publishing needs npm 11.5.1 or later, which Node 24 ships.
 # The tagged commit must be on main, and the client's tests run against this checkout's
 # airlock serve before anything is published.
 
@@ -39,10 +39,14 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          # Node 24 ships npm 11.21, past the 11.5.1 trusted publishing needs, so no npm
+          # is installed over it.
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
-      - name: npm that can publish through a trusted publisher
-        run: npm install -g npm@11.5.1
+      - name: npm can publish through a trusted publisher
+        run: |
+          npm --version
+          node -e 'const [a,b]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&b>=5)?0:1)' "$(npm --version)"
       - name: The tag names the package version
         run: |
           version=$(node -p "require('./package.json').version")
@@ -51,7 +55,6 @@ jobs:
       - name: Install agent-airlock (the server the tests talk to)
         working-directory: .
         run: |
-          python -m pip install --upgrade pip
           pip install -e .
       - run: npm ci --no-audit --no-fund
       - name: Type-check and test before publishing

@@ -1,0 +1,3 @@
+# The ci.yml security job's auditor, installed in its own venv so its dependencies never
+# shape what it audits.
+pip-audit

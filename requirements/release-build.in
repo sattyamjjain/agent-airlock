@@ -1,0 +1,3 @@
+# Builds and checks the distributions in publish.yml (python -m build, twine check).
+build
+twine
