@@ -107,8 +107,10 @@ def main(argv: list[str] | None = None) -> int:
             default = token_file is None
             token_file = token_file or default_state_dir() / "serve.token"
             tokens = load_tokens(token_file, create=default)
+        engine = DecisionEngine(policy, agent_id=args.agent_id)
+        engine.warm()  # before "listening": the first call does not pay the startup-hook walk
         door = DoorServer(
-            DecisionEngine(policy, agent_id=args.agent_id),
+            engine,
             ServeOptions(
                 host=args.host,
                 port=args.port,

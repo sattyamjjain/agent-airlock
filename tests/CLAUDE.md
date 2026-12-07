@@ -19,7 +19,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   invokes `deep`.
 - **`tests/test_supply_chain_pins.py`** (0.17.0) holds the hash-pinned lock files under
   `requirements/` to their `.in` sources; a new tool pin edits the `.in` and regenerates the
-  `.txt` (`requirements/README.md` has the command). The coverage-guided harnesses are in
+  `.txt` (`requirements/README.md` has the command). CI's `security` job also
+  dry-run installs every lock on 3.11 (`scripts/CLAUDE.md`). The coverage-guided harnesses are in
   `fuzz/` (repo root, run by ClusterFuzzLite from `.clusterfuzzlite/`), not `tests/fuzz/`.
 - **`tests/live/`** calls the Anthropic API and spends credit, so default `addopts` ignores
   it and each test also skips without `AIRLOCK_LIVE=1` and `ANTHROPIC_API_KEY`: no workflow
@@ -110,6 +111,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   only through a `Spec` there (the configuration its own test builds) and `--write`.
   `test_review_0_14_0.py` holds the regression tests for two independent reviews of the doors
   (shared policy state, `[airlock]` reloads, path anchoring, `ArgumentValue.argument` roles).
+  `test_engine_warm_0_18_1.py` covers `DecisionEngine.warm()` (the startup-hook walk, skipped
+  when `startup_hook_check` is `off`).
 - **OpenTelemetry's global providers can be set once per process.**
   `tests/test_telemetry_0_15_0.py` sets an SDK tracer and meter provider (in-memory
   exporter and reader) on first use and clears the exporter per test; a test that needs

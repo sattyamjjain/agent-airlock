@@ -67,6 +67,13 @@ updates:
       day: monday
       time: "07:35"
     open-pull-requests-limit: 3
+    # Digest refreshes only. Each image's Python is a choice: the sandbox image runs the
+    # oldest supported (3.11), the gateway benchmark the one its published row was measured
+    # on (3.12), and the serve image installs `--only-binary=:all:` from a lock compiled for
+    # its version, which only publish.yml builds. #607 moved all three to 3.15 at once.
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       base-images:
         patterns: ["*"]
@@ -81,6 +88,12 @@ updates:
       day: monday
       time: "07:39"
     open-pull-requests-limit: 3
+    # The client declares node >=18: typings for a newer Node would let it call an API an
+    # older runtime lacks with no type error, so a new @types/node major is a deliberate
+    # move, not a weekly bump (#609 proposed 22 to 26).
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       typescript-client:
         patterns: ["*"]

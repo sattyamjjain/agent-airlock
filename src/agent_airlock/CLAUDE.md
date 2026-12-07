@@ -162,7 +162,8 @@ src/agent_airlock/
 │                  paths; `keep_audit_path=True` (0.15.0) keeps the config's audit path for
 │                  the in-process adapters, `defer_to_host=False` (0.15.0) refuses an
 │                  escalation with no approver instead of answering ask, and `state_dir`
-│                  is created only when read),
+│                  is created only when read; `warm()` (0.18.1) runs the startup-hook walk now, and
+│                  `airlock serve` calls it before it prints "listening", so no call pays it),
 │                  schema.py (wire models),
 │                  wire.py (strict JSON, log redirection), server.py (airlock serve),
 │                  standards.py (0.16.0: AuthZEN 1.0 evaluation(s) + metadata and the OWASP

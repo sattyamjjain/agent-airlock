@@ -24,7 +24,17 @@ class AirlockClientTest {
     private static final String ALLOW =
             "{\"decision\":\"allow\",\"input_digest\":\"d\",\"request_id\":\"r\",\"schema\":\"airlock.verdict/v1\"}";
 
+    /**
+     * A client for a server that answers. Its deadline is generous: a slow CI runner once
+     * took longer than 500 ms to answer from a local fake server, and these tests check what
+     * the client does with an answer, not how fast it came.
+     */
     private static AirlockClient client(String url) {
+        return AirlockClient.builder().url(url).timeout(Duration.ofSeconds(10)).build();
+    }
+
+    /** A client whose deadline is the subject of the test. */
+    private static AirlockClient shortDeadline(String url) {
         return AirlockClient.builder().url(url).timeout(Duration.ofMillis(500)).build();
     }
 
@@ -40,7 +50,7 @@ class AirlockClientTest {
 
     @Test
     void anUnreachableSocketIsADenyNotAnException() {
-        Verdict verdict = client("unix:/nonexistent/airlock.sock").check(REQUEST);
+        Verdict verdict = shortDeadline("unix:/nonexistent/airlock.sock").check(REQUEST);
         assertRefused(verdict, true);
         assertEquals("client", verdict.requestId());
     }
@@ -144,7 +154,7 @@ class AirlockClientTest {
         for (boolean tcp : new boolean[] {true, false}) {
             try (FakeServer server = tcp ? FakeServer.tcp(trickle()) : FakeServer.unix(trickle())) {
                 long started = System.nanoTime();
-                Verdict verdict = client(server.url).check(REQUEST);
+                Verdict verdict = shortDeadline(server.url).check(REQUEST);
                 long tookMs = (System.nanoTime() - started) / 1_000_000;
                 assertRefused(verdict, true);
                 assertTrue(tookMs < 3000, "the deadline held: " + tookMs + " ms");
@@ -246,7 +256,8 @@ class AirlockClientTest {
             int port = Integer.parseInt(proxy.url.substring(proxy.url.lastIndexOf(':') + 1));
             java.net.ProxySelector.setDefault(java.net.ProxySelector.of(
                     new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), port)));
-            assertEquals(Decision.ALLOW, client(server.url).check(REQUEST).decision());
+            Verdict verdict = client(server.url).check(REQUEST);
+            assertEquals(Decision.ALLOW, verdict.decision(), verdict.reason());
             assertEquals(1, server.requests.size());
             assertEquals(List.of(), proxy.requests);
         } finally {

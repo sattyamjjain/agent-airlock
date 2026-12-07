@@ -112,8 +112,19 @@ final class LiveServer implements AutoCloseable {
         return new LiveServer(process, url, dir);
     }
 
+    /**
+     * The deadline the live tests give the server. A freshly started server on a slow CI
+     * runner once took longer than the client's 5 s default to answer its first call; these
+     * tests check what it decides, not how fast.
+     */
+    static final java.time.Duration DEADLINE = java.time.Duration.ofSeconds(30);
+
     AirlockClient client() {
-        return AirlockClient.builder().url(url).token(url.startsWith("unix:") ? null : TOKEN).build();
+        return AirlockClient.builder()
+                .url(url)
+                .token(url.startsWith("unix:") ? null : TOKEN)
+                .timeout(DEADLINE)
+                .build();
     }
 
     @Override
