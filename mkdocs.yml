@@ -261,6 +261,7 @@ nav:
     - Telemetry: observability/telemetry.md
     - OCSF export: observability/ocsf.md
     - Microsoft Sentinel (ASIM): observability/sentinel-asim.md
+    - Proposal, guard decisions in OTel: observability/otel-guard-decision-proposal.md
     - Shipping to a SIEM: observability/collector-recipes.md
     - OTel Semantic Conventions: observability/semconv.md
   - Security:
