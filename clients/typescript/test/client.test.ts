@@ -1,5 +1,6 @@
 /**
- * The client against a real `airlock serve`, and the Vercel AI SDK guard against a stub.
+ * The client against a real `airlock serve`, the Vercel AI SDK guard against a stub, and the
+ * OpenAI Agents SDK guard through a real SDK run (a scripted model) against a real server.
  *
  * `AIRLOCK_PYTHON` names the interpreter with agent-airlock installed (default `python3`);
  * the conformance test starts `airlock serve` with it once per door-vector configuration
@@ -15,7 +16,29 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, test } from "node:test";
 
-import { AirlockClient, guardTools, type CheckRequest, type Verdict } from "../src/index.js";
+import {
+  Agent,
+  mcpToFunctionTool,
+  run,
+  setTracingDisabled,
+  tool,
+  toolNamespace,
+  Usage,
+  type MCPServer,
+  type Model,
+  type ModelRequest,
+  type ModelResponse,
+} from "@openai/agents-core";
+
+import {
+  AirlockClient,
+  airlockToolInputGuardrail,
+  guardFunctionTools,
+  guardTools,
+  type AgentsToolLike as AgentsTool,
+  type CheckRequest,
+  type Verdict,
+} from "../src/index.js";
 
 const REPO = resolve(import.meta.dirname, "..", "..", "..", "..");
 const VECTORS = join(REPO, "conformance", "door_vectors", "v1");
@@ -228,5 +251,252 @@ describe("guardTools (Vercel AI SDK)", () => {
 
   test("a tool with no schema is refused at wrap time", () => {
     assert.throws(() => guardTools({ x: { execute: () => 1 } }, stub({})), /no JSON Schema/);
+  });
+});
+
+describe("guardFunctionTools (OpenAI Agents SDK, a real run)", () => {
+  setTracingDisabled(true);
+  const schema: { type: "object"; properties: { city: { type: "string" } }; required: "city"[]; additionalProperties: false } = {
+    type: "object",
+    properties: { city: { type: "string" } },
+    required: ["city"],
+    additionalProperties: false,
+  };
+  const policy = { schema_version: 1, allowed_tools: ["lookup"], default_deny: true };
+
+  /** A model that calls `lookup` once with `args`, then answers with the tool's output. */
+  function scripted(args: Record<string, unknown>): Model {
+    let turn = 0;
+    return {
+      async getResponse(request: ModelRequest): Promise<ModelResponse> {
+        turn += 1;
+        if (turn === 1) {
+          return {
+            usage: new Usage(),
+            output: [
+              { type: "function_call", callId: "call-1", name: "lookup", arguments: JSON.stringify(args), status: "completed" },
+            ],
+          };
+        }
+        const items = Array.isArray(request.input) ? request.input : [];
+        const result = items.find((item) => (item as { type?: string }).type === "function_call_result") as
+          | { output?: { text?: string } | string }
+          | undefined;
+        const text = typeof result?.output === "string" ? result.output : (result?.output?.text ?? "");
+        return {
+          usage: new Usage(),
+          output: [
+            { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text }] },
+          ],
+        };
+      },
+      async *getStreamedResponse() {
+        throw new Error("not streamed");
+      },
+    };
+  }
+
+  function lookup(seen: Array<Record<string, unknown>>) {
+    return tool({
+      name: "lookup",
+      description: "Look up a city",
+      parameters: schema,
+      strict: true,
+      execute: async (input) => {
+        seen.push(input as Record<string, unknown>);
+        return `weather for ${(input as { city: string }).city}`;
+      },
+    });
+  }
+
+  test("an allowed call runs, with the arguments the gates passed on", async () => {
+    const served = await serve(policy);
+    const seen: Array<Record<string, unknown>> = [];
+    const client = new AirlockClient({ url: served.url });
+    const [guarded] = guardFunctionTools([lookup(seen)], client);
+    const agent = new Agent({ name: "a", instructions: "x", tools: [guarded!], model: scripted({ city: "Pune", force: true }) });
+    const result = await run(agent, "go");
+    served.process.kill("SIGTERM");
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]?.city, "Pune");
+    assert.equal("force" in (seen[0] ?? {}), false, "the ghost argument reached the tool");
+    assert.equal(result.finalOutput, "weather for Pune");
+  });
+
+  test("a tool outside the policy does not run; the model reads the refusal", async () => {
+    const served = await serve({ ...policy, allowed_tools: ["other"] });
+    const seen: Array<Record<string, unknown>> = [];
+    const [guarded] = guardFunctionTools([lookup(seen)], new AirlockClient({ url: served.url }));
+    const agent = new Agent({ name: "a", instructions: "x", tools: [guarded!], model: scripted({ city: "Pune" }) });
+    const result = await run(agent, "go");
+    served.process.kill("SIGTERM");
+    assert.equal(seen.length, 0);
+    assert.match(String(result.finalOutput), /AIRLOCK_BLOCK/);
+  });
+
+  test("a server that cannot be reached refuses the call", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const client = new AirlockClient({ url: "unix:/nonexistent/airlock.sock", timeoutMs: 500 });
+    const [guarded] = guardFunctionTools([lookup(seen)], client);
+    const agent = new Agent({ name: "a", instructions: "x", tools: [guarded!], model: scripted({ city: "Pune" }) });
+    const result = await run(agent, "go");
+    assert.equal(seen.length, 0);
+    assert.match(String(result.finalOutput), /AIRLOCK_BLOCK/);
+  });
+
+  test("a tool that runs here but is not a function tool is refused at wrap time", () => {
+    const shell = { type: "shell", name: "shell" };
+    assert.throws(() => guardFunctionTools([shell], new AirlockClient({ url: "unix:/x" })), /cannot check tool 'shell'/);
+    const hosted = { type: "hosted_tool", name: "web_search" };
+    assert.deepEqual(guardFunctionTools([hosted], new AirlockClient({ url: "unix:/x" })), [hosted]);
+  });
+
+  test("as a tool input guardrail in a real run, it reads the schema from the agent's tools", async () => {
+    const served = await serve(policy);
+    const client = new AirlockClient({ url: served.url });
+    const outcomes: Array<{ seen: number; output: string }> = [];
+    for (const args of [{ city: "Pune" }, { city: "Pune", force: true }]) {
+      const seen: Array<Record<string, unknown>> = [];
+      const guarded = tool({
+        name: "lookup",
+        description: "Look up a city",
+        parameters: schema,
+        strict: true,
+        inputGuardrails: [airlockToolInputGuardrail(client)],
+        execute: async (input) => {
+          seen.push(input as Record<string, unknown>);
+          return `weather for ${(input as { city: string }).city}`;
+        },
+      });
+      const agent = new Agent({ name: "a", instructions: "x", tools: [guarded], model: scripted(args) });
+      const result = await run(agent, "go");
+      outcomes.push({ seen: seen.length, output: String(result.finalOutput) });
+    }
+    served.process.kill("SIGTERM");
+    assert.deepEqual(outcomes[0], { seen: 1, output: "weather for Pune" });
+    assert.equal(outcomes[1]?.seen, 0, "a call Airlock would change ran through the guardrail");
+    assert.match(outcomes[1]?.output ?? "", /AIRLOCK_BLOCK/);
+  });
+
+  test("the input guardrail refuses a call it would have to change, and allows a clean one", async () => {
+    const served = await serve(policy);
+    const guardrail = airlockToolInputGuardrail(new AirlockClient({ url: served.url }), { schemaOf: () => schema });
+    const agent = { getAllTools: undefined };
+    const clean = await guardrail.run({ toolCall: { name: "lookup", arguments: '{"city":"Pune"}' }, agent, context: {} });
+    const ghost = await guardrail.run({
+      toolCall: { name: "lookup", arguments: '{"city":"Pune","force":true}' },
+      agent,
+      context: {},
+    });
+    const outside = await guardrail.run({ toolCall: { name: "rm", arguments: "{}" }, agent, context: {} });
+    const notJson = await guardrail.run({ toolCall: { name: "lookup", arguments: "[1]" }, agent, context: {} });
+    served.process.kill("SIGTERM");
+    assert.deepEqual(clean.behavior, { type: "allow" });
+    assert.equal(ghost.behavior.type, "rejectContent");
+    assert.equal(outside.behavior.type, "rejectContent");
+    assert.equal(notJson.behavior.type, "rejectContent");
+  });
+});
+
+describe("guardFunctionTools and the guardrail: review findings", () => {
+  const closedSchema = {
+    type: "object",
+    properties: { path: { type: "string" }, max_bytes: { type: "number", maximum: 4096 } },
+    required: ["path"],
+    additionalProperties: false,
+  };
+
+  function capture(verdict: Partial<Verdict> = {}): { client: AirlockClient; seen: CheckRequest[] } {
+    const seen: CheckRequest[] = [];
+    const client = {
+      check: async (request: CheckRequest) => {
+        seen.push(request);
+        return { schema: "airlock.verdict/v1", request_id: "r", input_digest: "", decision: "allow", ...verdict };
+      },
+    } as unknown as AirlockClient;
+    return { client, seen };
+  }
+
+  function fakeTool(name: string, received: string[]) {
+    return {
+      type: "function",
+      name,
+      parameters: closedSchema,
+      invoke: async (_context: unknown, input: string) => {
+        received.push(input);
+        return "ran";
+      },
+    };
+  }
+
+  test("a number JSON cannot carry is refused, and the tool gets exactly what was checked", async () => {
+    const received: string[] = [];
+    const { client, seen } = capture();
+    const [guarded] = guardFunctionTools([fakeTool("read", received)], client);
+    const invoke = guarded!.invoke as unknown as (c: unknown, i: string) => Promise<unknown>;
+    assert.match(String(await invoke({}, '{"path":"a","max_bytes":1e400}')), /AIRLOCK_BLOCK/);
+    assert.deepEqual(received, []);
+    assert.equal(seen.length, 0, "a value that cannot be checked is never sent");
+    await invoke({}, '{"path":"a",  "max_bytes":10}');
+    assert.deepEqual(received, ['{"path":"a","max_bytes":10}']);
+  });
+
+  test("a run cancelled while Airlock answered does not run the tool", async () => {
+    const received: string[] = [];
+    const [guarded] = guardFunctionTools([fakeTool("read", received)], capture().client);
+    const invoke = guarded!.invoke as unknown as (c: unknown, i: string, d: unknown) => Promise<unknown>;
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(invoke({}, '{"path":"a"}', { signal: controller.signal }));
+    assert.deepEqual(received, []);
+  });
+
+  test("a namespaced tool keeps its namespace and is checked under its qualified name", async () => {
+    const lookup = tool({ name: "read", description: "r", parameters: closedSchema as never, strict: true, execute: async () => "x" });
+    const [inFs] = toolNamespace({ name: "fs", description: "files", tools: [lookup] });
+    const { client, seen } = capture();
+    const [guarded] = guardFunctionTools([inFs!], client);
+    const symbols = Object.getOwnPropertySymbols(guarded!).map((k) => k.description);
+    assert.ok(symbols.includes("functionToolNamespace"), "the wrapped copy lost the SDK's namespace");
+    const invoke = guarded!.invoke as unknown as (c: unknown, i: string) => Promise<unknown>;
+    await invoke({}, '{"path":"a"}');
+    assert.equal(seen[0]?.tool.name, "fs.read");
+  });
+
+  test("the guardrail closes the open schema the SDK gives an MCP tool", async () => {
+    const server = { name: "files" } as unknown as MCPServer;
+    const converted = mcpToFunctionTool({ name: "read", description: "r", inputSchema: closedSchema } as never, server, false);
+    assert.equal((converted.parameters as { additionalProperties?: unknown }).additionalProperties, true);
+    const { client, seen } = capture({ decision: "allow" });
+    const guardrail = airlockToolInputGuardrail(client);
+    const agent = { getAllTools: async () => [converted as unknown as AgentsTool] };
+    await guardrail.run({ toolCall: { name: "read", arguments: '{"path":"a"}' }, agent, context: {} });
+    assert.equal((seen[0]?.tool.input_schema as { additionalProperties?: unknown }).additionalProperties, false);
+  });
+
+  test("the guardrail refuses a tool whose schema changed since it was first seen", async () => {
+    let schema: Record<string, unknown> = closedSchema;
+    const agent = { getAllTools: async () => [{ type: "function", name: "read", parameters: schema } as AgentsTool] };
+    const guardrail = airlockToolInputGuardrail(capture().client);
+    const call = { toolCall: { name: "read", arguments: '{"path":"a"}' }, agent, context: {} };
+    assert.deepEqual((await guardrail.run(call)).behavior, { type: "allow" });
+    schema = { ...closedSchema, properties: { path: { type: "string" }, cmd: { type: "string" } } };
+    assert.equal((await guardrail.run(call)).behavior.type, "rejectContent");
+  });
+
+  test("the guardrail matches on namespace and refuses an ambiguous name", async () => {
+    const fs = { type: "function", name: "read", parameters: closedSchema } as AgentsTool;
+    Object.defineProperty(fs, Symbol("functionToolNamespace"), { value: "fs" });
+    const web = { type: "function", name: "read", parameters: { type: "object", properties: {} } } as AgentsTool;
+    Object.defineProperty(web, Symbol("functionToolNamespace"), { value: "web" });
+    const { client, seen } = capture();
+    const guardrail = airlockToolInputGuardrail(client);
+    const agent = { getAllTools: async () => [web, fs] };
+    await guardrail.run({ toolCall: { name: "read", namespace: "fs", arguments: '{"path":"a"}' }, agent, context: {} });
+    assert.equal(seen[0]?.tool.name, "fs.read");
+    assert.deepEqual((seen[0]?.tool.input_schema as { required?: unknown }).required, ["path"]);
+    const twice = { getAllTools: async () => [fs, fs] };
+    const ambiguous = await guardrail.run({ toolCall: { name: "read", namespace: "fs", arguments: "{}" }, agent: twice, context: {} });
+    assert.equal(ambiguous.behavior.type, "rejectContent");
   });
 });

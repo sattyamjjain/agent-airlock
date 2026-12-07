@@ -1,0 +1,6 @@
+# Builds and checks the distributions in publish.yml (python -m build --no-isolation, twine
+# check); hatchling is the build backend pyproject.toml names, locked here so the build
+# installs nothing unpinned.
+build
+twine
+hatchling

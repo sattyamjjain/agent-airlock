@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 from io import StringIO
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from agent_airlock.cli.negotiation_bench import main as cli_main
 from agent_airlock.negotiation_bench import (
@@ -217,7 +218,8 @@ class TestEdgeCases:
         blob = json.dumps(report.to_dict())
         loaded = json.loads(blob)
         assert loaded["metrics"]["governed_unsafe_execution_rate"] == 0.0
-        assert loaded["external_baseline"]["source"].startswith("https://arxiv.org")
+        source = urlsplit(loaded["external_baseline"]["source"])
+        assert (source.scheme, source.hostname) == ("https", "arxiv.org")
 
 
 # ---------------------------------------------------------------------------

@@ -44,7 +44,7 @@ class TestMaskValueStrategies:
             "john.doe@example.com", SensitiveDataType.EMAIL, MaskingStrategy.PARTIAL
         )
         assert result.startswith("j***@")
-        assert "example.com" in result
+        assert result.split("@", 1)[1] == "example.com"
 
     def test_partial_masking_email_short_local(self) -> None:
         """Test PARTIAL masking for email with single-char local part."""

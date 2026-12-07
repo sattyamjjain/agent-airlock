@@ -56,7 +56,7 @@ them with `pytest -m docker`). CI is `ci.yml` (`test`, `lint`, `docs`, `bare-ins
 `main`, plus `publish.yml` on a published release (PyPI, release assets and, since 0.14.0,
 the signed `serve` image), and `codeql.yml` / `scorecard.yml` (0.12.1). The `main` ruleset
 is active and requires `test (3.x)`, `lint`, `docs`, `bare-install`, `security`,
-`docker-sandbox` and CodeQL's `Analyze` jobs (`gh api repos/sattyamjjain/agent-airlock/rulesets`
+`docker-sandbox`, `typescript (node 20/22)` and CodeQL's `Analyze` jobs (`gh api repos/sattyamjjain/agent-airlock/rulesets`
 lists them); the owner's bypass is pull-request only.
 
 <!-- END AUTO-MANAGED -->

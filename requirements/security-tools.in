@@ -1,0 +1,3 @@
+# The ci.yml security job's scanners: Bandit and the CycloneDX SBOM of the source tree.
+bandit
+cyclonedx-bom

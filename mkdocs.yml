@@ -261,6 +261,7 @@ nav:
     - Best practices: SECURITY.md
     - What it does not stop: security/limits.md
     - Cryptography: security/cryptography.md
+    - Code scanning: security/code-scanning.md
     - Detour hijacking: security/detour-hijacking.md
     - Agent egress bench: security/egress-bench.md
     - "Fixed: freeze() dropped fields": security/freeze-dropped-security-fields.md

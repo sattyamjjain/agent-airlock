@@ -26,11 +26,12 @@
 # Then:
 #   pytest -m docker
 #
-# Keep PYTHON_VERSION aligned with the interpreter running pytest on the
-# host. cloudpickle's by-reference payloads are tolerant across minor
-# versions, but pinning both sides removes the variable entirely.
-ARG PYTHON_VERSION=3.11
-FROM python:${PYTHON_VERSION}-slim
+# Keep the base image's Python aligned with the interpreter running pytest
+# on the host (CI's docker-sandbox job uses 3.11). cloudpickle's
+# by-reference payloads are tolerant across minor versions, but pinning both
+# sides removes the variable entirely. The base is pinned by digest;
+# Dependabot's docker updates move it.
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

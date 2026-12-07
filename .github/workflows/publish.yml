@@ -4,6 +4,9 @@ on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -64,11 +67,12 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          python -m pip install --upgrade pip
-          pip install build twine
+          pip install --require-hashes -r requirements/release-build.txt
 
+      # --no-isolation: build with the hatchling the lock above installed, not one the
+      # build would fetch from the index unpinned.
       - name: Build package
-        run: python -m build
+        run: python -m build --no-isolation
 
       # README.md is the PyPI long_description, and it carries raw HTML (<div>, <sub>,
       # <details>). Nothing validated that it renders: a malformed README would have been
@@ -107,6 +111,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For requirements/sbom.txt, the SBOM tool's hash-pinned lock.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: dist
@@ -123,7 +131,7 @@ jobs:
           python -m venv /tmp/sbom-env
           /tmp/sbom-env/bin/pip install --quiet dist/*.whl
           python -m venv /tmp/cyclonedx
-          /tmp/cyclonedx/bin/pip install --quiet "cyclonedx-bom==8.0.1"
+          /tmp/cyclonedx/bin/pip install --quiet --require-hashes -r requirements/sbom.txt
           mkdir -p release-assets
           /tmp/cyclonedx/bin/cyclonedx-py environment /tmp/sbom-env/bin/python \
             --output-format JSON --mc-type library \

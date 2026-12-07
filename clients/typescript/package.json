@@ -12,21 +12,34 @@
       "import": "./dist/src/index.js"
     }
   },
-  "files": ["dist/src", "README.md"],
-  "engines": { "node": ">=18" },
+  "files": [
+    "dist/src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sattyamjjain/agent-airlock.git",
     "directory": "clients/typescript"
   },
   "homepage": "https://sattyamjjain.github.io/agent-airlock/clients/typescript/",
-  "keywords": ["ai-security", "agent-security", "mcp", "tool-calls", "vercel-ai"],
+  "keywords": [
+    "ai-security",
+    "agent-security",
+    "mcp",
+    "tool-calls",
+    "vercel-ai",
+    "openai-agents"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/test/client.test.js"
   },
   "devDependencies": {
+    "@openai/agents-core": "0.23.1",
     "@types/node": "22.10.2",
     "typescript": "5.7.2"
   }

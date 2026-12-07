@@ -36,6 +36,20 @@ reads the reason and fix hints) and the tool does not run; arguments the checks 
 what `execute` receives. The JSON Schema comes from the tool's `inputSchema.jsonSchema`,
 or from `schemaOf` for anything else; a tool with neither is refused when it is wrapped.
 
+## OpenAI Agents SDK
+
+```ts
+import { AirlockClient, airlockToolInputGuardrail, guardFunctionTools } from "@agent-airlock/client";
+
+const tools = guardFunctionTools([readFile, deploy], new AirlockClient());
+// MCP servers: new MCPServerStdio({ ..., toolInputGuardrails: [airlockToolInputGuardrail(client)] })
+```
+
+Each function tool's `invoke` asks Airlock first, with the same refusal and changed-argument
+handling. Hosted tools pass through; any other local tool type is refused when it is
+wrapped. The guardrail form can only allow or reject, so it refuses a call whose arguments
+Airlock would change.
+
 Types are generated from the Python package's wire schemas (`airlock.check/v1`,
 `airlock.verdict/v1`). The tests run every shared door vector through a real
 `airlock serve`.

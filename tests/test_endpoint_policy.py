@@ -15,6 +15,7 @@ from agent_airlock.network import (
     validate_endpoint,
 )
 from agent_airlock.self_heal import handle_endpoint_violation
+from tests._hosts import mentions_host
 
 
 def _resolves_public(host: str) -> list[str]:
@@ -177,7 +178,7 @@ class TestEndpointSelfHeal:
         )
         assert response.success is False
         assert response.block_reason == BlockReason.ENDPOINT_BLOCKED
-        assert any("api.example.com" in hint for hint in response.fix_hints)
+        assert any(mentions_host(hint, "api.example.com") for hint in response.fix_hints)
 
 
 class TestEndpointIntegration:

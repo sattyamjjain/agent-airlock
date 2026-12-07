@@ -22,6 +22,7 @@ from pathlib import Path
 import agent_airlock
 from agent_airlock import policy_presets
 from agent_airlock.sanitizer import _INDIA_LOCALE_PII_TYPES, MaskingStrategy, SensitiveDataType
+from tests._hosts import mentions_host
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MARKETPLACE = REPO_ROOT / "docs" / "distribution" / "listing.json"
@@ -392,7 +393,7 @@ def test_security_docs_publish_no_example_com_contact() -> None:
         if not doc.is_file():
             continue
         for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
-            if "example.com" in line:
+            if mentions_host(line, "example.com"):
                 offenders.append(f"{doc.relative_to(REPO_ROOT)}:{lineno}: {line.strip()}")
     assert not offenders, (
         "fake example.com contact in a security-reporting doc — replace with the real "

@@ -37,6 +37,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS_DIR = ROOT / "tests" / "cves"
@@ -73,6 +74,11 @@ _CVE_LEADING_RE = re.compile(r"^(CVE-\d{4}-\d+)\s*[—–\-:]?\s*(.+?)\.?\s*$")
 
 #: Separator debris left at the head of a title once the id is removed.
 _TITLE_LEAD_SEP_RE = re.compile(r"^[\s—–\-:]+")
+
+
+def _host(url: str) -> str | None:
+    """The host of ``url`` (a substring test also matched it anywhere in the path)."""
+    return urlsplit(url).hostname
 
 
 def _clean_title(raw: str) -> str:
@@ -222,8 +228,8 @@ def _parse_entry(path: Path, doc: str) -> CVEEntry | None:
             entry.cvss = m.group(1)
     if entry.nvd is None or entry.advisory is None:
         urls = list(dict.fromkeys(_BARE_URL_RE.findall(doc)))
-        nvd_urls = [u for u in urls if "nvd.nist.gov" in u]
-        other = [u for u in urls if "nvd.nist.gov" not in u and "cwe.mitre.org" not in u]
+        nvd_urls = [u for u in urls if _host(u) == "nvd.nist.gov"]
+        other = [u for u in urls if _host(u) not in ("nvd.nist.gov", "cwe.mitre.org")]
         if entry.nvd is None and nvd_urls:
             entry.nvd = nvd_urls[0]
         if entry.advisory is None and other:

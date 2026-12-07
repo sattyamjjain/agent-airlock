@@ -31,6 +31,7 @@ from agent_airlock.sdk_provenance import (
     SDKLineageMatch,
     classify_sdk_lineage,
 )
+from tests._hosts import on_host
 
 
 class TestUserAgentDetection:
@@ -186,7 +187,7 @@ class TestFactoryShape:
         assert cfg["preset_id"] == "stainless_provenance_probe_2026_05_19"
         assert cfg["severity"] == "info"  # visibility, not enforcement
         assert cfg["default_action"] == "tag_only"
-        assert "anthropic.com" in cfg["advisory_url"]
+        assert on_host(cfg["advisory_url"], "anthropic.com")
         assert isinstance(cfg["ua_patterns"], frozenset)
         assert "stainless" in cfg["ua_patterns"]
         assert isinstance(cfg["body_markers"], tuple)

@@ -41,6 +41,7 @@ from agent_airlock.policy_presets import (
     _LEROBOT_DESERIALIZATION_DENIED_TOOLS,
     list_active,
 )
+from tests._hosts import mentions_host
 
 CVE = "CVE-2026-25874"
 
@@ -118,7 +119,7 @@ class TestUnsafeDeserializationGuard:
     def test_fix_hints_name_the_cve(self) -> None:
         d = self.guard.evaluate({"payload": _evil_pickle()})
         assert any(CVE in h for h in d.fix_hints)
-        assert any("sentinelone.com" in h for h in d.fix_hints)
+        assert any(mentions_host(h, "sentinelone.com") for h in d.fix_hints)
 
     def test_transport_metadata_field_itself_not_scanned(self) -> None:
         # A transport dict carrying a 'pickle.loads'-ish string must not

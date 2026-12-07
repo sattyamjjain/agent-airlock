@@ -338,13 +338,13 @@ class TestAuditLoggerWriteError:
             logger.log(tool_name="test", blocked=False)
 
             # Make file read-only to trigger write error
-            os.chmod(log_path, 0o444)
+            os.chmod(log_path, 0o400)
             try:
                 # Should not raise despite write error
                 logger.log(tool_name="test2", blocked=False)
             finally:
                 # Restore permissions for cleanup
-                os.chmod(log_path, 0o644)
+                os.chmod(log_path, 0o600)
 
     def test_preview_result_blocked_with_reason(self) -> None:
         """Test _preview_result with blocked dict containing reason."""

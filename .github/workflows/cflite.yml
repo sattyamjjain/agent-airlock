@@ -1,0 +1,43 @@
+name: ClusterFuzzLite
+
+# Fuzzes the parsers that read untrusted bytes, with the Atheris targets in fuzz/: the
+# doors' strict JSON reader, the ext-mcp protobuf decoder, the policy-file loader and
+# output masking. Five minutes on a pull request that touches them; a longer batch weekly.
+# A crash fails the job. tests/fuzz/test_parsers_fuzz.py holds the same properties with
+# Hypothesis, so the default test run checks them too.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/agent_airlock/**"
+      - "fuzz/**"
+      - ".clusterfuzzlite/**"
+      - ".github/workflows/cflite.yml"
+  schedule:
+    - cron: "41 5 * * 3"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Build the fuzzers
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+      - name: Run the fuzzers
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: address
+          fuzz-seconds: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+          mode: ${{ github.event_name == 'pull_request' && 'code-change' || 'batch' }}

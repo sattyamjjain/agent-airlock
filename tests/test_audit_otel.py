@@ -54,7 +54,7 @@ class TestEnhancedAuditRecord:
             blocked=False,
             egress_domains=["api.example.com", "cdn.example.com"],
         )
-        assert "api.example.com" in record.egress_domains
+        assert record.egress_domains == ["api.example.com", "cdn.example.com"]
 
     def test_with_policy_id(self) -> None:
         """Test record with policy ID."""
@@ -292,4 +292,4 @@ class TestOTelIntegration:
             egress_domains=["api.example.com"],
             capabilities_required=["NETWORK_HTTPS"],
         )
-        assert "api.example.com" in record.egress_domains
+        assert record.egress_domains == ["api.example.com"]

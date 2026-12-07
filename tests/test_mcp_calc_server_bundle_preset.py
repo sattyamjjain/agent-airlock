@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests._hosts import on_host
+
 
 class TestBundleFactoryShape:
     """The factory returns a composition config dict."""
@@ -51,7 +53,7 @@ class TestBundleFactoryShape:
         assert config["severity"] == "critical"
         assert config["default_action"] == "deny"
         assert "CVE-2026-44717" in config["cves"]
-        assert "nvd.nist.gov" in config["advisory_url"]
+        assert on_host(config["advisory_url"], "nvd.nist.gov")
 
     def test_factory_lists_default_tool_name_patterns(self) -> None:
         from agent_airlock.policy_presets import mcp_calc_server_bundle_defaults_2026_05_15

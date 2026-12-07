@@ -16,6 +16,7 @@ from agent_airlock.mcp_spec.oauth_state_entropy_guard import (
 )
 from agent_airlock.policy_presets import oauth_state_injection_guard
 from tests._coverage_state import coverage_active
+from tests._hosts import on_host
 
 
 @pytest.fixture
@@ -148,7 +149,7 @@ class TestPresetWiring:
         preset = oauth_state_injection_guard()
         assert preset["preset_id"] == "oauth_state_injection_guard"
         assert preset["severity"] == "high"
-        assert "blackhat.com" in preset["advisory_url"]
+        assert on_host(preset["advisory_url"], "blackhat.com")
 
     def test_preset_drives_guard(self) -> None:
         preset = oauth_state_injection_guard()

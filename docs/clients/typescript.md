@@ -2,7 +2,7 @@
 
 `@agent-airlock/client` (in `clients/typescript/`) asks a running
 [`airlock serve`](../doors/serve.md) whether a tool call may run, from TypeScript, and
-guards Vercel AI SDK tools with it. Its types are generated from the Python package's
+guards Vercel AI SDK and OpenAI Agents SDK tools with it. Its types are generated from the Python package's
 wire schemas (`scripts/gen_ts_types.py`), and its tests run every shared
 [door vector](../doors/hooks.md#door-vectors) through a real `airlock serve`, so the
 client reads exactly the verdicts the Python decision gives.
@@ -36,6 +36,44 @@ const tools = guardTools({ weather, readFile }, airlock);
 `jsonSchema()` and `zodSchema()` produce), or from the `schemaOf` option; a tool with neither
 is refused when it is wrapped, not run unchecked. An `ask` verdict is refused: the guard has
 no person to ask.
+
+## OpenAI Agents SDK
+
+```ts
+import { Agent, MCPServerStdio } from "@openai/agents";
+import { AirlockClient, airlockToolInputGuardrail, guardFunctionTools } from "@agent-airlock/client";
+
+const airlock = new AirlockClient();
+
+// Function tools: Airlock checks each call before invoke, against the tool's parameters
+const agent = new Agent({ name: "ops", tools: guardFunctionTools([readFile, deploy], airlock) });
+
+// Tools from an MCP server: the same check as a tool input guardrail
+const server = new MCPServerStdio({
+  fullCommand: "npx -y @modelcontextprotocol/server-filesystem ./data",
+  toolInputGuardrails: [airlockToolInputGuardrail(airlock)],
+});
+```
+
+`guardFunctionTools` wraps each function tool's `invoke`: a refusal becomes the tool's output
+and the tool does not run, and arguments the checks changed (a stripped ghost argument, a
+masked secret) are what the tool receives. Hosted tools run at the model provider, out of
+Airlock's sight, and pass through; a tool that runs locally but is not a function tool
+(computer, shell, apply_patch) is refused when it is wrapped.
+
+A tool input guardrail can only allow or reject a call, so `airlockToolInputGuardrail`
+refuses a call whose arguments Airlock would change. It reads the tool's schema from the
+agent's tools, or from its `schemaOf` option. The SDK opens every MCP schema it converts
+(`additionalProperties: true` unless `convertSchemasToStrict`), so a schema read from the
+agent's tools is closed before the check; the first schema seen for a tool is pinned, and a
+later, different one is refused. Tools are matched by namespace and name, a name two tools
+share is refused, and a namespaced tool is checked under its qualified name (`fs.read`).
+
+Both forms check exactly what the tool receives: the arguments are parsed once, a number
+JSON cannot carry (`1e400`) is refused, and the tool gets the checked value re-serialized,
+never the model's raw string. A run cancelled while Airlock answered does not run the tool. Checked against `@openai/agents-core` 0.23.1:
+the tests run a real agent, with a scripted model, against a real `airlock serve`, both
+with the wrapped tools and with the guardrail on a function tool.
 
 ## Install
 

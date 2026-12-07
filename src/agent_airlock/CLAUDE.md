@@ -525,7 +525,7 @@ src/agent_airlock/
    unread, bytes decoded and each value's first 100,000 characters read, a value whose
    `str()` raises reported as unreadable; a result too deep to
    rebuild is refused as `output_unreadable`, after the tool ran) → the tool-output trust
-   guard, when `AirlockConfig(output_trust_guard=...)` sets one (V0.10.29, `_trusted`, inside
+   guard, when `AirlockConfig(output_trust_guard=...)` sets one (V0.10.29, `_output_checked`, inside
    `_guard_result`, so each streamed value is checked as it is produced): its `on_flag`
    returns a flagged output enveloped, refuses it as `output_untrusted`, or halts the run and
    refuses it as `run_halted`; `None` is not checked, and a container rebuilt around a
