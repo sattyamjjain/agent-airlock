@@ -31,7 +31,7 @@
 # by-reference payloads are tolerant across minor versions, but pinning both
 # sides removes the variable entirely. The base is pinned by digest;
 # Dependabot's docker updates move it.
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
