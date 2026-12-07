@@ -87,6 +87,7 @@ from ._arg_walk import (
     ArgumentValue,
     bind_arguments,
     injected_params,
+    is_framework_object,
     iter_argument_values,
     named_models,
     path_text,
@@ -113,6 +114,7 @@ from .config import DEFAULT_CONFIG, AirlockConfig
 from .context import (
     AirlockContext,
     ContextExtractor,
+    framework_call_id,
     get_current_context,
     reset_context,
     set_current_context,
@@ -577,6 +579,10 @@ def _merged_metadata(context: AirlockContext[Any]) -> Mapping[str, Any]:
     ambient = get_current_context()
     merged: dict[str, Any] = dict(ambient.metadata) if ambient is not None else {}
     merged.update({key: value for key, value in context.metadata.items() if value is not None})
+    if merged.get("tool_call_id") is None:
+        framework = _framework_call_id(context)
+        if framework is not None:
+            merged["tool_call_id"] = framework
     return MappingProxyType(merged)
 
 
@@ -1954,7 +1960,42 @@ def _call_metadata(context: AirlockContext[Any], key: str) -> Any:
     if value is not None:
         return value
     ambient = get_current_context()
-    return ambient.metadata.get(key) if ambient is not None else None
+    value = ambient.metadata.get(key) if ambient is not None else None
+    if value is None and key == "tool_call_id":
+        value = _framework_call_id(context)
+    return value
+
+
+#: Attributes a framework's own call-context object names the call by (0.17.0): PydanticAI's
+#: ``RunContext`` and the OpenAI Agents SDK's ``ToolContext`` (``tool_call_id``), Google
+#: ADK's ``ToolContext`` (``function_call_id``).
+_CALL_ID_ATTRIBUTES = ("tool_call_id", "function_call_id")
+
+
+def _framework_call_id(context: AirlockContext[Any]) -> str | None:
+    """The framework's own id for this call, after any the host set (0.17.0): an adapter's
+    :func:`~agent_airlock.context.tool_call_scope`, else the framework call-context object
+    the call carries. Only a framework's object counts (``is_framework_object``): an
+    argument the model wrote is data and cannot name the call."""
+    scoped = framework_call_id()
+    if scoped:
+        return scoped
+    candidates = [context.user_context]
+    call = getattr(context, "_call", None)
+    if call is not None:
+        # Arguments that cannot be bound name no call.
+        with contextlib.suppress(Exception):
+            candidates += list(call.arguments.values())
+    for candidate in candidates:
+        if candidate is None or isinstance(candidate, str | bytes | int | float | dict | list):
+            continue
+        if not is_framework_object(candidate):
+            continue
+        for attribute in _CALL_ID_ATTRIBUTES:
+            value = getattr(candidate, attribute, None)
+            if isinstance(value, str) and value:
+                return value
+    return None
 
 
 #: How much of an attribution string (a tool origin, a definition digest, an approver's

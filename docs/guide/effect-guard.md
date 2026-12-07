@@ -32,6 +32,11 @@ with AirlockContext(agent_id="agent-1", metadata={"tool_call_id": tool_call.id})
 
 The guard keys each call on the `tool_call_id` in the call's context metadata. Only the
 host or an adapter sets it: an argument of that name is the model's, and is never read.
+Since 0.17.0 the framework's own id is the fallback when the host set none: the Anthropic
+adapter's `tool_use.id` (through `agent_airlock.context.tool_call_scope`, which any adapter
+can use), or the `tool_call_id` / `function_call_id` of a framework call-context object the
+tool receives (PydanticAI's `RunContext`, the OpenAI Agents SDK's and Google ADK's
+`ToolContext`; only an object whose class the framework's installed distribution defines).
 
 1. Before the tool runs, the call is recorded `pending`. This is the last step before
    execution, after every other gate.
@@ -85,9 +90,12 @@ backend, which can then refuse a duplicate the guard never saw.
 
 ## What it does not do
 
-- The shipped store is in memory: two processes do not see each other's calls. A store
-  shared between replicas (implement `EffectStore`, whose `begin` must be atomic) has to
-  serialise the stored results itself.
+- `InMemoryEffectStore` (the default) holds one process's calls. `SQLiteEffectStore` (or
+  `store_path=` in Python, `[effect_guard] store_path = "..."` in a policy file) keeps them
+  in a file: a restart keeps them, and every process on the host that opens the file
+  shares them; `begin` takes the write lock before it reads. A result JSON cannot hold
+  replays as `{"airlock_effect": "already ran; its result could not be stored"}`, never as
+  a rerun. Replicas on different hosts need a shared `EffectStore` of your own.
 - The guard cannot tell a lost response from a tool that crashed mid-effect: both are
   `unknown`, and only a reversible tool runs again.
 - No adapter sets `tool_call_id` yet; the host does, as above.
