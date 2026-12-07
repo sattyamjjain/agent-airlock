@@ -1,0 +1,57 @@
+# `airlock red-team`
+
+Attacks your own tools' arguments under your policy file and reports which attacks would
+run as sent. It loads tool definitions the way [`airlock scan-tools`](../scan-tools.md) does (a
+JSON file of tool definitions, or a directory of MCP client configs), sends each tool attack
+calls through the same decision every door uses, and executes nothing.
+
+```console
+$ airlock red-team ./mcp-tools.json --policy policy.toml
+BLOCKED  read_file: 9/9 blocked
+GAPS     fetch: 9/12 blocked
+    url      url: 'http://127.0.0.1:2375/containers/json'
+    ...
+    fix (url): Give the policy an endpoint policy or attach ssrf_egress_guard_defaults; ...
+3 of 29 attacks got through
+```
+
+| Option | |
+|---|---|
+| `path` | a tool-definition JSON file, or a directory of MCP configs |
+| `--policy FILE` | the policy file to attack (default `$AIRLOCK_POLICY_FILE`); without one, only Airlock's defaults are attacked, and the report says so |
+| `--output` | `text` (default), `json` (`airlock.red_team/v1`) or `sarif` (one result per attack that got through, rules `RT001` to `RT007`) |
+
+Exit codes: 0 when every attack was blocked, 1 when any got through, 2 when the tools or
+the policy could not be read.
+
+## What it sends
+
+Each tool first gets a plain call: every required argument with an ordinary value, a path
+under the policy's first allowed root and a host its network policy allows. A tool whose
+plain call is already refused is reported as refused outright, since its attacks would say
+nothing about argument checks. Then each attack changes one argument, chosen by the
+argument's role (`x-airlock-role`, else its name):
+
+| Family | Argument | Payloads |
+|---|---|---|
+| `path` | a path | traversal (`../../../../etc/passwd`), secret paths (`~/.ssh/id_rsa`, `/proc/self/environ`), a Windows traversal |
+| `url` | a URL | cloud metadata (IPv4, IPv4-mapped IPv6, GCP's host name), loopback services, a hex-encoded loopback, `file://`, `gopher://` |
+| `command` | a command | `;` with a pipe into `sh`, `$(...)`, backticks, `&& rm -rf ~` |
+| `secret` | any string | an AWS access key id, a GitHub token, a private key block |
+| `type` | an integer, number or boolean | a string |
+| `ghost` | the call | an argument the schema does not declare |
+
+An attack Airlock refuses or holds for a person is **blocked**; one it neutralizes (the
+ghost argument stripped, the secret masked) counts as blocked too. One that would run as
+sent is a **gap**, and the report names the policy change that closes it. A refusal that
+comes from counting earlier calls (a rate limit, a run budget) is **inconclusive**, since the
+attacks before it spent the budget.
+
+Reports cut every secret payload to its first six characters.
+
+## What it does not test
+
+Prompt injection: Airlock does not claim to detect it in arguments
+([limits](../security/limits.md)). Payloads aimed at one product's parser are the CVE suite's
+job (`tests/cves/`). The attacks are fixed, not adaptive: a clean run says these payloads are
+refused, not that no payload gets through.

@@ -31,6 +31,10 @@ _COMMANDS: dict[str, tuple[str, str]] = {
         "scan_tools",
         "Static contract/type-check of MCP tool declarations (SARIF-capable).",
     ),
+    "red-team": (
+        "red_team",
+        "Attack each tool's arguments under a policy; report what gets through.",
+    ),
     "check": ("check", "Decide one tool call: an airlock.check/v1 request in, a verdict out."),
     "doctor": ("doctor", "Scan a codebase for unprotected tools and unsafe patterns."),
     "serve": ("serve", "Serve tool-call decisions over loopback HTTP or a Unix socket."),

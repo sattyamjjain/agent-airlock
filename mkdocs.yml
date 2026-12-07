@@ -230,6 +230,7 @@ nav:
     - agno: integrations/agno.md
   - CLI:
     - Check: cli/check.md
+    - Red team: cli/red-team.md
     - Serve: cli/serve.md
     - Hook: cli/hook.md
     - Run: cli/run.md
