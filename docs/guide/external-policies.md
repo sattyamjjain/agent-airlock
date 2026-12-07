@@ -8,13 +8,19 @@ differently from the tool):
 | Fact | What it holds |
 | --- | --- |
 | `tool`, `agent_id`, `session_id` | the call and its caller |
-| `paths` | every path argument (`x-airlock-role: path`, or named like one), with `~`, `..` and symlinks resolved: `/srv/data/../../etc/passwd` arrives as `/etc/passwd` |
-| `hosts` | the lower-cased host of every http(s) URL argument |
+| `paths` | every path value (in an argument with `x-airlock-role: path`, or named like one; nested values, lists and `os.PathLike` objects included), with `~`, `..` and symlinks resolved: `/srv/data/../../etc/passwd` arrives as `/etc/passwd`. A relative path resolves against the working directory of the process checking the call (a door that knows the agent's directory anchors it first) |
+| `hosts` | the lower-cased host of every http(s) URL anywhere in the arguments (URL objects too), read as every common parser reads it |
+| `schemes` | the scheme of every URL-shaped value (`file`, `gopher`, `https`), so a policy can refuse what is not web |
 | `roles` | argument name to its declared role |
 | `arguments` | the arguments, JSON-safe |
 
 Each runs as a call guard (step 2.78). A policy that raises, cannot be reached, or returns
-anything but an allow refuses the call (`policy_unevaluable`, `policy_denied`).
+anything but an allow refuses the call (`policy_unevaluable`, `policy_denied`). So does a
+value the facts cannot be built from (`policy_unevaluable`): a URL parsers could read
+differently (a backslash, `%5c` or user information in its authority), a value declared
+`x-airlock-role: url` that is not a readable URL, or input nested too deep. A rule such as
+`paths.all(p, p.startsWith("/srv/"))` is true of an empty list, so a fact dropped would be
+a fact allowed.
 
 ```toml
 # CEL ([cel] extra): an expression that is true to allow

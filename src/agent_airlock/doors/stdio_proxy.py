@@ -332,7 +332,7 @@ class StdioProxy:
         elif (
             method == "resources/read"
             and isinstance(params, Mapping)
-            and str(params.get("uri", "")).startswith("ui://")
+            and str(params.get("uri", "")).lower().startswith("ui://")
         ):
             entry = (_UI, str(params["uri"]), request_id)
         else:
@@ -500,7 +500,7 @@ class StdioProxy:
                 return "a content item is not an object"
             if item.get("mimeType") != MCP_APP_MIME:
                 return f"its MIME type is not {MCP_APP_MIME}"
-            if not str(item.get("uri", "")).startswith("ui://"):
+            if not str(item.get("uri", "")).lower().startswith("ui://"):
                 return "a content item's URI is not ui://"
             meta = item.get("_meta")
             ui = meta.get("ui") if isinstance(meta, Mapping) else None
@@ -697,30 +697,51 @@ def pump(
 
 
 def _visibility(tool: Mapping[str, Any]) -> set[str]:
-    """A listed tool's MCP Apps visibility (default ``{"model", "app"}``)."""
+    """A listed tool's MCP Apps visibility (default ``{"model", "app"}``). A visibility the
+    proxy cannot read (not a list of ``"model"`` / ``"app"``) is read as ``{"app"}``: the
+    model's calls to it are refused rather than let through on a guess."""
     meta = tool.get("_meta")
     ui = meta.get("ui") if isinstance(meta, Mapping) else None
-    value = ui.get("visibility") if isinstance(ui, Mapping) else None
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+    if not isinstance(ui, Mapping) or "visibility" not in ui:
+        return {"model", "app"}
+    value = ui["visibility"]
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(v, str) and v in ("model", "app") for v in value)
+    ):
         return set(value)
-    return {"model", "app"}
+    return {"app"}
+
+
+#: One CSP source the proxy can read whole: an https or wss origin or a bare host, an
+#: optional leading ``*.`` and port, nothing else (no path, no ``;``, no space).
+_CSP_SOURCE = re.compile(
+    r"^(?:(?P<scheme>https|wss)://)?(?P<host>(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)(?::\d{1,5})?$",
+    re.I,
+)
 
 
 def _csp_problem(csp: Any, allowed: tuple[str, ...] | None) -> str | None:
-    """Why a UI resource's declared CSP is refused, or None."""
+    """Why a UI resource's declared CSP is refused, or None: a key the spec does not
+    define, a source that is not one https or wss origin (a ``;`` or a space would add
+    directives), or a wildcard over a whole top-level domain (``*.com``)."""
     from fnmatch import fnmatchcase
-    from urllib.parse import urlsplit
 
     if not isinstance(csp, Mapping):
         return "its _meta.ui.csp is not an object"
+    unknown = sorted(str(k) for k in csp if k not in _CSP_KEYS)
+    if unknown:
+        return f"its CSP has keys this proxy does not check: {unknown}"
     for key in _CSP_KEYS:
         domains = csp.get(key, [])
         if not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
             return f"its CSP {key} is not a list of domains"
         for domain in domains:
-            parts = urlsplit(domain if "://" in domain else f"https://{domain}")
-            host = (parts.hostname or "").lower()
-            if parts.scheme not in ("https", "wss") or not host or host.strip("*.") == "":
+            match = _CSP_SOURCE.match(domain)
+            host = match.group("host").lower() if match else ""
+            if not match or (host.startswith("*.") and host.count(".") < 2):
                 return f"its CSP {key} allows {domain!r}, which is not one https or wss origin"
             if allowed is not None and not any(fnmatchcase(host, pattern) for pattern in allowed):
                 return f"its CSP {key} allows {domain!r}, which is not on this proxy's UI domains"

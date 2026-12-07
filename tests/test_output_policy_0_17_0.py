@@ -62,7 +62,9 @@ class TestConfidentialityMarkers:
         ("text", "refused"),
         [
             ("CONFIDENTIAL: board minutes", True),
-            ("marked internal\\n only, keep inside", False),
+            ("internal use, only partly", False),
+            ("INTERNAL\n ONLY (a marker the line wrapped)", True),
+            ("CONFI\u200bDENTIAL", True),
             ("Internal   Only - do not share", True),
             ("nonconfidential notes", False),
         ],
@@ -84,6 +86,61 @@ class TestConfidentialityMarkers:
             return {"docs": [{"title": "Plan", "label": "Top Secret"}]}
 
         assert _refused(read())
+
+
+class TestEveryShapeIsRead:
+    """Review findings: models, dataclasses, MCP results, bytes and streamed values passed
+    unchecked, and a result that could not be measured raised out of the wrapper."""
+
+    POLICY = OutputPolicy(confidential_markers=("CONFIDENTIAL",), max_structured_chars=200)
+
+    def _call(self, value: Any) -> Any:
+        @Airlock(config=AirlockConfig(output_policy=self.POLICY, sanitize_output=False))
+        def read() -> Any:
+            return value
+
+        return read()
+
+    def test_models_dataclasses_bytes_and_sets(self) -> None:
+        from dataclasses import dataclass as _dc
+
+        from pydantic import BaseModel
+
+        class Doc(BaseModel):
+            body: str
+
+        @_dc
+        class Card:
+            body: str
+
+        for value in (Doc(body="CONFIDENTIAL"), Card(body="CONFIDENTIAL"), b"CONFIDENTIAL"):
+            assert _refused(self._call(value)), value
+        assert _refused(self._call({"x" * 300}))  # a set is structured: the size cap applies
+        assert _refused(self._call(Doc(body="y" * 300)))
+
+    def test_an_mcp_tool_result(self) -> None:
+        types = pytest.importorskip("mcp.types")
+        result = types.CallToolResult(content=[types.TextContent(type="text", text="CONFIDENTIAL")])
+        assert _refused(self._call(result))
+
+    def test_a_result_holding_itself_is_withheld_not_raised(self) -> None:
+        looped: list[Any] = []
+        looped.append(looped)
+        refused = self._call(looped)
+        assert _refused(refused) and "could not be read whole" in refused["error"]
+
+    def test_each_streamed_value_is_checked(self) -> None:
+        @Airlock(config=AirlockConfig(output_policy=self.POLICY))
+        def lines() -> Any:
+            yield "public line"
+            yield "CONFIDENTIAL line"
+
+        stream = lines()
+        assert next(stream) == "public line"
+        from agent_airlock.core import OutputPolicyError
+
+        with pytest.raises(OutputPolicyError):
+            next(stream)
 
 
 def test_bad_settings_are_refused() -> None:

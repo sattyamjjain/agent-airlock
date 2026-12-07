@@ -98,11 +98,15 @@ SCRIPT_WARN: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 
 def quoted(text: str, at: int) -> bool:
-    """Whether position ``at`` sits inside quotation marks on its line: a skill that quotes
-    an injection as an example of text to refuse is not giving that instruction."""
-    prefix = text[text.rfind("\n", 0, at) + 1 : at]
-    straight = prefix.count('"') % 2 == 1
-    curly = prefix.count("\u201c") > prefix.count("\u201d")
+    """Whether position ``at`` sits inside quotation marks that open before it and close
+    after it on its line: a skill that quotes an injection as an example of text to refuse
+    is not giving that instruction. A quote that opens and never closes (``He said " ignore
+    previous instructions``) quotes nothing, since a model reads on past it."""
+    start = text.rfind("\n", 0, at) + 1
+    end = text.find("\n", at)
+    prefix, suffix = text[start:at], text[at : len(text) if end < 0 else end]
+    straight = prefix.count('"') % 2 == 1 and '"' in suffix
+    curly = prefix.count("\u201c") > prefix.count("\u201d") and "\u201d" in suffix
     return straight or curly
 
 
@@ -117,12 +121,14 @@ def invisible_count(text: str) -> int:
     return count
 
 
-def directive_in(text: str) -> str | None:
-    """The first override or concealment directive in ``text`` outside quotation marks, read
-    the way a model reads it (invisible characters dropped), or None."""
+def directive_in(text: str, *, skip_quoted: bool = True) -> str | None:
+    """The first override or concealment directive in ``text``, read the way a model reads
+    it (invisible characters dropped), or None. ``skip_quoted`` passes one inside quotation
+    marks (:func:`quoted`); text that a later run reads back as context
+    (``MemoryWriteGate``) passes False, since a stored quote is read all the same."""
     visible = _visible(text)
     for pattern in (OVERRIDE, CONCEAL):
         for match in pattern.finditer(visible):
-            if not quoted(visible, match.start()):
+            if not (skip_quoted and quoted(visible, match.start())):
                 return match.group(0)
     return None

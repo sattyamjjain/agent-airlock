@@ -13,12 +13,18 @@ each action before the host performs it (step 2.78, ``SecurityPolicy.guards``):
   guard's detectors) or a dangerous shell shape (download and run, decode and run, a
   reverse shell, persistence, destroying data), the patterns ``airlock scan-skills`` uses.
 - **Key combinations** in ``denied_keys`` are refused (by default the shortcuts that open a
-  run dialog or a terminal: ``super+r``, ``ctrl+alt+t``), modifiers in any order.
-- **Coordinates** outside ``region`` (``(x0, y0, x1, y1)``), when one is set, are refused.
+  run dialog or a terminal: ``super+r``, ``ctrl+alt+t``), modifiers in any order, in any
+  step of a space-separated sequence (``"super+r Return"``), with extra keys held
+  (``ctrl+shift+alt+t``), and under any common name (``Super_L``, ``cmd``, ``Control_R``).
+- **Coordinates** outside ``region`` (``(x0, y0, x1, y1)``), when one is set, are refused,
+  and so is a coordinate the guard cannot read (a string, a dict without numbers): with a
+  region it cannot check, the action is refused rather than allowed.
 - ``hold_key`` longer than ``max_hold_seconds`` is refused.
 
-What it cannot see: what is on the screen. Clicking "Delete" is a click at a coordinate;
-a policy that must stop that needs a person (escalate the tool) or a narrower ``region``.
+What it cannot see: what is on the screen, and anything across actions. Clicking "Delete"
+is a click at a coordinate, and a command typed a few letters per ``type`` action passes
+each check alone; a policy that must stop those needs a person (escalate the tool), a
+narrower ``region``, or ``denied_actions={"type"}``.
 """
 
 from __future__ import annotations
@@ -66,15 +72,57 @@ _MODIFIER_NAMES = {
     "command": "super",
     "cmd": "super",
     "win": "super",
+    "windows": "super",
     "meta": "super",
+    "os": "super",
     "option": "alt",
+    "opt": "alt",
     "return": "enter",
+    "esc": "escape",
+    "del": "delete",
 }
 
 
+def _key(name: str) -> str:
+    key = name.strip().lower()
+    for suffix in ("_l", "_r", "left", "right"):
+        if key.endswith(suffix) and len(key) > len(suffix):
+            key = key[: -len(suffix)].rstrip("_")
+            break
+    return _MODIFIER_NAMES.get(key, key)
+
+
 def _combo(text: str) -> frozenset[str]:
-    keys = [k.strip().lower() for k in text.replace(" ", "+").split("+") if k.strip()]
-    return frozenset(_MODIFIER_NAMES.get(k, k) for k in keys)
+    """One chord of ``+``-joined keys (``ctrl+alt+t``); a trailing ``++`` is the plus key."""
+    if text == "+":
+        return frozenset({"+"})
+    parts = [k for k in text.split("+") if k.strip()]
+    if text.endswith("++"):
+        parts.append("+")
+    return frozenset(_key(k) if k != "+" else k for k in parts)
+
+
+def _combos(text: str) -> tuple[frozenset[str], ...]:
+    """Every chord of a key sequence: xdotool's ``"super+r Return"`` is two."""
+    return tuple(_combo(step) for step in text.split() if step)
+
+
+class _Unreadable(ValueError):
+    pass
+
+
+def _number(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise _Unreadable("a coordinate that is not a number")
+    return float(value)
+
+
+def _point(value: Any) -> tuple[float, float]:
+    if isinstance(value, Mapping) and {"x", "y"} <= set(value):
+        return _number(value["x"]), _number(value["y"])
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes) and len(value) == 2:
+        return _number(value[0]), _number(value[1])
+    raise _Unreadable("a coordinate that is not an (x, y) pair")
 
 
 @dataclass(frozen=True)
@@ -82,24 +130,31 @@ class _Action:
     name: str
     text: str | None
     keys: tuple[frozenset[str], ...]
-    points: tuple[tuple[float, float], ...]
+    points: tuple[tuple[float, float], ...] | None
     hold_seconds: float | None
 
 
-def _points(arguments: Mapping[str, Any]) -> tuple[tuple[float, float], ...]:
+def _points(arguments: Mapping[str, Any]) -> tuple[tuple[float, float], ...] | None:
+    """Every point the action touches; None when one is there but cannot be read."""
     found: list[tuple[float, float]] = []
-    for key in ("coordinate", "start_coordinate"):
-        value = arguments.get(key)
-        if isinstance(value, Sequence) and not isinstance(value, str) and len(value) == 2:
-            found.append((float(value[0]), float(value[1])))
-    if isinstance(arguments.get("x"), int | float) and isinstance(arguments.get("y"), int | float):
-        found.append((float(arguments["x"]), float(arguments["y"])))
-    for point in arguments.get("path") or ():
-        if isinstance(point, Mapping) and {"x", "y"} <= set(point):
-            found.append((float(point["x"]), float(point["y"])))
-    region = arguments.get("region")
-    if isinstance(region, Sequence) and not isinstance(region, str) and len(region) == 4:
-        found += [(float(region[0]), float(region[1])), (float(region[2]), float(region[3]))]
+    try:
+        for key in ("coordinate", "start_coordinate"):
+            if arguments.get(key) is not None:
+                found.append(_point(arguments[key]))
+        if arguments.get("x") is not None or arguments.get("y") is not None:
+            found.append((_number(arguments.get("x")), _number(arguments.get("y"))))
+        path = arguments.get("path")
+        if path is not None:
+            if not isinstance(path, Sequence) or isinstance(path, str | bytes):
+                raise _Unreadable("a path that is not a list of points")
+            found.extend(_point(point) for point in path)
+        region = arguments.get("region")
+        if region is not None:
+            if not isinstance(region, Sequence) or isinstance(region, str) or len(region) != 4:
+                raise _Unreadable("a region that is not (x0, y0, x1, y1)")
+            found += [_point(region[:2]), _point(region[2:])]
+    except _Unreadable:
+        return None
     return tuple(found)
 
 
@@ -120,9 +175,12 @@ def _read(call: GuardCall) -> _Action:
     text = arguments.get("text")
     keys: list[frozenset[str]] = []
     if name in ("key", "hold_key") and isinstance(text, str):
-        keys.append(_combo(text))
-    if isinstance(arguments.get("keys"), list):
-        keys.append(frozenset(_combo("+".join(str(k) for k in arguments["keys"]))))
+        keys.extend(_combos(text))
+    listed = arguments.get("keys")
+    if isinstance(listed, str):
+        keys.extend(_combos(listed))
+    elif isinstance(listed, Sequence):
+        keys.append(frozenset(_key(str(k)) for k in listed))
     duration = arguments.get("duration")
     hold = float(duration) if name == "hold_key" and isinstance(duration, int | float) else None
     typed = text if name == "type" and isinstance(text, str) else None
@@ -182,7 +240,7 @@ class ComputerUseGuard:
 
     def _keys(self, action: _Action) -> GuardResult | None:
         for combo in action.keys:
-            if combo in self._denied_combos:
+            if any(denied <= combo for denied in self._denied_combos):
                 return GuardResult.deny(
                     "computer_key_denied",
                     "That key combination opens a run dialog or a terminal; it is not allowed.",
@@ -198,6 +256,12 @@ class ComputerUseGuard:
     def _points(self, action: _Action) -> GuardResult | None:
         if self.region is None:
             return None
+        if action.points is None:
+            return GuardResult.deny(
+                "computer_point_unreadable",
+                "Airlock could not read where this action points, so it is refused.",
+                fix_hints=("Send coordinates as [x, y] numbers.",),
+            )
         x0, y0, x1, y1 = self.region
         for x, y in action.points:
             if not (x0 <= x <= x1 and y0 <= y <= y1):

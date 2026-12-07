@@ -82,3 +82,42 @@ class TestTheScope:
         result = pay(tool_call_id="forged")
         assert ran == []  # no id the framework or host gave: refused, as before
         assert isinstance(result, dict) and result.get("success") is False
+
+    def test_a_guarded_call_inside_the_tool_does_not_inherit_the_id(self) -> None:
+        """Review finding: the outer call's scope reached a guarded call the tool made, and
+        the effect guard refused the inner call as a reused id."""
+        store = InMemoryEffectStore()
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard(store=store))
+        seen: list[str | None] = []
+
+        @Airlock(policy=policy)
+        @reversibility("reversible")
+        def audit_note(text: str) -> str:
+            seen.append(framework_call_id())
+            return "noted"
+
+        @Airlock(policy=policy)
+        @reversibility("irreversible")
+        def pay(amount: int) -> str:
+            seen.append(framework_call_id())
+            return audit_note(text="paid")
+
+        with tool_call_scope("framework-7"):
+            assert pay(amount=1) == "noted"
+        assert seen == [None, None]  # the id was taken by the outer call, not passed down
+        assert store.get("framework-7") is not None
+
+    def test_a_framework_model_in_the_arguments_cannot_name_the_call(self) -> None:
+        from unittest import mock
+
+        from pydantic import BaseModel
+
+        from agent_airlock import core
+
+        class Ctx(BaseModel):
+            tool_call_id: str = "model-written"
+
+        context = AirlockContext()
+        context._call = mock.Mock(arguments={"ctx": Ctx()})  # type: ignore[attr-defined]
+        with mock.patch.object(core, "is_framework_object", return_value=True):
+            assert core._framework_call_id(context) is None

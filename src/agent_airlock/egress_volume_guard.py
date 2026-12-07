@@ -4,18 +4,25 @@ Exfiltration through an allowed host is the one an allowlist cannot stop: the ho
 allowed, so every call passes, and the data leaves a call at a time. :class:`EgressVolumeGuard`
 meters what a run sends per destination host and refuses past a budget (step 2.78):
 
-- ``max_bytes_per_call``: the payload one call may carry to a destination (every argument
-  but the URL, as UTF-8 JSON).
+- ``max_bytes_per_call``: the payload one call may carry to a destination (every argument,
+  the URL included, as UTF-8 JSON).
 - ``max_bytes_per_window`` and ``max_calls_per_window``: per run and host, over
   ``window_seconds``.
 - ``max_hosts_per_run``: how many distinct destinations one run may reach (spraying data
   across many hosts stays under any per-host budget).
 
-A destination is the host of an http(s) URL in an argument the tool declares a URL
-(``x-airlock-role: url``) or names like one (``url``, ``endpoint``, ``webhook``, ...). Hosts
-on ``exempt_hosts`` are not metered. A run is the call's session id, else its agent id. The
-meter is in memory: it counts per process, like the policy's rate limits. A call another
-gate then refuses still counts, so the budget errs low.
+A destination is the host of an http(s) URL anywhere in an argument the tool declares a
+URL (``x-airlock-role: url``) or named like one (``url``, ``endpoint``, ``webhook``, ...),
+nested values and URL objects included, or any string that starts with ``http://`` or
+``https://``. A URL whose host parsers could read differently (``_url_host``: a backslash
+or user information in the authority) is refused, as is input nested too deep to read. A
+call's size counts every argument, the URL too: data in a query string is data sent.
+Hosts on ``exempt_hosts`` are not metered. A run is the call's session id, else its agent
+id. The meter is in memory: it counts per process, like the policy's rate limits. A
+policy-file reload keeps it when the binding is unchanged (``SecurityPolicy._with_guards_of``);
+a one-shot door (``airlock check``, ``airlock hook``) starts each call with an empty one, so
+meter behind a long-running ``airlock serve``. A call another gate then refuses still
+counts, so the budget errs low.
 """
 
 from __future__ import annotations
@@ -29,23 +36,23 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Any
-from urllib.parse import urlsplit
 
+from ._arg_walk import ArgumentNestingError, iter_argument_values, url_text
+from ._url_host import UnreadableURL, http_host
 from .guards import GuardCall, GuardResult
 
 __all__ = ["EgressVolumeGuard"]
 
 _URL_NAME = re.compile(r"(url|uri|endpoint|href|link|webhook|callback|destination)", re.I)
+_WEB = re.compile(r"^\s*https?://", re.I)
 
 
-def _host(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    parts = urlsplit(value.strip())
-    if parts.scheme.lower() not in ("http", "https"):
-        return None
-    host = (parts.hostname or "").rstrip(".").lower()
-    return host or None
+def _text(value: Any) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes | bytearray):
+        return bytes(value).decode("utf-8", "replace")
+    return url_text(value)
 
 
 @dataclass
@@ -79,27 +86,40 @@ class EgressVolumeGuard:
         if self.window_seconds <= 0:
             raise ValueError("window_seconds must be positive")
 
-    def _destinations(self, call: GuardCall) -> tuple[set[str], set[str]]:
+    def _destinations(self, call: GuardCall) -> set[str]:
+        """Every metered host the call sends to.
+
+        Raises:
+            UnreadableURL: A URL whose host cannot be read the way a client would.
+            ArgumentNestingError: Input too deep, or holding itself.
+        """
         hosts: set[str] = set()
-        names: set[str] = set()
-        for name, value in call.arguments.items():
-            key = str(getattr(name, "key", name))
-            if call.roles.get(key) == "url" or _URL_NAME.search(key):
-                host = _host(value)
-                if host and not any(fnmatchcase(host, p) for p in self.exempt_hosts):
-                    hosts.add(host)
-                    names.add(key)
-        return hosts, names
+        roles = {str(k): v for k, v in call.roles.items()}
+        for leaf in iter_argument_values(call.arguments):
+            text = _text(leaf.value)
+            if text is None:
+                continue
+            url_named = roles.get(leaf.argument) == "url" or bool(_URL_NAME.search(leaf.key))
+            if not (url_named or _WEB.match(text) or url_text(leaf.value) is not None):
+                continue
+            host = http_host(text)
+            if host and not any(fnmatchcase(host, p) for p in self.exempt_hosts):
+                hosts.add(host)
+        return hosts
 
     def check_call(self, call: GuardCall) -> GuardResult:
-        hosts, url_names = self._destinations(call)
+        try:
+            hosts = self._destinations(call)
+        except (UnreadableURL, ArgumentNestingError) as exc:
+            return GuardResult.deny(
+                "egress_unreadable",
+                "Airlock could not read where this call sends data, so it is refused.",
+                detail=str(exc),
+                fix_hints=("Send a plain http(s) URL with no user information or backslash.",),
+            )
         if not hosts:
             return GuardResult.allow()
-        payload = {
-            str(getattr(k, "key", k)): v
-            for k, v in call.arguments.items()
-            if str(getattr(k, "key", k)) not in url_names
-        }
+        payload = {str(getattr(k, "key", k)): v for k, v in call.arguments.items()}
         size = len(json.dumps(payload, default=str, ensure_ascii=False).encode("utf-8"))
         if self.max_bytes_per_call is not None and size > self.max_bytes_per_call:
             return _deny(

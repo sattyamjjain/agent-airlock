@@ -336,3 +336,8 @@ config = AirlockConfig(
     on_rate_limit=on_rate_limit,
 )
 ```
+
+Since 0.17.0 the `context` dict carries the caller's `agent_id` and `session_id` and the
+refusal's `block_reason`, and a result refused after the tool ran reaches `on_blocked`
+too, with `after_run: True` ([alert rules](results-alerts-retention.md#alerts) build on
+this).

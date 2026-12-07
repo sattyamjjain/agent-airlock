@@ -136,6 +136,12 @@ class QuarantineGuard:
 
     store: QuarantineStore = field(default_factory=QuarantineStore)
 
+    def settings_key(self) -> tuple[str, str | None]:
+        """What makes two guards alike across a policy reload: the store's file (an
+        in-memory store is kept by the reload itself, ``SecurityPolicy._with_guards_of``)."""
+        path = self.store._path
+        return ("quarantine", None if path is None else str(path))
+
     def check_call(self, call: GuardCall) -> GuardResult:
         entry = self.store.match(agent=call.agent_id, session=call.session_id, tool=call.tool)
         if entry is None:

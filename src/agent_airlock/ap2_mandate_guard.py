@@ -11,7 +11,12 @@ agent's tool call is model output. :class:`AP2MandateGuard` holds the call to th
 - **Verification is the host's.** Mandates are SD-JWT credentials whose trust anchors only
   the host knows, so the guard calls ``verifier(mandate) -> claims`` and refuses when it
   raises or when no verifier is configured. It never trusts unverified claims.
-- **Time**: ``exp`` passed, or ``iat`` in the future, is refused.
+- **Time**: a mandate needs a numeric ``exp``; one that has passed, or an ``iat`` in the
+  future, is refused, as is either claim when it is not a finite number.
+- **Shapes it cannot read refuse** (``ap2_malformed``): ``constraints`` that are not an
+  object, a constraint of the wrong type (an ``amount_range`` or ``execution_date`` that is
+  not an object, a list constraint that is not a list), a ``budget`` with no numeric
+  ``max``, and a payee with no string ``id``.
 - **A closed mandate pays once**: the call's amount, currency and payee must equal the
   mandate's, and a second payment under the same ``transaction_id`` is refused.
 - **An open mandate's constraints** are enforced: ``amount_range`` (currency, min, max),
@@ -19,6 +24,7 @@ agent's tool call is model output. :class:`AP2MandateGuard` holds the call to th
   (not_before / not_after) and ``budget`` (cumulative spend in minor units). A constraint
   this guard does not read (``agent_recurrence``, ``reference``) refuses the call unless it
   is listed in ``unchecked_constraints``: a limit Airlock cannot enforce is not waved through.
+- Tool names match ``tools`` whatever their case (``createPayment``, ``initiate_transfer``).
 
 Amounts are integers in minor units (``27999`` is 279.99), as the spec's ``payment_amount``
 defines them. Spend is recorded when the call is admitted (at most once), in memory or in a
@@ -27,6 +33,7 @@ SQLite file (``store_path``) so a restart cannot reset it.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import threading
 import time
@@ -148,8 +155,13 @@ class AP2MandateGuard:
         self.unchecked_constraints = frozenset(self.unchecked_constraints)
         self._store = MandateStore(self.store_path)
 
+    def applies_to(self, tool: str) -> bool:
+        """Whether ``tool`` makes payments by ``tools``, whatever its case."""
+        name = tool.lower()
+        return any(fnmatchcase(name, pattern.lower()) for pattern in self.tools)
+
     def check_call(self, call: GuardCall) -> GuardResult:
-        if not any(fnmatchcase(call.tool, pattern) for pattern in self.tools):
+        if not self.applies_to(call.tool):
             return GuardResult.allow()
         claims_or_refusal = self._claims(call)
         if isinstance(claims_or_refusal, GuardResult):
@@ -186,9 +198,12 @@ class AP2MandateGuard:
     def _time(self, claims: Mapping[str, Any]) -> GuardResult | None:
         now = self.clock()
         exp, iat = claims.get("exp"), claims.get("iat")
-        if isinstance(exp, int | float) and now > exp:
+        if not _finite(exp) or (iat is not None and not _finite(iat)):
+            return _malformed("exp (required) and iat must be numbers of seconds")
+        assert isinstance(exp, int | float)  # nosec B101 - narrowing; _finite checked it
+        if now > exp:
             return _deny("ap2_expired", "The Payment Mandate has expired.", False)
-        if isinstance(iat, int | float) and iat > now + self.skew_seconds:
+        if iat is not None and iat > now + self.skew_seconds:
             return _deny("ap2_not_yet_valid", "The Payment Mandate is not valid yet.", False)
         return None
 
@@ -197,6 +212,8 @@ class AP2MandateGuard:
         payee = claims.get("payee")
         if not isinstance(amount, Mapping) or not isinstance(payee, Mapping):
             return _deny("ap2_malformed", "The Payment Mandate does not say what it pays.", False)
+        if not _id(payee.get("id")) or type(amount.get("amount")) is not int:
+            return _malformed("payee.id must be a string and payment_amount.amount an integer")
         if (payment.amount, payment.currency) != (amount.get("amount"), amount.get("currency")):
             return _deny(
                 "ap2_amount_mismatch", "The payment does not match the mandate's amount.", False
@@ -211,14 +228,17 @@ class AP2MandateGuard:
         return GuardResult.allow()
 
     def _open(self, claims: Mapping[str, Any], payment: _Payment) -> GuardResult:
+        given = claims.get("constraints")
+        if given is not None and not isinstance(given, Mapping):
+            return _malformed("constraints must be an object")
         constraints = (
-            {
-                str(k).removeprefix("payment."): v
-                for k, v in (claims.get("constraints") or {}).items()
-            }
-            if isinstance(claims.get("constraints"), Mapping)
+            {str(k).removeprefix("payment."): v for k, v in given.items()}
+            if given is not None
             else _flat(claims)
         )
+        problem = _shape_problem(constraints)
+        if problem:
+            return _malformed(problem)
         unread = set(constraints) - _READ_CONSTRAINTS - self.unchecked_constraints
         if unread:
             return _deny(
@@ -231,14 +251,12 @@ class AP2MandateGuard:
         if refused:
             return refused
         budget = constraints.get("budget")
-        limit = None
-        if isinstance(budget, Mapping):
+        if budget is not None:
             if budget.get("currency") != payment.currency:
                 return _deny("ap2_currency", "The payment's currency is not the mandate's.", False)
-            limit = budget.get("max")
-        key = f"open:{claims.get('jti') or claims.get('cnf') or repr(sorted(constraints))}"
-        if limit is not None and not self._store.spend(key, payment.amount, int(limit)):
-            return _deny("ap2_budget", "This payment would pass the mandate's budget.", False)
+            key = f"open:{claims.get('jti') or claims.get('cnf') or repr(sorted(constraints))}"
+            if not self._store.spend(key, payment.amount, int(budget["max"])):
+                return _deny("ap2_budget", "This payment would pass the mandate's budget.", False)
         return GuardResult.allow()
 
 
@@ -274,6 +292,43 @@ def _flat(claims: Mapping[str, Any]) -> dict[str, Any]:
     return {k.removeprefix("payment."): v for k, v in claims.items() if k.startswith("payment.")}
 
 
+def _finite(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _id(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _malformed(detail: str) -> GuardResult:
+    return _deny(
+        "ap2_malformed",
+        "The Payment Mandate has a field Airlock cannot read, so the payment is refused.",
+        False,
+        detail,
+    )
+
+
+def _shape_problem(constraints: Mapping[str, Any]) -> str | None:
+    """Why an open mandate's constraints cannot be read, or None."""
+    for name in ("amount_range", "execution_date", "budget"):
+        if name in constraints and not isinstance(constraints[name], Mapping):
+            return f"{name} must be an object"
+    band = constraints.get("amount_range")
+    if band is not None and (
+        not isinstance(band.get("currency"), str)
+        or any(k in band and not _finite(band[k]) for k in ("min", "max"))
+    ):
+        return "amount_range needs a currency and numeric min / max"
+    budget = constraints.get("budget")
+    if budget is not None and (not _finite(budget.get("max")) or budget["max"] < 0):
+        return "budget needs a numeric max"
+    for name in ("allowed_payees", "allowed_payment_instruments", "allowed_pisps"):
+        if name in constraints and not isinstance(constraints[name], list):
+            return f"{name} must be a list"
+    return None
+
+
 def _open_constraints(
     constraints: Mapping[str, Any], payment: _Payment, now: float
 ) -> GuardResult | None:
@@ -291,7 +346,7 @@ def _open_constraints(
         ("allowed_pisps", payment.pisp),
     ):
         allowed = constraints.get(name)
-        if allowed is not None and value not in _ids(allowed):
+        if allowed is not None and (not _id(value) or value not in _ids(allowed)):
             return _deny(
                 f"ap2_{name}",
                 f"The mandate's {name.replace('_', ' ')} do not include this one.",
@@ -307,10 +362,12 @@ def _open_constraints(
     return None
 
 
-def _ids(allowed: Any) -> set[Any]:
+def _ids(allowed: Any) -> set[str]:
+    """The string ids a list constraint names; an entry with none names nothing."""
     if not isinstance(allowed, list):
         return set()
-    return {item.get("id") if isinstance(item, Mapping) else item for item in allowed}
+    found = (item.get("id") if isinstance(item, Mapping) else item for item in allowed)
+    return {item for item in found if isinstance(item, str) and _id(item)}
 
 
 def _deny(rule: str, message: str, retryable: bool, detail: str = "") -> GuardResult:

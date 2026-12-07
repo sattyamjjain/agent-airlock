@@ -3,8 +3,9 @@
 Reads every ``SKILL.md`` at or under a path, its frontmatter, its body and the files bundled
 beside it, and grades each skill (``agent_airlock.scan.skills``). Nothing is executed.
 
-Exit codes: 0 every skill passed, 1 warnings only, 2 a skill failed or the path could not
-be read.
+Exit codes: 0 every skill passed, 1 warnings only (a file the scan could not read is a
+warning), 2 a skill failed, the path could not be read, or it holds more skills than
+``--max-skills``.
 """
 
 from __future__ import annotations
@@ -23,6 +24,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("path", help="a SKILL.md, a skill directory, or a tree of skills")
     parser.add_argument("--output", choices=("text", "json", "sarif"), default="text")
+    parser.add_argument(
+        "--max-skills",
+        type=int,
+        default=2000,
+        help="refuse to grade a tree holding more skills than this (default 2000)",
+    )
     return parser
 
 
@@ -46,13 +53,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from .. import __version__
     from ..scan.sarif import to_sarif
-    from ..scan.skills import load_skills, scan_skills
+    from ..scan.skills import TooManySkills, load_skills, scan_skills
     from .scan_tools import _quiet_stdout_logging
 
     _quiet_stdout_logging()
     try:
-        skills = load_skills(args.path)
-    except FileNotFoundError as exc:
+        skills = load_skills(args.path, limit=args.max_skills)
+    except (FileNotFoundError, TooManySkills) as exc:
         print(f"airlock scan-skills: {exc}", file=sys.stderr)
         return 2
     if not skills:

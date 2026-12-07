@@ -114,6 +114,8 @@ from .config import DEFAULT_CONFIG, AirlockConfig
 from .context import (
     AirlockContext,
     ContextExtractor,
+    _clear_framework_call_id,
+    _restore_framework_call_id,
     framework_call_id,
     get_current_context,
     reset_context,
@@ -480,6 +482,9 @@ _NEVER_SHADOWED_RULES = frozenset(
     {"frozen_policy_digest", "policy_resolver_error", "policy_resolver_none"}
 )
 _NEVER_SHADOWED_POLICIES = frozenset({"DelegationCeiling"})
+#: Guard rules a shadow-mode policy still enforces: a quarantine is a person's containment
+#: decision, like the kill switch and the halt latch (0.17.0).
+_NEVER_SHADOWED_GUARD_RULES = frozenset({"quarantined"})
 #: A refusal of input a gate could not read (too deep, self-containing, an unreadable
 #: shape), by its verdict, violation type or rule: nothing judged the call, so shadow mode
 #: does not record it in place of the refusal (0.13.0 review).
@@ -529,6 +534,7 @@ class _HeldCallbacks:
     """
 
     def __init__(self) -> None:
+        # [callback, args, kwargs, shadowed, block reason of a shadowed refusal]
         self.calls: list[list[Any]] = []
         self._mark = 0
         # Hold only while the call's own gates run, on the thread that set this up, and
@@ -544,12 +550,13 @@ class _HeldCallbacks:
     def hold(
         self, callback: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> None:
-        self.calls.append([callback, args, kwargs, False])
+        self.calls.append([callback, args, kwargs, False, None])
 
-    def shadow_since_mark(self) -> None:
+    def shadow_since_mark(self, block_reason: str | None = None) -> None:
         """Mark every call held since the last mark as belonging to a shadowed refusal."""
         for entry in self.calls[self._mark :]:
             entry[3] = True
+            entry[4] = block_reason
         self._mark = len(self.calls)
 
 
@@ -564,6 +571,80 @@ _REFUSAL_OBSERVER: ContextVar[list[AirlockResponse] | None] = ContextVar(
 _HELD_CALLBACKS: ContextVar[_HeldCallbacks | None] = ContextVar(
     "airlock_held_on_blocked", default=None
 )
+
+
+#: The guarded call in progress, a one-slot cell its wrapper opens and ``_pre_execution``
+#: fills once it has the call's context, so every ``on_blocked`` info names the agent and
+#: session (0.17.0; until then an ``AlertRouter`` rule ``per="agent"`` saw none).
+_CALL_IDENTITY: ContextVar[list[AirlockContext[Any]] | None] = ContextVar(
+    "airlock_call_identity", default=None
+)
+
+
+#: The framework call id ``tool_call_scope`` set around this guarded call, taken at its
+#: entry; the scope itself is cleared for the call's duration, so a guarded call the tool
+#: makes does not inherit the outer call's id (an effect guard would read it as reused).
+_SCOPED_CALL_ID: ContextVar[tuple[str | None] | None] = ContextVar(
+    "airlock_scoped_call_id", default=None
+)
+
+
+@contextlib.contextmanager
+def _identity_scope() -> Iterator[None]:
+    """Open the call's identity cell, and take the framework's call id, for the duration
+    of one guarded call."""
+    token = _CALL_IDENTITY.set([])
+    scoped = _SCOPED_CALL_ID.set((framework_call_id(),))
+    cleared = _clear_framework_call_id()
+    try:
+        yield
+    finally:
+        _restore_framework_call_id(cleared)
+        _SCOPED_CALL_ID.reset(scoped)
+        _CALL_IDENTITY.reset(token)
+
+
+def _note_identity(context: AirlockContext[Any]) -> None:
+    cell = _CALL_IDENTITY.get()
+    if cell is not None:
+        cell[:] = [context]
+
+
+def _with_identity(args: tuple[Any, ...]) -> tuple[Any, ...]:
+    """``on_blocked``'s arguments with ``agent_id`` and ``session_id`` added to its info
+    dict where the gate left them out: the call's own context, else the one set around it
+    (a stream's body runs after the call returned)."""
+    if len(args) < 3 or not isinstance(args[2], dict):
+        return args
+    info = args[2]
+    if "agent_id" in info and "session_id" in info:
+        return args
+    cell = _CALL_IDENTITY.get()
+    context = cell[0] if cell else get_current_context()
+    if context is None:
+        return args
+    enriched = dict(info)
+    enriched.setdefault("agent_id", context.agent_id)
+    enriched.setdefault("session_id", context.session_id)
+    return (*args[:2], enriched, *args[3:])
+
+
+def _with_block_reason(args: tuple[Any, ...], block_reason: str | None) -> tuple[Any, ...]:
+    """``on_blocked``'s arguments with the refusal's ``block_reason`` (the value the caller
+    reads) added to its info dict, when the gate gave none."""
+    if block_reason is None or len(args) < 3 or not isinstance(args[2], dict):
+        return args
+    if args[2].get("block_reason") is not None:
+        return args
+    return (*args[:2], {**args[2], "block_reason": block_reason}, *args[3:])
+
+
+def _final_block_reason(result: Any) -> str | None:
+    """The block reason of the refusal ``_pre_execution`` returned, if it returned one."""
+    if isinstance(result, tuple) and len(result) > 3 and isinstance(result[3], AirlockResponse):
+        reason = result[3].block_reason
+        return reason.value if reason is not None else None
+    return None
 
 
 def _shadowed_info(args: tuple[Any, ...]) -> tuple[Any, ...]:
@@ -1452,6 +1533,8 @@ def _refusal_reason(error: BaseException) -> BlockReason | None:
         return BlockReason.POLICY_VIOLATION
     if isinstance(error, OutputUnreadableError):
         return BlockReason.OUTPUT_UNREADABLE
+    if isinstance(error, OutputPolicyError):
+        return BlockReason.OUTPUT_REFUSED
     if isinstance(error, ToolOutputTrustError):
         return BlockReason.RUN_HALTED if error.aborted else BlockReason.OUTPUT_UNTRUSTED
     return None
@@ -1703,8 +1786,13 @@ def _sanitize_stream_item(
     after ``on_refusal`` has audited it.
     """
     try:
-        return _guard_result(item, config, func_name, context, on_refusal)[0]
-    except (OutputUnreadableError, ToolOutputTrustError) as error:
+        value = _guard_result(item, config, func_name, context, on_refusal)[0]
+        policy = config.output_policy
+        problem = policy.problem(value, None) if policy is not None else None
+        if problem is not None:  # 0.17.0: each streamed value meets the output policy
+            raise OutputPolicyError(func_name, problem)
+        return value
+    except (OutputUnreadableError, ToolOutputTrustError, OutputPolicyError) as error:
         _report_refusal(on_refusal, error)
         raise
 
@@ -1987,7 +2075,8 @@ def _framework_call_id(context: AirlockContext[Any]) -> str | None:
     :func:`~agent_airlock.context.tool_call_scope`, else the framework call-context object
     the call carries. Only a framework's object counts (``is_framework_object``): an
     argument the model wrote is data and cannot name the call."""
-    scoped = framework_call_id()
+    taken = _SCOPED_CALL_ID.get()
+    scoped = taken[0] if taken is not None else framework_call_id()
     if scoped:
         return scoped
     candidates = [context.user_context]
@@ -1998,6 +2087,11 @@ def _framework_call_id(context: AirlockContext[Any]) -> str | None:
             candidates += list(call.arguments.values())
     for candidate in candidates:
         if candidate is None or isinstance(candidate, str | bytes | int | float | dict | list):
+            continue
+        # A pydantic model is what model JSON becomes where an annotation names its class,
+        # so a framework's model in the arguments could carry an id the model wrote: only
+        # the run wrapper (user_context) may be one (0.17.0 review).
+        if candidate is not context.user_context and isinstance(candidate, BaseModel):
             continue
         if not is_framework_object(candidate):
             continue
@@ -2472,6 +2566,7 @@ class Airlock:
             # Extract context from function arguments
             context = ContextExtractor.extract_from_args(args, kwargs)
             _inherit_ambient_identity(context)
+            _note_identity(context)
             run_context = _share_run_state(context)
 
             logger.debug(
@@ -2957,6 +3052,19 @@ class Airlock:
                         ),
                     )
                 self._log_blocked(func_name, response, start_time)
+                # The result was refused after the tool ran (0.17.0: on_blocked hears of it,
+                # so an alert rule on output refusals fires).
+                self._safe_invoke_callback(
+                    self.config.on_blocked,
+                    "on_blocked",
+                    func_name,
+                    str(error)[:500],
+                    {
+                        "violation_type": reason.value,
+                        "block_reason": reason.value,
+                        "after_run": True,
+                    },
+                )
                 audit_logger.log(
                     tool_name=func_name,
                     blocked=True,
@@ -3494,13 +3602,14 @@ class Airlock:
 
             @functools.wraps(func)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
-                if not traced:
-                    if not _telemetry.active():
+                with _identity_scope():
+                    if not traced:
+                        if not _telemetry.active():
+                            return await _async_call(*args, **kwargs)
+                        with _telemetry.shielded():  # nested in a traced call: not its record
+                            return await _async_call(*args, **kwargs)
+                    with _telemetry.tool_call(func.__name__, owner=audit_logger):
                         return await _async_call(*args, **kwargs)
-                    with _telemetry.shielded():  # nested in a traced call: not its record
-                        return await _async_call(*args, **kwargs)
-                with _telemetry.tool_call(func.__name__, owner=audit_logger):
-                    return await _async_call(*args, **kwargs)
 
             wrapper = async_wrapper
         else:
@@ -3713,13 +3822,14 @@ class Airlock:
 
             @functools.wraps(func)
             def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
-                if not traced:
-                    if not _telemetry.active():
+                with _identity_scope():
+                    if not traced:
+                        if not _telemetry.active():
+                            return _sync_call(*args, **kwargs)
+                        with _telemetry.shielded():  # nested in a traced call: not its record
+                            return _sync_call(*args, **kwargs)
+                    with _telemetry.tool_call(func.__name__, owner=audit_logger):
                         return _sync_call(*args, **kwargs)
-                    with _telemetry.shielded():  # nested in a traced call: not its record
-                        return _sync_call(*args, **kwargs)
-                with _telemetry.tool_call(func.__name__, owner=audit_logger):
-                    return _sync_call(*args, **kwargs)
 
             wrapper = sync_wrapper
 
@@ -5849,11 +5959,14 @@ class Airlock:
                 return _guard_indeterminate(func_name, binding)
             if result.allowed:
                 continue
-            undecided = result.rule_text in _UNDECIDABLE
-            if binding.shadowed or (policy_shadow and not undecided):
+            enforced_anyway = (
+                result.rule_text in _UNDECIDABLE or result.rule_text in _NEVER_SHADOWED_GUARD_RULES
+            )
+            if binding.shadowed or (policy_shadow and not enforced_anyway):
                 # A shadow binding records; so does every binding under a shadow-mode
                 # policy, so each one's would-be refusal is on the record, not the first.
-                # Unreadable input is refused under a shadow-mode policy all the same.
+                # Unreadable input and a quarantine are refused under a shadow-mode policy
+                # all the same.
                 refusal = AirlockResponse.blocked_response(
                     reason=BlockReason.GUARD_DENIED,
                     error="",
@@ -5881,7 +5994,7 @@ class Airlock:
             "on_blocked",
             func_name,
             detail,
-            {"violation_type": reason.value, "shadow": True},
+            {"violation_type": reason.value, "block_reason": reason.value, "shadow": True},
         )
 
     def _shadow_guard(
@@ -5900,7 +6013,12 @@ class Airlock:
             "on_blocked",
             func_name,
             detail,
-            {"violation_type": "guard", "rule": entry["rule_id"], "shadow": True},
+            {
+                "violation_type": "guard",
+                "block_reason": BlockReason.GUARD_DENIED.value,
+                "rule": entry["rule_id"],
+                "shadow": True,
+            },
         )
 
     def _guard_refusal(
@@ -6311,6 +6429,8 @@ class Airlock:
         """
         if callback is None:
             return
+        if callback_name == "on_blocked":
+            args = _with_identity(args)
         held = _HELD_CALLBACKS.get() if callback_name == "on_blocked" else None
         if held is not None and held.holding():
             held.hold(callback, args, kwargs)
@@ -6330,31 +6450,38 @@ class Airlock:
         """:func:`_drive` with the gates' ``on_blocked`` calls held until it ends."""
         held = _HeldCallbacks()
         token = _HELD_CALLBACKS.set(held)
+        outcome: list[_T] = []
         try:
-            return _drive(steps, held)
+            outcome.append(_drive(steps, held))
+            return outcome[0]
         finally:
             _HELD_CALLBACKS.reset(token)
-            self._release_held(held)
+            self._release_held(held, _final_block_reason(outcome[0] if outcome else None))
 
     async def _drive_held_async(self, steps: Generator[_ApprovalAsk, _ApproverOutcome, _T]) -> _T:
         """:func:`_drive_async` with the gates' ``on_blocked`` calls held until it ends."""
         held = _HeldCallbacks()
         token = _HELD_CALLBACKS.set(held)
+        outcome: list[_T] = []
         try:
-            return await _drive_async(steps, held)
+            outcome.append(await _drive_async(steps, held))
+            return outcome[0]
         finally:
             _HELD_CALLBACKS.reset(token)
-            self._release_held(held)
+            self._release_held(held, _final_block_reason(outcome[0] if outcome else None))
 
-    def _release_held(self, held: _HeldCallbacks) -> None:
+    def _release_held(self, held: _HeldCallbacks, final_reason: str | None = None) -> None:
         """Make the ``on_blocked`` calls held while ``_pre_execution`` ran, in order; a
-        shadowed refusal's carries ``info["shadow"] = True``. Called directly, never held
-        again (an outer call's buffer is not this call's)."""
+        shadowed refusal's carries ``info["shadow"] = True`` and its own block reason, the
+        others the block reason of the refusal the call returned (0.17.0). Called directly,
+        never held again (an outer call's buffer is not this call's)."""
         held.released = True
-        for callback, args, kwargs, shadow in held.calls:
-            self._invoke_callback_now(
-                callback, "on_blocked", *(_shadowed_info(args) if shadow else args), **kwargs
-            )
+        for callback, args, kwargs, shadow, shadow_reason in held.calls:
+            if shadow:
+                args = _with_block_reason(_shadowed_info(args), shadow_reason)
+            else:
+                args = _with_block_reason(args, final_reason)
+            self._invoke_callback_now(callback, "on_blocked", *args, **kwargs)
 
     def _record_shadow(
         self, func_name: str, context: AirlockContext[Any], entry: dict[str, Any]
@@ -6396,6 +6523,10 @@ class Airlock:
             or layer in _NEVER_SHADOWED_LAYERS
             or refusal.block_reason in _NEVER_SHADOWED_REASONS
             or refusal.rule_id in _NEVER_SHADOWED_RULES
+            or (
+                refusal.block_reason is BlockReason.GUARD_DENIED
+                and (refusal.rule_id or "").rsplit(":", 1)[-1] in _NEVER_SHADOWED_GUARD_RULES
+            )
             or refusal.metadata.get("policy") in _NEVER_SHADOWED_POLICIES
             or _undecidable(refusal)
             # A step-2 denial is raised before the escalation is weighed, so shadowing it
@@ -6406,7 +6537,8 @@ class Airlock:
         self._record_shadow(func_name, context, _shadow_entry(layer, refusal))
         held = _HELD_CALLBACKS.get()
         if held is not None:
-            held.shadow_since_mark()
+            reason = refusal.block_reason
+            held.shadow_since_mark(reason.value if reason is not None else None)
         context._refused_at = ""
         return True
 

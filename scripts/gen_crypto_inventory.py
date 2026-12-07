@@ -78,6 +78,14 @@ PURPOSE: dict[str, str] = {
         "development-only stub key), and, since 0.11.0, with ML-DSA-44/65/87 under a PKCS#8 "
         "private key, verifiable with the public key alone."
     ),
+    "agent_airlock.attest.keyring": (
+        "Signs and verifies receipts with Ed25519 (0.17.0), names each key by a SHA-256 of "
+        "its raw public key, and reads and writes PKCS#8 / SubjectPublicKeyInfo PEM keys for "
+        "a published JWKS."
+    ),
+    "agent_airlock.cli.attest": (
+        "Reads an Ed25519 public key from PEM for `airlock attest keys add`."
+    ),
     "agent_airlock.conformance.decision_log": (
         "Hash-chains decision records with SHA-256 and signs checkpoints of the chain head "
         "with HMAC-SHA-256 under the operator's checkpoint key."

@@ -163,7 +163,8 @@ absolute-link rule is an authoring rule.
   needs a one-line `PURPOSE` entry, and a stale entry fails too; a primitive outside its tables
   (a new `cryptography` module, an `hmac` digest it cannot read from the source) fails until the
   tables learn it. Run `--write` in the same PR. The gate checks that each line exists, not that
-  its wording is still true, so reword a purpose when a module's crypto changes.
+  its wording is still true, so reword a purpose when a module's crypto changes. A new crypto
+  module gets its `PURPOSE` line the same way (`attest.keyring` and `cli.attest` did in 0.17.0).
 - **`export_door_vectors.py`** (0.14.0) writes `conformance/door_vectors/v1/` from the
   ToolArgSinkGuard CVE fixtures: each fixture's guard configuration is hand-written in its
   `Spec`, copied from that fixture's `tests/cves/` test, and each fixture group maps to the

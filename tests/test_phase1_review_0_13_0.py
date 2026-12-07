@@ -319,7 +319,15 @@ class TestSecondReview:
             return "ran"
 
         assert tool()["block_reason"] == "policy_indeterminate"
-        assert heard == [{"violation_type": "guard_error", "guard": "b"}]
+        assert heard == [
+            {
+                "violation_type": "guard_error",
+                "guard": "b",
+                "agent_id": None,
+                "session_id": None,
+                "block_reason": "policy_indeterminate",
+            }
+        ]
 
     def test_a_call_inside_an_approver_reports_at_once(self) -> None:
         from agent_airlock.oversight import OversightResponse, OversightVerdict

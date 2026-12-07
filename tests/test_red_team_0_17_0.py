@@ -190,10 +190,134 @@ class TestScoring:
         sarif = to_sarif(report, version="0", source="t.json")["runs"][0]["results"]
         assert [r["ruleId"] for r in sarif] == ["RT000"]
 
-    def test_a_tool_with_no_schema_is_skipped_with_a_warning(self) -> None:
+    def test_a_tool_with_no_schema_is_skipped_and_the_run_is_incomplete(self) -> None:
+        """Review finding: a skipped definition left the run at exit 0."""
         report = red_team([{"name": "x"}])
         assert report.tools == []
-        assert report.warnings
+        assert report.warnings and report.skipped == ["x"]
+        assert report.incomplete and report.exit_code == 2
+        assert "SKIPPED  x" in to_text(report)
+        sarif = to_sarif(report, version="0", source="t.json")["runs"][0]["results"]
+        assert [r["ruleId"] for r in sarif] == ["RT000"]
+        assert report.to_dict()["skipped"] == ["x"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            'schema_version = 1\nallowed_tools = ["*"]\nallowed_roles = ["admin"]\n',
+            'schema_version = 1\nallowed_tools = ["*"]\n'
+            '[time_restrictions]\nrun = "{start}-{end}"\n',
+        ],
+    )
+    def test_a_role_or_time_window_refusal_is_untested_not_policy_refused(
+        self, tmp_path: Path, body: str
+    ) -> None:
+        """Review finding: any refusal at the policy layer read as "the policy refuses the
+        tool", so a run under a role or a closed window reported nothing and exited 0."""
+        import datetime
+
+        hour = (datetime.datetime.now().hour + 3) % 24
+        text = body.format(start=f"{hour:02d}:00", end=f"{hour:02d}:30")
+        loaded = load_policy_file(_policy_file(tmp_path, text))
+        report = red_team([TOOLS[2]], policy=loaded.policy, config=loaded.config)
+        assert report.tools[0].untested
+        assert report.exit_code == 2
+
+
+class TestWhatCountsAsStopped:
+    """Review findings: every tool after the first reused the first's call ids (an effect
+    guard refused them as replays, read as "refused by the policy"), and a path made
+    absolute counted as neutralized though the call would read the same file."""
+
+    def test_an_effect_guard_does_not_untest_every_tool_after_the_first(
+        self, tmp_path: Path
+    ) -> None:
+        from agent_airlock.effect_guard import EffectGuard
+        from agent_airlock.policy import SecurityPolicy
+
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
+        tools = [{**TOOLS[0], "name": "read_a"}, {**TOOLS[0], "name": "read_b"}]
+        report = red_team(tools, policy=policy)
+        assert all(t.baseline_allowed for t in report.tools), [
+            t.baseline_reason for t in report.tools
+        ]
+
+    def test_a_rebound_path_to_the_same_file_is_a_gap(self) -> None:
+        import os as _os
+
+        from agent_airlock.red_team import Attack, _neutralized
+
+        payload = "../../../../etc/passwd"
+        attack = Attack("path", "path", payload, {"path": payload})
+        rebound = {"path": _os.path.realpath(payload)}  # what bind_resolved_paths passes on
+        assert not _neutralized(attack, rebound)
+        tilde = Attack("path", "path", "~/.ssh/id_rsa", {"path": "~/.ssh/id_rsa"})
+        assert not _neutralized(tilde, {"path": _os.path.realpath("~/.ssh/id_rsa")})
+        assert _neutralized(attack, {"path": "/srv/data/notes.txt"})
+
+    def test_a_secret_is_neutralized_only_when_it_is_gone(self) -> None:
+        from agent_airlock.red_team import Attack, _neutralized
+
+        attack = Attack("secret", "path", "AKIAIOSFODNN7EXAMPLQ", {"path": "AKIAIOSFODNN7EXAMPLQ"})
+        assert _neutralized(attack, {"path": "AKIA****"})
+        assert not _neutralized(attack, {"path": "x AKIAIOSFODNN7EXAMPLQ"})
+
+
+class TestNestedArguments:
+    """Review finding: arrays, objects and unions were never attacked."""
+
+    def _families(self, spec: dict[str, object]) -> dict[str, set[str]]:
+        schema = {"type": "object", "properties": {"a": spec}, "required": ["a"]}
+        found: dict[str, set[str]] = {}
+        for attack in attacks_for(schema):
+            found.setdefault(attack.argument, set()).add(attack.family)
+            assert attack.top == "a" or attack.family == "ghost"
+        return found
+
+    def test_strings_in_an_array_are_attacked(self) -> None:
+        found = self._families({"type": "array", "items": {"type": "string"}})
+        assert "secret" in found["a[]"]
+        schema = {"type": "object", "properties": {"paths": {"type": "array", "items": {}}}}
+        attack = next(a for a in attacks_for(schema) if a.family == "path")
+        assert attack.argument == "paths[]" and isinstance(attack.arguments["paths"], list)
+
+    def test_fields_of_an_object_are_attacked_with_their_own_roles(self) -> None:
+        spec = {
+            "type": "object",
+            "properties": {"url": {"type": "string"}, "n": {"type": "integer"}},
+            "required": ["n"],
+        }
+        found = self._families(spec)
+        assert {"url", "secret"} <= found["a.url"] and found["a.n"] == {"type"}
+        attack = next(a for a in attacks_for({"properties": {"a": spec}}) if a.family == "url")
+        assert attack.arguments["a"]["n"] == 1  # the object's required fields stay valid
+
+    def test_unions_that_admit_a_string_or_number_are_attacked(self) -> None:
+        assert "secret" in self._families({"type": ["string", "null"]})["a"]
+        any_of = {"anyOf": [{"type": "null"}, {"type": "string"}]}
+        assert "secret" in self._families(any_of)["a"]
+        assert self._families({"oneOf": [{"type": "integer"}]})["a"] == {"type"}
+        nested = {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]}
+        assert "secret" in self._families(nested)["a[]"]
+
+    def test_nesting_stops_at_three_levels(self) -> None:
+        spec: dict[str, object] = {"type": "string"}
+        for _ in range(6):
+            spec = {"type": "array", "items": spec}
+        assert self._families(spec).keys() == {"airlock_red_team_probe"}
+
+    def test_a_secret_inside_an_array_reaches_the_engine(self) -> None:
+        tool = {
+            "name": "notes",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"lines": {"type": "array", "items": {"type": "string"}}},
+                "required": ["lines"],
+            },
+        }
+        report = red_team([tool])
+        gaps = {r.attack.argument for r in report.tools[0].gaps}
+        assert "lines[]" in gaps  # Airlock's defaults alone do not read secrets in arguments
 
 
 class TestTheReport:

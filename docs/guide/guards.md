@@ -57,7 +57,10 @@ audit and decision records as `rule_id` = `<binding id>:<rule>`.
 | `mode` | `"enforce"` | `"shadow"` records what it would refuse and lets the call run ([Shadow mode](shadow-mode.md)) |
 
 A bare guard in `guards=` is bound with the defaults. Two bindings may not share an id.
-Bindings run in order and the first refusal wins (block reason `guard_denied`).
+Bindings run in order and the first refusal wins (block reason `guard_denied`). A guard
+with its own tool filter (an `applies_to` method, as `MemoryWriteGate` and `AP2MandateGuard`
+have) bound to a tool name, not a glob, that its filter misses raises `ValueError` when the
+binding is built: it would check nothing there.
 
 ## A guard that cannot decide
 

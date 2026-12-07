@@ -97,6 +97,11 @@ class TestEnforcing:
             ("https://evil.test/api.example.com", "deny"),
             ("ftp://api.example.com/", "deny"),
             ("api.example.com", "deny"),
+            # Review finding: Python reads these as api.example.com, a WHATWG client
+            # (Node, a browser) connects to evil.test.
+            ("https://evil.test\\@api.example.com/", "deny"),
+            ("https://evil.test%5C@api.example.com/", "deny"),
+            ("https://user@api.example.com/", "deny"),
         ],
     )
     def test_allow_hosts(self, tmp_path: Path, url: str, decision: str) -> None:

@@ -46,6 +46,43 @@ class TestCheckedFacts:
         json.dumps(facts)
 
 
+class TestFactsFromEveryValue:
+    """Review findings: only top-level strings were read, so a path in a list, a dict or a
+    Path object gave ``paths == []``, which ``paths.all(...)`` accepts."""
+
+    def test_nested_values_and_path_objects(self) -> None:
+        from urllib.parse import urlsplit
+
+        facts = checked_facts(
+            _call(
+                path=Path("/etc/passwd"),
+                files=["/etc/hosts"],
+                opts={"file": "/etc/shells"},
+                url=["http://169.254.169.254/latest/"],
+                link=urlsplit("gopher://127.0.0.1:6379/_x"),
+            )
+        )
+        assert {os.path.realpath(p) for p in ("/etc/passwd", "/etc/hosts", "/etc/shells")} <= set(
+            facts["paths"]
+        )
+        assert facts["hosts"] == ["169.254.169.254"]
+        assert facts["schemes"] == ["gopher", "http"]
+
+    @pytest.mark.parametrize(
+        "url", ["https://evil.test\\@api.example.com/", "https://u:p@api.example.com/"]
+    )
+    def test_a_url_parsers_read_differently_refuses_the_call(self, url: str) -> None:
+        from agent_airlock.policy_engines import CelEvaluator
+
+        guard = ExternalPolicyGuard(CelEvaluator('hosts.all(h, h == "api.example.com")'))
+        assert guard.check_call(_call(url=url)).rule == "policy_unevaluable"
+
+    def test_a_declared_url_that_is_not_one_refuses(self) -> None:
+        call = GuardCall(tool="t", arguments={"target": "api.example.com"}, roles={"target": "url"})
+        with pytest.raises(ValueError):
+            checked_facts(call)
+
+
 class TestCel:
     guard = ExternalPolicyGuard(
         CelEvaluator('tool == "read_file" && paths.all(p, p.startsWith("/srv/"))')

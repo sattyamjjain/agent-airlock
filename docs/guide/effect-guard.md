@@ -37,6 +37,10 @@ adapter's `tool_use.id` (through `agent_airlock.context.tool_call_scope`, which 
 can use), or the `tool_call_id` / `function_call_id` of a framework call-context object the
 tool receives (PydanticAI's `RunContext`, the OpenAI Agents SDK's and Google ADK's
 `ToolContext`; only an object whose class the framework's installed distribution defines).
+A pydantic model among the arguments never names the call, since pydantic builds models
+from the model's JSON: only the run wrapper can. A guarded call takes the scope's id for
+itself, so a guarded call the tool makes inside it does not inherit that id (an effect
+guard would read it as reused).
 
 1. Before the tool runs, the call is recorded `pending`. This is the last step before
    execution, after every other gate.

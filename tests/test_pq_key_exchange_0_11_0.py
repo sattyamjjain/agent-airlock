@@ -193,6 +193,10 @@ class TestAnythingElseIsRefused:
             "violation_type": "pq_key_exchange_required",
             "policy": "SecurityPolicy",
             "declared_key_exchange": "X25519",
+            # 0.17.0: every on_blocked info names the caller and the block reason.
+            "agent_id": None,
+            "session_id": None,
+            "block_reason": "policy_violation",
         }
 
     def test_a_long_declared_name_is_cut(self) -> None:

@@ -323,6 +323,14 @@ class AirlockConfig:
 
         self._validate_call_time_checks()
         self._validate_output_trust_guard()
+        if self.audit_backup_count != 5 and self.audit_max_bytes is None:
+            # 0.17.0: a backup count rotates nothing on its own; say so rather than ignore it.
+            warnings.warn(
+                "audit_backup_count is applied only with audit_max_bytes; set both to rotate "
+                "the audit log",
+                UserWarning,
+                stacklevel=2,
+            )
         self.known_secrets = _str_tuple("known_secrets", self.known_secrets)
         self.known_secret_env = _str_tuple("known_secret_env", self.known_secret_env)
         self._warn_on_settings_not_applied()

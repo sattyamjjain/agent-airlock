@@ -104,6 +104,11 @@ src/agent_airlock/
 │                      spellings, `;` path parameters when asked); imports nothing, shared
 │                      by `network.py` (step 5), `mcp_spec/oidc_publish_window_guard.py` and
 │                      `mcp_spec/oauth.py`
+├── _url_host.py       `http_host` (0.17.0): an http(s) URL's host, read only where Python and
+│                      WHATWG parsers agree (`UnreadableURL` on `\`, `%5c`, userinfo,
+│                      whitespace or no `//` in the authority); imports nothing, shared by
+│                      `doors/contract.py` (`allow_hosts`), `policy_engines.py` and
+│                      `egress_volume_guard.py`
 ├── _text_fold.py      `_lenient_forms` / `_visible` (V0.10.39): text as a lenient reader sees
 │                      it (NFKC, invisibles dropped or spaced); imports nothing, shared by
 │                      `tool_output_trust_guard.py` and `mcp_spec/oauth_state_entropy_guard.py`
@@ -414,7 +419,10 @@ src/agent_airlock/
      each `GuardBinding` whose `tools` fnmatch the call runs `check_call(GuardCall)` in
      order; the first enforcing refusal is `guard_denied` (`rule_id` `<id>:<rule>`, also in
      the decision record through `_refusal_rule`); its `message` reaches the model, its
-     `detail` only the log and `on_blocked`. A guard that raises or returns no
+     `detail` only the log and `on_blocked`. A `GuardBinding` naming a literal tool (no
+     wildcard) that its guard's own `applies_to` filter misses raises `ValueError` when built.
+     A policy-file reload carries unchanged bindings across (`SecurityPolicy._with_guards_of`);
+     a guard may define `settings_key()` for that comparison (`QuarantineGuard` does). A guard that raises or returns no
      `GuardResult` (a coroutine is closed) refuses as `policy_indeterminate`
      (`guard_error:<id>`) when its binding enforces, whatever the policy's mode; a shadow
      binding, or an adapted guard configured `mode="warn"`, records a shadow refusal
@@ -602,6 +610,15 @@ configured to warn (`ToolArgSinkGuard`, `SequenceGuard`, `ActionContradictionGat
 violation in warn mode for this. The entries reach the
 audit record (`shadow_refusals`, through `_attribution`) and the decision entry
 (`verdict: "warn"`).
+
+**`on_blocked` info** (0.17.0): `_safe_invoke_callback` adds the caller's `agent_id` and
+`session_id` (`_with_identity`, from the call's context the wrapper's `_identity_scope`
+cell holds) to every info dict, and `_release_held` adds `block_reason` (a shadowed
+refusal's own, else that of the refusal `_pre_execution` returned); a result refused after
+the tool ran calls `on_blocked` with `after_run: True`. `_identity_scope` also takes the
+framework call id `tool_call_scope` set and clears the scope for the call's duration, so a
+guarded call inside the tool does not inherit it. A quarantine (`_NEVER_SHADOWED_GUARD_RULES`)
+is enforced under shadow mode.
 
 **Attribution** (0.12.0): `Airlock._attribution(context)` builds four fields every
 `audit_logger.log(` call site passes and `_decision_details` mirrors (each only when set, so a

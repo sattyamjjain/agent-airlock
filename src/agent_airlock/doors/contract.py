@@ -39,10 +39,10 @@ import types
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Union
-from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
 
+from .._url_host import UnreadableURL, http_host
 from ..exceptions import AirlockError
 from ..roles import ROLES
 
@@ -595,12 +595,16 @@ def _check_extension(tool: str, where: str, extension: Any, role: Any) -> None:
 
 
 def _host_allowed(value: Any, hosts: list[str]) -> bool:
-    """Whether ``value`` is an http(s) URL whose host is one of ``hosts``."""
+    """Whether ``value`` is an http(s) URL whose host is one of ``hosts``, read as every
+    common parser reads it (``_url_host.http_host``: a backslash or user information in
+    the authority is refused, since a WHATWG client would connect elsewhere)."""
     if not isinstance(value, str):
         return False
-    parts = urlsplit(value.strip())
-    host = (parts.hostname or "").rstrip(".").lower()
-    if parts.scheme.lower() not in ("http", "https") or not host:
+    try:
+        host = http_host(value)
+    except UnreadableURL:
+        return False
+    if host is None:
         return False
     for allowed in hosts:
         allowed = allowed.rstrip(".").lower()

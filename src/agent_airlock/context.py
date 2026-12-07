@@ -400,6 +400,15 @@ def framework_call_id() -> str | None:
     return _FRAMEWORK_CALL_ID.get()
 
 
+def _clear_framework_call_id() -> Token[str | None]:
+    """Clear the scope's id (``@Airlock`` does, once it has taken it for its own call)."""
+    return _FRAMEWORK_CALL_ID.set(None)
+
+
+def _restore_framework_call_id(token: Token[str | None]) -> None:
+    _FRAMEWORK_CALL_ID.reset(token)
+
+
 def get_current_context() -> AirlockContext[Any] | None:
     """Get the current Airlock context.
 

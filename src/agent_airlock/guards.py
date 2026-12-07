@@ -647,6 +647,16 @@ class GuardBinding:
         ):
             raise TypeError("GuardBinding.tools must be a non-empty list or tuple of str")
         object.__setattr__(self, "tools", tuple(tools))
+        # A guard with its own tool filter (MemoryWriteGate, AP2MandateGuard) bound to a
+        # tool name that filter misses would check nothing there: say so (0.17.0).
+        own = getattr(original, "applies_to", None)
+        if callable(own):
+            missed = [t for t in tools if not any(c in t for c in "*?[") and not own(t)]
+            if missed:
+                raise ValueError(
+                    f"GuardBinding {ident!r}: the guard's own tool filter never matches "
+                    f"{missed}, so it would check nothing there; set the guard's tools too"
+                )
         if self.mode not in ("enforce", "shadow"):
             raise ValueError(f"GuardBinding.mode must be 'enforce' or 'shadow', not {self.mode!r}")
 

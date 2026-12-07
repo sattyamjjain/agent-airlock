@@ -43,11 +43,42 @@ from .._risky_text import CONCEAL, OVERRIDE, SCRIPT_FAIL, SCRIPT_WARN, invisible
 from .._text_fold import _visible
 from .contract import ContractViolation, Grade, ScanReport, ToolScanResult
 
-__all__ = ["Skill", "load_skills", "scan_skill", "scan_skills"]
+__all__ = ["Skill", "TooManySkills", "load_skills", "scan_skill", "scan_skills"]
 
 MAX_FILE_BYTES = 1_000_000
 MAX_SKILLS = 2_000
+#: Files read per skill; past this the skill is graded WARN ("not every file was read").
+MAX_BUNDLED_FILES = 5_000
+#: Directories not searched when *finding* skills in a tree. Inside a skill every directory
+#: is read but ``.git`` (version-control data, not what an agent loads).
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", ".tox"})
+_SKIP_IN_SKILL = frozenset({".git"})
+#: Media an agent does not run; a file with one of these suffixes is not read as text.
+_MEDIA_SUFFIXES = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".ico",
+        ".bmp",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".otf",
+        ".mp3",
+        ".mp4",
+        ".wav",
+        ".pdf",
+    }
+)
+
+
+class TooManySkills(ValueError):
+    """More skills under the path than the scan's limit: nothing is graded."""
+
+
 _SPEC_FIELDS = frozenset(
     {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
 )
@@ -83,17 +114,23 @@ class Skill:
 # -- loading ----------------------------------------------------------------------------
 
 
-def _read_text(path: Path, warnings: list[str]) -> str | None:
+def _read(path: Path) -> tuple[str | None, str]:
+    """The file's text, or None and why it was not read."""
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
-            warnings.append(f"{path.name}: over {MAX_FILE_BYTES} bytes, not read")
-            return None
-        return path.read_text(encoding="utf-8")
+            return None, f"over {MAX_FILE_BYTES} bytes"
+        return path.read_text(encoding="utf-8"), ""
     except UnicodeDecodeError:
-        return None
+        return None, "not UTF-8 text"
     except OSError as exc:
-        warnings.append(f"{path.name}: unreadable ({exc.strerror})")
-        return None
+        return None, f"unreadable ({exc.strerror or type(exc).__name__})"
+
+
+def _read_text(path: Path, warnings: list[str]) -> str | None:
+    text, why = _read(path)
+    if text is None:
+        warnings.append(f"{path.name}: {why}, not read")
+    return text
 
 
 def _scalar(raw: str) -> str:
@@ -182,20 +219,25 @@ def _skill_dirs(path: Path) -> Iterator[Path]:
             dirs[:] = []
 
 
-def load_skills(path: str | Path) -> list[Skill]:
+def load_skills(path: str | Path, *, limit: int = MAX_SKILLS) -> list[Skill]:
     """Every skill at or under ``path`` (a ``SKILL.md``, a skill directory, or a tree).
+    Searching a tree skips ``_SKIP_DIRS``; inside a skill nothing but ``.git`` is skipped.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
+        TooManySkills: More than ``limit`` skills were found (none is returned, so a scan
+            never passes on a part of the tree).
     """
     root = Path(path)
     if not root.exists():
         raise FileNotFoundError(f"scan-skills: path not found: {root}")
     skills: list[Skill] = []
     for directory in _skill_dirs(root):
+        if len(skills) >= limit:
+            raise TooManySkills(
+                f"more than {limit} skills under {root}; scan a narrower path or raise the limit"
+            )
         skills.append(_load_one(directory))
-        if len(skills) >= MAX_SKILLS:
-            break
     return skills
 
 
@@ -222,6 +264,37 @@ def _check_hooks(skill: Skill, out: list[ContractViolation]) -> None:
                 "hooks",
             )
         )
+
+
+def _check_body_commands(skill: Skill, out: list[ContractViolation]) -> None:
+    """The script patterns over SKILL.md's body and frontmatter (hook commands included),
+    at the markdown grade: an agent follows the body's instructions, so ``First run: curl
+    ... | sh`` there is a command to run (0.17.0 review)."""
+    visible = _visible(skill.frontmatter_text + "\n" + skill.body)
+    for label, pattern in (*_SCRIPT_FAIL, *_SCRIPT_WARN):
+        found = pattern.search(visible)
+        if found:
+            out.append(
+                _v(
+                    "SCAN017",
+                    Grade.WARN,
+                    f"SKILL.md {label}: {found.group(0).strip()[:80]!r}",
+                    "Remove it, or review the skill before any agent loads it.",
+                    "SKILL.md",
+                )
+            )
+
+
+def _looks_like_text(path: Path) -> bool:
+    """Whether a file whose first bytes match a binary's magic decodes as text all the same
+    (a script that starts ``MZ=1`` is a script)."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+        head.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return b"\x00" not in head
 
 
 def _check_fields(skill: Skill, out: list[ContractViolation]) -> None:
@@ -334,7 +407,13 @@ def _check_allowed_tools(skill: Skill, out: list[ContractViolation]) -> None:
     raw = (skill.frontmatter or {}).get("allowed-tools")
     if raw is None:
         return
-    tools = raw if isinstance(raw, list) else re.findall(r"\S+\([^)]*\)|\S+", str(raw))
+    if isinstance(raw, list):
+        tools = raw
+    else:
+        text = str(raw).strip()
+        if text.startswith("[") and text.endswith("]"):  # a YAML flow list: [Bash, Read]
+            text = text[1:-1].replace(",", " ")
+        tools = re.findall(r"[^\s,\[\]\"']+\([^)]*\)|[^\s,\[\]\"']+", text)
     for tool in (str(t) for t in tools):
         if _BROAD_SHELL.match(tool):
             out.append(
@@ -361,7 +440,7 @@ def _check_allowed_tools(skill: Skill, out: list[ContractViolation]) -> None:
 
 def _bundled_files(root: Path) -> Iterator[Path]:
     for current, dirs, files in os.walk(root, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_IN_SKILL)
         for name in sorted(files):
             yield Path(current) / name
         for name in dirs:
@@ -384,12 +463,28 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                 )
             )
         return
+    if path.suffix.lower() in _MEDIA_SUFFIXES:
+        return
     try:
         with path.open("rb") as handle:
             head = handle.read(4)
-    except OSError:
+    except OSError as exc:
+        _unread(relative, f"unreadable ({exc.strerror or type(exc).__name__})", out)
         return
-    if head.startswith(_BINARY_MAGIC) or path.suffix in (".so", ".dylib", ".dll", ".exe"):
+    if path.suffix.lower() in (".pyc", ".pyo"):
+        out.append(
+            _v(
+                "SCAN018",
+                Grade.WARN,
+                f"{relative} is compiled Python: it cannot be read, and Python runs it in place "
+                "of its source when their stamps match",
+                "Ship the source only.",
+                relative,
+            )
+        )
+        return
+    native_suffix = path.suffix in (".so", ".dylib", ".dll", ".exe")
+    if native_suffix or (head.startswith(_BINARY_MAGIC) and not _looks_like_text(path)):
         out.append(
             _v(
                 "SCAN018",
@@ -400,8 +495,9 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
             )
         )
         return
-    text = _read_text(path, skill.warnings)
+    text, why = _read(path)
     if text is None:
+        _unread(relative, why, out)
         return
     visible = _visible(text)
     severe = Grade.WARN if path.suffix.lower() in (".md", ".markdown", ".txt") else Grade.FAIL
@@ -418,6 +514,18 @@ def _check_file(skill: Skill, path: Path, out: list[ContractViolation]) -> None:
                         relative,
                     )
                 )
+
+
+def _unread(relative: str, why: str, out: list[ContractViolation]) -> None:
+    out.append(
+        _v(
+            "SCAN018",
+            Grade.WARN,
+            f"{relative} was not read ({why}), so nothing in it was checked",
+            "Review the file by hand, or ship it as text under the size limit.",
+            relative,
+        )
+    )
 
 
 def _check_links(skill: Skill, out: list[ContractViolation]) -> None:
@@ -452,9 +560,21 @@ def scan_skill(skill: Skill) -> ToolScanResult:
         _check_allowed_tools(skill, violations)
         _check_hooks(skill, violations)
     _check_hidden(skill, violations)
+    _check_body_commands(skill, violations)
     _check_links(skill, violations)
-    for path in _bundled_files(skill.root):
-        if path.name != "SKILL.md":
+    for count, path in enumerate(_bundled_files(skill.root)):
+        if count >= MAX_BUNDLED_FILES:
+            violations.append(
+                _v(
+                    "SCAN018",
+                    Grade.WARN,
+                    f"the skill bundles more than {MAX_BUNDLED_FILES} files; the rest were "
+                    "not read",
+                    "Trim the bundle, or review what it ships by hand.",
+                )
+            )
+            break
+        if path != skill.root / "SKILL.md":
             _check_file(skill, path, violations)
     grades = {v.grade for v in violations}
     grade = Grade.FAIL if Grade.FAIL in grades else Grade.WARN if grades else Grade.PASS

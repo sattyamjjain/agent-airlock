@@ -226,11 +226,14 @@ $ airlock attest keys revoke --jwks jwks.json --kid ed25519:...
 
 `receipt verify --jwks` accepts a receipt only when its key is published, not revoked, and
 was valid at the receipt's own timestamp (`nbf` and `exp` on the key, seconds since the
-epoch). To rotate, publish the next key and give the old one an `exp`: receipts it signed
-before then still verify, and one it signs claiming a later time does not. Revoking a key
-refuses every receipt under it, whatever its time. A JWKS key that is not Ed25519, or whose
-`kid` does not match its key, is an error rather than skipped. The keyid is derived from the
-public key (`ed25519:<16 hex>`). Needs `agent-airlock[crypto]`.
+epoch). To rotate, publish the next key and give the old one an `exp` (`--not-after` when
+you add it, or in the JWKS by hand): receipts it signed before then still verify, and one
+it signs claiming a later time does not. `keys add` refuses a key the JWKS already holds
+(exit 2), since adding it again could clear its revocation. Revoking a key refuses every
+receipt under it, whatever its time. A JWKS key that is not Ed25519, whose `kid` does not
+match its key or is listed twice, whose `revoked` is not `true` or `false`, or whose `nbf`
+or `exp` is not a finite number is an error rather than skipped. The keyid is derived from
+the public key (`ed25519:<16 hex>`). Needs `agent-airlock[crypto]`.
 
 What it cannot do: a receipt's timestamp is the signer's claim, so a key stolen before its
 `exp` can still sign receipts dated inside the window. Revoke a key you think is exposed.

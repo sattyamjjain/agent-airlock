@@ -5,13 +5,23 @@ with it. What makes this more than a pass-through is what the policy is handed: 
 model's raw argument strings, which a policy would have to parse (and could parse
 differently from the tool), but **checked facts**, normalised by Airlock first:
 
-- ``paths``: every path argument (``x-airlock-role: path``, or named like one) expanded and
+- ``paths``: every path value (in an argument with ``x-airlock-role: path``, or under a
+  name like one, nested values, lists and ``os.PathLike`` objects included) expanded and
   resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
-  ``/etc/passwd``;
-- ``hosts``: the lower-cased host of every http(s) URL argument, so a policy compares hosts,
-  not URL strings;
+  ``/etc/passwd``. A relative path resolves against this process's working directory: a
+  door that knows the agent's directory anchors it first;
+- ``hosts``: the lower-cased host of every http(s) URL anywhere in the arguments (URL
+  objects too), read as every common parser reads it (``_url_host``), so a policy compares
+  hosts, not URL strings;
+- ``schemes``: the scheme of every URL-shaped value (``file``, ``gopher``, ``https``), so a
+  policy can refuse what is not web;
 - ``tool``, ``agent_id``, ``session_id``, ``roles`` (argument name to role), and
   ``arguments`` (JSON-safe; anything else as its ``str``).
+
+A value Airlock cannot normalise (a URL whose host parsers read differently, input nested
+too deep) makes the facts unbuildable, and the call is refused: a rule such as
+``paths.all(p, p.startsWith("/srv/"))`` is true of an empty list, so a fact dropped would
+be a fact allowed.
 
 :class:`ExternalPolicyGuard` runs one evaluator at step 2.78 and refuses unless it allows.
 An evaluator that raises, returns something other than an allow, or cannot reach its
@@ -35,8 +45,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
-from urllib.parse import urlsplit
 
+from ._arg_walk import iter_argument_values, path_text, url_text
+from ._url_host import UnreadableURL, http_host, scheme_of
 from .guards import GuardCall, GuardResult
 
 __all__ = [
@@ -49,7 +60,6 @@ __all__ = [
 ]
 
 _PATH_NAME = re.compile(r"(path|file|dir|folder|filename)", re.I)
-_URL_NAME = re.compile(r"(url|uri|endpoint|href|link|webhook)", re.I)
 
 
 def _plain(value: Any, depth: int = 0) -> Any:
@@ -66,29 +76,45 @@ def _plain(value: Any, depth: int = 0) -> Any:
 
 def checked_facts(call: GuardCall) -> dict[str, Any]:
     """What a policy decides on: the call's tool, caller and arguments, with paths resolved
-    and URL hosts parsed (see the module docstring)."""
+    and URL hosts parsed (see the module docstring).
+
+    Raises:
+        UnreadableURL: A URL whose host cannot be read the way a client would read it.
+        ArgumentNestingError: Input nested too deep, or holding itself.
+    """
     arguments = {str(getattr(k, "key", k)): v for k, v in call.arguments.items()}
     roles = {str(k): str(v) for k, v in call.roles.items()}
     paths: list[str] = []
     hosts: list[str] = []
-    for name, value in arguments.items():
-        if not isinstance(value, str) or not value:
+    schemes: list[str] = []
+    for leaf in iter_argument_values(call.arguments):
+        value = leaf.value
+        role = roles.get(leaf.argument)
+        url = url_text(value) if not isinstance(value, str) else value
+        if isinstance(url, str) and url:
+            scheme = scheme_of(url) if "://" in url or url_text(value) is not None else None
+            if scheme is not None:
+                schemes.append(scheme)
+                host = http_host(url)
+                if host is not None:
+                    hosts.append(host)
+                continue
+        path = value if isinstance(value, str) else path_text(value)
+        if not path:
             continue
-        role = roles.get(name)
-        if role == "path" or (role is None and _PATH_NAME.search(name)):
-            paths.append(os.path.realpath(os.path.expanduser(value)))
-        if role == "url" or (role is None and _URL_NAME.search(name)):
-            parts = urlsplit(value.strip())
-            if parts.scheme.lower() in ("http", "https") and parts.hostname:
-                hosts.append(parts.hostname.rstrip(".").lower())
+        if role == "path" or (role is None and _PATH_NAME.search(leaf.key)):
+            paths.append(os.path.realpath(os.path.expanduser(path)))
+        elif role == "url":
+            raise UnreadableURL(f"{leaf.path} is declared a URL but is not one Airlock can read")
     return {
         "tool": call.tool,
         "agent_id": call.agent_id,
         "session_id": call.session_id,
         "roles": roles,
         "arguments": _plain(arguments),
-        "paths": paths,
-        "hosts": hosts,
+        "paths": sorted(set(paths)),
+        "hosts": sorted(set(hosts)),
+        "schemes": sorted(set(schemes)),
     }
 
 

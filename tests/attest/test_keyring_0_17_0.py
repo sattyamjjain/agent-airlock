@@ -127,3 +127,36 @@ def test_the_cli_publishes_signs_verifies_and_revokes(
     assert cli.main(["keys", "revoke", "--jwks", str(jwks), "--kid", kid]) == 0
     assert cli.main(["receipt", "verify", str(receipt), "--jwks", str(jwks)]) == 1
     assert "revoked" in capsys.readouterr().err
+    # Review finding: adding the key again replaced its entry and cleared the revocation.
+    assert cli.main(["keys", "add", "--jwks", str(jwks), "--public", str(public)]) != 0
+    assert json.loads(jwks.read_text())["keys"][0]["revoked"] is True
+    assert cli.main(["receipt", "verify", str(receipt), "--jwks", str(jwks)]) == 1
+
+
+class TestAmbiguousSetsAreErrors:
+    """Review findings: a duplicate kid let the last entry win (a revoked copy could be
+    overridden), ``"revoked": "true"`` read as not revoked, and NaN disabled expiry."""
+
+    def test_a_kid_listed_twice(self, keys: tuple[Ed25519Signer, Ed25519Signer]) -> None:
+        jwk = keys[0].to_jwk()
+        with pytest.raises(AttestationKeyError, match="listed twice"):
+            Keyring.from_jwks({"keys": [jwk | {"revoked": True}, jwk]})
+
+    @pytest.mark.parametrize("value", ["true", 1, None])
+    def test_revoked_must_be_a_boolean(
+        self, keys: tuple[Ed25519Signer, Ed25519Signer], value: object
+    ) -> None:
+        with pytest.raises(AttestationKeyError, match="true or false"):
+            Keyring.from_jwks({"keys": [keys[0].to_jwk() | {"revoked": value}]})
+
+    def test_a_window_that_is_not_finite(self, keys: tuple[Ed25519Signer, Ed25519Signer]) -> None:
+        document = {"keys": [keys[0].to_jwk() | {"exp": float("nan")}]}
+        with pytest.raises(AttestationKeyError, match="finite"):
+            Keyring.from_jwks(document)
+
+    def test_with_entry_refuses_a_published_key(
+        self, keys: tuple[Ed25519Signer, Ed25519Signer]
+    ) -> None:
+        ring = Keyring([KeyEntry(keys[0])]).revoked(keys[0].keyid)
+        with pytest.raises(AttestationKeyError, match="already published"):
+            ring.with_entry(KeyEntry(keys[0]))

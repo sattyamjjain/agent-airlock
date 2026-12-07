@@ -87,3 +87,43 @@ class TestPinning:
         with pinned_resolution(decision) as ips:
             assert ips == ("93.184.215.14",)
             assert {i[4][0] for i in socket.getaddrinfo("example.org", 443)} == {"93.184.215.14"}
+
+
+class TestAsyncioAndTheAirgap:
+    """Review findings: asyncio's loop lookup ran unpinned in an executor thread, and a
+    first pin opened inside an airgap was removed when the airgap closed, for good."""
+
+    def test_an_asyncio_lookup_is_pinned(self) -> None:
+        import asyncio
+
+        async def lookup() -> set[str]:
+            loop = asyncio.get_running_loop()
+            with pinned_resolution(_Decision(True, "pin.airlock.invalid", ("192.0.2.9",))):
+                infos = await loop.getaddrinfo("pin.airlock.invalid", 80)
+            return {info[4][0] for info in infos}
+
+        assert asyncio.run(lookup()) == {"192.0.2.9"}
+
+    def test_a_pin_opened_inside_an_airgap_survives_the_airgap(self) -> None:
+        from agent_airlock.network import NetworkPolicy, network_airgap
+
+        decision = _Decision(True, "pin2.airlock.invalid", ("192.0.2.10",))
+        policy = NetworkPolicy(allow_egress=True, block_private_ips=False)
+        with network_airgap(policy), pinned_resolution(decision):
+            inside = {i[4][0] for i in socket.getaddrinfo("pin2.airlock.invalid", 80)}
+        with pinned_resolution(decision):
+            after = {i[4][0] for i in socket.getaddrinfo("pin2.airlock.invalid", 80)}
+        assert inside == after == {"192.0.2.10"}
+
+    def test_the_airgap_still_checks_a_pinned_answer(self) -> None:
+        from agent_airlock.network import NetworkBlockedError, NetworkPolicy, network_airgap
+
+        decision = _Decision(True, "pin3.airlock.invalid", ("10.0.0.5",))
+        policy = NetworkPolicy(
+            allow_egress=True, allowed_hosts=["pin3.airlock.invalid"], block_private_ips=True
+        )
+        with pinned_resolution(decision), network_airgap(policy):
+            infos = socket.getaddrinfo("pin3.airlock.invalid", 80)
+            assert {i[4][0] for i in infos} == {"10.0.0.5"}
+            with pytest.raises((NetworkBlockedError, OSError)):
+                socket.create_connection(("pin3.airlock.invalid", 80), timeout=1)

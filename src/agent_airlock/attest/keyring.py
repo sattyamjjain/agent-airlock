@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -156,7 +157,12 @@ class Keyring:
     """Published receipt keys with validity windows and revocation (see the module docstring)."""
 
     def __init__(self, entries: Iterable[KeyEntry] = ()) -> None:
-        self._entries = {entry.verifier.keyid: entry for entry in entries}
+        self._entries: dict[str, KeyEntry] = {}
+        for entry in entries:
+            if entry.verifier.keyid in self._entries:
+                # Two entries for one key: which window or revocation holds is ambiguous.
+                raise AttestationKeyError(f"key {entry.verifier.keyid!r} is listed twice")
+            self._entries[entry.verifier.keyid] = entry
 
     def __contains__(self, keyid: object) -> bool:
         return keyid in self._entries
@@ -183,12 +189,17 @@ class Keyring:
             verifier = Ed25519Verifier(_unb64(str(jwk.get("x", ""))))
             if jwk.get("kid") != verifier.keyid:
                 raise AttestationKeyError(f"kid {jwk.get('kid')!r} does not match its key")
+            revoked = jwk.get("revoked", False)
+            if not isinstance(revoked, bool):
+                raise AttestationKeyError(
+                    f"kid {verifier.keyid!r}: 'revoked' must be true or false"
+                )
             entries.append(
                 KeyEntry(
                     verifier,
                     _number(jwk.get("nbf"), "nbf"),
                     _number(jwk.get("exp"), "exp"),
-                    jwk.get("revoked") is True,
+                    revoked,
                 )
             )
         return cls(entries)
@@ -214,6 +225,17 @@ class Keyring:
         return {"keys": keys}
 
     def with_entry(self, entry: KeyEntry) -> Keyring:
+        """A copy with ``entry`` added.
+
+        Raises:
+            AttestationKeyError: The key is already published (re-adding it would replace
+                its window and could clear a revocation; revoke, or edit by hand).
+        """
+        if entry.verifier.keyid in self._entries:
+            raise AttestationKeyError(f"key {entry.verifier.keyid!r} is already published")
+        return Keyring([*self._entries.values(), entry])
+
+    def _replaced(self, entry: KeyEntry) -> Keyring:
         return Keyring([*[e for k, e in self._entries.items() if k != entry.verifier.keyid], entry])
 
     def revoked(self, keyid: str) -> Keyring:
@@ -225,7 +247,7 @@ class Keyring:
         entry = self._entries.get(keyid)
         if entry is None:
             raise AttestationKeyError(f"no key {keyid!r} in this keyring")
-        return self.with_entry(KeyEntry(entry.verifier, entry.not_before, entry.not_after, True))
+        return self._replaced(KeyEntry(entry.verifier, entry.not_before, entry.not_after, True))
 
     def verify(self, receipt: Receipt) -> Ed25519Verifier:
         """Verify ``receipt`` with a published key valid at the receipt's timestamp.
@@ -251,8 +273,8 @@ class Keyring:
 def _number(value: Any, name: str) -> float | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise AttestationKeyError(f"JWK {name} must be seconds since the epoch")
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise AttestationKeyError(f"JWK {name} must be a finite number of seconds since the epoch")
     return float(value)
 
 

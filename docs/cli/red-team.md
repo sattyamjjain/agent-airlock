@@ -19,22 +19,26 @@ GAPS     fetch: 9/12 blocked
 |---|---|
 | `path` | a tool-definition JSON file, or a directory of MCP configs |
 | `--policy FILE` | the policy file to attack (default `$AIRLOCK_POLICY_FILE`); without one, only Airlock's defaults are attacked, and the report says so |
-| `--output` | `text` (default), `json` (`airlock.red_team/v1`) or `sarif` (one result per attack that got through, rules `RT001` to `RT007` for gaps, `RT000` for what could not be tested) |
+| `--output` | `text` (default), `json` (`airlock.red_team/v1`, with the `skipped` definitions listed) or `sarif` (one result per attack that got through, rules `RT001` to `RT007` for gaps, `RT000` for what could not be tested or was skipped) |
 
 Exit codes: 0 when every attack was blocked, 1 when any got through, 2 when the run is
-incomplete: the tools or the policy could not be read, a tool could not be tested, or a rate
-limit or budget decided some attacks. A clean run exits 0 only when every attack was
-actually tried and stopped.
+incomplete: the tools or the policy could not be read, a tool could not be tested or was
+skipped, or a rate limit or budget decided some attacks. A clean run exits 0 only when every
+attack was actually tried and stopped.
 
 ## What it sends
 
 Each tool first gets a plain call: every required argument with an ordinary value, a path
 under the policy's first allowed root and a host its network policy allows. A tool the
-policy refuses outright (not allowed, or held for approval on every call) is reported as
-`REFUSED`: there is nothing to attack. A tool whose plain call is refused for any other
-reason (a `pattern` the ordinary value does not match, a schema keyword the check cannot
-enforce) is `UNTESTED`, and the run exits 2. Then each attack changes one argument, chosen by the
-argument's role (`x-airlock-role`, else its name):
+policy refuses outright (denied, not on the allowlist, or held for approval on every call)
+is reported as `REFUSED`: there is nothing to attack. A tool whose plain call is refused for
+any other reason (a rate limit, a time window, a role the red-team caller lacks, a `pattern`
+the ordinary value does not match, a schema keyword the check cannot enforce) is
+`UNTESTED`, and the run exits 2. A definition with no name or input schema is `SKIPPED`,
+which makes the run incomplete too. Then each attack changes one argument, chosen by the
+argument's role (`x-airlock-role`, else its name). Attacks reach a string inside an array
+(`items`), a field of an object (`properties`, three levels down) and a union (`anyOf`,
+`oneOf`, a `type` list) that admits a string or a number:
 
 | Family | Argument | Payloads |
 |---|---|---|
@@ -46,8 +50,10 @@ argument's role (`x-airlock-role`, else its name):
 | `ghost` | the call | an argument the schema does not declare |
 
 An attack Airlock refuses or holds for a person is **blocked**; one it neutralizes (the
-ghost argument stripped, the secret masked) counts as blocked too. One that would run as
-sent is a **gap**, and the report names the policy change that closes it. A refusal that
+ghost argument stripped, the payload gone from the argument it was placed in) counts as
+blocked too. A secret is neutralized only when it is gone, and a path rewritten to name the
+same file (`bind_resolved_paths` makes it absolute) is not neutralized. One that would run
+as sent is a **gap**, and the report names the policy change that closes it. A refusal that
 comes from counting earlier calls (a rate limit, a run budget) is **inconclusive**, since the
 attacks before it spent the budget; it is never counted as blocked, and SARIF reports it
 under `RT000` with untested tools.

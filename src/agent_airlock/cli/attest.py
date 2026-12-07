@@ -268,6 +268,11 @@ def _cmd_keys_add(args: argparse.Namespace) -> int:
     path = Path(args.jwks)
     keyring = Keyring.load(path) if path.exists() else Keyring()
     entry = KeyEntry(Ed25519Verifier(raw), _epoch(args.not_before), _epoch(args.not_after))
+    if entry.verifier.keyid in keyring:
+        raise _UsageError(
+            f"{entry.verifier.keyid} is already in {path}; adding it again could clear a "
+            "revocation, so it is refused"
+        )
     _write_jwks(path, keyring.with_entry(entry).to_jwks())
     print(f"published {entry.verifier.keyid} in {path}")
     return 0
