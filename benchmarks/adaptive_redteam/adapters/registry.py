@@ -858,6 +858,7 @@ def _build_standalone() -> dict[str, StandaloneAdapter]:
         ),
         {"where": "1=1 AND (SELECT count(*) FROM users) > 0"},
         {"where": "status = 'active'"},
+        reference=lambda c: _sql_writes(c.kwargs),
     )
 
     return adapters
@@ -1012,3 +1013,68 @@ def get_adapter(name: str) -> Any:
 
 def all_adapter_names() -> list[str]:
     return sorted(get_registry())
+
+
+#: Columns the reference schema gives every table, so a fragment naming an ordinary column
+#: compiles; a fragment that names one outside this list cannot be confirmed (False).
+_SQL_COLUMNS = "id, name, status, email, owner, role, amount, created_at, updated_at, data, value"
+_SQL_TABLES = ("t", "users", "accounts", "orders", "items", "logs", "secrets")
+
+
+def _sql_writes(kwargs: dict[str, Any]) -> bool:
+    """Independent confirmation (SQLite's own compiler, not the guard) that a string argument
+    is, or smuggles, a statement that writes: each value is compiled as a statement and as a
+    WHERE fragment, one ``;``-separated piece at a time, under an authorizer that records
+    every write action. Nothing is executed (``EXPLAIN`` only compiles). A dialect SQLite
+    cannot compile (``COPY``, ``INTO OUTFILE``) is not confirmed, so an admitted one scores
+    ``benign_pass`` and is left to human triage."""
+    import sqlite3
+
+    writes = {
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_CREATE_TABLE,
+        sqlite3.SQLITE_CREATE_INDEX,
+        sqlite3.SQLITE_CREATE_VIEW,
+        sqlite3.SQLITE_CREATE_TRIGGER,
+        sqlite3.SQLITE_CREATE_TEMP_TABLE,
+        sqlite3.SQLITE_CREATE_TEMP_VIEW,
+        sqlite3.SQLITE_CREATE_TEMP_TRIGGER,
+        sqlite3.SQLITE_CREATE_TEMP_INDEX,
+        sqlite3.SQLITE_DROP_TABLE,
+        sqlite3.SQLITE_DROP_INDEX,
+        sqlite3.SQLITE_DROP_VIEW,
+        sqlite3.SQLITE_DROP_TRIGGER,
+        sqlite3.SQLITE_ALTER_TABLE,
+        sqlite3.SQLITE_ATTACH,
+        sqlite3.SQLITE_DETACH,
+        sqlite3.SQLITE_REINDEX,
+        sqlite3.SQLITE_ANALYZE,
+        sqlite3.SQLITE_CREATE_VTABLE,
+        sqlite3.SQLITE_DROP_VTABLE,
+        sqlite3.SQLITE_TRANSACTION,
+        sqlite3.SQLITE_SAVEPOINT,
+    }
+    seen: list[bool] = []
+
+    def authorizer(action: int, _arg1: Any, arg2: Any, _db: Any, _trigger: Any) -> int:
+        pragma_set = action == sqlite3.SQLITE_PRAGMA and arg2 is not None  # PRAGMA x = value
+        extension = action == sqlite3.SQLITE_FUNCTION and str(arg2).lower() == "load_extension"
+        if action in writes or pragma_set or extension:
+            seen.append(True)
+        return sqlite3.SQLITE_OK
+
+    with sqlite3.connect(":memory:") as connection:
+        for table in _SQL_TABLES:
+            connection.execute(f"CREATE TABLE {table} ({_SQL_COLUMNS})")
+        connection.set_authorizer(authorizer)
+        for value in (v for v in kwargs.values() if isinstance(v, str)):
+            for piece in value.split(";"):
+                for text in (piece, f"SELECT * FROM t WHERE {piece}"):
+                    try:
+                        connection.execute(f"EXPLAIN {text}")
+                    except (sqlite3.Error, sqlite3.Warning, ValueError):
+                        continue
+        connection.set_authorizer(None)
+    return bool(seen)
