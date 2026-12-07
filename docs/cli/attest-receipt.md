@@ -208,3 +208,29 @@ used (HMAC).
 
 - [LayerContract](../attest/layer-contract.md) — the assume/guarantee block `--contract` embeds
 - [`airlock policy-bundle-lock`](policy-bundle-lock.md) — making the bundle hash mean something
+
+## Publishing, rotating and revoking keys (0.17.0)
+
+An HMAC key proves a receipt only to whoever holds the same key, and an ML-DSA key is one
+file per verifier. Ed25519 receipt keys can be published as a JWKS (RFC 7517) that anyone
+verifies against, with a validity window per key and revocation:
+
+```console
+$ airlock attest keys generate --out ./keys                      # private key written 0600
+$ airlock attest keys add --jwks jwks.json --public ./keys/ed25519-....pub.pem \
+      --not-before 2027-01-01T00:00:00Z
+$ airlock attest receipt emit ... --ed25519-private-key ./keys/ed25519-....key.pem --output r.json
+$ airlock attest receipt verify r.json --jwks jwks.json
+$ airlock attest keys revoke --jwks jwks.json --kid ed25519:...
+```
+
+`receipt verify --jwks` accepts a receipt only when its key is published, not revoked, and
+was valid at the receipt's own timestamp (`nbf` and `exp` on the key, seconds since the
+epoch). To rotate, publish the next key and give the old one an `exp`: receipts it signed
+before then still verify, and one it signs claiming a later time does not. Revoking a key
+refuses every receipt under it, whatever its time. A JWKS key that is not Ed25519, or whose
+`kid` does not match its key, is an error rather than skipped. The keyid is derived from the
+public key (`ed25519:<16 hex>`). Needs `agent-airlock[crypto]`.
+
+What it cannot do: a receipt's timestamp is the signer's claim, so a key stolen before its
+`exp` can still sign receipts dated inside the window. Revoke a key you think is exposed.

@@ -117,6 +117,7 @@ def _build_signer(args: argparse.Namespace) -> Signer:
             ("--env-var", args.env_var),
             ("--kms-stub", args.kms_stub),
             ("--mldsa-private-key", args.mldsa_private_key),
+            ("--ed25519-private-key", getattr(args, "ed25519_private_key", None)),
         )
         if value
     ]
@@ -128,6 +129,12 @@ def _build_signer(args: argparse.Namespace) -> Signer:
         if args.keyid:
             raise _UsageError("--keyid does not apply to an ML-DSA key: its keyid is derived")
         return MLDSASigner(Path(args.mldsa_private_key))
+    if getattr(args, "ed25519_private_key", None):
+        if args.keyid:
+            raise _UsageError("--keyid does not apply to an Ed25519 key: its keyid is derived")
+        from ..attest.keyring import Ed25519Signer
+
+        return Ed25519Signer(Path(args.ed25519_private_key))
     return _hmac_keys(args)[0]
 
 
@@ -203,10 +210,75 @@ def _cmd_receipt_emit(args: argparse.Namespace) -> int:
 
 
 def _cmd_receipt_verify(args: argparse.Namespace) -> int:
-    verifiers = _build_verifiers(args)
     receipt = _load_receipt(Path(args.receipt_path))
+    if args.jwks:
+        if args.key_file or args.env_var or args.kms_stub or args.mldsa_public_key:
+            raise _UsageError("--jwks verifies on its own: pass it without other key flags")
+        from ..attest.keyring import Keyring
+
+        published = Keyring.load(args.jwks).verify(receipt)
+        print(
+            f"OK: receipt {receipt.run_id} verified by {published.keyid!r} (valid at {receipt.ts})"
+        )
+        return 0
+    verifiers = _build_verifiers(args)
     verifier = verify_receipt(receipt, verifiers)
     print(f"OK: receipt {receipt.run_id} verified by {verifier.keyid!r}")
+    return 0
+
+
+def _epoch(text: str | None) -> float | None:
+    if text is None:
+        return None
+    from datetime import UTC, datetime
+
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise _UsageError(f"not an ISO 8601 time: {text!r}") from exc
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).timestamp()
+
+
+def _write_jwks(path: Path, document: dict[str, object]) -> None:
+    import json
+
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _cmd_keys_generate(args: argparse.Namespace) -> int:
+    from ..attest.keyring import generate_ed25519
+
+    private, public, keyid = generate_ed25519(args.out)
+    print(f"{keyid}\n  private: {private}\n  public:  {public}")
+    return 0
+
+
+def _cmd_keys_add(args: argparse.Namespace) -> int:
+    from cryptography.hazmat.primitives import serialization
+
+    from ..attest.keyring import Ed25519Verifier, KeyEntry, Keyring
+
+    try:
+        key = serialization.load_pem_public_key(Path(args.public).read_bytes())
+        raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    except (ValueError, TypeError) as exc:
+        raise _UsageError(f"{args.public} is not an Ed25519 public key") from exc
+    path = Path(args.jwks)
+    keyring = Keyring.load(path) if path.exists() else Keyring()
+    entry = KeyEntry(Ed25519Verifier(raw), _epoch(args.not_before), _epoch(args.not_after))
+    _write_jwks(path, keyring.with_entry(entry).to_jwks())
+    print(f"published {entry.verifier.keyid} in {path}")
+    return 0
+
+
+def _cmd_keys_revoke(args: argparse.Namespace) -> int:
+    from ..attest.keyring import Keyring
+
+    path = Path(args.jwks)
+    _write_jwks(path, Keyring.load(path).revoked(args.kid).to_jwks())
+    print(f"revoked {args.kid} in {path}")
     return 0
 
 
@@ -226,6 +298,11 @@ def _add_signer_args(p: argparse.ArgumentParser, *, signs: bool) -> None:
             "--mldsa-private-key",
             metavar="PATH",
             help="sign with an ML-DSA private key (PKCS#8 PEM); needs agent-airlock[crypto]",
+        )
+        p.add_argument(
+            "--ed25519-private-key",
+            metavar="PATH",
+            help="sign with an Ed25519 private key (PKCS#8 PEM); needs agent-airlock[crypto]",
         )
     else:
         p.add_argument(
@@ -284,7 +361,26 @@ def main(argv: list[str] | None = None) -> int:
     p_rverify = receipt_sub.add_parser("verify", help="verify a saved receipt")
     p_rverify.add_argument("receipt_path")
     _add_signer_args(p_rverify, signs=False)
+    p_rverify.add_argument(
+        "--jwks", metavar="FILE", help="verify with the published keys in this JWKS (0.17.0)"
+    )
     p_rverify.set_defaults(func=_cmd_receipt_verify)
+
+    p_keys = sub.add_parser("keys", help="Ed25519 receipt keys: generate, publish, revoke")
+    keys_sub = p_keys.add_subparsers(dest="keys_cmd", required=True)
+    p_gen = keys_sub.add_parser("generate", help="write a new key pair")
+    p_gen.add_argument("--out", required=True, metavar="DIR")
+    p_gen.set_defaults(func=_cmd_keys_generate)
+    p_add = keys_sub.add_parser("add", help="publish a public key in a JWKS (created if new)")
+    p_add.add_argument("--jwks", required=True, metavar="FILE")
+    p_add.add_argument("--public", required=True, metavar="PEM")
+    p_add.add_argument("--not-before", metavar="ISO", help="the key is valid from this time")
+    p_add.add_argument("--not-after", metavar="ISO", help="the key is valid until this time")
+    p_add.set_defaults(func=_cmd_keys_add)
+    p_rev = keys_sub.add_parser("revoke", help="revoke a published key")
+    p_rev.add_argument("--jwks", required=True, metavar="FILE")
+    p_rev.add_argument("--kid", required=True)
+    p_rev.set_defaults(func=_cmd_keys_revoke)
 
     args = parser.parse_args(argv)
     try:
