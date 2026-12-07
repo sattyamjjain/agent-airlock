@@ -63,11 +63,18 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   own venv, so nothing is skipped silently (it replaced `safety`, which ran with
   `continue-on-error`). Accepting a finding means an `--ignore-vuln <ID>` there with a
   comment giving the reason and a review date.
+  Its step "Every tool lock installs on Python 3.11" dry-run installs every
+  `requirements/*.txt` (`pip install --dry-run --ignore-installed --require-hashes`): Dependabot
+  recompiles a lock without the header's `--universal --python-version 3.11` and can drop an
+  older-Python pin (#610 dropped `typing-extensions` from `sbom.txt`, which only `publish.yml`
+  installs). Recompile with the header's command plus `--upgrade-package <name>`.
 - `go` (1.22, stable), `rust`, `java` (17, 21) and `dotnet` (net8.0) (0.18.0): one per
   `clients/<lang>/` client: each starts a real `airlock serve` from the checkout and runs the
   door vectors over TCP and a Unix socket. Locally, `clients/dotnet/test-in-docker.sh` runs the
   .NET one (SDK image pinned by digest). `codeql.yml` also scans `java-kotlin` and `csharp`
   (`build-mode: none`).
+  The Java client's `AirlockClientTest` gives an answering server a 10 s deadline (`client(url)`)
+  and 500 ms only in `shortDeadline(url)` for the deadline tests; `LiveServer.DEADLINE` is 30 s.
 - `plugin-validate` (0.14.0) — `claude plugin validate --strict` on `plugins/agent-airlock`
   and the repository's marketplace, at a pinned stable `@anthropic-ai/claude-code` installed
   with a SHA-pinned `setup-node`. The other hosts' bundles have no validator; their shape is
@@ -91,7 +98,9 @@ digest and its dependencies by hash (`deploy/serve/requirements.txt`, from
 `uv pip compile --universal --generate-hashes --exclude-newer <two weeks back>`): refresh
 both together. Every action
 in every workflow is pinned to a commit SHA with its tag in a comment (Dependabot updates
-both), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
+both; `.github/dependabot.yml` ignores `python` semver-major/minor in the docker ecosystem, since
+the sandbox (3.11), gateway-benchmark (3.12) and serve (3.14) images are deliberate, and
+`@types/node` semver-major in npm, since the client declares node >=18), and `ci.yml` sets `permissions: contents: read`. `codeql.yml` (Python, JavaScript,
 Actions; `security-extended`) and `scorecard.yml` (OpenSSF Scorecard, results published)
 run on pushes to `main` and weekly; CodeQL also runs on pull requests. `cflite.yml` (0.17.0, ClusterFuzzLite, config in `.clusterfuzzlite/`) fuzzes the harnesses in `fuzz/`. The freshness gate age-checks every marker, `last verified` included, and its
 failure message says so (until 0.10.33 it offered that marker as a way out): plan a release
