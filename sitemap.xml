@@ -193,7 +193,19 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/quarantine/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/red-team/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/cli/run/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/cli/scan-skills/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -333,6 +345,10 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/agent-actions/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/guide/argument-roles/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
@@ -369,6 +385,10 @@
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/external-policies/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/guide/guards/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
@@ -390,6 +410,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/guide/post-quantum/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/guide/results-alerts-retention/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>
@@ -526,6 +550,10 @@
     </url>
     <url>
          <loc>https://sattyamjjain.github.io/agent-airlock/observability/ocsf/</loc>
+         <lastmod>2026-12-07</lastmod>
+    </url>
+    <url>
+         <loc>https://sattyamjjain.github.io/agent-airlock/observability/otel-guard-decision-proposal/</loc>
          <lastmod>2026-12-07</lastmod>
     </url>
     <url>

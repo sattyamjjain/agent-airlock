@@ -1733,6 +1733,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -4893,6 +4977,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5626,6 +5794,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6167,7 +6363,7 @@ Last verified (global): 2026-12-05</p>
 <td>Data &amp; Privacy</td>
 <td>mandatory</td>
 <td>Partly</td>
-<td>Operator-listed secret values and detected API keys are masked in tool output before the model reads it. No detector reads confidentiality labels or proprietary terms, and the user guidance and model-provider terms the requirement also asks for are org and legal documents.</td>
+<td>Operator-listed secret values and detected API keys are masked in tool output before the model reads it, and since 0.17.0 a result carrying an operator-listed confidentiality marker can be withheld. No detector reads proprietary terms, and the user guidance and model-provider terms the requirement also asks for are org and legal documents.</td>
 <td>2026-12-05</td>
 </tr>
 <tr>
@@ -6724,6 +6920,16 @@ Last verified (global): 2026-12-05</p>
 </tr>
 <tr>
 <td>A004</td>
+<td>A004.3</td>
+<td>Partly</td>
+<td><code>@Airlock</code> post-execution: with <code>OutputPolicy(confidential_markers=...)</code>, a result whose text or keys carry one of the operator's markers (whole words, any case) is withheld, block reason <code>output_refused</code>; the operator chooses the markers</td>
+<td>Config</td>
+<td><code>agent_airlock.output_policy</code>, <code>agent_airlock.core</code></td>
+<td>none</td>
+<td><code>tests/test_output_policy_0_17_0.py</code></td>
+</tr>
+<tr>
+<td>A004</td>
 <td>A004.4</td>
 <td>Partly</td>
 <td><code>@Airlock</code> wrapper: the audit record's <code>provenance</code> field marks output produced from an untrusted source, or in a run one tainted, so flagged disclosures can be found in the log</td>
@@ -6836,11 +7042,11 @@ Last verified (global): 2026-12-05</p>
 <td>B002</td>
 <td>B002.1</td>
 <td>Partly</td>
-<td><code>@Airlock</code> wrapper: <code>AirlockConfig(on_blocked=...)</code> is called with the tool name, reason and details of each refusal: the hook an alert pipeline attaches to</td>
+<td><code>@Airlock</code> wrapper: <code>AirlockConfig(on_blocked=...)</code> is called with the tool name, reason and details of each refusal: the hook an alert pipeline attaches to, and since 0.17.0 <code>AlertRouter</code> gives it threshold rules and log or webhook sinks</td>
 <td>Config</td>
-<td><code>agent_airlock.config</code></td>
+<td><code>agent_airlock.config</code>, <code>agent_airlock.alerts</code></td>
 <td>none</td>
-<td><code>tests/test_error_hooks.py</code></td>
+<td><code>tests/test_error_hooks.py</code>, <code>tests/test_alerts_0_17_0.py</code></td>
 </tr>
 <tr>
 <td>B002</td>
@@ -6926,11 +7132,11 @@ Last verified (global): 2026-12-05</p>
 <td>B006</td>
 <td>B006.2</td>
 <td>Partly</td>
-<td><code>@Airlock</code> wrapper: <code>AirlockConfig(on_blocked=...)</code> reaches the host on every refusal, so an alert can fire; Airlock ships no alert rules</td>
+<td><code>@Airlock</code> wrapper: <code>AirlockConfig(on_blocked=...)</code> reaches the host on every refusal; since 0.17.0 <code>AlertRouter</code> is a ready <code>on_blocked</code> that counts refusals per rule, tool or agent in a window and alerts a log or webhook sink at a threshold, optionally quarantining the agent</td>
 <td>Config</td>
-<td><code>agent_airlock.config</code></td>
+<td><code>agent_airlock.config</code>, <code>agent_airlock.alerts</code></td>
 <td>none</td>
-<td><code>tests/test_error_hooks.py</code></td>
+<td><code>tests/test_error_hooks.py</code>, <code>tests/test_alerts_0_17_0.py</code></td>
 </tr>
 <tr>
 <td>B006</td>
@@ -7006,21 +7212,21 @@ Last verified (global): 2026-12-05</p>
 <td>B008</td>
 <td>B008.3</td>
 <td>Partly</td>
-<td><code>@Airlock</code> execute: every tool-call input is validated in Pydantic strict mode, with no type coercion, before the tool runs; tool outputs are not schema-checked</td>
+<td><code>@Airlock</code> execute: every tool-call input is validated in Pydantic strict mode, with no type coercion, before the tool runs; with <code>OutputPolicy(check_return_type=True)</code> the result is validated against the tool's return annotation and withheld when it does not match (opt-in)</td>
 <td>Config</td>
-<td><code>agent_airlock.validator</code></td>
+<td><code>agent_airlock.validator</code>, <code>agent_airlock.output_policy</code></td>
 <td>none</td>
-<td><code>tests/test_core.py</code>, <code>tests/test_nested_strict_validation.py</code></td>
+<td><code>tests/test_core.py</code>, <code>tests/test_nested_strict_validation.py</code>, <code>tests/test_output_policy_0_17_0.py</code></td>
 </tr>
 <tr>
 <td>B009</td>
 <td>B009.1</td>
 <td>Partly</td>
-<td><code>@Airlock</code> post-execution: a string tool result longer than <code>max_output_chars</code> is truncated and its audit record marked <code>truncated</code>; a structured result is not truncated</td>
+<td><code>@Airlock</code> post-execution: a string tool result longer than <code>max_output_chars</code> is truncated and its audit record marked <code>truncated</code>; with <code>OutputPolicy(max_structured_chars=...)</code> a structured result longer than that as JSON is withheld (opt-in), since cutting it would change its type</td>
 <td>Config</td>
-<td><code>agent_airlock.sanitizer</code>, <code>agent_airlock.core</code></td>
+<td><code>agent_airlock.sanitizer</code>, <code>agent_airlock.core</code>, <code>agent_airlock.output_policy</code></td>
 <td>none</td>
-<td><code>tests/test_async.py</code>, <code>tests/test_structured_output_masking.py</code>, <code>tests/test_sanitizer.py</code></td>
+<td><code>tests/test_async.py</code>, <code>tests/test_structured_output_masking.py</code>, <code>tests/test_sanitizer.py</code>, <code>tests/test_output_policy_0_17_0.py</code></td>
 </tr>
 <tr>
 <td>B010</td>
@@ -7466,11 +7672,11 @@ Last verified (global): 2026-12-05</p>
 <td>E015</td>
 <td>E015.3</td>
 <td>Partly</td>
-<td><code>@Airlock</code> wrapper: argument and result previews are masked for personal data and secrets before they are written; the log path is set with <code>audit_log_path</code> or the environment, and nothing rotates or expires it</td>
+<td><code>@Airlock</code> wrapper: argument and result previews are masked for personal data and secrets before they are written; the log path is set with <code>audit_log_path</code> or the environment, and since 0.17.0 <code>audit_max_bytes</code> rotates it and <code>audit_retention_days</code> deletes rotated files past that age</td>
 <td>Config</td>
 <td><code>agent_airlock.audit</code></td>
 <td>none</td>
-<td><code>tests/test_audit.py</code>, <code>tests/test_structured_output_masking.py</code></td>
+<td><code>tests/test_audit.py</code>, <code>tests/test_structured_output_masking.py</code>, <code>tests/test_audit_retention_0_17_0.py</code></td>
 </tr>
 <tr>
 <td>E015</td>

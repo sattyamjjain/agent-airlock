@@ -1733,6 +1733,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -4810,6 +4894,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5543,6 +5711,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6173,7 +6369,7 @@
 <h2 id="what-it-does-and-does-not-do">What it does and does not do<a class="headerlink" href="#what-it-does-and-does-not-do" title="Permanent link">&para;</a></h2>
 <p>Airlock hashes (canonical digests, pins, hash chains and fingerprints), computes and checks HMAC tags, and draws random tokens and keys from the operating system's CSPRNG through <code>secrets</code>. It encrypts nothing. The public-key algorithms it calls, and the modules that call them:</p>
 <ul>
-<li>Ed25519: <code>agent_airlock.identity</code>, <code>agent_airlock.mcp_spec.attested_admission</code></li>
+<li>Ed25519: <code>agent_airlock.attest.keyring</code>, <code>agent_airlock.identity</code>, <code>agent_airlock.mcp_spec.attested_admission</code></li>
 <li>RSA-PSS: <code>agent_airlock.mcp_spec.attested_admission</code></li>
 <li>ML-DSA: <code>agent_airlock.attest.signer</code>, <code>agent_airlock.mcp_spec.attested_admission</code></li>
 <li>ML-DSA-44: <code>agent_airlock._pq</code></li>
@@ -6217,6 +6413,12 @@
 <td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>
+<td><code>agent_airlock.attest.keyring</code></td>
+<td>Ed25519 (cryptography <code>asymmetric.ed25519</code>); SHA-256 (<code>hashlib.sha256</code>); key encoding (cryptography <code>serialization</code>)</td>
+<td>Signs and verifies receipts with Ed25519 (0.17.0), names each key by a SHA-256 of its raw public key, and reads and writes PKCS#8 / SubjectPublicKeyInfo PEM keys for a published JWKS.</td>
+<td>Shor-exposed (classical public key): Ed25519; not Shor-exposed (symmetric or hash): SHA-256</td>
+</tr>
+<tr>
 <td><code>agent_airlock.attest.receipt</code></td>
 <td>SHA-256 (<code>hashlib.sha256</code>)</td>
 <td>SHA-256 of a receipt's canonical inputs.</td>
@@ -6227,6 +6429,12 @@
 <td>ML-DSA (<code>_pq ML-DSA helpers</code>); constant-time compare (<code>hmac.compare_digest</code>); HMAC-SHA-256 (<code>hmac.new</code>); SHA-256 (<code>hashlib.sha256</code>); key encoding (cryptography <code>serialization</code>)</td>
 <td>Signs and verifies <code>airlock attest</code> envelopes and receipts with HMAC-SHA-256 under a key of at least 32 bytes read from a file or the environment (or the development-only stub key), and, since 0.11.0, with ML-DSA-44/65/87 under a PKCS#8 private key, verifiable with the public key alone.</td>
 <td>post-quantum (FIPS 204/203/205): ML-DSA; not Shor-exposed (symmetric or hash): constant-time compare, HMAC-SHA-256, SHA-256</td>
+</tr>
+<tr>
+<td><code>agent_airlock.cli.attest</code></td>
+<td>key encoding (cryptography <code>serialization</code>)</td>
+<td>Reads an Ed25519 public key from PEM for <code>airlock attest keys add</code>.</td>
+<td>n/a (no algorithm)</td>
 </tr>
 <tr>
 <td><code>agent_airlock.conformance.decision_log</code></td>

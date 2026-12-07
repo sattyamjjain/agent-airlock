@@ -1727,6 +1727,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -4804,6 +4888,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5537,6 +5705,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6019,10 +6215,10 @@ Confirm the canonical list repo before opening the PR.</p>
 <ul>
 <li><strong>Target list:</strong> <code>awesome-llm-security</code> <!-- verify canonical repo URL, e.g. corca-ai/awesome-llm-security --></li>
 <li><strong>Section:</strong> Tools / Defense (or "Frameworks / Guardrails")</li>
-<li><strong>Refresh the test count</strong> to the current README TEST-BADGE at submission time (v0.16.0 = 14,327).</li>
+<li><strong>Refresh the test count</strong> to the current README TEST-BADGE at submission time (v0.17.0 = 14,729).</li>
 </ul>
 <h2 id="entry-list-format">Entry (list format)<a class="headerlink" href="#entry-list-format" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) — in-process least-privilege decorator for AI tool calls; strict argument validation, PII masking, per-CVE presets, 14,327 tests.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) — in-process least-privilege decorator for AI tool calls; strict argument validation, PII masking, per-CVE presets, 14,729 tests.
 </code></pre></div>
 <h2 id="pr-title">PR title<a class="headerlink" href="#pr-title" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Add agent-airlock (least-privilege tool-call validation for LLM agents)
@@ -6032,7 +6228,7 @@ Confirm the canonical list repo before opening the PR.</p>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>arguments (Pydantic, no coercion), strips hallucinated/ghost arguments, enforces
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>an opt-in least-privilege policy, and masks PII/secrets in tool output
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>(13 PII types incl. India DPDP). Opt-in per-CVE and MCP-spec presets. Apache-2.0,
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>Pydantic-only core, 14,327 tests.
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>Pydantic-only core, 14,729 tests.
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>Repo: https://github.com/sattyamjjain/agent-airlock
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>PyPI: https://pypi.org/project/agent-airlock/

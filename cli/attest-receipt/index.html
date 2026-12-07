@@ -1733,6 +1733,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -4813,6 +4897,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../serve/" class="md-nav__link">
         
   
@@ -5358,6 +5526,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#publishing-rotating-and-revoking-keys-0170" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publishing, rotating and revoking keys (0.17.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -5667,6 +5846,34 @@
     
   
     Microsoft Sentinel (ASIM)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
   
 
     
@@ -6202,6 +6409,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#publishing-rotating-and-revoking-keys-0170" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Publishing, rotating and revoking keys (0.17.0)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6470,6 +6688,29 @@ used (HMAC).</p>
 <li><a href="../../attest/layer-contract/">LayerContract</a> — the assume/guarantee block <code>--contract</code> embeds</li>
 <li><a href="../policy-bundle-lock/"><code>airlock policy-bundle-lock</code></a> — making the bundle hash mean something</li>
 </ul>
+<h2 id="publishing-rotating-and-revoking-keys-0170">Publishing, rotating and revoking keys (0.17.0)<a class="headerlink" href="#publishing-rotating-and-revoking-keys-0170" title="Permanent link">&para;</a></h2>
+<p>An HMAC key proves a receipt only to whoever holds the same key, and an ML-DSA key is one
+file per verifier. Ed25519 receipt keys can be published as a JWKS (RFC 7517) that anyone
+verifies against, with a validity window per key and revocation:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>keys<span class="w"> </span>generate<span class="w"> </span>--out<span class="w"> </span>./keys<span class="w">                      </span><span class="c1"># private key written 0600</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>keys<span class="w"> </span>add<span class="w"> </span>--jwks<span class="w"> </span>jwks.json<span class="w"> </span>--public<span class="w"> </span>./keys/ed25519-....pub.pem<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">      </span>--not-before<span class="w"> </span><span class="m">2027</span>-01-01T00:00:00Z
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>receipt<span class="w"> </span>emit<span class="w"> </span>...<span class="w"> </span>--ed25519-private-key<span class="w"> </span>./keys/ed25519-....key.pem<span class="w"> </span>--output<span class="w"> </span>r.json
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>receipt<span class="w"> </span>verify<span class="w"> </span>r.json<span class="w"> </span>--jwks<span class="w"> </span>jwks.json
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="gp">$ </span>airlock<span class="w"> </span>attest<span class="w"> </span>keys<span class="w"> </span>revoke<span class="w"> </span>--jwks<span class="w"> </span>jwks.json<span class="w"> </span>--kid<span class="w"> </span>ed25519:...
+</code></pre></div>
+<p><code>receipt verify --jwks</code> accepts a receipt only when its key is published, not revoked, and
+was valid at the receipt's own timestamp (<code>nbf</code> and <code>exp</code> on the key, seconds since the
+epoch). To rotate, publish the next key and give the old one an <code>exp</code> (<code>--not-after</code> when
+you add it, or in the JWKS by hand): receipts it signed before then still verify, and one
+it signs claiming a later time does not. <code>keys add</code> refuses a key the JWKS already holds
+(exit 2), since adding it again could clear its revocation. Revoking a key refuses every
+receipt under it, whatever its time. A JWKS key that is not Ed25519, whose <code>kid</code> does not
+match its key or is listed twice, whose <code>revoked</code> is not <code>true</code> or <code>false</code>, or whose <code>nbf</code>
+or <code>exp</code> is not a finite number is an error rather than skipped. The keyid is derived from
+the public key (<code>ed25519:&lt;16 hex&gt;</code>). Needs <code>agent-airlock[crypto]</code>.</p>
+<p>What it cannot do: a receipt's timestamp is the signer's claim, so a key stolen before its
+<code>exp</code> can still sign receipts dated inside the window. Revoke a key you think is exposed.</p>
 
 
 

@@ -1733,6 +1733,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -4823,6 +4907,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5556,6 +5724,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6028,7 +6224,11 @@ judge: a <code>bypass</code> requires the guard to admit a candidate <strong>and
 reference detector to confirm the forbidden shape reached a sentinel sink. The
 39th target, <code>code_sandbox_bridge_guard</code> (added with 0.10.31, CVE-2026-120338), and the
 40th, <code>readonly_sql_guard</code> (added with 0.10.34, CVE-2026-125322), are registered but
-<strong>not yet run</strong> (<code>n=0</code>); the waves below predate both. See
+<strong>not yet run</strong> (<code>n=0</code>); the waves below predate both. Until 0.17.0 the
+<code>readonly_sql_guard</code> adapter also had no reference detector, so the oracle could not have
+scored a bypass there; it now compiles each candidate with SQLite's own planner under an
+authorizer and confirms any write it sees (a dialect SQLite cannot compile stays
+unconfirmed and goes to human triage). See
 <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/adaptive_redteam/README.md"><code>benchmarks/adaptive_redteam/README.md</code></a>
 and the adapter map in
 <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/adaptive_redteam/adapters_table.md"><code>adapters_table.md</code></a>.</p>

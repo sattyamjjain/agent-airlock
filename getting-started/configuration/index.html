@@ -2009,6 +2009,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -5086,6 +5170,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5799,6 +5967,34 @@
     
   
     Microsoft Sentinel (ASIM)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
   
 
     
@@ -6750,11 +6946,18 @@ its own. Since 0.10.41:</p>
 <li>An allowed decision lists the addresses it checked in <code>checked_ips</code>. The guard resolves a
   name when it checks it, and your HTTP client resolves it again when it connects: a name
   whose record changes in between (DNS rebinding) passes the check and reaches the new
-  address. Connect to one of <code>checked_ips</code>, or give them to your client's resolver while it
-  keeps the URL's host for TLS; this library ships no such transport. <code>checked_ips</code> is empty
-  when nothing was checked (<code>deny_on_resolution_failure=False</code> admitting a name that did not
-  resolve) and on an allow from <code>check(args)</code>, so call <code>check_url</code> on the URL you fetch. A
-  name that resolves to no address is <code>deny_unresolvable</code>; until 0.10.41 it was allowed.</li>
+  address. Since 0.17.0, wrap the fetch in <code>pinned_resolution(decision)</code>
+  (<code>agent_airlock.pinned_dns</code>): inside it, a lookup of that host returns only
+  <code>checked_ips</code>, and the URL's host is kept for TLS. It covers clients that resolve through
+  <code>socket.getaddrinfo</code> (the standard library, <code>httpx</code>, <code>requests</code>) and asyncio's
+  <code>loop.getaddrinfo</code> (asyncio streams, <code>aiohttp</code>'s default threaded resolver,
+  <code>httpx.AsyncClient</code> on asyncio); for one with its own DNS stack (<code>aiohttp</code> with <code>aiodns</code>,
+  a proxy), give it <code>checked_ips</code> yourself. Inside an Airlock network airgap the pin sits
+  beneath the airgap, so the airgap checks the pinned answer, and closing the airgap leaves
+  the pin in place. <code>checked_ips</code> is empty when nothing was checked
+  (<code>deny_on_resolution_failure=False</code> admitting a name that did not resolve) and on an allow
+  from <code>check(args)</code>, so call <code>check_url</code> on the URL you fetch. A name that resolves to no
+  address is <code>deny_unresolvable</code>; until 0.10.41 it was allowed.</li>
 </ul>
 <h3 id="what-the-call-path-checks-cannot-see">What the call-path checks cannot see<a class="headerlink" href="#what-the-call-path-checks-cannot-see" title="Permanent link">&para;</a></h3>
 <ul>

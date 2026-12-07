@@ -1849,6 +1849,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tool-definition-pins/" class="md-nav__link">
         
   
@@ -4926,6 +5010,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5659,6 +5827,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6236,7 +6432,10 @@ audit and decision records as <code>rule_id</code> = <code>&lt;binding id&gt;:&l
 </tbody>
 </table>
 <p>A bare guard in <code>guards=</code> is bound with the defaults. Two bindings may not share an id.
-Bindings run in order and the first refusal wins (block reason <code>guard_denied</code>).</p>
+Bindings run in order and the first refusal wins (block reason <code>guard_denied</code>). A guard
+with its own tool filter (an <code>applies_to</code> method, as <code>MemoryWriteGate</code> and <code>AP2MandateGuard</code>
+have) bound to a tool name, not a glob, that its filter misses raises <code>ValueError</code> when the
+binding is built: it would check nothing there.</p>
 <h2 id="a-guard-that-cannot-decide">A guard that cannot decide<a class="headerlink" href="#a-guard-that-cannot-decide" title="Permanent link">&para;</a></h2>
 <p>A guard that raises, or returns anything but a <code>GuardResult</code> (an <code>async def check_call</code>
 included), refuses the call as <code>policy_indeterminate</code> with <code>rule_id</code> <code>guard_error:&lt;id&gt;</code>

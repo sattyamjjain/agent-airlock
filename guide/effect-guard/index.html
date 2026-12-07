@@ -1849,6 +1849,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../tool-definition-pins/" class="md-nav__link">
         
   
@@ -4926,6 +5010,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5659,6 +5827,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6194,7 +6390,16 @@ most once.</p>
 </code></pre></div>
 <h2 id="how-a-call-is-recorded">How a call is recorded<a class="headerlink" href="#how-a-call-is-recorded" title="Permanent link">&para;</a></h2>
 <p>The guard keys each call on the <code>tool_call_id</code> in the call's context metadata. Only the
-host or an adapter sets it: an argument of that name is the model's, and is never read.</p>
+host or an adapter sets it: an argument of that name is the model's, and is never read.
+Since 0.17.0 the framework's own id is the fallback when the host set none: the Anthropic
+adapter's <code>tool_use.id</code> (through <code>agent_airlock.context.tool_call_scope</code>, which any adapter
+can use), or the <code>tool_call_id</code> / <code>function_call_id</code> of a framework call-context object the
+tool receives (PydanticAI's <code>RunContext</code>, the OpenAI Agents SDK's and Google ADK's
+<code>ToolContext</code>; only an object whose class the framework's installed distribution defines).
+A pydantic model among the arguments never names the call, since pydantic builds models
+from the model's JSON: only the run wrapper can. A guarded call takes the scope's id for
+itself, so a guarded call the tool makes inside it does not inherit that id (an effect
+guard would read it as reused).</p>
 <ol>
 <li>Before the tool runs, the call is recorded <code>pending</code>. This is the last step before
    execution, after every other gate.</li>
@@ -6286,9 +6491,12 @@ backend, which can then refuse a duplicate the guard never saw.</p>
 </table>
 <h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
 <ul>
-<li>The shipped store is in memory: two processes do not see each other's calls. A store
-  shared between replicas (implement <code>EffectStore</code>, whose <code>begin</code> must be atomic) has to
-  serialise the stored results itself.</li>
+<li><code>InMemoryEffectStore</code> (the default) holds one process's calls. <code>SQLiteEffectStore</code> (or
+  <code>store_path=</code> in Python, <code>[effect_guard] store_path = "..."</code> in a policy file) keeps them
+  in a file: a restart keeps them, and every process on the host that opens the file
+  shares them; <code>begin</code> takes the write lock before it reads. A result JSON cannot hold
+  replays as <code>{"airlock_effect": "already ran; its result could not be stored"}</code>, never as
+  a rerun. Replicas on different hosts need a shared <code>EffectStore</code> of your own.</li>
 <li>The guard cannot tell a lost response from a tool that crashed mid-effect: both are
   <code>unknown</code>, and only a reversible tool runs again.</li>
 <li>No adapter sets <code>tool_call_id</code> yet; the host does, as above.</li>

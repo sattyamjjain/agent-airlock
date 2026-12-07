@@ -1733,6 +1733,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -4882,6 +4966,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5615,6 +5783,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6184,6 +6380,12 @@ where it plugs in instead.</p>
 <td>gate each purchase with <code>bundle['caps'].check_and_debit()</code></td>
 </tr>
 <tr>
+<td><code>ap2_mandate_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
 <td><code>apply_india_dpdp_2023</code></td>
 <td>policy</td>
 <td>no</td>
@@ -6212,6 +6414,18 @@ where it plugs in instead.</p>
 <td>policy</td>
 <td>no</td>
 <td>pass <code>bundle['policy']</code> and <code>bundle['airlock_config']</code> to <code>@Airlock(policy=..., config=...)</code></td>
+</tr>
+<tr>
+<td><code>cedar_policy_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
+<td><code>cel_policy_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
 </tr>
 <tr>
 <td><code>claude_code_security_review_cnc_2026_04</code></td>
@@ -6250,6 +6464,12 @@ where it plugs in instead.</p>
 <td></td>
 </tr>
 <tr>
+<td><code>computer_use_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
 <td><code>context7_contextcrush_cve_2026_75130_defaults</code></td>
 <td>output</td>
 <td>no</td>
@@ -6266,6 +6486,12 @@ where it plugs in instead.</p>
 <td>call</td>
 <td>yes</td>
 <td>call <code>bundle['guard'].resolve_and_pin(url)</code> where the tool connects</td>
+</tr>
+<tr>
+<td><code>egress_volume_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
 </tr>
 <tr>
 <td><code>eu_ai_act_article_15_policy</code></td>
@@ -6508,6 +6734,12 @@ where it plugs in instead.</p>
 <td>call <code>bundle['check'](tools)</code> on the server's tool list before registering it</td>
 </tr>
 <tr>
+<td><code>memory_write_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
 <td><code>metis_inspired_corpus_block_rate_regression_defaults_2026_05_18</code></td>
 <td>config</td>
 <td>no</td>
@@ -6556,6 +6788,12 @@ where it plugs in instead.</p>
 <td>set <code>SecurityPolicy(capability_policy=...)</code> to the CapabilityPolicy it returns</td>
 </tr>
 <tr>
+<td><code>opa_policy_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
+</tr>
+<tr>
 <td><code>openapi_doc_drift_guard_defaults</code></td>
 <td>manifest</td>
 <td>no</td>
@@ -6590,6 +6828,12 @@ where it plugs in instead.</p>
 <td>manifest</td>
 <td>no</td>
 <td>run <code>bundle['destructive_tool_check']</code> and <code>bundle['eval_token_check']</code> on the tool list; its other checks go where the server fetches, spawns or answers</td>
+</tr>
+<tr>
+<td><code>quarantine_defaults</code></td>
+<td>call</td>
+<td>yes</td>
+<td></td>
 </tr>
 <tr>
 <td><code>readonly_sql_tool_args_2026_125322_defaults</code></td>
@@ -6677,7 +6921,7 @@ where it plugs in instead.</p>
 </tr>
 </tbody>
 </table>
-<p>84 presets (call 19, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 19 attach to a policy.</p>
+<p>92 presets (call 27, config 14, manifest 9, output 7, policy 11, spawn 6, transport 18); 27 attach to a policy.</p>
 
 
 

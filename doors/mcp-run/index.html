@@ -1733,6 +1733,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/agent-actions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent actions (computer use, memory, egress, payments, MCP Apps)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/results-alerts-retention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results, alerts and audit retention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/external-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cedar, Rego and CEL policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/tool-definition-pins/" class="md-nav__link">
         
   
@@ -2085,6 +2169,17 @@
     <span class="md-ellipsis">
       
         What it checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mcp-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP Apps
       
     </span>
   </a>
@@ -4893,6 +4988,90 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/red-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Red team
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/scan-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scan skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../cli/quarantine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/serve/" class="md-nav__link">
         
   
@@ -5626,6 +5805,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../observability/otel-guard-decision-proposal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Proposal, guard decisions in OTel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../observability/collector-recipes/" class="md-nav__link">
         
   
@@ -6059,6 +6266,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#mcp-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP Apps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#in-a-container" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6152,6 +6370,15 @@ not parse is dropped. What is forwarded is re-serialised from what was checked.<
 <p>An escalation (<code>escalate_tools</code>) is refused unless the policy names an <code>approver</code>: the
 proxy has no person to ask. Each <code>airlock run</code> process is one run (<code>session_id</code>
 <code>mcp-run:&lt;id&gt;</code>), so per-run budgets and sequence rules count that connection alone.</p>
+<h2 id="mcp-apps">MCP Apps<a class="headerlink" href="#mcp-apps" title="Permanent link">&para;</a></h2>
+<p>A tool listed with <code>_meta.ui.visibility: ["app"]</code> is refused unless the proxy runs with
+<code>--allow-app-only-tools</code>: the proxy cannot tell the server's UI calling it from the model.
+A visibility that is not a non-empty list of <code>"model"</code> and <code>"app"</code> is read as app-only.
+A <code>ui://</code> resource (matched in any case) must use <code>text/html;profile=mcp-app</code>. Its
+<code>_meta.ui.csp</code> may use only the spec's four keys; each source must be one https or wss
+origin or a bare host (an optional <code>*.</code> and port, no path, <code>;</code> or space, no <code>*.com</code>) and
+match <code>--ui-domain</code> globs when given. See
+<a href="../../guide/agent-actions/#mcp-apps-in-airlock-run">agent actions</a>.</p>
 <h2 id="in-a-container">In a container<a class="headerlink" href="#in-a-container" title="Permanent link">&para;</a></h2>
 <p><code>--container IMAGE</code> runs the server with Docker instead: <code>docker run -i --rm --network none
 --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 IMAGE
