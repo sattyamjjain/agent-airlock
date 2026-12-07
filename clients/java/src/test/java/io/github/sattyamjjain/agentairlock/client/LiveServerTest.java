@@ -23,20 +23,20 @@ class LiveServerTest {
     void overTcpTheTokenIsSentAndAWrongOneIsADeny() throws Exception {
         try (LiveServer server = LiveServer.start(POLICY, true)) {
             CheckRequest request = CheckRequest.of(LOOKUP, Map.of("city", "Pune")).withRequestId("q1");
-            Verdict good = AirlockClient.builder().url(server.url).token(LiveServer.TOKEN).build().check(request);
+            Verdict good = AirlockClient.builder().timeout(LiveServer.DEADLINE).url(server.url).token(LiveServer.TOKEN).build().check(request);
             assertEquals(Decision.ALLOW, good.decision(), good.reason());
             assertEquals("q1", good.requestId());
             assertFalse(good.inputDigest().isEmpty());
 
-            Verdict bad = AirlockClient.builder().url(server.url).token("x".repeat(40)).build().check(request);
+            Verdict bad = AirlockClient.builder().timeout(LiveServer.DEADLINE).url(server.url).token("x".repeat(40)).build().check(request);
             assertEquals(Decision.DENY, bad.decision());
             assertEquals(Boolean.FALSE, bad.retryable()); // a refused token fails the same way every time
             assertTrue(bad.reason().contains("HTTP 401"), bad.reason());
 
-            Verdict none = AirlockClient.builder().url(server.url).build().check(request);
+            Verdict none = AirlockClient.builder().timeout(LiveServer.DEADLINE).url(server.url).build().check(request);
             assertEquals(Decision.DENY, none.decision());
 
-            Verdict denied = AirlockClient.builder().url(server.url).token(LiveServer.TOKEN).build()
+            Verdict denied = AirlockClient.builder().timeout(LiveServer.DEADLINE).url(server.url).token(LiveServer.TOKEN).build()
                     .check(CheckRequest.of(new CheckTool("wipe", LOOKUP.inputSchema()), Map.of("city", "Pune")));
             assertEquals(Decision.DENY, denied.decision());
             assertTrue(denied.reason().startsWith("AIRLOCK_BLOCK"), denied.reason());

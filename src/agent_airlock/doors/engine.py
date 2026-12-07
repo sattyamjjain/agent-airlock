@@ -209,6 +209,24 @@ class DecisionEngine:
                 self._tools.clear()
                 logger.info("door_config_reloaded")
 
+    def warm(self) -> None:
+        """Do now the once-per-process work the first decision would otherwise pay for.
+
+        The startup-hook walk (step 0.5) reads every ``RECORD`` in the site directories once
+        per process, on the first call; a long-running door calls this before it accepts
+        one, so no tool call waits on it. It decides nothing and touches no policy state. A
+        walk that fails is logged and left to the first call, which meets it as it would
+        have without this.
+        """
+        if self.config.startup_hook_check == "off":
+            return
+        from ..runtime.startup_hooks import process_startup_hook_report
+
+        try:
+            process_startup_hook_report(self.config.startup_hook_allowlist)
+        except Exception as exc:  # noqa: BLE001 - the first call meets the same failure
+            logger.warning("door_warm_failed", error=type(exc).__name__)
+
     def without_deferral(self) -> DecisionEngine:
         """A sibling engine on the same policy, config and identity that refuses an
         escalation with no approver instead of answering ``ask``: for a protocol that has no
