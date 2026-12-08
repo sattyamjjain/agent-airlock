@@ -7262,7 +7262,7 @@
 
 <h1 id="code-scanning-what-is-fixed-and-what-stays-open">Code scanning: what is fixed and what stays open<a class="headerlink" href="#code-scanning-what-is-fixed-and-what-stays-open" title="Permanent link">&para;</a></h1>
 <p>CodeQL and OpenSSF Scorecard run on every push to <code>main</code> and report into the repository's
-code-scanning page. In December 2026 that page held 121 open alerts; on 8 December, after 0.18.0, 81 were open, and the three fixed below bring that to 78, every one listed under "Open on purpose" with its reason. This page records what
+code-scanning page. In December 2026 that page held 121 open alerts; on 8 December, after 0.18.0, 81 were open, and the four fixed below bring that to 77, every one listed under "Open on purpose" with its reason. This page records what
 was fixed and which alerts stay open on purpose, with the reason, so a reviewer can dismiss
 them with that reason instead of re-investigating.</p>
 <h2 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h2>
@@ -7320,6 +7320,11 @@ them with that reason instead of re-investigating.</p>
 <td>No fuzzer.</td>
 <td>ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader and output masking. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped <code>ext_mcp.decode_result</code> with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only <code>ProtobufError</code>.</td>
 </tr>
+<tr>
+<td>Scorecard Best Practices badge (1)</td>
+<td>The project was not registered at bestpractices.dev.</td>
+<td>Registered on 2026-12-08 and passing the same day (<a href="https://www.bestpractices.dev/projects/17732">project 17732</a>); the alert closes when Scorecard next runs.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="open-on-purpose">Open on purpose<a class="headerlink" href="#open-on-purpose" title="Permanent link">&para;</a></h2>
@@ -7376,11 +7381,6 @@ them with that reason instead of re-investigating.</p>
 <td>Scorecard SAST</td>
 <td>repository history</td>
 <td>It counts the last 30 commits, and CodeQL started with 0.12.1. It rises on its own.</td>
-</tr>
-<tr>
-<td>Scorecard Best Practices badge</td>
-<td>bestpractices.dev</td>
-<td>Registration is the maintainer's step; the answers are ready.</td>
 </tr>
 </tbody>
 </table>
