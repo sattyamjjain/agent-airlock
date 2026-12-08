@@ -64,6 +64,15 @@ Each adapter's module docstring (`agent_airlock/doors/hosts/`) cites the host do
 it follows. The first five hosts' contracts were read on 6 December 2026 and the 0.18.0
 hosts' on 8 December 2026; a host can change them.
 
+Checked in a real session, not only against recorded input: Codex on 8 December 2026
+(codex-cli 0.154.0, model gpt-6-astra, `codex exec` with the hook given as a `PreToolUse`
+entry and a policy that refuses every tool). Asked to run `echo hello > out.txt`, Codex called
+the hook, which refused the `Bash` call with exit 2; Codex logged "Command blocked by
+PreToolUse hook" with Airlock's reason, retried once and was refused again, told the user the
+command was blocked, and no file was written. The check passed the hook in on the command line
+with `--dangerously-bypass-hook-trust`; in normal use you trust the hook once in Codex's `/hooks`
+review, and Codex runs no untrusted hook.
+
 An allowed call goes on to the host's own permission rules where the host lets a hook say
 nothing: Airlock never answers Claude Code's `allow`, which would skip them. Cursor needs a
 decision from a permission hook (an answer without one blocks), so an allowed call is
