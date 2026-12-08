@@ -3,6 +3,6 @@
   "private": true,
   "description": "The Claude Code CLI that CI's plugin-validate job runs, installed with npm ci from the lockfile beside this file.",
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.332"
+    "@anthropic-ai/claude-code": "2.1.337"
   }
 }
