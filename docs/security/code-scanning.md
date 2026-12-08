@@ -1,7 +1,7 @@
 # Code scanning: what is fixed and what stays open
 
 CodeQL and OpenSSF Scorecard run on every push to `main` and report into the repository's
-code-scanning page. In December 2026 that page held 121 open alerts; on 8 December, after 0.18.0, 81 were open, and the three fixed below bring that to 78, every one listed under "Open on purpose" with its reason. This page records what
+code-scanning page. In December 2026 that page held 121 open alerts; on 8 December, after 0.18.0, 81 were open, and the four fixed below bring that to 77, every one listed under "Open on purpose" with its reason. This page records what
 was fixed and which alerts stay open on purpose, with the reason, so a reviewer can dismiss
 them with that reason instead of re-investigating.
 
@@ -18,6 +18,7 @@ them with that reason instead of re-investigating.
 | Scorecard pinned dependencies | Tools CI runs, and the release's build and SBOM tools, installed unpinned; the plugin check used `npm install --global`; two base images had no digest. | Hash-pinned locks in `requirements/` (the build backend too: the release builds with `--no-isolation` and the docs jobs install with `--no-build-isolation`), `npm ci` from lockfiles, digests on every base image, all kept current by Dependabot and held by `tests/test_supply_chain_pins.py`. |
 | Scorecard token permissions | `docs.yml`, `publish.yml` and `cve-watcher.yml` let the default token write. | Read-only by default; the jobs that write get it per job. |
 | Scorecard fuzzing | No fuzzer. | ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader and output masking. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped `ext_mcp.decode_result` with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only `ProtobufError`. |
+| Scorecard Best Practices badge (1) | The project was not registered at bestpractices.dev. | Registered on 2026-12-08 and passing the same day ([project 17732](https://www.bestpractices.dev/projects/17732)); the alert closes when Scorecard next runs. |
 
 ## Open on purpose
 
@@ -32,4 +33,3 @@ them with that reason instead of re-investigating.
 | Scorecard token permissions | the release-assets job in `publish.yml`, the deploy job in `docs.yml` | They write on purpose: one attaches the SBOM and checksums to the release, the other pushes the site to `gh-pages`. Each holds the permission only for its own job. |
 | Scorecard code review, branch protection | repository settings | One maintainer. Requiring an approving review would block every merge until there is a second (`GOVERNANCE.md`). Every change still goes through a pull request and 15 required checks. |
 | Scorecard SAST | repository history | It counts the last 30 commits, and CodeQL started with 0.12.1. It rises on its own. |
-| Scorecard Best Practices badge | bestpractices.dev | Registration is the maintainer's step; the answers are ready. |
