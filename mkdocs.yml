@@ -315,6 +315,7 @@ nav:
     - "Fixed: freeze() dropped fields": security/freeze-dropped-security-fields.md
     - Stdio taint scan: security/stdio-taint-scan.md
     - Export control: legal/export-control.md
+    - EU Cyber Resilience Act: legal/cra.md
   - Contributing: https://github.com/sattyamjjain/agent-airlock/blob/main/CONTRIBUTING.md
   - Changelog: changelog.md
 
