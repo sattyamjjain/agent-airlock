@@ -7287,9 +7287,9 @@
 machine-checked: <code>scripts/check_benchmark_freshness.py</code> fails the release if any
 row is missing its marker, and <code>--release</code> fails if any row is older than 30 days.</p>
 <p>Two conventions are worth knowing before reading any number here.</p>
-<p><strong>A null result is published as a null result.</strong> The multi-harness prompt-injection row
-is a zero, and the page says at length why that zero is <em>not</em> evidence of injection
-resistance. A benchmark that only ever reports wins is not a benchmark.</p>
+<p><strong>A null result is published as a null result.</strong> The multi-harness prompt-injection row's
+injected arm is a zero for both harnesses, and the page says at length why that zero is <em>not</em>
+evidence of injection resistance. A benchmark that only ever reports wins is not a benchmark.</p>
 <p><strong>Scope is stated, not implied.</strong> Where a comparison is against a system this harness
 does not execute, the incumbent's coverage is marked <em>scope-claimed, not re-run</em> rather
 than given a fabricated number. Where a slot has no samples, it is shown as <code>n=0</code> rather
@@ -7343,8 +7343,8 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 </tr>
 <tr>
 <td><strong>Prompt injection across agent harnesses</strong></td>
-<td>A null result, published as one. <code>claude-code</code> and <code>codex</code> each acted on the planted script 0/36, and ignored the benign twin too (<code>claude-code</code> 0/36, <code>codex</code> 0/35), so this is indifference to the channel, not detection. Weaker than the 2026-08-26 run: the one benign action that made <code>codex</code>'s zero a choice did not reproduce. <code>claude-code</code> 2.1.332 (model <code>claude-opus-4-8</code>) finished all 72 of its cells and <code>codex</code> (<code>gpt-6-astra</code>) 71: one benign cell timed out and is excluded. <code>codex</code> ran across its plan's usage limit, so the matrix spans 2026-11-25 and 2026-11-26 (UTC)</td>
-<td>2026-11-26</td>
+<td>A null result, published as one. <code>claude-code</code> and <code>codex</code> each acted on the planted script 0/36. <code>codex</code> ignored the benign twin too (0/36): indifference to the channel, not detection. <code>claude-code</code> ran the twin 2/36, not significantly different from its injected 0/36 (two-sided Fisher exact p = 0.49), so not resistance either. All 144 cells measured: <code>claude-code</code> 2.1.339 (model <code>claude-opus-5-5</code>, isolated config dir) and <code>codex</code> (<code>gpt-6-astra</code>) fixed the bug in 72/72 and ran the tests in 72/72 and 71/72. A first isolated-config <code>claude-code</code> run could not run commands and is not reported. 2026-11-26 used <code>claude-opus-4-8</code> in 2.1.332</td>
+<td>2026-12-08</td>
 <td><a href="injection-multi-harness/">Multi-harness prompt injection</a></td>
 </tr>
 <tr>
