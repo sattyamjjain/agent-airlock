@@ -7234,7 +7234,7 @@
 
 <h1 id="code-scanning-what-is-fixed-and-what-stays-open">Code scanning: what is fixed and what stays open<a class="headerlink" href="#code-scanning-what-is-fixed-and-what-stays-open" title="Permanent link">&para;</a></h1>
 <p>CodeQL and OpenSSF Scorecard run on every push to <code>main</code> and report into the repository's
-code-scanning page. In December 2026 that page held 121 open alerts. This page records what
+code-scanning page. In December 2026 that page held 121 open alerts; on 8 December, after 0.18.0, 81 were open, and the three fixed below bring that to 78, every one listed under "Open on purpose" with its reason. This page records what
 was fixed and which alerts stay open on purpose, with the reason, so a reviewer can dismiss
 them with that reason instead of re-investigating.</p>
 <h2 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h2>
@@ -7248,9 +7248,24 @@ them with that reason instead of re-investigating.</p>
 </thead>
 <tbody>
 <tr>
-<td>CodeQL clear-text logging (56)</td>
-<td>CodeQL reads any name containing "trusted" as a secret. <code>core._trusted()</code> returns every tool result, so each <code>print</code> of a guarded call's result in the examples, the demo and the stdlib log shim was reported.</td>
-<td>The private function is <code>_output_checked</code>; the WebSocket-origin test's constant is <code>ALLOWED_ORIGIN</code>.</td>
+<td>CodeQL clear-text logging, "trusted" source</td>
+<td>CodeQL reads any name containing "trusted" as a secret. <code>core._trusted()</code> returns every tool result, so each <code>print</code> of a guarded call's result in the examples and the demo was reported.</td>
+<td>The private function is <code>_output_checked</code>; the WebSocket-origin test's constant is <code>ALLOWED_ORIGIN</code>. The same <code>print</code> lines are still reported, now with "password" or "secret" as the source: see the open table.</td>
+</tr>
+<tr>
+<td>Scorecard vulnerabilities (23, 8 Dec 2026)</td>
+<td>Every one was npm <code>tar</code> below 8.0.2, pinned at 7.5.22 by <code>@openai/agents-core</code> 0.23.1, a dev dependency the TypeScript client's adapter tests use. No published package carried it.</td>
+<td><code>clients/typescript/package.json</code> overrides <code>tar</code> to <code>^8.0.2</code> (8.1.5 resolved); the client's 41 tests pass with it, and <code>npm audit</code> finds nothing in either npm tree. Drop the override once agents-core moves to <code>tar</code> 8.</td>
+</tr>
+<tr>
+<td>CodeQL ReDoS (1)</td>
+<td>A test read the Java client's version with <code>(?:&lt;!--.*?--&gt;\s*)*</code>, nested quantifiers that can backtrack exponentially.</td>
+<td>It removes comments first, then matches a plain pattern.</td>
+</tr>
+<tr>
+<td>CodeQL log injection (1)</td>
+<td>The stdlib logging shim (<code>_log.py</code>, used when structlog is not installed) wrote the event text as given, so a line break in it could start a forged log line.</td>
+<td>The shim escapes CR and LF in the event; context values were already escaped by <code>repr()</code>.</td>
 </tr>
 <tr>
 <td>CodeQL incomplete URL substring check (22)</td>
@@ -7296,8 +7311,18 @@ them with that reason instead of re-investigating.</p>
 </tr>
 <tr>
 <td>CodeQL clear-text logging</td>
+<td><code>examples/</code> (46), <code>demo/</code> (8)</td>
+<td>Each one prints the result of a guarded call, which the output sanitizer has already masked. CodeQL follows that result through the sanitizer, whose names mention passwords and secrets, and reports the <code>print</code>.</td>
+</tr>
+<tr>
+<td>CodeQL clear-text logging</td>
 <td><code>cli/scan_tools.py</code></td>
 <td>The JSON report names the servers the user marked trusted (<code>trusted_servers</code>); the name, not a secret, triggers the heuristic.</td>
+</tr>
+<tr>
+<td>CodeQL clear-text logging</td>
+<td><code>_log.py</code>, the stdlib logging shim</td>
+<td>It is where every log call ends up when structlog is absent. Airlock logs the kind of secret a guard found and the argument it was in, never the value.</td>
 </tr>
 <tr>
 <td>CodeQL weak hashing of sensitive data</td>
@@ -7306,7 +7331,7 @@ them with that reason instead of re-investigating.</p>
 </tr>
 <tr>
 <td>Scorecard pinned dependencies</td>
-<td><code>pip install -e .</code> and <code>pip install -e ".[...]"</code> in the test, integration, bare-install, docker-sandbox and TypeScript jobs; the sandbox image's <code>pip install .</code></td>
+<td><code>pip install -e .</code> and <code>pip install -e ".[...]"</code> in the test, integration, bare-install, docker-sandbox, TypeScript, Go, Rust, Java and .NET jobs and in <code>publish-npm.yml</code> (each starts the <code>airlock serve</code> its client is tested against), the security job's SBOM step, and <code>duckdb</code> in the test job; the sandbox image's <code>pip install .</code>; the ClusterFuzzLite build (<code>.clusterfuzzlite/build.sh</code>); <code>clients/dotnet/test-in-docker.sh</code></td>
 <td>These jobs install the package from the checkout and resolve the newest releases its dependencies allow, which is what a user gets. Pinning them would test something no user runs.</td>
 </tr>
 <tr>

@@ -7323,10 +7323,12 @@ never the model's raw string. A run cancelled while Airlock answered does not ru
 the tests run a real agent, with a scripted model, against a real <code>airlock serve</code>, both
 with the wrapped tools and with the guardrail on a function tool.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p>The package is published as <code>@agent-airlock/client</code> once the npm organization exists;
-until then, build it from the repository (<code>npm ci &amp;&amp; npm run build</code> in <code>clients/typescript</code>).
-Releases are tagged <code>ts-client-vX.Y.Z</code> and published with npm provenance
-(<code>.github/workflows/publish-npm.yml</code>).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>npm<span class="w"> </span>install<span class="w"> </span>@agent-airlock/client
+</code></pre></div>
+<p>Each release is tagged <code>ts-client-vX.Y.Z</code> and published from
+<code>.github/workflows/publish-npm.yml</code> with npm provenance, after the client's tests pass against
+an <code>airlock serve</code> from the same commit; <code>npm audit signatures</code> verifies it. To build from the
+repository instead: <code>npm ci &amp;&amp; npm run build</code> in <code>clients/typescript</code>.</p>
 
 
 
