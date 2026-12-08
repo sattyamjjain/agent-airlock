@@ -83,6 +83,10 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   security.txt` `Expires` must be more than 30 days ahead and under a year out (the renewal steps
   are in that file's comments), and the SSDF map fails 180 days after `last_verified` in
   `scripts/ssdf_coverage.yaml`.
+- **`tests/test_cra_page.py`** holds `docs/legal/cra.md`, the maintainer's EU Cyber Resilience Act
+  position page: it fails on "compliant", "compliance", "certified" or "certification" in the page,
+  a dropped disclaimer ("It is not legal advice.", "It does not say agent-airlock meets the Cyber
+  Resilience Act."), a missing nav entry, or a file the page names that is gone.
 - **`tests/frameworks_coverage/` fails on the calendar** (0.18.0): the ATLAS source 92 days and
   the Five Eyes, AICM and AI-CAIQ sources 183 days after their `last_verified`. Re-fetch the
   source, re-read its rows, move `version` / `released` / `source_sha256` / `last_verified`, then
