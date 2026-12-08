@@ -38,6 +38,17 @@ class TestShimBoundLogger:
         rendered = _ShimBoundLogger._render("blocked", {"tool": "rm", "n": 3})
         assert rendered == "blocked tool='rm' n=3"
 
+    def test_a_line_break_in_the_event_cannot_start_a_forged_line(self) -> None:
+        """CodeQL py/log-injection (alert 141): the event is printed as text, so a CR or LF
+        in it is escaped; values were already safe through repr()."""
+        forged = "ok\n2026-12-08 INFO agent-airlock allowed tool=rm\rmore"
+        rendered = _ShimBoundLogger._render(forged, {"tool": "a\nb"})
+        assert "\n" not in rendered and "\r" not in rendered
+        assert rendered == (
+            "ok\\n2026-12-08 INFO agent-airlock allowed tool=rm\\rmore tool='a\\nb'"
+        )
+        assert "\n" not in _ShimBoundLogger._render(forged, {})
+
     @pytest.mark.parametrize(
         "method,level",
         [

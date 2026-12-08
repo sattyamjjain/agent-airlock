@@ -83,7 +83,11 @@ with the wrapped tools and with the guardrail on a function tool.
 
 ## Install
 
-The package is published as `@agent-airlock/client` once the npm organization exists;
-until then, build it from the repository (`npm ci && npm run build` in `clients/typescript`).
-Releases are tagged `ts-client-vX.Y.Z` and published with npm provenance
-(`.github/workflows/publish-npm.yml`).
+```console
+$ npm install @agent-airlock/client
+```
+
+Each release is tagged `ts-client-vX.Y.Z` and published from
+`.github/workflows/publish-npm.yml` with npm provenance, after the client's tests pass against
+an `airlock serve` from the same commit; `npm audit signatures` verifies it. To build from the
+repository instead: `npm ci && npm run build` in `clients/typescript`.

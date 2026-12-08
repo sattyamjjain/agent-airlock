@@ -162,6 +162,14 @@ absolute-link rule is an authoring rule.
   bump, or `version-tag-guard` turns `main` red. Push the tag as soon as the squash merge lands:
   the merge's own push run also runs `check_registry_parity.py`, which fails on a dated CHANGELOG
   section with no tag yet (re-run that job once the tag exists).
+- **npm (`@agent-airlock/client`, `publish-npm.yml`).** A `ts-client-vX.Y.Z` tag on a `main`
+  commit publishes it with provenance; 0.18.0 was the first version (2026-12-08), published
+  with a one-day granular token that was then deleted. Later versions publish through an npm
+  trusted publisher (package settings on npmjs.com: user `sattyamjjain`, repository
+  `agent-airlock`, workflow `publish-npm.yml`, allow `npm publish`). npm expires a trusted
+  publisher that has not published within 2 days of being created, so the maintainer creates it
+  the day the tag is pushed, not ahead of time. Creating it, and pushing the tag, are his:
+  the auto-mode classifier refuses both for an agent.
 - **`make test-badge`** rewrites only the README badge (test count, coverage, version). The
   hand-written copies must match it in the same commit: every count and `(vX.Y.Z = N)` pair
   under `docs/distribution/` (`test_numeric_claim_parity.py`) and the `N tests` proof point
