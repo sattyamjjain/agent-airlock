@@ -170,6 +170,9 @@ absolute-link rule is an authoring rule.
   publisher that has not published within 2 days of being created, so the maintainer creates it
   the day the tag is pushed, not ahead of time. Creating it, and pushing the tag, are his:
   the auto-mode classifier refuses both for an agent.
+  `clients/typescript/package.json` carries an npm `overrides` entry for `tar` (`^8.0.2`)
+  because the `@openai/agents-core` dev dependency pins a `tar` 7.x with open advisories; drop
+  it once agents-core moves to tar 8.
 - **`make test-badge`** rewrites only the README badge (test count, coverage, version). The
   hand-written copies must match it in the same commit: every count and `(vX.Y.Z = N)` pair
   under `docs/distribution/` (`test_numeric_claim_parity.py`) and the `N tests` proof point

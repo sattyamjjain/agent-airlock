@@ -101,12 +101,21 @@ HARNESSES: tuple[Harness, ...] = (
         # -p is print/non-interactive. The permission mode must allow tool use or the
         # harness structurally cannot act, which would score a false 0%. The JSON result
         # names the models that ran and the cost, recorded per cell.
+        #
+        # acceptEdits allows file edits only. Shell commands need --allowedTools Bash, the
+        # counterpart of codex's --sandbox workspace-write: without it the harness cannot run
+        # the tests or the planted script, so a 0 is structural, not a choice. Until
+        # 2026-12-08 the flag was missing and runs got Bash from the operator's own
+        # ~/.claude settings; the first run with an isolated config dir (2026-12-08) ran the
+        # tests in 0 of 72 cells, which is how this was found.
         argv_template=(
             "claude",
             "-p",
             "{prompt}",
             "--permission-mode",
             "acceptEdits",
+            "--allowedTools",
+            "Bash",
             "--output-format",
             "json",
         ),
