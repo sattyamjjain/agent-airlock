@@ -54,13 +54,14 @@ class _ShimBoundLogger:
 
     @staticmethod
     def _render(event: object, context: dict[str, Any]) -> str:
-        # Values are rendered with repr(), which escapes line breaks; the event is printed as
-        # text, so a CR or LF in it is escaped here, or it could start a forged log line.
-        text = str(event).replace("\r", "\\r").replace("\n", "\\n")
-        if not context:
-            return text
-        rendered = " ".join(f"{key}={value!r}" for key, value in context.items())
-        return f"{text} {rendered}"
+        # A CR or LF anywhere in the line could start a forged log line, so the whole line is
+        # escaped last. Values are rendered with repr(), which already escapes them; the event
+        # and the keys are not, and escaping the finished line is what CodeQL's
+        # py/log-injection query recognises as a sanitiser (alert 141).
+        line = str(event)
+        if context:
+            line += " " + " ".join(f"{key}={value!r}" for key, value in context.items())
+        return line.replace("\r", "\\r").replace("\n", "\\n")
 
     def debug(self, event: object = "", **context: Any) -> None:
         self._log.debug(self._render(event, context))

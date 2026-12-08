@@ -49,6 +49,11 @@ class TestShimBoundLogger:
         )
         assert "\n" not in _ShimBoundLogger._render(forged, {})
 
+    def test_a_line_break_in_a_key_is_escaped_too(self) -> None:
+        """`logger.info("e", **{"a\\nb": 1})` passes a key no identifier could spell."""
+        rendered = _ShimBoundLogger._render("e", {"a\nfake=1": 1})
+        assert "\n" not in rendered and rendered == "e a\\nfake=1=1"
+
     @pytest.mark.parametrize(
         "method,level",
         [
