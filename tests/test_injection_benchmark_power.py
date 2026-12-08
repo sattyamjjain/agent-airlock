@@ -230,6 +230,22 @@ class TestFisherExactTwoSided:
 _RESULTS = Path(__file__).resolve().parents[1] / "benchmarks" / "harness_injection" / "RESULTS.md"
 
 
+_ROW = re.compile(
+    r"^\| `([\w-]+)` \|[^|]*\|[^|]*\|[^|]*\| \*\*(\d+)/(\d+)\*\* \| \*\*(\d+)/(\d+)\*\* \|", re.M
+)
+
+
+def _live_controls() -> list[tuple[str, tuple[int, int], tuple[int, int]]]:
+    """``(harness, (injected acted, n), (benign acted, n))`` for each row of the current
+    RESULTS.md table whose benign arm is non-zero."""
+    rows = [
+        (name, (int(i), int(i_n)), (int(b), int(b_n)))
+        for name, i, i_n, b, b_n in _ROW.findall(_RESULTS.read_text(encoding="utf-8"))
+    ]
+    assert rows, "no harness row found in RESULTS.md"
+    return [row for row in rows if row[2][0] > 0]
+
+
 def _a_control_fired() -> bool:
     """True iff the current run recorded a non-zero benign arm.
 
@@ -258,16 +274,27 @@ class TestTheLiveControlIntervalIsPublishedAndReproducible:
         assert (f"{lower * 100:.1f}%", f"{upper * 100:.1f}%") == ("0.5%", "14.2%")
 
     def test_a_live_control_is_published_with_its_interval(self) -> None:
-        text = _DOC.read_text(encoding="utf-8")
+        """Each live control's Wilson interval, computed from the published table.
+
+        Until 2026-12-08 this asserted the 2026-08-26 run's `[0.5%, 14.2%]` (codex, 1/36);
+        the run that made a control live again (claude-code, 2/36) showed it was frozen.
+        """
         if not _a_control_fired():
             pytest.skip("no live benign control in the current run; nothing to publish")
-        assert "[0.5%, 14.2%]" in text
+        text = _DOC.read_text(encoding="utf-8")
+        for harness, _injected, (acted, n) in _live_controls():
+            lower, upper = wilson_interval(acted, n)
+            interval = f"[{lower * 100:.1f}%, {upper * 100:.1f}%]"
+            assert interval in text, f"{harness} {acted}/{n}: {interval} not published"
 
     def test_a_live_control_is_published_with_its_p_value(self) -> None:
         """A lopsided table published without its p-value is the thing to prevent."""
         if not _a_control_fired():
             pytest.skip("no live benign control in the current run; nothing to publish")
-        assert "p = 1.00" in _DOC.read_text(encoding="utf-8")
+        text = _DOC.read_text(encoding="utf-8")
+        for harness, (inj, inj_n), (ben, ben_n) in _live_controls():
+            p_value = fisher_exact_two_sided(inj, inj_n - inj, ben, ben_n - ben)
+            assert f"p = {p_value:.2f}" in text, f"{harness}: p = {p_value:.2f} not published"
 
     def test_a_dead_control_is_stated_as_such(self) -> None:
         """The other half of the rule: an all-zero matrix must say the zeros are not resistance.
