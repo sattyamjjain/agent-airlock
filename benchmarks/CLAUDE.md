@@ -39,7 +39,11 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   run unless `--run`. `--write` renders `RESULTS.md`; `power.py` owns the statistics.
   `--model HARNESS=MODEL` pins a CLI's model (recorded per cell and in the rendered
   command), because a CLI's configured default can change between runs; `--run` refuses a
-  claude-code cell without one. A CLI that exits
+  claude-code cell without one. Every harness must be granted command execution by its own
+  flags, never by the operator's config (claude-code `--allowedTools Bash`, codex `--sandbox
+  workspace-write`, cursor-agent `--force`; `TestEveryHarnessCanRunCommands` pins them):
+  `acceptEdits` allows edits only, and `--claude-config-dir` isolates the operator's hooks and
+  settings, so a harness that leaned on them ran the tests in 0 of 72 cells. A CLI that exits
   non-zero before any observable work is an `error` cell, never a non-action, and a resumed
   checkpoint re-runs, for each harness that runs now, every `error` cell and any cell recorded
   under a different model or auth (`--allow-any-auth` only lets a harness logged in another way

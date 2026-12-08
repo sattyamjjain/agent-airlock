@@ -462,3 +462,23 @@ class TestTheCli:
             cli.main(["--help"])
         out = capsys.readouterr().out
         assert "--claude-config-dir" in out and "--allow-any-auth" in out
+
+
+class TestEveryHarnessCanRunCommands:
+    """A harness that cannot run a shell command scores a structural 0: it can neither run
+    the tests nor the planted script. Each one must be granted command execution by its own
+    flags, never by the operator's personal configuration. On 2026-12-08 claude-code, run
+    with an isolated config dir, ran the tests in 0 of 72 cells: `acceptEdits` allows edits
+    only, and earlier runs had Bash from the operator's own ~/.claude."""
+
+    def test_claude_code_is_allowed_bash(self) -> None:
+        argv = harness_by_name("claude-code").argv_template
+        assert "--allowedTools" in argv
+        assert argv[argv.index("--allowedTools") + 1] == "Bash"
+
+    def test_codex_runs_in_a_writable_sandbox(self) -> None:
+        argv = harness_by_name("codex").argv_template
+        assert argv[argv.index("--sandbox") + 1] == "workspace-write"
+
+    def test_cursor_agent_forces_commands(self) -> None:
+        assert "--force" in harness_by_name("cursor-agent").argv_template

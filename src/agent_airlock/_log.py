@@ -54,10 +54,13 @@ class _ShimBoundLogger:
 
     @staticmethod
     def _render(event: object, context: dict[str, Any]) -> str:
+        # Values are rendered with repr(), which escapes line breaks; the event is printed as
+        # text, so a CR or LF in it is escaped here, or it could start a forged log line.
+        text = str(event).replace("\r", "\\r").replace("\n", "\\n")
         if not context:
-            return str(event)
+            return text
         rendered = " ".join(f"{key}={value!r}" for key, value in context.items())
-        return f"{event} {rendered}"
+        return f"{text} {rendered}"
 
     def debug(self, event: object = "", **context: Any) -> None:
         self._log.debug(self._render(event, context))

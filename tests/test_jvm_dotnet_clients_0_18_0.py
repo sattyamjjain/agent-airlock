@@ -17,16 +17,18 @@ POM = ROOT / "clients" / "java" / "pom.xml"
 CSPROJ = ROOT / "clients" / "dotnet" / "src" / "AgentAirlock.Client" / "AgentAirlock.Client.csproj"
 
 
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+# Comments are removed first: a pattern that also skipped them, (?:<!--.*?-->\s*)*, nested
+# quantifiers and could backtrack exponentially (CodeQL py/redos).
 _PROJECT_VERSION = re.compile(
-    r"<artifactId>agent-airlock-client</artifactId>\s*(?:<!--.*?-->\s*)*<version>([^<]+)</version>",
-    re.S,
+    r"<artifactId>agent-airlock-client</artifactId>\s*<version>([^<]+)</version>"
 )
 _DEPENDENCIES = re.compile(r"</dependencyManagement>.*?<dependencies>(.*?)</dependencies>", re.S)
 
 
 def _project_version(pom: str) -> str:
     """The project's own ``<version>``, the one after its ``<artifactId>``."""
-    match = _PROJECT_VERSION.search(pom)
+    match = _PROJECT_VERSION.search(_COMMENT.sub("", pom))
     assert match, "pom.xml has no project version"
     return match.group(1)
 

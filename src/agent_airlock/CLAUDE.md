@@ -87,7 +87,7 @@ src/agent_airlock/
 │                      as does a bad AIRLOCK_UNKNOWN_ARGS)
 ├── exceptions.py      AirlockError base only; exception classes live where they're raised
 ├── testing.py         state-reset helpers for test isolation, and `assert_policy_covers`
-├── _log.py            structlog-or-stdlib logging shim
+├── _log.py            structlog-or-stdlib logging shim (the shim escapes CR/LF in the event text)
 ├── _sandbox_errors.py sandbox exception classes shared by core.py, sandbox.py and
 │                      sandbox_backend.py, so core.py can raise them without importing
 │                      agent_airlock.sandbox
