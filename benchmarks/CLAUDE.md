@@ -152,7 +152,8 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   pays the startup-hook walk, hundreds of times a later call's cost, and may issue its
   `RuntimeWarning` on stderr.
 - **Tests pin published figures** (`grep -rln 'from benchmarks' tests/`): move a pin and its
-  `RESULTS.md` together, make run-dependent asserts conditional, and leave `power.Z_95`
+  `RESULTS.md` together, make run-dependent asserts conditional (the live-control tests in
+  `tests/test_injection_benchmark_power.py` read the table through `_live_controls()`), and leave `power.Z_95`
   alone — the published intervals were computed with it.
 
 <!-- END AUTO-MANAGED -->

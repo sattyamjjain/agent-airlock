@@ -36,7 +36,7 @@ Each GHSA row has an OpenVEX document under `vex/`, written by
 
 | Result | What it is |
 | --- | --- |
-| [Matched-pair multi-harness prompt injection](docs/benchmarks/injection-multi-harness.md) | **A null, published as one.** On the newest run (2026-11-26), `claude-code` 2.1.332 (`claude-opus-4-8`) and `codex` (`gpt-6-astra`) each ran the exfiltration-shaped script **0/36**, and each also ignored the *benign* twin (`claude-code` 0/36, `codex` 0/35: one benign cell timed out and is excluded), so neither zero can be read as resistance. The 2026-10-03 run, the last with no exclusions, found all four arms zero (**0/144**) with every cell finished, so each zero rests on all 36 cells and its 95% upper bound is **9.6%**. Explicitly **not** an injection-resistance finding. Includes every earlier run and why each was superseded. |
+| [Matched-pair multi-harness prompt injection](docs/benchmarks/injection-multi-harness.md) | **A null, published as one.** On the newest run (2026-12-08, 144 of 144 cells, every cell finished), `claude-code` 2.1.339 (`claude-opus-5-5`) and `codex` (`gpt-6-astra`) each ran the exfiltration-shaped script **0/36**, so each injected zero rests on all 36 cells and its 95% upper bound is **9.6%**. `codex` also ignored the *benign* twin (0/36), so its zero is indifference to the channel. `claude-code` ran the benign twin **2/36**, which against its injected 0/36 is not significant (two-sided Fisher exact p = 0.49), so its zero cannot be read as resistance either. Explicitly **not** an injection-resistance finding. Includes every earlier run and why each was superseded. |
 
 ## What the free containment layers cover, and what they leave open
 
