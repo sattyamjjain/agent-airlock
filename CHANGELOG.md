@@ -11,6 +11,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.18.1] - 2026-12-09
+
+Follow-ups to 0.18.0: the client and packaging releases it was waiting on, a re-run of
+the multi-harness benchmark, a newly released Semantic Kernel, and two fixes at the edges of
+the call path (the stdlib logging fallback and `airlock serve`'s first call).
+
+### Added
+
+- `@agent-airlock/client` 0.18.0 on npm, published with provenance from `publish-npm.yml`;
+  `docs/clients/typescript.md` shows `npm install`.
+- `docs/legal/cra.md`: how the maintainer reads the EU Cyber Resilience Act for this project,
+  and what it publishes for manufacturers who build it in.
+- The OpenSSF Best Practices passing badge (project 17732).
+
+### Changed
+
+- `airlock serve` runs the startup-hook walk before it starts listening
+  (`DecisionEngine.warm()`), so its first tool call no longer pays for it.
+- The multi-harness prompt-injection row is re-run on 2026-12-08 (144/144): claude-code
+  2.1.339 0/36 injected and 2/36 benign, codex 0/36 and 0/36; neither is a resistance result.
+  The claude-code harness passes `--allowedTools Bash`, so it can run commands without the
+  operator's own settings.
+- The Codex hook is checked in a live Codex session (codex-cli 0.154.0), as Claude Code's was.
+- The Homebrew formula and conda-forge recipe build 0.18.0.
+- The `security` job checks that every tool lock in `requirements/` installs on Python 3.11,
+  and the SBOM lock moves to cyclonedx-bom 9.0.2. Dependabot no longer changes a base image's
+  Python or the `@types/node` major version.
+- The TypeScript client builds with TypeScript 7.0.
+
+### Fixed
+
+- The stdlib logging fallback escapes line breaks in the whole log line, so a line cannot be
+  forged through it.
+- The TypeScript client's development lockfile no longer contains `tar` below 8.0.2 (pulled
+  in by `@openai/agents-core`).
+- Semantic Kernel 1.48.0 is supported; it refuses an argument for a hidden parameter itself,
+  which the adapter's tests now accept.
+- `docs/security/code-scanning.md` gives a reason for every code-scanning alert left open;
+  one row had called still-open alerts fixed.
+
 ## [0.18.0] - 2026-12-08
 
 Phase 6 of the completeness program in `ROADMAP.md` (ecosystem breadth), and the parts of
