@@ -19,6 +19,7 @@ them with that reason instead of re-investigating.
 | Scorecard token permissions | `docs.yml`, `publish.yml` and `cve-watcher.yml` let the default token write. | Read-only by default; the jobs that write get it per job. |
 | Scorecard fuzzing | No fuzzer. | ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader and output masking. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped `ext_mcp.decode_result` with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only `ProtobufError`. |
 | Scorecard Best Practices badge (1) | The project was not registered at bestpractices.dev. | Registered on 2026-12-08 and passing the same day ([project 17732](https://www.bestpractices.dev/projects/17732)); the alert closes when Scorecard next runs. |
+| Scorecard signed releases | Scored 0 on 9 December 2026: each GitHub release carried the SBOM and `SHA256SUMS`, and PyPI held a PEP 740 attestation per file, but the release had no signature file of its own. | From 0.18.2 the `sign` job in `publish.yml` signs the wheel and the sdist keyless with Sigstore and `release-assets` attaches each `.sigstore.json` bundle to the release ([verifying a release](https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md#verifying-a-release)). Scorecard reads the last five releases, so the score rises as releases ship. |
 
 ## Open on purpose
 

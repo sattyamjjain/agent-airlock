@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-airlock"
-version = "0.18.1"
+version = "0.18.2"
 description = "A type-checker and contract layer for AI agent tool calls: in-process, Pydantic-only. Strict argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks."
 readme = "README.md"
 license = "Apache-2.0"
@@ -253,9 +253,10 @@ cedar = [
     "cedarpy>=4.12,<5",
 ]
 cel = [
-    # cel-python needs google-re2, which has no CPython 3.15 wheel yet and fails to build
-    # from source there (bazel): the extra installs nothing on 3.15 until it ships one.
-    "cel-python>=0.5,<0.6; python_version < '3.15'",
+    "cel-python>=0.5,<0.6",
+    # cel-python needs google-re2, which does not build from source on CPython 3.15
+    # (bazel); 1.1.20261208 is the first release with 3.15 wheels.
+    "google-re2>=1.1.20261208; python_version >= '3.15'",
 ]
 # crewai is left out of [all] since 0.12.1: every crewai release from 1.14.4 holds a
 # dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
@@ -309,7 +310,8 @@ dev = [
     # 0.16.0: the ExtMcp tests run a real gRPC server and client (airlock ext-mcp).
     "grpcio>=1.66,<2.0",
     "cedarpy>=4.12,<5",
-    "cel-python>=0.5,<0.6; python_version < '3.15'",
+    "cel-python>=0.5,<0.6",
+    "google-re2>=1.1.20261208; python_version >= '3.15'",
 ]
 docs = [
     "mkdocs>=1.5",

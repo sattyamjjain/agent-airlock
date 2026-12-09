@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -22,11 +21,6 @@ from agent_airlock.policy_engines import (
     checked_facts,
 )
 from agent_airlock.policy_file import load_policy_file
-
-#: cel-python has no CPython 3.15 build yet (google-re2), so [cel] installs nothing there.
-needs_cel = pytest.mark.skipif(
-    sys.version_info >= (3, 15), reason="cel-python has no CPython 3.15 build yet (google-re2)"
-)
 
 
 def _call(tool: str = "read_file", agent: str | None = "bot", **arguments: Any) -> GuardCall:
@@ -74,7 +68,6 @@ class TestFactsFromEveryValue:
         assert facts["hosts"] == ["169.254.169.254"]
         assert facts["schemes"] == ["gopher", "http"]
 
-    @needs_cel
     @pytest.mark.parametrize(
         "url", ["https://evil.test\\@api.example.com/", "https://u:p@api.example.com/"]
     )
@@ -90,7 +83,6 @@ class TestFactsFromEveryValue:
             checked_facts(call)
 
 
-@needs_cel
 class TestCel:
     @property
     def guard(self) -> ExternalPolicyGuard:
@@ -177,7 +169,6 @@ class TestOpa:
         assert guard.check_call(_call()).rule == "policy_unevaluable"
 
 
-@needs_cel
 def test_a_policy_file_attaches_a_cel_policy(tmp_path: Path) -> None:
     path = tmp_path / "policy.toml"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
