@@ -1,6 +1,6 @@
 # Draft: awesome-mcp-devtools
 
-> **Status: DRAFT for the operator to submit.** Nothing here is auto-submitted.
+> **Status: submitted 2026-12-09 as [punkpeye/awesome-mcp-devtools#542](https://github.com/punkpeye/awesome-mcp-devtools/pull/542).** The entry and body below are what the pull request carries.
 
 - **Target list:** [`punkpeye/awesome-mcp-devtools`](https://github.com/punkpeye/awesome-mcp-devtools)
   (read 2026-12-08; last push 2026-08-04). Its sibling, `punkpeye/awesome-mcp-servers`,

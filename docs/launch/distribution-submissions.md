@@ -1,6 +1,6 @@
 # Distribution submissions — ready-to-paste entries
 
-**Status: verified 2026-09-15. Four live targets, none submitted yet.**
+**Status: superseded. [`docs/distribution/submissions.md`](../distribution/submissions.md) tracks every list and pull request as of 2026-12-09.** This page is the 2026-09-15 pass, kept for the record. Several bullets below call the library deny-by-default, which is not how it ships (allowlists are opt-in; `SecurityPolicy(default_deny=True)` turns deny-by-default on), so do not paste them.
 Every row below was re-checked against the live repository on that date: existence,
 the exact current section heading, and whatever the list requires of a contribution.
 Three of the six rows this file used to carry no longer resolve to a place that would

@@ -28,10 +28,8 @@ awesome-lists below, plus PyPI.
 **Listed on (keep current):**
 
 - PyPI — <https://pypi.org/project/agent-airlock/> (canonical, always the latest release)
-- _(pending PRs below — check the box when merged)_
-  - [ ] Awesome LLM Security
-  - [ ] Awesome MCP Security
-  - [ ] Awesome MCP Servers (utilities/security subsection)
+- Awesome lists: every list, its pull request and its state is in
+  [`distribution/submissions.md`](distribution/submissions.md).
 
 ## (b) awesome-list PR entry (one line, paste as-is)
 
