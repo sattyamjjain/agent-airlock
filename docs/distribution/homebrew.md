@@ -28,7 +28,7 @@ depends_on "python@3.15"
 pypi_packages exclude_packages: "pydantic"
 ```
 
-The closure pip resolves for agent-airlock 0.17.0 is pydantic, pydantic-core,
+The closure pip resolves for agent-airlock 0.17.0 and 0.18.0 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
 annotated-types, typing-extensions and typing-inspection, which are exactly the pydantic
 formula's own packages; with `exclude_packages: "pydantic"`, `brew update-python-resources`
 has no resource block left to generate. Installing an extra (`[mcp]`, `[crypto]`, ...)
@@ -36,15 +36,18 @@ into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
 
-On 8 December 2026 (macOS, Apple Silicon, Homebrew 7.0.19), from a local tap:
-`brew install --build-from-source` built 0.17.0 in 37 seconds, `brew test` passed (the
+On 9 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), from a local tap:
+`brew install --build-from-source` built 0.18.0 in 12 seconds, `brew test` passed (the
 installed `__version__`, `airlock --help`, and `airlock policy check` on a valid and an
 invalid file), and `brew audit --strict` reported nothing. pydantic was imported from the
-pydantic formula's prefix, not the virtualenv. The tap was then removed.
+pydantic formula's prefix, not the virtualenv. The tap was then removed. 0.17.0 passed the
+same checks on 8 December 2026 (Homebrew 7.0.19, 37 seconds).
 
-`brew update-python-resources` itself refused to run that day: it resolves with pip's
-`--uploaded-prior-to=P1D`, and 0.17.0 had been on PyPI for under a day. The closure above is
-from the same pip report without that flag.
+`brew update-python-resources` has not been run on this formula. On 8 December it refused
+because 0.17.0 had been on PyPI for under a day (it resolves with pip's
+`--uploaded-prior-to=P1D`); on 9 December Homebrew 7.0.20 refused to load a formula from a
+local tap that had not been marked trusted (`brew trust`). The closure above is from pip's
+own report.
 
 `tests/test_packaging_0_18_0.py` holds the formula to the release: its URL, version and
 sha256 must be the PyPI sdist's, and the conda-forge recipe must build the same sdist.
