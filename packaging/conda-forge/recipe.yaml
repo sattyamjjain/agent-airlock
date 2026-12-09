@@ -1,12 +1,12 @@
 # conda-forge recipe for agent-airlock, in the v1 recipe format (CEP 13, built by
-# rattler-build), the format of staged-recipes' recipes/example-v1. It is not submitted
-# anywhere: docs/distribution/conda-forge.md says how it is built and what a submission
-# needs. python_min comes from conda-forge's global pinning (3.11 when this was written,
+# rattler-build), the format of staged-recipes' recipes/example-v1. Submitted as
+# conda-forge/staged-recipes#36055 on 2026-12-09; docs/distribution/conda-forge.md says how
+# it is built and tested. python_min comes from conda-forge's global pinning (3.11 when this was written,
 # the same as requires-python), so the recipe sets none of its own
 # (https://conda-forge.org/docs/how-to/basics/noarch/).
 context:
   name: agent-airlock
-  version: "0.18.0"
+  version: "0.18.1"
 
 package:
   name: ${{ name }}
@@ -14,7 +14,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/${{ name[0] }}/${{ name }}/agent_airlock-${{ version }}.tar.gz
-  sha256: 43af2471c0d1811f035ddfc99e617060807951c8be584b4fc48aad67ad38acc2
+  sha256: f59d1c897e1ded0019aad54be30cee1b7117fd380d1327329c938e65b477b4c6
 
 build:
   number: 0

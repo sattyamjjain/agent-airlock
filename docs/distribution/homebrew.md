@@ -1,13 +1,15 @@
 # Homebrew formula
 
-`packaging/homebrew/agent-airlock.rb` is a formula for a Homebrew tap. No tap is
-published: copy it into a tap of your own (`brew tap-new <user>/<tap>`, then the
-formula into its `Formula/` directory).
+`packaging/homebrew/agent-airlock.rb` is the formula published in the project's tap,
+[sattyamjjain/homebrew-tap](https://github.com/sattyamjjain/homebrew-tap) (since
+9 December 2026, at 0.18.1). homebrew-core does not carry agent-airlock.
 
 ```console
-$ brew install --build-from-source <user>/<tap>/agent-airlock
+$ brew install sattyamjjain/tap/agent-airlock
 $ airlock --help
 ```
+
+The formula has no bottles, so Homebrew builds it from the sdist on install.
 
 ## How it is built
 
@@ -36,7 +38,13 @@ into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
 
-On 9 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), from a local tap:
+On 9 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.18.1 from the local tap:
+`brew install --build-from-source`, `brew test`, `brew audit --strict --formula` and
+`brew style` passed. After the tap was pushed, `brew untap`, `brew tap sattyamjjain/tap`
+and `brew install sattyamjjain/tap/agent-airlock` installed it from GitHub, `brew test`
+passed, and the installed package reported `__version__` 0.18.1.
+
+Earlier the same day, from a local tap:
 `brew install --build-from-source` built 0.18.0 in 12 seconds, `brew test` passed (the
 installed `__version__`, `airlock --help`, and `airlock policy check` on a valid and an
 invalid file), and `brew audit --strict` reported nothing. pydantic was imported from the
@@ -55,6 +63,9 @@ sha256 must be the PyPI sdist's, and the conda-forge recipe must build the same 
 ## Updating it for a release
 
 Move `url` and `sha256` to the new sdist (PyPI's JSON API,
-`https://pypi.org/pypi/agent-airlock/<version>/json`, lists both) one day or more after the
-upload, run `brew update-python-resources` (it should still produce no resource block),
-and `brew test`.
+`https://pypi.org/pypi/agent-airlock/<version>/json`, lists both), run
+`brew update-python-resources` one day or more after the upload (it should still produce
+no resource block), and `brew test`. Then copy the formula to `Formula/agent-airlock.rb`
+in sattyamjjain/homebrew-tap. The tap carries the workflows `brew tap-new` generates:
+`brew test-bot` on pushes to `main` and on pull requests, a manual bottle-publishing
+workflow, and a daily `brew bump` run.
