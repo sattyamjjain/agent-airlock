@@ -84,13 +84,21 @@ none).
 
 ## Install
 
-The crate is not on crates.io. Cargo finds it inside the repository from a git dependency
+The crate is not on crates.io yet. Cargo finds it inside the repository from a git dependency
 ([Cargo reference](https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#specifying-dependencies-from-git-repositories));
 pin a `tag` or `rev` for a reproducible build.
 
 ```toml
 [dependencies]
 agent-airlock-client = { git = "https://github.com/sattyamjjain/agent-airlock" }
+```
+
+`.github/workflows/publish-crates.yml` will publish it to crates.io from a `clients/rust/vX.Y.Z`
+tag on a `main` commit, after its tests pass against an `airlock serve` from the same commit
+([registry setup](../distribution/client-registries.md)). Once it is there, the install line is:
+
+```console
+$ cargo add agent-airlock-client   # not published yet
 ```
 
 ## Tests

@@ -39,6 +39,7 @@ def _dockerfiles() -> list[Path]:
 
 DOCKERFILES = _dockerfiles()
 _PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==([^\s;\\]+)")
+_ACTION_PIN = re.compile(r"^[\w.-]+/[\w.-]+(/[\w./-]+)?@[0-9a-f]{40}$")
 
 
 def _pins(lock: Path) -> dict[str, list[str]]:
@@ -153,6 +154,24 @@ class TestTheWorkflows:
                 run = str(step.get("run", ""))
                 if "requirements/" in run or "tools/ci/" in run:
                     assert checked_out, f"{workflow.name}: job {name} reads a lock before checkout"
+
+    @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda path: path.name)
+    def test_every_action_is_pinned_to_a_commit_sha(self, workflow: Path) -> None:
+        """A tag can be moved to other code; a full commit SHA cannot. A step's ``uses`` and a
+        job's reusable-workflow ``uses`` both count; a local ``./`` action is the checkout's."""
+        document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+        refs: list[str] = []
+        for job in (document.get("jobs") or {}).values():
+            if "uses" in job:
+                refs.append(str(job["uses"]))
+            refs.extend(str(step["uses"]) for step in job.get("steps") or [] if "uses" in step)
+        for ref in refs:
+            if ref.startswith("./"):
+                continue
+            if ref.startswith("docker://"):
+                assert re.search(r"@sha256:[0-9a-f]{64}$", ref), f"{workflow.name}: {ref}"
+                continue
+            assert _ACTION_PIN.match(ref), f"{workflow.name}: {ref} is not pinned to a commit SHA"
 
     def test_npm_installs_only_from_a_lockfile(self) -> None:
         installs = re.findall(r"\bnpm (?:install|i)\b[^\n]*", _workflow_text())
