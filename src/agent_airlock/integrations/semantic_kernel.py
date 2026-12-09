@@ -85,7 +85,7 @@ __all__ = [
     "SemanticKernelMissingError",
 ]
 
-SUPPORTED_SEMANTIC_KERNEL_VERSIONS: tuple[str, ...] = ("1.47.0",)
+SUPPORTED_SEMANTIC_KERNEL_VERSIONS: tuple[str, ...] = ("1.47.0", "1.48.0")
 """semantic-kernel versions this adapter has been verified against, by real agent runs
 (``tests/integrations/real_sdk/test_semantic_kernel.py``). Another version warns once."""
 
