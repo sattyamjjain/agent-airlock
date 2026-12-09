@@ -53,13 +53,13 @@
     },
     {
       "marketplace": "aitmpl.com (davila7/claude-code-templates)",
-      "status": "pending",
-      "notes": "Read 2026-12-08: a skill whose code lives in its own repository is listed through a source.json (repo, path, commit, license) under cli-tool/components/skills/{category}/{name}/, added by pull request with scripts/external_skills.py; commit must be a full 40-hex SHA, and every skill is scanned by NVIDIA SkillSpector. For this repo: path plugins/agent-airlock/skills/airlock, license Apache-2.0, commit 87fa4bc984df165fde4d0a792e87f431c453c201 (tag v0.17.0) or the newest release tag. The whole plugin with its PreToolUse hook would go under plugins/ instead and needs a maintainer's manual review there."
+      "status": "submitted",
+      "notes": "Submitted 2026-12-09 as davila7/claude-code-templates#1978: cli-tool/components/skills/security/airlock/source.json (written by scripts/external_skills.py add, check passes), pinned to v0.18.1 commit 76370bc779794ef1adff4d8b96ae0247b1a6392d, Apache-2.0. The folder is named airlock to match the skill's frontmatter name, as their PR checklist asks. Bump the pinned commit when the skill changes. Read 2026-12-08: a skill whose code lives in its own repository is listed through a source.json (repo, path, commit, license) under cli-tool/components/skills/{category}/{name}/, added by pull request with scripts/external_skills.py; commit must be a full 40-hex SHA, and every skill is scanned by NVIDIA SkillSpector. For this repo: path plugins/agent-airlock/skills/airlock, license Apache-2.0, commit 87fa4bc984df165fde4d0a792e87f431c453c201 (tag v0.17.0) or the newest release tag. The whole plugin with its PreToolUse hook would go under plugins/ instead and needs a maintainer's manual review there."
     },
     {
       "marketplace": "buildwithclaude.com (davepoon/buildwithclaude)",
-      "status": "pending",
-      "notes": "Read 2026-12-08: CONTRIBUTING.md takes plugins by pull request as a copy under plugins/<plugin-name>/ (.claude-plugin/plugin.json plus agents, commands or hooks). A copy goes stale at every release, so prefer the two routes above that point at this repository; submit here only if keeping the copy current is acceptable."
+      "status": "not planned",
+      "notes": "Not submitted (decided 2026-12-09): this list takes a copy of the plugin, which would go stale at every release; the claude.ai directory, claudemarketplaces.com and aitmpl.com point at this repository instead. Read 2026-12-08: CONTRIBUTING.md takes plugins by pull request as a copy under plugins/<plugin-name>/ (.claude-plugin/plugin.json plus agents, commands or hooks). A copy goes stale at every release, so prefer the two routes above that point at this repository; submit here only if keeping the copy current is acceptable."
     }
   ]
 }

@@ -1,6 +1,6 @@
 # External listings: where each one stands
 
-**Status: read from each list and pull request on 2026-12-08. Nothing here is posted
+**Status: read from each list and pull request on 2026-12-08; the corrections below went out on 2026-12-09. Nothing here is posted
 automatically; the maintainer opens, edits and closes every pull request by hand.**
 
 Every row below was checked against the live repository (the pull request's state and the
@@ -14,19 +14,19 @@ own copy since 0.10.29 (`test_self_description_makes_no_unqualified_deny_by_defa
 
 | List | Where | State | Action |
 | --- | --- | --- | --- |
-| `corca-ai/awesome-llm-security` | `## Tools` | PR #240 open since 2026-06-22 | Replace the line, then comment |
-| `ottosulin/awesome-ai-security` | `### MCP Security` | PR #515 open since 2026-10-04 | Replace the agent-airlock line, then comment |
-| `wearetyomsmnv/Awesome-LLMSecOps` | Agentic security table | PR #86 open since 2026-10-04 | Replace the agent-airlock row, then comment |
-| `RiccardoBiosas/awesome-MLSecOps` | AI Agent Security table | PR #97 open since 2026-10-09 | Replace the row, then comment |
-| `0xNyk/awesome-agent-cortex` | Agent Security and Robustness | PR #118 open since 2026-10-10 | Replace the line, then comment |
-| `LLMSecurity/awesome-agent-skills-security` | `## Tools & Frameworks` | PR #83 merged 2026-10-07 | New PR correcting the row |
-| `basitalisandhu/awesome-agent-security` | tools list | PR #15 merged 2026-10-18 | New PR correcting the line |
-| `e2b-dev/awesome-ai-agents` | none fits | PR #264 open since 2026-02-14 | Close it (comment below) |
+| `corca-ai/awesome-llm-security` | `## Tools` | PR #240 open since 2026-06-22; line corrected and comment posted 2026-12-09 | Wait for review |
+| `ottosulin/awesome-ai-security` | `### MCP Security` | PR #515 open since 2026-10-04; line corrected and comment posted 2026-12-09 | Wait for review |
+| `wearetyomsmnv/Awesome-LLMSecOps` | Agentic security table | PR #86 open since 2026-10-04; row corrected and comment posted 2026-12-09 | Wait for review |
+| `RiccardoBiosas/awesome-MLSecOps` | AI Agent Security table | PR #97 open since 2026-10-09; row corrected and comment posted 2026-12-09 | Wait for review |
+| `0xNyk/awesome-agent-cortex` | Agent Security and Robustness | PR #118 open since 2026-10-10; line corrected and comment posted 2026-12-09 | Wait for review |
+| `LLMSecurity/awesome-agent-skills-security` | `## Tools & Frameworks` | PR #83 merged 2026-10-07; correction PR #151 opened 2026-12-09 | Wait for review |
+| `basitalisandhu/awesome-agent-security` | tools list | PR #15 merged 2026-10-18; correction PR #37 opened 2026-12-09 | Wait for review |
+| `e2b-dev/awesome-ai-agents` | none fits | PR #264 closed 2026-12-09 with the comment below | None |
 | `ProjectRecon/awesome-ai-agents-security` | Guardrails & Compliance | PR #172 open since 2026-10-29 | None: the line is accurate |
 | `systempromptio/awesome-ai-agent-governance` | Open-Source Governance Toolkits | PR #100 merged 2026-09-24 | None: the line is accurate |
 | `scadastrangelove/awesome-ai-security-tools` | `WATCHLIST.md` | PR #154 merged 2026-10-12, corrected after issue #238 | None |
 | `Puliczek/awesome-mcp-security` | Runtime protection & audit | not submitted | Hold: the list needs 50 stars, the repo has 21 ([`awesome-mcp-security.md`](awesome-mcp-security.md)) |
-| `punkpeye/awesome-mcp-devtools` | `## Libraries` | not submitted | Submit ([`awesome-mcp-devtools.md`](awesome-mcp-devtools.md)) |
+| `punkpeye/awesome-mcp-devtools` | `## Libraries` | PR #542 opened 2026-12-09 ([`awesome-mcp-devtools.md`](awesome-mcp-devtools.md)) | Wait for review |
 
 Keep this table current: update the State column when a pull request is opened, edited,
 merged or closed.
@@ -135,7 +135,7 @@ The line I added in #15 calls agent-airlock deny-by-default. It isn't, as shippe
   at least 50 GitHub stars, at least 3 months old, with commits in the last 6 months. The
   repo has 21 stars, so hold it; the entry is ready in
   [`awesome-mcp-security.md`](awesome-mcp-security.md).
-- `punkpeye/awesome-mcp-devtools`: the right home for a library in the punkpeye family
+- `punkpeye/awesome-mcp-devtools`: submitted as PR #542 on 2026-12-09
   ([`awesome-mcp-devtools.md`](awesome-mcp-devtools.md)).
 - `bureado/awesome-agent-runtime-security` (pushed 2026-11-09) fits "securing where agents
   run" but has no contribution guide; no draft until it states how it takes entries.
