@@ -7261,10 +7261,13 @@
 
 
 <h1 id="conda-forge-recipe">conda-forge recipe<a class="headerlink" href="#conda-forge-recipe" title="Permanent link">&para;</a></h1>
-<p><code>packaging/conda-forge/recipe.yaml</code> is a recipe for agent-airlock 0.18.0 in conda-forge's
+<p><code>packaging/conda-forge/recipe.yaml</code> is a recipe for agent-airlock 0.18.1 in conda-forge's
 v1 recipe format (CEP 13, built by rattler-build), the format of staged-recipes'
 <a href="https://github.com/conda-forge/staged-recipes/tree/main/recipes/example-v1"><code>recipes/example-v1</code></a>.
-It has not been submitted to staged-recipes.</p>
+It was submitted on 9 December 2026 as
+<a href="https://github.com/conda-forge/staged-recipes/pull/36055">conda-forge/staged-recipes#36055</a>,
+which is under review; agent-airlock is not on conda-forge until that pull request merges
+and its feedstock publishes a build.</p>
 <ul>
 <li><code>noarch: python</code>, built from the PyPI sdist with <code>pip install . --no-deps
   --no-build-isolation</code> and <code>hatchling</code> in <code>host</code>.</li>
@@ -7279,13 +7282,13 @@ It has not been submitted to staged-recipes.</p>
   <code>airlock policy check --schema</code>, <code>airlock-scan-tools --help</code> and <code>airlock-hook --help</code>.</li>
 </ul>
 <h2 id="checked">Checked<a class="headerlink" href="#checked" title="Permanent link">&para;</a></h2>
-<p>Built on 9 December 2026 (0.18.0; 0.17.0 on 8 December) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
+<p>Built on 9 December 2026 (0.18.1, and 0.18.0 earlier that day; 0.17.0 on 8 December) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
 Silicon, against the conda-forge channel, with a variant file setting <code>python_min</code> to
 <code>"3.11"</code> as the global pinning does:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>rattler-build<span class="w"> </span>build<span class="w"> </span>--recipe<span class="w"> </span>recipe.yaml<span class="w"> </span>--variant-config<span class="w"> </span>variants.yaml<span class="w"> </span>-c<span class="w"> </span>conda-forge
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="go">...</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="go"> ✔ all tests passed!</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go"> Artifact: .../noarch/agent-airlock-0.18.0-pyhf69ad22_0.conda (1.23 MiB)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go"> Artifact: .../noarch/agent-airlock-0.18.1-pyhf69ad22_0.conda (1.23 MiB)</span>
 </code></pre></div>
 <p>The import tests and <code>pip check</code> passed under Python 3.11.18 and 3.15.2, and every script
 test passed. conda-forge's own linter (<code>conda-smithy recipe-lint</code>) was not run.</p>
@@ -7293,10 +7296,11 @@ test passed. conda-forge's own linter (<code>conda-smithy recipe-lint</code>) wa
 Homebrew formula uses, PyPI's sha256 for that release, pydantic as the only run dependency
 with <code>pyproject.toml</code>'s specifier, and <code>[project.scripts]</code> as the entry points.</p>
 <h2 id="submitting-it">Submitting it<a class="headerlink" href="#submitting-it" title="Permanent link">&para;</a></h2>
-<p>A submission copies the recipe to <code>recipes/agent-airlock/recipe.yaml</code> in a fork of
-<a href="https://github.com/conda-forge/staged-recipes">conda-forge/staged-recipes</a> and opens a
-pull request; each person named under <code>recipe-maintainers</code> has to agree to maintain the
-feedstock. Move <code>version</code> and <code>sha256</code> to the newest release first.</p>
+<p>staged-recipes#36055 adds this recipe as <code>recipes/agent-airlock/recipe.yaml</code>, with the
+header comment shortened, and names <code>sattyamjjain</code> under <code>recipe-maintainers</code>, who agreed
+in the pull request to maintain the feedstock. Once it merges, conda-forge creates
+<code>conda-forge/agent-airlock-feedstock</code>, and later releases are bumped there (its bot opens
+the pull requests); this file then stays as the reference copy.</p>
 
 
 

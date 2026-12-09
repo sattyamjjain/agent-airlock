@@ -7283,12 +7283,13 @@
 
 
 <h1 id="homebrew-formula">Homebrew formula<a class="headerlink" href="#homebrew-formula" title="Permanent link">&para;</a></h1>
-<p><code>packaging/homebrew/agent-airlock.rb</code> is a formula for a Homebrew tap. No tap is
-published: copy it into a tap of your own (<code>brew tap-new &lt;user&gt;/&lt;tap&gt;</code>, then the
-formula into its <code>Formula/</code> directory).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>brew<span class="w"> </span>install<span class="w"> </span>--build-from-source<span class="w"> </span>&lt;user&gt;/&lt;tap&gt;/agent-airlock
+<p><code>packaging/homebrew/agent-airlock.rb</code> is the formula published in the project's tap,
+<a href="https://github.com/sattyamjjain/homebrew-tap">sattyamjjain/homebrew-tap</a> (since
+9 December 2026, at 0.18.1). homebrew-core does not carry agent-airlock.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>brew<span class="w"> </span>install<span class="w"> </span>sattyamjjain/tap/agent-airlock
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>airlock<span class="w"> </span>--help
 </code></pre></div>
+<p>The formula has no bottles, so Homebrew builds it from the sdist on install.</p>
 <h2 id="how-it-is-built">How it is built<a class="headerlink" href="#how-it-is-built" title="Permanent link">&para;</a></h2>
 <p>It follows homebrew-core's pattern for a Python application
 (<a href="https://docs.brew.sh/Language-Specific-Formulae">Homebrew's guidance</a>): a virtualenv under
@@ -7309,7 +7310,12 @@ formula's own packages; with <code>exclude_packages: "pydantic"</code>, <code>br
 has no resource block left to generate. Installing an extra (<code>[mcp]</code>, <code>[crypto]</code>, ...)
 into the formula's virtualenv is not supported; use pip for those.</p>
 <h2 id="checked">Checked<a class="headerlink" href="#checked" title="Permanent link">&para;</a></h2>
-<p>On 9 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), from a local tap:
+<p>On 9 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.18.1 from the local tap:
+<code>brew install --build-from-source</code>, <code>brew test</code>, <code>brew audit --strict --formula</code> and
+<code>brew style</code> passed. After the tap was pushed, <code>brew untap</code>, <code>brew tap sattyamjjain/tap</code>
+and <code>brew install sattyamjjain/tap/agent-airlock</code> installed it from GitHub, <code>brew test</code>
+passed, and the installed package reported <code>__version__</code> 0.18.1.</p>
+<p>Earlier the same day, from a local tap:
 <code>brew install --build-from-source</code> built 0.18.0 in 12 seconds, <code>brew test</code> passed (the
 installed <code>__version__</code>, <code>airlock --help</code>, and <code>airlock policy check</code> on a valid and an
 invalid file), and <code>brew audit --strict</code> reported nothing. pydantic was imported from the
@@ -7324,9 +7330,12 @@ own report.</p>
 sha256 must be the PyPI sdist's, and the conda-forge recipe must build the same sdist.</p>
 <h2 id="updating-it-for-a-release">Updating it for a release<a class="headerlink" href="#updating-it-for-a-release" title="Permanent link">&para;</a></h2>
 <p>Move <code>url</code> and <code>sha256</code> to the new sdist (PyPI's JSON API,
-<code>https://pypi.org/pypi/agent-airlock/&lt;version&gt;/json</code>, lists both) one day or more after the
-upload, run <code>brew update-python-resources</code> (it should still produce no resource block),
-and <code>brew test</code>.</p>
+<code>https://pypi.org/pypi/agent-airlock/&lt;version&gt;/json</code>, lists both), run
+<code>brew update-python-resources</code> one day or more after the upload (it should still produce
+no resource block), and <code>brew test</code>. Then copy the formula to <code>Formula/agent-airlock.rb</code>
+in sattyamjjain/homebrew-tap. The tap carries the workflows <code>brew tap-new</code> generates:
+<code>brew test-bot</code> on pushes to <code>main</code> and on pull requests, a manual bottle-publishing
+workflow, and a daily <code>brew bump</code> run.</p>
 
 
 
