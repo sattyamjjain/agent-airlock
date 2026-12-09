@@ -1,9 +1,12 @@
 # conda-forge recipe
 
-`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 0.18.0 in conda-forge's
+`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 0.18.1 in conda-forge's
 v1 recipe format (CEP 13, built by rattler-build), the format of staged-recipes'
 [`recipes/example-v1`](https://github.com/conda-forge/staged-recipes/tree/main/recipes/example-v1).
-It has not been submitted to staged-recipes.
+It was submitted on 9 December 2026 as
+[conda-forge/staged-recipes#36055](https://github.com/conda-forge/staged-recipes/pull/36055),
+which is under review; agent-airlock is not on conda-forge until that pull request merges
+and its feedstock publishes a build.
 
 - `noarch: python`, built from the PyPI sdist with `pip install . --no-deps
   --no-build-isolation` and `hatchling` in `host`.
@@ -19,7 +22,7 @@ It has not been submitted to staged-recipes.
 
 ## Checked
 
-Built on 9 December 2026 (0.18.0; 0.17.0 on 8 December) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
+Built on 9 December 2026 (0.18.1, and 0.18.0 earlier that day; 0.17.0 on 8 December) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
 Silicon, against the conda-forge channel, with a variant file setting `python_min` to
 `"3.11"` as the global pinning does:
 
@@ -27,7 +30,7 @@ Silicon, against the conda-forge channel, with a variant file setting `python_mi
 $ rattler-build build --recipe recipe.yaml --variant-config variants.yaml -c conda-forge
 ...
  ✔ all tests passed!
- Artifact: .../noarch/agent-airlock-0.18.0-pyhf69ad22_0.conda (1.23 MiB)
+ Artifact: .../noarch/agent-airlock-0.18.1-pyhf69ad22_0.conda (1.23 MiB)
 ```
 
 The import tests and `pip check` passed under Python 3.11.18 and 3.15.2, and every script
@@ -39,7 +42,8 @@ with `pyproject.toml`'s specifier, and `[project.scripts]` as the entry points.
 
 ## Submitting it
 
-A submission copies the recipe to `recipes/agent-airlock/recipe.yaml` in a fork of
-[conda-forge/staged-recipes](https://github.com/conda-forge/staged-recipes) and opens a
-pull request; each person named under `recipe-maintainers` has to agree to maintain the
-feedstock. Move `version` and `sha256` to the newest release first.
+staged-recipes#36055 adds this recipe as `recipes/agent-airlock/recipe.yaml`, with the
+header comment shortened, and names `sattyamjjain` under `recipe-maintainers`, who agreed
+in the pull request to maintain the feedstock. Once it merges, conda-forge creates
+`conda-forge/agent-airlock-feedstock`, and later releases are bumped there (its bot opens
+the pull requests); this file then stays as the reference copy.
