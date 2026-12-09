@@ -7408,10 +7408,10 @@ order are documented in
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"agent-airlock[semantic-kernel]"</span>
 </code></pre></div>
-<p>Verified on semantic-kernel 1.47.0 by real agent runs in CI
+<p>Verified on semantic-kernel 1.47.0 and 1.48.0 by real agent runs in CI
 (<code>tests/integrations/real_sdk/test_semantic_kernel.py</code>, a scripted chat completion
 service driving <code>ChatCompletionAgent</code> and <code>kernel.invoke_prompt</code>); another version gets a
-one-time <code>UserWarning</code>. semantic-kernel 1.47.0 pins <code>pydantic&lt;2.14</code> and <code>mcp&lt;2.0</code>, so the
+one-time <code>UserWarning</code>. semantic-kernel 1.47.0 and 1.48.0 pin <code>pydantic&lt;2.14</code> and <code>mcp&lt;2.0</code>, so the
 extra is not part of <code>[all]</code>.</p>
 <h2 id="quickstart">Quickstart<a class="headerlink" href="#quickstart" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Annotated</span>
