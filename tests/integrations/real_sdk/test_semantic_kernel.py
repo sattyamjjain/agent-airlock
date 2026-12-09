@@ -449,7 +449,11 @@ class TestHiddenParameters:
         agent = ChatCompletionAgent(service=service, kernel=kernel, name="planner")
         asyncio.run(agent.get_response(messages="go"))
         assert RAN == []
-        assert "does not offer the model" in service.text()
+        # semantic-kernel 1.48.0 refuses an argument for a parameter the model is not shown
+        # itself ("Received unexpected argument(s)"), before any filter runs; 1.47.0 left it
+        # to the filter. Either way the function must not run and the model must be told.
+        text = service.text()
+        assert "does not offer the model" in text or "Received unexpected argument(s)" in text
 
 
 class TestNonTextContent:

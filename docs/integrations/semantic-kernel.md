@@ -20,10 +20,10 @@ order are documented in
 pip install "agent-airlock[semantic-kernel]"
 ```
 
-Verified on semantic-kernel 1.47.0 by real agent runs in CI
+Verified on semantic-kernel 1.47.0 and 1.48.0 by real agent runs in CI
 (`tests/integrations/real_sdk/test_semantic_kernel.py`, a scripted chat completion
 service driving `ChatCompletionAgent` and `kernel.invoke_prompt`); another version gets a
-one-time `UserWarning`. semantic-kernel 1.47.0 pins `pydantic<2.14` and `mcp<2.0`, so the
+one-time `UserWarning`. semantic-kernel 1.47.0 and 1.48.0 pin `pydantic<2.14` and `mcp<2.0`, so the
 extra is not part of `[all]`.
 
 ## Quickstart
