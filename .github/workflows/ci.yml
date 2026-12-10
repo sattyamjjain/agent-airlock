@@ -662,6 +662,7 @@ jobs:
           claude=tools/ci/claude-code/node_modules/.bin/claude
           "$claude" --version
           "$claude" plugin validate --strict plugins/agent-airlock
+          "$claude" plugin validate --strict plugins/agent-airlock-skill
           "$claude" plugin validate --strict .
 
   docs:

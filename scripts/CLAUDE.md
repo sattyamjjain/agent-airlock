@@ -75,8 +75,9 @@ What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
   (`build-mode: none`).
   The Java client's `AirlockClientTest` gives an answering server a 10 s deadline (`client(url)`)
   and 500 ms only in `shortDeadline(url)` for the deadline tests; `LiveServer.DEADLINE` is 30 s.
-- `plugin-validate` (0.14.0) — `claude plugin validate --strict` on `plugins/agent-airlock`
-  and the repository's marketplace, at a pinned stable `@anthropic-ai/claude-code` installed
+- `plugin-validate` (0.14.0) — `claude plugin validate --strict` on `plugins/agent-airlock`,
+  (0.18.3) the Claude plugin directory edition `plugins/agent-airlock-skill`, and the
+  repository's marketplace, at a pinned stable `@anthropic-ai/claude-code` installed
   with a SHA-pinned `setup-node`. The other hosts' bundles have no validator; their shape is
   `tests/test_plugin_hooks_0_14_0.py`'s.
 - `version-tag-guard` (pushes to `main` only) — `check_version_tagged.py`,
@@ -143,7 +144,8 @@ absolute-link rule is an authoring rule.
   the import resolves, keywords match the signature, attributes exist. A fence that names
   `agent_airlock` but does not parse is a failure, not a skip.
 - **Release checklist (version bumps).** Move every surface a test pins —
-  `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`
+  `pyproject.toml` + `__version__`, `plugins/agent-airlock/.claude-plugin/plugin.json`,
+  (0.18.3) `plugins/agent-airlock-skill/.claude-plugin/plugin.json`
   and (0.14.0) `plugins/agent-airlock-codex/plugin.json`,
   `plugins/agent-airlock-copilot/plugin.json` and
   `plugins/agent-airlock-gemini/gemini-extension.json`, (0.16.0) `clients/typescript/package.json`

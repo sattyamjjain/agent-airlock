@@ -4,8 +4,6 @@
   "listing": {
     "title": "Agent-Airlock",
     "tagline": "A type-checker and contract layer for AI agent tool calls: the check that runs in your process, or in front of your MCP server.",
-    "hero_image": "https://github.com/sattyamjjain/agent-airlock/raw/main/docs/media/hero.png",
-    "demo_gif": "https://github.com/sattyamjjain/agent-airlock/raw/main/docs/media/blocked-cve.gif",
     "screenshots": [],
     "feature_bullets": [
       "Stops hallucinated tool arguments before Pydantic ever sees them",
@@ -38,13 +36,14 @@
       "AI platform engineers",
       "Security engineers evaluating MCP deployments",
       "Red teamers and MCP tool authors"
-    ]
+    ],
+    "icon": "https://github.com/sattyamjjain/agent-airlock/raw/main/plugins/agent-airlock-skill/.claude-plugin/icon.png"
   },
   "submission_targets": [
     {
       "marketplace": "Claude plugin directory (claude.ai)",
       "status": "pending",
-      "notes": "Submit at https://claude.ai/directory/manage (maintainer action, needs a signed-in account). The anthropics/claude-plugins-official README, read 2026-12-08, says third-party plugins are submitted there, pull requests to that repository are not monitored, and its marketplace.json is being reduced to Anthropic's own plugins. The form's fields were not readable without signing in."
+      "notes": "Submit at https://claude.ai/directory/manage (maintainer action, needs a signed-in account). Its validator, run on 2026-12-10, accepts command hooks, scripts and fields outside its allowed lists only from Verified organizations, so plugins/agent-airlock (PreToolUse hook and its script) is refused. The directory gets plugins/agent-airlock-skill instead: the airlock skill alone with a 1024 px icon, submitted as https://github.com/sattyamjjain/agent-airlock/tree/main/plugins/agent-airlock-skill. The full plugin with the hook still installs from this repository's marketplace."
     },
     {
       "marketplace": "claudemarketplaces.com",
