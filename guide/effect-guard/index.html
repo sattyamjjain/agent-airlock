@@ -7513,7 +7513,8 @@ backend, which can then refuse a duplicate the guard never saw.</p>
   a rerun. Replicas on different hosts need a shared <code>EffectStore</code> of your own.</li>
 <li>The guard cannot tell a lost response from a tool that crashed mid-effect: both are
   <code>unknown</code>, and only a reversible tool runs again.</li>
-<li>No adapter sets <code>tool_call_id</code> yet; the host does, as above.</li>
+<li>Other adapters supply no id of their own: the host sets one as above, or
+  <code>require_tool_call_id</code> refuses a call to a tool that is not reversible.</li>
 </ul>
 
 
