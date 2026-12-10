@@ -7232,7 +7232,7 @@ already on four of them; read 2026-12-08:</p>
 </table>
 <p>The corrected lines, titles and pull request bodies for each are in
 <a href="../submissions/"><code>submissions.md</code></a>. Refresh any test count to the README TEST-BADGE value at
-submission time (v0.18.1 = 15,681).</p>
+submission time (v0.18.2 = 15,692).</p>
 <h2 id="entry-for-a-new-list-free-form-bullet">Entry for a new list (free-form bullet)<a class="headerlink" href="#entry-for-a-new-list-free-form-bullet" title="Permanent link">&para;</a></h2>
 <p>Check the list's contribution guide first and match its in-file format; this is the
 default wording.</p>
@@ -7242,7 +7242,7 @@ default wording.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Add agent-airlock (argument validation for agent tool calls)
 </code></pre></div>
 <h2 id="pr-body">PR body<a class="headerlink" href="#pr-body" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>agent-airlock checks the arguments an agent passes to a tool before the tool runs: Pydantic strict validation, arguments the tool never declared stripped or refused, and a refusal with fix hints the model can retry against. Output masking and an audit log are on by default; tool allowlists, capability gates and the per-CVE MCP presets are opt-in. The same check runs as a pre-tool-use hook for Claude Code, Codex, Copilot, Cursor and Gemini CLI, and in front of MCP servers. Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Claude Agent SDK, PydanticAI, CrewAI, Google ADK and more. Apache-2.0, Pydantic-only core, 15,681 tests. I'm the author.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>agent-airlock checks the arguments an agent passes to a tool before the tool runs: Pydantic strict validation, arguments the tool never declared stripped or refused, and a refusal with fix hints the model can retry against. Output masking and an audit log are on by default; tool allowlists, capability gates and the per-CVE MCP presets are opt-in. The same check runs as a pre-tool-use hook for Claude Code, Codex, Copilot, Cursor and Gemini CLI, and in front of MCP servers. Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Claude Agent SDK, PydanticAI, CrewAI, Google ADK and more. Apache-2.0, Pydantic-only core, 15,692 tests. I'm the author.
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>Repo: https://github.com/sattyamjjain/agent-airlock
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>PyPI: https://pypi.org/project/agent-airlock/

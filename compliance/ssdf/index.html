@@ -8051,8 +8051,8 @@ Last verified: 2026-12-08</p>
 <td>PS.2.1</td>
 <td>Make release integrity verification information available</td>
 <td>Covered</td>
-<td>Each PyPI file carries a Sigstore-signed PEP 740 attestation, each GitHub release carries SHA256SUMS, and the serve image is signed keyless with cosign and has a build-provenance attestation. The docs show the cosign verify command.</td>
-<td><code>.github/workflows/publish.yml</code>, <code>docs/doors/serve.md</code>, <code>security-insights.yml</code></td>
+<td>Each PyPI file carries a Sigstore-signed PEP 740 attestation, each GitHub release carries SHA256SUMS and, since 0.18.2, a Sigstore bundle for the wheel and the sdist, and the serve image is signed keyless with cosign and has a build-provenance attestation. RELEASES.md shows the sigstore verify command and docs/doors/serve.md the cosign one.</td>
+<td><code>.github/workflows/publish.yml</code>, <code>RELEASES.md</code>, <code>docs/doors/serve.md</code>, <code>security-insights.yml</code></td>
 </tr>
 </tbody>
 </table>

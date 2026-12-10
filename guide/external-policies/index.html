@@ -7217,9 +7217,8 @@ differently (a backslash, <code>%5c</code> or user information in its authority)
 <code>x-airlock-role: url</code> that is not a readable URL, or input nested too deep. A rule such as
 <code>paths.all(p, p.startsWith("/srv/"))</code> is true of an empty list, so a fact dropped would be
 a fact allowed.</p>
-<p>The <code>[cel]</code> extra installs nothing on Python 3.15 yet: <code>cel-python</code> depends on
-<code>google-re2</code>, which has no CPython 3.15 wheel and does not build from source there. On
-3.15 a CEL preset raises <code>ImportError</code> when it is built; use Cedar or OPA there.</p>
+<p>On Python 3.15 the <code>[cel]</code> extra needs <code>google-re2</code> 1.1.20261208 or later, the first
+release with 3.15 wheels (it does not build from source there); the extra asks for it.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># CEL ([cel] extra): an expression that is true to allow</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="k">[[guards]]</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">preset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cel_policy_defaults"</span>

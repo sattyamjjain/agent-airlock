@@ -7325,6 +7325,11 @@ them with that reason instead of re-investigating.</p>
 <td>The project was not registered at bestpractices.dev.</td>
 <td>Registered on 2026-12-08 and passing the same day (<a href="https://www.bestpractices.dev/projects/17732">project 17732</a>); the alert closes when Scorecard next runs.</td>
 </tr>
+<tr>
+<td>Scorecard signed releases</td>
+<td>Scored 0 on 9 December 2026: each GitHub release carried the SBOM and <code>SHA256SUMS</code>, and PyPI held a PEP 740 attestation per file, but the release had no signature file of its own.</td>
+<td>From 0.18.2 the <code>sign</code> job in <code>publish.yml</code> signs the wheel and the sdist keyless with Sigstore and <code>release-assets</code> attaches each <code>.sigstore.json</code> bundle to the release (<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md#verifying-a-release">verifying a release</a>). Scorecard reads the last five releases, so the score rises as releases ship.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="open-on-purpose">Open on purpose<a class="headerlink" href="#open-on-purpose" title="Permanent link">&para;</a></h2>
