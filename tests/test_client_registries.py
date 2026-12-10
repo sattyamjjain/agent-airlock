@@ -2,8 +2,8 @@
 
 ``publish-crates.yml``, ``publish-nuget.yml`` and ``publish-maven.yml`` publish
 ``clients/rust``, ``clients/dotnet`` and ``clients/java`` from a ``clients/<lang>/vX.Y.Z`` tag.
-None of the three is on its registry yet; ``docs/distribution/client-registries.md`` holds the
-maintainer's one-time setup. These pin what a quiet edit would break: the trigger, the main and
+All three are on their registries since 0.18.2; ``docs/distribution/client-registries.md``
+holds the maintainer's one-time setup. These pin what a quiet edit would break: the trigger, the main and
 version checks, the test job running ``ci.yml``'s own commands, which job may request an OIDC
 token, and which secrets each workflow reads against the page that says to create them. A
 renamed workflow file would also break a trusted publisher set up under the old name, so the
@@ -158,11 +158,18 @@ class TestEachPublishWorkflow:
         assert f".github/workflows/{spec['workflow']}" in page
         assert "../distribution/client-registries.md" in page
 
-    def test_no_page_says_the_client_is_published(self, lang: str) -> None:
-        """Until a registry has the package, its install line says so."""
+    def test_each_page_gives_the_registry_install(self, lang: str) -> None:
+        """0.18.2 put each client on its registry, so its page installs from there."""
+        install = {
+            "rust": "$ cargo add agent-airlock-client",
+            "dotnet": "$ dotnet add package AgentAirlock.Client",
+            "java": "<artifactId>agent-airlock-client</artifactId>",
+        }[lang]
         page = (ROOT / "docs" / "clients" / CLIENTS[lang]["page"]).read_text(encoding="utf-8")
-        assert "not published yet" in page
-        assert "None of the three is on its registry yet" in SETUP.read_text(encoding="utf-8")
+        assert install in page
+        assert "not published yet" not in page
+        assert "since 0.18.2" in page
+        assert "on their registries since 0.18.2" in SETUP.read_text(encoding="utf-8")
 
 
 class TestTheTrustedPublisherFields:
