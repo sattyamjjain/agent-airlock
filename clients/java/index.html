@@ -7405,13 +7405,14 @@ verdict or a verdict for another request fails the same way every time.</p>
 checkout's <code>.venv/bin/python</code>, else <code>python3</code>), once per door-vector configuration and
 transport, and fail rather than skip when it cannot start.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p>The artifact is not published to Maven Central yet; build it from the repository
-(<code>mvn -B install</code> in <code>clients/java</code>). Its version moves with the agent-airlock release.</p>
-<p><code>.github/workflows/publish-maven.yml</code> will publish it to Maven Central from a
-<code>clients/java/vX.Y.Z</code> tag on a <code>main</code> commit, after its tests pass against an
-<code>airlock serve</code> from the same commit, with sources and javadoc jars and a GPG signature on
-every file (<a href="../../distribution/client-registries/">registry setup</a>). Once it is there, the
-dependency is (not published yet; <code>X.Y.Z</code> is the agent-airlock release):</p>
+<p>The artifact is on Maven Central as
+<a href="https://central.sonatype.com/artifact/io.github.sattyamjjain/agent-airlock-client"><code>io.github.sattyamjjain:agent-airlock-client</code></a>
+since 0.18.2. Its version moves with the agent-airlock release (<code>X.Y.Z</code> below).</p>
+<p><code>.github/workflows/publish-maven.yml</code> publishes it from a <code>clients/java/vX.Y.Z</code> tag on a <code>main</code>
+commit, after its tests pass against an <code>airlock serve</code> from the same commit, with sources and
+javadoc jars and a GPG signature on every file
+(<a href="../../distribution/client-registries/">registry setup</a>). To build it from the repository
+instead: <code>mvn -B install</code> in <code>clients/java</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nt">&lt;dependency&gt;</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">&lt;groupId&gt;</span>io.github.sattyamjjain<span class="nt">&lt;/groupId&gt;</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>agent-airlock-client<span class="nt">&lt;/artifactId&gt;</span>

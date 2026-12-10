@@ -7411,14 +7411,15 @@ agent-airlock (from the checkout) inside the container, and runs the tests there
 socket and the loopback port are the container's own, since a Unix socket on a bind mount
 from a macOS host cannot be connected from inside the Linux VM.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p>The package is not published to NuGet yet; build it from the repository
-(<code>dotnet pack src/AgentAirlock.Client</code>). Its version moves with the agent-airlock release.</p>
-<p><code>.github/workflows/publish-nuget.yml</code> will publish it to nuget.org from a
-<code>clients/dotnet/vX.Y.Z</code> tag on a <code>main</code> commit, after its tests pass against an
-<code>airlock serve</code> from the same commit (<a href="../../distribution/client-registries/">registry setup</a>).
-Once it is there, the install line is:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>dotnet<span class="w"> </span>add<span class="w"> </span>package<span class="w"> </span>AgentAirlock.Client<span class="w">   </span><span class="c1"># not published yet</span>
+<p>The package is on nuget.org as
+<a href="https://www.nuget.org/packages/AgentAirlock.Client"><code>AgentAirlock.Client</code></a> since 0.18.2. Its
+version moves with the agent-airlock release.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>dotnet<span class="w"> </span>add<span class="w"> </span>package<span class="w"> </span>AgentAirlock.Client
 </code></pre></div>
+<p><code>.github/workflows/publish-nuget.yml</code> publishes it from a <code>clients/dotnet/vX.Y.Z</code> tag on a
+<code>main</code> commit, after its tests pass against an <code>airlock serve</code> from the same commit, through
+nuget.org trusted publishing (<a href="../../distribution/client-registries/">registry setup</a>). To build
+it from the repository instead: <code>dotnet pack src/AgentAirlock.Client</code>.</p>
 
 
 

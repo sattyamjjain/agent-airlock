@@ -7359,8 +7359,9 @@
 
 <h1 id="client-registries">Client registries<a class="headerlink" href="#client-registries" title="Permanent link">&para;</a></h1>
 <p>The <a href="../../clients/rust/">Rust</a>, <a href="../../clients/dotnet/">.NET</a> and <a href="../../clients/java/">Java</a>
-clients each have a publish workflow. None of the three is on its registry yet: each registry
-needs a one-time setup by the maintainer, and then a tag.</p>
+clients each have a publish workflow, and all three are on their registries since 0.18.2
+(2026-12-10). The setup below was a one-time step per registry; each release now only pushes the
+tags.</p>
 <table>
 <thead>
 <tr>
@@ -7379,7 +7380,7 @@ needs a one-time setup by the maintainer, and then a tag.</p>
 <td><code>agent-airlock-client</code></td>
 <td><code>publish-crates.yml</code></td>
 <td><code>clients/rust/vX.Y.Z</code></td>
-<td>trusted publishing (OIDC); the first version with a one-time token</td>
+<td>trusted publishing (OIDC); the first version used a one-time token, since revoked, and the crate now refuses token publishes</td>
 </tr>
 <tr>
 <td>.NET</td>
