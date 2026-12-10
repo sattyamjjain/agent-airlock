@@ -11,6 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.18.2] - 2026-12-09
+
+Signed release files, CEL policies on Python 3.15, and the two new places agent-airlock can
+be installed from.
+
+### Added
+
+- Each GitHub release carries a Sigstore bundle (`<file>.sigstore.json`) for the wheel and
+  for the sdist, beside the SBOM and `SHA256SUMS`. A new `sign` job in `publish.yml` signs
+  them keyless and checks each signature before the job ends; it can mint an OIDC token but
+  cannot write to the repository, and `release-assets` attaches the bundles.
+  `RELEASES.md` shows how to verify a file with `sigstore verify github`.
+
+### Changed
+
+- The `[cel]` extra installs on Python 3.15: `google-re2` 1.1.20261208 is the first release
+  with 3.15 wheels, and the extra asks for it there. The CEL tests no longer skip on 3.15.
+- agent-airlock installs with `brew install sattyamjjain/tap/agent-airlock` from the
+  project's own tap.
+- The conda-forge recipe is submitted (conda-forge/staged-recipes#36055); it is not on
+  conda-forge until that merges.
+
 ## [0.18.1] - 2026-12-09
 
 Follow-ups to 0.18.0: the client and packaging releases it was waiting on, a re-run of

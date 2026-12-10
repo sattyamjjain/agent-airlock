@@ -9,8 +9,8 @@
 # Update last-updated and last-reviewed whenever a value changes or is re-checked.
 header:
   schema-version: 2.2.0
-  last-updated: '2026-12-08'
-  last-reviewed: '2026-12-08'
+  last-updated: '2026-12-09'
+  last-reviewed: '2026-12-09'
   url: https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/security-insights.yml
   comment: |
     One repository holds the whole project: the Python package, its documentation site and
@@ -46,7 +46,7 @@ project:
     quickstart-guide: https://sattyamjjain.github.io/agent-airlock/getting-started/quickstart/
     release-process: https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md
     support-policy: https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md
-    signature-verification: https://sattyamjjain.github.io/agent-airlock/doors/serve/
+    signature-verification: https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md
 
 repository:
   url: https://github.com/sattyamjjain/agent-airlock
@@ -79,7 +79,8 @@ repository:
       - uri: https://github.com/sattyamjjain/agent-airlock/releases
         comment: |
           GitHub releases. Since 0.12.1 publish.yml attaches a CycloneDX SBOM and SHA256SUMS
-          of the built files to each one.
+          of the built files to each one, and since 0.18.2 a Sigstore bundle for the wheel
+          and for the sdist.
       - uri: ghcr.io/sattyamjjain/agent-airlock-serve
         comment: |
           The airlock serve container image for amd64 and arm64 (since 0.14.0), built by
@@ -98,6 +99,13 @@ repository:
           actions/attest-build-provenance in publish.yml attests the image by digest and
           pushes the attestation to the registry. The image also carries the SBOM and
           provenance attestations that its BuildKit build attaches.
+      - name: Sigstore bundles for the wheel and the sdist
+        location: https://github.com/sattyamjjain/agent-airlock/releases/download/v{version}/{filename}.sigstore.json
+        predicate-uri: https://github.com/sigstore/protobuf-specs
+        comment: |
+          One Sigstore bundle per distribution file, signed keyless by the sign job in
+          publish.yml since 0.18.2; the certificate names publish.yml at the release tag.
+          RELEASES.md shows the verify command. Replace {version} and {filename}.
       - name: Release SBOM (CycloneDX)
         location: https://github.com/sattyamjjain/agent-airlock/releases/download/v{version}/agent-airlock-v{version}.cdx.json
         predicate-uri: https://cyclonedx.org/

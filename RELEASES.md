@@ -14,9 +14,33 @@ agent-airlock is pre-1.0. Until 1.0:
   off by default or refuses more input than before on a path that already failed closed.
 - Every release is tagged `vX.Y.Z`, published to PyPI through Trusted Publishing with
   PEP 740 attestations, and described in `CHANGELOG.md` under its dated heading.
+- Each GitHub release carries a CycloneDX SBOM, `SHA256SUMS` of the built files and, since
+  0.18.2, a Sigstore bundle (`<file>.sigstore.json`) for the wheel and for the sdist.
 
 At 1.0.0 the project adopts [Semantic Versioning](https://semver.org/); the next section
 says what that will cover.
+
+## Verifying a release
+
+`publish.yml` signs the wheel and the sdist keyless with Sigstore: the signing certificate
+names that workflow at the release's tag, and the signature is recorded in the Rekor
+transparency log. To check a file you downloaded from the GitHub release or from PyPI,
+fetch its bundle from the release and verify it with
+[sigstore-python](https://github.com/sigstore/sigstore-python):
+
+```console
+$ V=0.18.2
+$ curl -LO "https://github.com/sattyamjjain/agent-airlock/releases/download/v$V/agent_airlock-$V-py3-none-any.whl.sigstore.json"
+$ python -m pip install sigstore
+$ python -m sigstore verify github agent_airlock-$V-py3-none-any.whl \
+    --bundle agent_airlock-$V-py3-none-any.whl.sigstore.json \
+    --cert-identity "https://github.com/sattyamjjain/agent-airlock/.github/workflows/publish.yml@refs/tags/v$V" \
+    --repository sattyamjjain/agent-airlock --trigger release --ref "refs/tags/v$V"
+```
+
+The same works for `agent_airlock-$V.tar.gz`. `SHA256SUMS` lists the digest of every built
+file, and the `airlock serve` image is signed with cosign
+([docs/doors/serve.md](docs/doors/serve.md) has its verify command).
 
 ## Semantic versioning from 1.0.0
 

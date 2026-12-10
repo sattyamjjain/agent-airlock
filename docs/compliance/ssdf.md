@@ -77,7 +77,7 @@ SP 800-218 Rev. 1 (SSDF Version 1.2) is an initial public draft, released 2025-1
 
 | Task | What it asks (paraphrase) | Status | What this repository does | Evidence |
 |------|---------------------------|--------|---------------------------|----------|
-| PS.2.1 | Make release integrity verification information available | Covered | Each PyPI file carries a Sigstore-signed PEP 740 attestation, each GitHub release carries SHA256SUMS, and the serve image is signed keyless with cosign and has a build-provenance attestation. The docs show the cosign verify command. | `.github/workflows/publish.yml`, `docs/doors/serve.md`, `security-insights.yml` |
+| PS.2.1 | Make release integrity verification information available | Covered | Each PyPI file carries a Sigstore-signed PEP 740 attestation, each GitHub release carries SHA256SUMS and, since 0.18.2, a Sigstore bundle for the wheel and the sdist, and the serve image is signed keyless with cosign and has a build-provenance attestation. RELEASES.md shows the sigstore verify command and docs/doors/serve.md the cosign one. | `.github/workflows/publish.yml`, `RELEASES.md`, `docs/doors/serve.md`, `security-insights.yml` |
 
 ### PS.3: Archive and Protect Each Software Release
 

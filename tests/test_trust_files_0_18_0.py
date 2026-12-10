@@ -336,6 +336,8 @@ class TestSecurityInsightsFacts:
             "cosign sign",
             "actions/attest-build-provenance",
             "provenance: mode=max",
+            "sigstore/gh-action-sigstore-python@",
+            "cp sigstore-bundles/*.sigstore.json release-assets/",
         ):
             assert needle in publish, needle
         release = _insights()["repository"]["release"]
@@ -344,6 +346,7 @@ class TestSecurityInsightsFacts:
             f"{REPO}/releases/download/v{{version}}/agent-airlock-v{{version}}.cdx.json"
             in locations
         )
+        assert f"{REPO}/releases/download/v{{version}}/{{filename}}.sigstore.json" in locations
         uris = {p["uri"] for p in release["distribution-points"]}
         assert "ghcr.io/sattyamjjain/agent-airlock-serve" in uris
         assert "https://pypi.org/project/agent-airlock/" in uris

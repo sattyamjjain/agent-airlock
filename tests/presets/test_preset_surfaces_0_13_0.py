@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import importlib.util
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -49,14 +48,7 @@ ARGS: dict[str, dict[str, Any]] = {
 }
 
 
-#: cel-python has no CPython 3.15 build yet (its google-re2 dependency), so the [cel]
-#: extra installs nothing there and the CEL preset cannot be built (pyproject.toml).
-NO_CEL_HERE = sys.version_info >= (3, 15)
-
-
 def _build(name: str) -> Any:
-    if name == "cel_policy_defaults" and NO_CEL_HERE:
-        pytest.skip("cel-python has no CPython 3.15 build yet (google-re2)")
     return getattr(pp, name)(**ARGS.get(name, {}))
 
 
