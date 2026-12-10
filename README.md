@@ -192,9 +192,8 @@ that airlock blocks (row 6 above).
   approval channel; you wire one to Slack, a ticket queue or a prompt.
 - By default an empty allowlist allows every tool
   ([policy API](docs/api/policy.md#check-order)).
-- `EffectGuard`'s shipped store is per-process memory. It cannot tell a lost response from a
-  crash partway through, and no adapter sets `tool_call_id` yet
-  ([guide](docs/guide/effect-guard.md#what-it-does-not-do)).
+- `EffectGuard` cannot tell a lost response from a crash partway through, so only a
+  reversible tool runs again ([guide](docs/guide/effect-guard.md#what-it-does-not-do)).
 - A ledger approval binds to the tool and argument digest, not an agent
   ([guide](docs/guide/bound-approvals.md#what-this-does-not-do)).
 - The startup-hook check reports hooks that already ran; it cannot stop them.
