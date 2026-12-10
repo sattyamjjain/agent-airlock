@@ -72,6 +72,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`llamaindex_integration.py`](llamaindex_integration.py) | LlamaIndex | FunctionTool, ReActAgent, QueryEngineTool |
 | [`smolagents_integration.py`](smolagents_integration.py) | smolagents | CodeAgent, @tool decorator, E2B native |
 | [`anthropic_integration.py`](anthropic_integration.py) | Anthropic Claude | Tool schemas, programmatic tool calling |
+| [`strands_agents_integration.py`](strands_agents_integration.py) | AWS Strands Agents | AirlockStrandsHooks, @tool, BeforeToolCallEvent / AfterToolCallEvent |
 
 ## Common Patterns
 
