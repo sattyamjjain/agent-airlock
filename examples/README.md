@@ -14,6 +14,7 @@ pip install agent-airlock pydantic-ai    # PydanticAI
 pip install agent-airlock llama-index    # LlamaIndex
 pip install agent-airlock smolagents     # Hugging Face smolagents
 pip install agent-airlock anthropic      # Anthropic Claude
+pip install "agent-airlock[semantic-kernel]"  # Semantic Kernel
 
 # For sandbox execution
 pip install agent-airlock[sandbox]       # E2B integration
@@ -72,6 +73,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`llamaindex_integration.py`](llamaindex_integration.py) | LlamaIndex | FunctionTool, ReActAgent, QueryEngineTool |
 | [`smolagents_integration.py`](smolagents_integration.py) | smolagents | CodeAgent, @tool decorator, E2B native |
 | [`anthropic_integration.py`](anthropic_integration.py) | Anthropic Claude | Tool schemas, programmatic tool calling |
+| [`semantic_kernel_integration.py`](semantic_kernel_integration.py) | Semantic Kernel | `AirlockKernelFilter`, scripted model (no API key), refused call |
 
 ## Common Patterns
 
