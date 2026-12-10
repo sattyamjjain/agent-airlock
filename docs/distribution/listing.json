@@ -47,8 +47,8 @@
     },
     {
       "marketplace": "claudemarketplaces.com",
-      "status": "pending",
-      "notes": "Form at https://claudemarketplaces.com/submit, read 2026-12-08: sign in with GitHub and submit the plugin marketplace repository (this repo, which carries .claude-plugin/marketplace.json). Standard review is free; a paid priority review exists and is not needed."
+      "status": "not planned",
+      "notes": "Not submitted (decided 2026-12-10). Its submit page, read 2026-12-10, charges for every listing ($9 for a Normal listing reviewed by hand, $42 for Priority, no refunds, listing not guaranteed); the 2026-12-08 note that standard review was free no longer holds. The free claude.ai directory reaches the same Claude Code users, and this repository's marketplace already installs the plugin."
     },
     {
       "marketplace": "aitmpl.com (davila7/claude-code-templates)",
@@ -58,7 +58,7 @@
     {
       "marketplace": "buildwithclaude.com (davepoon/buildwithclaude)",
       "status": "not planned",
-      "notes": "Not submitted (decided 2026-12-09): this list takes a copy of the plugin, which would go stale at every release; the claude.ai directory, claudemarketplaces.com and aitmpl.com point at this repository instead. Read 2026-12-08: CONTRIBUTING.md takes plugins by pull request as a copy under plugins/<plugin-name>/ (.claude-plugin/plugin.json plus agents, commands or hooks). A copy goes stale at every release, so prefer the two routes above that point at this repository; submit here only if keeping the copy current is acceptable."
+      "notes": "Not submitted (decided 2026-12-09): this list takes a copy of the plugin, which would go stale at every release; the claude.ai directory and aitmpl.com point at this repository instead. Read 2026-12-08: CONTRIBUTING.md takes plugins by pull request as a copy under plugins/<plugin-name>/ (.claude-plugin/plugin.json plus agents, commands or hooks). A copy goes stale at every release, so prefer the two routes above that point at this repository; submit here only if keeping the copy current is acceptable."
     }
   ]
 }
