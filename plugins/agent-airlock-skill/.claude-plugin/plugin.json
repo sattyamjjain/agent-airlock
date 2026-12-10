@@ -8,6 +8,10 @@
   },
   "homepage": "https://github.com/sattyamjjain/agent-airlock",
   "repository": "https://github.com/sattyamjjain/agent-airlock",
+  "documentationUrl": "https://sattyamjjain.github.io/agent-airlock/",
+  "supportUrl": "https://github.com/sattyamjjain/agent-airlock/issues",
+  "privacyPolicyUrl": "https://sattyamjjain.github.io/agent-airlock/faq/#does-it-send-data-anywhere",
+  "termsOfServiceUrl": "https://github.com/sattyamjjain/agent-airlock/blob/main/LICENSE",
   "license": "Apache-2.0",
   "keywords": [
     "mcp",

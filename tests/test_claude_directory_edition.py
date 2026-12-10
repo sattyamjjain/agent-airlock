@@ -23,7 +23,9 @@ MANIFEST = EDITION / ".claude-plugin" / "plugin.json"
 ICON = EDITION / ".claude-plugin" / "icon.png"
 
 # The top-level fields the directory takes from an organization that is not Verified:
-# the ones Claude Code reads that apply to a skill-only plugin, plus categories and tags.
+# the ones Claude Code reads that apply to a skill-only plugin, categories and tags, and the
+# listing fields the submission form reads (its Listing step, 2026-12-10).
+_LINK_KEYS = {"documentationUrl", "supportUrl", "privacyPolicyUrl", "termsOfServiceUrl"}
 _ALLOWED_KEYS = {
     "name",
     "version",
@@ -35,7 +37,11 @@ _ALLOWED_KEYS = {
     "keywords",
     "categories",
     "tags",
+    "displayName",
+    *_LINK_KEYS,
 }
+_DOCS_SITE = "https://sattyamjjain.github.io/agent-airlock/"
+_REPO = "https://github.com/sattyamjjain/agent-airlock"
 
 
 def _files() -> list[str]:
@@ -74,6 +80,19 @@ class TestTheDirectoryEdition:
         width, height = struct.unpack(">II", raw[16:24])
         assert width == height and 512 <= width <= 2048, (width, height)
         assert len(raw) < 2 * 1024 * 1024
+
+    def test_its_listing_links_point_at_pages_that_exist(self) -> None:
+        data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        assert set(data) >= _LINK_KEYS, _LINK_KEYS - set(data)
+        assert data["documentationUrl"] == _DOCS_SITE
+        assert data["supportUrl"] == f"{_REPO}/issues"
+        assert data["termsOfServiceUrl"] == f"{_REPO}/blob/main/LICENSE"
+        assert (REPO_ROOT / "LICENSE").is_file()
+        # The privacy link is the FAQ's answer on what the library sends; mkdocs builds the
+        # anchor from that heading, so renaming the heading breaks the link.
+        assert data["privacyPolicyUrl"] == f"{_DOCS_SITE}faq/#does-it-send-data-anywhere"
+        faq = (REPO_ROOT / "docs" / "faq.md").read_text(encoding="utf-8")
+        assert "\n## Does it send data anywhere?\n" in faq
 
     def test_no_plugin_root_carries_a_claude_md(self) -> None:
         assert not (EDITION / "CLAUDE.md").exists()
