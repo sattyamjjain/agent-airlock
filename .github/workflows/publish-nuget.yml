@@ -1,0 +1,95 @@
+name: Publish the .NET client
+
+# A tag clients/dotnet/vX.Y.Z publishes clients/dotnet/src/AgentAirlock.Client to nuget.org
+# as AgentAirlock.Client. The tagged commit must be on main, the tag must name the csproj's
+# <Version>, and the client's tests run against this checkout's airlock serve before
+# anything is published.
+#
+# It publishes through nuget.org trusted publishing (no API key is stored): a policy on
+# nuget.org (owner sattyamjjain, repository agent-airlock, workflow publish-nuget.yml)
+# exchanges the job's OIDC token for a one-hour key (https://learn.microsoft.com/nuget/nuget-org/trusted-publishing).
+# NUGET_USER, a repository secret, is the nuget.org profile name that owns the policy.
+# The steps are in docs/distribution/client-registries.md.
+
+on:
+  push:
+    tags: ["clients/dotnet/v*"]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: clients/dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: The tagged commit is on main
+        working-directory: .
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
+            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on main"; exit 1; }
+      - name: The tag names the package version
+        run: |
+          version=$(python3 -c 'import re; print(re.search(r"<Version>([^<]+)</Version>", open("src/AgentAirlock.Client/AgentAirlock.Client.csproj").read()).group(1))')
+          test "clients/dotnet/v${version}" = "${GITHUB_REF_NAME}" || {
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the csproj version ${version}"; exit 1; }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+          cache: true
+          cache-dependency-path: clients/dotnet/test/AgentAirlock.Client.Tests/packages.lock.json
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Restore, build and test before publishing
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          dotnet restore --locked-mode test/AgentAirlock.Client.Tests
+          dotnet test test/AgentAirlock.Client.Tests -c Release --no-restore --logger "console;verbosity=normal"
+      - name: Pack the package
+        run: dotnet pack src/AgentAirlock.Client -c Release -o "${RUNNER_TEMP}/nupkg"
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # nuget.org trusted publishing
+    defaults:
+      run:
+        working-directory: clients/dotnet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+      - name: Pack the package
+        run: dotnet pack src/AgentAirlock.Client -c Release -o "${RUNNER_TEMP}/nupkg"
+      # The key lasts an hour, so it is requested only once the package is built.
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#clients/dotnet/v}"
+          dotnet nuget push "${RUNNER_TEMP}/nupkg/AgentAirlock.Client.${version}.nupkg" \
+            --api-key "${NUGET_API_KEY}" --source https://api.nuget.org/v3/index.json

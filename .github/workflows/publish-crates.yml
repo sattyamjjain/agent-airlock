@@ -1,0 +1,97 @@
+name: Publish the Rust client
+
+# A tag clients/rust/vX.Y.Z publishes clients/rust to crates.io as agent-airlock-client.
+# The tagged commit must be on main, the tag must name Cargo.toml's version, and the
+# client's tests run against this checkout's airlock serve before anything is published.
+#
+# crates.io takes a new crate's first version only with an API token: its trusted
+# publishing applies to a crate that already exists (https://crates.io/docs/trusted-publishing).
+# So the first publish reads a CRATES_IO_FIRST_PUBLISH_TOKEN repository secret (a token scoped to
+# publish-new for agent-airlock-client), and once a trusted publisher for this workflow is
+# set on the crate's settings page the secret is deleted and every later version publishes
+# through OIDC. The steps are in docs/distribution/client-registries.md.
+
+on:
+  push:
+    tags: ["clients/rust/v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: clients/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: The tagged commit is on main
+        working-directory: .
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
+            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on main"; exit 1; }
+      - name: The tag names the crate version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          test "clients/rust/v${version}" = "${GITHUB_REF_NAME}" || {
+            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml ${version}"; exit 1; }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+          cache: false
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Lint and test before publishing
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Package what crates.io would receive
+        run: cargo publish --dry-run --locked
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # crates.io trusted publishing
+    defaults:
+      run:
+        working-directory: clients/rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          toolchain: stable
+          cache: false
+      - name: First publish (token) or trusted publisher (OIDC)
+        id: mode
+        env:
+          FIRST_PUBLISH_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}
+        run: |
+          if [ -n "${FIRST_PUBLISH_TOKEN}" ]; then
+            echo "auth=token" >> "${GITHUB_OUTPUT}"
+            echo "::notice::publishing with the CRATES_IO_FIRST_PUBLISH_TOKEN secret; delete it once the trusted publisher is set"
+          else
+            echo "auth=trusted" >> "${GITHUB_OUTPUT}"
+          fi
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+        if: steps.mode.outputs.auth == 'trusted'
+      - name: Publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token || secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}
+        run: cargo publish --locked

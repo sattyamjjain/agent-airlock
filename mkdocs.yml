@@ -153,6 +153,7 @@ nav:
     - Rust client: clients/rust.md
     - Java client: clients/java.md
     - .NET client: clients/dotnet.md
+    - Client registries: distribution/client-registries.md
     - Coding-agent hooks: doors/hooks.md
     - Plugins and extensions: doors/plugins.md
     - Managed settings: doors/managed-settings.md

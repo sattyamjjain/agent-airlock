@@ -358,6 +358,8 @@ jobs:
           cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
+      - name: Package what crates.io would receive (as publish-crates.yml does)
+        run: cargo publish --dry-run --locked
 
   java:
     # 0.18.0: the Java client for airlock serve (clients/java). Its tests run every shared
@@ -387,10 +389,11 @@ jobs:
       - name: Install agent-airlock (the server the tests talk to)
         working-directory: .
         run: pip install -e .
-      - name: Build and test
+      - name: Build and test, with the sources and javadoc jars Maven Central needs
         env:
           AIRLOCK_PYTHON: python
-        run: mvn -B -ntp verify
+        # The release profile publish-maven.yml deploys with, minus signing.
+        run: mvn -B -ntp -P release -Dgpg.skip verify
 
   dotnet:
     # 0.18.0: the .NET client for airlock serve (clients/dotnet), tested the same way.
@@ -421,6 +424,11 @@ jobs:
         run: |
           dotnet restore --locked-mode test/AgentAirlock.Client.Tests
           dotnet test test/AgentAirlock.Client.Tests -c Release --no-restore --logger "console;verbosity=normal"
+      - name: Pack the package (as publish-nuget.yml does)
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+          DOTNET_NOLOGO: "1"
+        run: dotnet pack src/AgentAirlock.Client -c Release -o "${RUNNER_TEMP}/nupkg"
 
   docker-sandbox:
     runs-on: ubuntu-latest

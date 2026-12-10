@@ -95,3 +95,12 @@ from a macOS host cannot be connected from inside the Linux VM.
 
 The package is not published to NuGet yet; build it from the repository
 (`dotnet pack src/AgentAirlock.Client`). Its version moves with the agent-airlock release.
+
+`.github/workflows/publish-nuget.yml` will publish it to nuget.org from a
+`clients/dotnet/vX.Y.Z` tag on a `main` commit, after its tests pass against an
+`airlock serve` from the same commit ([registry setup](../distribution/client-registries.md)).
+Once it is there, the install line is:
+
+```console
+$ dotnet add package AgentAirlock.Client   # not published yet
+```

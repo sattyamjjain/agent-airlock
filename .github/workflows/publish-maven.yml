@@ -1,0 +1,89 @@
+name: Publish the Java client
+
+# A tag clients/java/vX.Y.Z publishes clients/java to Maven Central as
+# io.github.sattyamjjain:agent-airlock-client. The tagged commit must be on main, the tag
+# must name pom.xml's <version>, and the client's tests run against this checkout's
+# airlock serve before anything is published.
+#
+# Maven Central has no OIDC trusted publishing, so this workflow reads four repository
+# secrets: MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD (a Central Portal user token,
+# https://central.sonatype.org/publish/generate-portal-token/), and MAVEN_GPG_KEY and
+# MAVEN_GPG_PASSPHRASE (the armored private key that signs every file, whose public half is
+# on keyserver.ubuntu.com, https://central.sonatype.org/publish/requirements/gpg/). The
+# pom's `release` profile adds the sources and javadoc jars, the signatures (Bouncy Castle,
+# no gpg binary) and the central-publishing-maven-plugin. The steps are in
+# docs/distribution/client-registries.md.
+
+on:
+  push:
+    tags: ["clients/java/v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: clients/java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - name: The tagged commit is on main
+        working-directory: .
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main || {
+            echo "::error::${GITHUB_REF_NAME} points at a commit that is not on main"; exit 1; }
+      - name: The tag names the artifact version
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").getroot().find("{http://maven.apache.org/POM/4.0.0}version").text)')
+          test "clients/java/v${version}" = "${GITHUB_REF_NAME}" || {
+            echo "::error::tag ${GITHUB_REF_NAME} does not match pom.xml ${version}"; exit 1; }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: clients/java/pom.xml
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: pip install -e .
+      - name: Test, and build the sources and javadoc jars, before publishing
+        env:
+          AIRLOCK_PYTHON: python
+        run: mvn -B -ntp -P release -Dgpg.skip verify
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: clients/java
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          # settings.xml gets a <server id="central"> that reads the token from these
+          # environment variables at run time.
+          server-id: central
+          server-username: MAVEN_CENTRAL_USERNAME
+          server-password: MAVEN_CENTRAL_PASSWORD
+      - name: Sign and publish to Maven Central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: mvn -B -ntp -P release -DskipTests deploy

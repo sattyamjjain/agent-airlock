@@ -21,9 +21,19 @@
     </license>
   </licenses>
 
+  <!-- Maven Central requires developers and an scm block with both connections. -->
+  <developers>
+    <developer>
+      <id>sattyamjjain</id>
+      <name>Sattyam Jain</name>
+      <url>https://github.com/sattyamjjain</url>
+    </developer>
+  </developers>
+
   <scm>
     <url>https://github.com/sattyamjjain/agent-airlock</url>
     <connection>scm:git:https://github.com/sattyamjjain/agent-airlock.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/sattyamjjain/agent-airlock.git</developerConnection>
   </scm>
 
   <properties>
@@ -112,4 +122,74 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- What Maven Central needs beyond the jar (publish-maven.yml runs `mvn -P release
+         deploy`): sources and javadoc jars, a GPG signature for every file, and the Central
+         Portal plugin. CI builds it with -Dgpg.skip, so a javadoc error fails a pull request
+         and not the release. Signing uses Bouncy Castle with the key and passphrase from
+         MAVEN_GPG_KEY and MAVEN_GPG_PASSPHRASE, so no gpg binary or keyring is involved. -->
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.4.0</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.12.0</version>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.8</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+                <configuration>
+                  <signer>bc</signer>
+                  <bestPractices>true</bestPractices>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.12.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>true</autoPublish>
+              <waitUntil>published</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

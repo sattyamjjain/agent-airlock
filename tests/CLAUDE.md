@@ -94,7 +94,9 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
 - **The Go and Rust clients test themselves in CI** (`go` and `rust` jobs; the Java and .NET ones
   likewise). `tests/test_go_rust_clients_0_18_0.py` and `tests/test_jvm_dotnet_clients_0_18_0.py`
   only pin versions to `__version__` and dependency shape (serde-only for Rust, no `require` in
-  `go.mod`).
+  `go.mod`). `tests/test_client_registries.py` holds the Rust, .NET and Java publish workflows'
+  shape: each one's `test` job must run exactly the commands of the client's `ci.yml` job, so a
+  command changed in one is changed in the other.
 - **`tests/doors/test_hook_hosts_0_18_0.py`** (0.18.0) runs the OpenCode / Kilo and Amp plugins
   under Node (skipped without `node` on PATH) against shims that run this interpreter's
   `agent_airlock.cli` and `airlock_hook_client`, and replays the door vectors through the
