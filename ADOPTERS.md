@@ -1,7 +1,9 @@
 # Adopters
 
 Organizations and public projects that use agent-airlock. Nobody is listed yet. If you
-use it, please add yourself: it helps other people decide whether to depend on it.
+use it, please add yourself: it helps other people decide whether to depend on it. If you
+would rather not be listed, you can still say how you use it in
+[discussion #636](https://github.com/sattyamjjain/agent-airlock/discussions/636).
 
 ## What counts
 
