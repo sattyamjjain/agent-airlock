@@ -2521,6 +2521,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../distribution/client-registries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client registries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/hooks/" class="md-nav__link">
         
   
@@ -2623,10 +2651,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_15" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_16" >
         
           
-          <label class="md-nav__link" for="__nav_5_15" id="__nav_5_15_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5_16" id="__nav_5_16_label" tabindex="">
             
   
   
@@ -2644,8 +2672,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_15_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_15">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_16">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -7379,6 +7407,17 @@ transport, and fail rather than skip when it cannot start.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p>The artifact is not published to Maven Central yet; build it from the repository
 (<code>mvn -B install</code> in <code>clients/java</code>). Its version moves with the agent-airlock release.</p>
+<p><code>.github/workflows/publish-maven.yml</code> will publish it to Maven Central from a
+<code>clients/java/vX.Y.Z</code> tag on a <code>main</code> commit, after its tests pass against an
+<code>airlock serve</code> from the same commit, with sources and javadoc jars and a GPG signature on
+every file (<a href="../../distribution/client-registries/">registry setup</a>). Once it is there, the
+dependency is (not published yet; <code>X.Y.Z</code> is the agent-airlock release):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nt">&lt;dependency&gt;</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">&lt;groupId&gt;</span>io.github.sattyamjjain<span class="nt">&lt;/groupId&gt;</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">&lt;artifactId&gt;</span>agent-airlock-client<span class="nt">&lt;/artifactId&gt;</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">&lt;version&gt;</span>X.Y.Z<span class="nt">&lt;/version&gt;</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nt">&lt;/dependency&gt;</span>
+</code></pre></div>
 
 
 

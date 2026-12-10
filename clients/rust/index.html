@@ -2521,6 +2521,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../distribution/client-registries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client registries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/hooks/" class="md-nav__link">
         
   
@@ -2623,10 +2651,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_15" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_16" >
         
           
-          <label class="md-nav__link" for="__nav_5_15" id="__nav_5_15_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5_16" id="__nav_5_16_label" tabindex="">
             
   
   
@@ -2644,8 +2672,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_15_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_15">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_16">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -7383,15 +7411,20 @@ or a 5xx. A refused token (401) or a malformed request fails the same way every 
 the difference between <code>null</code> (<code>None</code>: run with the call's own arguments) and <code>{}</code> (run with
 none).</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p>The crate is not on crates.io. Cargo finds it inside the repository from a git dependency
+<p>The crate is not on crates.io yet. Cargo finds it inside the repository from a git dependency
 (<a href="https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#specifying-dependencies-from-git-repositories">Cargo reference</a>);
 pin a <code>tag</code> or <code>rev</code> for a reproducible build.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">[dependencies]</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">agent-airlock-client</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">git</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"https://github.com/sattyamjjain/agent-airlock"</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
+<p><code>.github/workflows/publish-crates.yml</code> will publish it to crates.io from a <code>clients/rust/vX.Y.Z</code>
+tag on a <code>main</code> commit, after its tests pass against an <code>airlock serve</code> from the same commit
+(<a href="../../distribution/client-registries/">registry setup</a>). Once it is there, the install line is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>cargo<span class="w"> </span>add<span class="w"> </span>agent-airlock-client<span class="w">   </span><span class="c1"># not published yet</span>
+</code></pre></div>
 <h2 id="tests">Tests<a class="headerlink" href="#tests" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">cd</span><span class="w"> </span>clients/rust
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nv">AIRLOCK_PYTHON</span><span class="o">=</span>../../.venv/bin/python<span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">cd</span><span class="w"> </span>clients/rust
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nv">AIRLOCK_PYTHON</span><span class="o">=</span>../../.venv/bin/python<span class="w"> </span>cargo<span class="w"> </span><span class="nb">test</span>
 </code></pre></div>
 <p><code>AIRLOCK_PYTHON</code> names an interpreter with agent-airlock installed (default: the
 repository's <code>.venv</code>, else <code>python3</code>). A server that does not start fails the tests; they

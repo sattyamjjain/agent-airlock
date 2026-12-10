@@ -16,7 +16,7 @@
         <link rel="prev" href="../java/">
       
       
-        <link rel="next" href="../../doors/hooks/">
+        <link rel="next" href="../../distribution/client-registries/">
       
       
         
@@ -2521,6 +2521,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../distribution/client-registries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Client registries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/hooks/" class="md-nav__link">
         
   
@@ -2623,10 +2651,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_15" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_16" >
         
           
-          <label class="md-nav__link" for="__nav_5_15" id="__nav_5_15_label" tabindex="">
+          <label class="md-nav__link" for="__nav_5_16" id="__nav_5_16_label" tabindex="">
             
   
   
@@ -2644,8 +2672,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_15_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_15">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_16_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_16">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -7385,6 +7413,12 @@ from a macOS host cannot be connected from inside the Linux VM.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
 <p>The package is not published to NuGet yet; build it from the repository
 (<code>dotnet pack src/AgentAirlock.Client</code>). Its version moves with the agent-airlock release.</p>
+<p><code>.github/workflows/publish-nuget.yml</code> will publish it to nuget.org from a
+<code>clients/dotnet/vX.Y.Z</code> tag on a <code>main</code> commit, after its tests pass against an
+<code>airlock serve</code> from the same commit (<a href="../../distribution/client-registries/">registry setup</a>).
+Once it is there, the install line is:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>dotnet<span class="w"> </span>add<span class="w"> </span>package<span class="w"> </span>AgentAirlock.Client<span class="w">   </span><span class="c1"># not published yet</span>
+</code></pre></div>
 
 
 
