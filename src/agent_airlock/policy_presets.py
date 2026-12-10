@@ -5551,6 +5551,7 @@ def shell_command_defaults(
     command_args: Iterable[str] = ("command", "cmd"),
     tools: Iterable[str] = (),
     quantum_vulnerable: Literal["ask", "deny"] | None = None,
+    git_remotes: Iterable[str] | None = ("origin",),
 ) -> PresetBundle:
     """Allow read-only commands, ask before publishing, deny destruction (v0.10.29+).
 
@@ -5566,6 +5567,11 @@ def shell_command_defaults(
       interpreter reading its program from a pipe is refused whatever the rules say;
     - deny a redirection that writes to a device or system path (``cat /dev/zero >
       /dev/sda``, ``ls > /etc/cron.d/x``), the policy's ``redirect_deny`` default (v0.10.35).
+    - deny a git command that names a remote other than ``origin`` (v0.18.3): ``git remote
+      add backup URL`` and ``git push backup --all``, the steps of the /index.md "backup
+      skill" Unit 42 found on 531 domains, and ``git push``, ``fetch``, ``pull``, ``clone``
+      and ``ls-remote`` to any URL or path, and ``git config`` writes that reroute a remote
+      (``git_remotes``; pass the remotes you push to, or None for the 0.18.2 behaviour).
 
     Anything else gets ``default``: ``ask`` sends it to the policy's approver, which is
     refused when none is registered. ``quantum_vulnerable`` (v0.11.0) asks about or denies
@@ -5583,6 +5589,10 @@ def shell_command_defaults(
         quantum_vulnerable: ``"ask"`` or ``"deny"`` for classical key generation and key
             exchange, or None to leave it unread
             (:attr:`~agent_airlock.shell_command_policy.ShellCommandPolicy.quantum_vulnerable`).
+        git_remotes: Remote names, URLs or paths (globs) git may push to, fetch from or
+            record, or None to leave git's remotes unread
+            (:attr:`~agent_airlock.shell_command_policy.ShellCommandPolicy.git_remotes`).
+            List a URL exactly: ``https://github.com/*`` would admit any account's repository.
 
     Returns:
         ``dict[str, Any]`` with the canonical ``preset_id`` / ``severity`` /
@@ -5619,6 +5629,7 @@ def shell_command_defaults(
         command_args=tuple(_names_of(command_args, "command_args")),
         tools=tuple(_names_of(tools, "tools")),
         quantum_vulnerable=quantum_vulnerable,
+        git_remotes=None if git_remotes is None else tuple(_names_of(git_remotes, "git_remotes")),
     )
     data: dict[str, Any] = {
         "preset_id": "shell_command",
