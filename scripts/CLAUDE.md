@@ -153,7 +153,7 @@ absolute-link rule is an authoring rule.
   `clients/java/pom.xml` `<version>`, `clients/dotnet/src/AgentAirlock.Client/AgentAirlock.Client.csproj`
   `<Version>`, `clients/rust/Cargo.toml` and `Cargo.lock` (`cargo update --workspace`; `cargo
   test --locked` fails on a stale lock), with the Go module tag `clients/go/vX.Y.Z` pushed beside
-  `vX.Y.Z` and, once each registry is set up, the registry tags below
+  `vX.Y.Z` and the three registry tags below (all set up since 0.18.2)
   (`tests/test_jvm_dotnet_clients_0_18_0.py`, `tests/test_go_rust_clients_0_18_0.py`),
   `CITATION.cff` (the newest
   *published* version and its CHANGELOG date: a patch bump leaves it one behind, the most
@@ -179,12 +179,12 @@ absolute-link rule is an authoring rule.
 - **crates.io, nuget.org, Maven Central (`publish-crates.yml`, `publish-nuget.yml`,
   `publish-maven.yml`).** A `clients/rust/vX.Y.Z`, `clients/dotnet/vX.Y.Z` or
   `clients/java/vX.Y.Z` tag on a `main` commit publishes that client, after its tests pass
-  against the checkout's `airlock serve`; the tag must name the manifest's version. None of the
-  three is published yet. The maintainer's one-time setup per registry (the accounts, the
+  against the checkout's `airlock serve`; the tag must name the manifest's version. All three
+  were first published as 0.18.2 on 2026-12-10. The maintainer's one-time setup per registry (the accounts, the
   crates.io first-publish token `CRATES_IO_FIRST_PUBLISH_TOKEN` and then its trusted publisher,
   the nuget.org policy and `NUGET_USER`, the Central token and GPG secrets) is in
-  `docs/distribution/client-registries.md`. Once a registry is set up, every release pushes its
-  client tag on the release commit right after `vX.Y.Z`, as with `clients/go/vX.Y.Z`; a
+  `docs/distribution/client-registries.md`. Every release pushes the three
+  client tags on the release commit right after `vX.Y.Z`, as with `clients/go/vX.Y.Z`; a
   registry refuses a version it already has. The first tag must be on a commit that contains
   the workflow. `tests/test_client_registries.py` holds the workflows' shape, and `ci.yml`'s
   `rust`, `java` and `dotnet` jobs build the same package on every pull request.

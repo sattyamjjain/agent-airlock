@@ -1,12 +1,13 @@
 # Client registries
 
 The [Rust](../clients/rust.md), [.NET](../clients/dotnet.md) and [Java](../clients/java.md)
-clients each have a publish workflow. None of the three is on its registry yet: each registry
-needs a one-time setup by the maintainer, and then a tag.
+clients each have a publish workflow, and all three are on their registries since 0.18.2
+(2026-12-10). The setup below was a one-time step per registry; each release now only pushes the
+tags.
 
 | Client | Registry | Package | Workflow | Tag | Credentials |
 |---|---|---|---|---|---|
-| Rust | crates.io | `agent-airlock-client` | `publish-crates.yml` | `clients/rust/vX.Y.Z` | trusted publishing (OIDC); the first version with a one-time token |
+| Rust | crates.io | `agent-airlock-client` | `publish-crates.yml` | `clients/rust/vX.Y.Z` | trusted publishing (OIDC); the first version used a one-time token, since revoked, and the crate now refuses token publishes |
 | .NET | nuget.org | `AgentAirlock.Client` | `publish-nuget.yml` | `clients/dotnet/vX.Y.Z` | trusted publishing (OIDC) |
 | Java | Maven Central | `io.github.sattyamjjain:agent-airlock-client` | `publish-maven.yml` | `clients/java/vX.Y.Z` | a Central Portal user token and a GPG key |
 

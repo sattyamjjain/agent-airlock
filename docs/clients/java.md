@@ -85,14 +85,15 @@ transport, and fail rather than skip when it cannot start.
 
 ## Install
 
-The artifact is not published to Maven Central yet; build it from the repository
-(`mvn -B install` in `clients/java`). Its version moves with the agent-airlock release.
+The artifact is on Maven Central as
+[`io.github.sattyamjjain:agent-airlock-client`](https://central.sonatype.com/artifact/io.github.sattyamjjain/agent-airlock-client)
+since 0.18.2. Its version moves with the agent-airlock release (`X.Y.Z` below).
 
-`.github/workflows/publish-maven.yml` will publish it to Maven Central from a
-`clients/java/vX.Y.Z` tag on a `main` commit, after its tests pass against an
-`airlock serve` from the same commit, with sources and javadoc jars and a GPG signature on
-every file ([registry setup](../distribution/client-registries.md)). Once it is there, the
-dependency is (not published yet; `X.Y.Z` is the agent-airlock release):
+`.github/workflows/publish-maven.yml` publishes it from a `clients/java/vX.Y.Z` tag on a `main`
+commit, after its tests pass against an `airlock serve` from the same commit, with sources and
+javadoc jars and a GPG signature on every file
+([registry setup](../distribution/client-registries.md)). To build it from the repository
+instead: `mvn -B install` in `clients/java`.
 
 ```xml
 <dependency>
