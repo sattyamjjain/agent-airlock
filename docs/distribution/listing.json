@@ -28,7 +28,7 @@
       "Opt-in where it widens the check. Validation, output masking and the audit log are on by default; tool allowlists and the guards are opt-in, and SecurityPolicy(default_deny=True) makes an empty allowlist refuse every tool."
     ],
     "proof_points": [
-      "15,692 tests (CI-enforced coverage floor 82%)",
+      "16,178 tests (CI-enforced coverage floor 82%)",
       "81 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 73 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 8 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
       "92 policy presets (curated security defaults), enumerated at runtime by policy_presets.list_active()"
     ],
