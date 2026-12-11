@@ -207,7 +207,7 @@ class TestTheContextRows:
         assert "connect-express-redis@1.0.1" in decision.detail
         assert "'reflect-metadata'" in decision.detail
         assert TOKEN_URL in decision.detail
-        assert "github.com" in decision.detail
+        assert "which installs from a git repository on github.com: " in decision.detail
         assert "x-token" not in decision.detail
         assert "x-token" not in logged.text()
         assert TOKEN_URL in logged.text()
