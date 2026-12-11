@@ -195,3 +195,48 @@ class TestBatchExpansion:
     def test_a_metachar_is_still_reported_as_one(self) -> None:
         decision = StdioCommandInjectionGuard().evaluate({"command": "run.cmd", "args": ["a&calc"]})
         assert decision.verdict is StdioCommandInjectionVerdict.DENY_SHELL_METACHAR
+
+
+class TestBackslashQuoteFollowsTheHost:
+    """``windows=None`` reads the host (0.19.0, GHSA-m6qr-m48x-3xhh); the rows are in
+    ``tests/cves/test_cve_2026_137198_cross_spawn_backslash_quote.py``."""
+
+    ARGS = {"command": "node", "args": ['a\\"', "--eval=x"]}
+
+    def test_a_windows_host_refuses(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("sys.platform", "win32")
+        decision = StdioCommandInjectionGuard().evaluate(self.ARGS)
+        assert decision.verdict is StdioCommandInjectionVerdict.DENY_BACKSLASH_QUOTE
+
+    def test_another_host_admits(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("sys.platform", "linux")
+        assert StdioCommandInjectionGuard().evaluate(self.ARGS).allowed
+
+    def test_validate_stdio_command_reads_the_host_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.mcp_spec.stdio_guard import (
+            StdioGuardConfig,
+            StdioInjectionError,
+            validate_stdio_command,
+        )
+
+        config = StdioGuardConfig(allowed_binaries=frozenset({"node"}))
+        monkeypatch.setattr("sys.platform", "win32")
+        with pytest.raises(StdioInjectionError) as raised:
+            validate_stdio_command(["node", 'a\\"'], config)
+        assert raised.value.rule == "backslash_quote"
+        monkeypatch.setattr("sys.platform", "darwin")
+        validate_stdio_command(["node", 'a\\"'], config)
+
+    def test_windows_must_be_a_bool(self) -> None:
+        with pytest.raises(TypeError, match="windows must be a bool or None"):
+            StdioCommandInjectionGuard(windows="yes")  # type: ignore[arg-type]
+
+    def test_an_unset_windows_keeps_the_digest(self) -> None:
+        from agent_airlock.guards import canonical_configuration
+
+        assert "_windows" not in vars(StdioCommandInjectionGuard())
+        assert canonical_configuration(StdioCommandInjectionGuard()) != canonical_configuration(
+            StdioCommandInjectionGuard(windows=True)
+        )

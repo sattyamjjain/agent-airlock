@@ -75,6 +75,7 @@ from .safe_types import SafeURLValidator
 if TYPE_CHECKING:
     from .capabilities import CapabilityPolicy
     from .mcp_spec.header_audit import ResponseHeaderAuditConfig
+    from .mcp_spec.malware_lookup import MalwareLookup
     from .mcp_spec.meta_trust import MetaPin
     from .mcp_spec.oauth_audit import OAuthAppAuditConfig
     from .mcp_spec.release_age import ReleaseTimeLookup
@@ -423,6 +424,9 @@ _OIDC_GUARD_ARGS = (
     "release_time_lookup",
     "unknown_release_age",
     "release_age_allow",
+    "malware_lookup",
+    "unknown_malware_status",
+    "malware_snapshot_as_of",
 )
 
 #: The ``readonly_sql_tool_args_2026_125322_defaults`` keys its ``ReadOnlySQLGuard`` is built
@@ -3374,6 +3378,27 @@ def openapi_doc_drift_guard_defaults(
 DEFAULT_MIN_RELEASE_AGE_HOURS = 168
 
 
+#: Whether this process has logged that the preset built no OSV lookup (0.19.0): once.
+_malware_lookup_off_warned = False
+
+
+def _warn_malware_lookup_off(why: str) -> None:
+    """Log, once per process, that ``malware_lookup="osv"`` built no lookup, and why."""
+    global _malware_lookup_off_warned
+    if _malware_lookup_off_warned:
+        return
+    _malware_lookup_off_warned = True
+    logger.warning(
+        "oidc_publish_window_malware_lookup_off",
+        reason=why,
+        hint=(
+            "the OSV lookup is built only beside the registry lookup the preset builds; "
+            "pass malware_lookup=osv_malware_lookup() to use it with your own, or "
+            "malware_lookup='off' to say so"
+        ),
+    )
+
+
 @preset(surface="call", attaches=True)
 def npm_oidc_publish_window_guard_defaults(
     *,
@@ -3385,6 +3410,8 @@ def npm_oidc_publish_window_guard_defaults(
     release_time_lookup: ReleaseTimeLookup | None = None,
     unknown_release_age: Literal["allow", "deny"] = "deny",
     release_age_allow: frozenset[str] = frozenset(),
+    malware_lookup: Literal["osv", "off"] | MalwareLookup = "osv",
+    unknown_malware_status: Literal["allow", "deny"] = "allow",
 ) -> PresetBundle:
     """Recommended config for the TanStack 2026-05-11 OIDC publish-window guard.
 
@@ -3431,7 +3458,17 @@ def npm_oidc_publish_window_guard_defaults(
     ``release_time_lookup`` of its own (a mirror's publish times), lists the names it trusts
     in ``release_age_allow``, or passes ``min_release_age_hours=None`` to turn the check off.
     :class:`~agent_airlock.mcp_spec.oidc_publish_window_guard.OIDCPublishWindowGuard` built
-    by hand keeps its own default, no release-age check, and logs a warning saying so. Build
+    by hand keeps its own default, no release-age check, and logs a warning saying so.
+
+    The snapshot also ends at its date: MAL-2026-21078 (``gate-local-mcp`` 1.19.2) was
+    published on 2026-12-03, after the 2026-11-20 snapshot, and the version was already older
+    than seven days. So since 0.19.0, whenever the preset builds the registry lookup it also
+    builds :func:`agent_airlock.mcp_spec.malware_lookup.osv_malware_lookup`, and the guard asks
+    OSV about the exact version each spec resolves to (one more HTTPS request per version, to
+    api.osv.dev, kept for an hour). ``malware_lookup="off"`` turns it off; a callable replaces
+    it. A version OSV cannot answer for is admitted with a note naming the snapshot's date
+    (``unknown_malware_status="allow"``), or refused under ``"deny"``. A caller that passes its
+    own ``release_time_lookup`` (a mirror) gets no OSV lookup unless it passes one too. Build
     the guard from all of them::
 
         cfg = npm_oidc_publish_window_guard_defaults(
@@ -3448,6 +3485,9 @@ def npm_oidc_publish_window_guard_defaults(
             release_time_lookup=cfg["release_time_lookup"],
             unknown_release_age=cfg["unknown_release_age"],
             release_age_allow=cfg["release_age_allow"],
+            malware_lookup=cfg["malware_lookup"],
+            unknown_malware_status=cfg["unknown_malware_status"],
+            malware_snapshot_as_of=cfg["malware_snapshot_as_of"],
             rescope_allow=frozenset({"@yourco/md-doc-mcp"}),  # only if you publish one
         )
 
@@ -3475,18 +3515,30 @@ def npm_oidc_publish_window_guard_defaults(
             version whose publish time no registry could give, ``"allow"`` admits it.
         release_age_allow: Passed back for the guard: full package names the release-age
             check skips, such as your own package published today.
+        malware_lookup: ``"osv"`` (the default) builds
+            :func:`agent_airlock.mcp_spec.malware_lookup.osv_malware_lookup` whenever the
+            preset builds the registry lookup, ``"off"`` never asks, and a
+            :data:`~agent_airlock.mcp_spec.malware_lookup.MalwareLookup` is used as given.
+            Returned as ``malware_lookup`` (None when there is none). Given your own
+            ``release_time_lookup``, or ``min_release_age_hours=None``, ``"osv"`` builds
+            none and logs ``oidc_publish_window_malware_lookup_off`` once per process.
+        unknown_malware_status: Passed back for the guard: ``"allow"`` (the default) admits
+            a version the malware lookup could not answer for and notes it, ``"deny"``
+            refuses it.
 
     Raises:
         TypeError: ``min_release_age_hours`` is not an int, ``release_time_lookup`` is
-            not callable, ``unknown_release_age`` is not a string, or
-            ``release_age_allow`` is not a frozenset of strings.
-        ValueError: ``min_release_age_hours`` is negative, or ``unknown_release_age`` is
-            neither ``"allow"`` nor ``"deny"``.
+            not callable, ``unknown_release_age`` or ``unknown_malware_status`` is not a
+            string, ``release_age_allow`` is not a frozenset of strings, or
+            ``malware_lookup`` is neither ``"osv"``, ``"off"`` nor callable.
+        ValueError: ``min_release_age_hours`` is negative, or ``unknown_release_age`` or
+            ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``.
 
     Primary sources:
       https://github.com/advisories/GHSA-g7cv-rxg3-hmpx
       https://github.com/advisories/GHSA-m5xq-h2p4-962g (rescoped MCP malware names)
       https://github.com/advisories/GHSA-h82f-cjm4-g22r (the release-age check)
+      https://osv.dev/vulnerability/MAL-2026-21078 (the malware lookup)
       https://tanstack.com/blog/npm-supply-chain-compromise-postmortem
       https://www.aikido.dev/blog/mini-shai-hulud-is-back-tanstack-compromised
       (the wider wave; its packages are not in the list)
@@ -3498,6 +3550,7 @@ def npm_oidc_publish_window_guard_defaults(
         load_malware_blast_snapshot,
         rescoped_name_index,
     )
+    from .mcp_spec.malware_lookup import osv_malware_lookup
     from .mcp_spec.oidc_publish_window_guard import load_blast_list_from_2026_05_11
     from .mcp_spec.release_age import registry_release_time_lookup
 
@@ -3530,12 +3583,39 @@ def npm_oidc_publish_window_guard_defaults(
     for allowed in release_age_allow:
         if not isinstance(allowed, str):
             raise TypeError(f"release_age_allow members must be str; got {allowed!r}")
+    if isinstance(malware_lookup, str):
+        if malware_lookup not in ("osv", "off"):
+            raise ValueError(
+                f"malware_lookup must be 'osv', 'off' or callable; got {malware_lookup!r}"
+            )
+    elif not callable(malware_lookup):
+        raise TypeError(
+            f"malware_lookup must be 'osv', 'off' or callable; got {type(malware_lookup).__name__}"
+        )
+    if not isinstance(unknown_malware_status, str):
+        raise TypeError(
+            "unknown_malware_status must be 'allow' or 'deny'; "
+            f"got {type(unknown_malware_status).__name__}"
+        )
+    if unknown_malware_status not in ("allow", "deny"):
+        raise ValueError(
+            f"unknown_malware_status must be 'allow' or 'deny'; got {unknown_malware_status!r}"
+        )
     min_release_age = (
         timedelta(hours=min_release_age_hours) if min_release_age_hours is not None else None
     )
     lookup = release_time_lookup
+    online: MalwareLookup | None = malware_lookup if callable(malware_lookup) else None
     if lookup is None and min_release_age is not None:
         lookup = registry_release_time_lookup()
+        if malware_lookup == "osv":
+            online = osv_malware_lookup()
+    elif malware_lookup == "osv":
+        # The OSV lookup is built only beside the registry lookup this preset builds, so a
+        # caller with their own lookup (a private mirror) sends no package name to OSV.
+        _warn_malware_lookup_off(
+            "release_time_lookup was given" if lookup is not None else "min_release_age_hours=None"
+        )
     feed = load_malware_blast_snapshot() if include_malware_feed else MalwareBlastList()
     rescoped = rescoped_name_index(feed if match_rescoped else MalwareBlastList())
     pairs = blast_list if blast_list is not None else load_blast_list_from_2026_05_11() | feed.pairs
@@ -3559,6 +3639,9 @@ def npm_oidc_publish_window_guard_defaults(
         "release_time_lookup": lookup,
         "unknown_release_age": unknown_release_age,
         "release_age_allow": release_age_allow,
+        "malware_lookup": online,
+        "unknown_malware_status": unknown_malware_status,
+        "malware_snapshot_as_of": feed.as_of or None,
     }
     from .mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
 

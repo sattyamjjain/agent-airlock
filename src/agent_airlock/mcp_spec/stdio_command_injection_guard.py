@@ -17,7 +17,28 @@ injection path. This guard fails-closed on:
    skipped, so nothing in it was checked), OR
 5. A ``%NAME%`` or ``!NAME!`` expansion in an element when the command is
    a Windows batch file (``.cmd`` / ``.bat``) or ``cmd`` itself (v0.10.40,
-   below).
+   below), OR
+6. One or more backslashes right before a double quote in an element, when
+   the command is a batch file or ``cmd``, or the guard evaluates for
+   Windows (0.19.0, below).
+
+Backslash before a quote (0.19.0, GHSA-m6qr-m48x-3xhh)
+------------------------------------------------------
+On Windows a child process gets one command-line string, and the program
+splits it into arguments itself. A launcher that quotes each element for
+that string has to double every backslash that precedes a ``"``; cross-spawn
+before 7.1.0 and 6.0.7 did not (CVE-2026-137198), so an element such as
+``--name=a\\" --config=evil.json`` was split into two arguments, and the
+second was an option the caller never passed. Whether a launcher between
+Airlock and the process gets this right is not something this guard can
+see, so for a batch target (always) and for any target when evaluating for
+Windows (``windows=True``, or ``None`` on a Windows host) an element with
+``\\"`` in it is refused (``DENY_BACKSLASH_QUOTE``). For a batch target an
+element that ends in a backslash is refused too: the advisory's
+``C:\\some\\dir\\\\`` escaped the closing quote cmd.exe was given and
+swallowed the arguments after it. A quote without a backslash, or a
+backslash inside an element, passes. The metacharacter check runs first,
+so ``a\\" & calc`` still reports ``DENY_SHELL_METACHAR``.
 
 Batch-file expansion (v0.10.40)
 -------------------------------
@@ -82,6 +103,7 @@ Honest scope
 Primary source
 --------------
 https://www.helpnetsecurity.com/2026/05/05/ai-agent-security-skills-blind-spots/
+https://github.com/advisories/GHSA-m6qr-m48x-3xhh (the backslash-quote split)
 """
 
 from __future__ import annotations
@@ -90,6 +112,7 @@ import enum
 import os
 import re
 import shlex
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -125,6 +148,11 @@ DEFAULT_STOP_PARSING_TOKENS: frozenset[str] = frozenset({"--%"})
 #: under delayed expansion, ``!NAME!``. A name starts with no whitespace, so ``50% to 60%``
 #: and ``Hello! World!`` are text.
 _BATCH_EXPANSION = re.compile(r"%[^%\s:]+(?::[^%]*)?%|![^!\s:]+(?::[^!]*)?!")
+#: One or more backslashes right before a double quote: where a Windows command line is
+#: split differently than its argv was built (GHSA-m6qr-m48x-3xhh).
+_BACKSLASH_QUOTE = re.compile(r'\\+"')
+#: A backslash run at the end of an element: for a batch target it escapes the closing quote.
+_BACKSLASH_END = re.compile(r"\\+\Z")
 #: Programs that read their arguments through ``cmd.exe``.
 _BATCH_SUFFIXES = (".cmd", ".bat")
 _BATCH_SHELLS = frozenset({"cmd", "cmd.exe"})
@@ -144,6 +172,9 @@ class StdioCommandInjectionVerdict(str, enum.Enum):
     DENY_STOP_PARSING_TOKEN = "deny_stop_parsing_token"  # nosec B105
     DENY_UNINSPECTABLE = "deny_uninspectable"
     DENY_BATCH_EXPANSION = "deny_batch_expansion"
+    # Backslashes before a double quote, for a batch target or on Windows (0.19.0,
+    # GHSA-m6qr-m48x-3xhh / CVE-2026-137198).
+    DENY_BACKSLASH_QUOTE = "deny_backslash_quote"
 
 
 @dataclass(frozen=True)
@@ -196,12 +227,18 @@ class StdioCommandInjectionGuard:
             Defaults to :data:`DEFAULT_STOP_PARSING_TOKENS` (``--%``).
             Pass ``frozenset()`` to disable the check for a deployment
             that has no PowerShell reachable from its argv.
+        windows: Whether the command runs on Windows, where a backslash before a double
+            quote is refused in any element (0.19.0). None (the default) means this host:
+            ``sys.platform == "win32"``. A batch target is checked whatever this says.
 
     Raises:
-        TypeError: ``cwd_allowlist`` is not a tuple, or
+        TypeError: ``cwd_allowlist`` is not a tuple,
             ``extra_metachars`` / ``stop_parsing_tokens`` is not a
-            frozenset.
+            frozenset, or ``windows`` is not a bool or None.
     """
+
+    # Set on an instance only when given, so a guard built without it keeps its digest.
+    _windows: bool | None = None
 
     def __init__(
         self,
@@ -209,6 +246,7 @@ class StdioCommandInjectionGuard:
         cwd_allowlist: tuple[str, ...] = (),
         extra_metachars: frozenset[str] = frozenset(),
         stop_parsing_tokens: frozenset[str] = DEFAULT_STOP_PARSING_TOKENS,
+        windows: bool | None = None,
     ) -> None:
         if not isinstance(cwd_allowlist, tuple):
             raise TypeError(
@@ -230,6 +268,10 @@ class StdioCommandInjectionGuard:
         # runs rather than depending on frozenset iteration order (v0.10.25).
         self._metachars_ordered = tuple(sorted(self._metachars, key=lambda m: (-len(m), m)))
         self._stop_parsing_tokens = stop_parsing_tokens
+        if windows is not None:
+            if not isinstance(windows, bool):
+                raise TypeError(f"windows must be a bool or None; got {type(windows).__name__}")
+            self._windows = windows
 
     def evaluate(self, args: Mapping[str, Any] | None) -> StdioCommandInjectionDecision:
         """Decide whether the call args carry a STDIO command-injection shape.
@@ -341,7 +383,9 @@ class StdioCommandInjectionGuard:
 
         # 1b) A batch file's arguments go through cmd.exe, which expands %NAME% and
         #     !NAME! after this check: refuse an expansion there (v0.10.40).
-        if _runs_through_cmd(args):
+        windows = self._windows if self._windows is not None else sys.platform == "win32"
+        batch = _runs_through_cmd(args, windows)
+        if batch:
             for value in self._argv_strings(args):
                 match = _BATCH_EXPANSION.search(value)
                 if match is not None:
@@ -358,6 +402,27 @@ class StdioCommandInjectionGuard:
                             f"check; pass the value through env"
                         ),
                         matched_metachar=match.group(0)[0],
+                        matched_path=None,
+                    )
+
+        # 1c) A backslash run before a double quote is split differently by a Windows
+        #     program than the argv was built (0.19.0, GHSA-m6qr-m48x-3xhh).
+        #     For a batch target a trailing backslash run escapes the closing quote too.
+        if windows or batch:
+            for value in self._argv_strings(args):
+                quoted = _BACKSLASH_QUOTE.search(value) is not None
+                if quoted or (batch and _BACKSLASH_END.search(value)):
+                    where = "right before a double quote" if quoted else "at the end"
+                    logger.warning("stdio_command_injection_backslash_quote", where=where)
+                    return StdioCommandInjectionDecision(
+                        allowed=False,
+                        verdict=StdioCommandInjectionVerdict.DENY_BACKSLASH_QUOTE,
+                        detail=(
+                            f"argv element has a backslash {where}, and the command runs "
+                            f"{'through cmd.exe' if batch else 'on Windows'}: the program "
+                            "would split it into arguments other than the ones checked"
+                        ),
+                        matched_metachar='\\"' if quoted else "\\",
                         matched_path=None,
                     )
 
@@ -476,19 +541,34 @@ def _unreadable_argv_field(args: Mapping[str, Any]) -> tuple[str, object] | None
     return None
 
 
-def _runs_through_cmd(args: Mapping[str, Any]) -> bool:
+#: What Windows runs without cmd.exe: Node's launcher (cross-spawn) sends any other command,
+#: ``npx`` resolved to ``npx.cmd`` included, through cmd.exe.
+_NATIVE_SUFFIXES = (".exe", ".com")
+
+
+def _runs_through_cmd(args: Mapping[str, Any], windows: bool = False) -> bool:
     """Whether the command is a batch file or ``cmd`` itself, by the name of its program:
     the first element of a list ``command``, or a string ``command`` whole and as its first
-    shell word. Windows drops a name's trailing dots and spaces, and ignores case."""
+    shell word. Windows drops a name's trailing dots and spaces, and ignores case. On
+    Windows (0.19.0) so is any program whose name does not end in ``.exe`` or ``.com``."""
     command = args.get("command")
     head = command[0] if isinstance(command, (list, tuple)) and command else command
     if not isinstance(head, str):
         return False
-    for spelled in {head, *_shell_tokens(head)[:1]}:
-        name = re.split(r"[\\/]", spelled.strip().strip('"'))[-1].rstrip(". ").lower()
-        if name in _BATCH_SHELLS or name.endswith(_BATCH_SUFFIXES):
+    words = _shell_tokens(head)[:1] if not isinstance(command, (list, tuple)) else []
+    for spelled in {head, *words}:
+        if _program_name(spelled) in _BATCH_SHELLS or _program_name(spelled).endswith(
+            _BATCH_SUFFIXES
+        ):
             return True
-    return False
+    # The extension rule reads the program alone: a whole shell line ends in its last word.
+    program = _program_name(words[0] if words else head)
+    return windows and bool(program) and not program.endswith(_NATIVE_SUFFIXES)
+
+
+def _program_name(spelled: str) -> str:
+    """A program's file name as Windows reads it: no directory, case or trailing dots."""
+    return re.split(r"[\\/]", spelled.strip().strip('"'))[-1].rstrip(". ").lower()
 
 
 def _shell_tokens(line: str) -> list[str]:

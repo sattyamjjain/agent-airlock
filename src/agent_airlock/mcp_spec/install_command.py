@@ -199,10 +199,22 @@ _NPM_INSTALL_ALIASES = _words(
 _PIP_PROGRAM_RE = re.compile(r"pip(?:\d+(?:\.\d+)*)?")
 
 
+#: Suffixes Windows finds a program by (``PATHEXT``): ``npx.cmd`` runs npx.
+_PROGRAM_SUFFIXES = (".exe", ".cmd", ".bat", ".com", ".ps1")
+
+
 def _program_name(word: str) -> str:
-    """The installer a word runs, whatever directory it is in (``/venv/bin/pip`` is pip)."""
-    name = posixpath.basename(word.replace("\\", "/"))
-    return name[:-4] if name.lower().endswith(".exe") else name
+    """The installer a word runs, whatever directory it is in (``/venv/bin/pip`` is pip).
+
+    Read as Windows and macOS's default file system find it (0.19.0): case folded, trailing
+    dots and spaces dropped, and a ``PATHEXT`` suffix taken off, so ``NPX`` and ``npx.cmd``
+    are npx. Reading a program as an installer only adds a check.
+    """
+    name = posixpath.basename(word.replace("\\", "/")).rstrip(". ").casefold()
+    for suffix in _PROGRAM_SUFFIXES:
+        if name.endswith(suffix):
+            return name[: -len(suffix)].rstrip(". ")
+    return name
 
 
 def install_specs(argv: list[str], *, fed: bool = False) -> list[InstallSpec]:

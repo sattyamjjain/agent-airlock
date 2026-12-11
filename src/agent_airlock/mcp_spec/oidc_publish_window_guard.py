@@ -91,6 +91,13 @@ Honest scope
   ``typing-extensions``, ``uvicorn`` and hundreds more), so a guard that read a bare name in
   both would refuse them for a pip tool; ``installs_from`` is therefore required with
   ``blocked_packages``. Pairs still match in either ecosystem, as they always have.
+- The malware lookup (0.19.0, ``malware_lookup``) is asked about the exact version a spec
+  resolves to, from the registry answer the release-age check reads; a spec it cannot resolve
+  (the registry did not answer, or ``release_time_lookup`` is a plain function that does not
+  say which version it resolved) has an unknown status, as does a lookup that fails. Unknown
+  is allowed by default (``unknown_malware_status``) and noted in the decision, with the
+  snapshot's date, because an outage at OSV would otherwise stop every install. A bare name
+  with no ``installs_from`` is asked in both registries, as its age is.
 - A rescoped name (v0.10.36, ``rescoped_names``) is refused on its basename alone: a
   legitimate ``@yourco/md-doc-mcp`` is refused too until it is put on ``rescope_allow``.
   Only scoped npm names whose basename names MCP and is not generic are indexed
@@ -111,6 +118,11 @@ Primary sources
 - GHSA-h82f-cjm4-g22r (2026-11-20), ``@guicai777/mcp-doctor`` 1.0.1, installable for four
   days before any advisory (the release-age check):
   https://github.com/advisories/GHSA-h82f-cjm4-g22r
+- MAL-2026-21078 (2026-12-03), ``gate-local-mcp`` 1.19.2, the version a bare install
+  resolved to, flagged after the shipped snapshot and older than the release-age window
+  (the malware lookup): https://osv.dev/vulnerability/MAL-2026-21078
+- MAL-2026-21163 (2026-12-06, GHSA-62pc-p5p9-w6h8), ``@superbased/observer-linux-arm64``
+  1.40.0: https://osv.dev/vulnerability/MAL-2026-21163
 """
 
 from __future__ import annotations
@@ -122,13 +134,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
-from typing import Any, Literal, TypeGuard
+from typing import Any, Literal, NamedTuple, TypeGuard
 from urllib.parse import unquote, urlsplit
 
 from .._log import structlog
 from .._url_paths import normalize_url_path
 from .install_command import install_specs
-from .release_age import ReleaseTimeLookup, ReleaseTimeUnavailableError
+from .malware_lookup import MalwareLookup
+from .release_age import RegistryRelease, ReleaseTimeLookup, ReleaseTimeUnavailableError
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.oidc_publish_window_guard")
 
@@ -340,6 +353,22 @@ class _AgeQuery:
     lookups: tuple[tuple[str, str, str | None], ...]
     requested: str
     label: str
+    #: Versions the spec gives that are neither exact nor the default (a range such as
+    #: ``^1.2`` or ``>=1``, a dist-tag such as ``beta``): what they install is not known.
+    inexact: tuple[str, ...] = ()
+
+
+class _Resolved(NamedTuple):
+    """A registry's answer for one lookup: the version it names (None when the lookup does
+    not say) and when that version was published."""
+
+    version: str | None
+    published: datetime
+
+
+#: One call's registry answers by ``(kind, name, version)``: what the registry said, None
+#: (it does not have it), or the error that it could not be read.
+_Answers = dict[tuple[str, str, str | None], "_Resolved | None | ReleaseTimeUnavailableError"]
 
 
 #: Spec prefixes that install from somewhere other than a registry: git, a path, a link.
@@ -382,6 +411,25 @@ def _is_registry_spec(spec: str, embedded: str | None) -> bool:
         return False  # npm's GitHub shorthand, user/repo
     version = (embedded or "").strip().lower()
     return not (version.startswith(_NON_REGISTRY_PREFIXES) or "/" in version)
+
+
+#: npm version fields that install the registry's default version (the ``latest`` tag).
+_NPM_DEFAULT_VERSIONS = frozenset({"latest", "*", "x", "X", ""})
+
+
+def _npm_default(version: str) -> bool:
+    """Whether an npm version field installs the default version, as no version does."""
+    return version.strip() in _NPM_DEFAULT_VERSIONS
+
+
+def _pypi_specifier(spec: str, name: str) -> str | None:
+    """The version specifier a PEP 508 requirement gives after its name and extras
+    (``>=1.0``, ``~=2.1``), or None for none; a direct reference (``@ url``) is not one."""
+    rest = spec.strip()[len(name) :]
+    rest = re.sub(r"^\s*\[[^\]]*\]", "", rest).split(";", 1)[0].strip()
+    if not rest or rest.startswith("@"):
+        return None
+    return rest
 
 
 def _exact_npm_version(version: str) -> str | None:
@@ -459,6 +507,10 @@ class OIDCPublishWindowVerdict(str, enum.Enum):
     # lookup could not tell (0.10.36, GHSA-h82f-cjm4-g22r).
     DENY_RELEASE_TOO_NEW = "deny_release_too_new"
     DENY_RELEASE_AGE_UNKNOWN = "deny_release_age_unknown"
+    # The version a spec resolves to is listed as malware by ``malware_lookup`` (0.19.0,
+    # MAL-2026-21078), or, under ``unknown_malware_status="deny"``, its status is unknown.
+    DENY_KNOWN_MALICIOUS_VERSION = "deny_known_malicious_version"
+    DENY_MALWARE_STATUS_UNKNOWN = "deny_malware_status_unknown"
     # Arguments the guard cannot read: not a mapping, or a package / version / url that
     # is not text or a list of text (0.10.28).
     DENY_UNINSPECTABLE = "deny_uninspectable"
@@ -482,6 +534,9 @@ class OIDCPublishWindowDecision:
             ``None`` when ``allowed=True``.
         matched_version: Version from the matched entry, or ``None``
             when no version was extracted.
+        notes: What an allow could not check (0.19.0): ``"malware lookup unavailable
+            ...; snapshot as of <date>"`` when the malware lookup could not answer and
+            ``unknown_malware_status`` is ``"allow"``. Also appended to ``detail``.
     """
 
     allowed: bool
@@ -490,6 +545,7 @@ class OIDCPublishWindowDecision:
     matched_ecosystem: str | None
     matched_package: str | None
     matched_version: str | None
+    notes: tuple[str, ...] = ()
 
 
 def load_blast_list_from_2026_05_11() -> frozenset[tuple[str, str, str]]:
@@ -573,7 +629,23 @@ class OIDCPublishWindowGuard:
             has, or that one of them could not be read for, unless another already says it is
             too new (``DENY_RELEASE_AGE_UNKNOWN``); ``"allow"`` lets it through.
         release_age_allow: Full package names the release-age check skips: your own
-            package published today.
+            package published today. The malware lookup does not skip them.
+        malware_lookup: Asked whether the exact version each registry spec resolves to is
+            known malware (:data:`~agent_airlock.mcp_spec.malware_lookup.MalwareLookup`;
+            :func:`~agent_airlock.mcp_spec.malware_lookup.osv_malware_lookup` asks OSV),
+            0.19.0. A spec with no exact version is resolved through
+            ``release_time_lookup``'s ``release()`` (what
+            :func:`~agent_airlock.mcp_spec.release_age.registry_release_time_lookup`
+            returns), the same answer the release-age check reads; the resolved version is
+            checked against the blast list first, then the lookup. A hit is
+            ``DENY_KNOWN_MALICIOUS_VERSION``, before any age verdict. None by default; the
+            preset wires OSV whenever it wires the registry lookup.
+        unknown_malware_status: ``"allow"`` (the default) lets a version through whose status
+            the lookup could not tell, and notes it in the decision with
+            ``malware_snapshot_as_of``; ``"deny"`` refuses it
+            (``DENY_MALWARE_STATUS_UNKNOWN``).
+        malware_snapshot_as_of: The date of the snapshot the lists came from, named in that
+            note (the preset passes the feed's ``as_of``).
         clock: The current time, aware; ``datetime.now(timezone.utc)`` by default. Tests
             pin it.
 
@@ -583,12 +655,18 @@ class OIDCPublishWindowGuard:
             from ``(ecosystem, name)`` to a string, ``rescoped_names`` is not a mapping
             from a string to a 2-tuple of strings, ``rescope_allow`` or
             ``release_age_allow`` is not a frozenset of strings, ``min_release_age`` is not
-            a ``timedelta``, or ``release_time_lookup`` or ``clock`` is not callable.
+            a ``timedelta``, ``release_time_lookup``, ``malware_lookup`` or ``clock`` is not
+            callable, or ``malware_snapshot_as_of`` is not a string.
         ValueError: ``blocked_packages`` is given without ``installs_from``,
             ``installs_from`` is not one of its values, ``min_release_age`` is negative or
-            set without ``release_time_lookup``, or ``unknown_release_age`` is neither
-            ``"allow"`` nor ``"deny"``.
+            set without ``release_time_lookup``, or ``unknown_release_age`` or
+            ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``.
     """
+
+    # The malware-lookup settings' defaults (0.19.0); an instance sets them only when given.
+    _malware_lookup: MalwareLookup | None = None
+    _unknown_malware_status: str = "allow"
+    _malware_snapshot_as_of: str | None = None
 
     def __init__(
         self,
@@ -603,6 +681,9 @@ class OIDCPublishWindowGuard:
         release_time_lookup: ReleaseTimeLookup | None = None,
         unknown_release_age: Literal["allow", "deny"] = "deny",
         release_age_allow: frozenset[str] = frozenset(),
+        malware_lookup: MalwareLookup | None = None,
+        unknown_malware_status: Literal["allow", "deny"] = "allow",
+        malware_snapshot_as_of: str | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         if not isinstance(blast_list, frozenset):
@@ -692,6 +773,7 @@ class OIDCPublishWindowGuard:
         self._init_release_age(
             min_release_age, release_time_lookup, unknown_release_age, release_age_allow, clock
         )
+        self._init_malware_lookup(malware_lookup, unknown_malware_status, malware_snapshot_as_of)
         if self._bare_kinds and self._min_release_age is None:
             _warn_release_age_off(installs_from)
 
@@ -749,6 +831,37 @@ class OIDCPublishWindowGuard:
             for kind in ("npm", "pypi")
         )
         self._clock = clock
+
+    def _init_malware_lookup(
+        self, malware_lookup: object, unknown_malware_status: object, as_of: object
+    ) -> None:
+        """Check and store the malware-lookup keywords (0.19.0)."""
+        if malware_lookup is not None and not callable(malware_lookup):
+            raise TypeError(f"malware_lookup must be callable; got {type(malware_lookup).__name__}")
+        if not isinstance(unknown_malware_status, str):
+            raise TypeError(
+                "unknown_malware_status must be 'allow' or 'deny'; "
+                f"got {type(unknown_malware_status).__name__}"
+            )
+        if unknown_malware_status not in ("allow", "deny"):
+            raise ValueError(
+                f"unknown_malware_status must be 'allow' or 'deny'; got {unknown_malware_status!r}"
+            )
+        if as_of is not None and not isinstance(as_of, str):
+            raise TypeError(f"malware_snapshot_as_of must be a str; got {type(as_of).__name__}")
+        # Set only away from the class defaults, so a guard built without them keeps the
+        # settings digest it had before 0.19.0.
+        if malware_lookup is not None:
+            self._malware_lookup = malware_lookup
+        if unknown_malware_status != "allow":
+            self._unknown_malware_status = unknown_malware_status
+        if as_of is not None:
+            self._malware_snapshot_as_of = as_of
+
+    @property
+    def _checks_releases(self) -> bool:
+        """Whether specs are queued for the checks that read the registry's answer."""
+        return self._min_release_age is not None or self._malware_lookup is not None
 
     def evaluate(self, args: Mapping[str, Any] | None) -> OIDCPublishWindowDecision:
         """Decide whether the call args target a blast-list entry.
@@ -813,13 +926,21 @@ class OIDCPublishWindowGuard:
             if decision is not None:
                 return decision
 
-        # 3) A registry version too new to have been reviewed (0.10.36, GHSA-h82f-cjm4-g22r).
-        for query in dict.fromkeys(aging):
-            decision = self._release_age_decision(query)
+        # 3) What each queued spec resolves to (0.19.0): the blast list and the malware
+        #    lookup for that version, then its age (0.10.36, GHSA-h82f-cjm4-g22r). One
+        #    registry answer per (registry, name, version) serves both.
+        queries = list(dict.fromkeys(aging))
+        answers: _Answers = {}
+        notes: list[str] = []
+        decision = self._malware_decision(queries, answers, notes)
+        if decision is not None:
+            return decision
+        for query in queries:
+            decision = self._release_age_decision(query, answers)
             if decision is not None:
                 return decision
 
-        return self._allow("no blast-list pattern matched")
+        return self._allow("no blast-list pattern matched", tuple(notes))
 
     def _judge_spec(
         self,
@@ -879,7 +1000,7 @@ class OIDCPublishWindowGuard:
             rescoped = self._rescoped_entry(target)
             if rescoped is not None:
                 return self._deny_rescoped(target, rescoped, spec, requested, field_name)
-        if self._min_release_age is not None:
+        if self._checks_releases:
             tarballs_only = bool(versions) and not from_registry
             if embedded or not tarballs_only:
                 aging.extend(self._age_queries(spec, name, embedded, from_registry, kinds))
@@ -1052,32 +1173,68 @@ class OIDCPublishWindowGuard:
         if version is not None and version.strip().lower().startswith("npm:"):
             kinds = ("npm",)
         lookups: list[tuple[str, str, str | None]] = []
+        inexact: list[str] = []
         for kind in kinds:
             if kind == "npm":
                 targets = _version_targets(name, version) if version else [(name, None)]
                 for target, target_version in targets:
                     exact = _exact_npm_version(target_version) if target_version else None
                     lookups.append(("npm", _normalise_name("npm", target), exact))
+                    if target_version and exact is None and not _npm_default(target_version):
+                        inexact.append(target_version.strip())
             else:
                 pypi_name = _PEP508_NAME_END_RE.split(spec.strip(), maxsplit=1)[0]
                 exact = _exact_pypi_version(version) if version else None
                 lookups.append(("pypi", _normalise_name("pypi", pypi_name), exact))
+                specifier = version or _pypi_specifier(spec, pypi_name)
+                if specifier and exact is None:
+                    inexact.append(specifier)
         if not lookups or not all(found_name for _, found_name, _ in lookups):
             return []
         kind, first_name, first_version = lookups[0]
-        return [_AgeQuery(tuple(lookups), spec, _age_label(kind, first_name, first_version))]
+        return [
+            _AgeQuery(
+                tuple(lookups),
+                spec,
+                _age_label(kind, first_name, first_version),
+                tuple(dict.fromkeys(inexact)),
+            )
+        ]
 
-    def _published(self, kind: str, name: str, version: str | None) -> datetime | None:
-        """The lookup's answer as an aware UTC time; None when the registry does not have it.
+    def _resolve(
+        self, kind: str, name: str, version: str | None, answers: _Answers
+    ) -> _Resolved | None:
+        """The registry's answer for one lookup, asked once per call; None when it does not
+        have that package or version.
 
         Raises:
             ReleaseTimeUnavailableError: The lookup raised, or answered something else.
         """
+        key = (kind, name, version)
+        if key in answers:
+            held = answers[key]
+            if isinstance(held, ReleaseTimeUnavailableError):
+                raise held
+            return held
+        try:
+            found = self._ask_registry(kind, name, version)
+        except ReleaseTimeUnavailableError as error:
+            answers[key] = error
+            raise
+        answers[key] = found
+        return found
+
+    def _ask_registry(self, kind: str, name: str, version: str | None) -> _Resolved | None:
+        """Ask ``release_time_lookup``: its ``release()`` when it has one (it names the version
+        it resolved), else the lookup itself (a publish time only)."""
         lookup = self._release_time_lookup
         if lookup is None:
             return None
+        release = getattr(lookup, "release", None)
         try:
-            found = lookup(kind, name, version)
+            found = (
+                release(kind, name, version) if callable(release) else lookup(kind, name, version)
+            )
         except Exception as error:  # noqa: BLE001 - a lookup that fails is an unknown age
             logger.warning(
                 "oidc_publish_window_release_lookup_failed",
@@ -1089,11 +1246,14 @@ class OIDCPublishWindowGuard:
             raise ReleaseTimeUnavailableError(kind, name, version, type(error).__name__) from error
         if found is None:
             return None
-        if not isinstance(found, datetime):
+        resolved: object = version
+        if isinstance(found, RegistryRelease):
+            resolved, found = found.version, found.published
+        if not isinstance(found, datetime) or not isinstance(resolved, str | None):
             raise ReleaseTimeUnavailableError(kind, name, version, "not a datetime")
         if found.tzinfo is None:
             found = found.replace(tzinfo=UTC)
-        return found.astimezone(UTC)
+        return _Resolved(resolved or None, found.astimezone(UTC))
 
     def _now(self) -> datetime | None:
         now = self._clock() if self._clock is not None else datetime.now(UTC)
@@ -1103,7 +1263,9 @@ class OIDCPublishWindowGuard:
             now = now.replace(tzinfo=UTC)
         return now.astimezone(UTC)
 
-    def _release_age_decision(self, query: _AgeQuery) -> OIDCPublishWindowDecision | None:
+    def _release_age_decision(
+        self, query: _AgeQuery, answers: _Answers
+    ) -> OIDCPublishWindowDecision | None:
         """Refuse a version younger than ``min_release_age``, or one whose age is unknown."""
         minimum = self._min_release_age
         if minimum is None:
@@ -1119,12 +1281,12 @@ class OIDCPublishWindowGuard:
         unread: list[str] = []
         for kind, name, version in asked:
             try:
-                published = self._published(kind, name, version)
+                answer = self._resolve(kind, name, version, answers)
             except ReleaseTimeUnavailableError:
                 unread.append(kind)
                 continue
-            if published is not None:
-                found.append((published, kind, name, version))
+            if answer is not None:
+                found.append((answer.published, kind, name, version))
         now = self._now()
         required = _span(minimum, compact=True)
         # The youngest release any registry has. One that could not be read may be younger
@@ -1161,6 +1323,173 @@ class OIDCPublishWindowGuard:
             matched_ecosystem=kind,
             matched_package=name,
             matched_version=version,
+        )
+
+    def _malware_decision(
+        self, queries: list[_AgeQuery], answers: _Answers, notes: list[str]
+    ) -> OIDCPublishWindowDecision | None:
+        """Judge the version each query resolves to: the blast list, then ``malware_lookup``.
+
+        A hit refuses at once. A version whose status cannot be told (it could not be
+        resolved, or the lookup failed) refuses under ``unknown_malware_status="deny"`` once
+        every query has been asked, so a hit elsewhere is reported first; under ``"allow"``
+        it adds a note to the decision.
+        """
+        if self._malware_lookup is None:
+            return None
+        unknown: list[str] = []
+        where: list[tuple[str, str | None]] = []  # (package, version) of each unknown
+        for query in queries:
+            missing: list[str] = []  # registries that do not list the package
+            for kind, name, version in query.lookups:
+                before = len(unknown)
+                resolved = version or self._resolved_version(kind, name, answers, unknown, missing)
+                if len(unknown) > before:
+                    where.append((name, None))
+                if resolved is None:
+                    continue
+                entry = self._lookup(name, resolved)
+                if entry is not None:
+                    return self._deny_pair(
+                        entry, query.requested, resolved, self._advisory_for(entry)
+                    )
+                ids = self._ask_malware(kind, name, resolved)
+                if ids is None:
+                    unknown.append(_age_label(kind, name, resolved))
+                    where.append((name, resolved))
+                elif ids:
+                    return self._deny_malicious(query, kind, name, resolved, ids, version)
+            if missing and len(missing) == len(query.lookups):
+                # No registry asked lists it: an install fails, or the lookup could not tell.
+                unknown.append(f"{query.label} (no registry asked lists it)")
+                where.append((query.lookups[0][1], None))
+            if query.inexact:
+                # The default version was checked above; the one a range or tag installs
+                # is the registry's to pick, so its status is not known (0.19.0).
+                unknown.append(
+                    f"{query.requested!r} ({', '.join(query.inexact)} names a range or tag, "
+                    "so the version it installs is not known)"
+                )
+                where.append((query.lookups[0][1], None))
+        if not unknown:
+            return None
+        as_of = self._malware_snapshot_as_of
+        note = f"malware lookup unavailable for {', '.join(dict.fromkeys(unknown))}; " + (
+            f"snapshot as of {as_of}" if as_of else "only the lists this guard was given apply"
+        )
+        logger.warning(
+            "oidc_publish_window_malware_status_unknown",
+            requested=[query.requested for query in queries],
+            note=note,
+            unknown_malware_status=self._unknown_malware_status,
+        )
+        if self._unknown_malware_status == "allow":
+            notes.append(note)
+            return None
+        name, version = where[0]
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_MALWARE_STATUS_UNKNOWN,
+            detail=(
+                f"{note}, and the policy refuses a version whose malware status it cannot "
+                "tell (unknown_malware_status='deny')"
+            ),
+            matched_ecosystem=None,
+            matched_package=name,
+            matched_version=version,
+        )
+
+    def _resolved_version(
+        self, kind: str, name: str, answers: _Answers, unknown: list[str], missing: list[str]
+    ) -> str | None:
+        """The version the registry installs for a spec that names none, or None: noted in
+        ``unknown`` when it could not be told, in ``missing`` when the registry does not
+        list the package."""
+        why: str | None = None
+        if self._release_time_lookup is None:
+            why = "no release_time_lookup to resolve the version"
+        else:
+            try:
+                answer = self._resolve(kind, name, None, answers)
+            except ReleaseTimeUnavailableError:
+                why = "the registry did not say which version it installs"
+            else:
+                if answer is None:
+                    missing.append(kind)  # this registry does not list it
+                    return None
+                if answer.version is not None:
+                    return answer.version
+                why = "the release_time_lookup does not say which version it resolved"
+        unknown.append(f"{name} ({why})")
+        return None
+
+    def _ask_malware(self, kind: str, name: str, version: str) -> tuple[str, ...] | None:
+        """The malware ids ``malware_lookup`` gives for one version, or None if it cannot."""
+        lookup = self._malware_lookup
+        if lookup is None:
+            return None
+        try:
+            found: object = lookup(kind, name, version)
+        except Exception as error:  # noqa: BLE001 - a lookup that fails is an unknown status
+            logger.warning(
+                "oidc_publish_window_malware_lookup_failed",
+                ecosystem=kind,
+                package=name,
+                version=version,
+                error=type(error).__name__,
+            )
+            return None
+        if found is None:
+            return None
+        if not isinstance(found, tuple | list) or not all(
+            isinstance(item, str) and item for item in found
+        ):
+            logger.warning(
+                "oidc_publish_window_malware_lookup_failed",
+                ecosystem=kind,
+                package=name,
+                version=version,
+                error=f"answered a {type(found).__name__}, not a tuple of advisory ids",
+            )
+            return None
+        return tuple(found)
+
+    @staticmethod
+    def _deny_malicious(
+        query: _AgeQuery,
+        kind: str,
+        name: str,
+        resolved: str,
+        ids: tuple[str, ...],
+        asked: str | None,
+    ) -> OIDCPublishWindowDecision:
+        label = _age_label(kind, name, resolved)
+        listed = ", ".join(ids)
+        how = (
+            ""
+            if asked is not None
+            else (
+                f"; {query.requested!r} names a range or tag, and {resolved} is the "
+                "registry's default version"
+            )
+            if query.inexact
+            else f"; {query.requested!r} names no exact version and the registry installs {resolved}"
+        )
+        logger.warning(
+            "oidc_publish_window_known_malicious_version",
+            ecosystem=kind,
+            package=name,
+            version=resolved,
+            advisories=list(ids),
+            requested=query.requested,
+        )
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_VERSION,
+            detail=f"{label} is listed as malware ({listed}){how}",
+            matched_ecosystem=kind,
+            matched_package=name,
+            matched_version=resolved,
         )
 
     def _deny_age_unknown(
@@ -1255,7 +1584,7 @@ class OIDCPublishWindowGuard:
         rescoped = self._rescoped_entry(pkg)
         if rescoped is not None:
             return self._deny_rescoped(pkg, rescoped, url, None, "tarball URL")
-        if aging is not None and self._min_release_age is not None:
+        if aging is not None and self._checks_releases:
             basename = pkg.rsplit("/", 1)[-1]
             version = None
             if tail.startswith(f"{basename.lower()}-") and tail.endswith(".tgz"):
@@ -1275,14 +1604,15 @@ class OIDCPublishWindowGuard:
         return f"a {type(value).__name__}, not text"
 
     @staticmethod
-    def _allow(detail: str) -> OIDCPublishWindowDecision:
+    def _allow(detail: str, notes: tuple[str, ...] = ()) -> OIDCPublishWindowDecision:
         return OIDCPublishWindowDecision(
             allowed=True,
             verdict=OIDCPublishWindowVerdict.ALLOW,
-            detail=detail,
+            detail="; ".join((detail, *notes)),
             matched_ecosystem=None,
             matched_package=None,
             matched_version=None,
+            notes=notes,
         )
 
     @staticmethod

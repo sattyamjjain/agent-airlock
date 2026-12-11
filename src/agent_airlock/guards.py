@@ -116,6 +116,8 @@ class GuardResult:
         retryable: Whether a changed call can pass; None when the guard does not say.
         note: Operator-facing facts for the refusal's audit record (``guard_note``), as
             ``(key, value)`` pairs of str; a mapping is accepted. Never shown to the model.
+            Since 0.19.0 an allowing result's note reaches the record too (every allowing
+            guard's, merged by key), unless a later guard refuses the call.
             Keep argument values out: the record keeps them as given. The quarantine
             guard records which entry refused the call, its reason and who set it.
     """
@@ -265,6 +267,11 @@ def _decision_result(
     """
     allowed = getattr(decision, "allowed", None)
     if allowed is True:
+        # A decision that admits the call with notes (an unknown status the guard was told
+        # to allow, 0.19.0) carries them to the audit record as ``guard_note``.
+        notes = getattr(decision, "notes", ()) or ()
+        if isinstance(notes, list | tuple) and notes:
+            return GuardResult(allowed=True, note=(("note", "; ".join(str(n) for n in notes)),))
         return _ALLOW
     if allowed is not False:
         raise TypeError(

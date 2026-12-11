@@ -9,6 +9,15 @@ With ``--container IMAGE`` the server runs in Docker instead: ``docker run -i --
 --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user
 65534:65534 IMAGE [ARGS...]`` (``--container-network`` names another network).
 
+Since 0.19.0 a server started by a package launcher (``npx``, ``bunx``, ``uvx``, ``pipx``,
+``uv tool run`` / ``uv run --with``, and the image's command under ``--container``) has its
+package checked before it starts, by
+the :class:`~agent_airlock.mcp_spec.oidc_publish_window_guard.OIDCPublishWindowGuard` the
+policy file binds, or else the one ``npm_oidc_publish_window_guard_defaults`` builds for the
+launcher's registry: the malware lists, the OSV malware lookup for the version the spec
+resolves to, and the seven-day release age. That makes HTTPS requests to the registry and to
+api.osv.dev. ``--no-package-check`` skips it (an offline host, a local package path).
+
 Exit status: the server's own, or 2 when Airlock cannot start it.
 """
 
@@ -82,6 +91,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--container-network", default="none", help="the container's network (default none)"
     )
+    parser.add_argument(
+        "--no-package-check",
+        action="store_true",
+        help="do not check the package an npx, bunx, uvx or pipx launch fetches (checked by "
+        "default: malware lists, the OSV lookup and the release age, over the network)",
+    )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- the server command")
     return parser
 
@@ -97,14 +112,103 @@ def _container_argv(image: str, network: str, command: list[str]) -> list[str]:
     ]  # fmt: skip
 
 
+def _server_command(args: argparse.Namespace) -> list[str]:
+    """The command after ``--``: the server's argv, or the image's under ``--container``."""
+    command = list(args.command)
+    return command[1:] if command and command[0] == "--" else command
+
+
+def _installs(command: list[str]) -> list[Any]:
+    """The packages the server command installs or fetches to run (0.19.0).
+
+    Read as ``OIDCPublishWindowGuard`` reads a ``command``: through wrappers (``env``,
+    ``sudo``), then each innermost argv by :func:`~agent_airlock.mcp_spec.install_command.
+    install_specs` (npx, npm exec, pnpm dlx, yarn dlx, bunx, bun x, uvx, uv, pipx, pip; a
+    Windows ``npx.cmd`` or ``NPX.EXE`` too). A line the wrapper walk cannot follow (inline
+    code) is read as one argv.
+    """
+    from ..mcp_spec.install_command import install_specs
+    from ..shell_command_policy import _innermost_argvs, _Unanalyzable
+
+    try:
+        argvs = _innermost_argvs(command)
+    except _Unanalyzable:
+        argvs = [(command, False)]
+    return [spec for argv, fed in argvs for spec in install_specs(argv, fed=fed)]
+
+
+def _adapted(guard: Any) -> Any:
+    """The guard a binding runs: the ``DecisionAdapter`` holds it as ``guard``."""
+    return getattr(guard, "guard", guard)
+
+
+def _package_guards(policy: Any, registry: str) -> list[tuple[Any, bool, str]]:
+    """``(guard, shadowed, name)`` for every ``OIDCPublishWindowGuard`` the policy binds,
+    whatever tools a binding names (a launch is not a tool call); the preset's guard for
+    ``registry`` when it binds none."""
+    from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
+    from ..policy_presets import npm_oidc_publish_window_guard_defaults
+
+    bound = [
+        (_adapted(binding.guard), binding.shadowed, binding.id)
+        for binding in getattr(policy, "guards", ()) or ()
+        if isinstance(_adapted(binding.guard), OIDCPublishWindowGuard)
+    ]
+    if bound:
+        return bound
+    preset = npm_oidc_publish_window_guard_defaults(installs_from=registry)
+    return [(_adapted(preset.to_guards()[0].guard), False, "preset")]
+
+
+def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) -> str | None:
+    """Why the packages the server command fetches are refused, or None (0.19.0).
+
+    Every ``OIDCPublishWindowGuard`` the policy binds decides, and an enforcing one's
+    refusal refuses the launch (a shadow binding only logs); with none bound, the preset's
+    guard decides. A check that cannot run refuses.
+    """
+    if args.no_package_check:
+        return None
+    try:
+        installs = _installs(command)
+        if not installs:
+            return None
+        guards = _package_guards(policy, installs[0].kind)
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
+        return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+    refusals: list[str] = []
+    for guard, shadowed, name in guards:
+        if getattr(guard, "_malware_lookup", None) is None or not guard._checks_releases:
+            logger.warning(
+                "run_package_check_partial",
+                guard=name,
+                malware_lookup=getattr(guard, "_malware_lookup", None) is not None,
+                release_age=bool(guard._checks_releases),
+            )
+        try:
+            decision = guard.evaluate({"command": command})
+        except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
+            return (
+                f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+            )
+        for note in decision.notes:
+            logger.warning("run_package_check_note", guard=name, note=note)
+        if decision.allowed:
+            continue
+        reason = f"the server command is refused ({decision.verdict.value}): {decision.detail}"
+        if shadowed:
+            logger.warning("run_package_check_shadow", guard=name, refusal=reason)
+            continue
+        refusals.append(reason)
+    return refusals[0] if refusals else None
+
+
 def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:
     """The server's argv, refused by the stdio command guard when it is unsafe."""
     from ..mcp_spec.stdio_guard import validate_stdio_command
     from ..policy_presets import stdio_guard_ox_defaults
 
-    command = list(args.command)
-    if command and command[0] == "--":
-        command = command[1:]
+    command = _server_command(args)
     if args.container:
         if command:
             # The image's arguments meet the same metacharacter and deny-pattern checks;
@@ -151,6 +255,9 @@ def main(argv: list[str] | None = None) -> int:
         policy = PolicyFile(args.policy)
         current = policy(None)
         server_argv = _checked_argv(args, current)
+        refusal = _package_refusal(args, current, _server_command(args))
+        if refusal is not None:
+            return fail(refusal)
         pin_file = None
         if args.pins == "tofu":
             pin_file = PinFile(
