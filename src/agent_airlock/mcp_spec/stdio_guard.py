@@ -43,6 +43,8 @@ References
 from __future__ import annotations
 
 import os
+import re
+import sys
 import unicodedata
 from typing import TYPE_CHECKING, Any
 
@@ -88,6 +90,22 @@ _BANNED_UNICODE_CODEPOINTS: frozenset[str] = frozenset(
         "\u00ad",  # SOFT HYPHEN
     }
 )
+
+
+#: One or more backslashes right before a double quote (0.19.0, GHSA-m6qr-m48x-3xhh): on
+#: Windows the program splits its command line there differently than the argv was built.
+_BACKSLASH_QUOTE = re.compile(r'\\+"')
+#: A backslash run at the end of an element: for a batch target it escapes the closing quote.
+_BACKSLASH_END = re.compile(r"\\+\Z")
+_BATCH_SUFFIXES = (".cmd", ".bat")
+_BATCH_SHELLS = frozenset({"cmd", "cmd.exe"})
+
+
+def _runs_through_cmd(binary: str) -> bool:
+    """Whether ``binary`` is a batch file or ``cmd`` itself (Windows drops a name's trailing
+    dots and spaces, and ignores case)."""
+    name = re.split(r"[\\/]", binary.strip().strip('"'))[-1].rstrip(". ").lower()
+    return name in _BATCH_SHELLS or name.endswith(_BATCH_SUFFIXES)
 
 
 class StdioInjectionError(AirlockError):
@@ -145,7 +163,11 @@ def check_stdio_mode(policy: SecurityPolicy | None, *, from_manifest: bool) -> N
 
 
 def validate_stdio_command(
-    cmd: list[str], config: StdioGuardConfig, *, policy: SecurityPolicy | None = None
+    cmd: list[str],
+    config: StdioGuardConfig,
+    *,
+    policy: SecurityPolicy | None = None,
+    windows: bool | None = None,
 ) -> None:
     """Validate an MCP STDIO argv before it reaches ``subprocess.Popen``.
 
@@ -157,6 +179,11 @@ def validate_stdio_command(
             ``stdio_guard_ox_defaults()`` from ``policy_presets``.
         policy: The policy whose ``stdio_mode`` applies (v0.10.36). ``"manifest_only"`` and
             ``"disabled"`` refuse every argv here. None applies no mode.
+        windows: Whether the command runs on Windows (0.19.0): an element with a backslash
+            right before a double quote is refused there (rule ``backslash_quote``,
+            GHSA-m6qr-m48x-3xhh), and for a ``.cmd`` / ``.bat`` / ``cmd`` binary on any
+            host, where an argument that ends in a backslash is refused too. None means this
+            host (``sys.platform == "win32"``).
 
     Raises:
         StdioInjectionError: On any rule failure. ``rule`` attribute
@@ -206,6 +233,9 @@ def validate_stdio_command(
                 details={"allowed_binaries": sorted(config.allowed_binaries)},
             )
 
+    batch = _runs_through_cmd(binary)
+    quote_split = (windows if windows is not None else sys.platform == "win32") or batch
+
     # Per-arg checks.
     for i, arg in enumerate(cmd):
         # Metacharacter check.
@@ -218,6 +248,18 @@ def validate_stdio_command(
                         rule="shell_metachar",
                         details={"metachar": meta, "index": i},
                     )
+
+        # A backslash run before a quote, split differently on Windows (0.19.0).
+        quoted = quote_split and _BACKSLASH_QUOTE.search(arg) is not None
+        if quoted or (batch and i > 0 and _BACKSLASH_END.search(arg)):
+            where = "right before a double quote" if quoted else "at the end"
+            raise StdioInjectionError(
+                f"argv[{i}] has a backslash {where}, which a Windows program splits into "
+                "other arguments than the ones checked",
+                offending_arg=arg,
+                rule="backslash_quote",
+                details={"index": i},
+            )
 
         # Unicode visual-spoofing / control-character check.
         bad = _contains_banned_unicode(arg)

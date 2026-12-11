@@ -183,6 +183,9 @@ guard = OIDCPublishWindowGuard(
     release_time_lookup=cfg["release_time_lookup"],
     unknown_release_age=cfg["unknown_release_age"],
     release_age_allow=cfg["release_age_allow"],
+    malware_lookup=cfg["malware_lookup"],
+    unknown_malware_status=cfg["unknown_malware_status"],
+    malware_snapshot_as_of=cfg["malware_snapshot_as_of"],
 )
 decision = guard.evaluate({"package": "@guicai777/mcp-doctor@1.0.1"})
 # on 2026-11-20 at 12:00Z: decision.verdict == OIDCPublishWindowVerdict.DENY_RELEASE_TOO_NEW
@@ -269,6 +272,54 @@ Not read: an install of a project's own manifest (`npm ci`, `uv sync`), other in
 (`poetry`, `pdm`, `pipenv`, `conda`), and which index an install uses (`--index-url`,
 `--registry`): every spec is judged against the public registry's lists and times.
 
+## Malware lookup at the install call
+
+The snapshot ends at its date. [MAL-2026-21078][mal21078] lists `gate-local-mcp` 1.19.2 on npm
+as malware; OSV published it on 2026-12-03, after the 2026-11-20 snapshot, and the version was
+already older than seven days. A bare `npm install gate-local-mcp` installs 1.19.2, so the
+lists and the release-age check both admitted it.
+
+Since 0.19.0 the guard asks a malware lookup about the exact version each registry spec
+resolves to. It runs after the lists and before the release-age check:
+
+```python
+guard.evaluate({"command": "npm install gate-local-mcp"})
+# decision.verdict == OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_VERSION
+# decision.detail == "gate-local-mcp@1.19.2 is listed as malware (MAL-2026-21078);
+#   'gate-local-mcp' names no exact version and the registry installs 1.19.2"
+```
+
+- **The lookup.** `osv_malware_lookup()` (`agent_airlock.mcp_spec.malware_lookup`) sends
+  `POST https://api.osv.dev/v1/query` with the package name, its ecosystem (`npm` or `PyPI`)
+  and the version, and keeps the records the snapshot loader calls malware: an id starting
+  `MAL-` or one carrying CWE-506, withdrawn records left out. A reviewed vulnerability (a
+  lodash GHSA) is not malware. Each request times out after 3 seconds, a call follows at most
+  5 pages, and an answer is kept in process for an hour (1,024 entries); a failed one is not
+  kept.
+- **The version.** An exact spec is asked about as written. A spec with no exact version (a
+  bare name, a range, a dist-tag) is asked about the version the registry installs by
+  default, from the same registry answer the release-age check reads.
+- **The snapshot's pairs too.** With a lookup set, the version a bare name resolves to is
+  also matched against the blast list, so a listed release installed by its bare name is
+  refused as the pair it is.
+- **When it cannot tell.** A lookup that raises or returns None, or a registry that does not
+  say which version it installs, leaves the status unknown. By default
+  (`unknown_malware_status="allow"`) the call goes ahead with a note on the decision,
+  `malware lookup unavailable for x@1.0.0; snapshot as of 2026-11-20`, and a warning in the
+  log. `unknown_malware_status="deny"` refuses it as `DENY_MALWARE_STATUS_UNKNOWN`.
+- **The preset.** `npm_oidc_publish_window_guard_defaults()` builds the OSV lookup whenever it
+  builds the registry lookup (the release-age check on and no `release_time_lookup` of your
+  own). `malware_lookup="off"` turns it off; a callable `(kind, name, version) -> advisory ids
+  or None` replaces it, for a mirror or an internal feed. A caller with its own
+  `release_time_lookup` gets no OSV lookup unless it passes one: an unpinned spec is then
+  resolved only by a lookup that has a `release(kind, name, version)` method, as the shipped
+  one does.
+- **What leaves the host.** Each package name and version the guard checks goes to
+  `api.osv.dev`. Pass `malware_lookup="off"` where names must not leave the network.
+
+The `airlock run` door runs the same check on the package a launcher fetches before it starts
+an MCP server ([`airlock run`](../cli/run.md)).
+
 ## Refreshing from malware advisories
 
 The incident list covers one incident. GitHub's advisory database and OSV publish malicious
@@ -336,6 +387,8 @@ passes until the next refresh.
 | `DENY_RESCOPED_MALWARE_NAME` | a scoped npm name sharing a listed MCP malware package's basename under another scope (0.10.36) |
 | `DENY_RELEASE_TOO_NEW` | a registry version published less than `min_release_age` before the call (0.10.36) |
 | `DENY_RELEASE_AGE_UNKNOWN` | with `min_release_age` set, a version whose publish time the lookup could not tell (0.10.36) |
+| `DENY_KNOWN_MALICIOUS_VERSION` | the version a spec resolves to is listed as malware by `malware_lookup` (0.19.0) |
+| `DENY_MALWARE_STATUS_UNKNOWN` | under `unknown_malware_status="deny"`, a version whose malware status could not be told (0.19.0) |
 | `DENY_UNINSPECTABLE` | an argument shape the guard cannot read |
 
 ## Honest scope
@@ -358,6 +411,8 @@ passes until the next refresh.
   carried a synthetic `-compromised-2026-05-11` suffix no registry publishes, it
   named `@tanstack/react-query`, which the postmortem lists as clean, and its
   three PyPI rows appear in neither source it cited.
+- The malware lookup knows what OSV lists when the call is made. A package published as
+  malware and not yet reported passes it; the release-age check is what covers those days.
 - The wider Mini Shai-Hulud wave (Mistral, UiPath and other npm scopes, per
   Aikido) is not in the list. Pass those pairs as a caller-supplied
   `blast_list` from their own advisories.
@@ -371,7 +426,11 @@ passes until the next refresh.
 
 - [GHSA-h82f-cjm4-g22r (2026-11-20)][h82f], `@guicai777/mcp-doctor` 1.0.1, installable for four days before its advisory: the reason for the release-age check
 
+- [MAL-2026-21078 (2026-12-03)][mal21078], `gate-local-mcp` 1.19.2, flagged after the 2026-11-20 snapshot: the reason for the malware lookup
+- [OSV query API](https://google.github.io/osv.dev/post-v1-query/), which the lookup calls
+
 [ghsa]: https://github.com/advisories/GHSA-g7cv-rxg3-hmpx
+[mal21078]: https://osv.dev/vulnerability/MAL-2026-21078
 [m5xq]: https://github.com/advisories/GHSA-m5xq-h2p4-962g
 [h82f]: https://github.com/advisories/GHSA-h82f-cjm4-g22r
 [pm3r]: https://github.com/advisories/GHSA-pm3r-rxg9-cj5j

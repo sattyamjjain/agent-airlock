@@ -192,7 +192,8 @@ passes-only summary check: `tests/integrations/real_sdk/` (PydanticAI, Strands A
 Microsoft Agent Framework, Claude Agent SDK, CrewAI, since 0.18.0 Haystack
 (`haystack-ai`) and Semantic Kernel (its entry installs a pre-release `azure-ai-agents`), since 0.18.3
 LangChain (`langchain`, with LangGraph: `create_agent` and `ToolSearchMiddleware`; the entry
-also runs `tests/integrations/test_langgraph_0_10_29.py` against the real packages), and since 0.16.0 LiteLLM
+also runs `tests/integrations/test_langgraph_0_10_29.py` against the real packages, and since 0.19.0
+`test_langchain.py`: `wrap_langchain_tool` and a `ToolNode` in a compiled `StateGraph`), and since 0.16.0 LiteLLM
 (`litellm[proxy]`) and IBM ContextForge's cpex (`contextforge`): each drives the adapter through the
 SDK's own call path, with a scripted model or chat client where a run needs one),
 `tests/integrations/test_google_adk_adapter.py`, and the SDK classes of

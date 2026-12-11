@@ -68,6 +68,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-129995](#cve-2026-129995) | mcp-ssh-manager splices ssh_backup_* tool arguments into a shell command | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H, CWE-78 | Strong |
 | [CVE-2026-130008](#cve-2026-130008) | sqlite-mcp's read-only mode is bypassed by a second statement | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N, CWE-89, CWE-863 | Partial |
 | [CVE-2026-134293](#cve-2026-134293) | SurrealDB's MCP server lets an escaped backtick close a quoted identifier | 8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N, CWE-89 | Partial |
+| [CVE-2026-137198](#cve-2026-137198) | cross-spawn splits a Windows argument at backslashes before a quote | 8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88 | Strong |
 | [CVE-2026-19591](#cve-2026-19591) | Codex command-safety parser disagreed with PowerShell about `--%` | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-150 | Strong |
 | [CVE-2026-19753](#cve-2026-19753) | mcp-rdf-explorer explore_url takes an attacker-supplied URL into SSRF | 7.3 (HIGH) — CWE-918 | Strong |
 | [CVE-2026-21520](#cve-2026-21520) | Capsule ShareLeak / PipeLeak | 7.5 (HIGH) | — |
@@ -1416,6 +1417,45 @@ identifier field by default and ``target`` has to be named. Partial, because a r
 needs one declares its own shape. A second-defence fixture, not a new guard.
 
 <a id="cve-2026-134293"></a>
+
+### CVE-2026-137198
+
+**cross-spawn splits a Windows argument at backslashes before a quote**
+
+- **CVSS:** 8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88
+- **Airlock fit:** strong
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-137198](https://nvd.nist.gov/vuln/detail/CVE-2026-137198)
+- **Advisory:** [https://github.com/advisories/GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh)
+- **Regression test:** [`tests/cves/test_cve_2026_137198_cross_spawn_backslash_quote.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_137198_cross_spawn_backslash_quote.py)
+
+**Vulnerability**
+
+On Windows a program gets one command-line string and splits it into
+arguments itself. When cross-spawn runs a command through ``cmd.exe`` it
+quotes each argument and has to double the backslashes before a double
+quote or the end of the argument. 7.0.4 doubled none of them, and 7.0.5,
+7.0.6 and 6.0.6 added one backslash per run, so an argument with two or more
+backslashes before a quote, or at its end, escaped its closing quote: it
+split into extra arguments (``spawn.sync('foo.cmd', ['x\\" --evil'])``
+reached ``foo`` as ``x\`` and ``--evil``) or swallowed the ones after it
+(``C:\some\dir\\``). Every npm cmd-shim in ``node_modules/.bin`` runs
+through ``cmd.exe``. Fixed in cross-spawn 7.1.0 and 6.0.7.
+
+**Airlock mitigation**
+
+The defect is in the launcher's quoting, which Airlock never sees; what it
+sees is the argv the launcher is handed. Since 0.19.0
+``StdioCommandInjectionGuard`` and ``validate_stdio_command`` refuse an
+element with one or more backslashes right before a double quote when the
+command is a ``.cmd`` / ``.bat`` file or ``cmd`` (on any host), or when they
+evaluate for Windows (``windows=True``; ``None`` means a Windows host). For a
+batch target an element that ends in a backslash is refused too. A launcher
+that quotes correctly gets a refusal it did not need, and that is the cost:
+whether the launcher in between is a patched cross-spawn is not something an
+argv check can know. Other platforms are not affected, and a POSIX host
+evaluating a non-batch command it runs itself keeps admitting the argument.
+
+<a id="cve-2026-137198"></a>
 
 ### CVE-2026-19591
 

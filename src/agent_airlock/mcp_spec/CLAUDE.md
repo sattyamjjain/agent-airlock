@@ -230,8 +230,10 @@ preset, and
   flag a test resets). The other network paths here are
   `attested_admission._default_fetcher` (`urlopen`, when the config sets no `fetcher`) and DNS
   lookups: `supply_chain`'s own, and those `SSRFEgressGuard` makes for it and
-  `schema_ref_guard`. The guard's `min_release_age` check runs after every list (pairs, whole
-  packages, rescoped names, tarball URLs; `_AgeQuery`s are collected and answered last) and
+  `schema_ref_guard`, and (0.19.0) `malware_lookup.osv_malware_lookup()`, a `POST` to
+  `api.osv.dev/v1/query` that the preset builds whenever it builds the registry lookup. The
+  guard's `min_release_age` check runs after every list (pairs, whole packages, rescoped
+  names, tarball URLs; `_AgeQuery`s are collected and answered last) and
   judges every version a call carries, the embedded one and each of `version`. It never looks
   up a git, path or non-registry URL written in `package` (`_is_registry_spec`); one in
   `version` is judged by the named package's default version, as any spec with no exact version
@@ -242,6 +244,28 @@ preset, and
   `deny` by default). Only exact-version answers are cached: a cached `latest` would go stale.
   Tests pass a stub `opener`; `urlopen` carries `# nosec B310` because only the two fixed
   registry bases reach it.
+- **The malware lookup runs between the lists and the age check** (0.19.0, MAL-2026-21078).
+  `evaluate` collects `_AgeQuery`s, then `_malware_decision` judges the version each resolves
+  to (an unpinned spec through `RegistryLookup.release()`, the same `_Answers` entry the age
+  check reads, so one registry request serves both): the blast list's pairs first, then
+  `malware_lookup`. A hit is `DENY_KNOWN_MALICIOUS_VERSION`; an unknown status is a note
+  under `unknown_malware_status="allow"` and `DENY_MALWARE_STATUS_UNKNOWN` under `"deny"`,
+  reported only after every query was asked. So a version OSV flags never reaches the age
+  check (agentbootup 0.9.0, MAL-2026-21045, reads as malware with the lookup on and as too
+  new with it off). `_malware_lookup`, `_unknown_malware_status` and
+  `_malware_snapshot_as_of` are class attributes set on the instance only when given, so a
+  guard built without them keeps its `settings_digest`; a new optional setting does the
+  same. Tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
+  (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or
+  replace `malware_lookup.osv_malware_lookup` and `release_age.registry_release_time_lookup`,
+  which the preset imports when called.
+- **The backslash-quote rule is in both stdio checks** (0.19.0, GHSA-m6qr-m48x-3xhh):
+  `StdioCommandInjectionGuard` (`DENY_BACKSLASH_QUOTE`, after batch expansion) and
+  `validate_stdio_command` (rule `backslash_quote`, after the metachar scan) each keep their
+  own `_BACKSLASH_QUOTE` / `_BACKSLASH_END` / batch-suffix copies, since neither module
+  imports the other. `windows=None` reads `sys.platform` at call time (tests monkeypatch
+  it); a batch target (`.cmd`, `.bat`, `cmd`) is checked on any host, and only there is a
+  trailing backslash refused.
 - **`tools/list` paging differs by SDK line.** mcp 2.x's result has `next_cursor` and no
   `nextCursor` (FastMCP 4 adds a `nextCursor` to it that warns on each read); mcp 1.x's has
   only `nextCursor`. `ClientSession.list_tools` takes `params=` (and on 1.x a deprecated

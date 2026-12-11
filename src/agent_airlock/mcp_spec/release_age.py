@@ -26,6 +26,12 @@ time is cached in process (1,024 entries, least recently used dropped first), si
 time does not change. The latest version's is not: a new release changes which version that
 is.
 
+Since 0.19.0 :func:`registry_release_time_lookup` returns a :class:`RegistryLookup`. Called,
+it is a :data:`ReleaseTimeLookup` as before; its :meth:`RegistryLookup.release` reads the
+same answer for the version it resolved as well (:class:`RegistryRelease`). The guard asks it
+once per spec, so the release-age check and the malware lookup
+(:mod:`agent_airlock.mcp_spec.malware_lookup`) judge the same version from one request.
+
 Nothing in this module touches the network unless a caller builds
 :func:`registry_release_time_lookup` and calls what it returns.
 
@@ -42,8 +48,9 @@ import urllib.error
 import urllib.request
 from collections import OrderedDict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Generic, TypeVar
 from urllib.parse import quote
 
 from .._log import structlog
@@ -77,6 +84,20 @@ _MAX_BODY_BYTES = 32 * 1024 * 1024
 _NPM_NAME = re.compile(r"(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*", re.ASCII)
 _PYPI_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", re.ASCII)
 _PYPI_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+!-]*", re.ASCII)
+
+
+@dataclass(frozen=True)
+class RegistryRelease:
+    """One release as its registry describes it (0.19.0).
+
+    Attributes:
+        version: The exact version: the one asked for, or the one the registry installs by
+            default (npm's ``dist-tags.latest``, PyPI's ``info.version``) when none was.
+        published: When it was published, an aware UTC time.
+    """
+
+    version: str
+    published: datetime
 
 
 class ReleaseTimeUnavailableError(AirlockError):
@@ -130,22 +151,25 @@ def parse_release_time(text: object) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
-class _Recent:
+_Value = TypeVar("_Value")
+
+
+class _Recent(Generic[_Value]):
     """A thread-safe mapping that keeps the ``size`` entries used last."""
 
     def __init__(self, size: int) -> None:
         self._size = size
-        self._items: OrderedDict[tuple[str, str, str], datetime] = OrderedDict()
+        self._items: OrderedDict[tuple[str, str, str], _Value] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, key: tuple[str, str, str]) -> datetime | None:
+    def get(self, key: tuple[str, str, str]) -> _Value | None:
         with self._lock:
             value = self._items.get(key)
             if value is not None:
                 self._items.move_to_end(key)
             return value
 
-    def put(self, key: tuple[str, str, str], value: datetime) -> None:
+    def put(self, key: tuple[str, str, str], value: _Value) -> None:
         with self._lock:
             self._items[key] = value
             self._items.move_to_end(key)
@@ -167,9 +191,9 @@ def _read_time(text: object) -> datetime:
     return parsed
 
 
-def _npm_time(
+def _npm_release(
     fetch: RegistryOpener, timeout: float, name: str, version: str | None
-) -> datetime | None:
+) -> RegistryRelease | None:
     if not _NPM_NAME.fullmatch(name):
         return None
     url = _NPM_REGISTRY + quote(name, safe="@").replace("%2F", "%2f")
@@ -180,16 +204,16 @@ def _npm_time(
     if version is None:
         tags = document.get("dist-tags")
         version = tags.get("latest") if isinstance(tags, dict) else None
-        if not isinstance(version, str):
+        if not isinstance(version, str) or not version:
             raise ValueError("package document names no latest version")
     elif version not in times:
         return None
-    return _read_time(times.get(version))
+    return RegistryRelease(version, _read_time(times.get(version)))
 
 
-def _pypi_time(
+def _pypi_release(
     fetch: RegistryOpener, timeout: float, name: str, version: str | None
-) -> datetime | None:
+) -> RegistryRelease | None:
     if not _PYPI_NAME.fullmatch(name):
         return None
     if version is None:
@@ -198,7 +222,8 @@ def _pypi_time(
         url = f"{_PYPI_JSON_API}{name}/{quote(version, safe='')}/json"
     else:
         return None
-    files = _document(fetch(url, timeout)).get("urls")
+    document = _document(fetch(url, timeout))
+    files = document.get("urls")
     if not isinstance(files, list):
         raise ValueError("release document has no file list")
     times = [
@@ -209,49 +234,55 @@ def _pypi_time(
     found = [time for time in times if time is not None]
     if not found:
         raise ValueError("release document has no upload time")
-    return min(found)
+    if version is None:
+        info = document.get("info")
+        version = info.get("version") if isinstance(info, dict) else None
+        if not isinstance(version, str) or not version:
+            raise ValueError("release document names no version")
+    return RegistryRelease(version, min(found))
 
 
-def registry_release_time_lookup(
-    *, timeout: float = 3.0, opener: RegistryOpener | None = None
-) -> ReleaseTimeLookup:
-    """A :data:`ReleaseTimeLookup` that asks the npm registry and PyPI.
+class RegistryLookup:
+    """Asks the npm registry and PyPI about a release (0.19.0): what
+    :func:`registry_release_time_lookup` returns.
 
-    Args:
-        timeout: Seconds per request.
-        opener: ``(url, timeout) -> body``, raising on an HTTP error. Defaults to
-            :mod:`urllib.request` with an ``Accept: application/json`` header. Tests pass a
-            stub; nothing else should need to.
-
-    Returns:
-        The lookup. Calling it makes at most one request. It returns None when the registry
-        does not have that package or version, and raises
-        :class:`ReleaseTimeUnavailableError`, nothing else, when the time cannot be read.
-
-    Raises:
-        TypeError: ``timeout`` is not a number, or ``opener`` is not callable.
-        ValueError: ``timeout`` is not positive.
+    Called, it is a :data:`ReleaseTimeLookup`. :meth:`release` asks the same question and
+    also says which version the registry resolved. An exact version's answer is kept (up to
+    :data:`CACHE_ENTRIES`); the default version's never is, since a new release changes it.
     """
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
-        raise TypeError(f"timeout must be a number of seconds; got {type(timeout).__name__}")
-    if not timeout > 0:
-        raise ValueError(f"timeout must be positive; got {timeout!r}")
-    if opener is not None and not callable(opener):
-        raise TypeError(f"opener must be callable; got {type(opener).__name__}")
-    fetch: RegistryOpener = opener if opener is not None else _default_opener
-    seconds = float(timeout)
-    recent = _Recent(CACHE_ENTRIES)
 
-    def lookup(kind: str, name: str, version: str | None) -> datetime | None:
+    def __init__(self, fetch: RegistryOpener, timeout: float) -> None:
+        self._fetch = fetch
+        self._timeout = timeout
+        self._recent: _Recent[RegistryRelease] = _Recent(CACHE_ENTRIES)
+
+    def canonical(self) -> dict[str, object]:
+        """What a policy digest records: the timeout and whether the opener is the stock one,
+        never the cache, whose contents change with every call."""
+        return {"timeout": self._timeout, "stock_opener": self._fetch is _default_opener}
+
+    def __call__(self, kind: str, name: str, version: str | None) -> datetime | None:
+        found = self.release(kind, name, version)
+        return None if found is None else found.published
+
+    def release(self, kind: str, name: str, version: str | None) -> RegistryRelease | None:
+        """The release ``version`` names, or the registry's default one when it is None.
+
+        Returns:
+            None when the registry does not have that package or version.
+
+        Raises:
+            ReleaseTimeUnavailableError: The registry's answer could not be read.
+        """
         if version is not None:
-            cached = recent.get((kind, name, version))
+            cached = self._recent.get((kind, name, version))
             if cached is not None:
                 return cached
         try:
             if kind == "npm":
-                found = _npm_time(fetch, seconds, name, version)
+                found = _npm_release(self._fetch, self._timeout, name, version)
             elif kind == "pypi":
-                found = _pypi_time(fetch, seconds, name, version)
+                found = _pypi_release(self._fetch, self._timeout, name, version)
             else:
                 return None
         except Exception as error:  # noqa: BLE001 - an unreadable answer is an unknown time
@@ -266,15 +297,46 @@ def registry_release_time_lookup(
             )
             raise ReleaseTimeUnavailableError(kind, name, version, type(error).__name__) from error
         if version is not None and found is not None:
-            recent.put((kind, name, version), found)
+            self._recent.put((kind, name, version), found)
         return found
 
-    return lookup
+
+def registry_release_time_lookup(
+    *, timeout: float = 3.0, opener: RegistryOpener | None = None
+) -> RegistryLookup:
+    """A :data:`ReleaseTimeLookup` that asks the npm registry and PyPI.
+
+    Args:
+        timeout: Seconds per request.
+        opener: ``(url, timeout) -> body``, raising on an HTTP error. Defaults to
+            :mod:`urllib.request` with an ``Accept: application/json`` header. Tests pass a
+            stub; nothing else should need to.
+
+    Returns:
+        The lookup, a :class:`RegistryLookup`. Calling it makes at most one request. It
+        returns None when the registry does not have that package or version, and raises
+        :class:`ReleaseTimeUnavailableError`, nothing else, when the time cannot be read.
+        :meth:`RegistryLookup.release` answers the same way and names the resolved version.
+
+    Raises:
+        TypeError: ``timeout`` is not a number, or ``opener`` is not callable.
+        ValueError: ``timeout`` is not positive.
+    """
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
+        raise TypeError(f"timeout must be a number of seconds; got {type(timeout).__name__}")
+    if not timeout > 0:
+        raise ValueError(f"timeout must be positive; got {timeout!r}")
+    if opener is not None and not callable(opener):
+        raise TypeError(f"opener must be callable; got {type(opener).__name__}")
+    fetch: RegistryOpener = opener if opener is not None else _default_opener
+    return RegistryLookup(fetch, float(timeout))
 
 
 __all__ = [
     "CACHE_ENTRIES",
+    "RegistryLookup",
     "RegistryOpener",
+    "RegistryRelease",
     "ReleaseTimeLookup",
     "ReleaseTimeUnavailableError",
     "parse_release_time",

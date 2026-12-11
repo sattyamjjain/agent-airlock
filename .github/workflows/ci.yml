@@ -239,10 +239,11 @@ jobs:
             tests: tests/integrations/real_sdk/test_semantic_kernel.py
           - sdk: langchain
             # 0.18.3: create_agent with ToolSearchMiddleware (new in langchain 1.6.0), and the
-            # LangGraph stub suite run beside the real packages.
+            # LangGraph stub suite run beside the real packages; 0.19.0: wrap_langchain_tool and a
+            # ToolNode in a compiled StateGraph (test_langchain.py).
             extras: ".[dev]"
-            packages: "'langchain>=1.6.0,<2'"
-            tests: tests/integrations/real_sdk/test_langchain_tool_search.py tests/integrations/test_langgraph_0_10_29.py
+            packages: "'langchain-core>=1.9' langgraph 'langchain>=1.6.0,<2'"
+            tests: tests/integrations/real_sdk/test_langchain_tool_search.py tests/integrations/real_sdk/test_langchain.py tests/integrations/test_langgraph_0_10_29.py
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

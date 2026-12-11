@@ -780,7 +780,11 @@ budgets are operational controls.
   `npm_oidc_publish_window_guard_defaults()` builds a lookup that makes registry requests at
   call time: since 0.10.37 its release-age check is on by default
   (`DEFAULT_MIN_RELEASE_AGE_HOURS`, 168), `min_release_age_hours=None` turns it off, and a
-  test that builds a guard from it passes a stub `release_time_lookup` or that None.
+  test that builds a guard from it passes a stub `release_time_lookup` or that None. Since
+  0.19.0 it also builds the OSV malware lookup alongside it (`malware_lookup="off"` stops
+  it), and `airlock run` (`cli/run.py` `_package_refusal`) runs the policy's bound guard, or
+  the preset's, over a launcher's argv (`npx`, `bunx`, `uvx`, `pipx`, `uv`) before `Popen`;
+  `--no-package-check` skips it.
 - **Declarative presets.** `presets/*.yaml` use a restricted YAML dialect
   (`schema_version: 1`) that `preset_loader` parses without PyYAML. Every `factory:` value,
   even on an `enabled: false` entry, must name a preset registered in

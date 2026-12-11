@@ -9,6 +9,15 @@ With ``--container IMAGE`` the server runs in Docker instead: ``docker run -i --
 --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user
 65534:65534 IMAGE [ARGS...]`` (``--container-network`` names another network).
 
+Since 0.19.0 a server started by a package launcher (``npx``, ``bunx``, ``uvx``, ``pipx``,
+``uv tool run`` / ``uv run --with``, and the image's command under ``--container``) has its
+package checked before it starts, by
+the :class:`~agent_airlock.mcp_spec.oidc_publish_window_guard.OIDCPublishWindowGuard` the
+policy file binds, or else the one ``npm_oidc_publish_window_guard_defaults`` builds for the
+launcher's registry: the malware lists, the OSV malware lookup for the version the spec
+resolves to, and the seven-day release age. That makes HTTPS requests to the registry and to
+api.osv.dev. ``--no-package-check`` skips it (an offline host, a local package path).
+
 Exit status: the server's own, or 2 when Airlock cannot start it.
 """
 
@@ -82,6 +91,12 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--container-network", default="none", help="the container's network (default none)"
     )
+    parser.add_argument(
+        "--no-package-check",
+        action="store_true",
+        help="do not check the package an npx, bunx, uvx or pipx launch fetches (checked by "
+        "default: malware lists, the OSV lookup and the release age, over the network)",
+    )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- the server command")
     return parser
 
@@ -97,14 +112,75 @@ def _container_argv(image: str, network: str, command: list[str]) -> list[str]:
     ]  # fmt: skip
 
 
+def _server_command(args: argparse.Namespace) -> list[str]:
+    """The command after ``--``: the server's argv, or the image's under ``--container``."""
+    command = list(args.command)
+    return command[1:] if command and command[0] == "--" else command
+
+
+#: Launchers that fetch a package and run it, by program name, and the registry they read.
+_PACKAGE_LAUNCHERS = {"npx": "npm", "bunx": "npm", "uvx": "pypi", "pipx": "pypi", "uv": "pypi"}
+
+
+def _launcher_registry(command: list[str]) -> str | None:
+    """The registry ``command`` fetches from when argv[0] is a package launcher, else None."""
+    if not command:
+        return None
+    name = command[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for suffix in (".exe", ".cmd"):
+        name = name.removesuffix(suffix)
+    return _PACKAGE_LAUNCHERS.get(name)
+
+
+def _adapted(guard: Any) -> Any:
+    """The guard a binding runs: the ``DecisionAdapter`` holds it as ``guard``."""
+    return getattr(guard, "guard", guard)
+
+
+def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) -> str | None:
+    """Why the package a launcher would fetch is refused, or None (0.19.0).
+
+    The policy's own ``OIDCPublishWindowGuard`` binding decides when it has one (a shadow
+    binding only logs); otherwise the preset's guard for the launcher's registry does. A
+    check that cannot run refuses.
+    """
+    registry = _launcher_registry(command)
+    if registry is None or args.no_package_check:
+        return None
+    try:
+        from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
+        from ..policy_presets import npm_oidc_publish_window_guard_defaults
+
+        bound = [
+            (_adapted(binding.guard), binding.mode)
+            for binding in getattr(policy, "guards", ()) or ()
+            if isinstance(_adapted(binding.guard), OIDCPublishWindowGuard)
+        ]
+        if bound:
+            guard, mode = bound[0]
+        else:
+            preset = npm_oidc_publish_window_guard_defaults(installs_from=registry)
+            guard, mode = _adapted(preset.to_guards()[0].guard), "enforce"
+        decision = guard.evaluate({"command": command})
+    except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
+        return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+    for note in decision.notes:
+        logger.warning("run_package_check_note", note=note)
+    if decision.allowed:
+        return None
+    reason = f"the server command is refused ({decision.verdict.value}): {decision.detail}"
+    if mode == "shadow":
+        logger.warning("run_package_check_shadow", refusal=reason)
+        return None
+    return reason
+
+
 def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:
     """The server's argv, refused by the stdio command guard when it is unsafe."""
     from ..mcp_spec.stdio_guard import validate_stdio_command
     from ..policy_presets import stdio_guard_ox_defaults
 
-    command = list(args.command)
-    if command and command[0] == "--":
-        command = command[1:]
+    command = _server_command(args)
     if args.container:
         if command:
             # The image's arguments meet the same metacharacter and deny-pattern checks;
@@ -151,6 +227,9 @@ def main(argv: list[str] | None = None) -> int:
         policy = PolicyFile(args.policy)
         current = policy(None)
         server_argv = _checked_argv(args, current)
+        refusal = _package_refusal(args, current, _server_command(args))
+        if refusal is not None:
+            return fail(refusal)
         pin_file = None
         if args.pins == "tofu":
             pin_file = PinFile(
