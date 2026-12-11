@@ -146,6 +146,9 @@ class AirlockContext(Generic[T]):
     # {"layer", "block_reason", "rule_id", "policy_layer"} per refusal a shadow-mode policy,
     # a shadow guard binding or a warn-mode guard let through. Per call, like _approvals.
     _shadow_refusals: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    # 0.18.3: the note of the guard that refused this call (``GuardResult.note``), for its
+    # audit record's ``guard_note``. Per call, like _approvals.
+    _guard_note: dict[str, str] | None = field(default=None, repr=False)
     # V0.10.29: the rate tokens this call took at steps 2 and 2.1, given back when a later
     # gate or the approver refuses the call, or it is replayed, so only calls that run
     # spend one.

@@ -20,6 +20,10 @@ what counts as in scope is in `docs/cve-triage.md`.
   only an umbrella module names in its docstring (the shorthand `CVE-YYYY-NNNNN/NNNNN`
   included) is listed in the catalog's umbrella section instead (`collect_umbrella`),
   linked to NVD only where the docstring or a fixture carries that URL.
+- **A module of shell tool calls that is not a `ToolArgSinkGuard` fixture stays out of
+  `conformance/door_vectors`.** `scripts/export_door_vectors.py` only builds `ToolArgSinkGuard`
+  configurations, so such a module (`test_unit42_index_md_git_backup.py`) replays the Claude Code
+  hook in-process through `decide_hook` instead.
 - **A `test_cve_*.py` module is one CVE.** Its header carries a single id, and
   `collect_umbrella` skips every `test_cve_*.py` module, so a second id named only inside
   one gets no row and no umbrella entry, while `scripts/cve_watcher.py` counts it tracked

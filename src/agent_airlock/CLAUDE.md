@@ -62,7 +62,11 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
 - Phase 5 threat coverage (0.17.0, each opt-in): call guards for computer-use actions
   (`computer_use_guard.py`), memory writes (`memory_write_gate.py`), per-destination egress
   volume (`egress_volume_guard.py`) and AP2 payment mandates (`ap2_mandate_guard.py`);
-  `quarantine.py` (an agent, run or tool refused until released), `alerts.py` (rules on
+  `quarantine.py` (an agent, run or tool refused until released; since 0.18.3 the store
+  keeps every add and release in a `quarantine_events` table, an older store gains the
+  `set_by` column on open, and `airlock quarantine add` / `release` write an audit record
+  when given `--audit-log` or `AIRLOCK_AUDIT_LOG_PATH`, refusing to change the store when
+  that log cannot be appended to), `alerts.py` (rules on
   `on_blocked`), `output_policy.py` (result size, type and confidentiality, withheld as
   `output_refused`), `pinned_dns.py` (connect to the addresses the SSRF guard checked),
   `policy_engines.py` (Cedar, Rego and CEL over checked facts), `attest/keyring.py`
@@ -116,6 +120,16 @@ src/agent_airlock/
 │                      (V0.10.40): what a sed script or awk program runs, writes or reads,
 │                      and a tar renaming's replacements; imports nothing, read by
 │                      `shell_command_policy.py`; an unreadable script raises `ValueError`
+├── _git_remotes.py    `git_remote_finding` (0.18.3): what a git command names for git to
+│                      contact or record (push / fetch / pull / ls-remote repositories,
+│                      `remote` names and URLs, clone and submodule sources, `archive
+│                      --remote`, `git config` writes of `_REFUSED_KEYS`), read with option
+│                      tables copied from git 2.56; an unknown option, a `$` / glob / brace
+│                      before the repository, xargs input or a subcommand outside
+│                      `_LOCAL_SUBCOMMANDS` (aliases, `send-pack`, `lfs push`) is a finding.
+│                      Also holds `GIT_COMMAND_KEYS` (the shell policy's `git -c` list) and
+│                      `git_config_commands`, which `_git_subcommand` follows for a
+│                      `git config` write; imports nothing, read by `shell_command_policy.py`
 ├── _pq.py             post-quantum names (V0.11.0): RFC 9964 ML-DSA names and FIPS 204
 │                      sizes, the PQ key-exchange groups (RFC 10024 and OpenSSH names), and
 │                      the cached `mldsa_available()` probe every ML-DSA path asks first (a
@@ -465,7 +479,16 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      without ML-DSA, ML-KEM or SLH-DSA, and ssh / scp / sftp `-o KexAlgorithms` whose first entry
      is classical or that removes a post-quantum one; a `$`, glob or brace where options or the
      algorithm are read, and xargs input (`_Walk.extended`), count. Its deny comes after the
-     deny rules and the redirect deny; its ask only raises a final allow. Since 0.11.0 an
+     deny rules and the redirect deny; its ask only raises a final allow. `git_remotes` (0.18.3,
+     off until set, `("origin",)` in `shell_command_defaults()`, in `canonical()` only when
+     set) runs `_git_remotes.git_remote_finding` over each `walk.everything` git command
+     right after the redirect deny, before the quantum check and the ask rules (Unit 42's
+     2026-12-05 `/index.md` "backup" remote): a name, URL or path no glob lists, or a git
+     subcommand not known to stay local, is denied as rule `git_remotes` (a `git-<name>`
+     program is read as `git <name>`). Since 0.18.3, whatever `git_remotes` says,
+     `_refuse_declared` gives `export` / `declare` / `typeset` / `local` / `readonly` (after
+     `builtin` or `command` too) and `NAME+=` the `_dangerous_assignment` check, and a
+     `git config` write of a `GIT_COMMAND_KEYS` key is followed like `git -c`. Since 0.11.0 an
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
      and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread)
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
@@ -475,7 +498,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      each `GuardBinding` whose `tools` fnmatch the call runs `check_call(GuardCall)` in
      order; the first enforcing refusal is `guard_denied` (`rule_id` `<id>:<rule>`, also in
      the decision record through `_refusal_rule`); its `message` reaches the model, its
-     `detail` only the log and `on_blocked`. A `GuardBinding` naming a literal tool (no
+     `detail` only the log and `on_blocked`, and its `note` (0.18.3, str pairs, each cut to
+     `_ATTRIBUTION_CHARS`) the audit record and decision entry as `guard_note`, through
+     the per-call `context._guard_note` and `_attribution`. A `GuardBinding` naming a literal tool (no
      wildcard) that its guard's own `applies_to` filter misses raises `ValueError` when built.
      A policy-file reload carries unchanged bindings across (`SecurityPolicy._with_guards_of`);
      a guard may define `settings_key()` for that comparison (`QuarantineGuard` does). A guard that raises or returns no

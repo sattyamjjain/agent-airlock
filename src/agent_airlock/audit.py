@@ -156,6 +156,12 @@ class AuditRecord:
     # record and its trace can be joined. Recorded only for a traced call.
     trace_id: str | None = None
     span_id: str | None = None
+    # 0.18.3: on a guard refusal, the facts the guard gave the operator beside its rule
+    # (``GuardResult.note``; a quarantine's kind, value, reason, who set it and when); on a
+    # record ``airlock quarantine add`` or ``release`` writes, that action and the same
+    # facts. Never shown to the model. None otherwise, so other records keep their bytes;
+    # last, so the keys before it keep their order.
+    guard_note: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, excluding None values."""
@@ -307,6 +313,7 @@ class AuditLogger:
         tool_definition_digest: str | None = None,
         delegation_chain: list[str] | None = None,
         shadow_refusals: list[dict[str, Any]] | None = None,
+        guard_note: dict[str, str] | None = None,
     ) -> None:
         """Write an audit record to the log file.
 
@@ -347,6 +354,8 @@ class AuditLogger:
                 (V0.12.0). Recorded only when non-empty.
             shadow_refusals: Refusals the call's gates recorded instead of enforcing
                 (0.13.0). Recorded only when non-empty.
+            guard_note: The operator facts of the guard that refused the call, or of an
+                ``airlock quarantine`` action (0.18.3). Recorded only when non-empty.
         """
         from .telemetry import note_record
 
@@ -400,6 +409,7 @@ class AuditLogger:
             tool_definition_digest=tool_definition_digest,
             delegation_chain=list(delegation_chain) if delegation_chain else None,
             shadow_refusals=[dict(entry) for entry in shadow_refusals] if shadow_refusals else None,
+            guard_note=dict(guard_note) if guard_note else None,
             trace_id=ids["trace_id"] if ids else None,
             span_id=ids["span_id"] if ids else None,
         )
