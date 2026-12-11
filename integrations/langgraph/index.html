@@ -5445,6 +5445,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tools-loaded-by-search-langchain-toolsearchmiddleware" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tools loaded by search (LangChain ToolSearchMiddleware)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#approvals-across-an-interrupt" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7353,6 +7364,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tools-loaded-by-search-langchain-toolsearchmiddleware" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tools loaded by search (LangChain ToolSearchMiddleware)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#approvals-across-an-interrupt" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7430,17 +7452,49 @@ admitted, ghost arguments stripped, then masking of the result's content.</p>
 <code>filter_tools(tools, policy)</code> drops what the policy refuses outright before
 <code>model.bind_tools(...)</code>, so the model is never offered it. A tool the policy escalates is
 kept: a human can approve it.</p>
+<h2 id="tools-loaded-by-search-langchain-toolsearchmiddleware">Tools loaded by search (LangChain ToolSearchMiddleware)<a class="headerlink" href="#tools-loaded-by-search-langchain-toolsearchmiddleware" title="Permanent link">&para;</a></h2>
+<p>LangChain 1.6.0 added <code>ToolSearchMiddleware</code> (beta). A tool marked
+<code>extras={"defer_loading": True}</code> is hidden from the model until a <code>tool_search</code> call finds
+it. Airlock checks a tool loaded this way like any other, with <code>loading="bind"</code> and
+<code>loading="dispatch"</code>, and with <code>airlock_middleware</code> before or after <code>ToolSearchMiddleware</code>
+in the list:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">langchain.agents</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_agent</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">langchain.agents.middleware</span><span class="w"> </span><span class="kn">import</span> <span class="n">ToolSearchMiddleware</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">agent</span> <span class="o">=</span> <span class="n">create_agent</span><span class="p">(</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="n">model</span><span class="p">,</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="n">tools</span><span class="p">,</span>  <span class="c1"># the searchable ones carry extras={"defer_loading": True}</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>    <span class="n">middleware</span><span class="o">=</span><span class="p">[</span><span class="n">airlock_middleware</span><span class="p">(</span><span class="n">policy</span><span class="p">),</span> <span class="n">ToolSearchMiddleware</span><span class="p">(</span><span class="n">loading</span><span class="o">=</span><span class="s2">"dispatch"</span><span class="p">)],</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li>In dispatch mode the model calls <code>call_tool(name, arguments)</code>, and the middleware turns
+  that into a call of <code>name</code> before the tool node runs it. The policy, its rate limits and
+  every other gate see the tool's own name.</li>
+<li>An allowlist must name <code>tool_search</code>, or every search is refused. In dispatch mode
+  <code>call_tool</code> need not be listed for a found tool to run. Left out, a <code>call_tool</code> the
+  middleware cannot turn into a tool call (no such tool) is refused by Airlock rather than
+  answered with LangChain's hint; neither runs a tool.</li>
+<li>A callable <code>searchable_tools</code> may return tools that are not registered on the agent. The
+  tool node has no such tool (<code>request.tool is None</code>), so Airlock refuses the call as "not
+  a tool this node has". To run them, an outer middleware sets
+  <code>request.override(tool=...)</code> from the catalog, with <code>airlock_middleware</code> after it in the
+  list, so Airlock checks the tool it supplies.</li>
+</ul>
+<p>LangChain's docstring for the middleware puts it plainly: "Hiding a tool is not access
+control." The search decides what the model is shown. A hidden tool the model calls by name
+still reaches the tool node, and Airlock is the check there.</p>
 <h2 id="approvals-across-an-interrupt">Approvals across an interrupt<a class="headerlink" href="#approvals-across-an-interrupt" title="Permanent link">&para;</a></h2>
 <p>With no more, a call the policy escalates goes to the policy's <code>approver</code>, and with none it
 is refused. <code>InterruptApprovals</code> puts it to a human with LangGraph's <code>interrupt()</code> instead:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.approvals</span><span class="w"> </span><span class="kn">import</span> <span class="n">SQLiteApprovalLedger</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.langgraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">InterruptApprovals</span><span class="p">,</span> <span class="n">airlock_wrap_tool_call</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.policy</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">ledger</span> <span class="o">=</span> <span class="n">SQLiteApprovalLedger</span><span class="p">(</span><span class="s2">"approvals.db"</span><span class="p">)</span>  <span class="c1"># not the checkpoint store</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span><span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"delete_file"</span><span class="p">:</span> <span class="s2">"deletes a file"</span><span class="p">},</span> <span class="n">approval_ledger</span><span class="o">=</span><span class="n">ledger</span><span class="p">)</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">approvals</span> <span class="o">=</span> <span class="n">InterruptApprovals</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">ledger</span><span class="p">)</span>  <span class="c1"># key: 16+ bytes, kept outside the checkpoints</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">wrap</span> <span class="o">=</span> <span class="n">airlock_wrap_tool_call</span><span class="p">(</span><span class="n">policy</span><span class="p">,</span> <span class="n">approvals</span><span class="o">=</span><span class="n">approvals</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.approvals</span><span class="w"> </span><span class="kn">import</span> <span class="n">SQLiteApprovalLedger</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.langgraph</span><span class="w"> </span><span class="kn">import</span> <span class="n">InterruptApprovals</span><span class="p">,</span> <span class="n">airlock_wrap_tool_call</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.policy</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">ledger</span> <span class="o">=</span> <span class="n">SQLiteApprovalLedger</span><span class="p">(</span><span class="s2">"approvals.db"</span><span class="p">)</span>  <span class="c1"># not the checkpoint store</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span><span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"delete_file"</span><span class="p">:</span> <span class="s2">"deletes a file"</span><span class="p">},</span> <span class="n">approval_ledger</span><span class="o">=</span><span class="n">ledger</span><span class="p">)</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">approvals</span> <span class="o">=</span> <span class="n">InterruptApprovals</span><span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">ledger</span><span class="p">)</span>  <span class="c1"># key: 16+ bytes, kept outside the checkpoints</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">wrap</span> <span class="o">=</span> <span class="n">airlock_wrap_tool_call</span><span class="p">(</span><span class="n">policy</span><span class="p">,</span> <span class="n">approvals</span><span class="o">=</span><span class="n">approvals</span><span class="p">)</span>
 </code></pre></div>
 <p>The graph pauses with <code>{"airlock_approval": {"tool", "rule", "reason", "arguments",
 "binding", "seal"}}</code> as the interrupt's value. On a yes, resume with
@@ -7466,8 +7520,9 @@ still spends its rate-limit token. <code>InterruptApprovals</code> needs a polic
 one task, the calls before the interrupted one run again too. <code>create_agent</code> sends each
 tool call as its own task, so only the interrupted call runs again there.</p>
 <h2 id="install">Install<a class="headerlink" href="#install" title="Permanent link">&para;</a></h2>
-<p><code>langgraph</code> (for <code>ToolNode</code> and <code>interrupt</code>) and, for the middleware, <code>langchain</code>. Neither
-is imported until used, so the module imports without them.</p>
+<p><code>langgraph</code> (for <code>ToolNode</code> and <code>interrupt</code>) and, for the middleware, <code>langchain</code>
+(<code>ToolSearchMiddleware</code> needs 1.6.0 or later). Neither is imported until used, so the
+module imports without them.</p>
 
 
 
