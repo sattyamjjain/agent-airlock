@@ -23,7 +23,9 @@ Airlock fit: strong.
     element with one or more backslashes right before a double quote when the
     command is a ``.cmd`` / ``.bat`` file or ``cmd`` (on any host), or when they
     evaluate for Windows (``windows=True``; ``None`` means a Windows host). For a
-    batch target an element that ends in a backslash is refused too. A launcher
+    batch target an element that ends in a backslash is refused too, and on Windows
+    a command whose name ends in neither ``.exe`` nor ``.com`` is a batch target:
+    cross-spawn resolves ``npx`` to ``npx.cmd`` and runs it through ``cmd.exe``. A launcher
     that quotes correctly gets a refusal it did not need, and that is the cost:
     whether the launcher in between is a patched cross-spawn is not something an
     argv check can know. Other platforms are not affected, and a POSIX host
@@ -48,7 +50,9 @@ V = StdioCommandInjectionVerdict
 WINDOWS = StdioCommandInjectionGuard(windows=True)
 POSIX = StdioCommandInjectionGuard(windows=False)
 CONFIG = StdioGuardConfig(
-    allowed_binaries=frozenset({"run.cmd", "server.cmd", "foo.cmd", "node", "node.exe"})
+    allowed_binaries=frozenset(
+        {"run.cmd", "server.cmd", "foo.cmd", "node", "node.exe", "npx", "pnpm", "yarn"}
+    )
 )
 
 
@@ -149,6 +153,22 @@ class TestScopeBoundary:
         decision = WINDOWS.evaluate({"command": "run.cmd", "args": ["C:\\dir\\"]})
         assert decision.verdict is V.DENY_BACKSLASH_QUOTE
         assert decision.matched_metachar == "\\"
+
+    @pytest.mark.parametrize("command", ["npx", "pnpm", "yarn"])
+    def test_on_windows_an_extensionless_command_runs_through_cmd(self, command: str) -> None:
+        # cross-spawn's isExecutableRegExp is /\.(?:com|exe)$/i: anything else goes to cmd.exe.
+        decision = WINDOWS.evaluate({"command": command, "args": ["C:\\dir\\"]})
+        assert decision.verdict is V.DENY_BACKSLASH_QUOTE
+        assert _refused_rule([command, "C:\\dir\\"], windows=True) == "backslash_quote"
+        assert POSIX.evaluate({"command": "npx", "args": ["C:\\dir\\"]}).allowed
+
+    @pytest.mark.parametrize("command", ["node.exe", "NODE.EXE", "tool.com"])
+    def test_on_windows_an_executable_is_not(self, command: str) -> None:
+        assert WINDOWS.evaluate({"command": command, "args": ["C:\\dir\\"]}).allowed
+
+    def test_on_windows_an_extensionless_command_meets_the_expansion_check(self) -> None:
+        decision = WINDOWS.evaluate({"command": "npx", "args": ["-y", "x", "%PATH%"]})
+        assert decision.verdict is V.DENY_BATCH_EXPANSION
 
     def test_the_program_path_is_not_the_split(self) -> None:
         decision = WINDOWS.evaluate({"command": "C:\\tools\\run.cmd", "args": ["plain"]})

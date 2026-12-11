@@ -782,9 +782,11 @@ budgets are operational controls.
   (`DEFAULT_MIN_RELEASE_AGE_HOURS`, 168), `min_release_age_hours=None` turns it off, and a
   test that builds a guard from it passes a stub `release_time_lookup` or that None. Since
   0.19.0 it also builds the OSV malware lookup alongside it (`malware_lookup="off"` stops
-  it), and `airlock run` (`cli/run.py` `_package_refusal`) runs the policy's bound guard, or
-  the preset's, over a launcher's argv (`npx`, `bunx`, `uvx`, `pipx`, `uv`) before `Popen`;
-  `--no-package-check` skips it.
+  it, and logs `oidc_publish_window_malware_lookup_off` once when `"osv"` builds none), and
+  `airlock run` (`cli/run.py` `_package_refusal`) runs every `OIDCPublishWindowGuard` the
+  policy binds, whatever its `tools`, or the preset's, over the server command before
+  `Popen`, reading it through `_innermost_argvs` and `install_specs` as the guard does (no
+  launcher table of its own); `--no-package-check` skips it.
 - **Declarative presets.** `presets/*.yaml` use a restricted YAML dialect
   (`schema_version: 1`) that `preset_loader` parses without PyYAML. Every `factory:` value,
   even on an `enabled: false` entry, must name a preset registered in

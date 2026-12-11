@@ -3378,6 +3378,27 @@ def openapi_doc_drift_guard_defaults(
 DEFAULT_MIN_RELEASE_AGE_HOURS = 168
 
 
+#: Whether this process has logged that the preset built no OSV lookup (0.19.0): once.
+_malware_lookup_off_warned = False
+
+
+def _warn_malware_lookup_off(why: str) -> None:
+    """Log, once per process, that ``malware_lookup="osv"`` built no lookup, and why."""
+    global _malware_lookup_off_warned
+    if _malware_lookup_off_warned:
+        return
+    _malware_lookup_off_warned = True
+    logger.warning(
+        "oidc_publish_window_malware_lookup_off",
+        reason=why,
+        hint=(
+            "the OSV lookup is built only beside the registry lookup the preset builds; "
+            "pass malware_lookup=osv_malware_lookup() to use it with your own, or "
+            "malware_lookup='off' to say so"
+        ),
+    )
+
+
 @preset(surface="call", attaches=True)
 def npm_oidc_publish_window_guard_defaults(
     *,
@@ -3498,7 +3519,9 @@ def npm_oidc_publish_window_guard_defaults(
             :func:`agent_airlock.mcp_spec.malware_lookup.osv_malware_lookup` whenever the
             preset builds the registry lookup, ``"off"`` never asks, and a
             :data:`~agent_airlock.mcp_spec.malware_lookup.MalwareLookup` is used as given.
-            Returned as ``malware_lookup`` (None when there is none).
+            Returned as ``malware_lookup`` (None when there is none). Given your own
+            ``release_time_lookup``, or ``min_release_age_hours=None``, ``"osv"`` builds
+            none and logs ``oidc_publish_window_malware_lookup_off`` once per process.
         unknown_malware_status: Passed back for the guard: ``"allow"`` (the default) admits
             a version the malware lookup could not answer for and notes it, ``"deny"``
             refuses it.
@@ -3587,6 +3610,12 @@ def npm_oidc_publish_window_guard_defaults(
         lookup = registry_release_time_lookup()
         if malware_lookup == "osv":
             online = osv_malware_lookup()
+    elif malware_lookup == "osv":
+        # The OSV lookup is built only beside the registry lookup this preset builds, so a
+        # caller with their own lookup (a private mirror) sends no package name to OSV.
+        _warn_malware_lookup_off(
+            "release_time_lookup was given" if lookup is not None else "min_release_age_hours=None"
+        )
     feed = load_malware_blast_snapshot() if include_malware_feed else MalwareBlastList()
     rescoped = rescoped_name_index(feed if match_rescoped else MalwareBlastList())
     pairs = blast_list if blast_list is not None else load_blast_list_from_2026_05_11() | feed.pairs

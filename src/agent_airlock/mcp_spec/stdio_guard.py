@@ -101,11 +101,19 @@ _BATCH_SUFFIXES = (".cmd", ".bat")
 _BATCH_SHELLS = frozenset({"cmd", "cmd.exe"})
 
 
-def _runs_through_cmd(binary: str) -> bool:
+#: What Windows runs without cmd.exe: Node's launcher (cross-spawn) sends any other command,
+#: ``npx`` resolved to ``npx.cmd`` included, through cmd.exe.
+_NATIVE_SUFFIXES = (".exe", ".com")
+
+
+def _runs_through_cmd(binary: str, windows: bool = False) -> bool:
     """Whether ``binary`` is a batch file or ``cmd`` itself (Windows drops a name's trailing
-    dots and spaces, and ignores case)."""
+    dots and spaces, and ignores case). On Windows (0.19.0) so is any name that does not
+    end in ``.exe`` or ``.com``: ``npx`` resolves to ``npx.cmd`` there."""
     name = re.split(r"[\\/]", binary.strip().strip('"'))[-1].rstrip(". ").lower()
-    return name in _BATCH_SHELLS or name.endswith(_BATCH_SUFFIXES)
+    if name in _BATCH_SHELLS or name.endswith(_BATCH_SUFFIXES):
+        return True
+    return windows and not name.endswith(_NATIVE_SUFFIXES)
 
 
 class StdioInjectionError(AirlockError):
@@ -233,8 +241,9 @@ def validate_stdio_command(
                 details={"allowed_binaries": sorted(config.allowed_binaries)},
             )
 
-    batch = _runs_through_cmd(binary)
-    quote_split = (windows if windows is not None else sys.platform == "win32") or batch
+    on_windows = windows if windows is not None else sys.platform == "win32"
+    batch = _runs_through_cmd(binary, on_windows)
+    quote_split = on_windows or batch
 
     # Per-arg checks.
     for i, arg in enumerate(cmd):

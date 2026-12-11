@@ -383,7 +383,9 @@ class StdioCommandInjectionGuard:
 
         # 1b) A batch file's arguments go through cmd.exe, which expands %NAME% and
         #     !NAME! after this check: refuse an expansion there (v0.10.40).
-        if _runs_through_cmd(args):
+        windows = self._windows if self._windows is not None else sys.platform == "win32"
+        batch = _runs_through_cmd(args, windows)
+        if batch:
             for value in self._argv_strings(args):
                 match = _BATCH_EXPANSION.search(value)
                 if match is not None:
@@ -406,8 +408,6 @@ class StdioCommandInjectionGuard:
         # 1c) A backslash run before a double quote is split differently by a Windows
         #     program than the argv was built (0.19.0, GHSA-m6qr-m48x-3xhh).
         #     For a batch target a trailing backslash run escapes the closing quote too.
-        windows = self._windows if self._windows is not None else sys.platform == "win32"
-        batch = _runs_through_cmd(args)
         if windows or batch:
             for value in self._argv_strings(args):
                 quoted = _BACKSLASH_QUOTE.search(value) is not None
@@ -541,19 +541,34 @@ def _unreadable_argv_field(args: Mapping[str, Any]) -> tuple[str, object] | None
     return None
 
 
-def _runs_through_cmd(args: Mapping[str, Any]) -> bool:
+#: What Windows runs without cmd.exe: Node's launcher (cross-spawn) sends any other command,
+#: ``npx`` resolved to ``npx.cmd`` included, through cmd.exe.
+_NATIVE_SUFFIXES = (".exe", ".com")
+
+
+def _runs_through_cmd(args: Mapping[str, Any], windows: bool = False) -> bool:
     """Whether the command is a batch file or ``cmd`` itself, by the name of its program:
     the first element of a list ``command``, or a string ``command`` whole and as its first
-    shell word. Windows drops a name's trailing dots and spaces, and ignores case."""
+    shell word. Windows drops a name's trailing dots and spaces, and ignores case. On
+    Windows (0.19.0) so is any program whose name does not end in ``.exe`` or ``.com``."""
     command = args.get("command")
     head = command[0] if isinstance(command, (list, tuple)) and command else command
     if not isinstance(head, str):
         return False
-    for spelled in {head, *_shell_tokens(head)[:1]}:
-        name = re.split(r"[\\/]", spelled.strip().strip('"'))[-1].rstrip(". ").lower()
-        if name in _BATCH_SHELLS or name.endswith(_BATCH_SUFFIXES):
+    words = _shell_tokens(head)[:1] if not isinstance(command, (list, tuple)) else []
+    for spelled in {head, *words}:
+        if _program_name(spelled) in _BATCH_SHELLS or _program_name(spelled).endswith(
+            _BATCH_SUFFIXES
+        ):
             return True
-    return False
+    # The extension rule reads the program alone: a whole shell line ends in its last word.
+    program = _program_name(words[0] if words else head)
+    return windows and bool(program) and not program.endswith(_NATIVE_SUFFIXES)
+
+
+def _program_name(spelled: str) -> str:
+    """A program's file name as Windows reads it: no directory, case or trailing dots."""
+    return re.split(r"[\\/]", spelled.strip().strip('"'))[-1].rstrip(". ").lower()
 
 
 def _shell_tokens(line: str) -> list[str]:

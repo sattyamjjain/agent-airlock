@@ -206,19 +206,82 @@ class TestAGuardThePolicyBinds:
         assert run_cli._package_refusal(args, policy, run_cli._server_command(args)) is None
 
 
-class TestTheLauncherNames:
+class TestTheLaunchesTheInstallReaderSees:
+    """The review (0.19.0): a five-name table missed ``npm exec``, ``pnpm dlx``, ``bun x``,
+    ``env npx`` and ``NPX.CMD``; the launch is now read as the guard reads a command."""
+
     @pytest.mark.parametrize(
-        ("argv0", "registry"),
+        "command",
         [
-            ("npx", "npm"),
-            ("NPX.CMD", "npm"),
-            ("C:\\Program Files\\nodejs\\npx.cmd", "npm"),
-            ("bunx", "npm"),
-            ("uvx.exe", "pypi"),
-            ("pipx", "pypi"),
-            ("node", None),
-            ("npx-wrapper", None),
+            ["npm", "exec", "--yes", "gate-local-mcp@1.19.2"],
+            ["pnpm", "dlx", "gate-local-mcp@1.19.2"],
+            ["bun", "x", "gate-local-mcp@1.19.2"],
+            ["/usr/bin/env", "npx", "-y", "gate-local-mcp@1.19.2"],
+            ["NPX.CMD", "-y", "gate-local-mcp@1.19.2"],
+            ["C:\\Program Files\\nodejs\\npx.cmd", "-y", "gate-local-mcp@1.19.2"],
+            ["npx.", "-y", "gate-local-mcp@1.19.2"],
         ],
     )
-    def test_by_basename(self, argv0: str, registry: str | None) -> None:
-        assert run_cli._launcher_registry([argv0, "x"]) == registry
+    def test_refused(self, command: list[str]) -> None:
+        refusal = run_cli._package_refusal(_args(), None, command)
+        assert refusal is not None and "MAL-2026-21078" in refusal
+
+    @pytest.mark.parametrize(
+        "command",
+        [["node", "-e", "1"], ["python", "-c", "print(1)"], ["npx-wrapper", "x"]],
+    )
+    def test_nothing_to_install(self, command: list[str]) -> None:
+        assert run_cli._package_refusal(_args(), None, command) is None
+
+
+class TestEveryBoundGuardDecides:
+    def _policy(self, tmp_path: Path, *bindings: str) -> Any:
+        from agent_airlock.policy_file import PolicyFile
+
+        text = "schema_version = 1\n" + "".join(
+            '\n[[guards]]\npreset = "npm_oidc_publish_window_guard_defaults"\n' + b
+            for b in bindings
+        )
+        return PolicyFile(_policy(tmp_path, text))(None)
+
+    def test_a_second_enforcing_guard_refuses(self) -> None:
+        # A policy file binds one guard per preset, so build two bindings by hand.
+        from agent_airlock.guards import GuardBinding
+        from agent_airlock.policy import SecurityPolicy
+        from agent_airlock.policy_presets import npm_oidc_publish_window_guard_defaults
+
+        def bound(binding_id: str, **kwargs: Any) -> GuardBinding:
+            guard = npm_oidc_publish_window_guard_defaults(installs_from="npm", **kwargs)
+            return GuardBinding(guard.to_guards()[0].guard, id=binding_id)
+
+        policy = SecurityPolicy(
+            guards=(bound("no-lookup", malware_lookup="off"), bound("with-lookup"))
+        )
+        args = _args("--", "npx", "-y", "gate-local-mcp@1.19.2")
+        refusal = run_cli._package_refusal(args, policy, run_cli._server_command(args))
+        assert refusal is not None and "MAL-2026-21078" in refusal
+
+    def test_a_tool_scoped_binding_still_decides_the_launch(self, tmp_path: Path) -> None:
+        policy = self._policy(
+            tmp_path, 'tools = ["install_package"]\nargs = { installs_from = "npm" }\n'
+        )
+        args = _args("--", "npx", "-y", "gate-local-mcp@1.19.2")
+        assert run_cli._package_refusal(args, policy, run_cli._server_command(args))
+
+    def test_a_guard_without_a_lookup_is_logged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[tuple[str, dict[str, Any]]] = []
+
+        class _Logger:
+            def warning(self, event: str, **fields: Any) -> None:
+                seen.append((event, fields))
+
+        monkeypatch.setattr(run_cli, "logger", _Logger())
+        policy = self._policy(
+            tmp_path, 'args = { installs_from = "npm", malware_lookup = "off" }\n'
+        )
+        args = _args("--", "npx", "-y", "gate-local-mcp@1.19.2")
+        assert run_cli._package_refusal(args, policy, run_cli._server_command(args)) is None
+        partial = [f for e, f in seen if e == "run_package_check_partial"]
+        assert partial and partial[0]["malware_lookup"] is False

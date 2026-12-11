@@ -25,10 +25,14 @@ The state directory is `$AIRLOCK_STATE_DIR`, else `$XDG_STATE_HOME/agent-airlock
 
 ## The package a launcher fetches
 
-Since 0.19.0, when the server command is a package launcher, Airlock checks the package before
-it starts the server: `npx` and `bunx` (npm), `uvx`, `pipx run`, `uv tool run` and
-`uv run --with` (PyPI), matched by the command's file name, and under `--container` the
-command given to the image. The check is the
+Since 0.19.0, when the server command fetches a package to run it, Airlock checks the package
+before it starts the server. The command is read as the publish-window guard reads a
+`command` argument: through wrappers such as `env` and `sudo`, then each command by the
+installer table on the guard's page (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`,
+`bun x` for npm; `uvx`, `pipx run`, `uv tool run`, `uv run --with` for PyPI). A program name is
+read case-folded with a `.exe`, `.cmd`, `.bat`, `.com` or `.ps1` suffix and trailing dots
+dropped, so `NPX.CMD` is `npx`. Under `--container` it is the command given to the image. The
+check is the
 [publish-window guard](../policies/npm-oidc-publish-window-guard.md): the malware lists, the
 OSV malware lookup for the version the spec resolves to, and the seven-day release age.
 
@@ -37,9 +41,13 @@ $ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2
 airlock run: the server command is refused (deny_known_malicious_version): gate-local-mcp@1.19.2 is listed as malware (MAL-2026-21078)
 ```
 
-- The guard is the one the policy file binds (`[[guards]]` with
-  `preset = "npm_oidc_publish_window_guard_defaults"`), so its `args` apply; a binding with
-  `mode = "shadow"` only logs. With none, it is the preset's for the launcher's registry.
+- Every guard of this kind the policy binds decides (`[[guards]]` with
+  `preset = "npm_oidc_publish_window_guard_defaults"`, or bindings built in Python), whatever
+  `tools` a binding names, since a launch is not a tool call. Their `args` apply; a refusal from
+  an enforcing binding refuses the launch, and one from a `mode = "shadow"` binding is only
+  logged (`run_package_check_shadow`). With none bound, the preset's guard for the command's
+  registry decides. A bound guard without the OSV lookup or the release-age check is logged as
+  `run_package_check_partial`, and a note the guard admits a call with as `run_package_check_note`.
 - It makes HTTPS requests to `registry.npmjs.org` or `pypi.org` and to `api.osv.dev`. With
   no route to them every package's age is unknown and the launch is refused.
 - A package published in the last seven days is refused: pin an older version, list the

@@ -30,8 +30,12 @@ an injection path. The guard denies on:
    can build a metacharacter the scan never saw. A lone `%` (`100%`,
    `50% off`) is text. cross-spawn's CVE-2026-137199 is Windows batch-file
    injection; its advisory body was not read, so this check is not claimed
-   to match it. The command is read by the name it is given: a bare `npx`
-   that Windows resolves to `npx.cmd` is not recognised.
+   to match it. When the guard evaluates for Windows (`windows=True`, or
+   `None` on a Windows host) any command whose name ends in neither `.exe`
+   nor `.com` counts as a batch file too: Node's cross-spawn runs every other
+   command, a bare `npx` resolved to `npx.cmd` included, through `cmd.exe`
+   (0.19.0). A door that decides for a Windows host from another machine
+   sets `windows=True`.
 5. **A backslash right before a double quote** (since 0.19.0,
    [GHSA-m6qr-m48x-3xhh][m6qr], CVE-2026-137198): on Windows a program
    splits its own command line, and a launcher that quotes arguments for

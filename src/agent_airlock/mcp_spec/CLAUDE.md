@@ -250,7 +250,12 @@ preset, and
   check reads, so one registry request serves both): the blast list's pairs first, then
   `malware_lookup`. A hit is `DENY_KNOWN_MALICIOUS_VERSION`; an unknown status is a note
   under `unknown_malware_status="allow"` and `DENY_MALWARE_STATUS_UNKNOWN` under `"deny"`,
-  reported only after every query was asked. So a version OSV flags never reaches the age
+  reported only after every query was asked. A range or dist-tag (`_AgeQuery.inexact`, set by
+  `_age_query` for an npm version that is not exact, `latest`, `*` or empty, and a PyPI
+  specifier that is not an exact pin) has the default version checked and its own status
+  recorded unknown; a package no registry asked lists is unknown too (`missing` in
+  `_resolved_version`). `GuardResult.note` carries an admitting decision's `notes`
+  (`guards._decision_result`), and step 2.78 merges it into `guard_note`. So a version OSV flags never reaches the age
   check (agentbootup 0.9.0, MAL-2026-21045, reads as malware with the lookup on and as too
   new with it off). `_malware_lookup`, `_unknown_malware_status` and
   `_malware_snapshot_as_of` are class attributes set on the instance only when given, so a
@@ -265,7 +270,10 @@ preset, and
   own `_BACKSLASH_QUOTE` / `_BACKSLASH_END` / batch-suffix copies, since neither module
   imports the other. `windows=None` reads `sys.platform` at call time (tests monkeypatch
   it); a batch target (`.cmd`, `.bat`, `cmd`) is checked on any host, and only there is a
-  trailing backslash refused.
+  trailing backslash refused. When evaluating for Windows, `_runs_through_cmd(..., windows)`
+  also counts any program whose name ends in neither `.exe` nor `.com` (cross-spawn's
+  `isExecutableRegExp`), so a bare `npx` meets the batch rules, `%NAME%` expansion included;
+  the injection guard reads only the program word for that, never a whole shell line.
 - **`tools/list` paging differs by SDK line.** mcp 2.x's result has `next_cursor` and no
   `nextCursor` (FastMCP 4 adds a `nextCursor` to it that warns on each read); mcp 1.x's has
   only `nextCursor`. `ClientSession.list_tools` takes `params=` (and on 1.x a deprecated

@@ -353,6 +353,9 @@ class _AgeQuery:
     lookups: tuple[tuple[str, str, str | None], ...]
     requested: str
     label: str
+    #: Versions the spec gives that are neither exact nor the default (a range such as
+    #: ``^1.2`` or ``>=1``, a dist-tag such as ``beta``): what they install is not known.
+    inexact: tuple[str, ...] = ()
 
 
 class _Resolved(NamedTuple):
@@ -408,6 +411,25 @@ def _is_registry_spec(spec: str, embedded: str | None) -> bool:
         return False  # npm's GitHub shorthand, user/repo
     version = (embedded or "").strip().lower()
     return not (version.startswith(_NON_REGISTRY_PREFIXES) or "/" in version)
+
+
+#: npm version fields that install the registry's default version (the ``latest`` tag).
+_NPM_DEFAULT_VERSIONS = frozenset({"latest", "*", "x", "X", ""})
+
+
+def _npm_default(version: str) -> bool:
+    """Whether an npm version field installs the default version, as no version does."""
+    return version.strip() in _NPM_DEFAULT_VERSIONS
+
+
+def _pypi_specifier(spec: str, name: str) -> str | None:
+    """The version specifier a PEP 508 requirement gives after its name and extras
+    (``>=1.0``, ``~=2.1``), or None for none; a direct reference (``@ url``) is not one."""
+    rest = spec.strip()[len(name) :]
+    rest = re.sub(r"^\s*\[[^\]]*\]", "", rest).split(";", 1)[0].strip()
+    if not rest or rest.startswith("@"):
+        return None
+    return rest
 
 
 def _exact_npm_version(version: str) -> str | None:
@@ -1151,20 +1173,33 @@ class OIDCPublishWindowGuard:
         if version is not None and version.strip().lower().startswith("npm:"):
             kinds = ("npm",)
         lookups: list[tuple[str, str, str | None]] = []
+        inexact: list[str] = []
         for kind in kinds:
             if kind == "npm":
                 targets = _version_targets(name, version) if version else [(name, None)]
                 for target, target_version in targets:
                     exact = _exact_npm_version(target_version) if target_version else None
                     lookups.append(("npm", _normalise_name("npm", target), exact))
+                    if target_version and exact is None and not _npm_default(target_version):
+                        inexact.append(target_version.strip())
             else:
                 pypi_name = _PEP508_NAME_END_RE.split(spec.strip(), maxsplit=1)[0]
                 exact = _exact_pypi_version(version) if version else None
                 lookups.append(("pypi", _normalise_name("pypi", pypi_name), exact))
+                specifier = version or _pypi_specifier(spec, pypi_name)
+                if specifier and exact is None:
+                    inexact.append(specifier)
         if not lookups or not all(found_name for _, found_name, _ in lookups):
             return []
         kind, first_name, first_version = lookups[0]
-        return [_AgeQuery(tuple(lookups), spec, _age_label(kind, first_name, first_version))]
+        return [
+            _AgeQuery(
+                tuple(lookups),
+                spec,
+                _age_label(kind, first_name, first_version),
+                tuple(dict.fromkeys(inexact)),
+            )
+        ]
 
     def _resolve(
         self, kind: str, name: str, version: str | None, answers: _Answers
@@ -1305,9 +1340,10 @@ class OIDCPublishWindowGuard:
         unknown: list[str] = []
         where: list[tuple[str, str | None]] = []  # (package, version) of each unknown
         for query in queries:
+            missing: list[str] = []  # registries that do not list the package
             for kind, name, version in query.lookups:
                 before = len(unknown)
-                resolved = version or self._resolved_version(kind, name, answers, unknown)
+                resolved = version or self._resolved_version(kind, name, answers, unknown, missing)
                 if len(unknown) > before:
                     where.append((name, None))
                 if resolved is None:
@@ -1323,6 +1359,18 @@ class OIDCPublishWindowGuard:
                     where.append((name, resolved))
                 elif ids:
                     return self._deny_malicious(query, kind, name, resolved, ids, version)
+            if missing and len(missing) == len(query.lookups):
+                # No registry asked lists it: an install fails, or the lookup could not tell.
+                unknown.append(f"{query.label} (no registry asked lists it)")
+                where.append((query.lookups[0][1], None))
+            if query.inexact:
+                # The default version was checked above; the one a range or tag installs
+                # is the registry's to pick, so its status is not known (0.19.0).
+                unknown.append(
+                    f"{query.requested!r} ({', '.join(query.inexact)} names a range or tag, "
+                    "so the version it installs is not known)"
+                )
+                where.append((query.lookups[0][1], None))
         if not unknown:
             return None
         as_of = self._malware_snapshot_as_of
@@ -1352,10 +1400,11 @@ class OIDCPublishWindowGuard:
         )
 
     def _resolved_version(
-        self, kind: str, name: str, answers: _Answers, unknown: list[str]
+        self, kind: str, name: str, answers: _Answers, unknown: list[str], missing: list[str]
     ) -> str | None:
-        """The version the registry installs for a spec that names none, or None (noted in
-        ``unknown`` when that is because it could not be told)."""
+        """The version the registry installs for a spec that names none, or None: noted in
+        ``unknown`` when it could not be told, in ``missing`` when the registry does not
+        list the package."""
         why: str | None = None
         if self._release_time_lookup is None:
             why = "no release_time_lookup to resolve the version"
@@ -1366,7 +1415,8 @@ class OIDCPublishWindowGuard:
                 why = "the registry did not say which version it installs"
             else:
                 if answer is None:
-                    return None  # this registry does not have it: nothing to install
+                    missing.append(kind)  # this registry does not list it
+                    return None
                 if answer.version is not None:
                     return answer.version
                 why = "the release_time_lookup does not say which version it resolved"
@@ -1416,9 +1466,14 @@ class OIDCPublishWindowGuard:
         label = _age_label(kind, name, resolved)
         listed = ", ".join(ids)
         how = (
-            f"; {query.requested!r} names no exact version and the registry installs {resolved}"
-            if asked is None
-            else ""
+            ""
+            if asked is not None
+            else (
+                f"; {query.requested!r} names a range or tag, and {resolved} is the "
+                "registry's default version"
+            )
+            if query.inexact
+            else f"; {query.requested!r} names no exact version and the registry installs {resolved}"
         )
         logger.warning(
             "oidc_publish_window_known_malicious_version",

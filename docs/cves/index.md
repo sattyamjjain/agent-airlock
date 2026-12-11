@@ -1449,7 +1449,9 @@ sees is the argv the launcher is handed. Since 0.19.0
 element with one or more backslashes right before a double quote when the
 command is a ``.cmd`` / ``.bat`` file or ``cmd`` (on any host), or when they
 evaluate for Windows (``windows=True``; ``None`` means a Windows host). For a
-batch target an element that ends in a backslash is refused too. A launcher
+batch target an element that ends in a backslash is refused too, and on Windows
+a command whose name ends in neither ``.exe`` nor ``.com`` is a batch target:
+cross-spawn resolves ``npx`` to ``npx.cmd`` and runs it through ``cmd.exe``. A launcher
 that quotes correctly gets a refusal it did not need, and that is the cost:
 whether the launcher in between is a patched cross-spawn is not something an
 argv check can know. Other platforms are not affected, and a POSIX host

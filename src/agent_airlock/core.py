@@ -5963,6 +5963,16 @@ class Airlock:
                 )
                 return _guard_indeterminate(func_name, binding)
             if result.allowed:
+                if result.note:
+                    # An admitting guard's notes (an unknown status it was told to allow)
+                    # reach the audit record too (0.19.0); a later refusal replaces them.
+                    context._guard_note = {
+                        **(context._guard_note or {}),
+                        **{
+                            key[:_ATTRIBUTION_CHARS]: value[:_ATTRIBUTION_CHARS]
+                            for key, value in result.note
+                        },
+                    }
                 continue
             enforced_anyway = (
                 result.rule_text in _UNDECIDABLE or result.rule_text in _NEVER_SHADOWED_GUARD_RULES

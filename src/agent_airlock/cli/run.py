@@ -118,18 +118,23 @@ def _server_command(args: argparse.Namespace) -> list[str]:
     return command[1:] if command and command[0] == "--" else command
 
 
-#: Launchers that fetch a package and run it, by program name, and the registry they read.
-_PACKAGE_LAUNCHERS = {"npx": "npm", "bunx": "npm", "uvx": "pypi", "pipx": "pypi", "uv": "pypi"}
+def _installs(command: list[str]) -> list[Any]:
+    """The packages the server command installs or fetches to run (0.19.0).
 
+    Read as ``OIDCPublishWindowGuard`` reads a ``command``: through wrappers (``env``,
+    ``sudo``), then each innermost argv by :func:`~agent_airlock.mcp_spec.install_command.
+    install_specs` (npx, npm exec, pnpm dlx, yarn dlx, bunx, bun x, uvx, uv, pipx, pip; a
+    Windows ``npx.cmd`` or ``NPX.EXE`` too). A line the wrapper walk cannot follow (inline
+    code) is read as one argv.
+    """
+    from ..mcp_spec.install_command import install_specs
+    from ..shell_command_policy import _innermost_argvs, _Unanalyzable
 
-def _launcher_registry(command: list[str]) -> str | None:
-    """The registry ``command`` fetches from when argv[0] is a package launcher, else None."""
-    if not command:
-        return None
-    name = command[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
-    for suffix in (".exe", ".cmd"):
-        name = name.removesuffix(suffix)
-    return _PACKAGE_LAUNCHERS.get(name)
+    try:
+        argvs = _innermost_argvs(command)
+    except _Unanalyzable:
+        argvs = [(command, False)]
+    return [spec for argv, fed in argvs for spec in install_specs(argv, fed=fed)]
 
 
 def _adapted(guard: Any) -> Any:
@@ -137,42 +142,65 @@ def _adapted(guard: Any) -> Any:
     return getattr(guard, "guard", guard)
 
 
-def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) -> str | None:
-    """Why the package a launcher would fetch is refused, or None (0.19.0).
+def _package_guards(policy: Any, registry: str) -> list[tuple[Any, bool, str]]:
+    """``(guard, shadowed, name)`` for every ``OIDCPublishWindowGuard`` the policy binds,
+    whatever tools a binding names (a launch is not a tool call); the preset's guard for
+    ``registry`` when it binds none."""
+    from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
+    from ..policy_presets import npm_oidc_publish_window_guard_defaults
 
-    The policy's own ``OIDCPublishWindowGuard`` binding decides when it has one (a shadow
-    binding only logs); otherwise the preset's guard for the launcher's registry does. A
-    check that cannot run refuses.
+    bound = [
+        (_adapted(binding.guard), binding.shadowed, binding.id)
+        for binding in getattr(policy, "guards", ()) or ()
+        if isinstance(_adapted(binding.guard), OIDCPublishWindowGuard)
+    ]
+    if bound:
+        return bound
+    preset = npm_oidc_publish_window_guard_defaults(installs_from=registry)
+    return [(_adapted(preset.to_guards()[0].guard), False, "preset")]
+
+
+def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) -> str | None:
+    """Why the packages the server command fetches are refused, or None (0.19.0).
+
+    Every ``OIDCPublishWindowGuard`` the policy binds decides, and an enforcing one's
+    refusal refuses the launch (a shadow binding only logs); with none bound, the preset's
+    guard decides. A check that cannot run refuses.
     """
-    registry = _launcher_registry(command)
-    if registry is None or args.no_package_check:
+    if args.no_package_check:
         return None
     try:
-        from ..mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
-        from ..policy_presets import npm_oidc_publish_window_guard_defaults
-
-        bound = [
-            (_adapted(binding.guard), binding.mode)
-            for binding in getattr(policy, "guards", ()) or ()
-            if isinstance(_adapted(binding.guard), OIDCPublishWindowGuard)
-        ]
-        if bound:
-            guard, mode = bound[0]
-        else:
-            preset = npm_oidc_publish_window_guard_defaults(installs_from=registry)
-            guard, mode = _adapted(preset.to_guards()[0].guard), "enforce"
-        decision = guard.evaluate({"command": command})
+        installs = _installs(command)
+        if not installs:
+            return None
+        guards = _package_guards(policy, installs[0].kind)
     except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
         return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
-    for note in decision.notes:
-        logger.warning("run_package_check_note", note=note)
-    if decision.allowed:
-        return None
-    reason = f"the server command is refused ({decision.verdict.value}): {decision.detail}"
-    if mode == "shadow":
-        logger.warning("run_package_check_shadow", refusal=reason)
-        return None
-    return reason
+    refusals: list[str] = []
+    for guard, shadowed, name in guards:
+        if getattr(guard, "_malware_lookup", None) is None or not guard._checks_releases:
+            logger.warning(
+                "run_package_check_partial",
+                guard=name,
+                malware_lookup=getattr(guard, "_malware_lookup", None) is not None,
+                release_age=bool(guard._checks_releases),
+            )
+        try:
+            decision = guard.evaluate({"command": command})
+        except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
+            return (
+                f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+            )
+        for note in decision.notes:
+            logger.warning("run_package_check_note", guard=name, note=note)
+        if decision.allowed:
+            continue
+        reason = f"the server command is refused ({decision.verdict.value}): {decision.detail}"
+        if shadowed:
+            logger.warning("run_package_check_shadow", guard=name, refusal=reason)
+            continue
+        refusals.append(reason)
+    return refusals[0] if refusals else None
 
 
 def _checked_argv(args: argparse.Namespace, policy: Any) -> list[str]:

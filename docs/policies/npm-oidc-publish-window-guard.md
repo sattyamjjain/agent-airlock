@@ -296,14 +296,20 @@ guard.evaluate({"command": "npm install gate-local-mcp"})
   lodash GHSA) is not malware. Each request times out after 3 seconds, a call follows at most
   5 pages, and an answer is kept in process for an hour (1,024 entries); a failed one is not
   kept.
-- **The version.** An exact spec is asked about as written. A spec with no exact version (a
-  bare name, a range, a dist-tag) is asked about the version the registry installs by
-  default, from the same registry answer the release-age check reads.
+- **The version.** An exact spec is asked about as written. A spec with no version, `latest`
+  or `*` is asked about the version the registry installs by default, from the same registry
+  answer the release-age check reads. A range or a dist-tag (`^1.2`, `~1.19.0`, `beta`, a pip
+  `>=0.1`) may install another version than the default, so the default is still asked about
+  (and refused when it is malware), and the status of the range itself is unknown: a note
+  under `unknown_malware_status="allow"`, `DENY_MALWARE_STATUS_UNKNOWN` under `"deny"`. Pin
+  an exact version to have it checked.
 - **The snapshot's pairs too.** With a lookup set, the version a bare name resolves to is
   also matched against the blast list, so a listed release installed by its bare name is
   refused as the pair it is.
-- **When it cannot tell.** A lookup that raises or returns None, or a registry that does not
-  say which version it installs, leaves the status unknown. By default
+- **When it cannot tell.** A lookup that raises or returns None, an OSV answer of another
+  shape (a key OSV does not send, a page token that is not a string), a registry that does
+  not say which version it installs, or a package no registry asked lists leaves the status
+  unknown. A record whose `withdrawn` time is in the future, or not a time, still counts. By default
   (`unknown_malware_status="allow"`) the call goes ahead with a note on the decision,
   `malware lookup unavailable for x@1.0.0; snapshot as of 2026-11-20`, and a warning in the
   log. `unknown_malware_status="deny"` refuses it as `DENY_MALWARE_STATUS_UNKNOWN`.
@@ -313,7 +319,10 @@ guard.evaluate({"command": "npm install gate-local-mcp"})
   or None` replaces it, for a mirror or an internal feed. A caller with its own
   `release_time_lookup` gets no OSV lookup unless it passes one: an unpinned spec is then
   resolved only by a lookup that has a `release(kind, name, version)` method, as the shipped
-  one does.
+  one does. When `"osv"` builds no lookup for one of those reasons the preset logs
+  `oidc_publish_window_malware_lookup_off` once per process.
+- **The note.** Under `@Airlock` the note an admitted call carries reaches its audit record
+  and decision entry as `guard_note`.
 - **What leaves the host.** Each package name and version the guard checks goes to
   `api.osv.dev`. Pass `malware_lookup="off"` where names must not leave the network.
 
