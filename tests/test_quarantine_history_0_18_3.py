@@ -79,6 +79,20 @@ class TestTheHistory:
         assert [e.action for e in store.history()] == ["add"]
         assert store.history()[0].until == 160
 
+    @pytest.mark.parametrize("backend", ["memory", "file"])
+    def test_releasing_an_expired_entry_is_releasing_nothing(
+        self, tmp_path: Path, backend: str
+    ) -> None:
+        now = [100.0]
+        path = None if backend == "memory" else tmp_path / "q.sqlite"
+        store = QuarantineStore(path, clock=lambda: now[0])
+        store.quarantine("agent", "bot", reason="cool off", ttl_seconds=60, by="asha")
+        now[0] = 161  # it stopped refusing at 160; nobody lifted it
+        assert not store.release("agent", "bot", by="ravi")
+        assert [e.action for e in store.history()] == ["add"]
+        now[0] = 100  # and the expired row is gone, not waiting to count again
+        assert store.entries() == []
+
     def test_the_entry_names_who_set_it(self, store: QuarantineStore) -> None:
         store.quarantine("session", "run-7", reason=REASON, by="asha")
         (entry,) = store.entries()
@@ -206,12 +220,13 @@ class _NoteFree:
 class TestTheRefusalRecord:
     @pytest.mark.parametrize("enforcement", ["enforce", "shadow"])
     def test_one_record_says_why_and_by_whom(self, tmp_path: Path, enforcement: str) -> None:
-        store = QuarantineStore()
+        store = QuarantineStore(clock=lambda: 0.0)
         refund, audit, _ = _guarded(tmp_path, QuarantineGuard(store), enforcement=enforcement)
-        with AirlockContext(agent_id="bot", session_id="run-7"):
+        with AirlockContext(agent_id="bot", session_id="run-7") as run:
             assert refund(amount=5) == "refunded 5"
             store.quarantine("agent", "bot", reason=REASON, by="asha")
             refused = refund(amount=5)
+        assert run._guard_note is None, "the note belongs to the refused call, not the run"
         assert isinstance(refused, dict) and refused["success"] is False
         assert REASON not in json.dumps(refused) and "asha" not in json.dumps(refused)
         allowed, record = _records(audit)
@@ -225,12 +240,12 @@ class TestTheRefusalRecord:
             REASON,
             "asha",
         )
-        assert note["since"].startswith(record["timestamp"][:4])
+        assert note["since"] == "1970-01-01T00:00:00+00:00"
 
-    def test_the_next_call_starts_without_it(self, tmp_path: Path) -> None:
+    def test_the_next_call_in_the_run_starts_without_it(self, tmp_path: Path) -> None:
         store = QuarantineStore()
         refund, audit, _ = _guarded(tmp_path, QuarantineGuard(store))
-        with AirlockContext(agent_id="bot"):
+        with AirlockContext(agent_id="bot", session_id="run-7"):  # one run, shared state
             store.quarantine("agent", "bot", reason=REASON)
             refund(amount=1)
             store.release("agent", "bot")
@@ -245,6 +260,18 @@ class TestTheRefusalRecord:
         (record,) = _records(audit)
         assert record["blocked"] is True and "guard_note" not in record
         assert blocked == [("refund", "d")]
+
+    def test_a_shadowed_refusal_writes_no_note(self, tmp_path: Path) -> None:
+        class Noted:
+            def check_call(self, call: GuardCall) -> GuardResult:
+                return GuardResult.deny("r", "Refused.", note={"why": "operator only"})
+
+        refund, audit, _ = _guarded(tmp_path, Noted(), enforcement="shadow")
+        with AirlockContext(agent_id="bot"):
+            assert refund(amount=1) == "refunded 1"  # shadow mode let it run
+        (record,) = _records(audit)
+        assert record["blocked"] is False and record["shadow_refusals"]
+        assert "guard_note" not in record
 
     def test_a_long_reason_is_cut(self, tmp_path: Path) -> None:
         store = QuarantineStore()
@@ -346,6 +373,31 @@ class TestTheCli:
         QuarantineStore(store).quarantine("agent", "bot", reason="x")
         assert cli.main(["release", *args]) == 2
         assert len(QuarantineStore(store).entries()) == 1
+
+    def test_a_record_that_fails_after_the_change_is_said(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        def disk_full(path: str, event: Any) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(cli, "_audit", disk_full)
+        store = tmp_path / "q"
+        args = ["--store", str(store), "--agent", "bot", "--audit-log", str(tmp_path / "a")]
+        assert cli.main(["add", *args, "--reason", "x"]) == 2
+        err = capsys.readouterr().err
+        assert "quarantined agent bot, but its audit record was not written" in err
+        assert "No space left on device" in err
+        assert [e.action for e in QuarantineStore(store).history()] == ["add"]
+
+    def test_the_record_write_raises(self, tmp_path: Path) -> None:
+        store = QuarantineStore()
+        store.quarantine("agent", "bot", reason="x")
+        assert store.last_event is not None
+        with pytest.raises(OSError):
+            cli._audit(str(tmp_path), store.last_event)  # a directory
 
     def test_releasing_nothing_writes_nothing(self, tmp_path: Path) -> None:
         audit = tmp_path / "ops.json"

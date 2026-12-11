@@ -7,10 +7,11 @@ Since 0.18.3 ``add`` and ``release`` record who ran them (``--by``, else the log
 is not authenticated) in the store's history, which ``history`` prints, and write an audit
 record to ``--audit-log`` (default ``$AIRLOCK_AUDIT_LOG_PATH``): tool ``airlock quarantine``,
 the subject's agent or session id, and ``guard_note`` with the action, subject, reason, who
-and when. Given an audit log it cannot append to, the command changes nothing.
+and when. Given an audit log it cannot append to, the command changes nothing; if the
+record still fails after the store changed, it says so and exits 2.
 
-Exit codes: 0 done, 1 nothing to release, 2 bad input, an unreadable store or an audit log
-that cannot be written.
+Exit codes: 0 done, 1 nothing to release (an entry whose ttl ran out counts as none), 2 bad
+input, an unreadable store or an audit log that cannot be written.
 """
 
 from __future__ import annotations
@@ -97,15 +98,26 @@ def _check_writable(path: str) -> None:
 
 
 def _audit(path: str, event: QuarantineEvent) -> None:
-    from ..audit import AuditLogger
+    """Append the action's audit record. Written here rather than through
+    ``AuditLogger.log``, which logs a failed write and carries on, so a failure reaches
+    the operator.
 
-    AuditLogger(path).log(
-        _TOOL,
+    Raises:
+        OSError: The record could not be written.
+    """
+    from ..audit import AuditRecord
+
+    record = AuditRecord(
+        timestamp=datetime.now(UTC).isoformat(),
+        tool_name=_TOOL,
         blocked=False,
         agent_id=event.value if event.kind == "agent" else None,
         session_id=event.value if event.kind == "session" else None,
+        result_type="None",
         guard_note=event.note(),
     )
+    with open(path, "a", encoding="utf-8") as log:
+        log.write(record.to_json() + "\n")
 
 
 def _print_history(events: list[QuarantineEvent], as_json: bool) -> None:
@@ -140,9 +152,17 @@ def _change(args: argparse.Namespace, kind: Kind, value: str) -> int:
     else:
         print(f"{_TOOL}: no quarantine on {kind} {value}", file=sys.stderr)
         return 1
-    if args.audit_log and store.last_event is not None:
-        _audit(args.audit_log, store.last_event)
     print(f"{verb} {kind} {value}")
+    if args.audit_log and store.last_event is not None:
+        try:
+            _audit(args.audit_log, store.last_event)
+        except OSError as exc:
+            print(
+                f"{_TOOL}: {verb} {kind} {value}, but its audit record was not written "
+                f"({exc}); the store's history has it",
+                file=sys.stderr,
+            )
+            return 2
     return 0
 
 

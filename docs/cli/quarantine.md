@@ -15,9 +15,9 @@ $ airlock quarantine history --store /var/lib/airlock/q.sqlite --agent billing-b
 
 `add` takes one of `--agent`, `--session` or `--tool`, a `--reason`, and an optional
 `--ttl` in seconds after which the quarantine lifts by itself. `release` takes the same
-subject and an optional `--reason`. `list --json` prints the active ones as JSON. Exit
-codes: 0 done, 1 nothing to release, 2 bad input, a store that cannot be read, or an audit
-log that cannot be written.
+subject and an optional `--reason`; releasing an entry whose ttl already ran out releases
+nothing. `list --json` prints the active ones as JSON. Exit codes: 0 done, 1 nothing to
+release, 2 bad input, a store that cannot be read, or an audit log that cannot be written.
 
 ## Who did it, and the record it leaves
 
@@ -32,7 +32,8 @@ to. The record's `tool_name` is `airlock quarantine`, `blocked` is false, `agent
 `session_id` is the subject when it is an agent or a session, and `guard_note` holds the
 `action` (`add` or `release`), `kind`, `value`, `reason`, `by`, `at` and, for a quarantine
 with a ttl, `until`. When the log cannot be appended to, the command exits 2 and leaves the
-store as it was. With no audit log named, the command says so on stderr and the action is
+store as it was. If the record still fails after the store changed (a full disk), the
+command says so on stderr and exits 2, and the store's history has the action. With no audit log named, the command says so on stderr and the action is
 recorded in the store's history only. `airlock audit summarize` counts these records under
 the tool `airlock quarantine`.
 

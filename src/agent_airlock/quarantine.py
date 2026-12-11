@@ -262,8 +262,9 @@ class QuarantineStore:
     def release(
         self, kind: Kind, value: str, *, by: str | None = None, reason: str | None = None
     ) -> bool:
-        """Lift a quarantine and record who lifted it and why. True when there was one;
-        nothing is recorded when there was none.
+        """Lift a quarantine and record who lifted it and why. True when there was an
+        active one; an entry whose ttl ran out is cleared and counts as none, and nothing is
+        recorded for none.
 
         Raises:
             ValueError: A ``by`` that is not a str.
@@ -272,19 +273,19 @@ class QuarantineStore:
         event = QuarantineEvent("release", kind, value, self._clock(), reason or None, actor)
         with self._lock:
             if self._path is None:
-                released = self._memory.pop((kind, value), None) is not None
+                entry = self._memory.pop((kind, value), None)
+                released = entry is not None and entry.active(event.at)
                 if released:
                     self._record(None, event)
                 return released
             with self._db() as db:
                 _migrate(db)
                 self._has_set_by = True
-                released = (
-                    db.execute(
-                        "DELETE FROM quarantine WHERE kind = ? AND value = ?", (kind, value)
-                    ).rowcount
-                    > 0
-                )
+                row = db.execute(
+                    "SELECT until FROM quarantine WHERE kind = ? AND value = ?", (kind, value)
+                ).fetchone()
+                db.execute("DELETE FROM quarantine WHERE kind = ? AND value = ?", (kind, value))
+                released = row is not None and (row[0] is None or event.at < row[0])
                 if released:
                     self._record(db, event)
                 return released
