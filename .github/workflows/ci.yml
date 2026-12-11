@@ -237,6 +237,12 @@ jobs:
             # because the specifier names one (checked: resolves 1.2.0b6).
             extras: ".[dev,semantic-kernel]"
             tests: tests/integrations/real_sdk/test_semantic_kernel.py
+          - sdk: langchain
+            # 0.18.3: create_agent with ToolSearchMiddleware (new in langchain 1.6.0), and the
+            # LangGraph stub suite run beside the real packages.
+            extras: ".[dev]"
+            packages: "'langchain>=1.6.0,<2'"
+            tests: tests/integrations/real_sdk/test_langchain_tool_search.py tests/integrations/test_langgraph_0_10_29.py
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -248,7 +254,7 @@ jobs:
       - name: Install the package and ${{ matrix.sdk }}
         run: |
           pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
-          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex|haystack-ai|semantic-kernel|^agno|^dspy' || true
+          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex|haystack-ai|semantic-kernel|^agno|^dspy|^langchain|^langgraph' || true
 
       - name: Run the real-SDK tests, failing on any skip
         run: |

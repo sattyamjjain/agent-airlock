@@ -301,16 +301,33 @@ class InterruptApprovals:
         return self._ledger.claim(name, self._spent_key(nonce), secrets.token_hex(8))
 
 
+def _schema_digest(schema: Any) -> str | None:
+    """A digest of ``schema`` for the gate's cache key; None when it is not JSON-shaped."""
+    try:
+        text = json.dumps(schema, sort_keys=True, default=str)
+    except (TypeError, ValueError):  # keys that do not sort, or a cycle
+        return None
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 @dataclass
 class _Gate:
-    """One ``Airlock`` per tool and kind (sync or async), built on its first call."""
+    """One ``Airlock`` per tool name, schema and kind (sync or async), built on first use.
+
+    Keyed by what the proxy is built from, never by the tool object: LangChain's
+    ``ToolSearchMiddleware(loading="dispatch")`` hands each dispatched call a fresh
+    ``model_copy`` of its tool, and a cache keyed by ``id(tool)`` kept every copy alive and
+    built an ``Airlock`` per call (0.18.3). The entry keeps the schema it was built from and
+    is rebuilt when a call's schema differs, since ``json.dumps(default=str)`` can render
+    two different non-JSON values alike.
+    """
 
     policy: SecurityPolicy | None
     config: AirlockConfig | None
     approvals: InterruptApprovals | None
     grant_ttl_seconds: float = 60.0
-    _built: dict[tuple[int, bool], tuple[Any, Callable[..., Any], frozenset[str] | None]] = field(
-        default_factory=dict, repr=False
+    _built: dict[tuple[str, bool, str], tuple[Any, Callable[..., Any], frozenset[str] | None]] = (
+        field(default_factory=dict, repr=False)
     )
 
     def __post_init__(self) -> None:
@@ -325,13 +342,16 @@ class _Gate:
     def _guarded(
         self, tool: Any, name: str, *, is_async: bool
     ) -> tuple[Callable[..., Any], frozenset[str] | None]:
-        key = (id(tool), is_async)
-        built = self._built.get(key)
-        if built is None or built[0] is not tool:
-            proxy, declared = _spread(name, _input_schema(tool), is_async=is_async)
+        schema = _input_schema(tool)
+        digest = _schema_digest(schema)
+        key = (name, is_async, digest) if digest is not None else None
+        built = self._built.get(key) if key is not None else None
+        if built is None or not (built[0] is schema or built[0] == schema):
+            proxy, declared = _spread(name, schema, is_async=is_async)
             airlock = Airlock(policy=self.policy, config=self.config)
-            built = (tool, airlock(proxy), declared)
-            self._built[key] = built
+            built = (schema, airlock(proxy), declared)
+            if key is not None:  # a schema that cannot be keyed is checked, never cached
+                self._built[key] = built
         return built[1], built[2]
 
     def _refused(self, request: Any, result: Any) -> Any:
