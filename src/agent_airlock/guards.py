@@ -114,6 +114,10 @@ class GuardResult:
         detail: Operator-only explanation, written to the log and ``on_blocked``.
         fix_hints: Retry guidance for the model; a default one is used when empty.
         retryable: Whether a changed call can pass; None when the guard does not say.
+        note: Operator-facing facts for the refusal's audit record (``guard_note``), as
+            ``(key, value)`` pairs of str; a mapping is accepted. Never shown to the model.
+            Keep argument values out: the record keeps them as given. The quarantine
+            guard records which entry refused the call, its reason and who set it.
     """
 
     allowed: bool
@@ -122,14 +126,15 @@ class GuardResult:
     detail: str = ""
     fix_hints: tuple[str, ...] = ()
     retryable: bool | None = None
+    note: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse a result step 2.78 could misread.
 
         Raises:
             TypeError: ``allowed`` or ``retryable`` is not a bool (None allowed for
-                ``retryable``), a text field is not a str, or ``fix_hints`` is not a list
-                or tuple of str.
+                ``retryable``), a text field is not a str, ``fix_hints`` is not a list
+                or tuple of str, or ``note`` is not str pairs or a mapping of str to str.
         """
         if not isinstance(self.allowed, bool):
             raise TypeError(
@@ -144,6 +149,7 @@ class GuardResult:
         object.__setattr__(self, "fix_hints", tuple(hints))
         if self.retryable is not None and not isinstance(self.retryable, bool):
             raise TypeError("GuardResult.retryable must be a bool or None")
+        object.__setattr__(self, "note", _note_pairs(self.note))
         if not self.allowed and not self.rule:
             object.__setattr__(self, "rule", "deny")
 
@@ -161,8 +167,10 @@ class GuardResult:
         detail: str = "",
         fix_hints: tuple[str, ...] | list[str] = (),
         retryable: bool | None = None,
+        note: Mapping[str, str] | tuple[tuple[str, str], ...] = (),
     ) -> GuardResult:
-        """A refusal. ``message`` is model-facing; ``detail`` is operator-only."""
+        """A refusal. ``message`` is model-facing; ``detail`` and ``note`` are
+        operator-only."""
         return cls(
             allowed=False,
             rule=rule,
@@ -170,6 +178,7 @@ class GuardResult:
             detail=detail,
             fix_hints=tuple(fix_hints),
             retryable=retryable,
+            note=_note_pairs(note),
         )
 
     @property
@@ -181,6 +190,28 @@ class GuardResult:
     def rule_text(self) -> str:
         """``rule`` cut to the length a ``rule_id`` carries."""
         return self.rule[:_RULE_CHARS]
+
+
+def _note_pairs(note: object) -> tuple[tuple[str, str], ...]:
+    """``note`` as ``(key, value)`` pairs of str, from pairs or a mapping.
+
+    Raises:
+        TypeError: Anything else, or a key or value that is not a str.
+    """
+    raw = list(note.items()) if isinstance(note, Mapping) else note
+    if not isinstance(raw, list | tuple):
+        raise TypeError("GuardResult.note must be (key, value) pairs or a mapping of str")
+    pairs: list[tuple[str, str]] = []
+    for item in raw:
+        if not (
+            isinstance(item, list | tuple)
+            and len(item) == 2
+            and isinstance(item[0], str)
+            and isinstance(item[1], str)
+        ):
+            raise TypeError("GuardResult.note keys and values must be str")
+        pairs.append((item[0], item[1]))
+    return tuple(pairs)
 
 
 _ALLOW = GuardResult(allowed=True)

@@ -46,6 +46,12 @@ says what to change and never which pattern matched. `detail` goes to the log an
 `on_blocked` callback only. `rule` names which of the guard's rules refused; it joins the
 audit and decision records as `rule_id` = `<binding id>:<rule>`.
 
+A refusal can also carry `note` (since 0.18.3): string keys and values, given as a mapping,
+that the refusal's audit record and decision entry keep as `guard_note`, each cut to 200
+characters. The model never reads it. Keep argument values out of it, since the record
+stores it as given. The quarantine guard uses it to record which entry refused the call,
+with the operator's reason and name.
+
 ## Bindings
 
 `GuardBinding(guard, id=..., tools=..., mode=...)` attaches a guard:

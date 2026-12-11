@@ -62,7 +62,11 @@ The installed package: `@Airlock` (`core.py`, sync and async) and every layer it
 - Phase 5 threat coverage (0.17.0, each opt-in): call guards for computer-use actions
   (`computer_use_guard.py`), memory writes (`memory_write_gate.py`), per-destination egress
   volume (`egress_volume_guard.py`) and AP2 payment mandates (`ap2_mandate_guard.py`);
-  `quarantine.py` (an agent, run or tool refused until released), `alerts.py` (rules on
+  `quarantine.py` (an agent, run or tool refused until released; since 0.18.3 the store
+  keeps every add and release in a `quarantine_events` table, an older store gains the
+  `set_by` column on open, and `airlock quarantine add` / `release` write an audit record
+  when given `--audit-log` or `AIRLOCK_AUDIT_LOG_PATH`, refusing to change the store when
+  that log cannot be appended to), `alerts.py` (rules on
   `on_blocked`), `output_policy.py` (result size, type and confidentiality, withheld as
   `output_refused`), `pinned_dns.py` (connect to the addresses the SSRF guard checked),
   `policy_engines.py` (Cedar, Rego and CEL over checked facts), `attest/keyring.py`
@@ -494,7 +498,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      each `GuardBinding` whose `tools` fnmatch the call runs `check_call(GuardCall)` in
      order; the first enforcing refusal is `guard_denied` (`rule_id` `<id>:<rule>`, also in
      the decision record through `_refusal_rule`); its `message` reaches the model, its
-     `detail` only the log and `on_blocked`. A `GuardBinding` naming a literal tool (no
+     `detail` only the log and `on_blocked`, and its `note` (0.18.3, str pairs, each cut to
+     `_ATTRIBUTION_CHARS`) the audit record and decision entry as `guard_note`, through
+     the per-call `context._guard_note` and `_attribution`. A `GuardBinding` naming a literal tool (no
      wildcard) that its guard's own `applies_to` filter misses raises `ValueError` when built.
      A policy-file reload carries unchanged bindings across (`SecurityPolicy._with_guards_of`);
      a guard may define `settings_key()` for that comparison (`QuarantineGuard` does). A guard that raises or returns no

@@ -23,7 +23,7 @@ below.
 | `ToolName` | The tool's name |
 | `DvcHostname` | The machine the export ran on, or `--host` |
 | `EventErrorDetails` | The record's error message, when it has one |
-| `AdditionalFields` | `decision` (`allow` or `deny`) and, when set, `block_reason`, `rule_id`, `policy_layer`, `honeypot`, `shadow_refusals`, `duration_ms`, `trace_id`, `span_id` and the record's other attribution fields |
+| `AdditionalFields` | `decision` (`allow` or `deny`) and, when set, `block_reason`, `rule_id`, `policy_layer`, `honeypot`, `shadow_refusals`, `guard_note`, `duration_ms`, `trace_id`, `span_id` and the record's other attribution fields |
 
 ASIM allocates vendor and product names, and agent-airlock has none: `EventVendor` and
 `EventProduct` are its own names, which an ASIM unifying parser may not recognize until

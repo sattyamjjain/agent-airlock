@@ -402,7 +402,8 @@ def _decision_details(
 
     ``attribution`` (V0.12.0, ``Airlock._attribution``) adds ``approvals``, ``tool_origin``,
     ``tool_definition_digest`` and ``delegation_chain``, each only when the call has it, so
-    the entry of a call with none of them, and its record hash, are as before. Under
+    the entry of a call with none of them, and its record hash, are as before; so do
+    ``shadow_refusals`` and (0.18.3) the refusing guard's ``guard_note``. Under
     ``telemetry="otel"`` (0.15.0) the entry names the call's ``trace_id`` and ``span_id``,
     so it joins its span; an untraced call's entry is unchanged.
     """
@@ -2381,7 +2382,8 @@ class Airlock:
 
     def _attribution(self, context: AirlockContext[Any] | None) -> dict[str, Any]:
         """The attribution keywords of a call's audit record (V0.12.0): its approvals,
-        tool origin, definition digest and delegation chain, each None when absent.
+        tool origin, definition digest and delegation chain, each None when absent; the
+        shadow refusals (0.13.0) and the refusing guard's note (0.18.3) likewise.
 
         Origin and digest are the host's declaration on context metadata first
         (``_call_metadata``, never a tool argument), else what this decorator was given.
@@ -2402,6 +2404,9 @@ class Airlock:
                 [dict(entry) for entry in context._shadow_refusals]
                 if context is not None and context._shadow_refusals
                 else None
+            ),
+            "guard_note": (
+                dict(context._guard_note) if context is not None and context._guard_note else None
             ),
         }
 
@@ -5974,6 +5979,11 @@ class Airlock:
                 )
                 self._shadow_guard(func_name, context, refusal, result.detail)
                 continue
+            if result.note:
+                context._guard_note = {
+                    key[:_ATTRIBUTION_CHARS]: value[:_ATTRIBUTION_CHARS]
+                    for key, value in result.note
+                }
             return self._guard_refusal(func_name, binding, result)
         return None
 
