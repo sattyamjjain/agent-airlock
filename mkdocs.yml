@@ -237,6 +237,7 @@ nav:
     - EU AI Act Art. 12: compliance/EU-AI-ACT-ART12.md
     - NIST SSDF (SP 800-218): compliance/ssdf.md
     - RBI MRM suspension drill: compliance/rbi-mrm-suspension.md
+    - RBI MRM access review: compliance/rbi-mrm-access-review.md
   # Every file under docs/benchmarks/ must appear below. mkdocs publishes a page
   # whether or not it is in nav, so three of these built and were reachable only
   # by direct URL for months, with nothing linking to them. That gap is now a
@@ -286,6 +287,7 @@ nav:
     - Permission prompt: cli/permission-prompt.md
     - Audit summarize: cli/audit-summarize.md
     - Audit export: cli/audit-export.md
+    - Access review: cli/access-review.md
     - Conformance export: cli/conformance-export.md
     - Kill switch: cli/kill-switch.md
     - Policy bundle lock: cli/policy-bundle-lock.md

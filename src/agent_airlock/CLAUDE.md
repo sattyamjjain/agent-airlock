@@ -244,6 +244,11 @@ src/agent_airlock/
 │                `AirlockConfig(output_policy=)`; audit rotation is `audit_max_bytes` /
 │                `audit_backup_count`), audit_summary.py (0.12.0: the
 │                tolerant audit-log reader behind `airlock audit summarize`),
+│                access_review.py (0.18.3: per agent, the policy file's grants beside
+│                the window's calls, `airlock access-review report`; `record` writes a
+│                person's review as an audit record, tool `airlock access-review`, and a
+│                decision-log entry with decision `review`; records of tools in
+│                `OPERATOR_TOOLS` never count as an agent's use or refusal),
 │                siem.py (0.15.0: OCSF 1.10.0 / ASIM AgentEvent mapper behind
 │                `airlock audit export --format ocsf|asim`)
 ├── VACCINE      filesystem.py, network.py, honeypot.py, vaccine.py,

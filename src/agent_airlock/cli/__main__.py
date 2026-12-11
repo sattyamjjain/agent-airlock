@@ -73,6 +73,10 @@ _COMMANDS: dict[str, tuple[str, str]] = {
     "manifest": ("manifest", "Generate or inspect the signed tool manifest."),
     "conformance": ("conformance", "EU AI Act Art. 12 record-keeping + evidence bundle."),
     "audit": ("audit", "Summarize an audit log for a periodic review."),
+    "access-review": (
+        "access_review",
+        "Per agent: what the policy grants against what was used; record a review.",
+    ),
     "pack": ("pack", "Build a distributable policy pack."),
     # Benchmarks / regression harnesses.
     "corpus-bench": ("corpus_bench", "Block-rate regression bench over the security corpus."),

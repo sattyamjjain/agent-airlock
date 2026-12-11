@@ -11,7 +11,8 @@ For tool calls that go through Airlock,
 [`tests/doors/test_suspension_drill.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/doors/test_suspension_drill.py)
 is a test of that kind. It uses the [quarantine](../cli/quarantine.md) for one agent, run or
 tool, and the [kill switch](../cli/kill-switch.md) for every agent in a process. CI runs it
-on every pull request.
+on every pull request. For para 54(ii)'s periodic access review, see
+[access review](rbi-mrm-access-review.md).
 
 ## What the test shows
 

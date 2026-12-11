@@ -827,6 +827,9 @@ SUBMODULES: Final[dict[str, Submodule]] = {
         "provisional", "secrets and personal data in arguments (step 2.76)"
     ),
     "agent_airlock.attest": Submodule("provisional", "signed receipts and layer contracts"),
+    "agent_airlock.access_review": Submodule(
+        "provisional", "per-agent access reviews over an audit log (0.18.3)"
+    ),
     "agent_airlock.audit_summary": Submodule("provisional", "summaries of an audit log"),
     "agent_airlock.capabilities": Submodule("stable", "capability gating (step 4)"),
     "agent_airlock.capability_caps": Submodule("provisional", "capability-union caps"),

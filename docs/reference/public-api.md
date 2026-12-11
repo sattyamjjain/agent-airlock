@@ -1043,6 +1043,7 @@ The submodules README, `docs/` and `examples/` import from, and a few more. A st
 
 | Module | Status | What it is | Names covered |
 |---|---|---|---|
+| `agent_airlock.access_review` | provisional | per-agent access reviews over an audit log (0.18.3) |  |
 | `agent_airlock.aiuc1_coverage` | provisional | the AIUC-1 evidence map loader |  |
 | `agent_airlock.alerts` | provisional | alert rules on refused calls (0.17.0) |  |
 | `agent_airlock.amplification` | stable | the per-run amplification budget | `AmplificationBudget`, `AmplificationDecision`, `AmplificationGuard`, `AmplificationVerdict` |
