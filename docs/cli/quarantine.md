@@ -34,3 +34,6 @@ A refused call reads "quarantined; a person must release it", is not retryable, 
 audited with rule `quarantine:quarantined`. Unlike other call guards it is enforced under
 a policy's `enforcement = "shadow"` too, since a quarantine is containment, like the kill
 switch; only a binding of its own with `mode = "shadow"` records it instead.
+
+The [suspension drill](../compliance/rbi-mrm-suspension.md) tests a quarantine end to end:
+allowed, suspended, refused and recorded, released.
