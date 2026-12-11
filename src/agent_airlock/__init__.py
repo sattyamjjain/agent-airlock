@@ -792,7 +792,7 @@ from .vaccine import (
 )
 from .validator import GhostArgumentError
 
-__version__ = "0.18.2"
+__version__ = "0.18.3"
 
 __all__ = [
     # Core

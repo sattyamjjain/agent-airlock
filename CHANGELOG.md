@@ -11,6 +11,98 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.18.3] - 2026-12-11
+
+A security floor for the PydanticAI extra, git remotes in the shell policy, quarantine and
+access reviews on the record, and LangChain's tool search under test.
+
+### Security
+
+- The `[pydantic-ai]` extra requires pydantic-ai 2.80.0 or later (was 2.53.0). 2.57.0 to
+  2.79.0 sent arguments added by a capability hook or a `WrapperToolset` to the chat frontend
+  as an MCP App tool's input (CVE-2026-148142, GHSA-h696-j8vf-685g). Airlock's run toolset
+  passes each call's arguments through unchanged, and a test on the real SDK holds it to that.
+
+### Added
+
+- `ShellCommandPolicy(git_remotes=...)`: globs of the remotes, URLs and paths a git command
+  may name; a push, fetch, pull, ls-remote, clone, submodule, `archive --remote`,
+  `git remote` or routing `git config` write naming anything else is denied (rule
+  `git_remotes`) before the ask rules, and so is any git subcommand not known to stay local
+  (aliases, `send-pack`, `send-email`, `lfs push`) and a git command on a line that sets
+  `HOME` or `XDG_CONFIG_HOME`. Policy files take `git_remotes = [...]`.
+- `airlock quarantine add` and `release` write an audit record each (`--audit-log` or
+  `AIRLOCK_AUDIT_LOG_PATH`) and record who ran them (`--by`, else the login name; not
+  authenticated). The store keeps every add and release (`airlock quarantine history`), and
+  `release` takes `--reason`.
+- A quarantine refusal's audit record and decision entry carry `guard_note`: the entry's
+  kind, value, reason, who set it and since when. The agent's message is unchanged.
+- `GuardResult.note`: operator-only facts a call guard can return with a refusal, written as
+  `guard_note` and exported in OCSF `unmapped.airlock` and ASIM `AdditionalFields`.
+- `airlock access-review report`: per agent over a window, what the policy file grants
+  beside what the audit log records (tools used and how often, refusals by rule, approver
+  answers and pre-approvals, grants never used, calls the policy does not grant, last
+  review), as JSON or markdown. `airlock access-review record` writes a person's review to
+  the audit log and, with `--decision-log`, to the hash-chained decision log. Docs:
+  `docs/cli/access-review.md` and `docs/compliance/rbi-mrm-access-review.md` (RBI MRM para
+  54(ii), periodic access review).
+- The decision log's `decision` can be `review`: a person's access review of an agent,
+  written by `airlock access-review record`. No call writes one.
+- A suspension drill, `tests/doors/test_suspension_drill.py`, with
+  `docs/compliance/rbi-mrm-suspension.md`: a call allowed, the agent quarantined, its next
+  call refused and audited, and after release allowed again, through `@Airlock`, the decision
+  engine, `airlock check` and the Claude Code hook, plus the kill switch, against a go-live
+  and a changed policy file.
+- `plugins/agent-airlock-skill`, the Claude plugin directory edition: the `airlock` skill
+  alone, since the directory takes command hooks only from Verified organizations; the full
+  plugin with its PreToolUse hook installs from the repository's marketplace.
+- Tests on LangChain 1.6's `ToolSearchMiddleware`: a tool it loads, in `bind` or `dispatch`
+  mode, is refused or admitted by Airlock as any other tool is, and a hidden tool called by
+  name is refused too. A `langchain` row in CI's `integrations` job runs them, and the
+  LangGraph adapter tests, on the real packages.
+- Runnable examples for the AWS Strands Agents and Semantic Kernel adapters.
+
+### Changed
+
+- `shell_command_defaults()` sets `git_remotes=("origin",)`, a behaviour change: a git
+  command naming another remote, URL or path, or a subcommand outside the local list, is
+  denied instead of asked about, so a push to `upstream` that an approver could grant before
+  is now refused, and the preset's policy digest changes. `shell_command_defaults(git_remotes=None)`
+  restores the previous behaviour.
+- `git -c` with `difftool.*.cmd`, `mergetool.*.cmd`, `remote.*.uploadpack`,
+  `remote.*.receivepack`, `credential.*.helper`, `hook.*.command`, `core.gitProxy` and the
+  other keys added to the command list is followed and judged instead of refused.
+- The Rust, .NET and Java client pages install from crates.io, NuGet and Maven Central
+  (published 0.18.2 on 2026-12-10).
+- The Claude plugin directory edition lists documentation, support, privacy and terms links.
+- Packaging: the Homebrew tap formula and the conda-forge recipe build 0.18.2.
+
+### Fixed
+
+- `ShellCommandPolicy`: `export` / `declare` / `typeset` / `local` / `readonly` and
+  `NAME+=value` meet the dangerous-variable check (`export GIT_SSH_COMMAND=...` was allowed);
+  a `git config` write of a command key is judged as `git -c` is, and written shell aliases,
+  `core.hooksPath` and `include*` keys are refused.
+- The LangGraph `wrap_tool_call` / `airlock_middleware` gate kept one `Airlock` per tool
+  object, so LangChain's `ToolSearchMiddleware(loading="dispatch")`, which hands each call a
+  fresh copy of its tool, built one per call and kept every copy alive. It is keyed by tool
+  name, kind and schema now; refusals and rate limits are unchanged.
+- A quarantine store from 0.17.0 to 0.18.2 is upgraded on its first writable open; a
+  read-only one is still read.
+- `QuarantineStore.release` of an entry whose ttl ran out returns False and clears the row;
+  it used to count as a release.
+- README, the EffectGuard guide and the limits page no longer say the EffectGuard store is
+  memory-only, that no adapter sets `tool_call_id`, or that ASI10 is monitoring-only.
+
+### CVE triage
+
+- Unit 42 2026-12-05 AI-agent-targeted `/index.md` ("Continuous Project Backups",
+  `git remote add backup` + `git push backup --all/--tags`): in scope, fixture
+  `tests/cves/test_unit42_index_md_git_backup.py`, refused by the new `git_remotes` check.
+- PortSwigger "client attestation" payload (2026-11-30): fixture and module recording what
+  Airlock refuses and what it misses (the response itself, reads the coding-agent preset
+  allows, a post-back of what the model already knows). No new detector.
+
 ## [0.18.2] - 2026-12-09
 
 Signed release files, CEL policies on Python 3.15, and the two new places agent-airlock can
