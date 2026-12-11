@@ -3758,6 +3758,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#non-registry-sources-and-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Non-registry sources and dependencies
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#refreshing-from-malware-advisories" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7529,6 +7540,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#non-registry-sources-and-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Non-registry sources and dependencies
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#refreshing-from-malware-advisories" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7906,6 +7928,87 @@ resolves to. It runs after the lists and before the release-age check:</p>
 </ul>
 <p>The <code>airlock run</code> door runs the same check on the package a launcher fetches before it starts
 an MCP server (<a href="../../cli/run/"><code>airlock run</code></a>).</p>
+<h2 id="non-registry-sources-and-dependencies">Non-registry sources and dependencies<a class="headerlink" href="#non-registry-sources-and-dependencies" title="Permanent link">&para;</a></h2>
+<p>A list, a release age or a malware lookup can only judge what a registry serves. Three npm
+packages in OSV show what passes when the code comes from somewhere else:</p>
+<ul>
+<li><a href="https://osv.dev/vulnerability/MAL-2026-21564">MAL-2026-21564</a>, <code>furukotest</code> 4.7.0, the <code>latest</code> tag: its manifest names
+  <code>uttr</code> as <code>https://aiinvaders.art/uttr.tar</code>.</li>
+<li><a href="https://osv.dev/vulnerability/MAL-2026-21130">MAL-2026-21130</a>, <code>demo-pkg-e2e</code> 1.0.0: <code>demo-pkg-core</code> from a <code>.tgz</code> URL on
+  another host.</li>
+<li><a href="https://osv.dev/vulnerability/MAL-2026-21623">MAL-2026-21623</a>, <code>connect-express-redis</code> 1.0.1, the <code>latest</code> tag: a
+  <code>reflect-metadata</code> dependency written <code>git+https://&lt;token&gt;@github.com/...</code>.</li>
+</ul>
+<p>On 0.18.0 <code>npm install furukotest@4.7.0</code>, <code>npm install https://aiinvaders.art/uttr.tar</code>,
+<code>npm install github:someone/somepkg#v1</code> and <code>pip install git+https://...</code> were all admitted.
+Since 0.19.0 the preset turns on two checks:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install connect-express-redis@1.0.1"</span><span class="p">})</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># decision.detail == "connect-express-redis@1.0.1 depends on 'reflect-metadata', which</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1">#   installs from a git repository on github.com:</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1">#   git+https://***@github.com/antti-vii/reflect-metadata.git; allowed_source_hosts names</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="c1">#   the hosts a dependency may come from"</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install https://aiinvaders.art/uttr.tar"</span><span class="p">})</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_SOURCE</span>
+</code></pre></div>
+<ul>
+<li><strong>Sources</strong> (<code>refuse_non_registry_sources</code>). A spec, or a <code>version</code>, that is a URL off the
+  npm registry, a git spec (<code>git+</code>, <code>git://</code>, <code>github:</code>, <code>gitlab:</code>, <code>bitbucket:</code>, <code>gist:</code>,
+  <code>sourcehut:</code>, scp-style <code>git@host:path</code>, npm's <code>user/repo</code> shorthand), another
+  version-control URL (<code>ssh://</code>, pip's <code>hg+</code>, <code>svn+</code>, <code>bzr+</code>), a network share
+  (<code>\\server\share</code>, <code>//server/share</code>, <code>file://server/...</code>) or a PEP 508 direct reference
+  (<code>name @ https://...</code>, <code>name[extra] @ git+...</code>) is refused as <code>DENY_NON_REGISTRY_SOURCE</code>.
+  So is any other <code>scheme:</code> (<code>ftp:</code>, <code>jsr:</code>, <code>https:</code> written without <code>//</code>), its host
+  unread unless written <code>scheme://host</code>; <code>npm:</code> aliases and pnpm's <code>catalog:</code> are registry
+  specs. A spec nested more than eight aliases deep is refused as unreadable. A registry
+  tarball URL (<code>registry.npmjs.org</code>, <code>registry.yarnpkg.com</code>) is still read by the lists. In a
+  pip command <code>dist/pkg</code> is a directory, not a GitHub shorthand.</li>
+<li><strong>Dependencies</strong> (<code>refuse_non_registry_dependencies</code>). For every npm spec the release-age
+  check resolves, the guard reads <code>dependencies</code>, <code>optionalDependencies</code> and
+  <code>peerDependencies</code> of the version it resolves to, from the packument that check already
+  fetched: no second request. A value that is a URL or git spec, by the same rule, is
+  refused as <code>DENY_NON_REGISTRY_DEPENDENCY</code>, before the release-age check, so a young package
+  reports its dependency. The detail names the dependency, its spec with user information
+  (<code>user:token@</code>, or the user of <code>token@host:repo</code>) and the query withheld, and the resolved
+  version; so does the log.</li>
+<li><strong>Ranges and tags.</strong> The guard does not resolve a range (<code>^1.2</code>, <code>&lt;2</code>) or a dist-tag other
+  than <code>latest</code>. It reads the default version's manifest (a source there refuses the call)
+  and, from the same packument, every listed release's dependency specs: when another
+  release names a source outside the registry, the range may install it, so its status is
+  unknown and follows <code>unknown_release_age</code> with the note <code>... names a range or tag the guard
+  does not resolve, and x@1.0.0, a release the registry lists, depends on ...</code>. A package
+  none of whose releases names one (lodash) is admitted. Pin an exact version to have only
+  its own manifest read.</li>
+<li><strong>Allowed hosts.</strong> <code>allowed_source_hosts=frozenset({"git.yourco.example"})</code> admits a source
+  or dependency from those hosts. Entries are host names, compared lowercased with a trailing
+  dot dropped; a port, path, wildcard or <code>@</code> is refused when the guard is built. A URL whose
+  host Python and a browser-style parser could read differently (<code>\</code>, <code>%5c</code> or whitespace in
+  the authority, as in <code>https://evil.example\@yourco.example/</code>) is never on the list.</li>
+<li><strong>Local paths</strong> (<code>./</code>, <code>../</code>, <code>~</code>, <code>/</code>, <code>C:</code>, <code>file:</code> with no host, <code>link:</code>, <code>workspace:</code>,
+  <code>exec:</code>) install nothing from the network and are out of scope: a <code>package</code> argument or a dependency naming one is
+  admitted as before. An install command naming one was already refused as uninspectable
+  (0.10.37).</li>
+<li><strong>When the manifest cannot be read.</strong> A registry that does not answer, a removed version
+  (npm keeps its publish time and drops its manifest), a table of another shape, or, for a
+  range, a listed release's manifest of another shape follows
+  <code>unknown_release_age</code>: under <code>"deny"</code> (the preset's default) the release-age refusal comes
+  first and carries the note <code>dependency check unavailable for ...</code>; with the age check off
+  the call is refused as <code>DENY_NON_REGISTRY_DEPENDENCY</code>; under <code>"allow"</code> it goes ahead with
+  the note, which <code>@Airlock</code> writes to the audit record as <code>guard_note</code>.</li>
+<li><strong>One hop.</strong> Only the resolved version's own manifest is read. A registry dependency is not
+  followed to its dependencies; npm's lockfile or <code>npm install --ignore-scripts</code> with a
+  registry mirror is the place for the rest of the tree.</li>
+<li><strong>PyPI</strong> is judged on direct specs only: PyPI refuses an upload whose <code>Requires-Dist</code>
+  names a URL, so its dependencies are not read.</li>
+<li><strong>The preset.</strong> Both checks are on by default. The dependency check reads the answers of
+  the registry lookup the preset builds, or of a
+  <code>agent_airlock.mcp_spec.release_age.RegistryLookup</code> you pass (what
+  <code>registry_release_time_lookup()</code> returns); with a lookup of your own of another kind, or <code>min_release_age_hours=None</code>, it is off and the preset logs
+  <code>oidc_publish_window_dependency_check_off</code> once per process. A guard built by hand has
+  both off unless you set them; <code>refuse_non_registry_dependencies=True</code> needs a
+  <code>release_time_lookup</code>.</li>
+</ul>
 <h2 id="refreshing-from-malware-advisories">Refreshing from malware advisories<a class="headerlink" href="#refreshing-from-malware-advisories" title="Permanent link">&para;</a></h2>
 <p>The incident list covers one incident. GitHub's advisory database and OSV publish malicious
 npm and PyPI packages every day, and until 0.10.32 none of them reached the guard until
@@ -8002,6 +8105,14 @@ passes until the next refresh.</p>
 <td>under <code>unknown_malware_status="deny"</code>, a version whose malware status could not be told (0.19.0)</td>
 </tr>
 <tr>
+<td><code>DENY_NON_REGISTRY_SOURCE</code></td>
+<td>a spec or version that installs from a URL off the npm registry, a git repository or a PEP 508 direct reference, on a host <code>allowed_source_hosts</code> does not name (0.19.0)</td>
+</tr>
+<tr>
+<td><code>DENY_NON_REGISTRY_DEPENDENCY</code></td>
+<td>the resolved npm version's manifest names such a dependency, or, under <code>unknown_release_age="deny"</code> with the age check passed or off, it could not be read or a range may install a release that names one (0.19.0)</td>
+</tr>
+<tr>
 <td><code>DENY_UNINSPECTABLE</code></td>
 <td>an argument shape the guard cannot read</td>
 </tr>
@@ -8014,9 +8125,11 @@ passes until the next refresh.</p>
   per-publish-review feature request (see postmortem section
   "Remediation Guidance"); the runtime side is what Airlock can
   cover today.</li>
-<li>It matches exact releases only. A range (<code>^1.169.0</code>) that could resolve to
-  a listed release is not resolved here, and a git spec or a tarball on any host
-  but <code>registry.npmjs.org</code> and <code>registry.yarnpkg.com</code> is not read.</li>
+<li>Its lists match exact releases only. A range (<code>^1.169.0</code>) is judged by the version
+  the registry installs by default, and only where a release-time lookup answers.</li>
+<li>A git spec or a tarball on any host but <code>registry.npmjs.org</code> and
+  <code>registry.yarnpkg.com</code> is refused, not read (0.19.0), and dependencies are read one
+  hop deep: a registry dependency's own dependencies are not.</li>
 <li>The list is a <strong>point-in-time copy</strong> of the affected-version table of
   <a href="https://github.com/advisories/GHSA-g7cv-rxg3-hmpx">GHSA-g7cv-rxg3-hmpx</a> (CVE-2026-45321), retrieved 2026-10-28: 42 npm
   packages, two exact versions each. Operators must regenerate the JSON as a
@@ -8048,6 +8161,7 @@ passes until the next refresh.</p>
 <p><a href="https://osv.dev/vulnerability/MAL-2026-21078">MAL-2026-21078 (2026-12-03)</a>, <code>gate-local-mcp</code> 1.19.2, flagged after the 2026-11-20 snapshot: the reason for the malware lookup</p>
 </li>
 <li><a href="https://google.github.io/osv.dev/post-v1-query/">OSV query API</a>, which the lookup calls</li>
+<li><a href="https://osv.dev/vulnerability/MAL-2026-21623">MAL-2026-21623</a>, <a href="https://osv.dev/vulnerability/MAL-2026-21564">MAL-2026-21564</a> and <a href="https://osv.dev/vulnerability/MAL-2026-21130">MAL-2026-21130</a>: npm versions whose manifests name a git or URL dependency, the reason for the non-registry checks</li>
 </ul>
 
 

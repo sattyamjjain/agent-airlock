@@ -7433,7 +7433,9 @@ read case-folded with a <code>.exe</code>, <code>.cmd</code>, <code>.bat</code>,
 dropped, so <code>NPX.CMD</code> is <code>npx</code>. Under <code>--container</code> it is the command given to the image. The
 check is the
 <a href="../../policies/npm-oidc-publish-window-guard/">publish-window guard</a>: the malware lists, the
-OSV malware lookup for the version the spec resolves to, and the seven-day release age.</p>
+OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
+preset's defaults) a package from a URL or git repository, or whose npm manifest names a
+dependency from one, refused.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>$ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>airlock run: the server command is refused (deny_known_malicious_version): gate-local-mcp@1.19.2 is listed as malware (MAL-2026-21078)
 </code></pre></div>

@@ -5551,6 +5551,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#handoff-pattern" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8060,6 +8071,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#handoff-pattern" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8606,6 +8628,22 @@
 <a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>    <span class="n">model</span><span class="o">=</span><span class="s2">"gpt-4o-mini"</span><span class="p">,</span>
 <a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="p">)</span>
 </code></pre></div>
+<h3 id="versions">Versions<a class="headerlink" href="#versions" title="Permanent link">&para;</a></h3>
+<p>Install <code>agent-airlock[openai-agents]</code>, which pins <code>openai-agents&gt;=0.24.0,&lt;1.0</code>. The
+adapters in <code>agent_airlock.integrations.openai_agents</code> and <code>openai_guardrails</code> refuse an
+installed openai-agents 1.x with an <code>ImportError</code> (1.0 moved the SDK to <code>openai_agents</code>;
+details in <a href="../integrations/openai-agents/#supported-versions">the integration page</a>).</p>
+<p><code>@function_tool</code> over <code>@Airlock</code>, as above, works the same on any version: Airlock does not
+import the SDK for it. Two places in Airlock still name the 0.x package <code>agents</code> without
+importing it, and would need a change for 1.x:</p>
+<ul>
+<li><code>agent_airlock._arg_walk._FRAMEWORK_DISTRIBUTIONS</code> maps <code>agents</code> to the <code>openai-agents</code>
+  distribution, so the value gates skip the SDK's own run-context objects (<code>RunContextWrapper</code>,
+  <code>ToolContext</code>) passed to a guarded tool. Under 1.x those classes live in <code>openai_agents</code>,
+  so the gates would walk them like any other argument.</li>
+<li><code>agent_airlock.vaccine.FRAMEWORK_DECORATORS["openai"]</code> lists <code>agents.function_tool</code>, the
+  decorator <code>vaccinate("openai")</code> patches. Under 1.x there is nothing at that path to patch.</li>
+</ul>
 <h3 id="handoff-pattern">Handoff Pattern<a class="headerlink" href="#handoff-pattern" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># Specialist agents with secured tools</span>
 <a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">billing_agent</span> <span class="o">=</span> <span class="n">Agent</span><span class="p">(</span>
