@@ -781,7 +781,9 @@ budgets are operational controls.
   call time: since 0.10.37 its release-age check is on by default
   (`DEFAULT_MIN_RELEASE_AGE_HOURS`, 168), `min_release_age_hours=None` turns it off, and a
   test that builds a guard from it passes a stub `release_time_lookup` or that None. Since
-  0.19.0 it also builds the OSV malware lookup alongside it (`malware_lookup="off"` stops
+  0.19.0 it also refuses non-registry sources and, with a `RegistryLookup`, npm dependencies
+  from outside a registry (`refuse_non_registry_*`, `allowed_source_hosts`; the guard keys
+  are in `_OIDC_GUARD_ARGS`), and builds the OSV malware lookup alongside it (`malware_lookup="off"` stops
   it, and logs `oidc_publish_window_malware_lookup_off` once when `"osv"` builds none), and
   `airlock run` (`cli/run.py` `_package_refusal`) runs every `OIDCPublishWindowGuard` the
   policy binds, whatever its `tools`, or the preset's, over the server command before

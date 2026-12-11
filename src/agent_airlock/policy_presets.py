@@ -427,6 +427,9 @@ _OIDC_GUARD_ARGS = (
     "malware_lookup",
     "unknown_malware_status",
     "malware_snapshot_as_of",
+    "refuse_non_registry_sources",
+    "refuse_non_registry_dependencies",
+    "allowed_source_hosts",
 )
 
 #: The ``readonly_sql_tool_args_2026_125322_defaults`` keys its ``ReadOnlySQLGuard`` is built
@@ -3399,6 +3402,41 @@ def _warn_malware_lookup_off(why: str) -> None:
     )
 
 
+#: Whether this process has logged that the preset left the dependency check off (0.19.0).
+_dependency_check_off_warned = False
+
+
+def _warn_dependency_check_off(why: str) -> None:
+    """Log, once per process, that the non-registry dependency check is off, and why."""
+    global _dependency_check_off_warned
+    if _dependency_check_off_warned:
+        return
+    _dependency_check_off_warned = True
+    logger.warning(
+        "oidc_publish_window_dependency_check_off",
+        reason=why,
+        hint=(
+            "the dependencies are read from the npm packument that "
+            "registry_release_time_lookup() fetches; pass one (or build the guard with "
+            "refuse_non_registry_dependencies=True and a lookup whose release() returns them), "
+            "or refuse_non_registry_dependencies=False to say so"
+        ),
+    )
+
+
+def _frozen_hosts(hosts: object) -> frozenset[str]:
+    """``allowed_source_hosts`` checked as the preset takes it: a frozenset of host names."""
+    if not isinstance(hosts, frozenset):
+        raise TypeError(
+            f"allowed_source_hosts must be a frozenset[str]; got {type(hosts).__name__}"
+        )
+    from .mcp_spec.oidc_publish_window_guard import source_host_entry
+
+    for host in hosts:
+        source_host_entry(host)  # the guard's own check, so no preset carries a bad host
+    return hosts
+
+
 @preset(surface="call", attaches=True)
 def npm_oidc_publish_window_guard_defaults(
     *,
@@ -3412,6 +3450,9 @@ def npm_oidc_publish_window_guard_defaults(
     release_age_allow: frozenset[str] = frozenset(),
     malware_lookup: Literal["osv", "off"] | MalwareLookup = "osv",
     unknown_malware_status: Literal["allow", "deny"] = "allow",
+    refuse_non_registry_sources: bool = True,
+    refuse_non_registry_dependencies: bool = True,
+    allowed_source_hosts: frozenset[str] = frozenset(),
 ) -> PresetBundle:
     """Recommended config for the TanStack 2026-05-11 OIDC publish-window guard.
 
@@ -3469,7 +3510,22 @@ def npm_oidc_publish_window_guard_defaults(
     it. A version OSV cannot answer for is admitted with a note naming the snapshot's date
     (``unknown_malware_status="allow"``), or refused under ``"deny"``. A caller that passes its
     own ``release_time_lookup`` (a mirror) gets no OSV lookup unless it passes one too. Build
-    the guard from all of them::
+    the guard from all of them.
+
+    Since 0.19.0 the preset also refuses what installs from outside a registry, which no
+    list, release age or malware lookup can judge: a spec or ``version`` that is a URL off the
+    npm registry, a git spec (``git+``, ``git://``, ``github:``, ``gitlab:``, ``bitbucket:``,
+    the ``user/repo`` shorthand) or a PEP 508 direct reference
+    (``refuse_non_registry_sources``, MAL-2026-21564's ``https://.../uttr.tar``), and an npm
+    version whose manifest names such a dependency (``refuse_non_registry_dependencies``,
+    MAL-2026-21623, MAL-2026-21564, MAL-2026-21130). The dependencies are read from the
+    packument the release-age lookup already fetched, one hop deep, so they cost no request
+    of their own; a manifest that cannot be read follows ``unknown_release_age``. A local
+    path (``./``, ``../``, ``~``, ``file:``) is not refused. ``allowed_source_hosts`` names
+    the hosts a source or dependency may come from (your own git server). The dependency
+    check needs the registry lookup's answers: with your own ``release_time_lookup`` it is
+    on only when that is a :class:`~agent_airlock.mcp_spec.release_age.RegistryLookup`, and
+    otherwise logs ``oidc_publish_window_dependency_check_off`` once per process::
 
         cfg = npm_oidc_publish_window_guard_defaults(
             installs_from="npm",
@@ -3488,6 +3544,9 @@ def npm_oidc_publish_window_guard_defaults(
             malware_lookup=cfg["malware_lookup"],
             unknown_malware_status=cfg["unknown_malware_status"],
             malware_snapshot_as_of=cfg["malware_snapshot_as_of"],
+            refuse_non_registry_sources=cfg["refuse_non_registry_sources"],
+            refuse_non_registry_dependencies=cfg["refuse_non_registry_dependencies"],
+            allowed_source_hosts=cfg["allowed_source_hosts"],
             rescope_allow=frozenset({"@yourco/md-doc-mcp"}),  # only if you publish one
         )
 
@@ -3525,12 +3584,24 @@ def npm_oidc_publish_window_guard_defaults(
         unknown_malware_status: Passed back for the guard: ``"allow"`` (the default) admits
             a version the malware lookup could not answer for and notes it, ``"deny"``
             refuses it.
+        refuse_non_registry_sources: Passed back for the guard: True (the default) refuses
+            a spec or version that installs from a URL off the npm registry, a git
+            repository or a PEP 508 direct reference, on a host ``allowed_source_hosts``
+            does not name.
+        refuse_non_registry_dependencies: True (the default) refuses an npm version whose
+            ``dependencies``, ``optionalDependencies`` or ``peerDependencies`` name such a
+            source. Returned False when there is no
+            :class:`~agent_airlock.mcp_spec.release_age.RegistryLookup` to read them from
+            (``min_release_age_hours=None``, or a lookup of your own).
+        allowed_source_hosts: Passed back for the guard: hosts a source or dependency may
+            come from, such as your own git server.
 
     Raises:
         TypeError: ``min_release_age_hours`` is not an int, ``release_time_lookup`` is
             not callable, ``unknown_release_age`` or ``unknown_malware_status`` is not a
-            string, ``release_age_allow`` is not a frozenset of strings, or
-            ``malware_lookup`` is neither ``"osv"``, ``"off"`` nor callable.
+            string, ``release_age_allow`` or ``allowed_source_hosts`` is not a frozenset of
+            strings, ``malware_lookup`` is neither ``"osv"``, ``"off"`` nor callable, or a
+            ``refuse_non_registry_*`` flag is not a bool.
         ValueError: ``min_release_age_hours`` is negative, or ``unknown_release_age`` or
             ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``.
 
@@ -3539,6 +3610,9 @@ def npm_oidc_publish_window_guard_defaults(
       https://github.com/advisories/GHSA-m5xq-h2p4-962g (rescoped MCP malware names)
       https://github.com/advisories/GHSA-h82f-cjm4-g22r (the release-age check)
       https://osv.dev/vulnerability/MAL-2026-21078 (the malware lookup)
+      https://osv.dev/vulnerability/MAL-2026-21623 (a git dependency)
+      https://osv.dev/vulnerability/MAL-2026-21564 (a URL dependency)
+      https://osv.dev/vulnerability/MAL-2026-21130 (a URL dependency)
       https://tanstack.com/blog/npm-supply-chain-compromise-postmortem
       https://www.aikido.dev/blog/mini-shai-hulud-is-back-tanstack-compromised
       (the wider wave; its packages are not in the list)
@@ -3552,8 +3626,15 @@ def npm_oidc_publish_window_guard_defaults(
     )
     from .mcp_spec.malware_lookup import osv_malware_lookup
     from .mcp_spec.oidc_publish_window_guard import load_blast_list_from_2026_05_11
-    from .mcp_spec.release_age import registry_release_time_lookup
+    from .mcp_spec.release_age import RegistryLookup, registry_release_time_lookup
 
+    for flag, value in (
+        ("refuse_non_registry_sources", refuse_non_registry_sources),
+        ("refuse_non_registry_dependencies", refuse_non_registry_dependencies),
+    ):
+        if not isinstance(value, bool):
+            raise TypeError(f"{flag} must be a bool; got {type(value).__name__}")
+    hosts = _frozen_hosts(allowed_source_hosts)
     if min_release_age_hours is not None:
         if isinstance(min_release_age_hours, bool) or not isinstance(min_release_age_hours, int):
             raise TypeError(
@@ -3616,6 +3697,13 @@ def npm_oidc_publish_window_guard_defaults(
         _warn_malware_lookup_off(
             "release_time_lookup was given" if lookup is not None else "min_release_age_hours=None"
         )
+    reads_dependencies = refuse_non_registry_dependencies and isinstance(lookup, RegistryLookup)
+    if refuse_non_registry_dependencies and not reads_dependencies:
+        _warn_dependency_check_off(
+            "release_time_lookup is not a RegistryLookup"
+            if lookup is not None
+            else "min_release_age_hours=None"
+        )
     feed = load_malware_blast_snapshot() if include_malware_feed else MalwareBlastList()
     rescoped = rescoped_name_index(feed if match_rescoped else MalwareBlastList())
     pairs = blast_list if blast_list is not None else load_blast_list_from_2026_05_11() | feed.pairs
@@ -3642,6 +3730,9 @@ def npm_oidc_publish_window_guard_defaults(
         "malware_lookup": online,
         "unknown_malware_status": unknown_malware_status,
         "malware_snapshot_as_of": feed.as_of or None,
+        "refuse_non_registry_sources": refuse_non_registry_sources,
+        "refuse_non_registry_dependencies": reads_dependencies,
+        "allowed_source_hosts": hosts,
     }
     from .mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
 

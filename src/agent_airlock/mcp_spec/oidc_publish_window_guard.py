@@ -67,10 +67,32 @@ Honest scope
 - The guard is a **known-bad blast-list** denier, NOT a generic OIDC
   anomaly detector. The architectural fix is in npm's per-publish-
   review feature request (see postmortem "Remediation Guidance").
-- It matches exact releases only. A range (``^1.146.0``, ``>=2.6.2``)
-  that could resolve to a listed release is not resolved here, and a git
-  spec (``github:TanStack/router#v1.161.9``) or a tarball on any host but the
-  two registries is not read.
+- Its lists match exact releases only. A range (``^1.146.0``, ``>=2.6.2``) is judged by
+  the version the registry installs by default, and only where a release-time lookup
+  answers.
+- Non-registry sources (0.19.0) are refused, not read: with ``refuse_non_registry_sources``
+  a ``package`` or ``version`` that is a URL off the npm registry, a git spec (``git+``,
+  ``git://``, ``github:``, ``gitlab:``, ``bitbucket:``, ``gist:``, ``sourcehut:``,
+  scp-style ``git@host:``, npm's ``user/repo`` shorthand), another version-control URL
+  (``ssh://``, ``hg+``, ``svn+``, ``bzr+``), a network share, any other ``scheme:`` or a
+  PEP 508 direct reference (``name @ url``) is ``DENY_NON_REGISTRY_SOURCE`` unless its host
+  is in ``allowed_source_hosts``; a scheme written without ``//`` has no host to allow. A host Python and WHATWG parsers could read differently (a backslash,
+  ``%5c``, whitespace in the authority) is never on that list. A registry tarball URL is
+  still read by the lists. Local paths (``./``, ``../``, ``~``, ``/``, a drive letter,
+  ``file:`` with no host, ``link:``, ``workspace:``, ``exec:``) install nothing from the
+  network and are out of scope: a
+  ``package`` argument or a dependency naming one is admitted as before (an install
+  *command* naming one was already refused as uninspectable, 0.10.37).
+- Dependencies are read one hop deep (0.19.0, ``refuse_non_registry_dependencies``): the
+  ``dependencies``, ``optionalDependencies`` and ``peerDependencies`` of the npm version a
+  spec resolves to, from the packument the release-age lookup fetched, so a dependency that
+  is itself a registry package is not followed to its own dependencies. A manifest that
+  cannot be read (the registry did not answer, a removed version, a table of another shape)
+  follows ``unknown_release_age`` and is noted as "dependency check unavailable". A range or
+  tag is not resolved: the default version's manifest is judged, and when another release
+  the packument lists names a source outside the registry, the range's status is unknown
+  and follows ``unknown_release_age`` too. PyPI dependencies are not read: PyPI refuses an
+  upload whose ``Requires-Dist`` names a URL.
 - The fixture is a point-in-time snapshot. Operators must regenerate
   on new confirmed blast-list extensions; Sunday review surfaces
   this as a checklist item.
@@ -123,6 +145,13 @@ Primary sources
   (the malware lookup): https://osv.dev/vulnerability/MAL-2026-21078
 - MAL-2026-21163 (2026-12-06, GHSA-62pc-p5p9-w6h8), ``@superbased/observer-linux-arm64``
   1.40.0: https://osv.dev/vulnerability/MAL-2026-21163
+- MAL-2026-21623, ``connect-express-redis`` 1.0.1 (npm ``latest``), a ``git+https``
+  dependency carrying a token (the dependency check):
+  https://osv.dev/vulnerability/MAL-2026-21623
+- MAL-2026-21564, ``furukotest`` 4.7.0, a dependency served from a URL:
+  https://osv.dev/vulnerability/MAL-2026-21564
+- MAL-2026-21130, ``demo-pkg-e2e`` 1.0.0, a dependency served from a URL:
+  https://osv.dev/vulnerability/MAL-2026-21130
 """
 
 from __future__ import annotations
@@ -131,7 +160,7 @@ import enum
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from typing import Any, Literal, NamedTuple, TypeGuard
@@ -364,6 +393,8 @@ class _Resolved(NamedTuple):
 
     version: str | None
     published: datetime
+    dependencies: tuple[tuple[str, str], ...] | None = None
+    listed_sources: tuple[tuple[str, str, str], ...] | None = None
 
 
 #: One call's registry answers by ``(kind, name, version)``: what the registry said, None
@@ -413,6 +444,188 @@ def _is_registry_spec(spec: str, embedded: str | None) -> bool:
     return not (version.startswith(_NON_REGISTRY_PREFIXES) or "/" in version)
 
 
+#: Prefixes of a spec that installs from a git repository (npm-package-arg, pip's VCS URLs).
+_GIT_PREFIXES: tuple[str, ...] = (
+    "git+",
+    "git:",
+    "github:",
+    "gitlab:",
+    "bitbucket:",
+    "gist:",
+    "sourcehut:",
+)
+#: Hosts the git shorthands fetch from, as npm's hosted-git-info expands them.
+_GIT_SHORTHAND_HOSTS: Mapping[str, str] = {
+    "github:": "github.com",
+    "gitlab:": "gitlab.com",
+    "bitbucket:": "bitbucket.org",
+    "gist:": "gist.github.com",
+    "sourcehut:": "git.sr.ht",
+}
+#: Prefixes of a spec that names something on this machine: out of scope (0.19.0).
+_LOCAL_PREFIXES: tuple[str, ...] = (
+    "./",
+    "../",
+    ".\\",
+    "..\\",
+    "/",
+    "\\",
+    "~",
+    "file:",
+    "link:",
+    "workspace:",
+    "portal:",
+    "patch:",
+    "exec:",
+    "git+file:",
+)
+#: A Windows drive (``C:\\x``, ``c:x``): npm-package-arg reads any one letter and a colon as
+#: a file path, so a one-letter "scheme" is never a URL here.
+_DRIVE_PATH_RE = re.compile(r"[A-Za-z]:")
+#: Two separators first (``\\\\server\\share``, ``//server/share``) or a ``file:`` URL with a
+#: host: a network share, which a local-path reader fetches over the network (0.19.0).
+_NETWORK_SHARE_RE = re.compile(r"(?:[\\/]{2}|file:(?:[\\/]{2}))(?P<host>[^\\/?#]*)", re.IGNORECASE)
+#: A URL scheme (two characters at least: one letter is a drive) at the start of a spec.
+_SCHEME_RE = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]+):")
+#: Schemes of a spec that installs from a registry: npm aliases and pnpm catalogs.
+_REGISTRY_SCHEMES = frozenset({"npm", "catalog"})
+#: Schemes that fetch from version control: ``ssh``, ``*+ssh`` and pip's ``hg+`` / ``svn+``
+#: / ``bzr+`` (``git+`` and the hosted shorthands are ``_GIT_PREFIXES``).
+_VCS_SCHEME_RE = re.compile(r"(?:git|hg|svn|bzr)(?:\+.*)?|ssh|.+\+ssh")
+#: How many ``npm:`` / ``name@`` hops a spec may take before it is refused as unreadable.
+_SOURCE_DEPTH = 8
+#: A file name npm or pip installs from as a local archive.
+_ARCHIVE_NAME_RE = re.compile(r"[^/\\:@\s]+\.(?:tgz|tar\.gz|tar|whl|zip)", re.IGNORECASE)
+#: npm's GitHub shorthand, ``user/repo`` or ``user/repo#ref``.
+_GITHUB_SHORTHAND_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+(?:#\S*)?")
+#: scp-style git (``git@github.com:user/repo.git``).
+_SCP_GIT_RE = re.compile(r"[\w.~-]+@(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):(?!//)")
+#: The name before ``@`` in ``name@target`` (npm) or ``name [extras] @ target`` (PEP 508).
+_SOURCE_NAME_RE = re.compile(r"\s*(?P<name>@?[\w.~-]+(?:/[\w.~-]+)?)\s*(?:\[[^\]]*\])?\s*")
+#: The user information and query of a URL in a spec, withheld from every message. The
+#: user information runs to the last ``@`` before the path, as every URL parser reads it.
+_USERINFO_RE = re.compile(r"(?<=://)[^/?#\s]*@")
+#: The user of an scp-style git spec (``token@github.com:user/repo``), withheld too.
+_SCP_USER_RE = re.compile(r"(?<![\w.~-])[\w.~-]+@(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+:(?!//))")
+_QUERY_RE = re.compile(r"\?[^#\s]*")
+_SHOWN_CHARS = 200
+
+
+@dataclass(frozen=True)
+class _Source:
+    """Where a spec installs from when it is not a package registry (0.19.0)."""
+
+    what: str  # "a URL", "a git repository" or "a PEP 508 direct reference"
+    host: str  # lowercased; "" when it cannot be read the way every client reads it
+    shown: str  # the spec with user information and query withheld
+    name: str | None = None  # the package name before ``@``, when the spec has one
+
+
+def _shown(text: str) -> str:
+    """A spec as a message may quote it: user information and the query withheld, cut."""
+    shown = _USERINFO_RE.sub("***@", text.strip())
+    shown = _QUERY_RE.sub("?***", _SCP_USER_RE.sub("***@", shown))
+    return shown if len(shown) <= _SHOWN_CHARS else shown[: _SHOWN_CHARS - 3] + "..."
+
+
+def _url_host(url: str) -> str:
+    """The host of a URL in a spec, lowercased; "" when clients could read it differently.
+
+    Node's ``new URL()`` reads ``\\`` in an http(s) URL as ``/`` and Python does not, so
+    ``https://evil.test\\@allowed.test/`` names two hosts. An authority holding ``\\``,
+    ``%5c``, whitespace or a control character is unreadable, and never on an allowlist.
+    """
+    text = url.strip()
+    if any(ord(char) < 0x21 or ord(char) == 0x7F for char in text):
+        return ""
+    rest = text.split(":", 1)[1] if ":" in text else ""
+    if not rest.startswith("//"):
+        return ""
+    authority = re.split(r"[/?#]", rest[2:], maxsplit=1)[0]
+    if "\\" in authority or "%5c" in authority.lower():
+        return ""
+    try:
+        host = urlsplit(text).hostname or ""
+    except ValueError:
+        return ""
+    return host.rstrip(".").lower()
+
+
+def _is_local(text: str) -> bool:
+    lowered = text.lower()
+    return (
+        text in (".", "..")
+        or lowered.startswith(_LOCAL_PREFIXES)
+        or bool(_DRIVE_PATH_RE.match(text))
+        or bool(_ARCHIVE_NAME_RE.fullmatch(text))
+    )
+
+
+def _source_of(text: str, *, pypi: bool = False, _depth: int = 0) -> _Source | None:
+    """Where a package spec, a ``version`` field or a dependency spec installs from, when
+    that is not a package registry: a URL off the npm registry, a git or other version-control
+    repository, a network share, or (pip) a PEP 508 direct reference. None for a registry spec
+    (a name, a version, a range, a tag, an ``npm:`` alias to one, a registry tarball URL) and
+    for a local path (``./``, ``../``, ``~``, ``file:`` and the like), which installs nothing
+    from the network. Any other ``scheme:`` is a source, its host unread unless written
+    ``scheme://host``. ``pypi`` reads ``a/b`` as pip does, a directory, not npm's GitHub
+    shorthand. A spec more than ``_SOURCE_DEPTH`` aliases deep is a source on no host.
+    """
+    spec = text.strip()
+    if _depth > _SOURCE_DEPTH:
+        return _Source("a spec nested too deep to read", "", _shown(spec))
+    lowered = spec.lower()
+    if lowered.startswith("npm:"):  # an npm alias installs what follows it
+        return _source_of(spec[4:], _depth=_depth + 1)
+    share = _NETWORK_SHARE_RE.match(spec)
+    if share is not None and share.group("host").lower() not in ("", "localhost"):
+        return _Source("a network share", share.group("host").rstrip(".").lower(), _shown(spec))
+    if not spec or _is_local(spec):
+        return None
+    if lowered.startswith(_GIT_PREFIXES):
+        shorthand = next(
+            (h for p, h in _GIT_SHORTHAND_HOSTS.items() if lowered.startswith(p)), None
+        )
+        return _Source("a git repository", shorthand or _git_host(spec), _shown(spec))
+    if lowered.startswith(("http://", "https://")):
+        host = _url_host(spec)
+        return None if host in _NPM_REGISTRY_HOSTS else _Source("a URL", host, _shown(spec))
+    scp = _SCP_GIT_RE.match(spec)
+    if scp is not None:
+        return _Source("a git repository", scp.group("host").lower(), _shown(spec))
+    at = spec.find("@", 1)
+    if at > 0:
+        named = _SOURCE_NAME_RE.fullmatch(spec[:at])
+        if named is not None:
+            found = _source_of(spec[at + 1 :], pypi=pypi, _depth=_depth + 1)
+            if found is None:
+                return None
+            direct = pypi or spec[:at] != spec[:at].rstrip() or "[" in spec[:at]
+            what = "a PEP 508 direct reference" if direct else found.what
+            return _Source(what, found.host, _shown(spec), named.group("name"))
+    scheme = _SCHEME_RE.match(spec)
+    if scheme is not None:
+        name = scheme.group("scheme").lower()
+        if name in _REGISTRY_SCHEMES:
+            return None
+        if name == "jsr":
+            return _Source("another package registry", "npm.jsr.io", _shown(spec))
+        what = "a version-control repository" if _VCS_SCHEME_RE.fullmatch(name) else "a URL"
+        return _Source(what, _url_host(spec), _shown(spec))
+    if not pypi and _GITHUB_SHORTHAND_RE.fullmatch(spec):
+        return _Source("a git repository", "github.com", _shown(spec))
+    return None
+
+
+def _git_host(spec: str) -> str:
+    """The host a ``git+...`` / ``git://`` spec fetches from; "" when it cannot be read."""
+    url = spec[4:] if spec.lower().startswith("git+") else spec
+    scp = re.match(r"(?:ssh://)?[\w.~-]+@(?P<host>[A-Za-z0-9.-]+):(?!\d+/)", url)
+    if scp is not None and "://" not in url[: scp.start("host")]:
+        return scp.group("host").lower()
+    return _url_host(url)
+
+
 #: npm version fields that install the registry's default version (the ``latest`` tag).
 _NPM_DEFAULT_VERSIONS = frozenset({"latest", "*", "x", "X", ""})
 
@@ -442,6 +655,71 @@ def _exact_pypi_version(version: str) -> str | None:
     """``version`` when it names one PyPI release; None for a wildcard or anything else."""
     text = version.strip()
     return text if _PYPI_EXACT_VERSION_RE.fullmatch(text) and "*" not in text else None
+
+
+def _dependency_pairs(value: object) -> tuple[tuple[str, str], ...] | None:
+    """A release's dependencies as ``(name, spec)`` pairs, or None (unread) for any other
+    shape a lookup of the caller's own could hand back."""
+    if not isinstance(value, tuple):
+        return None
+    for pair in value:
+        if not (
+            isinstance(pair, tuple)
+            and len(pair) == 2
+            and isinstance(pair[0], str)
+            and isinstance(pair[1], str)
+        ):
+            return None
+    return value
+
+
+def source_host_entry(host: object) -> str:
+    """One ``allowed_source_hosts`` entry as the guard compares it: a host name, lowercased,
+    a trailing dot dropped (0.19.0).
+
+    Raises:
+        TypeError: ``host`` is not a str.
+        ValueError: it is empty or holds a port, path, user information, wildcard,
+            percent-escape or whitespace.
+    """
+    if not isinstance(host, str):
+        raise TypeError(f"allowed_source_hosts members must be str; got {host!r}")
+    folded = host.strip().rstrip(".").lower()
+    if (
+        not folded
+        or any(char in folded for char in "/@\\:*?#[]%")
+        or any(char.isspace() for char in folded)
+    ):
+        raise ValueError(f"allowed_source_hosts members must be host names; got {host!r}")
+    return folded
+
+
+def _listed_triples(value: object) -> tuple[tuple[str, str, str], ...] | None:
+    """A release's ``listed_sources`` as ``(version, name, spec)`` triples, or None (unread)
+    for any other shape a lookup of the caller's own could hand back."""
+    if not isinstance(value, tuple):
+        return None
+    for triple in value:
+        if not (
+            isinstance(triple, tuple)
+            and len(triple) == 3
+            and all(isinstance(part, str) for part in triple)
+        ):
+            return None
+    return value
+
+
+def _unread_note(unread: list[str]) -> str | None:
+    """The note for the manifests the dependency check could not read, if any."""
+    if not unread:
+        return None
+    return f"dependency check unavailable for {'; '.join(dict.fromkeys(unread))}"
+
+
+def _with_note(decision: OIDCPublishWindowDecision, note: str | None) -> OIDCPublishWindowDecision:
+    if note is None or note in decision.notes:
+        return decision
+    return replace(decision, notes=(*decision.notes, note))
 
 
 def _age_label(kind: str, name: str, version: str | None) -> str:
@@ -511,6 +789,14 @@ class OIDCPublishWindowVerdict(str, enum.Enum):
     # MAL-2026-21078), or, under ``unknown_malware_status="deny"``, its status is unknown.
     DENY_KNOWN_MALICIOUS_VERSION = "deny_known_malicious_version"
     DENY_MALWARE_STATUS_UNKNOWN = "deny_malware_status_unknown"
+    # A spec that installs from a URL off the npm registry, a git repository or a PEP 508
+    # direct reference, on a host ``allowed_source_hosts`` does not name (0.19.0,
+    # MAL-2026-21564's tarball URL).
+    DENY_NON_REGISTRY_SOURCE = "deny_non_registry_source"
+    # The npm manifest of the version a spec resolves to names such a dependency
+    # (0.19.0, MAL-2026-21623, MAL-2026-21564, MAL-2026-21130); or, under
+    # ``unknown_release_age="deny"``, the manifest could not be read.
+    DENY_NON_REGISTRY_DEPENDENCY = "deny_non_registry_dependency"
     # Arguments the guard cannot read: not a mapping, or a package / version / url that
     # is not text or a list of text (0.10.28).
     DENY_UNINSPECTABLE = "deny_uninspectable"
@@ -667,6 +953,10 @@ class OIDCPublishWindowGuard:
     _malware_lookup: MalwareLookup | None = None
     _unknown_malware_status: str = "allow"
     _malware_snapshot_as_of: str | None = None
+    # The non-registry checks' defaults (0.19.0); likewise set only when given.
+    _refuse_non_registry_sources: bool = False
+    _refuse_non_registry_dependencies: bool = False
+    _allowed_source_hosts: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -684,6 +974,9 @@ class OIDCPublishWindowGuard:
         malware_lookup: MalwareLookup | None = None,
         unknown_malware_status: Literal["allow", "deny"] = "allow",
         malware_snapshot_as_of: str | None = None,
+        refuse_non_registry_sources: bool = False,
+        refuse_non_registry_dependencies: bool = False,
+        allowed_source_hosts: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         if not isinstance(blast_list, frozenset):
@@ -774,6 +1067,9 @@ class OIDCPublishWindowGuard:
             min_release_age, release_time_lookup, unknown_release_age, release_age_allow, clock
         )
         self._init_malware_lookup(malware_lookup, unknown_malware_status, malware_snapshot_as_of)
+        self._init_sources(
+            refuse_non_registry_sources, refuse_non_registry_dependencies, allowed_source_hosts
+        )
         if self._bare_kinds and self._min_release_age is None:
             _warn_release_age_off(installs_from)
 
@@ -858,10 +1154,40 @@ class OIDCPublishWindowGuard:
         if as_of is not None:
             self._malware_snapshot_as_of = as_of
 
+    def _init_sources(self, sources: object, dependencies: object, hosts: object) -> None:
+        """Check and store the non-registry keywords (0.19.0)."""
+        for flag, value in (
+            ("refuse_non_registry_sources", sources),
+            ("refuse_non_registry_dependencies", dependencies),
+        ):
+            if not isinstance(value, bool):
+                raise TypeError(f"{flag} must be a bool; got {type(value).__name__}")
+        if dependencies and self._release_time_lookup is None:
+            raise ValueError(
+                "refuse_non_registry_dependencies needs release_time_lookup: the dependencies "
+                "are read from the registry's answer for the version a spec resolves to, which "
+                "registry_release_time_lookup() returns"
+            )
+        if not isinstance(hosts, frozenset):
+            raise TypeError(
+                f"allowed_source_hosts must be a frozenset[str]; got {type(hosts).__name__}"
+            )
+        normalised = {source_host_entry(host) for host in hosts}
+        if sources:
+            self._refuse_non_registry_sources = True
+        if dependencies:
+            self._refuse_non_registry_dependencies = True
+        if normalised:
+            self._allowed_source_hosts = frozenset(normalised)
+
     @property
     def _checks_releases(self) -> bool:
         """Whether specs are queued for the checks that read the registry's answer."""
-        return self._min_release_age is not None or self._malware_lookup is not None
+        return (
+            self._min_release_age is not None
+            or self._malware_lookup is not None
+            or self._refuse_non_registry_dependencies
+        )
 
     def evaluate(self, args: Mapping[str, Any] | None) -> OIDCPublishWindowDecision:
         """Decide whether the call args target a blast-list entry.
@@ -935,10 +1261,20 @@ class OIDCPublishWindowGuard:
         decision = self._malware_decision(queries, answers, notes)
         if decision is not None:
             return decision
+        # 4) The dependencies the resolved npm manifest names (0.19.0, MAL-2026-21623): a
+        #    hit refuses before the age check, so a young package reports its dependency.
+        unread: list[str] = []
+        decision = self._dependency_decision(queries, answers, unread)
+        if decision is not None:
+            return decision
         for query in queries:
             decision = self._release_age_decision(query, answers)
             if decision is not None:
-                return decision
+                # An unread manifest is reported beside the refusal that came first.
+                return _with_note(decision, _unread_note(unread))
+        decision = self._dependency_unknown(unread, notes)
+        if decision is not None:
+            return decision
 
         return self._allow("no blast-list pattern matched", tuple(notes))
 
@@ -962,7 +1298,10 @@ class OIDCPublishWindowGuard:
         # tarball: until 0.10.28 it was read as a name and matched nothing.
         remote = _spec_url(spec)
         if remote is not None:
-            return self._inspect_tarball_url(remote, aging)
+            decision = self._inspect_tarball_url(remote, aging)
+            if decision is not None:
+                return decision
+            return self._source_refusal([spec], kinds or _spec_kinds(spec), field_name)
         name, embedded = _split_spec(spec)
         candidates = ([embedded] if embedded else []) + versions
         dated = len(aging)  # queries before this spec's own
@@ -1000,6 +1339,12 @@ class OIDCPublishWindowGuard:
             rescoped = self._rescoped_entry(target)
             if rescoped is not None:
                 return self._deny_rescoped(target, rescoped, spec, requested, field_name)
+        # 1e) A git, URL or direct-reference source, in the spec or a version (0.19.0).
+        decision = self._source_refusal(
+            [spec, *versions], kinds or _spec_kinds(spec) or self._bare_kinds, field_name
+        )
+        if decision is not None:
+            return decision
         if self._checks_releases:
             tarballs_only = bool(versions) and not from_registry
             if embedded or not tarballs_only:
@@ -1247,13 +1592,18 @@ class OIDCPublishWindowGuard:
         if found is None:
             return None
         resolved: object = version
+        dependencies: tuple[tuple[str, str], ...] | None = None
+        listed: tuple[tuple[str, str, str], ...] | None = None
         if isinstance(found, RegistryRelease):
-            resolved, found = found.version, found.published
+            release = found
+            resolved, dependencies = release.version, _dependency_pairs(release.dependencies)
+            listed = _listed_triples(release.listed_sources)
+            found = release.published
         if not isinstance(found, datetime) or not isinstance(resolved, str | None):
             raise ReleaseTimeUnavailableError(kind, name, version, "not a datetime")
         if found.tzinfo is None:
             found = found.replace(tzinfo=UTC)
-        return _Resolved(resolved or None, found.astimezone(UTC))
+        return _Resolved(resolved or None, found.astimezone(UTC), dependencies, listed)
 
     def _now(self) -> datetime | None:
         now = self._clock() if self._clock is not None else datetime.now(UTC)
@@ -1524,6 +1874,166 @@ class OIDCPublishWindowGuard:
         """The advisory id kept for an entry's ``(ecosystem, name)``, or None."""
         kind = _kind(entry[0])
         return self._advisories.get((kind, _normalise_name(kind, entry[1])))
+
+    def _source_allowed(self, source: _Source) -> bool:
+        return bool(source.host) and source.host in self._allowed_source_hosts
+
+    def _source_refusal(
+        self, texts: list[str], kinds: tuple[str, ...] | None, field_name: str
+    ) -> OIDCPublishWindowDecision | None:
+        """Refuse a spec or version that installs from outside a registry (0.19.0)."""
+        if not self._refuse_non_registry_sources:
+            return None
+        pypi = kinds == ("pypi",)
+        for text in texts:
+            source = _source_of(text, pypi=pypi)
+            if source is None or self._source_allowed(source):
+                continue
+            where = source.host or "a host the guard cannot read"
+            logger.warning(
+                "oidc_publish_window_non_registry_source",
+                field=field_name,
+                source=source.shown,
+                kind=source.what,
+                host=source.host,
+            )
+            return OIDCPublishWindowDecision(
+                allowed=False,
+                verdict=OIDCPublishWindowVerdict.DENY_NON_REGISTRY_SOURCE,
+                detail=(
+                    f"{field_name} {source.shown!r} installs from {source.what} on {where}, "
+                    "not a package registry, so no list, release age or malware lookup can "
+                    "judge it; allowed_source_hosts names the hosts it may come from"
+                ),
+                matched_ecosystem=kinds[0] if kinds and len(kinds) == 1 else None,
+                matched_package=source.name,
+                matched_version=None,
+            )
+        return None
+
+    def _dependency_decision(
+        self, queries: list[_AgeQuery], answers: _Answers, unread: list[str]
+    ) -> OIDCPublishWindowDecision | None:
+        """Refuse a spec whose resolved npm manifest names a dependency from outside a
+        registry, one hop deep (0.19.0). A manifest that cannot be read goes in ``unread``,
+        judged after the age check by :meth:`_dependency_unknown`."""
+        if not self._refuse_non_registry_dependencies:
+            return None
+        for query in queries:
+            for kind, name, version in query.lookups:
+                if kind != "npm":
+                    continue  # PyPI refuses an upload with a direct-URL Requires-Dist
+                label = _age_label(kind, name, version)
+                try:
+                    answer = self._resolve(kind, name, version, answers)
+                except ReleaseTimeUnavailableError:
+                    unread.append(f"{label}: the registry's answer could not be read")
+                    continue
+                if answer is None:
+                    continue  # the registry does not list it: nothing would install
+                resolved = answer.version or version
+                if answer.dependencies is None:
+                    unread.append(
+                        f"{_age_label(kind, name, resolved)}: the registry lists its publish "
+                        "time but no manifest (a removed version, or a manifest of another shape)"
+                    )
+                    continue
+                for dependency, spec in answer.dependencies:
+                    source = _source_of(spec)
+                    if source is None or self._source_allowed(source):
+                        continue
+                    return self._deny_dependency(query, name, resolved, dependency, source)
+                if query.inexact:
+                    reason = self._range_unknown(name, answer.listed_sources)
+                    if reason is not None:
+                        unread.append(
+                            f"{query.requested!r} ({', '.join(query.inexact)} names a range or "
+                            f"tag the guard does not resolve, {reason})"
+                        )
+        return None
+
+    def _range_unknown(
+        self, name: str, listed: tuple[tuple[str, str, str], ...] | None
+    ) -> str | None:
+        """Why a range's dependencies are not known, when another release the registry lists
+        names a source outside it (or cannot be read); None when no listed release does."""
+        if listed is None:
+            return "and a release the registry lists has a manifest of another shape"
+        for version, dependency, spec in listed:
+            source = _source_of(spec)
+            if source is None or self._source_allowed(source):
+                continue
+            where = source.host or "a host the guard cannot read"
+            return (
+                f"and {name}@{version}, a release the registry lists, depends on "
+                f"{dependency!r} from {source.what} on {where}"
+            )
+        return None
+
+    @staticmethod
+    def _deny_dependency(
+        query: _AgeQuery, name: str, resolved: str | None, dependency: str, source: _Source
+    ) -> OIDCPublishWindowDecision:
+        where = source.host or "a host the guard cannot read"
+        release = f"{name}@{resolved}" if resolved else name
+        if query.inexact:
+            resolution = (
+                f" ({query.requested!r} names a range or tag, and {release} is the registry's "
+                "default version)"
+            )
+        else:
+            resolution = (
+                f" ({query.requested!r} resolves to it)" if query.requested != release else ""
+            )
+        logger.warning(
+            "oidc_publish_window_non_registry_dependency",
+            package=name,
+            version=resolved,
+            dependency=dependency,
+            source=source.shown,
+            host=source.host,
+            requested=_shown(query.requested),
+        )
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY,
+            detail=(
+                f"{release}{resolution} depends on {dependency!r}, which installs from "
+                f"{source.what} on {where}: {source.shown}; allowed_source_hosts names the "
+                "hosts a dependency may come from"
+            ),
+            matched_ecosystem="npm",
+            matched_package=name,
+            matched_version=resolved,
+        )
+
+    def _dependency_unknown(
+        self, unread: list[str], notes: list[str]
+    ) -> OIDCPublishWindowDecision | None:
+        """A manifest the dependency check could not read: refused under
+        ``unknown_release_age="deny"``, noted under ``"allow"``."""
+        note = _unread_note(unread)
+        if note is None:
+            return None
+        logger.warning(
+            "oidc_publish_window_dependency_check_unavailable",
+            note=note,
+            unknown_release_age=self._unknown_release_age,
+        )
+        if self._unknown_release_age == "allow":
+            notes.append(note)
+            return None
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY,
+            detail=(
+                f"{note}, and the policy refuses what it cannot check (unknown_release_age='deny')"
+            ),
+            matched_ecosystem="npm",
+            matched_package=None,
+            matched_version=None,
+            notes=(note,),
+        )
 
     def _inspect_tarball_url(
         self, url: str, aging: list[_AgeQuery] | None = None
