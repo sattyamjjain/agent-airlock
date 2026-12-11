@@ -6,7 +6,7 @@
 # (https://conda-forge.org/docs/how-to/basics/noarch/).
 context:
   name: agent-airlock
-  version: "0.18.1"
+  version: "0.18.2"
 
 package:
   name: ${{ name }}
@@ -14,7 +14,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/${{ name[0] }}/${{ name }}/agent_airlock-${{ version }}.tar.gz
-  sha256: f59d1c897e1ded0019aad54be30cee1b7117fd380d1327329c938e65b477b4c6
+  sha256: 3e632bc684faf198c7c84e1e1f74b5bc2e0a13e9976d9c9bea52dc4ea324f863
 
 build:
   number: 0

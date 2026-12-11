@@ -2,7 +2,7 @@
 
 `packaging/homebrew/agent-airlock.rb` is the formula published in the project's tap,
 [sattyamjjain/homebrew-tap](https://github.com/sattyamjjain/homebrew-tap) (since
-9 December 2026, at 0.18.1). homebrew-core does not carry agent-airlock.
+9 December 2026; at 0.18.2 since 11 December). homebrew-core does not carry agent-airlock.
 
 ```console
 $ brew install sattyamjjain/tap/agent-airlock
@@ -30,13 +30,21 @@ depends_on "python@3.15"
 pypi_packages exclude_packages: "pydantic"
 ```
 
-The closure pip resolves for agent-airlock 0.17.0 and 0.18.0 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
+The closure pip resolves for agent-airlock 0.17.0 to 0.18.2 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
 annotated-types, typing-extensions and typing-inspection, which are exactly the pydantic
 formula's own packages; with `exclude_packages: "pydantic"`, `brew update-python-resources`
 has no resource block left to generate. Installing an extra (`[mcp]`, `[crypto]`, ...)
 into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
+
+On 11 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.18.2 from the tap:
+`brew upgrade` built it from the sdist in 26 seconds, pydantic was imported from the
+pydantic formula's prefix, and `brew test`, `brew audit --strict --formula` and `brew style`
+passed. After the formula was pushed to the tap and `brew update` left the local tap at
+GitHub's `main`, `brew uninstall` and `brew install sattyamjjain/tap/agent-airlock`
+installed it again, `brew test` passed, and the installed package reported `__version__`
+0.18.2.
 
 On 9 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.18.1 from the local tap:
 `brew install --build-from-source`, `brew test`, `brew audit --strict --formula` and
@@ -51,11 +59,11 @@ invalid file), and `brew audit --strict` reported nothing. pydantic was imported
 pydantic formula's prefix, not the virtualenv. The tap was then removed. 0.17.0 passed the
 same checks on 8 December 2026 (Homebrew 7.0.19, 37 seconds).
 
-`brew update-python-resources` has not been run on this formula. On 8 December it refused
-because 0.17.0 had been on PyPI for under a day (it resolves with pip's
+`brew update-python-resources --print-only` first ran on 11 December 2026, for 0.18.2 a
+day after its upload, and printed no resource block, as the closure above predicts. Before
+that it had not run: on 8 December it refused because 0.17.0 had been on PyPI for under a day (it resolves with pip's
 `--uploaded-prior-to=P1D`); on 9 December Homebrew 7.0.20 refused to load a formula from a
-local tap that had not been marked trusted (`brew trust`). The closure above is from pip's
-own report.
+local tap that had not been marked trusted (`brew trust`).
 
 `tests/test_packaging_0_18_0.py` holds the formula to the release: its URL, version and
 sha256 must be the PyPI sdist's, and the conda-forge recipe must build the same sdist.
@@ -68,4 +76,6 @@ Move `url` and `sha256` to the new sdist (PyPI's JSON API,
 no resource block), and `brew test`. Then copy the formula to `Formula/agent-airlock.rb`
 in sattyamjjain/homebrew-tap. The tap carries the workflows `brew tap-new` generates:
 `brew test-bot` on pushes to `main` and on pull requests, a manual bottle-publishing
-workflow, and a daily `brew bump` run.
+workflow, and a daily `brew bump` run (`--open-pr`). That run leaves a release alone for its
+first day on PyPI: on 10 December 2026 it reported 0.18.2 as "in release cooldown", and the
+formula was moved by hand the next day.
