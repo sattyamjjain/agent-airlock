@@ -5892,6 +5892,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quarantine
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -5908,6 +5926,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#who-did-it-and-the-record-it-leaves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who did it, and the record it leaves
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -7209,6 +7257,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#who-did-it-and-the-record-it-leaves" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who did it, and the record it leaves
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -7232,14 +7299,39 @@
 (OWASP ASI10, rogue agents). Between the kill switch, which stops everything, and a run's
 halt latch, which a run trips from inside: an operator, an alert or an anomaly detector
 marks a subject, and every guarded call that matches is refused on its next call.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>add<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"40 refunds in 5 minutes"</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>list<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>release<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span><span class="nb">export</span><span class="w"> </span><span class="nv">AIRLOCK_AUDIT_LOG_PATH</span><span class="o">=</span>/var/log/airlock/audit.jsonl
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>add<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"40 refunds in 5 minutes"</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>list<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>release<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"refunds reconciled"</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span><span class="nb">history</span><span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot
 </code></pre></div>
 <p><code>add</code> takes one of <code>--agent</code>, <code>--session</code> or <code>--tool</code>, a <code>--reason</code>, and an optional
-<code>--ttl</code> in seconds after which the quarantine lifts by itself. <code>list --json</code> prints the
-active ones as JSON. Exit codes: 0 done, 1 nothing to release, 2 bad input or a store that
-cannot be read.</p>
+<code>--ttl</code> in seconds after which the quarantine lifts by itself. <code>release</code> takes the same
+subject and an optional <code>--reason</code>; releasing an entry whose ttl already ran out releases
+nothing. <code>list --json</code> prints the active ones as JSON. Exit codes: 0 done, 1 nothing to
+release, 2 bad input, a store that cannot be read, or an audit log that cannot be written.</p>
+<h2 id="who-did-it-and-the-record-it-leaves">Who did it, and the record it leaves<a class="headerlink" href="#who-did-it-and-the-record-it-leaves" title="Permanent link">&para;</a></h2>
+<p>Since 0.18.3 <code>add</code> and <code>release</code> record who ran them: the name given with <code>--by</code>, else the
+login name of the account that ran the command. Airlock does not authenticate that name;
+it records what it was told, so restrict who can write the store file if the name has to
+mean something.</p>
+<p>Each <code>add</code> and <code>release</code> appends one record to the audit log named by <code>--audit-log</code>, or by
+<code>AIRLOCK_AUDIT_LOG_PATH</code> when the flag is left out, the same log your guarded calls write
+to. The record's <code>tool_name</code> is <code>airlock quarantine</code>, <code>blocked</code> is false, <code>agent_id</code> or
+<code>session_id</code> is the subject when it is an agent or a session, and <code>guard_note</code> holds the
+<code>action</code> (<code>add</code> or <code>release</code>), <code>kind</code>, <code>value</code>, <code>reason</code>, <code>by</code>, <code>at</code> and, for a quarantine
+with a ttl, <code>until</code>. When the log cannot be appended to, the command exits 2 and leaves the
+store as it was. If the record still fails after the store changed (a full disk), the
+command says so on stderr and exits 2, and the store's history has the action. With no audit log named, the command says so on stderr and the action is
+recorded in the store's history only. <code>airlock audit summarize</code> counts these records under
+the tool <code>airlock quarantine</code>.</p>
+<p>The store keeps every <code>add</code> and <code>release</code> after the quarantine is lifted. <code>history</code> prints
+them oldest first, for one subject when you name one; <code>history --json</code> prints them as JSON.
+A quarantine whose ttl ran out has no <code>release</code> entry. A store written by 0.17.0 to 0.18.2
+gains the new column and history table the first time a 0.18.3 process that can write the
+file opens it, and its history starts there. A guarded process that may only read the file still reads an older
+store and refuses its quarantined calls; until an operator's command upgrades the file,
+those refusals' notes carry no <code>by</code>.</p>
 <p>The store is a SQLite file. Attach the guard that reads it, in a policy file or in Python:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">[[guards]]</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">preset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"quarantine_defaults"</span>
@@ -7250,7 +7342,10 @@ cannot be read.</p>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">store</span><span class="o">.</span><span class="n">quarantine</span><span class="p">(</span><span class="s2">"agent"</span><span class="p">,</span> <span class="s2">"billing-bot"</span><span class="p">,</span> <span class="n">reason</span><span class="o">=</span><span class="s2">"anomaly"</span><span class="p">,</span> <span class="n">ttl_seconds</span><span class="o">=</span><span class="mi">3600</span><span class="p">)</span>
 </code></pre></div>
 <p>A refused call reads "quarantined; a person must release it", is not retryable, and is
-audited with rule <code>quarantine:quarantined</code>. Unlike other call guards it is enforced under
+audited with rule <code>quarantine:quarantined</code>. Its audit record's <code>guard_note</code> names the
+entry that refused it: <code>kind</code>, <code>value</code>, <code>reason</code>, <code>by</code>, <code>since</code> and, with a ttl, <code>until</code>
+(each value cut to 200 characters). The agent's own message does not carry the reason or
+the name; they are for the operator. Unlike other call guards it is enforced under
 a policy's <code>enforcement = "shadow"</code> too, since a quarantine is containment, like the kill
 switch; only a binding of its own with <code>mode = "shadow"</code> records it instead.</p>
 <p>The <a href="../../compliance/rbi-mrm-suspension/">suspension drill</a> tests a quarantine end to end:

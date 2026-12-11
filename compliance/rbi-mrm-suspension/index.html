@@ -7347,20 +7347,28 @@ challenge, such as red-teaming, that includes "testing the effectiveness of over
 suspension, or deactivation mechanisms".</p>
 <p>For tool calls that go through Airlock,
 <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/doors/test_suspension_drill.py"><code>tests/doors/test_suspension_drill.py</code></a>
-is a test of that kind. It uses what already ships: the <a href="../../cli/quarantine/">quarantine</a> for
-one agent, run or tool, and the <a href="../../cli/kill-switch/">kill switch</a> for every agent in a
-process. CI runs it on every pull request.</p>
+is a test of that kind. It uses the <a href="../../cli/quarantine/">quarantine</a> for one agent, run or
+tool, and the <a href="../../cli/kill-switch/">kill switch</a> for every agent in a process. CI runs it
+on every pull request.</p>
 <h2 id="what-the-test-shows">What the test shows<a class="headerlink" href="#what-the-test-shows" title="Permanent link">&para;</a></h2>
 <p>Through <code>@Airlock</code>, the decision engine behind <code>airlock check</code> and <code>airlock serve</code>,
 <code>airlock check</code> itself and the Claude Code hook:</p>
 <ol>
 <li>An agent's tool call is allowed.</li>
-<li>An operator suspends the agent with <code>airlock quarantine add</code>.</li>
+<li>An operator suspends the agent with <code>airlock quarantine add</code>. The command writes its own
+   record to the same audit log: action <code>add</code>, the agent id, the reason, the operator's name
+   and the time.</li>
 <li>The agent's next call is refused. The audit log records the refusal with <code>block_reason</code>
    <code>guard_denied</code>, rule <code>quarantine:quarantined</code>, the agent id, the time and the message the
-   agent saw, which tells it to stop and not retry. Under <code>@Airlock</code> the hash-chained
-   decision log records the same refusal, and the chain verifies.</li>
-<li>After <code>airlock quarantine release</code> the agent's calls are allowed again.</li>
+   agent saw, which tells it to stop and not retry. The same record's <code>guard_note</code> gives the
+   operator's reason and name and when the suspension began, so one record says the call
+   was refused because the agent was suspended, by whom and why. The agent's message
+   carries neither. Under <code>@Airlock</code> the hash-chained decision log records the same
+   refusal with the same note, and the chain verifies.</li>
+<li>The operator lifts the suspension with <code>airlock quarantine release</code>, which writes a
+   record of its own (action <code>release</code>, the operator's name and reason), and the agent's
+   calls are allowed again. The quarantine store keeps the suspension and its release in
+   its history (<code>airlock quarantine history</code>).</li>
 </ol>
 <p>Nothing restarts between the steps: the guard reads the quarantine store on every call.</p>
 <p>The test also shows that suspending one session through the hook refuses that session's
@@ -7378,18 +7386,20 @@ change is our suggestion. With the guard in your policy file (as
 <code>airlock.check/v1</code> request (<a href="../../doors/decision-api/">decision API</a>), the drill is five
 commands:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>check<span class="w"> </span>--policy<span class="w"> </span>policy.toml<span class="w"> </span>--agent-id<span class="w"> </span>billing-bot<span class="w"> </span>--input<span class="w"> </span>refund.json<span class="w">   </span><span class="c1"># exit 0: allow</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>add<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"suspension drill"</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>add<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"suspension drill"</span><span class="w"> </span>--audit-log<span class="w"> </span>audit.jsonl
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">$ </span>airlock<span class="w"> </span>check<span class="w"> </span>--policy<span class="w"> </span>policy.toml<span class="w"> </span>--agent-id<span class="w"> </span>billing-bot<span class="w"> </span>--input<span class="w"> </span>refund.json<span class="w">   </span><span class="c1"># exit 1: deny, quarantine:quarantined</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>release<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">$ </span>airlock<span class="w"> </span>quarantine<span class="w"> </span>release<span class="w"> </span>--store<span class="w"> </span>/var/lib/airlock/q.sqlite<span class="w"> </span>--agent<span class="w"> </span>billing-bot<span class="w"> </span>--reason<span class="w"> </span><span class="s2">"drill over"</span><span class="w"> </span>--audit-log<span class="w"> </span>audit.jsonl
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">$ </span>airlock<span class="w"> </span>check<span class="w"> </span>--policy<span class="w"> </span>policy.toml<span class="w"> </span>--agent-id<span class="w"> </span>billing-bot<span class="w"> </span>--input<span class="w"> </span>refund.json<span class="w">   </span><span class="c1"># exit 0: allow</span>
 </code></pre></div>
+<p>Point <code>--audit-log</code> at the file the policy's <code>[airlock] audit_log_path</code> names, and the five
+records of the drill land in one log, in order.</p>
 <h2 id="what-it-does-not-show">What it does not show<a class="headerlink" href="#what-it-does-not-show" title="Permanent link">&para;</a></h2>
 <ul>
-<li><code>airlock quarantine add</code> and <code>release</code> write no audit record of their own. The store keeps
-  the reason and the time while a quarantine is active and deletes the row on release, so
-  keep your own record of who suspended an agent, when and why.</li>
-<li>A quarantine refusal's audit record names the rule, not the operator's reason. The reason
-  goes to the structured log line (<code>airlock_guard_block</code>) and to <code>on_blocked</code>.</li>
+<li>The operator's name is the one given with <code>--by</code>, or the login name of the account that
+  ran the command. Airlock records it and does not authenticate it.</li>
+<li>An <code>add</code> or <code>release</code> run with no audit log (no <code>--audit-log</code>, no
+  <code>AIRLOCK_AUDIT_LOG_PATH</code>) is recorded in the store's history only, and the command says
+  so on stderr. A quarantine that ends because its ttl ran out has no <code>release</code> record.</li>
 <li><code>airlock serve</code> and <code>airlock hook</code> install no kill-switch listener. For coding-agent
   hooks, suspension means the quarantine store.</li>
 <li>Calls that do not go through Airlock are not suspended.</li>

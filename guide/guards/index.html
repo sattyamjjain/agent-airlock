@@ -7445,6 +7445,11 @@ the tool receives the same objects.</p>
 says what to change and never which pattern matched. <code>detail</code> goes to the log and the
 <code>on_blocked</code> callback only. <code>rule</code> names which of the guard's rules refused; it joins the
 audit and decision records as <code>rule_id</code> = <code>&lt;binding id&gt;:&lt;rule&gt;</code>.</p>
+<p>A refusal can also carry <code>note</code> (since 0.18.3): string keys and values, given as a mapping,
+that the refusal's audit record and decision entry keep as <code>guard_note</code>, each cut to 200
+characters. The model never reads it. Keep argument values out of it, since the record
+stores it as given. The quarantine guard uses it to record which entry refused the call,
+with the operator's reason and name.</p>
 <h2 id="bindings">Bindings<a class="headerlink" href="#bindings" title="Permanent link">&para;</a></h2>
 <p><code>GuardBinding(guard, id=..., tools=..., mode=...)</code> attaches a guard:</p>
 <table>
