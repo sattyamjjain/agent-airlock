@@ -238,13 +238,12 @@ def _agents_sdk() -> Any:
     """The OpenAI Agents SDK module (``agents``), imported on first use.
 
     Raises:
-        ImportError: openai-agents is not installed, or ``agents`` is some other package.
+        ImportError: openai-agents is not installed, is 1.0 or later (:mod:`._agents_sdk`),
+            or ``agents`` is some other package.
     """
-    import importlib.util
+    from ._agents_sdk import agents_sdk
 
-    if importlib.util.find_spec("agents") is None:
-        raise ImportError("openai-agents is required: pip install openai-agents")
-    sdk = importlib.import_module("agents")
+    sdk = agents_sdk()
     missing = [
         name
         for name in ("InputGuardrail", "OutputGuardrail", "GuardrailFunctionOutput")
@@ -253,7 +252,7 @@ def _agents_sdk() -> Any:
     if missing:
         raise ImportError(
             f"the installed `agents` package has no {', '.join(missing)}; "
-            "openai-agents is required: pip install openai-agents"
+            "openai-agents is required: pip install 'agent-airlock[openai-agents]'"
         )
     return sdk
 

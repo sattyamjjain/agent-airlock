@@ -34,7 +34,9 @@ read case-folded with a `.exe`, `.cmd`, `.bat`, `.com` or `.ps1` suffix and trai
 dropped, so `NPX.CMD` is `npx`. Under `--container` it is the command given to the image. The
 check is the
 [publish-window guard](../policies/npm-oidc-publish-window-guard.md): the malware lists, the
-OSV malware lookup for the version the spec resolves to, and the seven-day release age.
+OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
+preset's defaults) a package from a URL or git repository, or whose npm manifest names a
+dependency from one, refused.
 
 ```text
 $ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2

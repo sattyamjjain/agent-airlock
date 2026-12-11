@@ -6,6 +6,26 @@ tools, and ending a run Airlock halted. Each tool is still guarded by its own `@
 (`@function_tool` over `@Airlock`, as in [Compatibility](../COMPATIBILITY.md)). It was
 read against openai-agents v0.24.0, and imports the SDK only when you call it.
 
+## Supported versions
+
+```bash
+pip install "agent-airlock[openai-agents]"   # openai-agents>=0.24.0,<1.0
+```
+
+The adapters support openai-agents 0.x, which installs the `agents` package. openai-agents
+1.0 moved the SDK to `openai_agents` and kept the 0.x API under `openai_agents.classic`, so
+with a 1.x installed, pre-releases included, every helper on this page raises:
+
+```text
+ImportError: agent-airlock supports openai-agents 0.x; 1.x moved the SDK to openai_agents
+(v0 API under openai_agents.classic). Install 'openai-agents<1.0'.
+```
+
+`agent_airlock.integrations._agents_sdk` makes that check for both this module and
+`openai_guardrails`, before anything is imported. Without the SDK the same helpers raise an
+`ImportError` that names the extra. CI's `integrations` job installs the extra and runs the
+SDK tests against the newest 0.x release.
+
 ## Approvals from the state being resumed
 
 An escalated tool runs only once a human approved that exact call. In the SDK a run that

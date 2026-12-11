@@ -264,6 +264,32 @@ preset, and
   (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or
   replace `malware_lookup.osv_malware_lookup` and `release_age.registry_release_time_lookup`,
   which the preset imports when called.
+- **Non-registry sources and dependencies** (0.19.0, MAL-2026-21623, MAL-2026-21564,
+  MAL-2026-21130). `_source_of(text, pypi=)` is the one classifier: a URL off the npm
+  registry, a git spec, scp-style `git@host:`, npm's `user/repo` shorthand (not under pip,
+  where it is a directory), a network share, any other `scheme:` (`_SCHEME_RE`, two
+  letters at least: one is a drive; `npm` and `catalog` are registry schemes) or a PEP 508
+  direct reference. It recurses through `npm:` and `name@` at most `_SOURCE_DEPTH` hops,
+  past which a spec is a source on no host: never let it raise. The host is read only where
+  Python and WHATWG agree (`_url_host`: `\`, `%5c`, whitespace or a control character leave
+  it "", never allowlisted) and user information and the query withheld from `shown`. Local
+  paths and registry specs are None. `_judge_spec` refuses a source after the lists (step
+  1e, `_source_refusal`), a non-registry tarball URL included. The dependency check reads
+  `RegistryRelease.dependencies` (npm only, filled by `release_age._npm_release` from the
+  packument it already fetched, None when the manifest is missing or of another shape) through
+  `_Resolved`, in `_dependency_decision` after `_malware_decision` and before the age check;
+  an unread manifest is judged by `_dependency_unknown` after the age check and noted on an
+  age refusal (`_with_note`). A range or tag (`_AgeQuery.inexact`) is not resolved: after the
+  default version, `_range_unknown` reads `RegistryRelease.listed_sources` (every listed
+  release's specs holding `:/\#@`, which no registry range spells) and puts the range in
+  `unread` when one is a source. `source_host_entry` is the one host check, the guard's and
+  the preset's. The three settings are class attributes set on the instance only
+  when given, as the malware ones are. The preset turns the dependency check on only with a
+  `RegistryLookup` (`oidc_publish_window_dependency_check_off` once per process otherwise),
+  since a plain lookup carries no manifest and would refuse every call under `deny`. Tests:
+  `tests/mcp_spec/test_non_registry_sources_0_19_0.py`, answered from
+  `tests/fixtures/malware/non_registry_packuments_2026_12_11.json`, whose embedded token is the
+  fake `x-token` (keep it so: a refreshed recording replaces userinfo before it is printed).
 - **The backslash-quote rule is in both stdio checks** (0.19.0, GHSA-m6qr-m48x-3xhh):
   `StdioCommandInjectionGuard` (`DENY_BACKSLASH_QUOTE`, after batch expansion) and
   `validate_stdio_command` (rule `backslash_quote`, after the metachar scan) each keep their

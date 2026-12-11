@@ -195,8 +195,13 @@ vaccination in `../vaccine.py`; neither imports from here.
   does both in a module-level `_check_sdk`, shared with `wrap_tools`). `langchain` differs:
   one entry point returns the tool unwrapped when `langchain_core` is missing, another
   raises `ImportError`. So do the adapters that wrap no tool: `google_adk_plugin` raises
-  `GoogleADKMissingError`, while `openai_agents`, `openai_guardrails` and `langgraph`, which
-  have no extra, raise a plain `ImportError` when a helper runs without the SDK.
+  `GoogleADKMissingError`, and `langgraph`, which has no extra, raises a plain `ImportError`
+  when a helper runs without the SDK. `openai_agents` and `openai_guardrails` read the SDK
+  only through `_agents_sdk.agents_sdk()` / `agents_module()` (0.19.0, the
+  `[openai-agents]` extra, `openai-agents>=0.24.0,<1.0`): a missing SDK, an installed 1.x
+  (pre-releases included; 1.0 moved the package to `openai_agents`) or an unreadable version
+  is a plain `ImportError` naming what to install, raised before anything is imported. A new
+  import of `agents` goes through that module too.
 - **`claude_auto_memory`'s signing key has a 32-byte floor** (0.11.0): `AIRLOCK_MEMORY_HMAC_KEY`
   shorter than 32 bytes, UTF-8 encoded, raises `MemoryProvenanceError` with a `reason` naming the
   floor, never the key; until then any non-empty value signed and verified entries.

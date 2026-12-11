@@ -209,6 +209,24 @@ agent = Agent(
 )
 ```
 
+### Versions
+
+Install `agent-airlock[openai-agents]`, which pins `openai-agents>=0.24.0,<1.0`. The
+adapters in `agent_airlock.integrations.openai_agents` and `openai_guardrails` refuse an
+installed openai-agents 1.x with an `ImportError` (1.0 moved the SDK to `openai_agents`;
+details in [the integration page](integrations/openai-agents.md#supported-versions)).
+
+`@function_tool` over `@Airlock`, as above, works the same on any version: Airlock does not
+import the SDK for it. Two places in Airlock still name the 0.x package `agents` without
+importing it, and would need a change for 1.x:
+
+- `agent_airlock._arg_walk._FRAMEWORK_DISTRIBUTIONS` maps `agents` to the `openai-agents`
+  distribution, so the value gates skip the SDK's own run-context objects (`RunContextWrapper`,
+  `ToolContext`) passed to a guarded tool. Under 1.x those classes live in `openai_agents`,
+  so the gates would walk them like any other argument.
+- `agent_airlock.vaccine.FRAMEWORK_DECORATORS["openai"]` lists `agents.function_tool`, the
+  decorator `vaccinate("openai")` patches. Under 1.x there is nothing at that path to patch.
+
 ### Handoff Pattern
 
 ```python

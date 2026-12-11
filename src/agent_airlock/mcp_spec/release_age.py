@@ -30,7 +30,11 @@ Since 0.19.0 :func:`registry_release_time_lookup` returns a :class:`RegistryLook
 it is a :data:`ReleaseTimeLookup` as before; its :meth:`RegistryLookup.release` reads the
 same answer for the version it resolved as well (:class:`RegistryRelease`). The guard asks it
 once per spec, so the release-age check and the malware lookup
-(:mod:`agent_airlock.mcp_spec.malware_lookup`) judge the same version from one request.
+(:mod:`agent_airlock.mcp_spec.malware_lookup`) judge the same version from one request. For
+npm the answer also carries that version's ``dependencies``, ``optionalDependencies`` and
+``peerDependencies`` (:attr:`RegistryRelease.dependencies`), read from the same packument, so
+the guard's non-registry dependency check (MAL-2026-21623) costs no second request. PyPI's are
+not read: PyPI refuses an upload whose ``Requires-Dist`` names a direct URL.
 
 Nothing in this module touches the network unless a caller builds
 :func:`registry_release_time_lookup` and calls what it returns.
@@ -94,10 +98,21 @@ class RegistryRelease:
         version: The exact version: the one asked for, or the one the registry installs by
             default (npm's ``dist-tags.latest``, PyPI's ``info.version``) when none was.
         published: When it was published, an aware UTC time.
+        dependencies: ``(name, spec)`` for each entry of the version's ``dependencies``,
+            ``optionalDependencies`` and ``peerDependencies`` (npm, 0.19.0), in that order;
+            None when they were not read (PyPI) or the manifest could not be read (no entry
+            for the version, or a table or entry of another shape).
+        listed_sources: ``(version, name, spec)`` for each dependency spec, in any release
+            the packument lists, that a registry range or tag cannot spell (it holds ``:``,
+            ``/``, ``\\``, ``#`` or ``@``), first release first (npm, 0.19.0): what a range may
+            install that the default version does not show. None when not read (PyPI) or a
+            listed manifest is of another shape.
     """
 
     version: str
     published: datetime
+    dependencies: tuple[tuple[str, str], ...] | None = None
+    listed_sources: tuple[tuple[str, str, str], ...] | None = None
 
 
 class ReleaseTimeUnavailableError(AirlockError):
@@ -191,6 +206,59 @@ def _read_time(text: object) -> datetime:
     return parsed
 
 
+#: The manifest tables whose entries npm installs beside a package (0.19.0).
+_DEPENDENCY_TABLES = ("dependencies", "optionalDependencies", "peerDependencies")
+
+
+def _npm_dependencies(document: dict[str, Any], version: str) -> tuple[tuple[str, str], ...] | None:
+    """The dependency specs of ``version``'s manifest in a packument, or None when the
+    manifest is missing or of another shape (an unknown, never an empty list)."""
+    versions = document.get("versions")
+    manifest = versions.get(version) if isinstance(versions, dict) else None
+    if not isinstance(manifest, dict):
+        return None
+    found: list[tuple[str, str]] = []
+    for table_name in _DEPENDENCY_TABLES:
+        table = manifest.get(table_name)
+        if table is None:
+            continue
+        if not isinstance(table, dict):
+            return None
+        for name, spec in table.items():
+            if not isinstance(name, str) or not isinstance(spec, str):
+                return None
+            found.append((name, spec))
+    return tuple(found)
+
+
+#: A character no registry range or dist-tag holds: a spec with one may name a source.
+_SOURCE_MARK = re.compile(r"[:/\\#@]")
+
+
+def _npm_listed_sources(document: dict[str, Any]) -> tuple[tuple[str, str, str], ...] | None:
+    """Every listed release's dependency specs that may name a source outside the registry,
+    once each by ``(name, spec)``, or None when a listed manifest is of another shape."""
+    versions = document.get("versions")
+    if not isinstance(versions, dict):
+        return None
+    found: dict[tuple[str, str], str] = {}
+    for version, manifest in versions.items():
+        if not isinstance(version, str) or not isinstance(manifest, dict):
+            return None
+        for table_name in _DEPENDENCY_TABLES:
+            table = manifest.get(table_name)
+            if table is None:
+                continue
+            if not isinstance(table, dict):
+                return None
+            for name, spec in table.items():
+                if not isinstance(name, str) or not isinstance(spec, str):
+                    return None
+                if _SOURCE_MARK.search(spec):
+                    found.setdefault((name, spec), version)
+    return tuple((version, name, spec) for (name, spec), version in found.items())
+
+
 def _npm_release(
     fetch: RegistryOpener, timeout: float, name: str, version: str | None
 ) -> RegistryRelease | None:
@@ -208,7 +276,12 @@ def _npm_release(
             raise ValueError("package document names no latest version")
     elif version not in times:
         return None
-    return RegistryRelease(version, _read_time(times.get(version)))
+    return RegistryRelease(
+        version,
+        _read_time(times.get(version)),
+        _npm_dependencies(document, version),
+        _npm_listed_sources(document),
+    )
 
 
 def _pypi_release(
