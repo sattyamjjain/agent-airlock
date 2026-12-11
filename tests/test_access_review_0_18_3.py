@@ -473,7 +473,8 @@ class TestTheCommand:
         assert code == 0
         assert out.startswith("# Agent access review")
         assert SCOPE_NOTE in out
-        assert "## billing-bot" in out
+        assert "## Agent `billing-bot`" in out
+        assert "| Time windows | none |" in out
         assert "| Unused grants | `issue_refund`, `send_email` |" in out
         assert "| Refused | `drop_*` (1), `tool_not_allowed` (1) |" in out
         assert "| Last review | never recorded |" in out
@@ -503,6 +504,7 @@ class TestTheCommand:
         )
         assert "`x\\|y` (1)" in text
         assert "m\\|n: line break" in text
+        assert "## Agent `a\\|b`" in text
 
     def test_json_is_deterministic(self, setup: tuple[Path, Path]) -> None:
         policy, audit = setup
@@ -544,3 +546,83 @@ class TestTheCommand:
         record_review(Review("billing-bot", datetime.now(UTC), "asha"), audit_log=audit)
         summary = summarize_audit_log(audit)
         assert summary["by_tool"][REVIEW_TOOL] == {"allowed": 1, "blocked": 0}
+
+
+class TestReviewFindings:
+    """An independent review of this PR found these; each is pinned here."""
+
+    def test_a_lone_surrogate_in_the_log_does_not_crash_the_report(self, tmp_path: Path) -> None:
+        audit = tmp_path / "audit.jsonl"
+        audit.write_text(
+            '{"timestamp": "2026-12-01T00:00:00+00:00", "tool_name": "\\ud800", '
+            '"blocked": false, "agent_id": "a"}\n',
+            encoding="utf-8",
+        )
+        for fmt in ("json", "markdown"):
+            out = tmp_path / f"report.{fmt}"
+            code, _, err = _run(
+                ["report", "--log", str(audit), "--format", fmt, "--output", str(out)]
+            )
+            assert code == 0, err
+            text = out.read_text(encoding="utf-8")
+            assert "\\ud800" in text
+        assert json.loads((tmp_path / "report.json").read_text())["agents"][0]["used"] == {
+            "\ud800": 1
+        }
+
+    def test_an_empty_agent_is_a_usage_error(self, tmp_path: Path) -> None:
+        audit = tmp_path / "audit.jsonl"
+        code, _, err = _run(["record", "--agent", " ", "--by", "asha", "--audit-log", str(audit)])
+        assert code == 2 and "--agent is empty" in err
+        assert not audit.exists()
+
+    def test_an_unwritable_decision_log_writes_nothing(self, tmp_path: Path) -> None:
+        audit = tmp_path / "audit.jsonl"
+        decisions = tmp_path / "decisions.jsonl"
+        assert (
+            _run(["record", "--agent", "a", "--by", "x", "--decision-log", str(decisions)])[0] == 0
+        )
+        decisions.chmod(0o400)
+        try:
+            code, _, err = _run(
+                ["record", "--agent", "a", "--by", "asha", "--decision-log", str(decisions)]
+                + ["--audit-log", str(audit)]
+            )
+        finally:
+            decisions.chmod(0o600)
+        assert code == 2 and "nothing recorded" in err
+        assert "asha" not in audit.read_text(encoding="utf-8")
+        assert len(DecisionLog(decisions).records()) == 1
+
+    def test_reviewer_text_is_shown_not_rendered(self, tmp_path: Path) -> None:
+        audit = tmp_path / "audit.jsonl"
+        note = "[x](https://example.invalid) <img src=x onerror=alert(1)> **bold** # h"
+        record_review(Review("a", datetime.now(UTC), "<b>m</b>", note=note), audit_log=audit)
+        text = render_markdown(build_access_review(audit))
+        assert "\\[x\\](https://example.invalid)" in text
+        assert "&lt;img src=x onerror=alert(1)&gt;" in text
+        assert "\\*\\*bold\\*\\*" in text
+        assert "&lt;b&gt;m&lt;/b&gt;" in text
+        assert "<img" not in text and "<b>" not in text
+
+    def test_time_windows_are_listed_in_markdown(self, tmp_path: Path) -> None:
+        audit = tmp_path / "audit.jsonl"
+        audit.write_text("# header\n", encoding="utf-8")
+        policy = SecurityPolicy(
+            allowed_tools=["pay"], default_deny=True, time_restrictions={"pay": "09:00-17:00"}
+        )
+        text = render_markdown(build_access_review(audit, policy=policy))
+        assert "| Time windows | `pay` (09:00-17:00) |" in text
+
+    def test_a_timestamp_before_year_one_in_utc_is_malformed_not_a_crash(
+        self, tmp_path: Path
+    ) -> None:
+        # Pre-existing in audit_summary.parse_timestamp: astimezone raised OverflowError, so
+        # airlock audit summarize crashed on this line too.
+        audit = tmp_path / "audit.jsonl"
+        audit.write_text(
+            '{"timestamp": "0001-01-01T00:00:00+05:00", "tool_name": "t", "blocked": false}\n',
+            encoding="utf-8",
+        )
+        assert build_access_review(audit)["malformed_lines"] == 1
+        assert summarize_audit_log(audit)["malformed_lines"] == 1

@@ -118,7 +118,9 @@ reviewer, the note and the report's SHA-256. An edit to the review, or to any en
 it, breaks the chain, and the report then refuses to read reviews from that log.
 
 `record` needs at least one of the two logs. It checks that each one it was given can be
-written, and that the decision log verifies, before it writes anything.
+written, and that the decision log verifies, before it writes anything. It writes the
+decision log first. If the audit log still fails after that, the command says so and exits
+2, and the decision log keeps the review: check both logs before recording it again.
 
 ## What it does not show
 

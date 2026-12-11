@@ -374,9 +374,10 @@ def record_review(
     audit_log: str | Path | None = None,
     decision_log: DecisionLog | None = None,
 ) -> None:
-    """Record ``review``: an audit record in ``audit_log`` and a ``review`` entry in
-    ``decision_log``, each when given. The audit record is written by hand rather than
-    through ``AuditLogger.log``, which logs a failed write and carries on.
+    """Record ``review``: a ``review`` entry in ``decision_log``, then an audit record in
+    ``audit_log``, each when given. The audit record is written by hand rather than
+    through ``AuditLogger.log``, which logs a failed write and carries on. When the second
+    write fails, the first stays: the caller says so.
 
     Raises:
         ValueError: Neither log is given, or the review names no agent or reviewer.
@@ -394,20 +395,6 @@ def record_review(
         note=review.note[:_NOTE_CHARS],
         report_sha256=review.report_sha256,
     )
-    if audit_log is not None:
-        from .audit import AuditLogger, AuditRecord
-
-        AuditLogger(str(audit_log))  # creates the log with its header, or reports it cannot
-        record = AuditRecord(
-            timestamp=review.at.isoformat(),
-            tool_name=REVIEW_TOOL,
-            blocked=False,
-            agent_id=review.agent_id,
-            result_type="None",
-            guard_note=review.fields(),
-        )
-        with open(audit_log, "a", encoding="utf-8") as log:
-            log.write(record.to_json() + "\n")
     if decision_log is not None:
         details: dict[str, object] = {"entry": "access_review", "by": review.by}
         if review.note:
@@ -423,6 +410,20 @@ def record_review(
             ts=review.at.isoformat(),
             details=details,
         )
+    if audit_log is not None:
+        from .audit import AuditLogger, AuditRecord
+
+        AuditLogger(str(audit_log))  # creates the log with its header, or reports it cannot
+        record = AuditRecord(
+            timestamp=review.at.isoformat(),
+            tool_name=REVIEW_TOOL,
+            blocked=False,
+            agent_id=review.agent_id,
+            result_type="None",
+            guard_note=review.fields(),
+        )
+        with open(audit_log, "a", encoding="utf-8") as log:
+            log.write(record.to_json() + "\n")
 
 
 def file_sha256(path: str | Path) -> str:
@@ -438,6 +439,20 @@ def _cell(value: Any) -> str:
     """``value`` for a markdown table cell: pipes escaped, line breaks flattened."""
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+#: Markdown and HTML that free text (a reviewer's name or note) must not turn into links,
+#: emphasis, headings or tags.
+_MARKDOWN = str.maketrans(
+    {c: "\\" + c for c in "\\`*_[]#!~"}
+    | {"<": "&lt;", ">": "&gt;", "&": "&amp;", "|": "\\|", "\r": " ", "\n": " "}
+)
+
+
+def _plain(value: Any) -> str:
+    """Free text for a markdown table cell: shown as written, never as markup."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return text.translate(_MARKDOWN)
 
 
 def _name(value: Any) -> str:
@@ -466,7 +481,8 @@ def _granted_lines(granted: Mapping[str, Any]) -> list[str]:
         ("Roles required", _names(granted["roles_required"])),
         ("Capabilities granted", _names(granted["capabilities_granted"])),
         ("Capabilities denied", _names(granted["capabilities_denied"])),
-        ("Rate limits", _counts(granted["rate_limits"]) if granted["rate_limits"] else "none"),
+        ("Rate limits", _counts(granted["rate_limits"])),
+        ("Time windows", _counts(granted["time_restrictions"])),
         (
             "Standing grants",
             _names(g["tool"] for g in granted["standing_grants"]),
@@ -482,9 +498,9 @@ def _agent_lines(agent: Mapping[str, Any]) -> list[str]:
     if review is None:
         last = "never recorded"
     else:
-        last = f"{review['at']} by {_cell(review['by'])}"
+        last = f"{_plain(review['at'])} by {_plain(review['by'])}"
         if review["note"]:
-            last += f": {_cell(review['note'])}"
+            last += f": {_plain(review['note'])}"
     refused = ", ".join(
         f"{_name(r['rule'] or r['block_reason'])} ({r['count']})" for r in agent["refused"]
     )
@@ -508,7 +524,7 @@ def _agent_lines(agent: Mapping[str, Any]) -> list[str]:
         ("Used but not granted", listed(agent["used_not_granted"])),
         ("Last review", last),
     ]
-    return [f"## {_cell(agent['agent_id'])}", "", "| | |", "| --- | --- |"] + [
+    return [f"## Agent {_name(agent['agent_id'])}", "", "| | |", "| --- | --- |"] + [
         f"| {k} | {v} |" for k, v in rows
     ]
 
@@ -521,7 +537,7 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         [
             "# Agent access review",
             "",
-            f"Audit log: `{report['audit_log']}`. Window: {span}. "
+            f"Audit log: {_name(report['audit_log'])}. Window: {_plain(span)}. "
             f"Generated {report['generated_at']}. Malformed lines skipped: "
             f"{report['malformed_lines']}.",
             "",
@@ -532,9 +548,9 @@ def render_markdown(report: Mapping[str, Any]) -> str:
     if policy is None:
         blocks.append(["No policy file was given, so grants are not listed or compared."])
     else:
-        source = f"Policy: `{policy['path']}`" if policy.get("path") else "Policy"
+        source = f"Policy: {_name(policy['path'])}" if policy.get("path") else "Policy"
         if policy.get("sha256"):
-            source += f" (sha256 `{policy['sha256']}`)"
+            source += f" (sha256 {_name(policy['sha256'])})"
         blocks.append([source + ". The same grants apply to every agent below.", ""])
         blocks[-1].extend(_granted_lines(policy["granted"]))
     decision = report.get("decision_log")
@@ -542,9 +558,9 @@ def render_markdown(report: Mapping[str, Any]) -> str:
         state = (
             f"chain verified, {decision['record_count']} entries"
             if decision["ok"]
-            else f"chain FAILS at seq {decision['first_bad_seq']}: {decision['detail']}"
+            else f"chain FAILS at seq {decision['first_bad_seq']}: {_plain(decision['detail'])}"
         )
-        blocks.append([f"Decision log: `{decision['path']}`: {state}."])
+        blocks.append([f"Decision log: {_name(decision['path'])}: {state}."])
     if not report["agents"]:
         blocks.append(["No agent made a call in the window."])
     blocks.extend(_agent_lines(agent) for agent in report["agents"])

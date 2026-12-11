@@ -16,7 +16,8 @@ Exit codes for ``report``: 0 written (and the decision log, when given, verifies
 decision log does not verify (the report is still written, without its reviews); 2 bad
 arguments, or an input or output that cannot be read or written. For ``record``: 0
 recorded; 2 bad arguments, a log that cannot be written or a decision log that does not
-verify (nothing is written then).
+verify (nothing is written then). Both logs are checked before either is written; the
+decision log is written first, so if the audit log still fails, the decision log has it.
 """
 
 from __future__ import annotations
@@ -113,6 +114,9 @@ def _cmd_report(args: argparse.Namespace) -> int:
         text = render_markdown(report)
     else:
         text = json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    # An audit line may carry an escaped lone surrogate ("\\ud800"), which UTF-8 cannot
+    # encode: write it as that escape rather than fail.
+    text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     if args.output:
         try:
             Path(args.output).write_text(text, encoding="utf-8")
@@ -137,6 +141,8 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
     by = args.by if args.by is not None else _login_name()
     try:
+        if not args.agent.strip():
+            raise _UsageError("--agent is empty")
         if not by:
             raise _UsageError("no login name to record; say who reviewed with --by")
         if not args.audit_log and not args.decision_log:
@@ -152,7 +158,12 @@ def _cmd_record(args: argparse.Namespace) -> int:
             AuditLogger(args.audit_log)  # creates the log with its header if it can
             with open(args.audit_log, "a", encoding="utf-8"):
                 pass
-        decision = DecisionLog(args.decision_log, checkpoint_key=key) if args.decision_log else None
+        decision = None
+        if args.decision_log:
+            decision = DecisionLog(args.decision_log, checkpoint_key=key)  # verifies the chain
+            Path(args.decision_log).parent.mkdir(parents=True, exist_ok=True)
+            with open(args.decision_log, "a", encoding="utf-8"):
+                pass
     except _UsageError as exc:
         print(f"{_PROG} record: {exc}", file=sys.stderr)
         return 2
@@ -167,11 +178,19 @@ def _cmd_record(args: argparse.Namespace) -> int:
         report_sha256=digest,
     )
     try:
-        record_review(review, audit_log=args.audit_log or None, decision_log=decision)
-    except (OSError, DecisionLogError) as exc:
+        if decision is not None:
+            record_review(review, decision_log=decision)
+    except (OSError, ValueError, DecisionLogError) as exc:
+        print(f"{_PROG} record: nothing recorded: {exc}", file=sys.stderr)
+        return 2
+    try:
+        if args.audit_log:
+            record_review(review, audit_log=args.audit_log)
+    except (OSError, ValueError) as exc:
+        kept = "the decision log has it" if decision is not None else "nothing was recorded"
         print(
-            f"{_PROG} record: the review was not fully recorded ({exc}); "
-            "check both logs before recording it again",
+            f"{_PROG} record: the audit record was not written ({exc}); {kept}. "
+            "Check both logs before recording it again",
             file=sys.stderr,
         )
         return 2
