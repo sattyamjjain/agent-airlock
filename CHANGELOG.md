@@ -11,6 +11,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.19.0] - 2026-12-11
+
+Supply-chain checks at the install call: a live malware lookup for the version a package
+spec resolves to, and refusals for packages and dependencies from outside a registry.
+`airlock run` checks the package a server command fetches before it starts the server.
+
+### Security
+
+- `OIDCPublishWindowGuard` asks a malware lookup about the exact version each package spec
+  resolves to, so a version flagged after the shipped snapshot is refused at the install call
+  (`DENY_KNOWN_MALICIOUS_VERSION`). The preset wires the OSV query API by default
+  (`malware_lookup="off"` opts out). `gate-local-mcp` 1.19.2 (MAL-2026-21078) and
+  `@superbased/observer-linux-arm64` 1.40.0 (MAL-2026-21163) were admitted before: neither
+  was in the 2026-11-20 snapshot and both were older than seven days.
+- The publish-window preset refuses what installs from outside a registry: a spec or version
+  from a URL off the npm registry, a git or other version-control repository, a network
+  share, any other scheme or a PEP 508 direct reference (`DENY_NON_REGISTRY_SOURCE`), and an
+  npm version whose manifest names such a dependency in `dependencies`,
+  `optionalDependencies` or `peerDependencies` (`DENY_NON_REGISTRY_DEPENDENCY`), one hop
+  deep, read from the packument the release-age check already fetched. MAL-2026-21623
+  (`connect-express-redis` 1.0.1), MAL-2026-21564 (`furukotest` 4.7.0) and MAL-2026-21130
+  (`demo-pkg-e2e` 1.0.0) were admitted on 0.18.0, and so were `npm install <url>`,
+  `npm install github:...` and `pip install git+...`. The refusal names the dependency, its
+  spec with user information and the query withheld, and the resolved version.
+- `airlock run` checks the package the server command fetches (`npx`, `npm exec`,
+  `pnpm dlx`, `yarn dlx`, `bunx`, `bun x`, `uvx`, `pipx run`, `uv tool run`,
+  `uv run --with`, through wrappers such as `env`) before it starts the server, with every
+  publish-window guard the policy binds or the preset's, and refuses with the guard's
+  verdict. `--no-package-check` skips it.
+- `StdioCommandInjectionGuard` and `validate_stdio_command` refuse an argument with a
+  backslash right before a double quote when the command runs through `cmd.exe` (any host)
+  or on Windows (`windows=`), and a trailing backslash for a batch target: cross-spawn split
+  such arguments into others (GHSA-m6qr-m48x-3xhh, CVE-2026-137198). On Windows a command
+  whose name ends in neither `.exe` nor `.com` counts as running through `cmd.exe`.
+- The `[pydantic-ai]` extra keeps the floor of 2.80.0 set in 0.18.3 (GHSA-h696-j8vf-685g,
+  CVE-2026-148142), so the 0.19 line starts with it.
+
+### Added
+
+- `agent_airlock.mcp_spec.malware_lookup` (`osv_malware_lookup`, `MalwareLookup`); the
+  guard's `malware_lookup`, `unknown_malware_status` and `malware_snapshot_as_of`; the
+  verdicts `DENY_KNOWN_MALICIOUS_VERSION`, `DENY_MALWARE_STATUS_UNKNOWN` and
+  `DENY_BACKSLASH_QUOTE`; `airlock run --no-package-check`.
+- `OIDCPublishWindowGuard(refuse_non_registry_sources=, refuse_non_registry_dependencies=,
+  allowed_source_hosts=)` and the verdicts `DENY_NON_REGISTRY_SOURCE` and
+  `DENY_NON_REGISTRY_DEPENDENCY`; `npm_oidc_publish_window_guard_defaults()` takes the same
+  three keywords and turns both checks on. An `allowed_source_hosts` entry is a host name:
+  a port, path, user information, wildcard or whitespace raises `ValueError`.
+- `RegistryRelease.dependencies` (the npm version's dependency specs) and
+  `RegistryRelease.listed_sources` (every listed release's specs that may name a source),
+  from the same registry request.
+- An admitted call's guard notes reach its audit record and decision entry as `guard_note`.
+- An `[openai-agents]` extra (`openai-agents>=0.24.0,<1.0`, in `[all]`).
+- Real-SDK tests for `wrap_langchain_tool` and a LangGraph `ToolNode` in a compiled
+  `StateGraph`, in CI's `langchain` row.
+
+### Changed
+
+- A range or dist-tag in a package spec has the registry's default version checked and its
+  own malware status recorded as unknown (a note, or `DENY_MALWARE_STATUS_UNKNOWN` under
+  `unknown_malware_status="deny"`). For the dependency check, a range is not resolved
+  either: the default version's manifest is judged, and when another release the registry
+  lists names a dependency from outside it, the range follows `unknown_release_age`
+  (refused under the preset's `"deny"`, a note under `"allow"`). Pin an exact version to
+  have only its own manifest read.
+- A manifest the dependency check cannot read follows `unknown_release_age`: under the
+  preset's `"deny"` an unreachable registry's refusal now carries a `dependency check
+  unavailable` note, and with the age check off it is refused.
+- An installed openai-agents 1.x is refused by the OpenAI Agents adapters with an
+  `ImportError` naming `openai-agents<1.0`; 1.0 moved the SDK to `openai_agents`.
+
+### CVE triage
+
+- CVE-2026-137198 (cross-spawn, GHSA-m6qr-m48x-3xhh): in scope, fixture
+  `tests/cves/test_cve_2026_137198_cross_spawn_backslash_quote.py`.
+
 ## [0.18.3] - 2026-12-11
 
 A security floor for the PydanticAI extra, git remotes in the shell policy, quarantine and
