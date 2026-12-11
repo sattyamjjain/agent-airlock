@@ -21,7 +21,12 @@ external toolset) is named in a warning, not guarded.
 pip install "agent-airlock[pydantic-ai]"
 ```
 
-The extra pins `pydantic-ai>=2.53.0,<3.0` since 0.12.1: 2.53.0 is the first release that
+The extra requires `pydantic-ai>=2.80.0,<3.0` since 0.18.3. 2.80.0 fixes
+[CVE-2026-148142](https://nvd.nist.gov/vuln/detail/CVE-2026-148142) (GHSA-h696-j8vf-685g):
+from 2.57.0 to 2.79.0, a value added to an MCP App tool's arguments in a capability hook
+(`before_tool_execute`, `wrap_tool_execute`) or a `WrapperToolset` reached the chat
+frontend as the tool's input. Airlock's own run toolset passes each call's arguments
+through unchanged. From 0.12.1 to 0.18.2 the floor was 2.53.0, the first release that
 fixes all ten pydantic-ai and pydantic-ai-slim advisories PYSEC-2026-4275 to -4291, two of
 which have no 1.x fix. The adapter itself still works with 1.88.0 or later (the release
 that introduced the `output_validate` hook, PR pydantic/pydantic-ai#4859) if you install

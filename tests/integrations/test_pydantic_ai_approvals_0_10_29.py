@@ -345,6 +345,32 @@ class TestRejectedToolCalls:
         assert run_toolset(toolset, tracker=None) is toolset
 
 
+class _RecordingToolset:
+    def __init__(self) -> None:
+        self.received: list[Any] = []
+
+    async def call_tool(self, name: str, tool_args: Any, ctx: Any, tool: Any) -> Any:
+        self.received.append(tool_args)
+        return "ok"
+
+
+class TestTheRunToolsetAddsNoArguments:
+    """CVE-2026-148142 / GHSA-h696-j8vf-685g: pydantic-ai 2.57.0 to 2.79.0 sent arguments
+    a ``WrapperToolset`` added to the chat frontend. Airlock's run toolset is one, so it
+    passes the arguments object on unchanged (0.18.3). The real ``WrapperToolset`` is
+    checked in ``real_sdk/test_pydantic_ai.py``; this runs against the stand-in base."""
+
+    def test_the_wrapped_toolset_gets_the_same_arguments_object(self) -> None:
+        inner = _RecordingToolset()
+        toolset = run_toolset(inner, tracker=None)
+        tool_args = {"path": "notes.txt"}
+        ctx = _RunContext("call-1", approved=False)
+        assert asyncio.run(toolset.call_tool("read_file", tool_args, ctx, None)) == "ok"
+        assert len(inner.received) == 1
+        assert inner.received[0] is tool_args
+        assert tool_args == {"path": "notes.txt"}
+
+
 def _one_call_per_hour(tool: str) -> SecurityPolicy:
     return SecurityPolicy(rate_limits={tool: "1/hour"})
 

@@ -41,8 +41,10 @@ renamed one.
 Optional dep
 ------------
 ``pip install "agent-airlock[pydantic-ai]"`` pulls
-``pydantic-ai>=2.53.0,<3.0`` (0.12.1): 2.53.0 is the first release that fixes
-the ten pydantic-ai / pydantic-ai-slim advisories PYSEC-2026-4275 to -4291.
+``pydantic-ai>=2.80.0,<3.0`` (0.18.3): 2.80.0 fixes CVE-2026-148142 /
+GHSA-h696-j8vf-685g (an MCP App's tool input carried arguments added by a hook or a
+``WrapperToolset`` to the chat frontend, 2.57.0 to 2.79.0). The floor was 2.53.0 from
+0.12.1, the first release that fixes PYSEC-2026-4275 to -4291.
 The adapter itself still binds to v1.88.0 or later, which introduced the
 ``output_validate`` / ``output_process`` hooks (2.x has ``output_validator``
 instead), if you install pydantic-ai yourself; older versions raise :class:`PydanticAIMissingError` with a "needs
@@ -85,6 +87,7 @@ SUPPORTED_PYDANTIC_AI_VERSIONS: tuple[str, ...] = (
     "2.43.0",
     "2.63.0",
     "2.71.0",
+    "2.80.0",
 )
 """PydanticAI versions this adapter has been smoke-tested against.
 
@@ -117,6 +120,11 @@ wrote one audit record per call.
 **2.71.0 is verified by the real-SDK tests CI's ``integrations`` job runs (0.15.0,
 ``tests/integrations/real_sdk/test_pydantic_ai.py``)**: tools refused under a
 ``TestModel`` run, and the 2.x output sanitiser masking text and structured output.
+
+**2.80.0 is verified by the same real-SDK tests (0.18.3).** Since 0.18.3 the
+``[pydantic-ai]`` extra installs nothing below 2.80.0, the release that fixes
+CVE-2026-148142 / GHSA-h696-j8vf-685g. The older entries stay because they record what
+was verified; the adapter still runs on them if you install pydantic-ai yourself.
 """
 
 _INSTALL_HINT = (

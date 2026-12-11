@@ -100,3 +100,41 @@ class TestTools:
         _wrap(agent, SecurityPolicy(allowed_tools=["lookup"], default_deny=True))
         agent.run_sync("hi")
         assert len(ran) == 1
+
+
+class _Recording:
+    """A wrapped toolset that keeps what each ``call_tool`` received."""
+
+    def __init__(self) -> None:
+        self.received: list[object] = []
+
+    async def call_tool(self, name: str, tool_args: object, ctx: object, tool: object) -> str:
+        self.received.append(tool_args)
+        return "ok"
+
+
+class TestRunToolsetAddsNoArguments:
+    """CVE-2026-148142 / GHSA-h696-j8vf-685g (fixed in pydantic-ai 2.80.0).
+
+    From 2.57.0 to 2.79.0 a value that a capability hook or a ``WrapperToolset`` added to
+    an MCP App tool's arguments reached the chat frontend as the tool's input. Airlock puts
+    its own ``WrapperToolset`` subclass around every toolset it wraps, so it must hand the
+    arguments on as it got them: the same object, with no key added.
+    """
+
+    def test_the_wrapped_toolset_gets_the_same_arguments_object(self) -> None:
+        import asyncio
+
+        from pydantic_ai.toolsets import WrapperToolset
+
+        from agent_airlock.integrations.pydantic_ai_approvals import run_toolset
+
+        inner = _Recording()
+        toolset = run_toolset(inner, tracker=None)
+        assert isinstance(toolset, WrapperToolset)
+        tool_args = {"path": "notes.txt"}
+        result = asyncio.run(toolset.call_tool("read_file", tool_args, object(), object()))
+        assert result == "ok"
+        assert len(inner.received) == 1
+        assert inner.received[0] is tool_args
+        assert tool_args == {"path": "notes.txt"}
