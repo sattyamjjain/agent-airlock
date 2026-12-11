@@ -4775,6 +4775,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-137198" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-137198
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-19591" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8565,6 +8576,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-137198" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-137198
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-19591" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9243,6 +9265,12 @@ catalog and the tests stay in lockstep.</p>
 <td>SurrealDB's MCP server lets an escaped backtick close a quoted identifier</td>
 <td>8.2 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N, CWE-89</td>
 <td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-137198">CVE-2026-137198</a></td>
+<td>cross-spawn splits a Windows argument at backslashes before a quote</td>
+<td>8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88</td>
+<td>Strong</td>
 </tr>
 <tr>
 <td><a href="#cve-2026-19591">CVE-2026-19591</a></td>
@@ -10572,6 +10600,41 @@ identifier field by default and <code>target</code> has to be named. Partial, be
 (<code>person:john</code>), which those tools also take, is not a name to the guard: a tool that
 needs one declares its own shape. A second-defence fixture, not a new guard.</p>
 <p><a id="cve-2026-134293"></a></p>
+<h3 id="cve-2026-137198">CVE-2026-137198<a class="headerlink" href="#cve-2026-137198" title="Permanent link">&para;</a></h3>
+<p><strong>cross-spawn splits a Windows argument at backslashes before a quote</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 8.3 (HIGH) — CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:N/VC:N/VI:H/VA:L/SC:N/SI:N/SA:N, CWE-88</li>
+<li><strong>Airlock fit:</strong> strong</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-137198">https://nvd.nist.gov/vuln/detail/CVE-2026-137198</a></li>
+<li><strong>Advisory:</strong> <a href="https://github.com/advisories/GHSA-m6qr-m48x-3xhh">https://github.com/advisories/GHSA-m6qr-m48x-3xhh</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_137198_cross_spawn_backslash_quote.py"><code>tests/cves/test_cve_2026_137198_cross_spawn_backslash_quote.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>On Windows a program gets one command-line string and splits it into
+arguments itself. When cross-spawn runs a command through <code>cmd.exe</code> it
+quotes each argument and has to double the backslashes before a double
+quote or the end of the argument. 7.0.4 doubled none of them, and 7.0.5,
+7.0.6 and 6.0.6 added one backslash per run, so an argument with two or more
+backslashes before a quote, or at its end, escaped its closing quote: it
+split into extra arguments (<code>spawn.sync('foo.cmd', ['x\\" --evil'])</code>
+reached <code>foo</code> as <code>x\</code> and <code>--evil</code>) or swallowed the ones after it
+(<code>C:\some\dir\\</code>). Every npm cmd-shim in <code>node_modules/.bin</code> runs
+through <code>cmd.exe</code>. Fixed in cross-spawn 7.1.0 and 6.0.7.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p>The defect is in the launcher's quoting, which Airlock never sees; what it
+sees is the argv the launcher is handed. Since 0.19.0
+<code>StdioCommandInjectionGuard</code> and <code>validate_stdio_command</code> refuse an
+element with one or more backslashes right before a double quote when the
+command is a <code>.cmd</code> / <code>.bat</code> file or <code>cmd</code> (on any host), or when they
+evaluate for Windows (<code>windows=True</code>; <code>None</code> means a Windows host). For a
+batch target an element that ends in a backslash is refused too, and on Windows
+a command whose name ends in neither <code>.exe</code> nor <code>.com</code> is a batch target:
+cross-spawn resolves <code>npx</code> to <code>npx.cmd</code> and runs it through <code>cmd.exe</code>. A launcher
+that quotes correctly gets a refusal it did not need, and that is the cost:
+whether the launcher in between is a patched cross-spawn is not something an
+argv check can know. Other platforms are not affected, and a POSIX host
+evaluating a non-batch command it runs itself keeps admitting the argument.</p>
+<p><a id="cve-2026-137198"></a></p>
 <h3 id="cve-2026-19591">CVE-2026-19591<a class="headerlink" href="#cve-2026-19591" title="Permanent link">&para;</a></h3>
 <p><strong>Codex command-safety parser disagreed with PowerShell about <code>--%</code></strong></p>
 <ul>

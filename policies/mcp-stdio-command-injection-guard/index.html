@@ -3669,6 +3669,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#backslashes-and-quotes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backslashes and quotes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#extending-the-metachar-set" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7452,6 +7463,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#backslashes-and-quotes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Backslashes and quotes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#extending-the-metachar-set" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7533,8 +7555,22 @@ an injection path. The guard denies on:</p>
    can build a metacharacter the scan never saw. A lone <code>%</code> (<code>100%</code>,
    <code>50% off</code>) is text. cross-spawn's CVE-2026-137199 is Windows batch-file
    injection; its advisory body was not read, so this check is not claimed
-   to match it. The command is read by the name it is given: a bare <code>npx</code>
-   that Windows resolves to <code>npx.cmd</code> is not recognised.</li>
+   to match it. When the guard evaluates for Windows (<code>windows=True</code>, or
+   <code>None</code> on a Windows host) any command whose name ends in neither <code>.exe</code>
+   nor <code>.com</code> counts as a batch file too: Node's cross-spawn runs every other
+   command, a bare <code>npx</code> resolved to <code>npx.cmd</code> included, through <code>cmd.exe</code>
+   (0.19.0). A door that decides for a Windows host from another machine
+   sets <code>windows=True</code>.</li>
+<li><strong>A backslash right before a double quote</strong> (since 0.19.0,
+   <a href="https://github.com/advisories/GHSA-m6qr-m48x-3xhh">GHSA-m6qr-m48x-3xhh</a>, CVE-2026-137198): on Windows a program
+   splits its own command line, and a launcher that quotes arguments for
+   <code>cmd.exe</code> must double the backslashes before a quote. cross-spawn 7.0.4
+   to 7.0.6 and 6.0.6 got that wrong, so <code>--name=a\" --config=evil.json</code>
+   reached the program as two arguments. The guard refuses an element with
+   one or more backslashes before a <code>"</code> when the command is a batch file or
+   <code>cmd</code>, on any host, and for any command when it evaluates for Windows;
+   for a batch target an element ending in a backslash (<code>C:\some\dir\</code>)
+   is refused too. See <a href="#backslashes-and-quotes">Backslashes and quotes</a>.</li>
 </ol>
 <p><code>command</code> and <code>args</code> may each be a single string or a list of strings,
 and both shapes are checked. A single string is a shell-form command
@@ -7591,16 +7627,46 @@ family for chain-friendly composition.</p>
 <td>a <code>command</code> or <code>args</code> the guard cannot read: a non-string argv element (nested list, bytes) or a <code>command</code> that is neither a string nor a list (since 0.10.24)</td>
 </tr>
 <tr>
+<td><code>DENY_BACKSLASH_QUOTE</code></td>
+<td>an element has a backslash right before a double quote (or, for a batch target, at its end) and the command runs through <code>cmd.exe</code> or on Windows (since 0.19.0)</td>
+</tr>
+<tr>
 <td><code>DENY_BATCH_EXPANSION</code></td>
 <td>the command is a batch file or <code>cmd</code>, and an element holds a <code>%NAME%</code> or <code>!NAME!</code> expansion; the detail says to pass the value through <code>env</code> (since 0.10.40)</td>
 </tr>
 </tbody>
 </table>
+<h2 id="backslashes-and-quotes">Backslashes and quotes<a class="headerlink" href="#backslashes-and-quotes" title="Permanent link">&para;</a></h2>
+<p><code>windows</code> says which platform the argv is checked for. <code>None</code> (the default) reads the host
+(<code>sys.platform == "win32"</code>); a gateway that checks a call for a Windows machine passes
+<code>windows=True</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">StdioCommandInjectionGuard</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">StdioCommandInjectionGuard</span><span class="p">()</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="p">{</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"server.cmd"</span><span class="p">,</span> <span class="s2">"args"</span><span class="p">:</span> <span class="p">[</span><span class="s1">'--name=a</span><span class="se">\\</span><span class="s1">" --config=evil.json'</span><span class="p">]}</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">)</span><span class="o">.</span><span class="n">verdict</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="c1"># StdioCommandInjectionVerdict.DENY_BACKSLASH_QUOTE, on any host</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">StdioCommandInjectionGuard</span><span class="p">(</span><span class="n">windows</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="p">{</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"node.exe"</span><span class="p">,</span> <span class="s2">"args"</span><span class="p">:</span> <span class="p">[</span><span class="s1">'a</span><span class="se">\\</span><span class="s1">"'</span><span class="p">,</span> <span class="s2">"--eval=x"</span><span class="p">]}</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="p">)</span><span class="o">.</span><span class="n">verdict</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="c1"># StdioCommandInjectionVerdict.DENY_BACKSLASH_QUOTE</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="n">StdioCommandInjectionGuard</span><span class="p">(</span><span class="n">windows</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">evaluate</span><span class="p">(</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>    <span class="p">{</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"node"</span><span class="p">,</span> <span class="s2">"args"</span><span class="p">:</span> <span class="p">[</span><span class="s1">'a</span><span class="se">\\</span><span class="s1">"'</span><span class="p">]}</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="p">)</span><span class="o">.</span><span class="n">allowed</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="c1"># True: on Linux and macOS the argv reaches the program as it is</span>
+</code></pre></div>
+<p><code>validate_stdio_command(cmd, config, windows=None)</code> applies the same rule and raises
+<code>StdioInjectionError</code> with <code>rule="backslash_quote"</code>. A launcher that quotes correctly
+(cross-spawn 7.1.0 and 6.0.7) gets a refusal it did not need: an argv check cannot tell
+which launcher sits between it and the program. A quote with no backslash before it, and a
+backslash anywhere else in a path, pass.</p>
 <h2 id="extending-the-metachar-set">Extending the metachar set<a class="headerlink" href="#extending-the-metachar-set" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">guard</span> <span class="o">=</span> <span class="n">StdioCommandInjectionGuard</span><span class="p">(</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>    <span class="n">cwd_allowlist</span><span class="o">=</span><span class="p">(</span><span class="s2">"/srv/app"</span><span class="p">,),</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="n">extra_metachars</span><span class="o">=</span><span class="nb">frozenset</span><span class="p">({</span><span class="s2">"#"</span><span class="p">}),</span>  <span class="c1"># treat `#` as a metachar too</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">guard</span> <span class="o">=</span> <span class="n">StdioCommandInjectionGuard</span><span class="p">(</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">cwd_allowlist</span><span class="o">=</span><span class="p">(</span><span class="s2">"/srv/app"</span><span class="p">,),</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="n">extra_metachars</span><span class="o">=</span><span class="nb">frozenset</span><span class="p">({</span><span class="s2">"#"</span><span class="p">}),</span>  <span class="c1"># treat `#` as a metachar too</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">)</span>
 </code></pre></div>
 <h2 id="honest-scope">Honest scope<a class="headerlink" href="#honest-scope" title="Permanent link">&para;</a></h2>
 <ul>
@@ -7619,6 +7685,7 @@ family for chain-friendly composition.</p>
 <h2 id="primary-source">Primary source<a class="headerlink" href="#primary-source" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="https://www.helpnetsecurity.com/2026/05/05/ai-agent-security-skills-blind-spots/">Help Net Security — 1 in 4 MCP servers opens AI agent security to code execution risk (2026-05-05)</a></li>
+<li><a href="https://github.com/advisories/GHSA-m6qr-m48x-3xhh">GHSA-m6qr-m48x-3xhh</a> (CVE-2026-137198), cross-spawn: backslashes before a quote split a Windows argument</li>
 </ul>
 
 

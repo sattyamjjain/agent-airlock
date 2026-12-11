@@ -3747,6 +3747,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#malware-lookup-at-the-install-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Malware lookup at the install call
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#refreshing-from-malware-advisories" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7507,6 +7518,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#malware-lookup-at-the-install-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Malware lookup at the install call
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#refreshing-from-malware-advisories" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7738,11 +7760,14 @@ boundary, and since 0.10.37 the preset turns it on by default:</p>
 <a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a>    <span class="n">release_time_lookup</span><span class="o">=</span><span class="n">cfg</span><span class="p">[</span><span class="s2">"release_time_lookup"</span><span class="p">],</span>
 <a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="n">unknown_release_age</span><span class="o">=</span><span class="n">cfg</span><span class="p">[</span><span class="s2">"unknown_release_age"</span><span class="p">],</span>
 <a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a>    <span class="n">release_age_allow</span><span class="o">=</span><span class="n">cfg</span><span class="p">[</span><span class="s2">"release_age_allow"</span><span class="p">],</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="p">)</span>
-<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="n">decision</span> <span class="o">=</span> <span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"package"</span><span class="p">:</span> <span class="s2">"@guicai777/mcp-doctor@1.0.1"</span><span class="p">})</span>
-<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="c1"># on 2026-11-20 at 12:00Z: decision.verdict == OIDCPublishWindowVerdict.DENY_RELEASE_TOO_NEW</span>
-<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="c1"># decision.detail == "@guicai777/mcp-doctor@1.0.1 was published 2026-11-16T11:15:51Z,</span>
-<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="c1">#   4 d 0 h before this call; the policy requires 7 d"</span>
+<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="n">malware_lookup</span><span class="o">=</span><span class="n">cfg</span><span class="p">[</span><span class="s2">"malware_lookup"</span><span class="p">],</span>
+<a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>    <span class="n">unknown_malware_status</span><span class="o">=</span><span class="n">cfg</span><span class="p">[</span><span class="s2">"unknown_malware_status"</span><span class="p">],</span>
+<a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a>    <span class="n">malware_snapshot_as_of</span><span class="o">=</span><span class="n">cfg</span><span class="p">[</span><span class="s2">"malware_snapshot_as_of"</span><span class="p">],</span>
+<a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="p">)</span>
+<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="n">decision</span> <span class="o">=</span> <span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"package"</span><span class="p">:</span> <span class="s2">"@guicai777/mcp-doctor@1.0.1"</span><span class="p">})</span>
+<a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="c1"># on 2026-11-20 at 12:00Z: decision.verdict == OIDCPublishWindowVerdict.DENY_RELEASE_TOO_NEW</span>
+<a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="c1"># decision.detail == "@guicai777/mcp-doctor@1.0.1 was published 2026-11-16T11:15:51Z,</span>
+<a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="c1">#   4 d 0 h before this call; the policy requires 7 d"</span>
 </code></pre></div>
 <p>The preset's default is <code>DEFAULT_MIN_RELEASE_AGE_HOURS</code>, 168 hours (seven days). In 0.10.36
 the check was opt-in; on 2026-11-25 GitHub published five Critical malware advisories
@@ -7829,6 +7854,58 @@ text an installer runs (<code>npx -c</code>).</p>
 <p>Not read: an install of a project's own manifest (<code>npm ci</code>, <code>uv sync</code>), other installers
 (<code>poetry</code>, <code>pdm</code>, <code>pipenv</code>, <code>conda</code>), and which index an install uses (<code>--index-url</code>,
 <code>--registry</code>): every spec is judged against the public registry's lists and times.</p>
+<h2 id="malware-lookup-at-the-install-call">Malware lookup at the install call<a class="headerlink" href="#malware-lookup-at-the-install-call" title="Permanent link">&para;</a></h2>
+<p>The snapshot ends at its date. <a href="https://osv.dev/vulnerability/MAL-2026-21078">MAL-2026-21078</a> lists <code>gate-local-mcp</code> 1.19.2 on npm
+as malware; OSV published it on 2026-12-03, after the 2026-11-20 snapshot, and the version was
+already older than seven days. A bare <code>npm install gate-local-mcp</code> installs 1.19.2, so the
+lists and the release-age check both admitted it.</p>
+<p>Since 0.19.0 the guard asks a malware lookup about the exact version each registry spec
+resolves to. It runs after the lists and before the release-age check:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install gate-local-mcp"</span><span class="p">})</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_VERSION</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="c1"># decision.detail == "gate-local-mcp@1.19.2 is listed as malware (MAL-2026-21078);</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1">#   'gate-local-mcp' names no exact version and the registry installs 1.19.2"</span>
+</code></pre></div>
+<ul>
+<li><strong>The lookup.</strong> <code>osv_malware_lookup()</code> (<code>agent_airlock.mcp_spec.malware_lookup</code>) sends
+  <code>POST https://api.osv.dev/v1/query</code> with the package name, its ecosystem (<code>npm</code> or <code>PyPI</code>)
+  and the version, and keeps the records the snapshot loader calls malware: an id starting
+  <code>MAL-</code> or one carrying CWE-506, withdrawn records left out. A reviewed vulnerability (a
+  lodash GHSA) is not malware. Each request times out after 3 seconds, a call follows at most
+  5 pages, and an answer is kept in process for an hour (1,024 entries); a failed one is not
+  kept.</li>
+<li><strong>The version.</strong> An exact spec is asked about as written. A spec with no version, <code>latest</code>
+  or <code>*</code> is asked about the version the registry installs by default, from the same registry
+  answer the release-age check reads. A range or a dist-tag (<code>^1.2</code>, <code>~1.19.0</code>, <code>beta</code>, a pip
+  <code>&gt;=0.1</code>) may install another version than the default, so the default is still asked about
+  (and refused when it is malware), and the status of the range itself is unknown: a note
+  under <code>unknown_malware_status="allow"</code>, <code>DENY_MALWARE_STATUS_UNKNOWN</code> under <code>"deny"</code>. Pin
+  an exact version to have it checked.</li>
+<li><strong>The snapshot's pairs too.</strong> With a lookup set, the version a bare name resolves to is
+  also matched against the blast list, so a listed release installed by its bare name is
+  refused as the pair it is.</li>
+<li><strong>When it cannot tell.</strong> A lookup that raises or returns None, an OSV answer of another
+  shape (a key OSV does not send, a page token that is not a string), a registry that does
+  not say which version it installs, or a package no registry asked lists leaves the status
+  unknown. A record whose <code>withdrawn</code> time is in the future, or not a time, still counts. By default
+  (<code>unknown_malware_status="allow"</code>) the call goes ahead with a note on the decision,
+  <code>malware lookup unavailable for x@1.0.0; snapshot as of 2026-11-20</code>, and a warning in the
+  log. <code>unknown_malware_status="deny"</code> refuses it as <code>DENY_MALWARE_STATUS_UNKNOWN</code>.</li>
+<li><strong>The preset.</strong> <code>npm_oidc_publish_window_guard_defaults()</code> builds the OSV lookup whenever it
+  builds the registry lookup (the release-age check on and no <code>release_time_lookup</code> of your
+  own). <code>malware_lookup="off"</code> turns it off; a callable <code>(kind, name, version) -&gt; advisory ids
+  or None</code> replaces it, for a mirror or an internal feed. A caller with its own
+  <code>release_time_lookup</code> gets no OSV lookup unless it passes one: an unpinned spec is then
+  resolved only by a lookup that has a <code>release(kind, name, version)</code> method, as the shipped
+  one does. When <code>"osv"</code> builds no lookup for one of those reasons the preset logs
+  <code>oidc_publish_window_malware_lookup_off</code> once per process.</li>
+<li><strong>The note.</strong> Under <code>@Airlock</code> the note an admitted call carries reaches its audit record
+  and decision entry as <code>guard_note</code>.</li>
+<li><strong>What leaves the host.</strong> Each package name and version the guard checks goes to
+  <code>api.osv.dev</code>. Pass <code>malware_lookup="off"</code> where names must not leave the network.</li>
+</ul>
+<p>The <code>airlock run</code> door runs the same check on the package a launcher fetches before it starts
+an MCP server (<a href="../../cli/run/"><code>airlock run</code></a>).</p>
 <h2 id="refreshing-from-malware-advisories">Refreshing from malware advisories<a class="headerlink" href="#refreshing-from-malware-advisories" title="Permanent link">&para;</a></h2>
 <p>The incident list covers one incident. GitHub's advisory database and OSV publish malicious
 npm and PyPI packages every day, and until 0.10.32 none of them reached the guard until
@@ -7917,6 +7994,14 @@ passes until the next refresh.</p>
 <td>with <code>min_release_age</code> set, a version whose publish time the lookup could not tell (0.10.36)</td>
 </tr>
 <tr>
+<td><code>DENY_KNOWN_MALICIOUS_VERSION</code></td>
+<td>the version a spec resolves to is listed as malware by <code>malware_lookup</code> (0.19.0)</td>
+</tr>
+<tr>
+<td><code>DENY_MALWARE_STATUS_UNKNOWN</code></td>
+<td>under <code>unknown_malware_status="deny"</code>, a version whose malware status could not be told (0.19.0)</td>
+</tr>
+<tr>
 <td><code>DENY_UNINSPECTABLE</code></td>
 <td>an argument shape the guard cannot read</td>
 </tr>
@@ -7942,6 +8027,8 @@ passes until the next refresh.</p>
   carried a synthetic <code>-compromised-2026-05-11</code> suffix no registry publishes, it
   named <code>@tanstack/react-query</code>, which the postmortem lists as clean, and its
   three PyPI rows appear in neither source it cited.</li>
+<li>The malware lookup knows what OSV lists when the call is made. A package published as
+  malware and not yet reported passes it; the release-age check is what covers those days.</li>
 <li>The wider Mini Shai-Hulud wave (Mistral, UiPath and other npm scopes, per
   Aikido) is not in the list. Pass those pairs as a caller-supplied
   <code>blast_list</code> from their own advisories.</li>
@@ -7957,6 +8044,10 @@ passes until the next refresh.</p>
 <li>
 <p><a href="https://github.com/advisories/GHSA-h82f-cjm4-g22r">GHSA-h82f-cjm4-g22r (2026-11-20)</a>, <code>@guicai777/mcp-doctor</code> 1.0.1, installable for four days before its advisory: the reason for the release-age check</p>
 </li>
+<li>
+<p><a href="https://osv.dev/vulnerability/MAL-2026-21078">MAL-2026-21078 (2026-12-03)</a>, <code>gate-local-mcp</code> 1.19.2, flagged after the 2026-11-20 snapshot: the reason for the malware lookup</p>
+</li>
+<li><a href="https://google.github.io/osv.dev/post-v1-query/">OSV query API</a>, which the lookup calls</li>
 </ul>
 
 

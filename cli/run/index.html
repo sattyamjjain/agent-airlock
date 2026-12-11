@@ -6083,6 +6083,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-package-a-launcher-fetches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The package a launcher fetches
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7320,6 +7331,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#the-package-a-launcher-fetches" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The package a launcher fetches
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7353,7 +7375,7 @@
 <h1 id="airlock-run"><code>airlock run</code><a class="headerlink" href="#airlock-run" title="Permanent link">&para;</a></h1>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>airlock run [--policy FILE] [--agent-id ID] [--pins tofu|off] [--pin-file PATH]
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>            [--allow-binary NAME]... [--container IMAGE] [--container-network NAME]
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>            -- COMMAND [ARGS...]
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>            [--no-package-check] -- COMMAND [ARGS...]
 </code></pre></div>
 <p>Starts a stdio MCP server and checks every tool call to it (<a href="../../doors/mcp-run/">what it checks</a>).
 Logs go to stderr; stdout is the MCP transport.</p>
@@ -7393,10 +7415,43 @@ Logs go to stderr; stdout is the MCP transport.</p>
 <td><code>--container-network NAME</code></td>
 <td>the container's network (default <code>none</code>)</td>
 </tr>
+<tr>
+<td><code>--no-package-check</code></td>
+<td>skip the check of the package a launcher fetches (below)</td>
+</tr>
 </tbody>
 </table>
 <p>The state directory is <code>$AIRLOCK_STATE_DIR</code>, else <code>$XDG_STATE_HOME/agent-airlock</code>, else
 <code>~/.local/state/agent-airlock</code>; the audit log is there too.</p>
+<h2 id="the-package-a-launcher-fetches">The package a launcher fetches<a class="headerlink" href="#the-package-a-launcher-fetches" title="Permanent link">&para;</a></h2>
+<p>Since 0.19.0, when the server command fetches a package to run it, Airlock checks the package
+before it starts the server. The command is read as the publish-window guard reads a
+<code>command</code> argument: through wrappers such as <code>env</code> and <code>sudo</code>, then each command by the
+installer table on the guard's page (<code>npx</code>, <code>npm exec</code>, <code>pnpm dlx</code>, <code>yarn dlx</code>, <code>bunx</code>,
+<code>bun x</code> for npm; <code>uvx</code>, <code>pipx run</code>, <code>uv tool run</code>, <code>uv run --with</code> for PyPI). A program name is
+read case-folded with a <code>.exe</code>, <code>.cmd</code>, <code>.bat</code>, <code>.com</code> or <code>.ps1</code> suffix and trailing dots
+dropped, so <code>NPX.CMD</code> is <code>npx</code>. Under <code>--container</code> it is the command given to the image. The
+check is the
+<a href="../../policies/npm-oidc-publish-window-guard/">publish-window guard</a>: the malware lists, the
+OSV malware lookup for the version the spec resolves to, and the seven-day release age.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>$ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>airlock run: the server command is refused (deny_known_malicious_version): gate-local-mcp@1.19.2 is listed as malware (MAL-2026-21078)
+</code></pre></div>
+<ul>
+<li>Every guard of this kind the policy binds decides (<code>[[guards]]</code> with
+  <code>preset = "npm_oidc_publish_window_guard_defaults"</code>, or bindings built in Python), whatever
+  <code>tools</code> a binding names, since a launch is not a tool call. Their <code>args</code> apply; a refusal from
+  an enforcing binding refuses the launch, and one from a <code>mode = "shadow"</code> binding is only
+  logged (<code>run_package_check_shadow</code>). With none bound, the preset's guard for the command's
+  registry decides. A bound guard without the OSV lookup or the release-age check is logged as
+  <code>run_package_check_partial</code>, and a note the guard admits a call with as <code>run_package_check_note</code>.</li>
+<li>It makes HTTPS requests to <code>registry.npmjs.org</code> or <code>pypi.org</code> and to <code>api.osv.dev</code>. With
+  no route to them every package's age is unknown and the launch is refused.</li>
+<li>A package published in the last seven days is refused: pin an older version, list the
+  package in the binding's <code>release_age_allow</code>, or pass <code>--no-package-check</code>.</li>
+<li>A check that cannot run refuses the launch (<code>package_check_error</code>). A command that fetches
+  nothing (<code>node server.js</code>, <code>uv run server.py</code>) is not checked.</li>
+</ul>
 <h2 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
