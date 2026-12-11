@@ -4927,6 +4927,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/rbi-mrm-access-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RBI MRM access review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -6265,6 +6293,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/access-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Access review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/conformance-export/" class="md-nav__link">
         
   
@@ -7423,6 +7479,11 @@ had run, carried no policy, rule or argument digest.</p>
 </tr>
 </tbody>
 </table>
+<p>Since 0.18.3 <a href="../../cli/access-review/"><code>airlock access-review record</code></a> writes one more
+kind of entry, which no call writes: a person's review of an agent's access, with <code>stage</code>
+<code>policy</code>, <code>decision</code> <code>review</code>, <code>tool_name</code> <code>airlock access-review</code> and <code>details</code> holding
+<code>entry: access_review</code>, the reviewer, the note and the SHA-256 of the report reviewed. The
+<a href="../../cli/conformance-export/">Art. 12 bundle</a> counts it under <code>policy</code> / <code>review</code>.</p>
 <p>A refused call writes its decision and no outcome. Both entries carry the tool, the agent
 and the session, and both writes finish before the call goes on: on the async path they run
 in a worker thread (<code>asyncio.to_thread</code>) and are awaited, never fired and forgotten.</p>

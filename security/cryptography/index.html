@@ -4822,6 +4822,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/rbi-mrm-access-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RBI MRM access review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -6160,6 +6188,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../cli/access-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Access review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../cli/conformance-export/" class="md-nav__link">
         
   
@@ -7441,6 +7497,12 @@
 <td>ML-DSA-44 (cryptography <code>asymmetric.mldsa</code>); ML-DSA-65 (cryptography <code>asymmetric.mldsa</code>); ML-DSA-87 (cryptography <code>asymmetric.mldsa</code>)</td>
 <td>Probes once per process whether the installed backend can sign and verify ML-DSA (one ML-DSA-44 key and signature), names a key's parameter set and loads raw ML-DSA public keys.</td>
 <td>post-quantum (FIPS 204/203/205)</td>
+</tr>
+<tr>
+<td><code>agent_airlock.access_review</code></td>
+<td>SHA-256 (<code>hashlib.sha256</code>)</td>
+<td>The SHA-256 of the report file a person reviewed, recorded with the review (<code>airlock access-review record --report</code>).</td>
+<td>not Shor-exposed (symmetric or hash)</td>
 </tr>
 <tr>
 <td><code>agent_airlock.approvals</code></td>
