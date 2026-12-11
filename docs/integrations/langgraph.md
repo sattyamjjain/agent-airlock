@@ -40,6 +40,42 @@ admitted, ghost arguments stripped, then masking of the result's content.
 `model.bind_tools(...)`, so the model is never offered it. A tool the policy escalates is
 kept: a human can approve it.
 
+## Tools loaded by search (LangChain ToolSearchMiddleware)
+
+LangChain 1.6.0 added `ToolSearchMiddleware` (beta). A tool marked
+`extras={"defer_loading": True}` is hidden from the model until a `tool_search` call finds
+it. Airlock checks a tool loaded this way like any other, with `loading="bind"` and
+`loading="dispatch"`, and with `airlock_middleware` before or after `ToolSearchMiddleware`
+in the list:
+
+```python
+from langchain.agents import create_agent
+from langchain.agents.middleware import ToolSearchMiddleware
+
+agent = create_agent(
+    model,
+    tools,  # the searchable ones carry extras={"defer_loading": True}
+    middleware=[airlock_middleware(policy), ToolSearchMiddleware(loading="dispatch")],
+)
+```
+
+- In dispatch mode the model calls `call_tool(name, arguments)`, and the middleware turns
+  that into a call of `name` before the tool node runs it. The policy, its rate limits and
+  every other gate see the tool's own name.
+- An allowlist must name `tool_search`, or every search is refused. In dispatch mode
+  `call_tool` need not be listed for a found tool to run. Left out, a `call_tool` the
+  middleware cannot turn into a tool call (no such tool) is refused by Airlock rather than
+  answered with LangChain's hint; neither runs a tool.
+- A callable `searchable_tools` may return tools that are not registered on the agent. The
+  tool node has no such tool (`request.tool is None`), so Airlock refuses the call as "not
+  a tool this node has". To run them, an outer middleware sets
+  `request.override(tool=...)` from the catalog, with `airlock_middleware` after it in the
+  list, so Airlock checks the tool it supplies.
+
+LangChain's docstring for the middleware puts it plainly: "Hiding a tool is not access
+control." The search decides what the model is shown. A hidden tool the model calls by name
+still reaches the tool node, and Airlock is the check there.
+
 ## Approvals across an interrupt
 
 With no more, a call the policy escalates goes to the policy's `approver`, and with none it
@@ -84,5 +120,6 @@ tool call as its own task, so only the interrupted call runs again there.
 
 ## Install
 
-`langgraph` (for `ToolNode` and `interrupt`) and, for the middleware, `langchain`. Neither
-is imported until used, so the module imports without them.
+`langgraph` (for `ToolNode` and `interrupt`) and, for the middleware, `langchain`
+(`ToolSearchMiddleware` needs 1.6.0 or later). Neither is imported until used, so the
+module imports without them.

@@ -57,9 +57,13 @@ vaccination in `../vaccine.py`; neither imports from here.
   `gemini3_*` shape adapters normalise vendor payloads. `langgraph` (V0.10.29) is not a
   walker: `airlock_wrap_tool_call` / `airlock_awrap_tool_call` are ToolNode `wrap_tool_call`
   hooks (and `airlock_middleware` a `create_agent` middleware) that run each call through an
-  `Airlock` built once per tool from `tool.tool_call_schema` (`_spread`, reusing
+  `Airlock` built from `tool.tool_call_schema` (`_spread`, reusing
   `_claude_sdk_tools._schema_fields`), whose body is the node's `execute`; a refusal or an
-  unknown tool is an error `ToolMessage`. `InterruptApprovals` puts an escalation to
+  unknown tool is an error `ToolMessage`. `_Gate` caches that `Airlock` by tool name, kind
+  and schema digest, never by the tool object (0.18.3): `ToolSearchMiddleware`'s dispatch
+  mode hands every call a fresh `model_copy`, and an `id(tool)` key built one per call and
+  kept each copy alive. An entry is reused only when the stored schema is the call's or equal
+  to it; a schema `json.dumps` cannot key is checked and never cached. `InterruptApprovals` puts an escalation to
   `interrupt()` and admits the resumed call only on an HMAC token over its re-derived
   binding (thread, `checkpoint_ns`, `checkpoint_map`, tool call id, args digest), spent once
   from a ledger outside the checkpoint store. `langgraph_toolnode_compat` only unwraps

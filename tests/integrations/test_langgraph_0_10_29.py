@@ -7,6 +7,11 @@ stand-ins mirror langgraph 1.2.14's ``ToolCallRequest`` (``tool_call``, ``tool``
 ``runtime``, ``override``), whose ``runtime.config["configurable"]`` carries the thread,
 the task's checkpoint namespace and ``checkpoint_map``, and ``interrupt()``, which raises
 on the first run and returns the resume value when the task runs again.
+
+``TestGateCache`` (0.18.3) holds the gate's cache to its key, the tool's name, schema and
+kind: LangChain 1.6's ``ToolSearchMiddleware`` hands each dispatched call a fresh copy of
+its tool, and a cache keyed by ``id(tool)`` built an ``Airlock`` per copy
+(``tests/integrations/real_sdk/test_langchain_tool_search.py`` drives the real one).
 """
 
 from __future__ import annotations
@@ -16,7 +21,7 @@ import dataclasses
 import sys
 import types
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 from pydantic import BaseModel
@@ -25,6 +30,7 @@ from agent_airlock.approvals import InMemoryApprovalLedger
 from agent_airlock.config import AirlockConfig
 from agent_airlock.integrations.langgraph import (
     InterruptApprovals,
+    _Gate,
     airlock_awrap_tool_call,
     airlock_middleware,
     airlock_wrap_tool_call,
@@ -82,7 +88,7 @@ def frameworks(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "langchain.agents.middleware",
     ):
         module = types.ModuleType(name)
-        module.__path__ = []  # type: ignore[attr-defined]
+        module.__path__ = []  # type: ignore[attr-defined,unused-ignore]
         modules[name] = module
         monkeypatch.setitem(sys.modules, name, module)
     modules["langchain_core.messages"].ToolMessage = _ToolMessage  # type: ignore[attr-defined]
@@ -267,6 +273,85 @@ class TestMiddleware:
         monkeypatch.setitem(sys.modules, "langchain.agents.middleware", None)
         with pytest.raises(ImportError):
             airlock_middleware(_policy())
+
+
+def _gate_of(wrap: Callable[..., Any]) -> _Gate:
+    """The gate ``airlock_wrap_tool_call`` closes over: no public seam exposes it."""
+    for cell in wrap.__closure__ or ():
+        if isinstance(cell.cell_contents, _Gate):
+            return cell.cell_contents
+    raise AssertionError("airlock_wrap_tool_call no longer closes over a _Gate")
+
+
+def _call_of(tool: _Tool, args: dict[str, Any], call_id: str = "c1") -> _Request:
+    return _Request({"name": tool.name, "args": args, "id": call_id}, tool, runtime=_runtime())
+
+
+class _LimitArgs(BaseModel):
+    limit: int
+
+
+class TestGateCache:
+    def test_two_tool_objects_with_one_name_and_schema_share_an_entry(self) -> None:
+        wrap = airlock_wrap_tool_call(_policy(rate_limits={"read_file": "2/hour"}))
+        execute = _Executor()
+        statuses = [
+            wrap(_call_of(_Tool("read_file"), {"path": path}, path), execute).status
+            for path in ("a", "b", "c")
+        ]
+        assert len(_gate_of(wrap)._built) == 1  # three tool objects, one Airlock
+        # The rate limit is the policy's, by tool name: unchanged by the shared entry.
+        assert statuses == ["success", "success", "error"]
+        assert execute.ran == [{"path": "a"}, {"path": "b"}]
+
+    def test_a_different_schema_gets_its_own_entry_and_its_own_contract(self) -> None:
+        wrap = airlock_wrap_tool_call(_policy())
+        execute = _Executor()
+        by_path, by_limit = _Tool("read_file"), _Tool("read_file", _LimitArgs)
+        assert wrap(_call_of(by_path, {"path": "a"}), execute).status == "success"
+        assert wrap(_call_of(by_limit, {"limit": 3}), execute).status == "success"
+        assert wrap(_call_of(by_limit, {"path": "a"}), execute).status == "error"
+        assert wrap(_call_of(by_path, {"limit": 3}), execute).status == "error"
+        assert len(_gate_of(wrap)._built) == 2
+        assert execute.ran == [{"path": "a"}, {"limit": 3}]
+
+    def test_two_schemas_that_render_alike_are_not_confused(self) -> None:
+        """``json.dumps(default=str)`` renders both classes alike; the stored schema does not."""
+
+        class Args(TypedDict):
+            value: int
+
+        as_int: Any = Args
+
+        class Args(TypedDict):  # type: ignore[no-redef]  # the same name, on purpose
+            value: str
+
+        as_str: Any = Args
+        assert str(as_int) == str(as_str)  # so the two digests are one key
+        wrap = airlock_wrap_tool_call(_policy())
+        execute = _Executor()
+        by_int, by_str = _Tool("lookup", as_int), _Tool("lookup", as_str)
+        assert wrap(_call_of(by_int, {"value": 3}), execute).status == "success"
+        assert wrap(_call_of(by_str, {"value": "x"}), execute).status == "success"
+        assert wrap(_call_of(by_str, {"value": 3}), execute).status == "error"
+        assert wrap(_call_of(by_int, {"value": "x"}), execute).status == "error"
+        assert len(_gate_of(wrap)._built) == 1  # one key, rebuilt when the schema changes
+        assert execute.ran == [{"value": 3}, {"value": "x"}]
+
+    def test_a_schema_that_cannot_be_keyed_is_checked_and_not_cached(self) -> None:
+        cyclic: dict[str, Any] = {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        }
+        cyclic["self"] = cyclic  # json.dumps refuses a cycle
+        wrap = airlock_wrap_tool_call(_policy())
+        execute = _Executor()
+        tool = _Tool("read_file", cyclic)  # type: ignore[arg-type]
+        assert wrap(_call_of(tool, {"path": "a"}), execute).status == "success"
+        assert wrap(_call_of(tool, {"path": 5}), execute).status == "error"
+        assert _gate_of(wrap)._built == {}
+        assert execute.ran == [{"path": "a"}]
 
 
 def _approvals() -> tuple[SecurityPolicy, InterruptApprovals]:
