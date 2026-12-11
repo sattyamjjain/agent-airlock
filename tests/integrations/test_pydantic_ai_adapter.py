@@ -142,21 +142,24 @@ class TestPydanticAIAdapter:
         ), f"expected UserWarning about 1.99.0; got {[str(w.message) for w in caught]}"
 
     def test_pyproject_pins_extra_at_minimum_version(self) -> None:
-        """The ``[pydantic-ai]`` extra pins ``>=2.53.0,<3.0`` (0.12.1)."""
+        """The ``[pydantic-ai]`` extra pins ``>=2.80.0,<3.0`` (0.18.3)."""
         pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
         text = pyproject.read_text(encoding="utf-8")
-        assert "pydantic-ai>=2.53.0,<3.0" in text, (
-            "[pydantic-ai] extra must keep the pydantic-ai>=2.53.0,<3.0 pin: 2.53.0 is the "
-            "first release that fixes PYSEC-2026-4275 to -4291, and the extra must not "
-            "install a version with known advisories. The ceiling was <2.0 until the 2.x "
-            "line (stable since 2026-06-23) was admitted; 2.x keeps `agent.toolsets`, so "
-            "the tool walk is unchanged, and drops `output_validate`, which the adapter "
-            "warns about."
+        assert "pydantic-ai>=2.80.0,<3.0" in text, (
+            "[pydantic-ai] extra must keep the pydantic-ai>=2.80.0,<3.0 pin: 2.80.0 fixes "
+            "CVE-2026-148142 / GHSA-h696-j8vf-685g (2.57.0 to 2.79.0 sent arguments added "
+            "by a hook or a WrapperToolset to the chat frontend as an MCP App's tool "
+            "input), and the extra must not install a version with known advisories. The "
+            "floor was 2.53.0 (PYSEC-2026-4275 to -4291) from 0.12.1. The ceiling was <2.0 "
+            "until the 2.x line (stable since 2026-06-23) was admitted; 2.x keeps "
+            "`agent.toolsets`, so the tool walk is unchanged."
         )
+        assert "pydantic-ai>=2.53.0" not in text
 
     def test_supported_versions_tuple_documented(self) -> None:
         assert "1.89.1" in SUPPORTED_PYDANTIC_AI_VERSIONS
         assert "1.88.0" in SUPPORTED_PYDANTIC_AI_VERSIONS
+        assert "2.80.0" in SUPPORTED_PYDANTIC_AI_VERSIONS
 
 
 class TestOutputValidateCannotBeSilentlySkipped:
