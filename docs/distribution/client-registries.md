@@ -137,7 +137,9 @@ $ git push origin clients/rust/vX.Y.Z
 
 The same goes for `clients/dotnet/vX.Y.Z` and `clients/java/vX.Y.Z`. After that, each release
 pushes the three tags on the release commit, beside `vX.Y.Z` and `clients/go/vX.Y.Z`, for every
-registry whose setup is done (the release checklist in `scripts/CLAUDE.md`). A registry refuses
-a version it already has, so a tag is pushed once per version. Each run is listed under
+registry whose setup is done (the release checklist in `scripts/CLAUDE.md`). Push each tag on
+its own, one `git push` per tag: GitHub starts no workflow for tags when more than three are
+pushed at once. A registry refuses a version it already has, so a tag is pushed once per
+version. Each run is listed under
 `gh run list --workflow publish-crates.yml -R sattyamjjain/agent-airlock` (or
 `publish-nuget.yml`, `publish-maven.yml`).
