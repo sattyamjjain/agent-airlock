@@ -1450,6 +1450,22 @@
                 }
               ]
             },
+            "git_remotes": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/Ref"
+                },
+                {
+                  "$ref": "#/$defs/Env"
+                }
+              ]
+            },
             "quantum_vulnerable": {
               "anyOf": [
                 {

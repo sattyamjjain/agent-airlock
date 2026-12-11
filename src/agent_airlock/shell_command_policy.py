@@ -84,6 +84,14 @@ of any type but ``mldsa44-ed25519`` (its default is ed25519), ``-A`` and ``-M ge
 default is RSA); ``ssh``, ``scp`` and ``sftp -o KexAlgorithms`` putting a classical
 algorithm first or removing a post-quantum one. A value the shell decides there, or xargs
 input, counts too. It reads the command line only, never what a connection negotiates.
+
+Since 0.18.3 ``git_remotes`` lists the remotes, URLs and paths a git command may name for git
+to push to, fetch from, clone or record as a remote (``_git_remotes``): ``git remote add
+backup URL`` and ``git push backup --all``, the two steps the /index.md "backup skill" Unit 42
+found on 531 domains asks for (5 Dec 2026), are denied unless ``backup`` and its URL are on
+it, and so are ``git config`` writes that would reroute an allowed remote (``url.*.insteadOf``,
+``remote.*.pushurl``). A push that names no remote goes where the repository's own
+configuration sends it.
 """
 
 from __future__ import annotations
@@ -97,6 +105,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
+from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
@@ -189,8 +198,17 @@ _LAUNCH_ENV_VARS = frozenset(
 _FOLLOWED_ENV_VARS = frozenset({"PAGER", "MANPAGER", "BROWSER", "EDITOR", "VISUAL"})
 
 
+#: Shell builtins that set or export a variable for the commands that follow (0.18.3): each
+#: name they take meets :func:`_dangerous_assignment`, as a ``NAME=value`` word in front of
+#: a command does. Until then ``export GIT_SSH_COMMAND=...`` (or ``declare -x``) set what
+#: ``GIT_SSH_COMMAND=... git push`` was refused for.
+_DECLARING_BUILTINS = frozenset({"export", "declare", "typeset", "local", "readonly"})
+
+
 def _dangerous_assignment(token: str) -> bool:
-    name = token.split("=", 1)[0]
+    """Whether ``NAME=value``, ``NAME+=value`` or a bare ``NAME`` sets a variable that
+    changes which program runs or how it loads."""
+    name = token.split("=", 1)[0].removesuffix("+")
     return (
         name in _DEFAULT_DANGEROUS_ENV_VARS
         or name in _LAUNCH_ENV_VARS
@@ -200,8 +218,10 @@ def _dangerous_assignment(token: str) -> bool:
 
 
 def _is_assignment(token: str) -> bool:
+    """``NAME=value`` or, as bash reads it, ``NAME+=value`` (0.18.3: until then
+    ``LD_PRELOAD+=/x ls`` was read as a command named ``LD_PRELOAD+=/x``)."""
     name, eq, _ = token.partition("=")
-    return bool(eq) and name.isidentifier()
+    return bool(eq) and name.removesuffix("+").isidentifier()
 
 
 # ----------------------------------------------------------------------------------- lines
@@ -408,12 +428,51 @@ def _command_words(segment: list[str], followed: list[Inner] | None = None) -> l
     index = 0
     while index < len(segment) and _is_assignment(segment[index]):
         name, _, value = segment[index].partition("=")
+        name = name.removesuffix("+")
         if _dangerous_assignment(segment[index]):
             raise _Unanalyzable(f"it sets {name}")
         if name in _FOLLOWED_ENV_VARS and value and followed is not None:
             followed.append(value)
         index += 1
-    return segment[index:]
+    words = segment[index:]
+    _refuse_declared(words)
+    return words
+
+
+def _declared(words: list[str]) -> list[str]:
+    """The operands of ``export`` / ``declare`` / ``typeset`` / ``local`` / ``readonly``
+    (also after ``builtin`` or ``command``), options left out; [] for any other command."""
+    rest = words
+    while rest and rest[0] in ("builtin", "command"):
+        rest = rest[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[1:]
+    if not rest or _program(rest[0]) not in _DECLARING_BUILTINS:
+        return []
+    return [word for word in rest[1:] if not word.startswith(("-", "+"))]
+
+
+def _variable(word: str) -> str:
+    return word.split("=", 1)[0].removesuffix("+")
+
+
+def _refuse_declared(words: list[str]) -> None:
+    """Refuse a declaring builtin (:func:`_declared`) naming a variable
+    :func:`_dangerous_assignment` refuses."""
+    for word in _declared(words):
+        if _dangerous_assignment(word):
+            raise _Unanalyzable(f"it sets {_variable(word)}")
+
+
+def _assigned_names(segment: list[str]) -> list[str]:
+    """The variables a command sets: its leading ``NAME=value`` words, or the operands of a
+    declaring builtin."""
+    names: list[str] = []
+    index = 0
+    while index < len(segment) and _is_assignment(segment[index]):
+        names.append(_variable(segment[index]))
+        index += 1
+    return names + [_variable(word) for word in _declared(segment[index:])]
 
 
 # --------------------------------------------------------------------------------- writes
@@ -904,13 +963,13 @@ _GIT_FLAGS = _words(
     "--glob-pathspecs --noglob-pathspecs --icase-pathspecs --no-optional-locks --no-lazy-fetch "
     "--no-advice --version --help --html-path --man-path --info-path"
 )
-#: Config keys that are a command git runs (``alias.*`` when it starts with ``!``).
-_GIT_COMMAND_KEYS = _words(
-    "core.sshcommand core.pager core.editor core.askpass core.fsmonitor sequence.editor "
-    "gpg.program gpg.*.program credential.helper diff.external diff.*.textconv diff.*.command "
-    "merge.*.driver filter.*.clean filter.*.smudge filter.*.process pager.* web.browser "
-    "browser.*.cmd uploadpack.packobjectshook alias.*"
-)
+#: Variables that move the global config file git reads (``$HOME/.gitconfig``,
+#: ``$XDG_CONFIG_HOME/git/config``): a file the policy never reads can rewrite where a
+#: remote points, so ``git_remotes`` refuses a git command on a line that sets one (0.18.3).
+_GIT_CONFIG_HOMES = frozenset({"HOME", "XDG_CONFIG_HOME"})
+#: Config keys that are a command git runs (``alias.*`` when it starts with ``!``); one list
+#: with the ``git config`` reader in ``_git_remotes``.
+_GIT_COMMAND_KEYS = GIT_COMMAND_KEYS
 #: Config keys that change nothing git runs.
 _GIT_SAFE_KEYS = _words(
     "user.name user.email color.* core.quotepath core.autocrlf core.safecrlf init.defaultbranch "
@@ -1414,6 +1473,13 @@ def _git_subcommand(words: list[str]) -> _Found:
         return found
     if sub == "submodule":
         found.launched += _submodule_foreach(args)
+        return found
+    if sub == "config":
+        # A command key written for later runs is judged now, as `git -c` sets it (0.18.3).
+        try:
+            found.launched += [line.removeprefix("!") for line in git_config_commands(args)]
+        except ValueError as exc:
+            raise _Unanalyzable(str(exc)) from None
         return found
     if sub == "grep":
         pagers, _ = _read_options(
@@ -2087,8 +2153,8 @@ class ShellCommandDecision:
         verdict: ``allow``, ``ask`` or ``deny``.
         argument: The argument the command came from.
         program: The program the deciding rule (or default) matched, for messages.
-        rule: The deciding rule's text, ``default``, ``unanalyzable``, or
-            ``quantum_vulnerable`` (0.11.0).
+        rule: The deciding rule's text, ``default``, ``unanalyzable``,
+            ``quantum_vulnerable`` (0.11.0) or ``git_remotes`` (0.18.3).
         detail: Why, in words safe to show the model (it names no deny rule).
     """
 
@@ -2128,6 +2194,16 @@ class ShellCommandPolicy:
             Checked after the deny rules and the redirection check; ``"ask"`` asks even
             about a command an allow rule admits. OpenSSH's and OpenSSL's defaults are
             classical, so a key generated without naming a post-quantum algorithm counts.
+        git_remotes: Globs of the remote names, URLs and paths a git command may name as
+            the repository it pushes to, fetches from, pulls from, clones or lists, or as a
+            remote it adds, renames or points elsewhere (``git remote add``, ``set-url``,
+            ``submodule add``); ``git config`` writing a key that routes git (``remote.*``,
+            ``url.*``, ``branch.*.pushRemote``, ``alias.*``, ``include.*``) is denied while
+            it is set. None (the default) reads nothing (0.18.3). Checked after the deny
+            rules and the redirection check; a refusal is rule ``git_remotes``. A word the
+            shell decides at or before the repository, an option git's own table for that
+            subcommand does not list, and xargs input are denied too. A command naming no
+            repository (``git push``) is left to the other rules.
     """
 
     allow: tuple[str, ...] = ()
@@ -2139,6 +2215,7 @@ class ShellCommandPolicy:
     redirect_deny: tuple[str, ...] = _DEFAULT_REDIRECT_DENY
     redirect_allow: tuple[str, ...] = _DEFAULT_REDIRECT_ALLOW
     quantum_vulnerable: Literal["ask", "deny"] | None = None
+    git_remotes: tuple[str, ...] | None = None
     _rules: dict[str, tuple[_Rule, ...]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -2162,6 +2239,11 @@ class ShellCommandPolicy:
             raise ValueError("ShellCommandPolicy.default must be allow, ask or deny")
         if self.quantum_vulnerable is not None and self.quantum_vulnerable not in ("ask", "deny"):
             raise ValueError("ShellCommandPolicy.quantum_vulnerable must be None, ask or deny")
+        if self.git_remotes is not None:
+            remotes = self.git_remotes
+            if isinstance(remotes, str) or not all(isinstance(item, str) for item in remotes):
+                raise ValueError("ShellCommandPolicy.git_remotes takes None or a tuple of strings")
+            object.__setattr__(self, "git_remotes", tuple(remotes))
         for kind in ("allow", "ask", "deny"):
             self._rules[kind] = tuple(_Rule.parse(text) for text in getattr(self, kind))
 
@@ -2169,8 +2251,9 @@ class ShellCommandPolicy:
         return not self.tools or any(fnmatch.fnmatchcase(tool_name, p) for p in self.tools)
 
     def canonical(self) -> dict[str, object]:
-        """The fields a policy digest covers. ``quantum_vulnerable`` only when it is set, so
-        a policy that leaves it None keeps the digest it had before 0.11.0."""
+        """The fields a policy digest covers. ``quantum_vulnerable`` and ``git_remotes`` only
+        when they are set, so a policy that leaves them None keeps the digest it had before
+        0.11.0 and 0.18.3."""
         canonical: dict[str, object] = {
             "allow": list(self.allow),
             "ask": list(self.ask),
@@ -2183,6 +2266,8 @@ class ShellCommandPolicy:
         }
         if self.quantum_vulnerable is not None:
             canonical["quantum_vulnerable"] = self.quantum_vulnerable
+        if self.git_remotes is not None:
+            canonical["git_remotes"] = list(self.git_remotes)
         return canonical
 
     def evaluate(self, arguments: Mapping[str, Any]) -> ShellCommandDecision | None:
@@ -2206,7 +2291,8 @@ class ShellCommandPolicy:
             )
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
-        """Deny rules, then where the command writes, then ``quantum_vulnerable``'s deny,
+        """Deny rules, then where the command writes, then ``git_remotes``, then
+        ``quantum_vulnerable``'s deny,
         then ask rules, then the innermost commands (:meth:`_worst`), then what is held
         (an undecided target, an unread script, ``quantum_vulnerable``'s ask)."""
         for rule in self._rules["deny"]:
@@ -2218,6 +2304,9 @@ class ShellCommandPolicy:
         redirect = self._redirect(walk, argument)
         if redirect is not None and redirect.verdict == "deny":
             return redirect
+        remote = self._git_remote(walk, argument)
+        if remote is not None:
+            return remote
         quantum = self._quantum(walk, argument)
         if quantum is not None and quantum.verdict == "deny":
             return quantum
@@ -2238,6 +2327,29 @@ class ShellCommandPolicy:
         if quantum is not None and decision.verdict == "allow":
             return quantum
         return decision
+
+    def _git_remote(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
+        """``git_remotes``' denial of the first git command in the line that names a remote,
+        URL or path not on it (:func:`~agent_airlock._git_remotes.git_remote_finding`), or
+        None when it is unset or nothing is refused."""
+        if self.git_remotes is None:
+            return None
+        homes = sorted(walk.assigned & _GIT_CONFIG_HOMES)
+        for argv, extended in zip(walk.everything, walk.extended, strict=True):
+            program = _program(argv[0]) if argv else ""
+            if program.startswith("git-"):  # git-lfs, git-send-pack: `git lfs`, `git send-pack`
+                argv = ["git", program[4:], *argv[1:]]
+            elif program != "git":
+                continue
+            detail = git_remote_finding(argv, self.git_remotes, extended=extended)
+            if detail is None and homes:
+                detail = (
+                    f"the line sets {homes[0]}, which changes the config file git reads its "
+                    "remotes from, so where git sends the repository is not known"
+                )
+            if detail is not None:
+                return ShellCommandDecision("deny", argument, "git", "git_remotes", detail)
+        return None
 
     def _quantum(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
         """``quantum_vulnerable``'s verdict on the line (rule ``quantum_vulnerable``), or
@@ -2398,6 +2510,9 @@ class _Walk:
     #: Beside ``everything``: whether ``xargs`` adds words to that command when it runs, so
     #: not all of its options are known (0.11.0, for ``quantum_vulnerable``).
     extended: list[bool] = field(default_factory=list)
+    #: Every variable the line sets: ``NAME=value`` before a command (``env``'s included)
+    #: and ``export`` / ``declare`` operands (0.18.3, for ``git_remotes``).
+    assigned: set[str] = field(default_factory=set)
 
     @classmethod
     def of(cls, command: Any) -> _Walk:
@@ -2425,6 +2540,7 @@ class _Walk:
         if depth > _MAX_DEPTH:
             raise _Unanalyzable("its wrappers nest too deep")
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
+        self.assigned.update(_assigned_names(argv))
         argv = _command_words(argv, launched)
         inner: list[Inner] = []
         feeds, appends = fed, extended
