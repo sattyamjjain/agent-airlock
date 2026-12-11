@@ -185,7 +185,11 @@ absolute-link rule is an authoring rule.
   the nuget.org policy and `NUGET_USER`, the Central token and GPG secrets) is in
   `docs/distribution/client-registries.md`. Every release pushes the three
   client tags on the release commit right after `vX.Y.Z`, as with `clients/go/vX.Y.Z`; a
-  registry refuses a version it already has. The first tag must be on a commit that contains
+  registry refuses a version it already has. Push each tag in its own `git push`: GitHub
+  creates no push event when more than three tags arrive in one push, so 0.18.3's five tags in
+  one push ran none of the three workflows and that version never reached the registries
+  (0.19.0's were deleted on the remote and pushed back one at a time, same tag objects). After
+  the pushes, check that each workflow has a run for the new tag. The first tag must be on a commit that contains
   the workflow. `tests/test_client_registries.py` holds the workflows' shape, and `ci.yml`'s
   `rust`, `java` and `dotnet` jobs build the same package on every pull request.
 - **`make test-badge`** rewrites only the README badge (test count, coverage, version). The
