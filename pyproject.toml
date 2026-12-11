@@ -188,6 +188,14 @@ attested = [
 pydantic-ai = [
     "pydantic-ai>=2.80.0,<3.0",
 ]
+# Install with: pip install "agent-airlock[openai-agents]"
+# 0.19.0: the adapters (integrations/openai_agents.py, openai_guardrails.py) are read
+# against openai-agents 0.24.0, imported as `agents`. 1.0 moved the SDK to
+# `openai_agents` (the 0.x API under `openai_agents.classic`), so the extra stops below
+# it and integrations/_agents_sdk.py refuses an installed 1.x with an ImportError.
+openai-agents = [
+    "openai-agents>=0.24.0,<1.0",
+]
 # CrewAI canonical-leg adapter (v0.7.2+, ADD-1 2026-05-05; closes #5).
 # Install with: pip install "agent-airlock[crewai]"
 # v1.14.4 floor pin: that's the release that introduced native MCP
@@ -265,7 +273,7 @@ cel = [
 # dependency that keeps pydantic-ai below 2.53.0, so [all] with both resolved a
 # pydantic-ai with ten known advisories. Install agent-airlock[crewai] on its own.
 all = [
-    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,google-adk,grpc,cedar,cel]",
+    "agent-airlock[logging,otel,sandbox,mcp,claude-agent,model-armor,console,redis,crypto,pydantic-ai,openai-agents,google-adk,grpc,cedar,cel]",
 ]
 dev = [
     # pytest 9.2.0 (2026-10-27) dropped Node._nodeid, which pytest-benchmark 5.3.0 read in its

@@ -23,7 +23,6 @@ Read against openai-agents v0.24.0 (2026-10-15); the SDK is imported only when u
 
 from __future__ import annotations
 
-import importlib
 import json
 import threading
 import time
@@ -39,6 +38,7 @@ from ..context import AirlockContext, get_current_context
 from ..nested_runs import RunBudgetExhausted, current_run_budget, nested_run, spend_turn
 from ..policy import PolicyViolation, SecurityPolicy
 from ..self_heal import handle_policy_violation, handle_run_budget_exhausted, refusal_text
+from ._agents_sdk import agents_module, agents_sdk
 
 logger = structlog.get_logger("agent-airlock.integrations.openai_agents")
 
@@ -51,15 +51,13 @@ __all__ = [
 
 
 def _sdk() -> Any:
-    """The ``agents`` module (openai-agents), imported on first use.
+    """The ``agents`` module (openai-agents 0.x), imported on first use.
 
     Raises:
-        ImportError: openai-agents is not installed.
+        ImportError: openai-agents is not installed, or is 1.0 or later
+            (:mod:`._agents_sdk`).
     """
-    try:
-        return importlib.import_module("agents")
-    except ImportError as exc:
-        raise ImportError("openai-agents is required: pip install openai-agents") from exc
+    return agents_sdk()
 
 
 # --------------------------------------------------------------------------- #
@@ -103,7 +101,7 @@ def _takes_context(func: Any) -> bool:
     except Exception:  # noqa: BLE001 - an annotation that does not resolve is no context
         return False
     origin = typing.get_origin(annotation) or annotation
-    kinds = (_sdk().RunContextWrapper, importlib.import_module("agents.tool_context").ToolContext)
+    kinds = (_sdk().RunContextWrapper, agents_module("tool_context").ToolContext)
     return any(origin is kind for kind in kinds)
 
 

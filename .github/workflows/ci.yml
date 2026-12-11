@@ -212,9 +212,9 @@ jobs:
             extras: ".[dev,dspy]"
             tests: tests/integrations/real_sdk/test_dspy.py
           - sdk: openai-agents
-            extras: ".[dev]"
-            packages: openai-agents
-            tests: tests/test_call_path_0_10_28.py::TestTheOpenAIAgentsSDK
+            # 0.19.0: the [openai-agents] extra (>=0.24.0,<1.0); 1.x is refused by name.
+            extras: ".[dev,openai-agents]"
+            tests: tests/test_call_path_0_10_28.py::TestTheOpenAIAgentsSDK tests/integrations/test_agents_sdk_resolver_0_19_0.py
           - sdk: anthropic
             extras: ".[dev]"
             packages: anthropic
