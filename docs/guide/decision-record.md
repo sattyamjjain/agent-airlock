@@ -25,6 +25,12 @@ def pay(to: str, amount: int) -> str:
 | `decision` | after every pre-execution gate, before the tool can run; a refused call writes one too | `policy` | `allow` or `block` |
 | `outcome` | after the tool returns, raises, or has its result refused | `execute` | `allow` when it returned, `block` when its result or its network access was refused, `error` when it raised |
 
+Since 0.18.3 [`airlock access-review record`](../cli/access-review.md) writes one more
+kind of entry, which no call writes: a person's review of an agent's access, with `stage`
+`policy`, `decision` `review`, `tool_name` `airlock access-review` and `details` holding
+`entry: access_review`, the reviewer, the note and the SHA-256 of the report reviewed. The
+[Art. 12 bundle](../cli/conformance-export.md) counts it under `policy` / `review`.
+
 A refused call writes its decision and no outcome. Both entries carry the tool, the agent
 and the session, and both writes finish before the call goes on: on the async path they run
 in a worker thread (`asyncio.to_thread`) and are awaited, never fired and forgotten.

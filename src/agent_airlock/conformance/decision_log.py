@@ -49,7 +49,9 @@ CHECKPOINT_KEY_MIN_BYTES = 32
 
 # The four airlock decision stages, in flow order.
 DecisionStage = Literal["validate", "policy", "execute", "sanitize"]
-DecisionKind = Literal["allow", "warn", "block", "error"]
+#: ``review`` (0.18.3) is not a call's decision: it is a person's access review of an agent,
+#: which ``airlock access-review record`` writes (``tool_name="airlock access-review"``).
+DecisionKind = Literal["allow", "warn", "block", "error", "review"]
 
 
 class DecisionLogError(AirlockError):

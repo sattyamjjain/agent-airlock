@@ -50,6 +50,7 @@ EXPECTED: dict[str, str] = {
     "manifest": "manifest",
     "conformance": "conformance",
     "audit": "audit",
+    "access-review": "access_review",
     "pack": "pack",
     "corpus-bench": "corpus_bench",
     "egress-bench": "egress_bench",

@@ -53,7 +53,8 @@ and the [threat model](threat-model.md) says who is trusted with what.
 ## Records it keeps
 
 - The **audit log**: one JSON line per call, on by default, with masked argument and result
-  previews ([audit summarize](../cli/audit-summarize.md), [export](../cli/audit-export.md)).
+  previews ([audit summarize](../cli/audit-summarize.md), [export](../cli/audit-export.md),
+  [access review](../cli/access-review.md)).
 - The **decision log** (opt-in): a hash-chained record written before the tool can run
   ([decision records](../guide/decision-record.md)).
 - **Telemetry** (opt-in): an OpenTelemetry span and metrics per call

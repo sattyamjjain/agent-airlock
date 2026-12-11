@@ -4,6 +4,7 @@ Provides tools for:
 - airlock doctor: Scan codebase for security issues
 - airlock verify: Verify Airlock protection status
 - airlock audit summarize: Count what an audit log records, for a periodic review
+- airlock access-review: Per agent, what the policy grants against what was used (0.18.3)
 """
 
 from .doctor import doctor

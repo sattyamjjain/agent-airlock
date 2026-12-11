@@ -61,6 +61,10 @@ _REGENERATE = "Run python3 scripts/gen_crypto_inventory.py --write"
 #: module that uses a primitive needs a line here, and a line for a module that does not
 #: fails the gate: both directions are checked.
 PURPOSE: dict[str, str] = {
+    "agent_airlock.access_review": (
+        "The SHA-256 of the report file a person reviewed, recorded with the review "
+        "(`airlock access-review record --report`)."
+    ),
     "agent_airlock._pq": (
         "Probes once per process whether the installed backend can sign and verify ML-DSA "
         "(one ML-DSA-44 key and signature), names a key's parameter set and loads raw "
