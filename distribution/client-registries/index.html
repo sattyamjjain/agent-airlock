@@ -7607,8 +7607,10 @@ any other. For a first publish, tag a <code>main</code> commit that contains the
 </code></pre></div>
 <p>The same goes for <code>clients/dotnet/vX.Y.Z</code> and <code>clients/java/vX.Y.Z</code>. After that, each release
 pushes the three tags on the release commit, beside <code>vX.Y.Z</code> and <code>clients/go/vX.Y.Z</code>, for every
-registry whose setup is done (the release checklist in <code>scripts/CLAUDE.md</code>). A registry refuses
-a version it already has, so a tag is pushed once per version. Each run is listed under
+registry whose setup is done (the release checklist in <code>scripts/CLAUDE.md</code>). Push each tag on
+its own, one <code>git push</code> per tag: GitHub starts no workflow for tags when more than three are
+pushed at once. A registry refuses a version it already has, so a tag is pushed once per
+version. Each run is listed under
 <code>gh run list --workflow publish-crates.yml -R sattyamjjain/agent-airlock</code> (or
 <code>publish-nuget.yml</code>, <code>publish-maven.yml</code>).</p>
 
