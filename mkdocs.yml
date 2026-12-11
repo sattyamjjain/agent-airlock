@@ -236,6 +236,7 @@ nav:
     - AI-CAIQ answers: compliance/ai-caiq-answers.md
     - EU AI Act Art. 12: compliance/EU-AI-ACT-ART12.md
     - NIST SSDF (SP 800-218): compliance/ssdf.md
+    - RBI MRM suspension drill: compliance/rbi-mrm-suspension.md
   # Every file under docs/benchmarks/ must appear below. mkdocs publishes a page
   # whether or not it is in nav, so three of these built and were reachable only
   # by direct URL for months, with nothing linking to them. That gap is now a

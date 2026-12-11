@@ -119,6 +119,9 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   (shared policy state, `[airlock]` reloads, path anchoring, `ArgumentValue.argument` roles).
   `test_engine_warm_0_18_1.py` covers `DecisionEngine.warm()` (the startup-hook walk, skipped
   when `startup_hook_check` is `off`).
+  `test_suspension_drill.py` is the drill `docs/compliance/rbi-mrm-suspension.md` links (allow,
+  quarantine, refuse, release; the kill switch): that page's "What the test shows" and "What it
+  does not show" lists describe the test, so a change to either moves the other.
 - **OpenTelemetry's global providers can be set once per process.**
   `tests/test_telemetry_0_15_0.py` sets an SDK tracer and meter provider (in-memory
   exporter and reader) on first use and clears the exporter per test; a test that needs
