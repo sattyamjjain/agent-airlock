@@ -459,9 +459,10 @@ class TestNothingChangesWithoutThem:
         logger.log("t", blocked=False, duration_ms=1.0, approvals=[], delegation_chain=[])
         (record,) = _records(tmp_path / "direct.jsonl")
         assert set(record) == PLAIN_KEYS
-        # 0.13.0 appended shadow_refusals after the four attribution fields, and 0.15.0
-        # the call's trace and span ids after that (set only for a traced call).
-        assert list(AuditRecord.__dataclass_fields__)[-7:] == [
+        # 0.13.0 appended shadow_refusals after the four attribution fields, 0.15.0
+        # the call's trace and span ids after that (set only for a traced call), and
+        # 0.18.3 the refusing guard's note (set only on a guard refusal that has one).
+        assert list(AuditRecord.__dataclass_fields__)[-8:] == [
             "approvals",
             "tool_origin",
             "tool_definition_digest",
@@ -469,6 +470,7 @@ class TestNothingChangesWithoutThem:
             "shadow_refusals",
             "trace_id",
             "span_id",
+            "guard_note",
         ]
 
     def test_a_plain_decision_entry_has_none_of_the_keys(self, tmp_path: Path) -> None:

@@ -33,7 +33,7 @@ class requires for 99. The agent is the actor's user with `type_id` 99 and `type
 | `metadata` | `version` "1.10.0"; `product` (`name` and `vendor_name` "agent-airlock", `version`); `log_name` "airlock_audit"; `uid` (SHA-256 of the record, the same on every export); `profiles`; `correlation_uid` the session id |
 | `trace` | When the record has a span: `uid` the trace id, `span` (`uid`, `start_time`, `end_time`) |
 | `message` | The record's error message, when it has one |
-| `unmapped` | `airlock`: what OCSF has no field for: `block_reason`, `rule_id`, `policy_layer`, `honeypot`, `shadow_refusals`, `stripped_args`, `sanitized_count`, `truncated`, `effect`, `standing_grant`, `tool_origin`, `tool_definition_digest`, `delegation_chain`, `approvals`, `amplification_verdict`, `duration_ms`, each only when set |
+| `unmapped` | `airlock`: what OCSF has no field for: `block_reason`, `rule_id`, `policy_layer`, `honeypot`, `shadow_refusals`, `guard_note`, `stripped_args`, `sanitized_count`, `truncated`, `effect`, `standing_grant`, `tool_origin`, `tool_definition_digest`, `delegation_chain`, `approvals`, `amplification_verdict`, `duration_ms`, each only when set |
 
 The audit record's argument and result previews are not exported. `message` is the
 refusal's error text as the record holds it, which can name the path or host a call was

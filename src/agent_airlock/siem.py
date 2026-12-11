@@ -96,6 +96,7 @@ _DETAIL_KEYS = (
     "policy_layer",
     "honeypot",
     "shadow_refusals",
+    "guard_note",
     "stripped_args",
     "sanitized_count",
     "truncated",

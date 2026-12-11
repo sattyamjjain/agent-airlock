@@ -8,10 +8,14 @@ deactivation mechanisms, kill-switch arrangements included (para 56(ii)), and fo
 how well they work (para 50(ii)). This module is such a test for calls that go through
 Airlock, and claims nothing beyond what it asserts.
 
-It uses what already ships, nothing added for it:
+It uses what ships:
 
 * the quarantine (0.17.0): ``airlock quarantine add`` suspends one agent, run or tool in a
-  SQLite store that every guarded process reads on each call, and ``release`` resumes it;
+  SQLite store that every guarded process reads on each call, and ``release`` resumes it.
+  Since 0.18.3 each of the two writes an audit record naming the action, the subject, the
+  reason and who ran it, the store keeps both in its history, and the refused call's own
+  record carries the operator's reason and name (``guard_note``), so the log alone answers
+  what was suspended, by whom, why, and when it was lifted;
 * the kill switch (step 0): a signed broadcast refuses every call of every process that
   installed a listener, and only a quorum of operator keys resets it.
 
@@ -28,6 +32,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +56,9 @@ from agent_airlock.quarantine import QuarantineStore
 
 AGENT = "billing-bot"
 REASON = "incident 42: refunds above the daily limit"
+OPERATOR = "risk-officer-1"
+RELEASE_REASON = "incident 42 closed: limits reset"
+OPS_TOOL = "airlock quarantine"
 QUARANTINED = "quarantine:quarantined"
 
 # The policy file a deployment goes live with, and the same file after a change that trials
@@ -244,15 +252,23 @@ class Drill:
         )
 
 
-def run_drill(door: Door, store: Path, agent: str = AGENT) -> Drill:
-    """Allow, suspend, refuse, release, allow: the operator's two commands between calls."""
+def run_drill(door: Door, setup: Setup, agent: str = AGENT) -> Drill:
+    """Allow, suspend, refuse, release, allow: the operator's two commands between calls,
+    each writing its audit record to the log the calls write to."""
+    ops = ["--store", str(setup.store), "--agent", agent, "--by", OPERATOR]
+    ops += ["--audit-log", str(setup.audit)]
     before = door()
-    add = ["add", "--store", str(store), "--agent", agent, "--reason", REASON]
-    assert quarantine_cli.main(add) == 0
+    assert quarantine_cli.main(["add", *ops, "--reason", REASON]) == 0
     during = door()
-    assert quarantine_cli.main(["release", "--store", str(store), "--agent", agent]) == 0
+    assert quarantine_cli.main(["release", *ops, "--reason", RELEASE_REASON]) == 0
     after = door()
     return Drill(before, during, after)
+
+
+def _note(record: dict[str, Any], *keys: str) -> dict[str, str]:
+    """The named facts of a record's ``guard_note``."""
+    note = record["guard_note"]
+    return {key: note[key] for key in keys}
 
 
 class TestTheDrill:
@@ -262,17 +278,36 @@ class TestTheDrill:
         self, setup: Setup, capsys: pytest.CaptureFixture[str], door: str, version: str
     ) -> None:
         setup.write_policy(VERSIONS[version])
-        drill = run_drill(DOORS[door](setup, capsys), setup.store)
+        drill = run_drill(DOORS[door](setup, capsys), setup)
         assert drill.passed, drill
 
-        records = setup.records()
-        assert [r["blocked"] for r in records] == [False, True, False]
-        refused = records[1]
+        call, add, refused, release, resumed = setup.records()
+        assert [r["blocked"] for r in (call, refused, resumed)] == [False, True, False]
         assert refused["block_reason"] == "guard_denied"
         assert refused["rule_id"] == QUARANTINED
         assert refused["agent_id"] == AGENT
         assert "This agent is quarantined" in refused["error"]
         assert refused["timestamp"]
+        # One record answers: refused because suspended, by whom, why.
+        assert _note(refused, "kind", "value", "reason", "by") == {
+            "kind": "agent",
+            "value": AGENT,
+            "reason": REASON,
+            "by": OPERATOR,
+        }
+        since = datetime.fromisoformat(refused["guard_note"]["since"])
+        assert since <= datetime.fromisoformat(refused["timestamp"])
+        assert REASON not in refused["error"], "the agent is not told the operator's reason"
+
+        # The operator's two commands are in the same log, in order.
+        for record, action, why in ((add, "add", REASON), (release, "release", RELEASE_REASON)):
+            assert record["tool_name"] == OPS_TOOL and record["blocked"] is False
+            assert record["agent_id"] == AGENT and record["timestamp"]
+            assert _note(record, "action", "reason", "by") == {
+                "action": action,
+                "reason": why,
+                "by": OPERATOR,
+            }
 
     def test_the_refusal_tells_the_agent_to_stop_not_retry(
         self, setup: Setup, capsys: pytest.CaptureFixture[str]
@@ -295,29 +330,38 @@ class TestTheRecord:
         setup.write_policy(GO_LIVE)
         alerts: list[str] = []
         door = _airlock_door(setup, capsys, alerts=alerts)
-        add = ["add", "--store", str(setup.store), "--agent", AGENT, "--reason", REASON]
-        assert quarantine_cli.main(add) == 0
+        ops = ["--store", str(setup.store), "--agent", AGENT, "--by", OPERATOR]
+        assert quarantine_cli.main(["add", *ops, "--reason", REASON]) == 0
         capsys.readouterr()
         assert quarantine_cli.main(["list", "--store", str(setup.store), "--json"]) == 0
         (entry,) = json.loads(capsys.readouterr().out)
         assert (entry["kind"], entry["value"], entry["reason"]) == ("agent", AGENT, REASON)
+        assert entry["by"] == OPERATOR
         assert entry["created_at"] > 0 and entry["until"] is None
 
         assert not door().allowed
         assert alerts == [f"agent={AGENT} reason={REASON}"]
-        # The audit record names the rule; the operator's reason is not copied into it.
-        assert REASON not in json.dumps(setup.records()[-1])
+        refused = setup.records()[-1]
+        assert _note(refused, "reason", "by") == {"reason": REASON, "by": OPERATOR}
 
-        # Release removes the entry: the store keeps no history of the suspension.
-        assert quarantine_cli.main(["release", "--store", str(setup.store), "--agent", AGENT]) == 0
-        assert QuarantineStore(setup.store).entries() == []
+        # Release lifts the entry; the store's history keeps the suspension and its release.
+        assert quarantine_cli.main(["release", *ops, "--reason", RELEASE_REASON]) == 0
+        store = QuarantineStore(setup.store)
+        assert store.entries() == []
+        assert [(e.action, e.reason, e.by) for e in store.history()] == [
+            ("add", REASON, OPERATOR),
+            ("release", RELEASE_REASON, OPERATOR),
+        ]
+        capsys.readouterr()
+        assert quarantine_cli.main(["history", "--store", str(setup.store), "--json"]) == 0
+        assert [e["action"] for e in json.loads(capsys.readouterr().out)] == ["add", "release"]
 
     def test_the_decision_log_chains_the_refusal(
         self, setup: Setup, capsys: pytest.CaptureFixture[str]
     ) -> None:
         setup.write_policy(GO_LIVE)
         log = DecisionLog(setup.tmp / "decisions.jsonl")
-        assert run_drill(_airlock_door(setup, capsys, log=log), setup.store).passed
+        assert run_drill(_airlock_door(setup, capsys, log=log), setup).passed
 
         decisions = [r.body() for r in log.records() if r.body()["stage"] == "policy"]
         assert [d["decision"] for d in decisions] == ["allow", "block", "allow"]
@@ -327,6 +371,8 @@ class TestTheRecord:
         details = refused["details"]
         assert isinstance(details, dict)
         assert details["rule_id"] == QUARANTINED and details["layer"] == "2.78:guards"
+        note = details["guard_note"]
+        assert isinstance(note, dict) and note["reason"] == REASON and note["by"] == OPERATOR
         assert log.verify().ok
 
 
@@ -336,7 +382,7 @@ class TestAfterAPolicyChange:
         self, setup: Setup, capsys: pytest.CaptureFixture[str], door: str
     ) -> None:
         setup.write_policy(AFTER_CHANGE, guard=False)
-        drill = run_drill(DOORS[door](setup, capsys), setup.store)
+        drill = run_drill(DOORS[door](setup, capsys), setup)
         assert not drill.passed
         assert drill.during.allowed, "a suspended agent's call ran: the drill catches it"
 
