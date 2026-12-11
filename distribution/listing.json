@@ -29,7 +29,7 @@
     ],
     "proof_points": [
       "15,692 tests (CI-enforced coverage floor 82%)",
-      "80 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 73 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 7 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
+      "81 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 73 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 8 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
       "92 policy presets (curated security defaults), enumerated at runtime by policy_presets.list_active()"
     ],
     "audience": [
