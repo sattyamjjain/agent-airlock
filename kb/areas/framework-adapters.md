@@ -88,8 +88,28 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   2.81.0 (2.81.0 needed no adapter change).
 - `[openai-agents]` is `openai-agents>=0.24.0,<1.0`; an installed 1.x raises an
   `ImportError` that says what to install. Do not port to the v1 API
-  ([why](../decisions/2026-12-11-openai-agents-capped-below-1.md)). Every import of the
+  ([why](../decisions/2026-12-11-openai-agents-capped-below-1.md)), and add no 1.x adapter
+  until openai-agents 1.0 is on PyPI
+  ([why](../decisions/2026-12-12-openai-agents-1x-waits-for-pypi.md)). Every import of the
   SDK goes through `integrations/_agents_sdk.py`.
+- **openai-agents 1.x, when 1.0 is on PyPI.** 1.x is in alpha on GitHub (not on PyPI) as of
+  2026-12-12. Read from alpha.6: it imports as `openai_agents`; the SDK is
+  `openai_agents.codex`, an embedded Codex engine, with the 0.x API under
+  `openai_agents.classic`. Every `FunctionTool` (`@function_tool`, `Agent.as_tool`,
+  `mcp_tools()`) has policy slots the engine runs in order: `input_transform`, approval,
+  `input_guardrail`, the handler, `output_transform`, `output_guardrail`. The adapter
+  would return copies with Airlock in `input_guardrail` (decided through `ToolCallGate`;
+  a guardrail can refuse a call but not change it, so a call the gates would change is
+  refused) and `output_transform` (mask the text). Never replace the handler: the SDK
+  reads an MCP tool's Guardian binding and an agent tool's provider binding from it.
+  `DecisionEngine` does not see the run's halt latch, so the adapter reads `run.halted`.
+  The engine's own tools (shell, file changes, Code Mode `exec`) bypass those slots; their
+  hook is `Agent.hooks` (`Hook(event="PreToolUse", on_failure="block")` or
+  `Hook.mcp_tool()`). `RunHooks.on_tool_start` only observes. The SDK's offline harness,
+  `openai_agents.codex.testing.mock_responses`, drives a real run with no key. Packaging:
+  its own module and extra (`[openai-agents-v1]`, floor from the first PyPI release's real
+  run), out of `[all]`, since both lines are the one `openai-agents` distribution. A
+  prototype that passed 15 real-SDK tests on alpha.6 is kept outside the repository as the starting point.
 - `[mcp]` is `mcp>=1.30.0,!=2.0.*,!=2.1.*` and `fastmcp>=2.0,<5.0` (0.10.28,
   CVE-2026-116684: the SDK's bearer auth accepted a token issued for another resource
   server). FastMCP 2.x and 3.x resolve to mcp 1.30.0; CI resolves mcp 2.x with FastMCP 4.x.
@@ -207,8 +227,9 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
 - Locally, fastmcp 2.14.7 with mcp 1.26.0 failed `tests/test_result_masking_0_10_29.py`
   and the tool-pin tests on unchanged main while CI was green (2026-11). Check
   SDK-layout behaviour in a fresh venv before calling it a regression.
-- A new openai-agents adapter for 1.x, a README or marketplace framework claim, and any
-  change to what `[all]` installs need Sattyam's decision.
+- A README or marketplace framework claim, and any change to what `[all]` installs, need
+  Sattyam's decision. A 1.x openai-agents adapter waits for 1.0 on PyPI
+  ([why](../decisions/2026-12-12-openai-agents-1x-waits-for-pypi.md)).
 - Prove interception through the SDK's real call path with a wrong-typed and a ghost
   argument. Count layers by audit records or a one-call rate limit, never by walking
   `__wrapped__` (`tests/CLAUDE.md`).

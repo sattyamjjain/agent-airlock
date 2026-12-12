@@ -11,6 +11,6 @@ paths:
 - An adapter that cannot ask a person refuses an escalation and audits it as a refusal; an unreadable tool schema refuses the call.
 - Mask every field the framework hands back (structured content, metadata, non-text items); withhold what cannot be masked, never return it raw.
 - Airlock never adds arguments: PydanticAI's wrapped toolset gets the same `tool_args` object (CVE-2026-148142).
-- openai-agents stays `<1.0` and is imported only through `_agents_sdk.py`; no v1 port without the maintainer's decision.
+- openai-agents stays `<1.0` and is imported only through `_agents_sdk.py`; no 1.x adapter until 1.0 is on PyPI (kb/decisions/2026-12-12-openai-agents-1x-waits-for-pypi.md).
 - LiteLLM guardrail config errors subclass `AirlockError`, never `ValueError` or `TypeError`: LiteLLM starts without a guardrail whose constructor raised those.
 Full context: kb/areas/framework-adapters.md

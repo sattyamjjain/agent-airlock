@@ -199,9 +199,12 @@ vaccination in `../vaccine.py`; neither imports from here.
   when a helper runs without the SDK. `openai_agents` and `openai_guardrails` read the SDK
   only through `_agents_sdk.agents_sdk()` / `agents_module()` (0.19.0, the
   `[openai-agents]` extra, `openai-agents>=0.24.0,<1.0`): a missing SDK, an installed 1.x
-  (pre-releases included; 1.0 moved the package to `openai_agents`) or an unreadable version
+  (pre-releases included; 1.x, in alpha on GitHub and not on PyPI as of 2026-12-12, moves
+  the package to `openai_agents`) or an unreadable version
   is a plain `ImportError` naming what to install, raised before anything is imported. A new
-  import of `agents` goes through that module too.
+  import of `agents` goes through that module too. No 1.x adapter until 1.0 is on PyPI
+  (`kb/decisions/2026-12-12-openai-agents-1x-waits-for-pypi.md`; the design is on the kb's
+  framework-adapters page).
 - **`claude_auto_memory`'s signing key has a 32-byte floor** (0.11.0): `AIRLOCK_MEMORY_HMAC_KEY`
   shorter than 32 bytes, UTF-8 encoded, raises `MemoryProvenanceError` with a `reason` naming the
   floor, never the key; until then any non-empty value signed and verified entries.
