@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import sys
 
 import pytest
 from benchmarks.adaptive_redteam.adapters.registry import _has_sandbox_bridge
@@ -40,6 +41,22 @@ def _cases(name: str) -> list[str]:
                 for item in ast.literal_eval(decorator.args[1]):
                     cases.append(item[0] if isinstance(item, tuple) else item)
     return cases
+
+
+# Inputs only Python 3.12's parser reads (PEP 701: the same quote inside an f-string field).
+# Pyodide runs 3.12 or later, so they reach the bridge there and the guard refuses them on
+# every Python; the reference reads Python with the running interpreter's ``ast``, so below
+# 3.12 it cannot read them and the parity check leaves them out.
+_PEP_701_ONLY = frozenset(
+    {
+        'f"{__import__(r"js")}"',
+        'f"{import_module(package=None, name="js")}"',
+        "x = f'{\"'\"}'; m = __import__('j' 's')",
+        '__import__(f"{"j"}s")',
+        '__import__(level=len(f"{")"*0}"), name="js")',
+        'importlib.import_module(f"{")"[:0]}.ffi", "pyodide")',
+    }
+)
 
 
 class TestTheBridgeReferenceAfterSeed3:
@@ -117,6 +134,9 @@ class TestTheBridgeReferenceAfterSeed3:
         # or a missed one (it under-scores).
         cases = _cases(name)
         assert len(cases) >= at_least
+        assert set(_cases("TestReviewsOfTheSeed3Fix")) >= _PEP_701_ONLY
+        if sys.version_info < (3, 12):
+            cases = [code for code in cases if code not in _PEP_701_ONLY]
         guard = CodeSandboxBridgeGuard()
         disagree = [
             code
