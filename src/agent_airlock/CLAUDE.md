@@ -341,6 +341,11 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      virtualenv's, a setuptools editable install's and a customize module in the stdlib
      directory as `benign`, by content and place, the imported module resolving beside the
      hook, and `_claimants` (every `RECORD` in the walked directories) naming no other owner;
+     since 0.20.0 also coverage's `a1_coverage.pth` and coloredlogs' hook (`COVERAGE_PTH_LINES`,
+     `COLOREDLOGS_PTH_LINES`, the hook claimed by that package's `RECORD`: `_Candidate.claimed`)
+     and a `*-nspkg.pth` (`SETUPTOOLS_NSPKG_TEMPLATES`, one owner, `_namespace_ok`); an owner
+     is a `.dist-info` named `NAME-VERSION` whose `METADATA` agrees (`_distribution`), its
+     `RECORD` parsed whole;
      a finding named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
      Both modes log each finding once and issue one `RuntimeWarning` per process, raised from
      the first guarded call under `-W error` (under `deny` that call raises instead of

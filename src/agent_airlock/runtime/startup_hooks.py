@@ -33,6 +33,15 @@ virtualenv's or the interpreter's hook none, since neither is installed by pip. 
 that drops ``_virtualenv.pth`` and its own ``_virtualenv.py`` is still a finding. A hook named
 in :data:`KNOWN_INCIDENT_HOOKS` carries the advisory it was published in.
 
+Three more are recognised since 0.20.0, by the same rules and each also claimed in a
+``RECORD``: coverage.py's ``a1_coverage.pth`` (:data:`COVERAGE_PTH_LINES`, on every CI that
+measures subprocesses), claimed by coverage only and importing the ``coverage`` package beside
+it; coloredlogs' ``coloredlogs.pth`` (:data:`COLOREDLOGS_PTH_LINES`), likewise; and a legacy
+namespace package's ``*-nspkg.pth`` whose every line setuptools wrote
+(:data:`SETUPTOOLS_NSPKG_TEMPLATES`), claimed by one distribution, for a package that is not a
+standard-library name, does not load an extension module and shadows no package found
+elsewhere on ``sys.path``. A look-alike with any other line, or an extra one, stays a finding.
+
 What it cannot do: these hooks have already run by the time this module is imported, so
 it cannot stop them running or undo what they did. It tells you the interpreter is not
 clean. ``AirlockConfig`` runs this check on the first guarded call by default
@@ -54,6 +63,7 @@ import dataclasses
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -106,6 +116,138 @@ SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES: tuple[tuple[str, str], ...] = (
 )
 _SETUPTOOLS_LINES = frozenset(line for _, line in SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES)
 
+#: Every line coverage.py has shipped in ``a1_coverage.pth``, stripped, with the releases
+#: that shipped it (0.20.0). Its ``setup.py`` writes ``import sys; exec(...)`` around
+#: ``coverage/pth_file.py``; read from every release wheel 7.13.0 to 7.18.0. Releases before
+#: 7.13.0 shipped no ``.pth`` file.
+COVERAGE_PTH_LINES: tuple[tuple[str, str], ...] = (
+    (
+        "7.13.0",
+        "import sys; exec('\\n\\n\\n\\n\\n\\nimport os\\n\\nif "
+        'os.getenv("COVERAGE_PROCESS_START") or os.getenv("COVERAGE_PROCESS_CONFIG"):\\n '
+        "try:\\n  import coverage\\n except:\\n  pass\\n else:\\n  "
+        'coverage.process_startup(slug="pth")\\n\')',
+    ),
+    (
+        "7.13.1-7.18.0",
+        "import sys; exec('import os\\n\\nif "
+        'os.getenv("COVERAGE_PROCESS_START") or os.getenv("COVERAGE_PROCESS_CONFIG"):\\n '
+        "try:\\n  import coverage\\n except:\\n  pass\\n else:\\n  "
+        'coverage.process_startup(slug="pth")\')',
+    ),
+)
+_COVERAGE_LINES = frozenset(line for _, line in COVERAGE_PTH_LINES)
+
+#: Every line coloredlogs has shipped in ``coloredlogs.pth``, stripped, with the releases
+#: (0.20.0): it installs coloredlogs only when ``COLOREDLOGS_AUTO_INSTALL`` is set. Read from
+#: every release wheel 5.2 to 15.0.1; 5.1.1 and older shipped none.
+COLOREDLOGS_PTH_LINES: tuple[tuple[str, str], ...] = (
+    (
+        "5.2-10.0",
+        'import os; exec(\'try: __import__("coloredlogs").auto_install() if '
+        '"COLOREDLOGS_AUTO_INSTALL" in os.environ else None\\nexcept ImportError: pass\')',
+    ),
+    (
+        "11.0-15.0.1",
+        'import os; exec(\'try: __import__("coloredlogs").auto_install() if '
+        'os.environ.get("COLOREDLOGS_AUTO_INSTALL") else None\\nexcept ImportError: pass\')',
+    ),
+)
+_COLOREDLOGS_LINES = frozenset(line for _, line in COLOREDLOGS_PTH_LINES)
+
+#: The statements of every legacy namespace-package line setuptools has written to a
+#: ``*-nspkg.pth`` file in a site directory, with the releases (0.20.0), read from setuptools
+#: 5.4 to 84.2.1 with ``ast.literal_eval`` of ``_nspkg_tmpl``: joined with ``;`` and
+#: filled in with the package's name (``%(pkg)r``), its parts (``%(pth)r``) and the site
+#: directory (``%(root)s``); a dotted name adds :data:`_NSPKG_CHILD`. Each runs standard-library
+#: code only, but the ``find_spec`` of the later ones can load an extension module, and every
+#: one puts the package in ``sys.modules``: :func:`_namespace_ok` checks both.
+SETUPTOOLS_NSPKG_TEMPLATES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "5.4-28.1.0",
+        (
+            "import sys, types, os",
+            "p = os.path.join(%(root)s, *%(pth)r)",
+            "ie = os.path.exists(os.path.join(p,'__init__.py'))",
+            "m = not ie and sys.modules.setdefault(%(pkg)r, types.ModuleType(%(pkg)r))",
+            "mp = (m or []) and m.__dict__.setdefault('__path__',[])",
+            "(p not in mp) and mp.append(p)",
+        ),
+    ),
+    (
+        "28.2.0-30.4.0",
+        (
+            "import sys, types, os",
+            "pep420 = sys.version_info > (3, 3)",
+            "p = os.path.join(%(root)s, *%(pth)r)",
+            "ie = os.path.exists(os.path.join(p,'__init__.py'))",
+            "m = not ie and not pep420 and "
+            "sys.modules.setdefault(%(pkg)r, types.ModuleType(%(pkg)r))",
+            "mp = (m or []) and m.__dict__.setdefault('__path__',[])",
+            "(p not in mp) and mp.append(p)",
+        ),
+    ),
+    (
+        "31.0.0-34.2.0",
+        (
+            "import sys, types, os",
+            "has_mfs = sys.version_info > (3, 5)",
+            "p = os.path.join(%(root)s, *%(pth)r)",
+            "importlib = has_mfs and __import__('importlib.util')",
+            "has_mfs and __import__('importlib.machinery')",
+            "m = has_mfs and sys.modules.setdefault(%(pkg)r, importlib.util.module_from_spec("
+            "importlib.machinery.PathFinder.find_spec(%(pkg)r, [os.path.dirname(p)])))",
+            "m = m or not has_mfs and sys.modules.setdefault(%(pkg)r, types.ModuleType(%(pkg)r))",
+            "mp = (m or []) and m.__dict__.setdefault('__path__',[])",
+            "(p not in mp) and mp.append(p)",
+        ),
+    ),
+    (
+        "34.3.0-69.0.3",
+        (
+            "import sys, types, os",
+            "has_mfs = sys.version_info > (3, 5)",
+            "p = os.path.join(%(root)s, *%(pth)r)",
+            "importlib = has_mfs and __import__('importlib.util')",
+            "has_mfs and __import__('importlib.machinery')",
+            "m = has_mfs and sys.modules.setdefault(%(pkg)r, importlib.util.module_from_spec("
+            "importlib.machinery.PathFinder.find_spec(%(pkg)r, [os.path.dirname(p)])))",
+            "m = m or sys.modules.setdefault(%(pkg)r, types.ModuleType(%(pkg)r))",
+            "mp = (m or []) and m.__dict__.setdefault('__path__',[])",
+            "(p not in mp) and mp.append(p)",
+        ),
+    ),
+    (
+        "69.1.0-84.2.1",
+        (
+            "import sys, types, os",
+            "p = os.path.join(%(root)s, *%(pth)r)",
+            "importlib = __import__('importlib.util')",
+            "__import__('importlib.machinery')",
+            "m = sys.modules.setdefault(%(pkg)r, importlib.util.module_from_spec("
+            "importlib.machinery.PathFinder.find_spec(%(pkg)r, [os.path.dirname(p)])))",
+            "m = m or sys.modules.setdefault(%(pkg)r, types.ModuleType(%(pkg)r))",
+            "mp = (m or []) and m.__dict__.setdefault('__path__',[])",
+            "(p not in mp) and mp.append(p)",
+        ),
+    ),
+)
+#: The statement setuptools adds for a dotted namespace package (``google.cloud``).
+_NSPKG_CHILD = "m and setattr(sys.modules[%(parent)r], %(child)r, m)"
+#: What ``%(root)s`` is in a site directory's ``*-nspkg.pth``: the directory ``site`` reads.
+_NSPKG_ROOT = "sys._getframe(1).f_locals['sitedir']"
+#: Names a namespace line may not claim besides the standard library's: what ``site`` and
+#: setuptools import while the interpreter starts or later by name (``distutils`` left the
+#: standard library in 3.12; setuptools provides it).
+_RESERVED_NAMESPACES = frozenset(
+    {"__main__", "site", "sitecustomize", "usercustomize", "distutils", "_distutils_hack"}
+)
+#: Line breaks ``str.splitlines`` splits at and ``site`` does not: ``site`` reads a ``.pth``
+#: file's lines at ``\n`` and ``\r`` only, so text joined by one of these is one line there.
+_ODD_LINE_BREAKS = frozenset("\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+#: The package a namespace line names, read before its line is rebuilt and compared.
+_NSPKG_NAME = re.compile(r"sys\.modules\.setdefault\('([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)'")
+
 #: Startup-hook file names a published malware advisory documents, to the advisory id. A
 #: finding with one of these names carries it and is logged at error level.
 KNOWN_INCIDENT_HOOKS: Mapping[str, str] = MappingProxyType(
@@ -135,7 +277,8 @@ class StartupHookFinding:
     ``sha256`` is empty when the content could not be read (an unreadable file, a module
     found inside an archive); such a hook matches no allowlist entry. ``recognized`` names
     what a benign hook is (``"setuptools"``, ``"virtualenv"``, ``"editable install"``,
-    ``"interpreter"``) and is empty for every other hook.
+    ``"interpreter"``, and since 0.20.0 ``"coverage"``, ``"coloredlogs"`` and
+    ``"namespace package"``) and is empty for every other hook.
     """
 
     path: str
@@ -174,7 +317,8 @@ class StartupHookReport:
         allowlisted: Hooks whose file name and SHA-256 both match an allowlist entry.
         scanned_dirs: The directories searched for ``.pth`` files, in walk order.
         benign: Hooks every Python install can have (setuptools, virtualenv, a setuptools
-            editable install, the interpreter's own customize module); see the module
+            editable install, the interpreter's own customize module, and since 0.20.0
+            coverage's, coloredlogs' and a legacy namespace package's); see the module
             docstring. They do not make the report unclean.
     """
 
@@ -368,12 +512,15 @@ class _Candidate:
     """A hook whose content and place match a benign kind, pending who installed it.
 
     ``files`` are the hook and the module files its line imports, as :func:`_key` keys;
-    ``owners_ok`` is told every installed distribution that claims any of them.
+    ``owners_ok`` is told every installed distribution that claims any of them; each
+    ``(file, name)`` of ``claimed`` must be claimed, by distributions all named ``name`` (any
+    name for ``""``): 0.20.0, the hooks a pip install ships.
     """
 
     label: str
     files: frozenset[str]
     owners_ok: Callable[[list[_Distribution]], bool]
+    claimed: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -412,7 +559,10 @@ def _recognize(
         candidate = candidates.get(hook.path)
         if candidate is not None:
             owners = [owner for path in candidate.files for owner in claims.get(path, ())]
-            if candidate.owners_ok(owners):
+            if candidate.owners_ok(owners) and all(
+                claims.get(path) and all(not name or o.name == name for o in claims[path])
+                for path, name in candidate.claimed
+            ):
                 hook = dataclasses.replace(hook, recognized=candidate.label)
         recognized.append(hook)
     return tuple(recognized)
@@ -458,7 +608,118 @@ def _pth_candidate(path: str) -> _Candidate | None:
                 return None
             files.update(modules)
         return _Candidate("editable install", frozenset(files), _all_editable)
+    if name == "a1_coverage.pth":
+        return _package_hook(path, directory, text, _COVERAGE_LINES, "coverage")
+    if name == "coloredlogs.pth":
+        # coloredlogs imports humanfriendly, so its files must be humanfriendly's own too.
+        return _package_hook(
+            path, directory, text, _COLOREDLOGS_LINES, "coloredlogs", also=("humanfriendly",)
+        )
+    if name.endswith("-nspkg.pth"):
+        return _nspkg_candidate(path, directory, text)
     return None
+
+
+def _package_hook(
+    path: str,
+    directory: str,
+    text: str,
+    lines: frozenset[str],
+    package: str,
+    also: tuple[str, ...] = (),
+) -> _Candidate | None:
+    """A hook a package ships whose one line imports that package (coverage, coloredlogs):
+    the line must be one the package shipped, the package (and each of ``also``, the
+    packages it imports) must resolve beside the hook, the hook must be claimed by that
+    package's ``RECORD``, and every file only by those packages (0.20.0)."""
+    if text.strip() not in lines:
+        return None
+    files = {_key(path)}
+    for name in (package, *also):
+        modules = _module_files(name, directory)
+        if modules is None:
+            return None
+        files.update(modules)
+    owners = _only(package, *also)
+    return _Candidate(package, frozenset(files), owners, ((_key(path), package),))
+
+
+def _nspkg_candidate(path: str, directory: str, text: str) -> _Candidate | None:
+    """A legacy namespace package's ``*-nspkg.pth`` (0.20.0): every line one setuptools wrote
+    (:data:`SETUPTOOLS_NSPKG_TEMPLATES`) for a package :func:`_namespace_ok` accepts, and the
+    file claimed by one installed distribution, which must also be the only one that claims
+    an ``__init__.py`` the named package has here. Otherwise the line could leave another
+    distribution's package uninitialised (``module_from_spec`` never runs it)."""
+    lines = text.splitlines()
+    if not lines or _ODD_LINE_BREAKS & set(text):
+        return None
+    hook = _key(path)
+    files = {hook}
+    for line in lines:
+        match = _NSPKG_NAME.search(line)
+        if match is None or line not in _nspkg_lines(match.group(1)):
+            return None
+        if not _namespace_ok(match.group(1), directory):
+            return None
+        init = os.path.join(directory, *match.group(1).split("."), "__init__.py")
+        if os.path.isfile(init):
+            files.add(_key(init))
+    return _Candidate("namespace package", frozenset(files), _one_owner, ((hook, ""),))
+
+
+def _nspkg_lines(package: str) -> frozenset[str]:
+    """Each line a setuptools release writes for namespace package ``package``."""
+    parent, _, child = package.rpartition(".")
+    values = {
+        "pkg": package,
+        "pth": tuple(package.split(".")),
+        "root": _NSPKG_ROOT,
+        "parent": parent,
+        "child": child,
+    }
+    return frozenset(
+        ";".join((*statements, *((_NSPKG_CHILD,) if parent else ()))) % values
+        for _, statements in SETUPTOOLS_NSPKG_TEMPLATES
+    )
+
+
+def _namespace_ok(package: str, directory: str) -> bool:
+    """Whether a namespace line for ``package`` in ``directory`` loads no code and shadows
+    nothing.
+
+    Its ``find_spec`` must not find an extension module (``module_from_spec`` would run its
+    native initialiser), and the module it puts in ``sys.modules`` must be what ``import``
+    finds anyway: not a standard-library or built-in name, and at each level of a dotted name
+    (``google``, then ``google.cloud``) either nothing, or a package whose only portion is
+    this directory's. A namespace that spans another directory is not recognised: the line
+    would hide that directory's portion (setuptools' older lines set ``__path__`` outright).
+    Read without importing.
+    """
+    parts = package.split(".")
+    if (
+        parts[0] in sys.stdlib_module_names
+        or parts[0] in sys.builtin_module_names
+        or parts[0] in _RESERVED_NAMESPACES
+    ):
+        return False
+    search: list[str] | None = [
+        os.fspath(entry) for entry in sys.path if isinstance(entry, (str, os.PathLike))
+    ]
+    for depth in range(1, len(parts) + 1):
+        if search is None:
+            break  # the level above resolved to nothing: there is nothing to shadow
+        found = importlib.machinery.PathFinder.find_spec(".".join(parts[:depth]), search)
+        if found is None:
+            break
+        locations = [_key(location) for location in found.submodule_search_locations or ()]
+        if locations != [_key(os.path.join(directory, *parts[:depth]))]:
+            return False
+        search = list(found.submodule_search_locations or ())
+    spec = importlib.machinery.PathFinder.find_spec(package, [os.path.join(directory, *parts[:-1])])
+    return spec is None or not (
+        isinstance(spec.loader, importlib.machinery.ExtensionFileLoader)
+        or (spec.origin or "").endswith(tuple(importlib.machinery.EXTENSION_SUFFIXES))
+    )
 
 
 def _customize_candidate(path: str) -> _Candidate | None:
@@ -516,15 +777,21 @@ def _key(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
-def _only(name: str) -> Callable[[list[_Distribution]], bool]:
+def _only(*names: str) -> Callable[[list[_Distribution]], bool]:
     def owners_ok(owners: list[_Distribution]) -> bool:
-        return all(owner.name == name for owner in owners)
+        return all(owner.name in names for owner in owners)
 
     return owners_ok
 
 
 def _unclaimed(owners: list[_Distribution]) -> bool:
     return not owners
+
+
+def _one_owner(owners: list[_Distribution]) -> bool:
+    """One readable distribution claims the files, whatever its name."""
+    names = {owner.name for owner in owners}
+    return len(names) == 1 and "" not in names
 
 
 def _all_editable(owners: list[_Distribution]) -> bool:
@@ -539,6 +806,9 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
     was written some other way (virtualenv, a system package, by hand).
     """
     claims: dict[str, list[_Distribution]] = {path: [] for path in files}
+    # Matched whatever the case (0.20.0): macOS and Windows open `Coverage/__init__.py` as
+    # `coverage/__init__.py`, and a RECORD may spell it either way.
+    folded = {path.lower(): path for path in files}
     directories = list(directories)
     tokens = _record_tokens(files, directories)
     for directory in directories:
@@ -549,25 +819,34 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
         for entry in entries:
             meta = os.path.join(directory, entry)
             if entry.endswith(".dist-info"):
-                listing, base = os.path.join(meta, "RECORD"), directory
+                listing, base, required = os.path.join(meta, "RECORD"), directory, True
             elif entry.endswith(".egg-info"):
-                listing, base = os.path.join(meta, "installed-files.txt"), meta
+                listing, base, required = os.path.join(meta, "installed-files.txt"), meta, False
             else:
                 continue
             try:
                 with open(listing, "rb") as handle:
                     text = handle.read().decode("utf-8", "replace")
             except OSError:
+                # A RECORD pip always writes, or a list that is there, that cannot be read
+                # (0.20.0: a mode-000 file, a dangling link) could claim any of these files.
+                # An egg-info with no file list is common and claims nothing.
+                if required or os.path.lexists(listing):
+                    for owners in claims.values():
+                        owners.append(_UNREADABLE)
                 continue
-            if not any(token in text for token in tokens):
+            lowered = text.lower()
+            if not any(token in lowered for token in tokens):
                 continue
-            lines = [line for line in text.splitlines() if any(t in line for t in tokens)]
             try:
-                paths = (
-                    [row[0] for row in csv.reader(lines) if row]
+                # The whole RECORD (0.20.0): a quoted file name that holds a line break
+                # would otherwise swallow the next row, the claim it hides included.
+                listed_paths = (
+                    [row[0] for row in csv.reader(io.StringIO(text, newline="")) if row]
                     if entry.endswith(".dist-info")
-                    else lines
+                    else text.splitlines()
                 )
+                paths = [path for path in listed_paths if any(t in path.lower() for t in tokens)]
                 keys = [_key(os.path.join(base, listed.strip())) for listed in paths]
             except (csv.Error, ValueError, OSError):
                 # A list that names one of these files but cannot be read (a NUL byte, an
@@ -578,36 +857,69 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
                 continue
             owner: _Distribution | None = None
             for key in keys:
-                if key in claims:
+                claimed = folded.get(key.lower())
+                if claimed is not None:
                     owner = owner or _distribution(entry, meta)
-                    claims[key].append(owner)
+                    claims[claimed].append(owner)
     return claims
 
 
 def _record_tokens(files: frozenset[str], directories: list[str]) -> frozenset[str]:
-    """Text a file list's line must hold to name one of ``files``.
+    """Text a file list's line must hold, lower-cased, to name one of ``files``.
 
-    Each file's path below the walked directory that holds it: ``x.pth``, or
-    ``_distutils_hack/__pycache__/__init__.cpython-312.pyc``, so the ``__init__.py`` of
-    every other package is never resolved. A file in no walked directory is matched by its
-    name (``../sitecustomize.py``, a wheel's ``data`` file).
+    The first part of each file's path below the walked directory that holds it (``x.pth``,
+    ``_distutils_hack``), so a line spelled ``./_distutils_hack/__init__.py`` or with
+    another case is still read, and the ``__init__.py`` of most other packages is never
+    resolved. A file in no walked directory is matched by its name (``../sitecustomize.py``,
+    a wheel's ``data`` file).
     """
     walked = sorted({_key(directory) for directory in directories}, key=len, reverse=True)
     tokens: set[str] = set()
     for path in files:
         home = next((root for root in walked if path.startswith(root + os.sep)), None)
         relative = os.path.relpath(path, home) if home else os.path.basename(path)
-        tokens.add(relative.replace(os.sep, "/"))
-        tokens.add(relative.replace(os.sep, "\\"))
+        tokens.add(relative.replace(os.sep, "/").split("/", 1)[0].lower())
     return frozenset(tokens)
 
 
 _UNREADABLE = _Distribution(name="", editable=False)
 
 
+def _metadata_name(path: str) -> str | None:
+    """The normalised ``Name:`` a core metadata file states; None with no file there, and
+    ``""`` for one that cannot be read or states no name."""
+    if not os.path.lexists(path):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(65536).decode("utf-8", "replace")
+    except OSError:
+        return ""
+    for line in head.splitlines():
+        if not line.strip():
+            break  # the headers end at the first blank line
+        key, colon, value = line.partition(":")
+        if colon and key.strip().lower() == "name":
+            return _normalized_name(value.strip())
+    return ""
+
+
+def _normalized_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _distribution(entry: str, meta: str) -> _Distribution:
+    """The distribution a ``.dist-info`` / ``.egg-info`` directory is, as far as owning a
+    file goes. Since 0.20.0 a ``.dist-info`` name must be ``NAME-VERSION`` exactly, and its
+    ``METADATA`` (pip always writes one) must give the same name: a wheel named ``cov``
+    could ship ``coverage-9.9.dist-info``, and ``coverage-xyz-1.0.dist-info`` read as
+    ``coverage``. Anything else is an owner no benign kind accepts."""
     stem = entry.rsplit(".", 1)[0]
-    name = re.sub(r"[-_.]+", "-", stem.split("-", 1)[0]).lower()
+    name = _normalized_name(stem.split("-", 1)[0])
+    if entry.endswith(".dist-info"):
+        stated = _metadata_name(os.path.join(meta, "METADATA"))
+        if stem.count("-") != 1 or stated not in (None, name):
+            return _UNREADABLE
     editable = False
     try:
         with open(os.path.join(meta, "direct_url.json"), encoding="utf-8") as handle:
@@ -741,8 +1053,11 @@ def _reset_process_state() -> None:
 
 
 __all__ = [
+    "COLOREDLOGS_PTH_LINES",
+    "COVERAGE_PTH_LINES",
     "KNOWN_INCIDENT_HOOKS",
     "SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES",
+    "SETUPTOOLS_NSPKG_TEMPLATES",
     "StartupHookFinding",
     "StartupHookKind",
     "StartupHookReport",

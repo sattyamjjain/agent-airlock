@@ -105,11 +105,13 @@ the site directories once per process, on the first guarded call with it on.
   still runs in the same process, so set it on every config whose tools must not run beside
   an unknown hook.
 - **Benign hooks are recognised by content and place, never by file name.** Sattyam's words:
-  anyone can name a file `distutils-precedence.pth`. Four kinds pass: setuptools'
+  anyone can name a file `distutils-precedence.pth`. Seven kinds pass: setuptools'
   `distutils-precedence.pth` holding a line setuptools shipped, virtualenv's
-  `_virtualenv.pth`, a setuptools editable install's finder, and a customize module in the
-  interpreter's own standard-library directory. Benign hooks do not affect a clean verdict
-  and log at debug level, once per process.
+  `_virtualenv.pth`, a setuptools editable install's finder, a customize module in the
+  interpreter's own standard-library directory, and since 0.20.0 coverage's
+  `a1_coverage.pth`, coloredlogs' `coloredlogs.pth` and a legacy namespace package's
+  `*-nspkg.pth` ([why](../decisions/2026-12-12-startup-hook-recognizers-coverage-nspkg-coloredlogs.md)).
+  Benign hooks do not affect a clean verdict and log at debug level, once per process.
 - **The recognizer is stricter than ordered**
   ([why](../decisions/2026-11-18-startup-hook-recognizer-checks-ownership.md)): the module the
   line imports must resolve to the file beside the hook, and no other installed package's
@@ -122,10 +124,28 @@ the site directories once per process, on the first guarded call with it on.
 - A file named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
 - An allowlist entry pins a hook file's bytes, not the modules its `import` lines load.
   Allowlist a `.pth` only when you also trust what it imports.
-- **Still findings, by design:** coverage's `a1_coverage.pth` (every CI that uses
-  pytest-cov), legacy `*-nspkg.pth` and `coloredlogs.pth`. On 2026-12-12 Sattyam approved
-  recognizers; reviews of the first build showed the nspkg and coloredlogs ones could pass
-  another wheel's code as benign, so only the coverage recognizer is planned, for 0.20.1.
+- **The 0.20.0 kinds must also be claimed.** coverage's and coloredlogs' hooks must be
+  listed in that package's own `RECORD`, with the package beside the hook; a `*-nspkg.pth`
+  in exactly one distribution's. Each line must be exactly one the package (or setuptools)
+  shipped: the coverage and coloredlogs lines were read from every release wheel, the
+  five nspkg shapes from setuptools 5.4 to 84.2.1. A namespace line is also refused for a
+  standard-library name, a package another `sys.path` directory provides first, and a name
+  that finds an extension module, since `module_from_spec` loads one and each line puts
+  the package in `sys.modules` before any import. A look-alike with any extra code stays a
+  finding.
+- The review of these kinds tightened the shared reading: a `RECORD` names a file whatever
+  its case and with `./` resolved, and a missing or unopenable `RECORD` (mode 000, a dangling
+  link) now fails closed for every kind, as an unparsable one did. A namespace line is a
+  finding when another directory holds a portion of that package at any level, when another
+  distribution owns its `__init__.py` there, for `distutils`, `site` and the customize
+  names, and when a line break `site` does not split at (form feed, NEL) joins two lines.
+  coloredlogs is recognised only with the `humanfriendly` it imports owned by humanfriendly.
+  The second round: a `RECORD` is parsed whole as CSV (a quoted name holding a line break
+  hid the claim on the next row), and a `.dist-info` owns a file only when its name is
+  `NAME-VERSION` exactly and its `METADATA` states that name (a wheel named `cov` could ship
+  `coverage-9.9.dist-info`).
+  Trap: conda's `zope` package ships `zope/__init__.py` with no `RECORD`, so an unclaimed
+  `__init__.py` must stay acceptable.
 - Cost, once per process: about 5 ms in a fresh venv; 86 ms warm and 255 ms cold in an
   Anaconda base with 1,072 packages. `airlock serve` runs the walk before it prints
   "listening" (`DecisionEngine.warm()`, 0.18.1), so no call pays it.
@@ -205,7 +225,8 @@ Full: it had cited the circuit breaker as a call-path control
   "Isolate" row, `SECURITY.md` and `src/agent_airlock/CLAUDE.md`, and add a test that runs in
   CI; an E2B-style skip does not count.
 - **Startup hooks:** never key a benign verdict on a file name. Changing the default mode,
-  or adding recognizers for coverage, `*-nspkg` or `coloredlogs` hooks, needs Sattyam's say-so.
+  needs Sattyam's say-so. A new benign kind needs its exact shipped lines, read from the
+  release wheels, and a `RECORD` owner.
 - **Kill switch:** any loosening of the reset rules is a fail-open. Re-run
   `tests/test_kill_switch_reset_quorum_0_10_24.py`. Adding a listener to the doors reverses
   an 11 Dec decision; ask first.

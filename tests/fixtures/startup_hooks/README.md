@@ -10,3 +10,6 @@ Directories `tests/test_startup_hook_check.py` points the startup-hook walk at, 
 - `editable_without_finder/`: the `.pth` alone. A finding.
 - `agent_framework_1_26_2/`: `af_runtime_diag.pth` under the name agent-framework 1.26.2 used (GHSA-764m-3ppc-5m73); its line imports a module that exists nowhere. A finding that carries the advisory.
 - `stdlib/` and `site_packages_customize/`: a `sitecustomize.py` the tests treat as in the interpreter's standard-library directory (benign) and one in a site directory (a finding).
+- `coverage/`: coverage.py 7.18.0's `a1_coverage.pth`, byte for byte from the release wheel, beside a placeholder `coverage` package. Benign once a test writes coverage's `RECORD` claiming both.
+- `coloredlogs/`: coloredlogs 15.0.1's `coloredlogs.pth` from the release wheel, beside a placeholder `coloredlogs` package. Benign once claimed the same way.
+- `nspkg/`: `placeholder_ns-1.0-py3.12-nspkg.pth`, the line setuptools 69.1.0 to 84.2.1 writes for a namespace package named `placeholder_ns`, beside that package's directory. Benign once one distribution's `RECORD` claims it.
