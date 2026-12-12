@@ -160,6 +160,7 @@ class TestPydanticAIAdapter:
         assert "1.89.1" in SUPPORTED_PYDANTIC_AI_VERSIONS
         assert "1.88.0" in SUPPORTED_PYDANTIC_AI_VERSIONS
         assert "2.80.0" in SUPPORTED_PYDANTIC_AI_VERSIONS
+        assert "2.81.0" in SUPPORTED_PYDANTIC_AI_VERSIONS
 
 
 class TestOutputValidateCannotBeSilentlySkipped:

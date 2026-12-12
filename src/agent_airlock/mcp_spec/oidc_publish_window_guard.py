@@ -2163,6 +2163,129 @@ class OIDCPublishWindowGuard:
             matched_version=resolved,
         )
 
+    def judge_installed(
+        self, kind: str, name: str, version: str, *, path: str | None = None
+    ) -> OIDCPublishWindowDecision:
+        """Judge a package version already installed on this host (0.19.3, MAL-2026-21771).
+
+        ``airlock run`` calls this for a server command that runs an installed program
+        rather than fetching one (``zotero-mcp serve``):
+        :func:`~agent_airlock.mcp_spec.installed_command.installed_owners` names the
+        distribution that owns it. The blast list's pairs and whole packages are read in
+        that ecosystem, then ``malware_lookup`` for that exact version. A hit is
+        ``DENY_KNOWN_MALICIOUS_VERSION`` naming the advisory and where the package is
+        installed. A status that cannot be told (the lookup could not answer, or the
+        owner's version could not be read, ``version=""``) is decided by
+        ``unknown_malware_status``: a note under ``"allow"``, ``DENY_MALWARE_STATUS_UNKNOWN``
+        under ``"deny"``. No release-age check applies: the install already happened, and a
+        legitimate update a day old must not stop a launch.
+
+        Args:
+            kind: ``"pypi"`` or ``"npm"``.
+            name: The distribution's name, as its metadata gives it.
+            version: Its installed version, or ``""`` when it could not be read.
+            path: Where it is installed, named in the detail.
+
+        Returns:
+            An :class:`OIDCPublishWindowDecision`; anything but a known ecosystem and text
+            name and version is ``DENY_UNINSPECTABLE``.
+        """
+        if kind not in ("pypi", "npm") or not isinstance(name, str) or not isinstance(version, str):
+            return self._deny_uninspectable(
+                "installed package", "not a known ecosystem, name and version"
+            )
+        version = version.strip()
+        canonical = _normalise_name(kind, name) if name.strip() else ""
+        label = (
+            _age_label(kind, name.strip(), version)
+            if canonical and version
+            else f"{name.strip() or 'a package'} (version unknown)"
+        )
+        where = f" (installed at {path})" if path else ""
+        if canonical and version:
+            entry = self._index.get((kind, canonical), {}).get(_normalise_version(version))
+            if entry is not None:
+                return self._deny_installed(
+                    kind,
+                    name,
+                    version,
+                    f"is on {self._list_name(self._advisory_for(entry))}",
+                    where,
+                    label,
+                )
+        if canonical:
+            blocked = self._blocked_entry(name, (kind,))
+            if blocked is not None:
+                return self._deny_installed(
+                    kind,
+                    name,
+                    version or None,
+                    f"is a package every version of which is on "
+                    f"{self._list_name(self._advisory_for(blocked))}",
+                    where,
+                    label,
+                )
+        if self._malware_lookup is None and canonical and version:
+            return self._allow(f"{label}{where}: no list entry, and no malware lookup")
+        why = "its installed version could not be read"
+        if self._malware_lookup is None:
+            why += ", and the guard has no malware lookup"
+        elif canonical and version:
+            ids = self._ask_malware(kind, canonical, version)
+            if ids:
+                return self._deny_installed(
+                    kind, name, version, f"is listed as malware ({', '.join(ids)})", where, label
+                )
+            if ids is not None:
+                return self._allow(f"{label}{where}: no malware record")
+            why = "the malware lookup could not answer"
+        as_of = self._malware_snapshot_as_of
+        note = f"malware status unknown for {label}{where}: {why}; " + (
+            f"snapshot as of {as_of}" if as_of else "only the lists this guard was given apply"
+        )
+        logger.warning(
+            "oidc_publish_window_installed_status_unknown",
+            ecosystem=kind,
+            package=name,
+            version=version,
+            path=path,
+            note=note,
+            unknown_malware_status=self._unknown_malware_status,
+        )
+        if self._unknown_malware_status == "allow":
+            return self._allow(f"{label}{where}", (note,))
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_MALWARE_STATUS_UNKNOWN,
+            detail=(
+                f"{note}, and the policy refuses a version whose malware status it cannot "
+                "tell (unknown_malware_status='deny')"
+            ),
+            matched_ecosystem=kind,
+            matched_package=name or None,
+            matched_version=version or None,
+        )
+
+    @staticmethod
+    def _deny_installed(
+        kind: str, name: str, version: str | None, what: str, where: str, label: str
+    ) -> OIDCPublishWindowDecision:
+        logger.warning(
+            "oidc_publish_window_installed_malicious",
+            ecosystem=kind,
+            package=name,
+            version=version,
+            finding=what,
+        )
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_VERSION,
+            detail=f"{label}{where} {what}",
+            matched_ecosystem=kind,
+            matched_package=name,
+            matched_version=version,
+        )
+
     def _deny_age_unknown(
         self, query: _AgeQuery, required: str, unread: list[str], *, clock_failed: bool
     ) -> OIDCPublishWindowDecision:

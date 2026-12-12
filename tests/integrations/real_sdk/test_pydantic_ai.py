@@ -138,3 +138,118 @@ class TestRunToolsetAddsNoArguments:
         assert len(inner.received) == 1
         assert inner.received[0] is tool_args
         assert tool_args == {"path": "notes.txt"}
+
+
+def _version() -> tuple[int, ...]:
+    import pydantic_ai
+
+    return tuple(int(part) for part in pydantic_ai.__version__.split(".")[:3] if part.isdigit())
+
+
+_NEEDS_2_81 = pytest.mark.skipif(
+    _version() < (2, 81, 0), reason="resumed-approval attribution and tool-less errors: 2.81.0"
+)
+
+
+@_NEEDS_2_81
+class TestResumedApprovals281:
+    """pydantic-ai 2.81.0 records who approved a resumed tool call on its ``execute_tool``
+    span (``DeferredToolResults.answered_by`` becomes ``pydantic_ai.approval.answered_by``).
+    Through an Airlock-wrapped agent the approval does not get past the policy: a denied
+    tool is still refused on resume and never runs, an allowed approved tool runs once, and
+    the approver attribute reaches the span unchanged."""
+
+    @staticmethod
+    def _deferred_then_resumed(
+        policy: SecurityPolicy, *, capability: object = None
+    ) -> tuple[list[str], object]:
+        from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
+
+        ran: list[str] = []
+        agent = Agent(
+            TestModel(call_tools=["deploy"]),
+            output_type=[str, DeferredToolRequests],
+            capabilities=[capability] if capability is not None else None,
+        )
+
+        @agent.tool_plain(requires_approval=True)
+        def deploy(target: str) -> str:
+            ran.append(target)
+            return "deployed"
+
+        _wrap(agent, policy)
+        first = agent.run_sync("go")
+        assert isinstance(first.output, DeferredToolRequests)
+        assert ran == []  # deferred, not run
+        call = first.output.approvals[0]
+        second = agent.run_sync(
+            message_history=first.all_messages(),
+            deferred_tool_results=DeferredToolResults(
+                approvals={call.tool_call_id: True}, answered_by={call.tool_call_id: "alice"}
+            ),
+        )
+        return ran, second.output
+
+    def test_a_policy_denied_tool_is_refused_on_resume(self) -> None:
+        ran, output = self._deferred_then_resumed(
+            SecurityPolicy(allowed_tools=["lookup"], default_deny=True)
+        )
+        assert ran == []
+        assert "deployed" not in str(output)
+
+    def test_an_allowed_approved_tool_runs_once(self) -> None:
+        ran, _ = self._deferred_then_resumed(
+            SecurityPolicy(allowed_tools=["deploy"], default_deny=True)
+        )
+        assert ran == ["a"]
+
+    def test_the_approver_reaches_the_execute_tool_span(self) -> None:
+        sdk = pytest.importorskip("opentelemetry.sdk.trace", reason="needs opentelemetry-sdk")
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+        from pydantic_ai.capabilities.instrumentation import Instrumentation
+        from pydantic_ai.models.instrumented import InstrumentationSettings
+
+        exporter = InMemorySpanExporter()
+        provider = sdk.TracerProvider()  # local: tests/CLAUDE.md, never the global provider
+        provider.add_span_processor(SimpleSpanProcessor(exporter))
+        ran, _ = self._deferred_then_resumed(
+            SecurityPolicy(allowed_tools=["deploy"], default_deny=True),
+            capability=Instrumentation(settings=InstrumentationSettings(tracer_provider=provider)),
+        )
+        assert ran == ["a"]
+        spans = [s for s in exporter.get_finished_spans() if s.name == "execute_tool deploy"]
+        assert len(spans) == 1
+        assert spans[0].attributes is not None
+        assert spans[0].attributes.get("pydantic_ai.approval.answered_by") == "alice"
+
+
+@_NEEDS_2_81
+class TestToolLessModel281:
+    """pydantic-ai 2.81.0 errors before the request when an agent sends function tools to a
+    model whose profile declares no tool support. The Airlock-wrapped agent raises the same
+    error: Airlock neither swallows it nor turns it into an ``AIRLOCK_BLOCK``."""
+
+    @staticmethod
+    def _raised(*, wrapped: bool) -> BaseException:
+        agent = Agent(TestModel(profile={"supports_tools": False}))
+
+        @agent.tool_plain
+        def lookup(city: str) -> str:
+            return city
+
+        if wrapped:
+            _wrap(agent)
+        with pytest.raises(Exception) as raised:  # noqa: B017 - the type is asserted below
+            agent.run_sync("hi")
+        return raised.value
+
+    def test_the_wrapped_agent_raises_what_the_unwrapped_one_does(self) -> None:
+        from pydantic_ai.exceptions import ModelFeatureUnsupportedError
+
+        unwrapped = self._raised(wrapped=False)
+        wrapped = self._raised(wrapped=True)
+        assert isinstance(unwrapped, ModelFeatureUnsupportedError)
+        assert type(wrapped) is type(unwrapped)
+        assert str(wrapped) == str(unwrapped)
+        assert "AIRLOCK" not in str(wrapped)

@@ -35,9 +35,10 @@ direction in new branches.
      `elicitation_provenance`, …), which the package docstring calls guards: they are
      guards, just not triples. `tasks` holds only task-state models, `conformance` the
      case runner, `malware_advisory_feed` the offline loaders (`load_*`) and name index
-     (`rescoped_name_index`), `release_age` the publish-time lookup, and `install_command`
-     the packages an install command names (`install_specs`, 0.10.37), that feed
-     `OIDCPublishWindowGuard`. Four modules fit none of the three: `LANUnauthRCEGuard` and
+     (`rescoped_name_index`), `release_age` the publish-time lookup, `install_command`
+     the packages an install command names (`install_specs`, 0.10.37), and
+     `installed_command` the installed distributions a command runs (`installed_owners`,
+     0.19.3), that feed `OIDCPublishWindowGuard`. Four modules fit none of the three: `LANUnauthRCEGuard` and
      `StdioMetaGuard` return frozen-dataclass verdicts (`Verdict`, `MetaVerdict`) with no
      `*Decision`, `PRMetadataGuard.sanitize()` returns a `SanitizedField`, and
      `manifest_only_mode` is a registry plus `launch_from_manifest`.
@@ -340,6 +341,25 @@ preset, and
   (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or
   replace `malware_lookup.osv_malware_lookup` and `release_age.registry_release_time_lookup`,
   which the preset imports when called.
+- **An installed command is judged by every owner** (0.19.3, MAL-2026-21771: the payload ran
+  on `zotero-mcp serve`, not at install). `installed_command.installed_owners` reads files only
+  (first line or pip's `.exe` launcher, `RECORD` / `installed-files.txt`, `METADATA`,
+  `package.json`; bounded by `MAX_FILE_LISTS` and `MAX_FILE_BYTES`, each list read once). It
+  walks `env` / `sudo` / `doas` / `timeout` / `nice` / `nohup` / `setsid` / `stdbuf` itself
+  with option tables, carrying the `PATH`, `PYTHONPATH`, `HOME` and cwd the command sees:
+  `_innermost_argvs` raises on an `env` that sets `PATH` and unwraps `python -m` dropping the
+  interpreter, so it is only a second source (shells, `xargs`). Node's and `uv run`'s option
+  tables come from `node --help` (22.23.1) and `uv run --help` (0.9.18); `--name=value` is
+  one word whatever its name. Every claimant is returned (both names when `METADATA` and the
+  folder disagree; every npm root down to the file), deduped by ecosystem, name and version.
+  Anything recognised but unread (an unknown option, a dist-info with a missing or unreadable
+  `RECORD`, the bound, an error) is an owner with `version=""`, never no owner; a distro
+  `.egg-info` with no file list is skipped. A RECORD row matches by `(st_dev, st_ino)`, so a
+  case-insensitive filesystem's other spelling matches. `judge_installed` reads the pairs and
+  whole packages in that ecosystem, then `malware_lookup`; every hit is
+  `DENY_KNOWN_MALICIOUS_VERSION`, `version=""` or a lookup that cannot answer goes to
+  `unknown_malware_status`, and no release age is read. Tests build the trees with
+  `tests/_installed_trees.py`.
 - **Non-registry sources and dependencies** (0.19.0, MAL-2026-21623, MAL-2026-21564,
   MAL-2026-21130). `_source_of(text, pypi=)` is the one classifier: a URL off the npm
   registry, a git spec, scp-style `git@host:`, npm's `user/repo` shorthand (not under pip,
