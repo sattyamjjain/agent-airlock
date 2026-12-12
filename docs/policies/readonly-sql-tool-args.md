@@ -89,14 +89,23 @@ text. The values are data a server binds as parameters and are not read, except 
 that is itself one of the configured statement or fragment fields, at any depth
 (`{"data": {"sql": "DROP TABLE users"}}` is refused): a tool may wrap its whole input in
 `data`. The alias rules do not apply inside a row, so a `stateFilter` column is data. A row
-field that holds a number, or a list of values, is not a row and is not read.
+field that holds a number is not a row and is not read.
 
-Text where a row belongs (since 0.19.1) is either one bound value or SQL a server splices in
-after `VALUES`. It is checked as a statement when it starts like one
-(`{"data": "DELETE FROM users"}` is refused, `{"data": "SELECT 1"}` passes) and refused when
-it stacks one after a `;` (`{"data": "1); DROP TABLE users; --"}`). Any other text is a value
-and passes, as every row-field string did before 0.19.1: `O'Brien`, `a; b`, a JSON object.
-Text that starts like a statement and cannot be read to its end is refused.
+Text where a row belongs (since 0.19.1), directly or as an item of a list there, is either
+one bound value or SQL a server splices in after `VALUES`, bare or inside quotes it adds. It
+is read three ways, as written and after a `'` and a `"`, under every dialect. It is checked
+as a statement when it starts like one (`{"data": "DELETE FROM users"}` is refused,
+`{"data": "SELECT 1"}` passes) and refused when it puts a statement word after a `;`
+(`{"data": "1); DROP TABLE users; --"}`, `{"data": "x'); DROP TABLE users; --"}`). The words
+are every statement PostgreSQL, MySQL, SQLite or DuckDB starts with, `RENAME`, `SET`,
+`SHUTDOWN`, `KILL` and `LOCK` among them. Other text passes: `O'Brien`, `a; b`,
+`it's fine; thanks`, a JSON object. A string or quoted name left open at the end is tolerated
+once the text before it passes; anything else the guard cannot read (a NUL, a carriage return
+inside a `--` comment, a comment left open) is refused. Bytes that are not UTF-8 are read with
+the bad bytes replaced. The list errs wide: a value that starts with a word that is also a
+statement (`Update address`, `Delete my account`, `Set up a call`) is refused in a row field,
+so bind such values through a column, `{"data": {"note": "Update address"}}`, which is not
+read.
 
 ## Dialects
 

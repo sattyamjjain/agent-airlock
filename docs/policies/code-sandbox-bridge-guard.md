@@ -35,24 +35,33 @@ Any string argument, at any depth (mappings, lists, tuples, sets; `bytes` decode
   `{d: Deno}`, `return Deno`, `globalThis.Deno`, `(Deno as any)`) and the string `"Deno"`
   as an index or an argument after an object (`globalThis["Deno"]`,
   `Reflect.get(globalThis, "Deno")`), TypeScript's non-null `Deno!.run` and `Deno!["run"]`
-  included. `typeof Deno`, the word followed by another word on its
+  and its cast `<any>Deno` included, with comments allowed beside the name
+  (`Deno/**/.run`, `const D = /* c */ Deno`). `typeof Deno`, the word followed by another word on its
   line (`Node, Deno and Bun`) and a quoted name that is not an index (`print('Deno')`) pass.
-- **Node bridge**: `process.binding(`, `process._linkedBinding(`, `process.dlopen(`,
-  `process.getBuiltinModule(`, and any Node built-in that reaches the host (`child_process`,
+- **Node bridge**: `process.binding`, `process._linkedBinding`, `process.dlopen` and
+  `process.getBuiltinModule`, called or not, optional (`?.(`) or computed
+  (`process["getBuiltinModule"]`), and any Node built-in that reaches the host (`child_process`,
   `fs`, `net`, `http`, `https`, `vm`, `worker_threads`, `os` and the rest, with or without
-  `node:`) named in `require(...)`, `require.call` / `require.apply`, a dynamic `import()`, a
+  `node:`) named in `require(...)`, `require?.(...)`, `require.call` / `require.apply`, a dynamic `import()`, a
   static `import` or `export ... from`, in any of JavaScript's three quote styles; the name
   `child_process` in any quoted string; and the module loader reached another way
-  (`createRequire`, `process.mainModule`, `require.main`, `Module._load`,
-  `module.constructor`, or `require` handed on as a value: `const r = require`, `f(require)`).
+  (`createRequire`, `process.mainModule`, `require.main`, `require.bind`, `require[...]`,
+  `Module._load`, `module.constructor`, or `require` handed on as a value:
+  `const r = require`, `f(require)`).
 - Operator-supplied `extra_bridges` (each matched as a literal substring).
 
-Each value is read as written, NFKC-folded, with JavaScript's `\u`, `\u{}` and `\x`
-escapes decoded, and with `/* */` and `//` comments removed (and, in one more reading,
-backslash-newline continuations joined); a refusal on any reading refuses the value. Every pattern reads a long value in linear time.
+Each value is read as written, NFKC-folded, with backslash-newline continuations joined,
+with escapes decoded (JavaScript's `\u`, `\u{}`, `\x` and identity escapes such as `\D`;
+Python's octal `\104`, `\U` and `\N{...}`; up to three rounds, for code that decodes and
+runs a string), and with `/* */` and `//` comments removed; a refusal on any reading refuses
+the value. Comments next to a `Deno` are also skipped where the name sits, so a `//` or `/*`
+inside an earlier string cannot hide it. Every pattern reads a long value in linear time.
 
-Input the guard cannot fully read — nesting past 32 levels, a container holding itself,
-bytes that are not UTF-8 — is refused (`DENY_UNINSPECTABLE`), not skipped.
+Mapping keys are read as well as values, and so are a `UserString`, a deque, a mapping's
+values view, a pydantic model, a dataclass, a named tuple and a path. Input the guard cannot
+fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
+object of any other type) is refused (`DENY_UNINSPECTABLE`), not skipped. Numbers, dates and
+`None` carry no source and pass.
 
 ## Quickstart
 

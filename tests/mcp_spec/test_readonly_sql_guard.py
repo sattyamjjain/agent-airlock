@@ -1106,7 +1106,11 @@ class TestRowFieldText0191:
             ({"data": "SELECT 1; DROP TABLE t"}, V.DENY_STACKED_STATEMENT),
             ({"data": b"DROP TABLE t"}, V.DENY_WRITE_STATEMENT),
             ({"values": "pragma writable_schema=1"}, V.DENY_WRITE_STATEMENT),
-            ({"data": "DELETE FROM users WHERE n = 'x"}, V.DENY_UNINSPECTABLE),
+            # The tokens read before an open quote are checked like any others.
+            ({"data": "DELETE FROM users WHERE n = 'x"}, V.DENY_WRITE_STATEMENT),
+            # List items under a row field are read as row text.
+            ({"values": [1, 2, "three", "DROP TABLE t"]}, V.DENY_WRITE_STATEMENT),
+            ({"rows": ["a;b", "DELETE FROM t"]}, V.DENY_WRITE_STATEMENT),
         ],
     )
     def test_refused(self, args: dict[str, Any], verdict: V) -> None:
@@ -1124,8 +1128,8 @@ class TestRowFieldText0191:
             {"data": "a; b"},
             {"data": b"\xff\xfe"},
             {"values": "42"},
-            {"values": [1, 2, "three", "DROP TABLE t"]},
-            {"rows": ["a;b", "DELETE FROM t"]},
+            {"values": [1, 2, "three"]},
+            {"rows": ["a;b", "O'Brien"]},
             {"data": "SELECT 1"},
         ],
     )
@@ -1136,3 +1140,69 @@ class TestRowFieldText0191:
         decision = ReadOnlySQLGuard().evaluate({"rows": [{"ok": 1}, {"a; DROP": 2}]})
         assert decision.verdict is V.DENY_NOT_AN_IDENTIFIER
         assert decision.matched_field == "rows[1].keys[0]"
+
+
+class TestRowTextReview0191:
+    """What an independent fail-open review of the 0.19.1 row-text rule got past it: a
+    reading the tokeniser could not finish was skipped whole, ``;`` was refused only
+    before a short list of words, and list items, non-UTF-8 bytes and a quote the server
+    adds around the text were never read."""
+
+    @pytest.mark.parametrize(
+        ("args", "verdict"),
+        [
+            # An open quote at the end no longer hides the stack before it.
+            ({"data": "(1); DROP TABLE users; '"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "/**/DELETE FROM users; '"}, V.DENY_WRITE_STATEMENT),
+            ({"data": " " * 201 + "DELETE FROM users; '"}, V.DENY_WRITE_STATEMENT),
+            ({"data": "; DELETE FROM users; '"}, V.DENY_STACKED_STATEMENT),
+            # MySQL reads '#' as a comment, so the stack is code there.
+            ({"data": "1 # x'\n; DROP TABLE t; '"}, V.DENY_STACKED_STATEMENT),
+            # Anything else a reading cannot finish is refused.
+            ({"values": "(1) -- \r; DROP TABLE users"}, V.DENY_UNINSPECTABLE),
+            ({"data": "(1)\x00; DROP TABLE users"}, V.DENY_UNINSPECTABLE),
+            # Every statement word, not a short list.
+            ({"data": "(1); RENAME TABLE users TO old_users"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "(1); SET GLOBAL general_log = 'ON'"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "(1); SHUTDOWN"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "(1); KILL 1"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "(1); LOCK TABLE users IN ACCESS EXCLUSIVE MODE"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "(1); RESET MASTER"}, V.DENY_STACKED_STATEMENT),
+            # Bytes that are not UTF-8, and list items.
+            ({"data": b"(1); DROP TABLE users; \xff"}, V.DENY_STACKED_STATEMENT),
+            ({"rows": ["(1); DROP TABLE users"]}, V.DENY_STACKED_STATEMENT),
+            ({"rows": [["(1); DROP TABLE users"]]}, V.DENY_STACKED_STATEMENT),
+            # A quote the server adds: the classic breakout.
+            ({"data": "x'); DROP TABLE users; --"}, V.DENY_STACKED_STATEMENT),
+            ({"values": 'x"); DROP TABLE users; --'}, V.DENY_STACKED_STATEMENT),
+        ],
+    )
+    def test_refused(self, args: dict[str, Any], verdict: V) -> None:
+        decision = ReadOnlySQLGuard().evaluate(args)
+        assert decision.verdict is verdict, decision.detail
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"data": "O'Brien"},
+            {"data": "it's fine; thanks"},
+            {"data": "don't; won't"},
+            {"data": 'He said "hi"; then left'},
+            {"data": "Price: $5; tax 2%"},
+            {"rows": ["O'Brien", "Smith"]},
+            {"rows": [{"name": "x; DROP TABLE users"}]},
+            {"data": {"note": "Update address"}},
+            {"data": b"\xff\xfe binary"},
+            {"values": "(1, 'a'), (2, 'b')"},
+        ],
+    )
+    def test_admitted(self, args: dict[str, Any]) -> None:
+        decision = ReadOnlySQLGuard().evaluate(args)
+        assert decision.allowed, decision.detail
+
+    def test_a_lone_surrogate_in_a_key_is_logged_not_raised(self) -> None:
+        import json
+
+        args = json.loads('{"data\\udfff": "(1); DROP TABLE users"}')
+        decision = ReadOnlySQLGuard().evaluate(args)
+        assert decision.verdict is V.DENY_STACKED_STATEMENT

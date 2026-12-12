@@ -31,23 +31,27 @@ What it matches (any string argument, at any depth)
   a computed member (``Deno[name]``), the namespace passed on as a value
   (``const D = Deno``, ``f(Deno)``, ``{d: Deno}``, ``return Deno``,
   ``globalThis.Deno``) and the string ``"Deno"`` as an index or call argument
-  (``globalThis["Deno"]``), TypeScript's non-null ``Deno!.`` and ``Deno!["..."]``
-  included. ``typeof Deno`` and the word in prose pass.
-- **Node bridge**: ``process.binding(``, ``process._linkedBinding(``,
-  ``process.dlopen(``, ``process.getBuiltinModule(`` and any Node built-in that reaches
+  (``globalThis["Deno"]``), TypeScript's non-null ``Deno!.`` and ``Deno!["..."]`` and
+  its ``<any>Deno`` cast included, comments beside the name skipped where it sits.
+  ``typeof Deno`` and the word in prose pass.
+- **Node bridge**: ``process.binding``, ``process._linkedBinding``, ``process.dlopen``
+  and ``process.getBuiltinModule`` (called or not, ``?.`` or computed), and any Node
+  built-in that reaches
   the host (``child_process``, ``fs``, ``net``, ``http``, ``vm``, ``worker_threads`` and
   the rest of ``_NODE_HOST_MODULES``, with or without ``node:``) named in ``require``,
-  ``require.call`` / ``apply``, a dynamic ``import()``, a static ``import`` or
+  ``require?.``, ``require.call`` / ``apply``, a dynamic ``import()``, a static ``import`` or
   ``export ... from``, in any of JavaScript's three quote styles; the name
   ``child_process`` in any quoted string; and the module loader reached another way
-  (``createRequire``, ``process.mainModule``, ``require.main``, ``Module._load``,
-  ``module.constructor``, ``require`` handed on as a value).
+  (``createRequire``, ``process.mainModule``, ``require.main``, ``require.bind``,
+  ``require[...]``, ``Module._load``, ``module.constructor``, ``require`` handed on as a
+  value).
 - Operator-supplied ``extra_bridges`` (each matched as a literal substring).
 
 Each value is read as written, NFKC-folded (Python folds identifiers so), with
-JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` escapes decoded, and with ``/* */`` and ``//``
-comments removed and backslash-newlines joined; a refusal on any reading refuses the
-value.
+backslash-newlines joined, escapes decoded (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and
+identity escapes, Python's octal, ``\\U`` and ``\\N{...}``, up to three rounds) and
+``/* */`` and ``//`` comments removed; a refusal on any reading refuses the value. Mapping
+keys are read too, and an argument of a type the guard cannot read as source is refused.
 
 Honest scope
 ------------
@@ -85,10 +89,15 @@ from __future__ import annotations
 import enum
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections import UserString
+from collections.abc import Mapping, Sequence, Set, ValuesView
 from dataclasses import dataclass
+from datetime import date, time, timedelta
+from numbers import Number
+from pathlib import PurePath
 from typing import Any, Protocol
 
+from .._arg_walk import object_fields
 from .._log import structlog
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.code_sandbox_bridge_guard")
@@ -175,32 +184,103 @@ class _DenoReach:
 
     @staticmethod
     def _reaches(text: str, start: int, end: int) -> bool:
-        dot = _DENO_DOT.match(text, end)
-        if dot is not None:
-            gap, member = dot.group(1), dot.group(2)
-            if member in _DENO_READ_ONLY_MEMBERS:
-                return False
-            if not gap or _CODE_AFTER_MEMBER.match(text, dot.end()):
+        # Comments next to the name are skipped here, where the guard knows it is in code:
+        # removing comments from the whole text is fooled by a ``//`` or ``/*`` inside a
+        # string earlier on (``"http://a"; D = /**/Deno``).
+        after = _after_comments(text, end)
+        if after < 0:
+            return True  # a comment after the name that never ends within reach
+        for at in (end, after) if after != end else (end,):
+            dot = _DENO_DOT.match(text, at)
+            if dot is not None:
+                gap, member = dot.group(1), dot.group(2)
+                if member in _DENO_READ_ONLY_MEMBERS:
+                    return False
+                if not gap or _CODE_AFTER_MEMBER.match(text, dot.end()):
+                    return True
+            if _DENO_INDEX.match(text, at):
                 return True
-        if _DENO_INDEX.match(text, end):
-            return True
         before = _previous_visible(text, start)
-        if before < 0:
-            return False
-        char = text[before]
-        if char in "'\"`":
-            return _quoted_name_reaches(text, before, end)
-        if char in _VALUE_CONTEXT or (char == ">" and before > 0 and text[before - 1] == "="):
+        if before >= 0 and _hands_on(text, before, end):
+            return True
+        above = _before_line_comment(text, start, before)
+        return above >= 0 and _hands_on(text, above, end)
+
+
+def _hands_on(text: str, before: int, end: int) -> bool:
+    """Whether the character at ``before`` makes the ``Deno`` ending at ``end`` a value."""
+    char = text[before]
+    if char in "'\"`":
+        return _quoted_name_reaches(text, before, end)
+    if char in _VALUE_CONTEXT:
+        return not _prose_follows(text, end)
+    if char == ">":
+        if before > 0 and text[before - 1] == "-":
+            return False  # Python's ``-> Deno`` return annotation
+        if before > 0 and text[before - 1] != "=" and _markup_follows(text, end):
+            return False  # ``<b>Deno</b>``
+        # ``=> Deno`` (an arrow body) and TypeScript's ``<any>Deno``.
+        return not _prose_follows(text, end)
+    if char == "/" and before > 0 and text[before - 1] == "*":
+        # A block comment whose start the guard did not find within reach.
+        return not _prose_follows(text, end)
+    if char.isalnum() or char in "_$":
+        word_start = before
+        while word_start > 0 and (text[word_start - 1].isalnum() or text[word_start - 1] in "_$"):
+            word_start -= 1
+        if text[word_start : before + 1] in _EXPRESSION_KEYWORDS:
             return not _prose_follows(text, end)
-        if char.isalnum() or char in "_$":
-            word_start = before
-            while word_start > 0 and (
-                text[word_start - 1].isalnum() or text[word_start - 1] in "_$"
-            ):
-                word_start -= 1
-            if text[word_start : before + 1] in _EXPRESSION_KEYWORDS:
-                return not _prose_follows(text, end)
-        return False
+    return False
+
+
+def _markup_follows(text: str, end: int) -> bool:
+    index = end
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    return text.startswith("<", index)
+
+
+#: How far a comment next to ``Deno`` is followed (0.19.1 review). A comment that does
+#: not end within this many characters is read as hiding a reach: the bound keeps a long
+#: run of ``Deno/*`` linear.
+_COMMENT_SPAN = 4096
+
+
+def _after_comments(text: str, index: int) -> int:
+    """The index after the whitespace and comments at ``index``, or -1 when a comment
+    there does not end within :data:`_COMMENT_SPAN` characters."""
+    length = len(text)
+    while True:
+        while index < length and text[index].isspace():
+            index += 1
+        if text.startswith("/*", index):
+            close = text.find("*/", index + 2, index + 2 + _COMMENT_SPAN)
+            if close < 0:
+                return -1
+            index = close + 2
+        elif text.startswith("//", index):
+            newline = text.find("\n", index, index + _COMMENT_SPAN)
+            if newline < 0:
+                return length if length - index <= _COMMENT_SPAN else -1
+            index = newline
+        else:
+            return index
+
+
+def _before_line_comment(text: str, start: int, before: int) -> int:
+    """When the line above ``Deno`` holds ``//``, the last visible character before the
+    first ``//`` on it, or -1: ``const D = // why`` then ``Deno`` on the next line hands
+    the namespace on. The first ``//`` is taken, so a ``//`` inside a string on that line
+    can only add a refusal."""
+    if before < 0 or text.find("\n", before, start) < 0:
+        return -1
+    low = max(0, before - _COMMENT_SPAN)
+    newline = text.rfind("\n", low, before)
+    line_start = newline + 1 if newline >= 0 else low
+    comment = text.find("//", line_start, before + 1)
+    if comment < 0:
+        return -1
+    return _previous_visible(text, comment)
 
 
 def _quoted_name_reaches(text: str, quote: int, end: int) -> bool:
@@ -241,11 +321,21 @@ def _prose_follows(text: str, end: int) -> bool:
 
 
 def _previous_visible(text: str, index: int) -> int:
-    """The index of the last non-whitespace character before ``index``, or -1."""
+    """The index of the last character before ``index`` that is not whitespace or inside
+    a ``/* */`` comment, or -1. A ``*/`` whose ``/*`` is not within
+    :data:`_COMMENT_SPAN` characters is returned as its ``/``."""
     index -= 1
-    while index >= 0 and text[index].isspace():
-        index -= 1
-    return index
+    while index >= 0:
+        if text[index].isspace():
+            index -= 1
+        elif text[index] == "/" and index > 0 and text[index - 1] == "*":
+            opener = text.rfind("/*", max(0, index - 1 - _COMMENT_SPAN), index - 1)
+            if opener < 0:
+                return index
+            index = opener - 1
+        else:
+            return index
+    return -1
 
 
 #: Node built-in modules that reach the host: processes, files, the network, native code,
@@ -282,23 +372,43 @@ def _quoted(body: str) -> str:
     return r"""(['"`])""" + body + r"\1"
 
 
-# ``require(``, ``require.call(null, `` and ``require.apply(null, [``. No two whitespace
-# runs meet, so a long run of spaces is read in linear time.
-_REQUIRE = r"\brequire\s*(?:\.\s*(?:call|apply)\s*)?\(\s*(?:[\w$.]+\s*,\s*)?(?:\[\s*)?"
+# ``require(``, ``require?.(``, ``require.call(null, `` and ``require.apply(null, [``. No
+# two whitespace runs meet, so a long run of spaces is read in linear time.
+_REQUIRE = (
+    r"\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?(?:\[\s*)?"
+)
 # Dynamic ``import(``, static ``import ... from`` / ``export ... from`` and a bare
 # ``import '...'``.
 _IMPORT = r"(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s*(?=['\"`]))"
 _PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide\.ffi|pyodide\.code)"
 # Node's module loader reached some other way than ``require("name")`` (0.19.1 review):
 # ``createRequire``, ``process.mainModule`` / ``require.main``, ``Module._load``,
-# ``module.constructor`` (the ``Module`` class in CommonJS) and ``require`` handed on as a
+# ``module.constructor`` (the ``Module`` class in CommonJS), ``require.bind``, a computed
+# member of ``require`` and ``require`` handed on as a
 # value (``const r = require``, ``f(require)``, ``() => require``), after which any call
 # loads a module. Last in the table, so a ``require("fs")`` keeps its own label.
 _NODE_LOADER = (
     r"\bcreateRequire\b|\bmainModule\b|\brequire\s*\.\s*main\b"
     r"|\b(?:Module|constructor)\s*\.\s*_load\b|(?<![\w$.])module\s*\.\s*constructor\b"
+    r"|\brequire\s*(?:\??\.\s*bind\b|(?:\?\.\s*)?\[)"
     r"|(?:[=(,:\[?|&>]|\breturn)\s*require[ \t]*(?:[;,)\]}\n]|\Z)"
 )
+
+
+def _process_member(names: str) -> str:
+    """``process.<name>``, ``process?.<name>`` or ``process["<name>"]`` for one of
+    ``names``, called or not: ``process.binding?.(``, ``process['getBuiltinModule'](``
+    and a ``.call`` / ``.bind`` of the member reach the same function."""
+    return (
+        r"\bprocess\s*(?:(?:\?\.|\.)\s*(?:" + names + r")\b"
+        r"|(?:\?\.\s*)?\[\s*['\"`](?:" + names + r")['\"`])"
+    )
+
+
+def _loggable(text: str) -> str:
+    """``text`` with any lone surrogate escaped: a JSON key such as ``"code\\udfff"``
+    decodes to one, and a logger that writes UTF-8 strictly would raise on it."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 class _Matcher(Protocol):
@@ -341,12 +451,12 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
         (
             "process.binding",
             BridgeGroup.NODE_BRIDGE,
-            re.compile(r"\bprocess\s*(?:\?\.|\.)\s*(?:binding|_linkedBinding)\s*\("),
+            re.compile(_process_member(r"binding|_linkedBinding")),
         ),
         (
             "process native load",
             BridgeGroup.NODE_BRIDGE,
-            re.compile(r"\bprocess\s*(?:\?\.|\.)\s*(?:dlopen|getBuiltinModule)\s*\("),
+            re.compile(_process_member(r"dlopen|getBuiltinModule")),
         ),
         (
             "require(child_process)",
@@ -379,20 +489,54 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
 
 
 # Other ways the same text reads (0.19.1). JavaScript decodes ``\u0044eno``,
-# ``\u{44}eno`` and ``\x44`` in names and strings, and a comment may sit between any two
+# ``\u{44}eno``, ``\x44`` and ``\D`` (an identity escape) in names and strings, Python
+# ``\104``, ``\U00000044`` and ``\N{LATIN CAPITAL LETTER D}`` in strings, and each is
+# decoded again in case the program decodes and runs it; a comment may sit between any two
 # tokens (``Deno/**/.readTextFile``, ``= // x`` newline ``Deno``), so each value is also
 # read with those escapes decoded and with comments removed; the comment-free reading also
 # joins a backslash-newline, a line continuation in Python code and in JavaScript strings
 # (``import os, \`` newline ``js``). Each extra reading can only add a refusal.
-_JS_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
+_ESCAPE = re.compile(
+    r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})"
+    r"|\\N\{([^{}\n]{1,100})\}|\\([0-7]{1,3})|\\([A-Za-z_$])"
+)
+#: Escape letters left as they are: control characters, and the escapes above when their
+#: digits are missing.
+_KEPT_ESCAPES = frozenset("bfnrtvuxUN")
+#: Rounds of decoding: code a program decodes and then runs (``eval("\\\\u0044eno...")``)
+#: is escaped twice.
+_DECODE_ROUNDS = 3
 _BLOCK_COMMENT = re.compile(r"/\*[\s\S]*?(?:\*/|\Z)")
 _LINE_COMMENT = re.compile(r"//[^\n]*")
 _LINE_JOIN = re.compile(r"\\\r?\n")
 
 
 def _decode_escape(match: re.Match[str]) -> str:
-    code = int(match.group(1) or match.group(2) or match.group(3), 16)
-    return chr(code) if code <= 0x10FFFF else match.group(0)
+    hex_digits = match.group(1) or match.group(2) or match.group(3) or match.group(4)
+    if hex_digits:
+        code = int(hex_digits, 16)
+        return chr(code) if code <= 0x10FFFF else match.group(0)
+    if match.group(5) is not None:
+        try:
+            return unicodedata.lookup(match.group(5))
+        except KeyError:
+            return match.group(0)
+    if match.group(6) is not None:
+        return chr(int(match.group(6), 8))
+    letter = match.group(7)
+    return match.group(0) if letter in _KEPT_ESCAPES else letter
+
+
+def _decoded(text: str) -> list[str]:
+    """``text`` after each round of escape decoding, until a round changes nothing."""
+    rounds = []
+    for _ in range(_DECODE_ROUNDS):
+        decoded = _ESCAPE.sub(_decode_escape, text)
+        if decoded == text:
+            break
+        rounds.append(decoded)
+        text = decoded
+    return rounds
 
 
 def _readings(value: str) -> tuple[str, ...]:
@@ -400,11 +544,14 @@ def _readings(value: str) -> tuple[str, ...]:
     backslash-newlines joined)."""
     texts: dict[str, None] = {}
     for base in (value, unicodedata.normalize("NFKC", value)):
-        for text in (base, _JS_ESCAPE.sub(_decode_escape, base)):
-            texts.setdefault(text, None)
-            bare = _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub(" ", text))
-            texts.setdefault(bare, None)
-            texts.setdefault(_LINE_JOIN.sub("", bare), None)
+        # A backslash-newline is joined both before comments are removed (a string that
+        # holds ``//`` earlier on the line) and after (a comment that hides the join).
+        for joined in dict.fromkeys((base, _LINE_JOIN.sub("", base))):
+            for text in (joined, *_decoded(joined)):
+                texts.setdefault(text, None)
+                bare = _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub(" ", text))
+                texts.setdefault(bare, None)
+                texts.setdefault(_LINE_JOIN.sub("", bare), None)
     return tuple(texts)
 
 
@@ -507,8 +654,8 @@ class CodeSandboxBridgeGuard:
         self, field: str, value: Any, *, depth: int, ancestors: frozenset[int]
     ) -> CodeSandboxBridgeDecision | None:
         """Scan a str/bytes value or walk a container; ``None`` when nothing fires."""
-        if isinstance(value, str):
-            return self._inspect_value(field=field, value=value)
+        if isinstance(value, (str, UserString)):
+            return self._inspect_value(field=field, value=str(value))
         if isinstance(value, (bytes, bytearray, memoryview)):
             try:
                 text = bytes(value).decode("utf-8")
@@ -516,12 +663,21 @@ class CodeSandboxBridgeGuard:
                 return self._deny_uninspectable(field, "is bytes that are not valid UTF-8")
             return self._inspect_value(field=field, value=text)
         children: list[tuple[str, Any]]
-        if isinstance(value, Mapping):
-            children = [(f"{field}.{key}", item) for key, item in value.items()]
-        elif isinstance(value, (list, tuple, set, frozenset)):
+        named = value if isinstance(value, Mapping) else object_fields(value)
+        if named is not None:
+            # A mapping key can carry source text too (a code cell keyed by its code).
+            children = [(f"{field}.keys", list(named))]
+            children += [(f"{field}.{key}", item) for key, item in named.items()]
+        elif isinstance(value, (Sequence, Set, ValuesView)):
             children = [(f"{field}[{idx}]", item) for idx, item in enumerate(value)]
+        elif isinstance(value, PurePath):
+            return self._inspect_value(field=field, value=str(value))
+        elif value is None or isinstance(value, (Number, date, time, timedelta)):
+            return None  # numbers, booleans, dates and None carry no source text
         else:
-            return None  # numbers, booleans, None and other objects carry no source text
+            return self._deny_uninspectable(
+                field, f"holds a {type(value).__name__}, which the guard cannot read as source"
+            )
         if depth >= _MAX_DEPTH:
             return self._deny_uninspectable(field, f"nests deeper than {_MAX_DEPTH} levels")
         if id(value) in ancestors:
@@ -556,7 +712,7 @@ class CodeSandboxBridgeGuard:
     ) -> CodeSandboxBridgeDecision:
         logger.warning(
             "code_sandbox_bridge_match",
-            field=field,
+            field=_loggable(field),
             primitive=primitive,
             group=group.value,
         )
@@ -573,7 +729,7 @@ class CodeSandboxBridgeGuard:
         )
 
     def _deny_uninspectable(self, field: str, why: str) -> CodeSandboxBridgeDecision:
-        logger.warning("code_sandbox_bridge_uninspectable", field=field, reason=why)
+        logger.warning("code_sandbox_bridge_uninspectable", field=_loggable(field), reason=why)
         return CodeSandboxBridgeDecision(
             allowed=False,
             verdict=CodeSandboxBridgeVerdict.DENY_UNINSPECTABLE,

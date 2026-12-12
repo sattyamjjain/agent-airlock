@@ -67,10 +67,13 @@ What it does
 - **Row fields** (:data:`DEFAULT_ROW_FIELDS`: ``data``, ``values``, ``rows`` and the
   like) hold a row as a mapping, or a list of them, whose keys a server splices in as
   column names. Each key must pass the identifier test; the values are data a server
-  binds as parameters and are not read. Text in a row field's place (0.19.1) is no row:
-  it is checked as a statement when it starts like one (``DELETE FROM users``) and
-  refused when it stacks one after a ``;``, and any other text passes as a bound value,
-  ``O'Brien`` included. A list of values in a row field is not read.
+  binds as parameters and are not read. Text in a row field's place (0.19.1), or as an
+  item of a list there, is no row: it is read bare and after a ``'`` and a ``"`` (the
+  quotes a server may add), checked as a statement when it starts like one
+  (``DELETE FROM users``) and refused when it puts a statement word after a ``;``. Other
+  text passes as a bound value; a string left open at the end (``O'Brien``) is
+  tolerated once the text before it passes, and anything else unreadable is refused. A
+  word that is also a statement (``Update address``) is refused there too.
 
 With ``match_aliases=True`` (the default) a field name matches whatever its case and
 separators: ``whereClause``, ``where_clause`` and ``WHERE-CLAUSE`` all normalise to
@@ -412,7 +415,7 @@ _FRAGMENT = "fragment"
 _IDENTIFIER = "identifier"
 _ROW = "row"
 _ROW_VALUE = "row value"
-# An item of a list under a row field: a mapping there is a row, text a bound value.
+# An item of a list under a row field: a mapping there is a row, text read as row text.
 _ROW_ITEM = "row item"
 _GENERIC_READINGS: tuple[str, ...] = ("mysql", "postgres", "sqlite")
 
@@ -523,12 +526,21 @@ _RULES: dict[str, _Rules] = {
 _Token = tuple[str, str]
 
 
+def _loggable(text: str) -> str:
+    """``text`` with any lone surrogate escaped: a JSON key such as ``"data\\udfff"``
+    decodes to one, and a logger that writes UTF-8 strictly would raise on it."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 class _Unreadable(Exception):
     """The tokeniser could not read the value to its end (private; never leaves evaluate())."""
 
-    def __init__(self, why: str) -> None:
+    def __init__(self, why: str, *, open_quote: bool = False) -> None:
         super().__init__(why)
         self.why = why
+        # True when the only problem is a string or quoted name left open at the end
+        # (``O'Brien`` in a row field): the tokens read before it are still meaningful.
+        self.open_quote = open_quote
 
 
 def _is_word_char(ch: str, *, dollar: bool) -> bool:
@@ -664,7 +676,7 @@ class _Lexer:
                     return
             else:
                 j += 1
-        raise _Unreadable(f"opens a {quote} quote it never closes")
+        raise _Unreadable(f"opens a {quote} quote it never closes", open_quote=True)
 
     def _double_quote(self) -> None:
         if self._r.double_quote_string:
@@ -691,12 +703,12 @@ class _Lexer:
                 return
             parts.append(c)
             j += 1
-        raise _Unreadable(f"opens a {quote} quoted name it never closes")
+        raise _Unreadable(f"opens a {quote} quoted name it never closes", open_quote=True)
 
     def _bracket_name(self) -> None:
         end = self._s.find("]", self._i + 1)
         if end < 0:
-            raise _Unreadable("opens a [ quoted name it never closes")
+            raise _Unreadable("opens a [ quoted name it never closes", open_quote=True)
         self.tokens.append(("qident", self._s[self._i + 1 : end]))
         self._i = end + 1
 
@@ -819,14 +831,86 @@ def _check_statement(tokens: list[_Token]) -> _Hit | None:
     return None
 
 
-# Leading words that make text in a row field's place a statement (0.19.1): every read and
-# write keyword, and the SQLite and DuckDB statements that change a database or load code.
+# Words that start a statement in PostgreSQL, MySQL, SQLite or DuckDB (0.19.1): text in a
+# row field's place that starts with one, or puts one after a ``;``, is a statement. A list
+# of words to refuse, so it errs wide: an English word that is also a statement
+# (``Update address``, ``Thanks; start Monday``) is refused in a row field too.
 _ROW_TEXT_STATEMENTS: frozenset[str] = (
     _READ_STATEMENT_KEYWORDS
     | _WRITE_KEYWORDS
-    | frozenset({"PRAGMA", "TABLE", "LOAD", "INSTALL", "DETACH", "REINDEX", "ANALYZE"})
+    | frozenset(
+        {
+            "ABORT",
+            "ANALYZE",
+            "BEGIN",
+            "BINLOG",
+            "CACHE",
+            "CHANGE",
+            "CHECK",
+            "CHECKPOINT",
+            "CHECKSUM",
+            "CLONE",
+            "CLOSE",
+            "CLUSTER",
+            "COMMENT",
+            "COMMIT",
+            "DEALLOCATE",
+            "DECLARE",
+            "DETACH",
+            "DISCARD",
+            "END",
+            "EXPORT",
+            "FETCH",
+            "FLUSH",
+            "FORCE",
+            "FROM",
+            "HANDLER",
+            "HELP",
+            "IMPORT",
+            "INSTALL",
+            "KILL",
+            "LISTEN",
+            "LOAD",
+            "LOCK",
+            "MOVE",
+            "NOTIFY",
+            "OPTIMIZE",
+            "PIVOT",
+            "PRAGMA",
+            "PREPARE",
+            "PURGE",
+            "REASSIGN",
+            "REFRESH",
+            "REINDEX",
+            "RELEASE",
+            "RENAME",
+            "REPAIR",
+            "RESET",
+            "RESTART",
+            "ROLLBACK",
+            "SAVEPOINT",
+            "SECURITY",
+            "SET",
+            "SHUTDOWN",
+            "SOURCE",
+            "START",
+            "STOP",
+            "SUMMARIZE",
+            "SYSTEM",
+            "TABLE",
+            "UNINSTALL",
+            "UNLISTEN",
+            "UNLOCK",
+            "UNPIVOT",
+            "USE",
+            "XA",
+        }
+    )
 )
-_LEADING_WORD = re.compile(r"[\s(]{0,200}([A-Za-z_]+)")
+# A server may splice row text bare (``VALUES <text>``) or inside quotes it adds
+# (``VALUES ('<text>')``), so it is read three ways: as written, after a ``'`` and after a
+# ``"``. ``x'); DROP TABLE users; --`` stacks a statement only in the second.
+_ROW_TEXT_PREFIXES: tuple[str, ...] = ("", "'", '"')
 
 
 def _check_row_text(tokens: list[_Token]) -> _Hit | None:
@@ -1131,22 +1215,24 @@ class ReadOnlySQLGuard:
     ) -> ReadOnlySQLDecision | None:
         """Inspect a str or bytes value, or walk a container; ``None`` when nothing fires."""
         if isinstance(value, (str, bytes, bytearray, memoryview, UserString)):
-            if role in (None, _ROW_ITEM, _ROW_VALUE):
-                return None  # a value inside a row is data a server binds
+            if role in (None, _ROW_VALUE):
+                return None  # a column's value inside a row is data a server binds
             if isinstance(value, (str, UserString)):
                 text = str(value)
             else:
                 try:
                     text = bytes(value).decode("utf-8")
                 except UnicodeDecodeError:
-                    if role == _ROW:
-                        return None  # binary where a row belongs: a value, never SQL
-                    return self._deny_uninspectable(
-                        field, "is bytes that are not valid UTF-8", None
-                    )
+                    if role not in (_ROW, _ROW_ITEM):
+                        return self._deny_uninspectable(
+                            field, "is bytes that are not valid UTF-8", None
+                        )
+                    # A server that splices row text may decode it leniently: the ASCII
+                    # ``;`` and keywords survive, so read it that way.
+                    text = bytes(value).decode("utf-8", errors="replace")
             if role == _IDENTIFIER:
                 return self._check_name(field, text)
-            if role == _ROW:
+            if role in (_ROW, _ROW_ITEM):
                 return self._inspect_row_text(field, text)
             return self._inspect(field, text, role)
         children: list[tuple[str, Any, str | None]]
@@ -1204,22 +1290,28 @@ class ReadOnlySQLGuard:
 
     def _inspect_row_text(self, field: str, text: str) -> ReadOnlySQLDecision | None:
         """Text where a row belongs (0.19.1): no row, so one bound value or SQL a server
-        splices in as ``VALUES <text>``. It is checked as a statement when it starts like
-        one (``DELETE FROM users``) and refused when it stacks one after a ``;``; any other
-        text is a value and passes, unreadable quoting (``O'Brien``) included, as every
-        row-field string did until 0.19.1. Text that starts like a statement and cannot be
-        read to its end is refused."""
+        splices in, bare or inside quotes it adds (``_ROW_TEXT_PREFIXES``). Under every
+        dialect and both splices it is checked as a statement when it starts like one
+        (``DELETE FROM users``) and refused when it stacks one after a ``;``; any other text
+        is a value and passes. A string or quoted name left open at the end (``O'Brien``)
+        is tolerated once the tokens before it pass the same check; anything else the
+        tokeniser cannot read (a NUL, a carriage return in a line comment, a comment left
+        open) is refused."""
         for reading in self._readings:
-            try:
-                tokens = _Lexer(text, _RULES[reading]).run()
-            except _Unreadable as exc:
-                lead = _LEADING_WORD.match(text)
-                if lead is not None and lead.group(1).upper() in _ROW_TEXT_STATEMENTS:
-                    return self._deny_uninspectable(field, exc.why, reading)
-                continue
-            hit = _check_row_text(tokens)
-            if hit is not None:
-                return self._deny(field, "statement in a row field", reading, *hit)
+            for prefix in _ROW_TEXT_PREFIXES:
+                lexer = _Lexer(prefix + text, _RULES[reading])
+                try:
+                    tokens = lexer.run()
+                except _Unreadable as exc:
+                    hit = _check_row_text(lexer.tokens)
+                    if hit is not None:
+                        return self._deny(field, "statement in a row field", reading, *hit)
+                    if not exc.open_quote:
+                        return self._deny_uninspectable(field, exc.why, reading)
+                    continue
+                hit = _check_row_text(tokens)
+                if hit is not None:
+                    return self._deny(field, "statement in a row field", reading, *hit)
         return None
 
     def _check_name(self, field: str, text: str) -> ReadOnlySQLDecision | None:
@@ -1244,7 +1336,10 @@ class ReadOnlySQLGuard:
         verdict = ReadOnlySQLVerdict.DENY_NOT_AN_IDENTIFIER
         shown = problem if len(problem) <= _TOKEN_SHOWN else problem[:_TOKEN_SHOWN] + "..."
         logger.warning(
-            "readonly_sql_refused", matched_field=field, verdict=verdict.value, token=shown
+            "readonly_sql_refused",
+            matched_field=_loggable(field),
+            verdict=verdict.value,
+            token=_loggable(shown),
         )
         return ReadOnlySQLDecision(
             allowed=False,
@@ -1273,9 +1368,9 @@ class ReadOnlySQLGuard:
         shown = token if len(token) <= _TOKEN_SHOWN else token[:_TOKEN_SHOWN] + "..."
         logger.warning(
             "readonly_sql_refused",
-            matched_field=field,
+            matched_field=_loggable(field),
             verdict=verdict.value,
-            token=shown,
+            token=_loggable(shown),
             dialect=reading,
         )
         return ReadOnlySQLDecision(
@@ -1291,7 +1386,10 @@ class ReadOnlySQLGuard:
 
     def _deny_uninspectable(self, field: str, why: str, reading: str | None) -> ReadOnlySQLDecision:
         logger.warning(
-            "readonly_sql_uninspectable", matched_field=field, reason=why, dialect=reading
+            "readonly_sql_uninspectable",
+            matched_field=_loggable(field),
+            reason=why,
+            dialect=reading,
         )
         where = f" when read as {reading} SQL" if reading else ""
         return ReadOnlySQLDecision(

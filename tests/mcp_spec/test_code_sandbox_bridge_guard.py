@@ -468,6 +468,107 @@ class TestReviewOf0191:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
 
 
+class TestFailOpenReviewOf0191:
+    """What a second, fail-open review of the 0.19.1 rules got past them: comments next to
+    ``Deno`` after a ``//`` or ``/*`` inside a string, escapes the decoder skipped,
+    TypeScript's ``<any>Deno``, Node's optional and computed calls, and argument shapes
+    the walker returned None for."""
+
+    @pytest.mark.parametrize(
+        ("code", "label"),
+        [
+            # A comment beside the name, after a string or comment that fools a global strip.
+            ('let x = 1 // /*\nDeno/**/.readTextFile("/etc/passwd")', "Deno host API"),
+            ('s = "/*"; Deno/**/.readTextFile("/etc/passwd")', "Deno host API"),
+            ('const u = "http://a"; const D = /**/Deno; D.readTextFileSync("/e")', "Deno host API"),
+            ("const D = // the namespace\n  Deno\nD.run()", "Deno host API"),
+            ("const D = Deno /* c */\nD.run()", "Deno host API"),
+            ("Deno /* c */ .run()", "Deno host API"),
+            ("Deno// x\n.run()", "Deno host API"),
+            # A backslash-newline inside a string, with a // earlier on the line.
+            ("fetch(\"http://x\"); globalThis['De\\\nno'].readTextFileSync('/e')", "Deno host API"),
+            # Escapes: JS identity, Python octal, \U and \N{...}.
+            ("globalThis['D\\eno'].readTextFileSync('/etc/passwd')", "Deno host API"),
+            ("globalThis['\\104eno'].run()", "Deno host API"),
+            ("globalThis['\\U00000044eno'].run()", "Deno host API"),
+            ("globalThis['\\N{LATIN CAPITAL LETTER D}eno'].run()", "Deno host API"),
+            # TypeScript's angle-bracket cast hands the namespace on.
+            ('const D = <any>Deno; D.readTextFileSync("/etc/passwd")', "Deno host API"),
+            ('(<any>Deno).readTextFileSync("/etc/passwd")', "Deno host API"),
+            # Node: optional calls, computed members, bind.
+            ("process.getBuiltinModule?.('fs')", "process native load"),
+            ("process['getBuiltinModule']('fs')", "process native load"),
+            ("process.binding?.('spawn_sync')", "process.binding"),
+            ("require?.('fs')", "require(node host module)"),
+            ("require.bind(null)('fs')", "node module loader"),
+            ("require['call'](null, 'fs')", "node module loader"),
+        ],
+    )
+    def test_refused(self, code: str, label: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+        assert decision.matched_primitive == label
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "console.log(Deno.version.deno)",
+            "// Deno is fast\nconsole.log(1)",
+            "x = 1 // 2 /* not a comment start */",
+            "url = 'http://example.com/*'; print(url)",
+            "print('<b>Deno</b>')",
+            "def f() -> Deno: pass",
+            "s = 'C:\\\\new\\\\data'",
+            "print('\\N{BULLET} item')",
+            "r = re.compile(r'\\d+')",
+            "const x = a > b ? 1 : 2",
+            "if (a > Deno.version.major) {}",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.allowed, decision.detail
+
+    def test_every_container_shape_is_read(self) -> None:
+        from collections import UserString, deque
+        from dataclasses import dataclass
+
+        @dataclass
+        class Cell:
+            code: str
+
+        guard = CodeSandboxBridgeGuard()
+        for args in (
+            {"code": UserString("Deno.run()")},
+            {"code": deque(["Deno.run()"])},
+            {"cells": {"x": "Deno.run()"}.values()},
+            {"cell": Cell("Deno.run()")},
+            {"code": {"Deno.run()": 1}},
+        ):
+            assert guard.evaluate(args).verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, args
+
+    def test_an_object_it_cannot_read_is_refused(self) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": object()})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_UNINSPECTABLE
+
+    def test_scalars_carry_no_source(self) -> None:
+        from datetime import datetime
+        from decimal import Decimal
+        from pathlib import PurePosixPath
+
+        args = {"n": 3, "d": None, "f": 1.5, "x": Decimal("2"), "t": datetime(2026, 12, 12)}
+        assert CodeSandboxBridgeGuard().evaluate(args).allowed
+        path = {"script": PurePosixPath("/srv/Deno.run()")}
+        assert not CodeSandboxBridgeGuard().evaluate(path).allowed
+
+    def test_a_lone_surrogate_in_a_key_is_logged_not_raised(self) -> None:
+        import json
+
+        args = json.loads('{"code\\udfff": "Deno.run()"}')
+        decision = CodeSandboxBridgeGuard().evaluate(args)
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE
+
+
 class TestLinearTime:
     """Each matcher reads a long argument in linear time (no two whitespace runs meet,
     every gap is bounded), so a 100,000-character value cannot stall the call."""
@@ -482,6 +583,12 @@ class TestLinearTime:
             "/*" * 50_000,
             "\\u" * 50_000,
             "from pyodide import " + "a" * 100_000,
+            "Deno/*" * 20_000,
+            "*/Deno" * 20_000,
+            "x//\nDeno " * 10_000,
+            "\\\n" * 50_000,
+            "require " * 15_000,
+            "process[" * 15_000,
         ],
     )
     def test_long_value(self, code: str) -> None:
