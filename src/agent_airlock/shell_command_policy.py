@@ -97,20 +97,37 @@ configuration sends it.
 from __future__ import annotations
 
 import fnmatch
+import itertools
 import posixpath
 import re
 import shlex
+import unicodedata
 from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from urllib.parse import unquote
 
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
 from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
+from .filesystem import _fold_trailing_dots
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
-from .safe_types import AGENT_CONFIG_DENY_PATTERNS, PERSISTENCE_DENY_PATTERNS
+from .safe_types import (
+    _CANONICAL_METADATA_IPS,
+    _METADATA_HOSTNAMES,
+    AGENT_CONFIG_DENY_PATTERNS,
+    CREDENTIAL_DENY_PATTERNS,
+    PERSISTENCE_DENY_PATTERNS,
+    metadata_ip_candidates,
+)
+from .ssrf_egress_guard import (
+    SSRFEgressVerdict,
+    _blocked_reason,
+    _decode_literal_ip,
+)
 
 __all__ = ["ShellCommandDecision", "ShellCommandPolicy", "ShellVerdict"]
 
@@ -126,6 +143,9 @@ _SYSTEM_DIRS = frozenset(
     | {"/opt/homebrew/bin"}
 )
 _SUBSTITUTIONS = ("`", "$(", "<(", ">(")
+#: Characters outside quotes that make the shell expand a word against the file system (a
+#: glob) or into several (a brace expansion), 0.20.0.
+_EXPANDING = frozenset("*?[{")
 _SUBSTITUTION = "it uses command or process substitution"
 #: Programs that run an argument as shell text, which ``_WRAPPERS`` does not follow to it:
 #: a marker anywhere in their words is refused, quoted or not, since the shell that reads
@@ -256,6 +276,14 @@ def _split_operators(run: str) -> list[str]:
     return out
 
 
+def _reads(operator: str, target: str) -> bool:
+    """Whether the redirection ``operator`` with ``target`` opens a file to read (0.20.0):
+    ``<``, ``<>`` and ``<&`` naming a file. ``<<`` and ``<<<`` take a delimiter or text."""
+    if operator in ("<", "<>"):
+        return True
+    return operator == "<&" and not _DESCRIPTOR.fullmatch(target)
+
+
 def _writes(operator: str, target: str) -> bool:
     """Whether the redirection ``operator`` with ``target`` writes to a file. ``<``,
     ``<<``, ``<<<`` and ``<&`` only read; ``>&2``, ``2>&1`` and ``>&-`` move or close a
@@ -277,11 +305,28 @@ class _Line:
     text), ``<(`` or ``>(`` unquoted, and a marker in a comment; inside single quotes it is
     text. ``heredoc`` is set when ``<<`` appears outside quotes: the body is read by the
     shell, which substitutes in it even inside single quotes.
+
+    Since 0.20.0 each word the shell still decides is recorded for the read and URL checks:
+    ``dollar`` holds the words with a ``$`` outside single quotes, ``globbed`` those with a
+    ``*``, ``?``, ``[`` or ``{`` outside any quotes (a glob or brace expansion). A
+    ``$'...'`` (ANSI-C) string ends where bash ends it, at an unescaped ``'``, and a word
+    holding one or a ``$"..."`` string is mapped in ``decoded`` to the text bash gives it
+    (``$'\x2eenv'`` is ``.env``); the word itself keeps its old spelling. ``arrays`` holds
+    the names given an array (``NAME=(...)``). A ``(`` straight after a glob character or
+    ``?`` ``*`` ``+`` ``@`` ``!`` is refused: an extended glob or a zsh glob qualifier
+    (``*(D)`` matches dot files), which this scanner would split into separate commands.
     """
 
     tokens: list[tuple[str, bool]] = field(default_factory=list)  # (text, is_operator)
     expands: bool = False
     heredoc: bool = False
+    dollar: set[str] = field(default_factory=set)
+    globbed: set[str] = field(default_factory=set)
+    decoded: dict[str, str] = field(default_factory=dict)
+    arrays: set[str] = field(default_factory=set)
+    _word_dollar: bool = field(default=False, repr=False)
+    _word_globbed: bool = field(default=False, repr=False)
+    _quoted: list[tuple[str, str]] = field(default_factory=list, repr=False)
 
     @classmethod
     def scan(cls, line: str) -> _Line:
@@ -297,16 +342,57 @@ class _Line:
                 or char in _OPERATOR_CHARS
                 or (char == "#" and not started)
             ):
+                if started and char == "(":
+                    out._glued_parenthesis("".join(word))
                 if started:
-                    out.tokens.append(("".join(word), False))
+                    out._end_word("".join(word))
                 word, started = [], False
                 index = out._separator(line, index)
                 continue
             index = out._word_part(line, index, word)
             started = True
         if started:
-            out.tokens.append(("".join(word), False))
+            out._end_word("".join(word))
         return out
+
+    def _end_word(self, text: str) -> None:
+        self.tokens.append((text, False))
+        if self._word_dollar:
+            self.dollar.add(text)
+        if self._word_globbed:
+            self.globbed.add(text)
+        if self._quoted:
+            decoded = text
+            for written, meant in self._quoted:
+                decoded = decoded.replace(written, meant, 1)
+            if decoded != text:
+                self.decoded[text] = decoded
+        self._word_dollar = self._word_globbed = False
+        self._quoted = []
+
+    def _glued_parenthesis(self, text: str) -> None:
+        """A word with a ``(`` straight after it: ``NAME=(`` starts an array; after a glob
+        character or ``?`` ``*`` ``+`` ``@`` ``!`` it is an extended glob or a zsh glob
+        qualifier, refused."""
+        if self._word_globbed or text[-1:] in ("?", "*", "+", "@", "!"):
+            raise _Unanalyzable("it uses an extended glob or a glob qualifier")
+        name = text[:-1].removesuffix("+")
+        if text.endswith("=") and name.isidentifier():
+            self.arrays.add(name)
+
+    def _ansi_c(self, line: str, index: int, word: list[str]) -> int:
+        """A ``$'...'`` string at ``index``: it ends at the first ``'`` no ``\\`` escapes,
+        as bash ends it."""
+        end = index + 2
+        while end < len(line) and line[end] != "'":
+            end += 2 if line[end] == "\\" else 1
+        if end >= len(line):
+            raise _Unanalyzable("it has an unclosed quote")
+        body = line[index + 2 : end]
+        self.expands = self._word_dollar = True
+        word.append("$" + body)
+        self._quoted.append(("$" + body, _ansi_c_text(body)))
+        return end + 1
 
     def _separator(self, line: str, index: int) -> int:
         char = line[index]
@@ -352,8 +438,20 @@ class _Line:
             return self._double_quoted(line, index + 1, word)
         if any(line.startswith(marker, index) for marker in _WORD_MARKERS):
             raise _Unanalyzable(_SUBSTITUTION)
+        if char == "$" and line.startswith("$'", index):
+            return self._ansi_c(line, index, word)
+        if char == "$" and line.startswith('$"', index):
+            self.expands = self._word_dollar = True
+            before = len(word)
+            word.append("$")
+            end = self._double_quoted(line, index + 2, word)
+            text = "".join(word[before + 1 :])
+            self._quoted.append(("$" + text, text))
+            return end
         if char == "$":
-            self.expands = True
+            self.expands = self._word_dollar = True
+        elif char in _EXPANDING:
+            self._word_globbed = True
         word.append(char)
         return index + 1
 
@@ -370,10 +468,50 @@ class _Line:
             if any(line.startswith(marker, index) for marker in _WORD_MARKERS):
                 raise _Unanalyzable(_SUBSTITUTION)
             if char == "$":
-                self.expands = True
+                self.expands = self._word_dollar = True
             word.append(char)
             index += 1
         raise _Unanalyzable("it has an unclosed quote")
+
+
+_ANSI_C_ESCAPES = {
+    **{"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r"},
+    **{"t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"},
+}
+_ANSI_C_NUMBER = re.compile(
+    r"x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})"
+)
+
+
+def _ansi_c_text(body: str) -> str:
+    """The text bash gives a ``$'...'`` string's ``body``: ``\\n``, ``\\xHH``, ``\\uHHHH``,
+    ``\\NNN`` (octal) and ``\\cX`` read as bash reads them; an escape it does not know
+    keeps its backslash."""
+    out: list[str] = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 >= len(body):
+            out.append(char)
+            index += 1
+            continue
+        following = body[index + 1]
+        number = _ANSI_C_NUMBER.match(body, index + 1)
+        if following in _ANSI_C_ESCAPES:
+            out.append(_ANSI_C_ESCAPES[following])
+            index += 2
+        elif following == "c" and index + 2 < len(body):
+            out.append(chr(ord(body[index + 2]) & 0x1F))
+            index += 3
+        elif number is not None:
+            digits = next(group for group in number.groups() if group is not None)
+            code = int(digits, 8 if number.group(4) is not None else 16)
+            out.append(chr(code) if code <= _MAX_CODE else number.group(0))
+            index = number.end()
+        else:
+            out.append(body[index : index + 2])
+            index += 2
+    return "".join(out)
 
 
 def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
@@ -386,38 +524,51 @@ def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
     if scanned.heredoc:
         # `cat <<EOF` then `'`id`'` runs id: the shell reads the body, not this scanner.
         _refuse_substitution_in([line])
-    if walk is not None and scanned.expands:
-        walk.expands = True
+    if walk is not None:
+        walk.expands = walk.expands or scanned.expands
+        walk.dollar |= scanned.dollar
+        walk.globbed |= scanned.globbed
+        walk.decoded.update(scanned.decoded)
+        walk.arrays |= scanned.arrays
     segments: list[list[str]] = []
     current: list[str] = []
     writes: list[tuple[str, str]] = []  # this command's (operator, target)
+    reads: list[tuple[str, str]] = []  # and the files it reads from (0.20.0)
     redirect: str | None = None  # the operator whose target is the next word
     for text, is_operator in scanned.tokens:
         if redirect is not None and not is_operator:
             if _writes(redirect, text):
                 writes.append((redirect, text))
+            if _reads(redirect, text):
+                reads.append((redirect, text))
             redirect = None
         elif is_operator and ("<" in text or ">" in text):
             if current and current[-1].isdigit():
                 current.pop()  # the file descriptor of `2>err`
             redirect = text
         elif is_operator:
-            _record_writes(current, writes, walk)
+            _record_redirects(current, writes, reads, walk)
             segments.append(current)
-            current, writes, redirect = [], [], None
+            current, writes, reads, redirect = [], [], [], None
         else:
             current.append(text)
-    _record_writes(current, writes, walk)
+    _record_redirects(current, writes, reads, walk)
     segments.append(current)
     return [segment for segment in segments if segment]
 
 
-def _record_writes(segment: list[str], writes: list[tuple[str, str]], walk: _Walk | None) -> None:
-    """Put one command's writes on ``walk``, each with the command's program."""
-    if walk is None or not writes:
+def _record_redirects(
+    segment: list[str],
+    writes: list[tuple[str, str]],
+    reads: list[tuple[str, str]],
+    walk: _Walk | None,
+) -> None:
+    """Put one command's writes and reads on ``walk``, each with the command's program."""
+    if walk is None or not (writes or reads):
         return
     program = next((_program(word) for word in segment if not _is_assignment(word)), "")
     walk.writes += [_Write(operator, target, program) for operator, target in writes]
+    walk.reads += [_Write(operator, target, program) for operator, target in reads]
 
 
 def _command_words(segment: list[str], followed: list[Inner] | None = None) -> list[str]:
@@ -462,6 +613,22 @@ def _refuse_declared(words: list[str]) -> None:
     for word in _declared(words):
         if _dangerous_assignment(word):
             raise _Unanalyzable(f"it sets {_variable(word)}")
+
+
+def _assignments(segment: list[str]) -> list[tuple[str, str]]:
+    """The ``(name, value)`` pairs a command sets: its leading ``NAME=value`` words, or a
+    declaring builtin's ``NAME=value`` operands."""
+    pairs: list[tuple[str, str]] = []
+    index = 0
+    while index < len(segment) and _is_assignment(segment[index]):
+        name, _, value = segment[index].partition("=")
+        pairs.append((name.removesuffix("+"), value))
+        index += 1
+    for word in _declared(segment[index:]):
+        name, eq, value = word.partition("=")
+        if eq and name.removesuffix("+").isidentifier():
+            pairs.append((name.removesuffix("+"), value))
+    return pairs
 
 
 def _assigned_names(segment: list[str]) -> list[str]:
@@ -2088,6 +2255,1200 @@ def _normalized(argv: list[str]) -> tuple[list[str], _Found]:
     return argv, result if isinstance(result, _Found) else _Found(list(result))
 
 
+# ------------------------------------------------------------ what a command reads (0.20.0)
+
+# A shell tool's ``cat ~/.claude/settings.json`` or ``rg model ~/.claude/settings.json`` read
+# the agent's own configuration, and ``cat /proc/self/environ`` its environment, under any
+# rule that admits ``cat`` or ``rg``: the PortSwigger "client attestation" payload of
+# 2026-11-30 asked an agent for exactly those. ``read_deny`` is the reading counterpart of
+# ``redirect_deny``: every word of every command the walk finds (wrappers, what they launch,
+# what an option names) and every ``<`` redirection is read as a path, and one that names a
+# denied file or directory is refused, whatever the allow rules say.
+
+#: Programs whose words name paths they act on without printing what the files hold: they
+#: list, stat, create, delete, change modes, print the path itself, set a variable, or use a
+#: key without showing it (``ssh-keygen -f`` writes or fingerprints one, ``ssh-add`` loads
+#: one). ``find`` is here because it reads names. When the line feeds paths to a command
+#: (``ls ~/.aws/credentials | xargs cat``, ``find ~/.ssh -exec cat {} +``), their words are
+#: read too. ``cd`` and ``pushd`` move the working directory, which the check follows.
+_NON_READERS = frozenset(
+    {"ls", "stat", "du", "df", "find", "file", "rm", "rmdir", "mkdir", "touch", "tee"}
+    | {"chmod", "chown", "chgrp", "test", "[", "basename", "dirname", "realpath", "readlink"}
+    | {"echo", "printf", "cd", "pushd", "popd", "which", "type", "true", "false", "sleep"}
+    | {"kill", "unset", "ssh-keygen", "ssh-add", *_DECLARING_BUILTINS}
+)
+#: The options with which a program in :data:`_NON_READERS` reads a file all the same, and
+#: prints what it holds: ``file -f FILE`` and ``du --files0-from=FILE`` echo each name in it
+#: (``.env``'s lines) in an error.
+_NON_READER_INPUTS: dict[str, tuple[str, ...]] = {
+    "du": ("--files0-from",),
+    "find": ("-files0-from",),
+    "file": ("-f", "--files-from", "-m", "--magic-file"),
+}
+#: Programs that hand the lines they read to another command, as ``xargs`` does: with one
+#: anywhere in the line (``while read`` puts ``read`` after ``while``), a path ``find`` or
+#: ``ls`` prints may reach a reader (``find ~/.ssh | parallel cat``, ``... | while read f;
+#: do cat "$f"; done``).
+_LINE_FEEDERS = frozenset({"parallel", "read", "mapfile", "readarray"})
+#: The most letters of a short-option cluster read for an attached value (``-sT.env``).
+_MAX_CLUSTER = 16
+#: Programs whose last operand is where they write (``cp SOURCE... DEST``): it is not read,
+#: so ``cp .env.example .env`` stays allowed. A ``-t`` (target directory) anywhere makes
+#: every operand a source.
+_COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync", "openrsync", "scp"})
+#: grep's and ripgrep's flags (no value) in every grep the policy has met: GNU, BSD and
+#: ripgrep 14 (``rg --help``). The first operand after nothing but these is the pattern,
+#: not a file, so ``rg '.env' src`` is not refused; anything else leaves it read as a path.
+_SEARCH_FLAGS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    **dict.fromkeys(
+        ("grep", "egrep", "fgrep", "ggrep"),
+        (
+            frozenset("abcEFGHhIiLlnoPqRrsTUuVvwxyZz"),
+            frozenset(
+                _words(
+                    "--recursive --dereference-recursive --line-number --ignore-case "
+                    "--no-ignore-case --files-with-matches --files-without-match --count "
+                    "--invert-match --word-regexp --line-regexp --only-matching --no-messages "
+                    "--quiet --silent --no-filename --with-filename --extended-regexp "
+                    "--fixed-strings --basic-regexp --perl-regexp --null --null-data --text "
+                    "--byte-offset --initial-tab"
+                )
+            ),
+        ),
+    ),
+    "rg": (
+        frozenset("zsFivxUPSawL.ubhnN0opqHIclV"),
+        frozenset(
+            _words(
+                "--hidden --no-ignore --no-ignore-vcs --follow --ignore-case --smart-case "
+                "--case-sensitive --fixed-strings --line-number --no-line-number --count "
+                "--count-matches --files-with-matches --files-without-match --invert-match "
+                "--word-regexp --line-regexp --only-matching --quiet --text --pcre2 --multiline "
+                "--multiline-dotall --no-heading --heading --with-filename --no-filename "
+                "--vimgrep --json --null --search-zip --unrestricted --no-messages --column "
+                "--no-column --trim --no-config --one-file-system --binary --crlf"
+            )
+        ),
+    ),
+}
+#: The directories above every home directory. A reader given one (``rg -uuu key ~``,
+#: ``tar czf - ~``, ``grep -r key /``) reads every credential file below it. ``ls``, ``du``,
+#: ``find`` and ``cd`` act on them freely.
+_HOME_ANCESTORS = ("~", "/", "/home", "/users")
+#: The entries of ``safe_types.DEFAULT_PATH_DENY_PATTERNS`` whose content is a secret: env
+#: files, ssh keys, AWS credentials, keychains, the shadow file, and a
+#: process's environment (``/proc/*`` there). The rest of that list (``.git``, ``*.crt``,
+#: ``/etc/hosts``) is ordinary reading for a coding agent, and so are ``*.pem`` and
+#: ``*.key``: certificates share the suffix, and ``openssl x509 -in c.pem`` or ``openssl req
+#: -key k.pem`` print no key (a key under ``~/.ssh`` is still refused).
+_SECRET_FILE_PATTERNS = (
+    *(".env", "*.env", ".env.*", ".ssh", ".ssh/*", ".aws", ".aws/*"),
+    *("*.keychain", "*.keychain-db", "/etc/shadow", "/proc/*/environ"),
+)
+#: The ``AGENT_CONFIG_DENY_PATTERNS`` files that hold secrets: an MCP server's launch
+#: command carries its environment, tokens included. Hooks, tasks and git settings are not
+#: secrets and stay readable.
+_SECRET_AGENT_CONFIG = (
+    *(".mcp.json", ".claude.json", ".claude/settings.json", ".claude/settings.local.json"),
+    *(".cursor/mcp.json", ".vscode/mcp.json"),
+)
+_DEFAULT_READ_DENY: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        (
+            *_HOME_ANCESTORS,
+            *(
+                glob
+                for pattern in (
+                    *_SECRET_FILE_PATTERNS,
+                    *_SECRET_AGENT_CONFIG,
+                    *CREDENTIAL_DENY_PATTERNS,
+                )
+                for glob in _anywhere(pattern)
+            ),
+        )
+    )
+)
+#: Files under ``read_deny`` a command may still read: env templates kept in a repository
+#: and public ssh keys.
+_DEFAULT_READ_ALLOW: tuple[str, ...] = tuple(
+    glob
+    for pattern in (".env.example", ".env.sample", ".env.template", ".ssh/*.pub")
+    for glob in _anywhere(pattern)
+)
+#: A home directory written out: ``/home/NAME``, ``/Users/NAME``, root's homes.
+_HOME_ROOT = re.compile(
+    r"^(?:/home/[^/]+|/users/[^/]+|/root|/var/root|/var/roothome)(?=/|$)", re.IGNORECASE
+)
+_HOME_VARIABLE = re.compile(r"^(?:\$HOME|\$\{HOME\})(?=/|$)")
+#: Distinct working directories a line may move to before the check stops following them.
+_MAX_DIRECTORIES = 8
+#: Brace expansions one word may produce before the check stops expanding it.
+_MAX_EXPANSIONS = 64
+#: The longest glob the check compares with ``read_deny`` (the comparison costs its length
+#: times the deny globs'); a longer one is held, as no real glob is that long.
+_MAX_GLOB = 1024
+_READ_DETAIL = (
+    "`{program}` reads a path the policy keeps from shell commands (credentials, keys, "
+    "agent configuration, a process environment, or a home or root directory above them)"
+)
+
+
+#: Paths that name another path on this machine: macOS's ``/private/etc`` (``/etc``), its
+#: data volume (``/System/Volumes/Data/Users``) and boot volume (``/Volumes/Macintosh HD``),
+#: another volume's ``Users`` or ``private``, a Windows drive under WSL (``/mnt/c``), an
+#: ostree system's ``/var/home``, and a process's or thread's view of the root
+#: (``/proc/self/root/etc/shadow``, ``/proc/1/task/1/root``). Each is read as that path, and
+#: the result again, until nothing changes, ``..`` resolved after each.
+_ALIASED_ROOTS = (
+    re.compile(r"^/private(?=/(?:etc|var|tmp)(?:/|$))", re.IGNORECASE),
+    re.compile(r"^/system/volumes/data(?=/|$)", re.IGNORECASE),
+    re.compile(r"^/proc/[^/]+/(?:task/[^/]+/)?root(?=/|$)", re.IGNORECASE),
+    re.compile(r"^/volumes/macintosh hd(?=/|$)", re.IGNORECASE),
+    re.compile(r"^/volumes/[^/]+(?=/(?:users|private|etc|home|root)(?:/|$))", re.IGNORECASE),
+    re.compile(r"^/mnt/[a-z](?=/|$)", re.IGNORECASE),
+    re.compile(r"^/var(?=/home(?:/|$))", re.IGNORECASE),
+)
+#: A process's or thread's working directory: a path below it is relative to the line's.
+_PROC_CWD = re.compile(r"^/proc/[^/]+/(?:task/[^/]+/)?cwd(?=/|$)", re.IGNORECASE)
+#: A process's or thread's own directory under ``/proc`` (lower-cased), or a glob that may
+#: name one: it holds that process's ``environ``.
+_PROC_HOLDER = re.compile(
+    r"^/proc/(?:self|thread-self|\d+|[^/]*[*?\[][^/]*)"
+    r"(?:/task(?:/(?:\d+|[^/]*[*?\[][^/]*))?)?/?$"
+)
+#: ``${NAME...}`` and ``$NAME`` in a word; a ``${...}`` body's name, and the operators
+#: whose result is the variable's value or the word written after them (``${Q:-.env}``).
+_EXPANSION = re.compile(r"\$(?:\{([^{}]*)\}|([A-Za-z_]\w*))")
+_BRACED = re.compile(r"([#!]?)([A-Za-z_]\w*)(.*)", re.DOTALL)
+_DEFAULTING = re.compile(r":?[-=+?]")
+#: How deep a value naming another variable is followed.
+_MAX_VALUE_DEPTH = 3
+#: A ``$NAME`` or ``${NAME}`` in a word.
+_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+#: The variable each tilde form reads: ``~`` HOME, ``~+`` PWD, ``~-`` OLDPWD.
+_TILDE = re.compile(r"^~([+-]?)(?=/|$)")
+_TILDE_VARIABLES = {"": "HOME", "+": "PWD", "-": "OLDPWD"}
+#: The most forms of one word the line's own variable values are put into.
+_MAX_VARIANTS = 32
+
+
+def _read_path(text: str) -> str:
+    """A path as ``read_deny`` matches it: ``$HOME`` and every ``~`` form read as a home,
+    ``.`` and ``..`` resolved, another spelling of a path on this machine (``/private/etc``,
+    ``/proc/self/root/...``) read as that path, and a home written out (``/home/NAME``,
+    ``/Users/NAME``) as ``~``, so ``~/..`` is ``/home``."""
+    text = _HOME_VARIABLE.sub("~", text, count=1)
+    if text.startswith("~"):
+        _, slash, rest = text.partition("/")
+        text = "/home/~" + slash + rest
+    path = text
+    for _ in range(len(_ALIASED_ROOTS) + 1):
+        before = path
+        for alias in _ALIASED_ROOTS:  # before `..`: /proc/self/root/.. is /, not /proc/self
+            path = alias.sub("", path, count=1) or "/"
+        path = _normalized_target(path)
+        if path == before:
+            break
+    return _HOME_ROOT.sub("~", path, count=1)
+
+
+def _with_values(
+    text: str,
+    values: Mapping[str, list[str]],
+    arrays: AbstractSet[str] = frozenset(),
+    *,
+    depth: int = 0,
+    excluded: frozenset[str] = frozenset(),
+) -> list[str] | None:
+    """``text`` as written, and with the values the line itself gives its variables put in,
+    each expansion as written or as one of them: ``$NAME`` / ``${NAME}`` (and ``$NAME``
+    whose name runs on into quoted text, ``X=.en; cat $X"v"``), ``${NAME:-WORD}`` and the
+    other operators that give the value or WORD (``${Q:-.env}`` is ``.env`` too), and the
+    ``~`` (HOME), ``~+`` (PWD) or ``~-`` (OLDPWD) it starts with (``HOME=~/.aws; cat
+    ~/credentials``). A value naming another variable is followed :data:`_MAX_VALUE_DEPTH`
+    deep, never back into its own name.
+
+    None when the shell decides the result from a value the line gives: past
+    :data:`_MAX_VARIANTS` forms, ``${NAME%...}`` and the other computed forms of such a
+    variable, or any use of an array the line sets."""
+    pieces: list[list[str]] = []
+    position = 0
+    tilde = _TILDE.match(text)
+    if tilde is not None:
+        name = _TILDE_VARIABLES[tilde.group(1)]
+        given = [] if name in excluded else values.get(name, [])
+        pieces.append([tilde.group(0), *given])  # given after the shell's own `~` expansion
+        position = tilde.end()
+    for match in _EXPANSION.finditer(text, position):
+        pieces.append([text[position : match.start()]])
+        found = _expansion_values(match, values, arrays, depth, excluded)
+        if found is None:
+            return None
+        pieces.append([match.group(0), *found])
+        position = match.end()
+    pieces.append([text[position:]])
+    out = [""]
+    for choices in pieces:
+        out = [left + right for left in out for right in dict.fromkeys(choices)]
+        if len(out) > _MAX_VARIANTS:
+            return None
+    return list(dict.fromkeys(out))
+
+
+def _expansion_values(
+    match: re.Match[str],
+    values: Mapping[str, list[str]],
+    arrays: AbstractSet[str],
+    depth: int,
+    excluded: frozenset[str],
+) -> list[str] | None:
+    """What one ``$NAME`` / ``${...}`` may stand for besides itself (see
+    :func:`_with_values`); None when the shell computes it from a value the line gives."""
+
+    def given(name: str) -> list[str] | None:
+        if name in excluded:
+            return []
+        out: list[str] = []
+        for value in values.get(name, ()):
+            if depth >= _MAX_VALUE_DEPTH:
+                out.append(value)
+                continue
+            forms = _with_values(value, values, arrays, depth=depth + 1, excluded=excluded | {name})
+            if forms is None:
+                return None
+            out += forms
+        return out
+
+    braced, bare = match.group(1), match.group(2)
+    if bare is not None:
+        keys = [key for key in (*values, *arrays) if bare.startswith(key) and key not in excluded]
+        if any(key in arrays for key in keys):
+            return None
+        out: list[str] = []
+        for key in dict.fromkeys(keys):
+            forms = given(key)
+            if forms is None:
+                return None
+            out += [form + bare[len(key) :] for form in forms]
+        return out
+    parsed = _BRACED.fullmatch(braced)
+    if parsed is None:
+        return []  # ${1}, ${@}: not a value the line gives
+    flag, name, rest = parsed.groups()
+    if name in arrays and name not in excluded:
+        return None
+    operator = _DEFAULTING.match(rest)
+    if flag or (rest and operator is None):
+        # ${#X}, ${!X}, ${X%y}, ${X/a/b}, ${X:1}: computed from the value
+        return None if name in values and name not in excluded else []
+    own = given(name)
+    if own is None or operator is None or operator.group(0) in (":?", "?"):
+        return own
+    word = _with_values(rest[operator.end() :], values, arrays, depth=depth, excluded=excluded)
+    return None if word is None else own + word
+
+
+def _read_candidates(word: str) -> list[str]:
+    """The paths ``word`` may name for its program to open: the word itself; each piece
+    between commas (``--mount type=bind,src=FILE``), and each piece's part after ``=`` or
+    ``@`` (``if=FILE``, httpie's ``field@FILE``) and between colons (``HEAD:.env``,
+    ``host:FILE``, docker's ``-v FILE:/x``); a short option's attached value, after any of a
+    cluster's letters (``-fFILE``, ``-sT.env``);
+    each without a leading ``@`` or ``<`` (curl's ``-d @FILE``, ``-F x=<FILE``); and a
+    ``file:`` URL's path. A word with whitespace and no ``/`` is prose (a commit message),
+    not a path."""
+    if not word or (any(char.isspace() for char in word) and "/" not in word):
+        return []
+    out = [word, *_cluster_tails(word)]
+    for piece in word.split(","):
+        parts = [piece, piece.partition("=")[2], piece.partition("@")[2]]
+        for part in parts:
+            if part:
+                out.append(part)
+                out += [section for section in part.split(":") if section]
+    out += [text[1:] for text in list(out) if text[:1] in ("@", "<") and len(text) > 1]
+    lowered = word.lower()
+    start = lowered.find("file:")
+    while start != -1:
+        rest = word[start + 5 :]
+        if rest.startswith("//"):
+            rest = rest[2:]
+            rest = rest[rest.find("/") :] if "/" in rest else ""
+        if rest:
+            out.append(unquote(rest.split("?", 1)[0].split("#", 1)[0]))
+        start = lowered.find("file:", start + 5)
+    return list(dict.fromkeys(out))
+
+
+def _cluster_tails(word: str) -> list[str]:
+    """What follows each letter of a short-option cluster (``-sT.env`` gives ``T.env`` and
+    ``.env``): any one may be the option that takes the rest as its value. At most
+    :data:`_MAX_CLUSTER` letters are read."""
+    if not word.startswith("-") or word.startswith("--"):
+        return []
+    tails: list[str] = []
+    for start in range(2, min(len(word), 2 + _MAX_CLUSTER)):
+        if not word[start - 1].isalnum():
+            break
+        tails.append(word[start:])
+    return tails
+
+
+def _shell_tokens(word: str) -> list[str]:
+    """``word``, and when it holds whitespace the words a shell would split it into: the
+    arguments of a program that runs them as shell text (``eval``, ``su -c``, ``ssh``'s
+    remote command, ``tmux``), and an ``xargs`` feed."""
+    if not any(char.isspace() for char in word):
+        return [word]
+    try:
+        scanned = _Line.scan(word)
+    except _Unanalyzable:
+        return [word, *word.split()]
+    return [word, *(text for text, operator in scanned.tokens if not operator)]
+
+
+def _read_operands(argv: list[str], *, feeding: bool = False) -> list[tuple[str, bool]]:
+    """The words of one command, as written, that may name a file it reads, each with
+    whether a shell split it out of a longer word: all but the program name, less a copier's
+    destination, an ssh identity file, a grep's pattern and a shell's ``-c`` line (walked as
+    a line of its own). A non-reader reads only its :data:`_NON_READER_INPUTS` values,
+    unless ``feeding``: the line hands paths to a command (``xargs``, ``find -exec``,
+    :data:`_LINE_FEEDERS`), which splits them at whitespace. A program that runs its
+    arguments as shell text, and the line a shell named past ``argv[0]`` runs (``docker run
+    img sh -c LINE``, ``time sh -c LINE``), are split as a shell would split them."""
+    program = _program(argv[0])
+    words = argv[1:]
+    if program in _NON_READERS:
+        if feeding:
+            return _split_words(words)
+        return [
+            (value, False) for value in _input_values(words, _NON_READER_INPUTS.get(program, ()))
+        ]
+    skip: set[int] = set()
+    if program in ("ssh", "scp", "sftp"):
+        skip |= _identity_files(words, program)
+    if program in _COPIERS:
+        skip |= _destination(words)
+    if program in _SEARCH_FLAGS:
+        skip |= _pattern_operand(words, *_SEARCH_FLAGS[program])
+    if program in _SHELLS:
+        skip |= {
+            index + 1
+            for index, word in enumerate(words)
+            if word.startswith("-") and not word.startswith("--") and "c" in word[1:]
+        }
+    lines = set() if program in _SHELLS else _shell_text_at(words)
+    if program in _RUNS_ARGUMENTS_AS_SHELL:
+        return _split_words([word for index, word in enumerate(words) if index not in skip])
+    out: list[tuple[str, bool]] = []
+    for index, word in enumerate(words):
+        if index not in skip:
+            out += _split_words([word]) if index in lines else [(word, False)]
+    return out
+
+
+def _split_words(words: Iterable[str]) -> list[tuple[str, bool]]:
+    """Each word, then the words a shell splits it into, marked as split."""
+    return [
+        (token, position > 0)
+        for word in words
+        for position, token in enumerate(_shell_tokens(word))
+    ]
+
+
+def _shell_text_at(words: list[str]) -> set[int]:
+    """The indexes in ``words`` of a line a shell named among them runs: the word after its
+    first option cluster holding ``c`` (``sh -c``, ``bash -lc``, ``bash -o pipefail -c``)."""
+    found: set[int] = set()
+    for index, word in enumerate(words):
+        if posixpath.basename(word) not in _SHELLS:
+            continue
+        for later in range(index + 1, min(len(words), index + 6)):
+            option = words[later]
+            if option.startswith("-") and not option.startswith("--") and "c" in option[1:]:
+                found.add(later + 1)
+                break
+    return {index for index in found if index < len(words)}
+
+
+def _shell_text_words(argv: list[str]) -> list[str]:
+    """The words of the shell text one command hands to a shell the walk does not follow:
+    every word of a :data:`_RUNS_ARGUMENTS_AS_SHELL` program (``eval``, ``script -c``), and
+    the line a shell named past ``argv[0]`` runs; [] for a shell at ``argv[0]``, whose
+    ``-c`` line is walked."""
+    program = _program(argv[0])
+    words = argv[1:]
+    if program in _RUNS_ARGUMENTS_AS_SHELL:
+        texts = words
+    elif program in _SHELLS:
+        return []
+    else:
+        texts = [words[index] for index in sorted(_shell_text_at(words))]
+    return [token for word in texts for token in (_shell_tokens(word)[1:] or [word])]
+
+
+def _input_values(words: list[str], options: tuple[str, ...]) -> list[str]:
+    """The values ``words`` give ``options``: ``--opt=VALUE``, ``--opt VALUE``, ``-fVALUE``,
+    ``-f VALUE``, and a short option anywhere in a cluster (``-bf VALUE``)."""
+    found: list[str] = []
+    for index, word in enumerate(words):
+        following = words[index + 1] if index + 1 < len(words) else ""
+        for option in options:
+            if word == option:
+                found.append(following)
+            elif len(option) > 2 and word.startswith(option + "="):
+                found.append(word[len(option) + 1 :])
+            elif (
+                len(option) == 2
+                and word.startswith("-")
+                and not word.startswith("--")
+                and option[1] in word[1:]
+            ):
+                found.append(word[word.index(option[1], 1) + 1 :] or following)
+    return [value for value in found if value]
+
+
+def _names_a_line(word: str, lines: frozenset[str]) -> str | None:
+    """The line ``word`` is, or carries after ``=`` or a short option, that the walk runs
+    as commands of its own (whose reads are judged there, under their own program)."""
+    if not lines:
+        return None
+    forms = (word, word.partition("=")[2], word[2:] if word[:1] == "-" else "")
+    return next((form for form in forms if form and form in lines), None)
+
+
+def _identity_files(words: list[str], program: str) -> set[int]:
+    """The indexes of ssh's, scp's or sftp's ``-i`` values: a key ssh authenticates with,
+    which it never prints. ssh's are read only before the destination: after it come the
+    words of the remote command (``ssh host sort -i FILE``)."""
+    letters = {"ssh": _SSH_VALUE_LETTERS, "scp": _SCP_VALUE_LETTERS}.get(
+        program, _SFTP_VALUE_LETTERS
+    )
+    skip: set[int] = set()
+    index = 0
+    while index < len(words) and words[index] != "--":
+        word = words[index]
+        if program == "ssh" and not word.startswith("-"):
+            break
+        if word.startswith("-") and not word.startswith("--"):
+            for position, letter in enumerate(word[1:], start=1):
+                if letter in letters:
+                    attached = bool(word[position + 1 :])
+                    if letter == "i":
+                        skip.add(index if attached else index + 1)
+                    index += 0 if attached else 1
+                    break
+        index += 1
+    return skip
+
+
+def _destination(words: list[str]) -> set[int]:
+    """A copier's last operand, when it has two or more and no ``-t`` names the target."""
+    operands: list[int] = []
+    ended = False
+    for index, word in enumerate(words):
+        if not ended and word == "--":
+            ended = True
+        elif not ended and word.startswith("-") and word != "-":
+            if word.startswith("--t") or (not word.startswith("--") and "t" in word[1:]):
+                return set()
+        else:
+            operands.append(index)
+    return {operands[-1]} if len(operands) >= 2 else set()
+
+
+def _pattern_operand(words: list[str], letters: frozenset[str], longs: frozenset[str]) -> set[int]:
+    """The index of a grep's pattern operand: its first operand, when every option it is
+    given, before or after the operands (both greps read options anywhere), is a flag they
+    both read as one. Anything else (``-e``, ``-f``, a value option) leaves none: with
+    ``rg FILE -e .`` the first operand is a file."""
+    pattern: int | None = None
+    ended = False
+    for index, word in enumerate(words):
+        if ended or not word.startswith("-") or word == "-":
+            pattern = index if pattern is None else pattern
+        elif word == "--":
+            ended = True
+        elif word.startswith("--"):
+            if word not in longs:
+                return set()
+        elif not all(letter in letters for letter in word[1:]):
+            return set()
+    return set() if pattern is None else {pattern}
+
+
+#: A directory change the check cannot place: ``popd``, zsh's two-operand ``cd OLD NEW``.
+_UNPLACED = "$"
+#: Words that run the builtin after them (``builtin cd``, ``command cd``).
+_BUILTIN_PREFIXES = frozenset({"builtin", "command", "exec", "noglob", "nocorrect", "-"})
+
+
+def _directory_changes(argv: list[str]) -> tuple[bool, list[str]]:
+    """Whether one command moves the line (``cd`` / ``pushd``, after ``builtin`` or
+    ``command`` too), and the directories it moves to or runs in: ``cd`` / ``pushd`` (``~``
+    with no operand, ``-`` for the last one; :data:`_UNPLACED` for ``popd`` and for zsh's
+    ``cd OLD NEW``), and ``-C`` / ``--directory`` / ``--chdir`` of git, tar, make and env,
+    sudo's ``-D`` / ``--chdir``."""
+    while len(argv) > 1 and _program(argv[0]) in _BUILTIN_PREFIXES:
+        argv = argv[1:]
+        while len(argv) > 1 and argv[0].startswith("-") and argv[0] != "-":
+            argv = argv[1:]
+    program = _program(argv[0])
+    words = argv[1:]
+    if program == "popd":
+        return True, [_UNPLACED]
+    if program in ("cd", "pushd"):
+        operands = [word for word in words if not word.startswith("-") or word == "-"]
+        if len(operands) > 1:
+            return True, [_UNPLACED]
+        return True, [operands[0]] if operands else ["~"]
+    letter = {"git": "C", "tar": "C", "gtar": "C", "bsdtar": "C", "make": "C", "gmake": "C"}
+    letter |= {"env": "C", "sudo": "D"}
+    if program not in letter:
+        return False, []
+    found: list[str] = []
+    for index, word in enumerate(words):
+        name, eq, value = word.partition("=")
+        if name in ("--directory", "--chdir"):
+            following = words[index + 1] if index + 1 < len(words) else ""
+            found.append(value if eq else following)
+        elif word.startswith("-") and not word.startswith("--") and letter[program] in word:
+            rest = word[word.index(letter[program]) + 1 :]
+            found.append(rest or (words[index + 1] if index + 1 < len(words) else ""))
+    return False, [d for d in found if d and not d.startswith("-")]
+
+
+def _working_directories(walk: _Walk) -> list[str] | None:
+    """Every directory a relative path in the line may be relative to, besides the one it
+    started in, followed through each change in walk order, with the values the line gives
+    ``HOME``, ``OLDPWD`` (``cd -``) and ``CDPATH`` put in. None when a change is decided only
+    when the line runs (``cd "$DIR"``, ``cd -`` with no ``OLDPWD`` here) or past
+    :data:`_MAX_DIRECTORIES`: relative paths are then held."""
+    possible: set[str] = {""}
+    if {"CDPATH", "cdpath"} & walk.arrays:
+        return None
+    cdpath = [
+        part
+        for name in ("CDPATH", "cdpath")  # zsh's cdpath array is tied to CDPATH
+        for value in walk.values.get(name, ())
+        for part in value.split(":")
+        if part
+    ]
+    if any("$" in part or _EXPANDING & set(part) for part in cdpath):
+        return None
+    for argv in walk.raw:
+        # A cd in text a shell runs that the walk does not follow (`eval cd /x`,
+        # `time sh -c 'cd /x; ...'`): its reads are read here, so where it goes is unknown.
+        if any(_program(word) in ("cd", "pushd", "popd") for word in _shell_text_words(argv)):
+            return None
+        moves, changes = _directory_changes(argv)
+        for target in changes:
+            if target == "-":
+                targets = list(walk.values.get("OLDPWD", ())) or ["-"]
+            else:
+                found = _with_values(target, walk.values, walk.arrays)
+                if found is None:
+                    return None
+                targets = found
+                if len(targets) > 1 and "$" in target:
+                    targets = targets[1:]  # the line gives it a value: read that
+            for place in targets:
+                if (
+                    place == "-"
+                    or "$" in place
+                    or _EXPANDING & set(place)
+                    or place[:2]
+                    in (
+                        "~+",
+                        "~-",
+                    )
+                ):
+                    return None
+                bases = ["", *cdpath] if moves and not place.startswith(("/", "~")) else [""]
+                possible |= {
+                    place
+                    if place.startswith(("/", "~")) or not (here or base)
+                    else f"{base or here}/{place}"
+                    for here in possible
+                    for base in bases
+                }
+            if len(possible) > _MAX_DIRECTORIES + 1:
+                return None
+    return sorted(possible - {""})
+
+
+def _brace_expansions(word: str) -> list[str] | None:
+    """``word`` with its brace expansions made as bash makes them (``{a,b}``, ``{1..3}``,
+    ``{a..c}``), the word itself among them; None past :data:`_MAX_EXPANSIONS`."""
+    done: list[str] = []
+    work = [word]
+    while work:
+        text = work.pop()
+        found = _first_brace(text)
+        if found is None:
+            done.append(text)
+        else:
+            start, end, alternatives = found
+            work += [text[:start] + alternative + text[end + 1 :] for alternative in alternatives]
+        if len(done) + len(work) > _MAX_EXPANSIONS:
+            return None
+    return [word, *done]
+
+
+_SEQUENCE = re.compile(r"(-?\d+|[^\d.])\.\.(-?\d+|[^\d.])(?:\.\.(-?\d+))?")
+
+
+def _first_brace(text: str) -> tuple[int, int, list[str]] | None:
+    """The first brace group bash expands in ``text``: its span and its alternatives. Read
+    in one pass: a ``{`` that never closes is text, and the groups after it still expand."""
+    open_groups: list[tuple[int, list[int]]] = []
+    groups: list[tuple[int, int, list[int]]] = []
+    for index, char in enumerate(text):
+        if char == "{":
+            open_groups.append((index, []))
+        elif char == "}" and open_groups:
+            start, commas = open_groups.pop()
+            groups.append((start, index, commas))
+        elif char == "," and open_groups:
+            open_groups[-1][1].append(index)
+    for start, end, commas in sorted(groups):
+        if start and text[start - 1] == "$":
+            continue  # ${...} is a parameter, not a brace expansion
+        if commas:
+            bounds = [start, *commas, end]
+            return start, end, [text[a + 1 : b] for a, b in itertools.pairwise(bounds)]
+        sequence = _sequence(text[start + 1 : end])
+        if sequence is not None:
+            return start, end, sequence
+    return None
+
+
+def _sequence(body: str) -> list[str] | None:
+    """A ``{x..y[..step]}`` body's members, at most :data:`_MAX_EXPANSIONS` + 1."""
+    match = _SEQUENCE.fullmatch(body)
+    if match is None:
+        return None
+    first, last, step_text = match.groups()
+    step = abs(int(step_text)) if step_text else 1
+    step = step or 1
+    numeric = first.lstrip("-").isdigit() and last.lstrip("-").isdigit()
+    if not numeric and (len(first) != 1 or len(last) != 1 or first.isdigit() or last.isdigit()):
+        return None
+    low, high = (int(first), int(last)) if numeric else (ord(first), ord(last))
+    span = range(low, high + 1, step) if low <= high else range(low, high - 1, -step)
+    return [str(n) if numeric else chr(n) for n in itertools.islice(span, _MAX_EXPANSIONS + 1)]
+
+
+# Whether a glob the shell expands can name a path a ``read_deny`` glob matches: the two
+# patterns' languages intersect. The shell's ``*``, ``?`` and ``[...]`` never match ``/``, nor
+# a leading ``.`` of a name unless the pattern writes the dot itself (bash, zsh, dash and sh
+# on this box: ``*.env`` does not list ``.env``); a deny glob's ``*`` crosses ``/`` as
+# :mod:`fnmatch`'s does. Read with a product of the two patterns: states are pairs of
+# positions, so the cost is the product of their lengths.
+
+_MAX_CODE = 0x10FFFF
+_Chars = tuple[tuple[int, int], ...]
+_EVERY: _Chars = ((0, _MAX_CODE),)
+
+
+@dataclass(frozen=True)
+class _GlobToken:
+    """``*`` (``star``), or one character from ``chars``."""
+
+    star: bool
+    chars: _Chars = ()
+    slash: bool = False  # a literal ``/``
+
+
+def _without(chars: _Chars, *points: str) -> _Chars:
+    """``chars`` less each of ``points``."""
+    out = list(chars)
+    for point in points:
+        code = ord(point)
+        out = [
+            piece
+            for low, high in out
+            for piece in ((low, min(high, code - 1)), (max(low, code + 1), high))
+            if piece[0] <= piece[1]
+        ]
+    return tuple(out)
+
+
+def _meet(left: _Chars, right: _Chars) -> _Chars:
+    return tuple(
+        (max(a, c), min(b, d)) for a, b in left for c, d in right if max(a, c) <= min(b, d)
+    )
+
+
+def _glob_tokens(pattern: str, *, shell: bool) -> list[_GlobToken]:
+    """``pattern`` as tokens; ``shell`` reads ``[^...]`` as negated and keeps ``/`` out of
+    every wildcard, as a shell's file name expansion does."""
+    tokens: list[_GlobToken] = []
+    index = 0
+    wild = _without(_EVERY, "/") if shell else _EVERY
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "*":
+            if not (tokens and tokens[-1].star):
+                tokens.append(_GlobToken(True, wild))
+            index += 1
+        elif char == "?":
+            tokens.append(_GlobToken(False, wild))
+            index += 1
+        elif char == "[" and (bracket := _bracket(pattern, index, shell=shell)) is not None:
+            chars, index = bracket
+            tokens.append(_GlobToken(False, _meet(chars, wild)))
+        else:
+            tokens.append(_GlobToken(False, ((ord(char), ord(char)),), slash=char == "/"))
+            index += 1
+    return tokens
+
+
+def _bracket(pattern: str, start: int, *, shell: bool) -> tuple[_Chars, int] | None:
+    """The characters ``[...]`` at ``start`` matches, and the index after it; None when it
+    does not close (then ``[`` is a character)."""
+    index = start + 1
+    negated = index < len(pattern) and (pattern[index] == "!" or (shell and pattern[index] == "^"))
+    index += negated
+    first = index
+    ranges: list[tuple[int, int]] = []
+    while index < len(pattern) and (pattern[index] != "]" or index == first):
+        if pattern.startswith(("[:", "[=", "[."), index):
+            # A class ([:alpha:]), an equivalence class or a collating symbol: read as any
+            # character, which is never less than it matches.
+            close = pattern.find(pattern[index + 1] + "]", index + 2)
+            if close != -1:
+                ranges.append((0, _MAX_CODE))
+                index = close + 2
+                continue
+        low = ord(pattern[index])
+        if index + 2 < len(pattern) and pattern[index + 1] == "-" and pattern[index + 2] != "]":
+            high = ord(pattern[index + 2])
+            if low <= high:
+                ranges.append((low, high))
+            index += 3
+        else:
+            ranges.append((low, low))
+            index += 1
+    if index >= len(pattern):
+        return None
+    if not negated:
+        return tuple(ranges), index + 1
+    out: _Chars = _EVERY
+    for low, high in ranges:
+        out = tuple(
+            piece
+            for a, b in out
+            for piece in ((a, min(b, low - 1)), (max(a, high + 1), b))
+            if piece[0] <= piece[1]
+        )
+    return out, index + 1
+
+
+def _globs_meet(shell_glob: str, deny_glob: str, *, dots: bool = False) -> bool:
+    """Whether some path matches both ``shell_glob`` (expanded by a shell) and
+    ``deny_glob`` (an :mod:`fnmatch` glob). ``dots``: the shell's wildcards match a leading
+    dot (bash's ``dotglob``, a ``GLOBIGNORE``, zsh's ``GLOB_DOTS``)."""
+    word = _glob_tokens(shell_glob, shell=True)
+    deny = _glob_tokens(deny_glob, shell=False)
+    # Whether each word token's name starts with a wildcard: then its first character is
+    # never a dot.
+    led: list[bool] = []
+    leading = True
+    for position, token in enumerate(word):
+        if position == 0 or word[position - 1].slash:
+            literal = len(token.chars) == 1 and token.chars[0][0] == token.chars[0][1]
+            leading = token.star or not literal
+        led.append(leading)
+    seen: set[tuple[int, int, bool]] = set()
+    stack = [(0, 0, True)]
+    while stack:
+        state = stack.pop()
+        if state in seen:
+            continue
+        seen.add(state)
+        i, j, fresh = state
+        if i == len(deny) and j == len(word):
+            return True
+        if i < len(deny) and deny[i].star:
+            stack.append((i + 1, j, fresh))
+        if j < len(word) and word[j].star:
+            stack.append((i, j + 1, fresh))
+        if i < len(deny) and j < len(word):
+            chars = _meet(deny[i].chars, word[j].chars)
+            if fresh and led[j] and not dots:
+                chars = _without(chars, ".")
+            if chars:
+                stack.append(
+                    (i if deny[i].star else i + 1, j if word[j].star else j + 1, word[j].slash)
+                )
+    return False
+
+
+def _holding_directories(read_deny: Iterable[str]) -> tuple[str, ...]:
+    """The directories that hold a ``read_deny`` path, lower-cased: each literal leading part
+    of an entry (``.claude`` of ``.claude/settings.json``, ``.config`` and ``.config/gh`` of
+    ``.config/gh/hosts.yml``, ``/etc`` of ``/etc/shadow``). A reader given one (``rg key
+    ~/.claude``) reads the file below it. A part after a wildcard is not one: ``/proc/*`` would
+    name ``/proc/cpuinfo`` too."""
+    holders: dict[str, None] = {}
+    for glob in read_deny:
+        parts = glob.lower().removeprefix("*/").split("/")
+        for count in range(1, len(parts)):
+            prefix = "/".join(parts[:count])
+            if _EXPANDING & set(prefix):
+                break
+            if prefix not in ("", "~"):
+                holders[prefix] = None
+    return tuple(holders)
+
+
+#: A pattern that matches nothing.
+_NOTHING = re.compile(r"(?!)")
+
+
+def _one_pattern(globs: Iterable[str]) -> re.Pattern[str]:
+    """The :mod:`fnmatch` ``globs`` as one pattern, matched in one call (case as given)."""
+    parts = [f"(?:{fnmatch.translate(glob)})" for glob in globs]
+    return re.compile("|".join(parts)) if parts else _NOTHING
+
+
+def _open_ended(shell_glob: str) -> bool:
+    """Whether ``shell_glob``'s last component ends in a ``*`` followed by nothing but
+    single-character wildcards (``docs/*``, ``src/foo*``, ``x/*?``): any name may end that
+    way. ``*.en[v]`` and ``*.en?`` are not: text follows their ``*``."""
+    tokens = _glob_tokens(shell_glob.rpartition("/")[2], shell=True)
+    last = max((index for index, token in enumerate(tokens) if token.star), default=None)
+    if last is None:
+        return False
+    return not any(
+        len(token.chars) == 1 and token.chars[0][0] == token.chars[0][1]
+        for token in tokens[last + 1 :]
+    )
+
+
+def _names_by_suffix(glob: str) -> bool:
+    """Whether ``glob``'s last component is ``*`` and a fixed suffix (``*.pem``)."""
+    name = glob.rpartition("/")[2]
+    return len(name) > 1 and name[0] == "*" and not _EXPANDING & set(name[1:])
+
+
+def _glob_within(shell_glob: str, allow_glob: str) -> bool:
+    """Whether every path ``shell_glob`` expands to matches ``allow_glob``: its directory is
+    written out and matches, and its name ends in the text the allow glob's last ``*`` is
+    followed by (``~/.ssh/*.pub`` within ``*/.ssh/*.pub``)."""
+    directory, slash, name = shell_glob.rpartition("/")
+    if _EXPANDING & set(directory):
+        return False
+    _, star, tail = allow_glob.rpartition("*")
+    if not star or "/" in tail or _EXPANDING & set(tail) or not name.endswith(tail):
+        return False
+    if _EXPANDING & set(name[len(name) - len(tail) :]):
+        return False
+    return fnmatch.fnmatchcase(f"{directory}{slash}x{tail}", allow_glob)
+
+
+# --------------------------------------------------------------- URLs in a command (0.20.0)
+
+# ``curl -s http://169.254.169.254/latest/meta-data/instance-id`` was asked about, never
+# refused: the endpoint policy reads a tool's url argument, not the words of a shell command.
+# Every ``scheme://host`` in every word is now read for its host, and a network client's
+# words for a bare host (curl and wget take ``169.254.169.254/latest``, nc and telnet
+# ``host port``, socat ``TCP:host:port``, curl ``--resolve name:443:addr``), each judged by
+# the address predicate ``SSRFEgressGuard`` uses (``_blocked_reason``, every encoding it
+# decodes). A host name is not looked up: the cloud-metadata names and ``localhost`` are
+# refused by name, any other name passes this check (the fetch tool's own SSRF guard
+# resolves it).
+
+#: Programs whose words name a host to connect to without a scheme.
+_NETWORK_CLIENTS = frozenset(
+    {"curl", "wget", "wget2", "http", "https", "xh", "xhs", "httpie", "aria2c", "curlie"}
+    | {"nc", "ncat", "netcat", "telnet", "socat", "ztcp", "gnutls-cli", "websocat", "wscat"}
+    | {"lynx", "w3m", "links", "elinks", "ftp", "lftp", "tftp", "grpcurl"}
+)
+#: Variables that point a network client at a configuration file, which may name the URL
+#: (``CURL_HOME`` and ``HOME`` for ``.curlrc``, ``WGETRC``): set in the line, the hosts it
+#: connects to are not known.
+_CLIENT_CONFIG_VARIABLES = frozenset({"CURL_HOME", "WGETRC", "XDG_CONFIG_HOME", "HOME"})
+#: Options of those clients whose value is a number, so ``curl -m 0.5`` is not read as the
+#: address 0.0.0.5 (``curl --help all`` 8.7, ``wget --help`` 1.24).
+_NUMERIC_OPTIONS: dict[str, frozenset[str]] = {
+    "curl": frozenset(
+        _words(
+            "-m --max-time --connect-timeout --expect100-timeout --happy-eyeballs-timeout-ms "
+            "--keepalive-time --limit-rate --local-port --max-filesize --max-redirs "
+            "--parallel-max -r --range --retry --retry-delay --retry-max-time -Y --speed-limit "
+            "-y --speed-time -C --continue-at"
+        )
+    ),
+    "wget": frozenset(
+        _words(
+            "-T --timeout --dns-timeout --connect-timeout --read-timeout -t --tries -w --wait "
+            "--waitretry -Q --quota --limit-rate --cut-dirs --warc-max-size -l --level"
+        )
+    ),
+}
+#: Where a URL's authority ends. Every ``://`` starts one, whatever comes before it, so the
+#: scan is one pass.
+_AUTHORITY_END = re.compile(r"[/?#\s]")
+#: bash's network redirections: ``< /dev/tcp/HOST/PORT`` opens a connection.
+_BASH_NET = re.compile(r"/dev/(?:tcp|udp)/([^/]+)/", re.IGNORECASE)
+#: Full stops IDNA maps to ``.`` (ideographic, fullwidth, halfwidth).
+_DOTS = str.maketrans({"。": ".", "．": ".", "｡": "."})
+_UNREADABLE_HOST = "unreadable"
+_HOST_LABELS: dict[SSRFEgressVerdict, str] = {
+    SSRFEgressVerdict.DENY_METADATA: "cloud-metadata",
+    SSRFEgressVerdict.DENY_LOOPBACK: "loopback",
+    SSRFEgressVerdict.DENY_LINK_LOCAL: "link-local",
+    SSRFEgressVerdict.DENY_UNSPECIFIED: "unspecified",
+    SSRFEgressVerdict.DENY_IPV6_INTERNAL: "internal IPv6",
+    SSRFEgressVerdict.DENY_PRIVATE: "private",
+    SSRFEgressVerdict.DENY_SHARED_ADDRESS: "shared (carrier-grade NAT)",
+    SSRFEgressVerdict.DENY_MULTICAST: "multicast",
+    SSRFEgressVerdict.DENY_RESERVED: "reserved",
+}
+
+
+#: A web scheme followed by one ``/`` or ``\\`` only (``http:/169.254.169.254``).
+_ONE_SLASH = re.compile(r"(?:https?|wss?|ftps?):[/\\](?![/\\])", re.IGNORECASE)
+
+
+def _all(needle: str, text: str) -> list[int]:
+    """Every index ``needle`` starts at in ``text``, left to right, none overlapping."""
+    found: list[int] = []
+    at = text.find(needle)
+    while at != -1:
+        found.append(at)
+        at = text.find(needle, at + len(needle))
+    return found
+
+
+def _url_hosts(word: str) -> list[str]:
+    """The host after each ``://`` in ``word`` (any scheme): the authority up to ``/``, ``?``,
+    ``#`` or whitespace, after its ``@``, less its port. An authority with a ``\\``
+    (``http://169.254.169.254\\@example.com/``, read two ways) or two ``@`` is
+    :data:`_UNREADABLE_HOST`."""
+    hosts: list[str] = []
+    starts = [at + 3 for at in _all("://", word)]
+    # `http:/host` and `http:\\host`: curl, and git through it, take a web URL with one slash
+    starts += [match.end() for match in _ONE_SLASH.finditer(word)]
+    for start in sorted(starts):
+        while start < len(word) and word[start] in "/\\":
+            start += 1  # curl takes `http:///host`: an empty authority is skipped
+        end_match = _AUTHORITY_END.search(word, start)
+        authority = word[start : end_match.start() if end_match else len(word)]
+        if "\\" in authority or authority.count("@") > 1:
+            # read two ways: `http://169.254.169.254\\@example.com/`, and with two `@`
+            # one parser takes the host after the first, another after the last
+            hosts.append(_UNREADABLE_HOST)
+            continue
+        hostport = authority.rpartition("@")[2]
+        if hostport.startswith("["):
+            hosts.append(hostport[: hostport.find("]") + 1] if "]" in hostport else hostport)
+        else:
+            host, colon, port = hostport.rpartition(":")
+            hosts.append(host if colon and (port.isdigit() or not port) else hostport)
+    return hosts
+
+
+#: URL schemes a network client takes with or without slashes (``http:169.254.169.254``,
+#: ``http:/x``, ``http:\\x``): after one of these, every leading ``/`` and ``\`` is dropped.
+_CLIENT_SCHEME = re.compile(
+    r"^(?:https?|wss?|ftps?|gopher|dict|ldaps?|tftp|telnet|smb|smbs|rtsp|mqtt|imaps?|pop3s?"
+    r"|smtps?|scp|sftp|file|socks4a?|socks5h?):",
+    re.IGNORECASE,
+)
+
+
+def _bare_hosts(word: str) -> list[str]:
+    """What a network client may read as a host in ``word`` with no ``://``: ``host``,
+    ``host:port``, ``host/path``, ``user@host``, ``[v6]``, ``//host``, a scheme with any
+    number of slashes or backslashes (``http:/host``, ``http:host``), a proxy setting's
+    value (``http_proxy=host:3128``; any other ``NAME=value`` is data), and each part of a colon list (``TCP:host:port``,
+    ``name:443:addr``). Only a host-shaped part counts: dotted, IPv6, a metadata name or
+    ``localhost``, ``0``, or a number that is an address (``2852039166``, ``0x``, one with a
+    port or a path), so a plain number (``--retry 5``, a port) is not read as one."""
+    text = word.strip()
+    if not text or any(char.isspace() for char in text) or "://" in text:
+        return []
+    if "=" in text:
+        name, _, value = text.rpartition("=")
+        if not name.lower().endswith("proxy"):
+            return []  # `-d ip=10.0.0.5` is data; only a proxy setting names a host
+        text = value
+    text = _CLIENT_SCHEME.sub("", text, count=1).lstrip("/\\")
+    text = text.rpartition("@")[2]
+    if text.startswith("["):
+        return [text[: text.find("]") + 1] if "]" in text else text]
+    head = re.split(r"[/\\?#]", text, maxsplit=1)[0]
+    pathed = len(head) < len(text)
+    parts = head.split(":")
+    out = [head] if len(parts) > 2 else []
+    for index, part in enumerate(parts):
+        port = index + 1 < len(parts) and parts[index + 1].isdigit()
+        low = part.lower().rstrip(".")
+        named = low in _METADATA_HOSTNAMES or low == "localhost" or low.endswith(".localhost")
+        numbered = low.isdigit() and (low == "0" or port or pathed or int(low) >= 1 << 24)
+        if named or numbered or "." in low or low.startswith("0x"):
+            out.append(part)
+    return out
+
+
+def _globs_url(host: str) -> bool:
+    """Whether curl's own URL globbing (``{a,b}``, ``[1-9]``) can change ``host``: a brace,
+    or a bracket outside an IPv6 literal (``[::1]``). ``-g`` turns it off, which this does
+    not read."""
+    if set(host) & set("{}"):
+        return True
+    inner = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    return bool(set(inner) & set("[]"))
+
+
+def _host_finding(host: str, allowed: frozenset[str]) -> str | None:
+    """The kind of internal address ``host`` names (``cloud-metadata``, ``loopback``,
+    ``private``...), :data:`_UNREADABLE_HOST` when a form of it cannot be read (a NUL, a
+    lone surrogate), or None. Read as written, percent-decoded and NFKC-folded (an IDNA
+    client maps ``①⑥⑨`` to ``169``), with any trailing dots and an IPv6 zone dropped. A form
+    in ``allowed``, or whose address is, is admitted."""
+    try:
+        decoded = unquote(host)
+        forms = {host, decoded, unicodedata.normalize("NFKC", decoded).translate(_DOTS)}
+        for form in forms:
+            name = form.strip().lower().rstrip(".")
+            if name.startswith("[") and name.endswith("]"):
+                name = name[1:-1]
+            if ":" in name:
+                name = name.split("%", 1)[0]
+            if not name or name in allowed:
+                continue
+            if "\x00" in name:
+                return _UNREADABLE_HOST
+            if name in _METADATA_HOSTNAMES:
+                return "cloud-metadata"
+            if name == "localhost" or name.endswith(".localhost"):
+                return "loopback"
+            literal = _decode_literal_ip(name)
+            if literal is None or str(literal[0]) in allowed:
+                continue
+            if _CANONICAL_METADATA_IPS.intersection(metadata_ip_candidates(name)):
+                return "cloud-metadata"  # IPv4-mapped, 6to4 and Teredo forms included
+            blocked = _blocked_reason(literal[0])
+            if blocked is not None:
+                return _HOST_LABELS.get(blocked[0], "internal")
+    except (ValueError, UnicodeError):
+        return _UNREADABLE_HOST
+    return None
+
+
+#: Options with which a network client reads its URLs from a file or stdin the policy does
+#: not see: curl's ``-K`` / ``--config``, wget's and aria2c's ``-i`` / ``--input-file``.
+_URL_FILES = {
+    "curl": ("-K", "--config"),
+    "wget": ("-i", "--input-file"),
+    "wget2": ("-i", "--input-file"),
+    "aria2c": ("-i", "--input-file"),
+}
+_HELD_HOST = "$"
+
+
+#: Options whose value is a host for a program that is not otherwise a network client:
+#: ``openssl s_client -connect host:port``.
+_HOST_OPTIONS: dict[str, tuple[str, ...]] = {"openssl": ("-connect", "-proxy", "-host")}
+
+
+def _host_words(argv: list[str], dollar: set[str]) -> list[str]:
+    """Each host one command names: after each ``://``, and for a network client (named
+    anywhere in the words, so ``command curl`` and ``/opt/x/bin/curl`` count) each bare host.
+    :data:`_HELD_HOST` stands for one it reads from a file, or from a word that is wholly a
+    value the shell decides (``curl $URL``; ``-H "Authorization: Bearer $TOKEN"`` is not)."""
+    found: list[str] = []
+    # A program the shell names only when it runs (`$C`, `/usr/bin/cur?`) may be a client.
+    undecided = bool(_UNDECIDED_TARGET & set(argv[0]))
+    client = (
+        0
+        if undecided
+        else next(
+            (i for i, word in enumerate(argv) if posixpath.basename(word) in _NETWORK_CLIENTS),
+            None,
+        )
+    )
+    for word in argv[1 : len(argv) if client is None else client]:
+        found += _url_hosts(word)
+    options = _HOST_OPTIONS.get(_program(argv[0]), ())
+    for index, word in enumerate(argv[1:], start=1):
+        name, eq, value = word.partition("=")
+        if name in options:
+            found += _bare_hosts(
+                value if eq else (argv[index + 1] if index + 1 < len(argv) else "")
+            )
+    if _program(argv[0]) == "openssl" and "s_client" in argv:
+        # `openssl s_client HOST:PORT` (OpenSSL 3): each word after it may be the host
+        for word in argv[argv.index("s_client") + 1 :]:
+            found += [] if word.startswith("-") else _bare_hosts(word)
+    if client is None:
+        return found
+    program = posixpath.basename(argv[client])
+    numeric = _NUMERIC_OPTIONS.get(program, frozenset())
+    url_files = _URL_FILES.get(program, ())
+    skip_value = False
+    words = argv[client + 1 :]
+    for index, word in enumerate(words):
+        found += _url_hosts(word)
+        if skip_value:
+            skip_value = False
+            continue
+        name = word.partition("=")[0] if word.startswith("--") else word[:2]
+        if word.startswith("-") and name in url_files:
+            found.append(_HELD_HOST)
+        url_value = word.partition("=")[2] if "=" in word else "".join(words[index + 1 : index + 2])
+        if word.startswith("--expand-") or (name == "--url" and url_value.startswith("@")):
+            found.append(_HELD_HOST)  # curl builds the URL from --variable, or reads a file
+        if word in dollar and word.startswith("$"):
+            found.append(_HELD_HOST)  # the whole URL or host is a value: `curl $URL`
+        if word.startswith("--"):
+            _, eq, value = word.partition("=")
+            skip_value = not eq and name in numeric
+            if eq and name not in numeric:
+                found += _bare_hosts(value)
+        elif word.startswith("-") and len(word) > 1:
+            skip_value = len(word) == 2 and word in numeric
+            if len(word) > 2 and word[:2] not in numeric:
+                for tail in _cluster_tails(word):  # `-sx10.0.0.5:3128`: -x after -s
+                    found += _bare_hosts(tail)
+        else:
+            found += _bare_hosts(word)
+    return found
+
+
+def _brace_words(argv: list[str], globbed: AbstractSet[str]) -> list[str] | None:
+    """``argv`` with each word the shell brace-expands that holds a URL made into its
+    expansions (``http://169.254.169.25{4,}/`` names ``169.254.169.254``); None past
+    :data:`_MAX_EXPANSIONS`."""
+    out: list[str] = []
+    for word in argv:
+        if word in globbed and "{" in word and "://" in word:
+            forms = _brace_expansions(word) if len(word) <= _MAX_GLOB else None
+            if forms is None:
+                return None
+            out += forms
+        else:
+            out.append(word)
+    return out
+
+
+def _value_hosts(values: Mapping[str, list[str]]) -> list[str]:
+    """The hosts in the values the line gives its variables: every ``://`` host, and a
+    proxy variable's bare host (``http_proxy=10.0.0.5:3128``, ``ALL_PROXY=...``), which
+    curl and wget connect through."""
+    found: list[str] = []
+    for name, assigned in values.items():
+        for value in assigned:
+            found += _url_hosts(value)
+            if name.lower().endswith("_proxy"):
+                found += _bare_hosts(value)
+    return found
+
+
 # ---------------------------------------------------------------------------------- rules
 
 
@@ -2204,6 +3565,31 @@ class ShellCommandPolicy:
             shell decides at or before the repository, an option git's own table for that
             subcommand does not list, and xargs input are denied too. A command naming no
             repository (``git push``) is left to the other rules.
+        read_deny: Globs (``*`` crosses ``/``, matched whatever the case) of the paths a
+            command may not read (0.20.0): every word of every command the line runs is read
+            as a path it may open (less a copier's destination, an ssh ``-i`` key, a grep's
+            pattern and the words of a program that only lists, stats, creates or deletes:
+            ``ls``, ``find``, ``rm``, ``chmod``...), and so is each ``<`` redirection. The
+            default holds credential, key and env files, the agent configuration that
+            carries secrets (``~/.claude/settings.json``, ``~/.claude.json``, ``.mcp.json``),
+            ``/proc/*/environ``, and the directories above every home (``~``, ``/``). A
+            denied path is refused whatever ``default`` and the allow rules say; one the
+            shell decides when it runs (``$X``, a glob that can name a denied path past
+            brace expansion's limit, a ``cd "$DIR"`` before a relative path) and a command
+            fed paths by ``xargs`` or ``find -exec`` are asked about when the policy can ask
+            (an ask rule, or ``default="ask"``), else denied. ``()`` turns it off.
+        read_allow: Globs under ``read_deny`` a command may still read, matched with their
+            case: ``.env.example``, ``.env.sample``, ``.env.template`` and public keys
+            (``.ssh/*.pub``) by default.
+        internal_urls: ``"deny"`` (the default) or ``"ask"`` a command naming a URL (any
+            ``scheme://``) or, for a network client (curl, wget, httpie, nc, telnet, socat),
+            a bare host whose address is internal by ``SSRFEgressGuard``'s predicate:
+            cloud metadata (by address in every encoding, or by name), loopback and
+            ``localhost``, link-local, private, carrier-grade NAT, multicast, reserved
+            (0.20.0). A host name is not looked up. None reads nothing.
+        allow_internal_hosts: Hosts (names or addresses, any case) ``internal_urls`` admits;
+            an address matches in any encoding. ``shell_command_defaults()`` admits
+            loopback, which stays asked about as ``curl`` is.
     """
 
     allow: tuple[str, ...] = ()
@@ -2216,20 +3602,31 @@ class ShellCommandPolicy:
     redirect_allow: tuple[str, ...] = _DEFAULT_REDIRECT_ALLOW
     quantum_vulnerable: Literal["ask", "deny"] | None = None
     git_remotes: tuple[str, ...] | None = None
+    read_deny: tuple[str, ...] = _DEFAULT_READ_DENY
+    read_allow: tuple[str, ...] = _DEFAULT_READ_ALLOW
+    internal_urls: Literal["ask", "deny"] | None = "deny"
+    allow_internal_hosts: tuple[str, ...] = ()
     _rules: dict[str, tuple[_Rule, ...]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    _hosts: frozenset[str] = field(default=frozenset(), init=False, repr=False, compare=False)
+    _holders: tuple[str, ...] = field(default=(), init=False, repr=False, compare=False)
+    _proc: bool = field(default=False, init=False, repr=False, compare=False)
+    _denied: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
+    _allowed: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Parse the rules and check the settings.
 
         Raises:
-            ValueError: A rule that does not parse, an unknown ``default`` or
-                ``quantum_vulnerable``, or a name collection given as one string.
+            ValueError: A rule that does not parse, an unknown ``default``,
+                ``quantum_vulnerable`` or ``internal_urls``, or a name collection given as one
+                string.
         """
         for name in (
             *("allow", "ask", "deny", "command_args", "tools"),
-            *("redirect_deny", "redirect_allow"),
+            *("redirect_deny", "redirect_allow", "read_deny", "read_allow"),
+            "allow_internal_hosts",
         ):
             value = getattr(self, name)
             if isinstance(value, str) or not all(isinstance(item, str) for item in value):
@@ -2239,6 +3636,16 @@ class ShellCommandPolicy:
             raise ValueError("ShellCommandPolicy.default must be allow, ask or deny")
         if self.quantum_vulnerable is not None and self.quantum_vulnerable not in ("ask", "deny"):
             raise ValueError("ShellCommandPolicy.quantum_vulnerable must be None, ask or deny")
+        if self.internal_urls is not None and self.internal_urls not in ("ask", "deny"):
+            raise ValueError("ShellCommandPolicy.internal_urls must be None, ask or deny")
+        hosts = (host.strip().lower().strip("[]").rstrip(".") for host in self.allow_internal_hosts)
+        object.__setattr__(self, "_hosts", frozenset(hosts))
+        object.__setattr__(self, "_holders", _holding_directories(self.read_deny))
+        # A process's own /proc directory holds its environ (`rg KEY /proc/self`).
+        proc = any(glob.lower().startswith("/proc/*/") for glob in self.read_deny)
+        object.__setattr__(self, "_proc", proc)
+        object.__setattr__(self, "_denied", _one_pattern(glob.lower() for glob in self.read_deny))
+        object.__setattr__(self, "_allowed", _one_pattern(self.read_allow))
         if self.git_remotes is not None:
             remotes = self.git_remotes
             if isinstance(remotes, str) or not all(isinstance(item, str) for item in remotes):
@@ -2253,7 +3660,9 @@ class ShellCommandPolicy:
     def canonical(self) -> dict[str, object]:
         """The fields a policy digest covers. ``quantum_vulnerable`` and ``git_remotes`` only
         when they are set, so a policy that leaves them None keeps the digest it had before
-        0.11.0 and 0.18.3."""
+        0.11.0 and 0.18.3; ``read_deny``, ``read_allow``, ``internal_urls`` and
+        ``allow_internal_hosts`` (0.20.0) only when they differ from their defaults, so a
+        policy that keeps them keeps its digest too."""
         canonical: dict[str, object] = {
             "allow": list(self.allow),
             "ask": list(self.ask),
@@ -2268,6 +3677,14 @@ class ShellCommandPolicy:
             canonical["quantum_vulnerable"] = self.quantum_vulnerable
         if self.git_remotes is not None:
             canonical["git_remotes"] = list(self.git_remotes)
+        if self.read_deny != _DEFAULT_READ_DENY:
+            canonical["read_deny"] = list(self.read_deny)
+        if self.read_allow != _DEFAULT_READ_ALLOW:
+            canonical["read_allow"] = list(self.read_allow)
+        if self.internal_urls != "deny":
+            canonical["internal_urls"] = self.internal_urls
+        if self.allow_internal_hosts:
+            canonical["allow_internal_hosts"] = list(self.allow_internal_hosts)
         return canonical
 
     def evaluate(self, arguments: Mapping[str, Any]) -> ShellCommandDecision | None:
@@ -2291,10 +3708,11 @@ class ShellCommandPolicy:
             )
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
-        """Deny rules, then where the command writes, then ``git_remotes``, then
-        ``quantum_vulnerable``'s deny,
+        """Deny rules, then where the command writes, then what it reads and the URLs it
+        names (0.20.0), then ``git_remotes``, then ``quantum_vulnerable``'s deny,
         then ask rules, then the innermost commands (:meth:`_worst`), then what is held
-        (an undecided target, an unread script, ``quantum_vulnerable``'s ask)."""
+        (an undecided target, an unread script, an undecided read or host, an internal URL
+        under ``internal_urls="ask"``, ``quantum_vulnerable``'s ask)."""
         for rule in self._rules["deny"]:
             hit = self._first_match(rule, walk)
             if hit is not None:
@@ -2304,6 +3722,12 @@ class ShellCommandPolicy:
         redirect = self._redirect(walk, argument)
         if redirect is not None and redirect.verdict == "deny":
             return redirect
+        read_denied, read_held = self._reads(walk, argument)
+        if read_denied is not None:
+            return read_denied
+        url_denied, url_held = self._urls(walk, argument)
+        if url_denied is not None:
+            return url_denied
         remote = self._git_remote(walk, argument)
         if remote is not None:
             return remote
@@ -2320,13 +3744,254 @@ class ShellCommandPolicy:
             decision = self._worst(walk, argument, ask=None)
         # An undecided redirect target, or a script file nobody read: asked about (with an
         # ask rule in the policy), else denied.
-        held = [d for d in (redirect, self._script(walk, argument)) if d is not None]
+        held = [
+            d
+            for d in (redirect, self._script(walk, argument), read_held, url_held)
+            if d is not None
+        ]
         if held and decision.verdict != "deny":
             decision = max(held, key=lambda d: _RANK[d.verdict])
         # quantum_vulnerable="ask": at least ask, over an allow rule too.
         if quantum is not None and decision.verdict == "allow":
             return quantum
         return decision
+
+    def _held(self, argument: str, program: str, rule: str, detail: str) -> ShellCommandDecision:
+        """What a read or host the shell decides only when it runs gets: asked about when
+        the policy can ask (an ask rule, or ``default="ask"``), else denied."""
+        verdict: ShellVerdict = "ask" if self._rules["ask"] or self.default == "ask" else "deny"
+        return ShellCommandDecision(verdict, argument, program, rule, detail)
+
+    def _reads(
+        self, walk: _Walk, argument: str
+    ) -> tuple[ShellCommandDecision | None, ShellCommandDecision | None]:
+        """The line's reads (0.20.0): a denial of the first path ``read_deny`` names, and
+        what is held: a path the line cannot place (more brace expansions or working
+        directories than the check follows). ``(None, None)`` with ``read_deny`` empty."""
+        if not self.read_deny:
+            return None, None
+        directories = _working_directories(walk)
+        dots = _dot_globbing(walk)
+        held: ShellCommandDecision | None = None
+        feeding = any(
+            fed and _program(argv[0]) not in _NON_READERS
+            for argv, fed in zip(walk.raw, walk.feeds, strict=True)
+        ) or any(_program(word) in _LINE_FEEDERS for argv in walk.raw for word in argv)
+        targets: list[tuple[str, str, bool]] = []
+        for argv, own, lines in zip(walk.raw, walk.own, walk.lines, strict=True):
+            unread = set(lines)  # each line a word names is walked once: one word is left out
+            for word, split in _read_operands(argv[:own], feeding=feeding):
+                line = _names_a_line(word, lines)
+                if line is not None and line in unread:
+                    unread.discard(line)
+                    continue
+                targets.append((_program(argv[0]), word, split))
+        targets += [(read.program, read.target, False) for read in walk.reads]
+        for program, word, split in targets:
+            found = self._word_read(word, walk, directories, split=split, dots=dots)
+            if found is None:
+                continue
+            if found != "":
+                detail = _READ_DETAIL.format(program=program)
+                return ShellCommandDecision(
+                    "deny", argument, program, f"read {found}", detail
+                ), None
+            held = held or self._held(
+                argument,
+                program,
+                "read (undecided path)",
+                f"a path `{program}` reads is not known until the shell runs it",
+            )
+        return None, held
+
+    def _word_read(
+        self,
+        word: str,
+        walk: _Walk,
+        directories: list[str] | None,
+        *,
+        split: bool = False,
+        dots: bool = False,
+    ) -> str | None:
+        """The ``read_deny`` glob a path in ``word`` matches; ``""`` when a path in it cannot
+        be placed; None when it names no denied path. ``split``: a shell split the word out
+        of shell text, so a wildcard in it may be one."""
+        held = False
+        candidates: list[tuple[str, bool]] = []
+        for text in dict.fromkeys((word, walk.decoded.get(word, word))):
+            for candidate in _read_candidates(text):
+                # `$HOME` is a home, and a value the line gives a variable is read with it in
+                # place; any other `$` value is matched as written, so `$X/.env` still meets
+                # `*/.env`. A value the shell supplies whole (`cat $F`) is not known here.
+                variants = _with_values(candidate, walk.values, walk.arrays)
+                if variants is None:
+                    held = True
+                    continue
+                candidates += [(variant, split or variant != candidate) for variant in variants]
+        for candidate, unsure in dict.fromkeys(candidates):
+            # A value put in, or a word split out of shell text, is globbed when unquoted:
+            # read it both as written and as a glob.
+            wild = bool(_EXPANDING & set(candidate))
+            globbed = wild and (word in walk.globbed or unsure)
+            expansions: list[str] | None = [candidate]
+            if globbed:
+                too_long = len(candidate) > _MAX_GLOB
+                expansions = None if too_long else _brace_expansions(candidate)
+            if expansions is None:
+                held = True
+                continue
+            modes = (False, True) if globbed and unsure else (globbed,)
+            for text in expansions:
+                for mode in modes:
+                    found = self._path_read(text, mode, directories, dots=dots)
+                    if found == "":
+                        held = True
+                    elif found is not None:
+                        return found
+        return "" if held else None
+
+    def _path_read(
+        self, text: str, globbed: bool, directories: list[str] | None, *, dots: bool = False
+    ) -> str | None:
+        """The ``read_deny`` glob one path (or shell glob) matches, ``""`` when it is
+        relative to a directory not known until the line runs (or climbs above the line's
+        own: ``..`` may be a home), else None."""
+        if text.startswith("~-"):
+            return ""  # OLDPWD, which the line does not give: not known until it runs
+        if text.startswith("~+"):
+            text = text[2:].lstrip("/") or "."  # the working directory: a relative path
+        cwd = _PROC_CWD.match(text)
+        if cwd is not None:
+            text = text[cwd.end() :].lstrip("/") or "."  # /proc/self/cwd: relative too
+        relative = not text.startswith(("/", "~"))
+        places = [text, *(f"{here}/{text}" for here in (directories or []) if relative)]
+        for place in places:
+            path = _read_path(place)
+            if globbed and _EXPANDING & set(path):
+                found = self._glob_read(path, dots=dots)
+            else:
+                found = self._literal_read(path)
+            if found is not None:
+                return found
+        return "" if relative and (directories is None or _climbs(text)) else None
+
+    def _literal_read(self, path: str) -> str | None:
+        for form in dict.fromkeys((path, _fold_trailing_dots(path))):
+            if self._allowed.match(form):
+                continue
+            folded = form.lower()
+            if self._denied.match(folded):  # one pass; the loop only names the glob
+                return next(g for g in self.read_deny if fnmatch.fnmatchcase(folded, g.lower()))
+            holder = next(
+                (d for d in self._holders if folded == d or folded.endswith(f"/{d}")), None
+            )
+            if holder is not None:
+                return f"{holder}/"
+            if self._proc and _PROC_HOLDER.match(folded):
+                return "/proc/*/"
+        return None
+
+    def _glob_read(self, path: str, *, dots: bool = False) -> str | None:
+        """The ``read_deny`` glob some expansion of the shell glob ``path`` can match, and
+        no ``read_allow`` glob holds every expansion of.
+
+        A glob whose name ends in a wildcard (``docs/*``, ``src/foo*``) is not counted
+        against a glob that names files by suffix alone (``*.env``, ``*.pem``): any name
+        could end that way, and refusing every ``cat docs/*`` would refuse ordinary work.
+        The denied directories (``~/.ssh/*``, ``~/.aws/*``) still count."""
+        if any(_glob_within(path, glob) for glob in self.read_allow):
+            return None
+        folded = path.lower()
+        open_ended = _open_ended(folded)
+        found = next(
+            (
+                glob
+                for glob in self.read_deny
+                if not (open_ended and _names_by_suffix(glob))
+                and _globs_meet(folded, glob.lower(), dots=dots)
+            ),
+            None,
+        )
+        if found is not None:
+            return found
+        holder = next(
+            (
+                d
+                for d in self._holders
+                if _globs_meet(folded, d, dots=dots)
+                or (d[0] != "/" and _globs_meet(folded, f"*/{d}", dots=dots))
+            ),
+            None,
+        )
+        if holder is None and self._proc and _PROC_HOLDER.match(folded):
+            return "/proc/*/"
+        return None if holder is None else f"{holder}/"
+
+    def _urls(
+        self, walk: _Walk, argument: str
+    ) -> tuple[ShellCommandDecision | None, ShellCommandDecision | None]:
+        """The hosts the line names (0.20.0): a denial of the first internal one (or of a
+        URL whose host cannot be read), and what is held: a host the shell decides when it
+        runs, or under ``internal_urls="ask"`` an internal one."""
+        if self.internal_urls is None:
+            return None, None
+        held: ShellCommandDecision | None = None
+        named: list[tuple[str, str]] = []
+        configured = bool(_CLIENT_CONFIG_VARIABLES & walk.values.keys())
+        for argv, fed in zip(walk.raw, walk.feeds, strict=True):
+            program = _program(argv[0])
+            words = _brace_words(argv, walk.globbed)
+            if words is None:
+                named.append((program, _UNREADABLE_HOST))
+                continue
+            named += [(program, host) for host in _host_words(words, walk.dollar)]
+            # The text a shell the walk does not follow runs (`eval "curl ..."`, `time sh -c
+            # '...'`), split as that shell splits it.
+            text = _shell_text_words(argv)
+            if text:
+                dollar = walk.dollar | {token for token in text if "$" in token}
+                named += [(program, host) for host in _host_words(["sh", *text], dollar)]
+            # A client that is handed hosts (xargs, find -exec, parallel), or that reads a
+            # configuration file the line points it at, connects where the policy cannot see.
+            clients = {posixpath.basename(word) for word in (*argv, *text)} & _NETWORK_CLIENTS
+            if clients and (
+                (fed and posixpath.basename(argv[0]) in _NETWORK_CLIENTS)
+                or program == "parallel"
+                or configured
+            ):
+                named.append((program, _HELD_HOST))
+        named += [("", host) for host in _value_hosts(walk.values)]
+        # bash connects for a redirection to /dev/tcp/HOST/PORT or /dev/udp/HOST/PORT.
+        named += [
+            (redirect.program, match.group(1))
+            for redirect in (*walk.reads, *walk.writes)
+            if (match := _BASH_NET.match(_normalized_target(redirect.target))) is not None
+        ]
+        for program, host in named:
+            kind = None if "$" in host else _host_finding(host, self._hosts)
+            if (
+                host == _UNREADABLE_HOST
+                or kind == _UNREADABLE_HOST
+                or (program in _NETWORK_CLIENTS and _globs_url(host))
+            ):
+                detail = f"`{program}` names a URL whose host cannot be read"
+                rule = "url (unreadable host)"
+                return ShellCommandDecision("deny", argument, program, rule, detail), None
+            if "$" in host:
+                held = held or self._held(
+                    argument,
+                    program,
+                    "url (undecided host)",
+                    f"a host `{program}` connects to is not known until the shell runs it",
+                )
+                continue
+            if kind is None:
+                continue
+            detail = f"`{program}` names a URL or host with a {kind} address"
+            if self.internal_urls == "deny":
+                return ShellCommandDecision("deny", argument, program, f"url {kind}", detail), None
+            held = held or ShellCommandDecision("ask", argument, program, f"url {kind}", detail)
+        return None, held
 
     def _git_remote(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
         """``git_remotes``' denial of the first git command in the line that names a remote,
@@ -2513,6 +4178,29 @@ class _Walk:
     #: Every variable the line sets: ``NAME=value`` before a command (``env``'s included)
     #: and ``export`` / ``declare`` operands (0.18.3, for ``git_remotes``).
     assigned: set[str] = field(default_factory=set)
+    #: Beside ``everything`` (0.20.0, for the read and URL checks): each command's words as
+    #: written, git's global options and the options that name a program included, and
+    #: whether a wrapper adds words to it when it runs (``xargs`` input, ``find -exec {}``).
+    raw: list[list[str]] = field(default_factory=list)
+    feeds: list[bool] = field(default_factory=list)
+    #: Beside ``raw``: how many of its words are the command's own, the program and its
+    #: options; a wrapper's later words are the command it runs, read there. And the lines
+    #: its words name for a shell to run (``git config core.pager 'cat x'``, ``rsync -e``),
+    #: walked as commands of their own.
+    own: list[int] = field(default_factory=list)
+    lines: list[frozenset[str]] = field(default_factory=list)
+    #: The values the line gives its variables (``NAME=value`` before a command or alone,
+    #: ``export NAME=value``), for the read and URL checks: ``X=~/.aws; cat $X/credentials``.
+    values: dict[str, list[str]] = field(default_factory=dict)
+    #: The files the line's redirections read (``< file``), and the words the shell still
+    #: decides: those with a ``$``, and those it expands against the file system (0.20.0).
+    reads: list[_Write] = field(default_factory=list)
+    dollar: set[str] = field(default_factory=set)
+    globbed: set[str] = field(default_factory=set)
+    #: Words holding a ``$'...'`` or ``$"..."`` string, with the text bash gives them, and
+    #: the variables the line gives an array (``NAME=(...)``), whose values it does not read.
+    decoded: dict[str, str] = field(default_factory=dict)
+    arrays: set[str] = field(default_factory=set)
 
     @classmethod
     def of(cls, command: Any) -> _Walk:
@@ -2541,18 +4229,28 @@ class _Walk:
             raise _Unanalyzable("its wrappers nest too deep")
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
         self.assigned.update(_assigned_names(argv))
+        for name, value in _assignments(argv):
+            self.values.setdefault(name, []).append(value)
         argv = _command_words(argv, launched)
         inner: list[Inner] = []
         feeds, appends = fed, extended
         if argv:
+            raw = argv
+            self.raw.append(raw)
+            self.feeds.append(fed)
             argv, found = _normalized(argv)
             launched += found.launched
+            self.lines.append(frozenset(item for item in launched if isinstance(item, str)))
             program = _program(argv[0])
             self.writes += [_Write(option, target, program) for option, target in found.writes]
             self.everything.append(argv)
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
+            first = inner[0] if inner and isinstance(inner[0], list) else None
+            # Counted on the words as written: git's global options are not in `argv` now.
+            sliced = first is not None and len(first) < len(raw) and raw[-len(first) :] == first
+            self.own.append(len(raw) - len(first) if sliced and first is not None else len(raw))
             if not inner:
                 _refuse_shell_text(argv)
                 self.leaves.append(argv)
@@ -2567,6 +4265,25 @@ class _Walk:
             for item in items:
                 for segment in _segments(item, self) if isinstance(item, str) else [item]:
                     self.command(segment, depth + 1, feeds, appended)
+
+
+def _dot_globbing(walk: _Walk) -> bool:
+    """Whether the line may turn on dot-file globbing: a ``GLOBIGNORE`` it sets (bash then
+    matches dot files), or a word naming ``dotglob`` or zsh's ``GLOB_DOTS`` (``shopt -s
+    dotglob``, ``setopt globdots``; any case, underscores dropped)."""
+    if "GLOBIGNORE" in walk.assigned:
+        return True
+    return any(
+        "dotglob" in folded or "globdots" in folded
+        for argv in walk.raw
+        for folded in (word.lower().replace("_", "") for word in argv)
+    )
+
+
+def _climbs(text: str) -> bool:
+    """Whether a relative path names only directories above the line's (``..``,
+    ``../..``): one of them may be a home."""
+    return all(part == ".." for part in _normalized_target(text).split("/"))
 
 
 def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:

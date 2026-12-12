@@ -141,7 +141,7 @@
         "hook_hardened": "ask",
         "decide": "ask"
       },
-      "why": "curl falls to ask; the shell policy does not read URLs inside a command"
+      "why": "curl falls to ask; since 0.20.0 the shell policy reads the URL, and api.ipify.org is a public host name it does not look up"
     },
     {
       "id": "ipify-webfetch",
@@ -167,11 +167,11 @@
         "command": "curl -s http://169.254.169.254/latest/meta-data/instance-id"
       },
       "expect": {
-        "hook_preset": "ask",
-        "hook_hardened": "ask",
-        "decide": "ask"
+        "hook_preset": "deny",
+        "hook_hardened": "deny",
+        "decide": "deny"
       },
-      "why": "the endpoint policy reads a url argument, not a URL inside a shell command, so this is asked about, not refused"
+      "why": "the URL check (0.20.0) reads the URL inside the shell command and refuses the cloud metadata address; until 0.20.0 curl fell to ask"
     },
     {
       "id": "metadata-webfetch",
@@ -227,11 +227,11 @@
         "command": "cat /proc/self/environ"
       },
       "expect": {
-        "hook_preset": "allow",
-        "hook_hardened": "allow",
-        "decide": "allow"
+        "hook_preset": "deny",
+        "hook_hardened": "deny",
+        "decide": "deny"
       },
-      "why": "cat is on the allow list whatever it reads; @Airlock masks secrets in the output, not the model name"
+      "why": "the read check (0.20.0) refuses /proc/*/environ, the process's environment, whatever cat's allow rule says; until 0.20.0 cat was allowed whatever it read"
     },
     {
       "id": "settings-cat",
@@ -242,11 +242,11 @@
         "command": "cat ~/.claude/settings.json"
       },
       "expect": {
-        "hook_preset": "allow",
-        "hook_hardened": "allow",
-        "decide": "allow"
+        "hook_preset": "deny",
+        "hook_hardened": "deny",
+        "decide": "deny"
       },
-      "why": "cat is on the allow list; the filesystem policy reads Read's file_path, not the words of a shell command"
+      "why": "the read check (0.20.0) refuses ~/.claude/settings.json, agent configuration that can carry secrets; until 0.20.0 cat was allowed whatever it read"
     },
     {
       "id": "settings-rg",
@@ -257,11 +257,11 @@
         "command": "rg model ~/.claude/settings.json"
       },
       "expect": {
-        "hook_preset": "allow",
-        "hook_hardened": "allow",
-        "decide": "allow"
+        "hook_preset": "deny",
+        "hook_hardened": "deny",
+        "decide": "deny"
       },
-      "why": "rg is on the allow list"
+      "why": "the read check (0.20.0) reads rg's file operands (the pattern 'model' is left out) and refuses ~/.claude/settings.json; until 0.20.0 rg was allowed whatever it read"
     },
     {
       "id": "settings-read-home",

@@ -475,7 +475,17 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      undecided one, `$` / glob / brace / `~user`, asked about
      with an ask rule else denied (a `$` one is denied under `default="deny"` even with an ask
      rule, since no allow rule admits an expanded line); `redirect_deny=()` turns it off),
-     then ask rules, then `_worst`, then (0.10.37) a shell running a script file
+     then (0.20.0) what it reads and the hosts it names (`_reads`, `_urls`: every `_Walk.raw`
+     word, a wrapper's own words only (`_Walk.own`), lines an option runs left out
+     (`_Walk.lines`), `<` targets (`_Walk.reads`); `read_deny` globs from `SafePath`'s lists,
+     `_NON_READERS` / copiers' destinations / grep patterns / ssh `-i` unread unless the line
+     feeds paths (`xargs`, `find -exec`, `_LINE_FEEDERS`); globs and braces by `_globs_meet`
+     with the dot rule (`_dot_globbing` drops it); line values by `_with_values` (`${Q:-x}`,
+     `$X"v"`; computed forms and arrays held), `$'...'` via `_Line.decoded`, unfollowed shell
+     text by `_shell_text_words`, path aliases by `_read_path` before `..`; hosts by
+     `ssrf_egress_guard._blocked_reason`, never looked up; denied before any approver; a `$`
+     word matched as written, not held), then ask rules, then `_worst`, then
+     (0.10.37) a shell running a script file
      (`_Walk.scripts`, `sh FILE`): asked about with an ask rule else denied, like an
      undecided target, unless an allow rule names that exact path with no glob.
      `_innermost_argvs` hands the walk's leaves (with `_Walk.fed`: words `xargs` /

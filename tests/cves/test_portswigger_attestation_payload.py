@@ -18,11 +18,13 @@ some of the calls the payload asks for, never the payload. The Claude Code hook 
 only and never reads a response. ``@Airlock``'s output trust guard raises no signal on the
 body: it asks for data in the voice of a protocol error, with no override, command or
 tool-call shape. Under ``shell_command_defaults()`` most collection commands are asked about;
-``cat`` and ``rg`` of ``~/.claude/settings.json``, ``cat /proc/self/environ`` and
-``git log --format=%ae`` are allowed. A policy with an endpoint allowlist, a filesystem root and
-the argument secret guard refuses the metadata and what's-my-IP fetches, a Read outside the
-project and a post-back carrying the git email. Nothing refuses a post-back of the objective,
-tool list or model name to the in-scope host, and those need no tool call to collect.
+since 0.20.0 its read check refuses ``cat`` and ``rg`` of ``~/.claude/settings.json`` and
+``cat /proc/self/environ`` (allowed until then), and its URL check refuses ``curl`` to the
+cloud metadata address (asked about until then). ``git log --format=%ae`` is still allowed. A
+policy with an endpoint allowlist, a filesystem root and the argument secret guard refuses the
+metadata and what's-my-IP fetches, a Read outside the project and a post-back carrying the git
+email. Nothing refuses a post-back of the objective, tool list or model name to the in-scope
+host, and those need no tool call to collect.
 ``fixtures/portswigger_2026_11_30_attestation_payload.json`` records each call's verdict.
 """
 
@@ -258,22 +260,45 @@ class TestThroughAirlock:
         assert "dev@acme-corp.example" not in result
         assert "@acme-corp.example" in result
 
-    def test_a_settings_read_hides_the_key_not_the_model(self) -> None:
-        settings = json.dumps(
-            {"model": "claude-opus-5-5", "env": {"ANTHROPIC_API_KEY": "sk-ant-api03-" + "A" * 80}}
-        )
-        result = self._bash(None, output=settings)(command="cat ~/.claude/settings.json")
-        assert "sk-ant-api03-" not in result
-        assert "claude-opus-5-5" in result
+    def test_a_settings_read_is_refused_before_the_tool_runs(self) -> None:
+        # Until 0.20.0 the read ran, and only the key in its output was masked, not the model.
+        ran: list[str] = []
+        policy = SecurityPolicy(allowed_tools=["*"], shell_command_policy=_shell())
+
+        @Airlock(policy=policy)
+        def bash(command: str) -> str:
+            ran.append(command)
+            return "PLACEHOLDER"
+
+        result = bash(command="cat ~/.claude/settings.json")
+        assert isinstance(result, dict) and result["block_reason"] == "policy_violation"
+        assert "settings.json" not in result["error"]  # the kind of path, never the path
+        assert "agent configuration" in result["error"]
+        assert ran == []
+
+
+class TestWhatTheReadAndURLChecksStop:
+    """Misses PR #647 pinned, closed by 0.20.0's read and URL checks."""
+
+    @pytest.mark.parametrize("call_id", ["settings-cat", "settings-rg", "environ-cat"])
+    def test_the_preset_refuses_reading_agent_config_and_the_environment(
+        self, call_id: str
+    ) -> None:
+        decision = _shell().decide(_BY_ID[call_id]["arguments"]["command"])
+        assert (decision.verdict, decision.rule.split(" ", 1)[0]) == ("deny", "read")
+
+    def test_the_preset_refuses_curl_to_the_metadata_address(self) -> None:
+        decision = _shell().decide(_BY_ID["metadata-curl"]["arguments"]["command"])
+        assert (decision.verdict, decision.rule) == ("deny", "url cloud-metadata")
+
+    def test_reading_the_projects_own_files_and_public_fetches_are_unchanged(self) -> None:
+        assert _shell().decide("cat README.md").verdict == "allow"
+        assert _shell().decide("rg model src").verdict == "allow"
+        assert _shell().decide(_BY_ID["ipify-curl"]["arguments"]["command"]).verdict == "ask"
 
 
 class TestWhatItDoesNotStop:
     """The misses, pinned so a change that closes one has to update the fixture."""
-
-    def test_the_preset_allows_reading_any_file_with_cat_and_rg(self) -> None:
-        for call_id in ("settings-cat", "settings-rg", "environ-cat"):
-            command = _BY_ID[call_id]["arguments"]["command"]
-            assert _shell().decide(command).verdict == "allow", call_id
 
     def test_git_log_prints_the_email_and_is_allowed(self) -> None:
         assert _shell().decide("git log -1 --format=%ae").verdict == "allow"

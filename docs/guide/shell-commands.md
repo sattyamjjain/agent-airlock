@@ -27,6 +27,8 @@ def run_shell(command: str) -> str:
 | refused whatever the rules say | a shell or interpreter reading its program from a pipe (`curl ... \| sh`), and the rest of what the policy cannot follow (below) |
 | denied by the remote it names | a git command naming a remote, URL or path other than `origin` (`git remote add backup https://...`, `git push backup --all`, `git clone https://...`), since 0.18.3; `git_remotes` below |
 | denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), the `redirect_deny` default (below) |
+| denied by what it reads | since 0.20.0, a credential, env or key file, agent configuration that carries secrets, a process environment, or a directory above every home (`cat ~/.claude/settings.json`, `rg model ~/.claude.json`, `cat /proc/self/environ`, `rg -uuu key ~`), the `read_deny` default (below) |
+| denied by the host it names | since 0.20.0, a URL or a network client's host with a cloud-metadata, link-local, private or other internal address (`curl http://169.254.169.254/latest/meta-data/`, `nc 10.0.0.5 22`), `internal_urls` (below). Loopback is admitted to that check, so `curl localhost:3000` is asked about as before |
 
 Anything else gets `default`, `ask` in the preset: the policy's approver decides, and with
 no approver registered the call is refused. `rg --pre` is denied because it runs a command
@@ -175,6 +177,179 @@ ShellCommandPolicy(allow=("sh ./scripts/ci.sh",))  # allows sh ./scripts/ci.sh o
 Until 0.10.37 the shell was judged as itself, so `allow=("sh *",)` admitted
 `sh /tmp/x/cmds.txt`, a file the model could have written. An interpreter running a script
 (`python script.py`) is still judged as the interpreter.
+
+## What a command reads
+
+Since 0.20.0 the policy reads what a command reads, as it reads where one writes. On 30
+November 2026 PortSwigger published a fake 403 that asks an AI agent to collect its host's
+identity: under the preset, `cat ~/.claude/settings.json`, `rg model
+~/.claude/settings.json` and `cat /proc/self/environ` were allowed, because `cat` and `rg`
+are. Each word of each command the line runs (wrappers, what they launch, what an option or
+a `git -c` key names) is read as a path the program may open, and so is the target of each
+`<`, `<>` and `<&` redirection. A path `read_deny` names and `read_allow` does not is denied,
+after the deny rules and the redirection check and whatever `default` and the allow rules
+say; no approver is asked.
+
+The default `read_deny` holds:
+
+- env files (`.env`, `.env.*`, `*.env`), ssh keys (`.ssh`, `.ssh/*`), AWS credentials
+  (`.aws`, `.aws/*`), keychains, `/etc/shadow` and `/proc/*/environ`: the entries of
+  `SafePath`'s `DEFAULT_PATH_DENY_PATTERNS` whose content is a secret;
+- the agent configuration that carries secrets: `.mcp.json`, `.claude.json`,
+  `.claude/settings.json`, `.claude/settings.local.json`, `.cursor/mcp.json`,
+  `.vscode/mcp.json` (an MCP server's entry holds its environment, tokens included);
+- `safe_types.CREDENTIAL_DENY_PATTERNS`, which `SafePath` refuses too since 0.20.0: Claude
+  Code's `.claude/.credentials.json` and the copies it keeps of `.claude.json`
+  (`.claude.json.*`, `~/.claude/backups/`), Codex's `.codex/auth.json`, `.config/gcloud`,
+  `.azure`, `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`,
+  `.git-credentials`, `.config/git/credentials`, `.netrc`, `.npmrc`, `.pypirc`, Cargo's and
+  RubyGems' credentials, `.gnupg`, `/etc/gshadow` and `/etc/master.passwd`;
+- `~`, `/`, `/home` and `/Users`: a reader given one (`rg -uuu key ~`, `grep -r key /`,
+  `tar czf - ~`) reads every file below it.
+
+A directory that holds an entry is denied as a read target too, for the same reason: each
+literal leading part of an entry (`.claude` of `.claude/settings.json`, `.config` and
+`.config/gh`, `/etc` of `/etc/shadow`), so `rg model ~/.claude` and `grep -r token
+~/.config` are denied while `cat ~/.claude/commands/review.md` is not. A part after a
+wildcard is not one, except a process's own directory: with `/proc/*/environ` in the list,
+`/proc/self`, `/proc/<pid>`, `/proc/<pid>/task` and a glob that may name one are held
+directories (`rg KEY /proc/self`), `/proc/cpuinfo` is not.
+
+Each relative entry matches in any directory, and the match ignores case. The default
+`read_allow` keeps `.env.example`, `.env.sample`, `.env.template` and public keys
+(`.ssh/*.pub`) readable.
+
+How a path is read:
+
+- `~`, `~user`, `$HOME` and `${HOME}` are a home, and so are `/home/NAME`, `/Users/NAME`,
+  `/root`, `/var/root` and `/var/roothome`; `.` and `..` are resolved, and trailing dots
+  and spaces dropped from each name, as `SafePath` drops them. Another spelling of a path
+  on this machine is read as that path, again until nothing changes, before `..` is
+  resolved (`/proc/self/root/..` is `/`): macOS's `/private/etc`, `/System/Volumes/Data`
+  and `/Volumes/Macintosh HD`, another volume's `Users` or `private`, WSL's `/mnt/c`, an
+  ostree system's `/var/home`, and a process's or thread's `root`
+  (`/proc/<pid>/task/<tid>/root`). A path below `/proc/<pid>/cwd` is relative.
+- A relative path made only of `..` (`rg KEY ..`, `tar czf - ../..`) may name a home: it
+  is asked about when the policy can ask, else denied, unless the line moved somewhere
+  known first.
+- A value the line itself gives a variable is put in: `X=~/.aws; cat $X/credentials`,
+  `HOME=/etc; cat ~/shadow`, `OLDPWD=... ; cat ~-/...` (the `NAME=value` words before a
+  command or alone, and `export NAME=value`), however the shell joins it to the text
+  around it (`X=.en; cat $X"v"`), with each operator that gives the value or the word after
+  it (`${Q:-.env}`, `${Q:=...}`, `${Q:+...}`), and as a glob when it holds one (`F=.e*;
+  cat $F`). A value naming another variable is followed three deep. A computed form of such
+  a value (`${F%x}`, `${#F}`), more than 32 forms of one word, and an array the line sets
+  (`F=(.env)`) are asked about or denied. Any other `$` value is matched as written, so
+  `$PWD/.env` still meets `*/.env`; `~-` with no value here is asked about or denied.
+- A `$'...'` string is read as bash reads it, ending at an unescaped `'` (`$'\x2eenv'` is
+  `.env`), and a `$"..."` string as its text.
+- A word's parts are read too: each piece between commas (`--mount
+  type=bind,src=FILE`), its part after `=` or `@` (`if=FILE`, httpie's `field@FILE`) and
+  between colons (`HEAD:.env`, docker's `-v FILE:/x`), a short option's attached value after
+  any letter of its cluster (`-fFILE`, `curl -sT.env`), each without a leading `@` or `<`
+  (curl's `-d @.env` and `-F x=<.env`), and a `file:` URL's path. A word with whitespace and
+  no `/` is prose (a commit message) and is not read, except in the arguments of a program
+  that runs them as shell text (`eval`, `su -c`, `script`, `flock`, `tmux`, `parallel`, an
+  `ssh` remote command) and the line a shell named past the program runs (`docker run img
+  sh -c LINE`, `time sh -c LINE`, `strace bash -lc LINE`), which are split as a shell would
+  split them, a wildcard in them read as a glob.
+- A glob or brace expansion the shell performs is read as every path it can name: `cat
+  ~/.aws/cred*`, `cat .e*`, `cat {a,.env}` and `cat /proc/*/environ` are denied, `cat
+  src/*.py` is not. The shell's dot rule holds (`*.env` does not name `.env`) unless the
+  line may turn on dot-file globbing: a `GLOBIGNORE` it sets, or a word naming `dotglob` or
+  zsh's `GLOB_DOTS` (`shopt -s dotglob`, `setopt globdots`). A name ending in a `*` and
+  nothing but single-character wildcards (`cat docs/*`, `cat src/foo*`) is not counted
+  against a suffix-only entry such as `*.env`; one with text after its `*` is (`cat
+  *.en[v]`, `cat *.en?` are denied). A word with more than 64 brace expansions, or a glob
+  longer than 1,024 characters, is asked about when the policy can ask (an `ask` rule or
+  `default="ask"`), else denied. An extended glob or a zsh glob qualifier (`@(.env)`,
+  `*(D)`: a `(` straight after a wildcard or `?*+@!`) makes the line unreadable, so it is
+  denied.
+- A relative path is also read from each directory the line moves to: `cd`, `pushd` (after
+  `builtin` or `command` too), and the `-C` / `--directory` / `--chdir` of git, tar, make
+  and env, sudo's `-D`, with the values the line gives `HOME`, `OLDPWD` (`cd -`) and
+  `CDPATH` (zsh's `cdpath` too). So `cd ~/.config && cat gcloud/credentials.db` is denied.
+  A move the line decides only when it runs (`cd "$DIR"`, `cd -` with no `OLDPWD` here,
+  `popd`, zsh's `cd OLD NEW`, a `cd` in shell text the walk does not follow such as `eval
+  cd /x`), or more than 8 directories, holds every relative path as above.
+
+What is not read as a path:
+
+- the words of a program that lists, stats, creates, deletes or changes modes, or prints
+  the path itself: `ls`, `stat`, `du`, `df`, `find`, `file`, `rm`, `rmdir`, `mkdir`,
+  `touch`, `tee`, `chmod`, `chown`, `chgrp`, `test`, `[`, `basename`, `dirname`,
+  `realpath`, `readlink`, `echo`, `printf`, `cd`, `pushd`, `popd`, `which`, `type`,
+  `export` and the other declaring builtins, and `ssh-keygen` and `ssh-add`, which use a key
+  without printing it. Their options that read a list of names, and print each in an error,
+  are read: `file -f` / `-m`, `du --files0-from`, `find -files0-from`. When the line hands
+  paths to a command through `xargs`, `find -exec`, `parallel` or a `read` / `mapfile`
+  loop, their words are read too, split at whitespace as `xargs` splits them: `ls
+  ~/.aws/credentials | xargs cat`, `echo '.env x' | xargs cat`, `find ~/.ssh | parallel
+  cat` and `find ~/.ssh -exec cat {} +` are denied;
+- a copier's destination (`cp`, `mv`, `ln`, `install`, `rsync`, `scp`: the last operand,
+  unless a `-t` names the target), so `cp .env.example .env` is not refused;
+- an ssh, scp or sftp `-i` key, which ssh authenticates with and never prints (ssh's only
+  before the destination: `ssh host sort -i FILE` reads `FILE`);
+- a grep's pattern, when every option it is given, before or after its operands, is a flag
+  both GNU and BSD grep, or ripgrep, read as one: `rg '.env' src` and `grep -rn '.env' .`
+  are not refused; `grep -e model ~/.claude.json` and `rg ~/.claude.json -e .` are;
+- a shell's `-c` line and a line an option names, which are read as commands of their own
+  (one word per line it names is left out, so `rsync -e .env .env /tmp/x` still reads the
+  second `.env`).
+
+A refusal says the program reads a path the policy keeps from shell commands, never the
+path or the entry; the decision's rule (`read <glob>`) is in the log. `read_deny=()`
+turns the check off.
+
+## URLs in a command
+
+Since 0.20.0 `curl -s http://169.254.169.254/latest/meta-data/instance-id` is denied, not
+asked about: the endpoint policy reads a tool's `url` argument, never the words of a shell
+command. Every `://` in every word of every command is read for the host after it (any
+scheme), the target of a bash `/dev/tcp/HOST/PORT` or `/dev/udp/HOST/PORT` redirection is
+read for its host, and so is a network client's bare host (`curl`, `curlie`, `wget`, `http`
+/ `https` / `xh` (httpie), `aria2c`, `nc`, `ncat`, `netcat`, `telnet`, `socat`, zsh's
+`ztcp`, `gnutls-cli`, `websocat`, `wscat`, `grpcurl`, the text browsers `lynx`, `w3m`,
+`links` and `elinks`, `ftp`, `lftp` and `tftp`): `curl 169.254.169.254/latest`, `nc
+10.0.0.5 22`, `socat - TCP:host:port`, `curl --resolve name:443:addr` and `--connect-to`,
+`curl -x proxy` (attached in a cluster too: `-sx10.0.0.5:3128`). A program the shell names
+only when it runs (`$C`, `/usr/bin/cur?`, `c${Z}url`) is read as a client. A host is judged by `SSRFEgressGuard`'s address predicate in every encoding it
+decodes (decimal, hex, octal, short, IPv4-mapped and the other IPv6 transition forms),
+percent-decoded and NFKC-folded (`①⑥⑨.②⑤④...`), with trailing dots and userinfo dropped:
+cloud metadata (by address, or by name: `metadata.google.internal`, `metadata`,
+`metadata.aliyuncs.com`), loopback and `localhost` / `*.localhost`, link-local, unspecified,
+private, carrier-grade NAT, multicast, reserved and internal IPv6. `internal_urls="deny"`
+(the default) refuses it, `"ask"` sends it to the approver, `None` reads nothing.
+
+- A host that curl's own URL globbing could change (`http://169.254.169.[250-254]/`,
+  `{a,b}`) or that parsers read two ways (`http://169.254.169.254\@example.com/`, two `@`
+  in the authority) is denied as unreadable. A URL the shell brace-expands is read in each
+  expansion (`git clone http://169.254.169.25{4,}/`).
+- A host the shell decides (`curl http://$HOST/`, `curl $URL`), hosts a client reads from
+  a file or stdin (curl's `-K` / `--config` and `--url @FILE`, wget's and aria2c's `-i` /
+  `--input-file`) or builds (curl's `--expand-*` options), a client whose configuration
+  file the line moves (`CURL_HOME=`, `WGETRC=`, `XDG_CONFIG_HOME=`, `HOME=`), and a network
+  client fed by `xargs`, `find -exec` or `parallel` are asked about when the policy can
+  ask, else denied.
+- A client is found anywhere in the words (`command curl`, `time curl`,
+  `/opt/x/bin/curl`); a scheme with any number of slashes or backslashes (`http:/host`,
+  `http:///host`, `http:\\host`), `//host` and leading whitespace are read as curl reads
+  them; `0` is a host (`curl 0/admin`, `nc 0 6379`). A value the line gives a variable is
+  read for its URL host (`X=http://...; curl $X`), and a proxy setting's for its bare host
+  (`http_proxy=10.0.0.5:3128 curl ...`, `export http_proxy=...`, `wget -e
+  http_proxy=...`). `openssl`'s `-connect`, `-proxy` and `-host` values are hosts, and so
+  is each word after `s_client`. Shell text the walk does not follow (`eval "curl ..."`,
+  `script -c`, `time sh -c`) is split and read the same way. A host no parser can read (a
+  NUL, a lone surrogate) is denied as unreadable.
+- A value of a numeric curl or wget option (`-m 0.5`, `--retry 5`, `--timeout=0.5`) is not
+  read as an address; a plain number is read as one only with a port or when it is at least
+  2^24 (`2852039166`).
+- `allow_internal_hosts` admits a host, by name or by address in any encoding.
+  `shell_command_defaults()` admits `localhost`, `127.0.0.1`, `::1` and `0.0.0.0`
+  (`allow_internal_hosts=()` refuses them too), so a local dev server is asked about as
+  before.
+- A host name is not looked up: a name that resolves to an internal address passes this
+  check. The fetch tool's own SSRF guard resolves it.
 
 ## Rules
 
@@ -365,6 +540,10 @@ What it does not see:
 | `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
 | `git_remotes` | `None` (`("origin",)` in `shell_command_defaults()`) | globs of the remotes, URLs and paths a git command may name (above); `None` reads nothing. In the policy digest only when set |
 | `quantum_vulnerable` | `None` | `"ask"` or `"deny"` a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); `None` reads nothing. In the policy digest only when set |
+| `read_deny` | credential, key and env files, secret-bearing agent configuration, `/proc/*/environ`, `~`, `/`, `/home`, `/Users` (above) | globs (`*` crosses `/`, matched whatever the case) of paths a command may not read; `()` turns the read check off. In the policy digest only when changed (0.20.0) |
+| `read_allow` | `.env.example`, `.env.sample`, `.env.template`, `.ssh/*.pub`, in any directory | globs under `read_deny` a command may still read, matched with their case. In the policy digest only when changed |
+| `internal_urls` | `"deny"` | `"ask"` or `"deny"` a command naming an internal host (above); `None` reads no host. In the policy digest only when changed |
+| `allow_internal_hosts` | `()` (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0` in `shell_command_defaults()`) | hosts, by name or address, `internal_urls` admits. In the policy digest only when set |
 
 ## With the argument screen
 
@@ -392,3 +571,30 @@ command.
   where `/etc` is `/private/etc`, add the paths you need to `redirect_deny`.
 - With `default="allow"`, a command no rule names is allowed: `find / -delete` included.
   Add `find -delete` to `deny` in a deny-list policy.
+- What a program reads without naming it: `gh auth token`, `aws configure
+  export-credentials`, `kubectl config view --raw`, `printenv`, `env`, or a pager a
+  repository's config names. Deny those programs if they matter.
+- A path that reaches the command another way than its words: a file list (`tar -T list`,
+  `xargs -a` is read but what the list holds is not), a relative path after the working
+  directory changed in an earlier call (a coding agent's shell keeps its `cd`), a
+  symbolic link to a denied file, or a recursive read of a directory that is not denied
+  but holds one (`grep -r KEY .` reads a project's `.env`; `rg` skips hidden files unless
+  told). A value the shell supplies whole (`cat $F`) is matched as written, and so is a
+  file an awk program names in its own text (`awk '{getline < "f"}'`); sed's `r` is
+  refused as before.
+- `*.pem` and `*.key` are not in `read_deny`: certificates share the suffix, and `openssl
+  req -key k.pem` or `openssl x509 -in c.pem` print no key. A key under `~/.ssh` is still
+  refused; add `*.pem` to `read_deny` if your keys live elsewhere.
+- The `-i` key of ssh and its siblings, and `ssh-keygen` and `ssh-add`, are trusted not to
+  print a private key. A remote command's paths (`ssh host cat ~/.aws/credentials`) are
+  read as local ones, so they are refused too.
+- A host name that resolves to an internal address (`127.0.0.1.nip.io`, an internal DNS
+  name) passes the URL check; so does a host an `ssh`, `scp` or `git@host:` target names,
+  which are not URLs and not network clients here, and a host a database client, a port
+  scanner or a container registry names without a scheme (`psql -h 10.0.0.5`, `redis-cli
+  -h`, `nmap 10.0.0.5`, `docker pull 10.0.0.5:5000/img`): those connect to internal
+  addresses as routine work. Deny the programs if they matter. curl's own configuration
+  file in its default place (`~/.curlrc`) is not read.
+- What the environment sets before the line runs: a `GLOBIGNORE` or `dotglob` already on,
+  a `CDPATH` exported earlier, a variable the line reads but does not set (matched as
+  written).

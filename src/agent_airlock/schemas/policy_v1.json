@@ -1385,6 +1385,22 @@
                 }
               ]
             },
+            "allow_internal_hosts": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/Ref"
+                },
+                {
+                  "$ref": "#/$defs/Env"
+                }
+              ]
+            },
             "ask": {
               "anyOf": [
                 {
@@ -1466,6 +1482,22 @@
                 }
               ]
             },
+            "internal_urls": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "ask",
+                    "deny"
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/Ref"
+                },
+                {
+                  "$ref": "#/$defs/Env"
+                }
+              ]
+            },
             "quantum_vulnerable": {
               "anyOf": [
                 {
@@ -1473,6 +1505,38 @@
                     "ask",
                     "deny"
                   ]
+                },
+                {
+                  "$ref": "#/$defs/Ref"
+                },
+                {
+                  "$ref": "#/$defs/Env"
+                }
+              ]
+            },
+            "read_allow": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "$ref": "#/$defs/Ref"
+                },
+                {
+                  "$ref": "#/$defs/Env"
+                }
+              ]
+            },
+            "read_deny": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "$ref": "#/$defs/Ref"

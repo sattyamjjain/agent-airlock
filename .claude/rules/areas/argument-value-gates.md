@@ -22,9 +22,10 @@ paths:
 - Unreadable input (too deep, self-containing, an unexpected shape) is refused, never skipped. What a gate cannot follow it asks about or denies, never allows.
 - A refusal names the argument and the kind of problem, never the whole value or the deny rule.
 - Every existing shell test stays green unchanged; if one breaks, the change is wrong. Check each option spelling against the man page on the box first.
-- Changing `ShellCommandPolicy.canonical()` or the default `redirect_deny` moves every shell policy digest: a listed behaviour change.
+- Changing `ShellCommandPolicy.canonical()` or the default `redirect_deny` moves every shell policy digest: a listed behaviour change. The 0.20.0 fields (`read_deny`, `read_allow`, `internal_urls`, `allow_internal_hosts`) join it only away from their defaults; a new default `read_deny` entry goes into a `SafePath` list too, and must not refuse a command the quantum, git-remote or write-target tests allow.
 - A new private or metadata range goes into all four predicates (`network._is_private_ip`, `ssrf_egress_guard._blocked_reason`, `safe_types._resolved_ip_is_internal`, the LAN guard's `_is_lan_bound`), never into `is_blocked_ipv6_range`, which a signed CVE fixture pins.
 - The SSRF guard admits http, https, ws and wss by default; a caller connects only to `checked_ips` or inside `pinned_resolution`.
+- Shell reads: a `$` word is matched as written, never held; a value the line gives is put in, and a form computed from one is held. Glob reading keeps the dot rule only while the line turns on no dot-file globbing. Keep the deny-glob match one compiled pattern: the 20,000-word timing test runs under `-n 8`.
 - Step 3 reads only `FilesystemPolicy.deny_patterns`; `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath` arguments only.
 - `TOOL_ARG_SINK_CVES` stays the nine October CVEs; name newer ones in docstrings.
 Full context: kb/areas/argument-value-gates.md
