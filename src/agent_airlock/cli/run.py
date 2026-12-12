@@ -172,7 +172,7 @@ def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) 
     refusal refuses the launch (a shadow binding only logs); with none bound, the preset's
     guard decides. A check that cannot run refuses. Since 0.19.3 a command that fetches
     nothing is checked by what it runs: the installed distribution that owns its program
-    (:func:`~agent_airlock.mcp_spec.installed_command.installed_owner`), judged by
+    (:func:`~agent_airlock.mcp_spec.installed_command.installed_owners`), each judged by
     ``judge_installed``; a plain script with no owner (``python3 server.py``) is not.
     """
     if args.no_package_check:
@@ -188,29 +188,38 @@ def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) 
 
 
 def _installed_refusal(policy: Any, command: list[str]) -> str | None:
-    """Why the installed package the command runs is refused, or None (0.19.3,
+    """Why an installed package the command runs is refused, or None (0.19.3,
     MAL-2026-21771): ``zotero-mcp serve`` runs the console script ``zotero-mcp-server``
-    installed, and that version is what is checked."""
-    from ..mcp_spec.installed_command import installed_owner
+    installed, and that version is what is checked. Every owner is judged, each by the
+    guards for its own ecosystem, and any enforcing refusal refuses the launch."""
+    from ..mcp_spec.installed_command import installed_owners
 
-    owner = installed_owner(command, env=os.environ)
-    if owner is None:
+    owners = installed_owners(command, env=os.environ)
+    if not owners:
         logger.debug("run_package_check_unowned", program=command[0] if command else None)
         return None
-    logger.info(
-        "run_package_check_installed",
-        ecosystem=owner.kind,
-        package=owner.name,
-        version=owner.version,
-        path=owner.path,
-        how=owner.how,
-    )
-    guards = _package_guards(policy, owner.kind)
-    return _decided(
-        guards,
-        lambda guard: guard.judge_installed(owner.kind, owner.name, owner.version, path=owner.path),
-        releases=False,
-    )
+    guards_for: dict[str, list[tuple[Any, bool, str]]] = {}
+    for owner in owners:
+        logger.info(
+            "run_package_check_installed",
+            ecosystem=owner.kind,
+            package=owner.name,
+            version=owner.version,
+            path=owner.path,
+            how=owner.how,
+        )
+        if owner.kind not in guards_for:
+            guards_for[owner.kind] = _package_guards(policy, owner.kind)
+        refusal = _decided(
+            guards_for[owner.kind],
+            lambda guard, owner=owner: guard.judge_installed(
+                owner.kind, owner.name, owner.version, path=owner.path
+            ),
+            releases=False,
+        )
+        if refusal is not None:
+            return refusal
+    return None
 
 
 def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool) -> str | None:

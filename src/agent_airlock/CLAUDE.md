@@ -789,7 +789,7 @@ budgets are operational controls.
   policy binds, whatever its `tools`, or the preset's, over the server command before
   `Popen`, reading it through `_innermost_argvs` and `install_specs` as the guard does (no
   launcher table of its own); since 0.19.3 a command that fetches nothing is judged by the
-  installed package it runs (`installed_owner`, `judge_installed`, `_installed_refusal`);
+  installed packages it runs (`installed_owners`, `judge_installed` on each, `_installed_refusal`);
   `--no-package-check` skips both.
 - **Declarative presets.** `presets/*.yaml` use a restricted YAML dialect
   (`schema_version: 1`) that `preset_loader` parses without PyYAML. Every `factory:` value,

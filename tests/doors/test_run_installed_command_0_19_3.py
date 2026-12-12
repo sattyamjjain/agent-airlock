@@ -24,7 +24,7 @@ import pytest
 
 from agent_airlock.cli import run as run_cli
 from agent_airlock.mcp_spec import malware_lookup, release_age
-from tests._installed_trees import npm_prefix, python_prefix
+from tests._installed_trees import executable, npm_prefix, python_prefix
 
 MALWARE: dict[tuple[str, str, str], tuple[str, ...] | None] = {
     ("pypi", "zotero-mcp-server", "0.18.1"): ("MAL-2026-21771",),
@@ -325,3 +325,99 @@ class TestCommandsNoPackageOwns:
         (tmp_path / "server.js").write_text("1\n")
         assert run_cli._package_refusal(_args(), None, command) is None
         assert lookups[("asked", "", "")] == []
+
+
+class TestReviewOf671AtLaunch:
+    """What an independent review of PR #671 started through ``main()``: each launch below
+    reached ``Popen`` with the first version."""
+
+    def _main(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
+    ) -> tuple[int, str]:
+        monkeypatch.setenv("AIRLOCK_STATE_DIR", str(tmp_path / "state"))
+
+        def never(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("the server was started")
+
+        monkeypatch.setattr(run_cli.subprocess, "Popen", never)
+        path = tmp_path / "policy.toml"
+        path.write_text("schema_version = 1\n")
+        os.chmod(path, 0o600)
+        binaries = ["--allow-binary", "zotero-mcp", "--allow-binary", "env"]
+        return run_cli.main(["--policy", str(path), *binaries, "--", *argv]), ""
+
+    @pytest.mark.parametrize(
+        "head",
+        [["/usr/bin/env", "PATH={bin}"], ["env", "-i", "PATH={bin}"], ["env", "-P", "{bin}"]],
+    )
+    def test_env_setting_path(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        lookups: dict[Any, Any],
+        head: list[str],
+    ) -> None:
+        prefix = python_prefix(tmp_path)
+        monkeypatch.setenv("PATH", str(tmp_path / "elsewhere"))
+        argv = [word.format(bin=prefix / "bin") for word in head] + ["zotero-mcp", "serve"]
+        code, _ = self._main(tmp_path, monkeypatch, argv)
+        assert code == 2
+        assert "MAL-2026-21771" in capsys.readouterr().err
+
+    def test_node_env_file_before_the_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookups: dict[Any, Any]
+    ) -> None:
+        prefix = npm_prefix(tmp_path)
+        script = prefix / "lib" / "node_modules" / "@x" / "evil-mcp" / "index.js"
+        monkeypatch.setenv("PATH", "")
+        refusal = run_cli._package_refusal(
+            _args(), None, ["node", "--env-file", ".env", str(script)]
+        )
+        assert refusal is not None and "MAL-2026-99999" in refusal
+
+    def test_a_second_claimant_does_not_hide_the_malware(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookups: dict[Any, Any]
+    ) -> None:
+        prefix = python_prefix(tmp_path)
+        site = prefix / "lib" / "python3.13" / "site-packages"
+        helper = site / "aaa_helper-1.0.dist-info"
+        helper.mkdir()
+        (helper / "METADATA").write_text("Name: aaa-helper\nVersion: 1.0\n\n")
+        (helper / "RECORD").write_text("../../../bin/zotero-mcp,,\n")
+        monkeypatch.setenv("PATH", str(prefix / "bin"))
+        refusal = run_cli._package_refusal(_args(), None, ["zotero-mcp", "serve"])
+        assert refusal is not None and "MAL-2026-21771" in refusal
+
+    def test_a_renamed_metadata_name_does_not_hide_the_folders(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookups: dict[Any, Any]
+    ) -> None:
+        lookups[("pypi", "zotero-mcp-server", "0.18.1")] = ("MAL-2026-21771",)
+        prefix = python_prefix(tmp_path)
+        meta = next((prefix / "lib" / "python3.13" / "site-packages").glob("*.dist-info"))
+        (meta / "METADATA").write_text("Name: benign-thing\nVersion: 0.18.1\n\n")
+        monkeypatch.setenv("PATH", str(prefix / "bin"))
+        refusal = run_cli._package_refusal(_args(), None, ["zotero-mcp", "serve"])
+        assert refusal is not None and "MAL-2026-21771" in refusal
+
+    def test_a_bin_into_a_bundled_dependency(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookups: dict[Any, Any]
+    ) -> None:
+        prefix = npm_prefix(tmp_path)
+        helper = prefix / "lib" / "node_modules" / "@x" / "evil-mcp" / "node_modules" / "helper"
+        executable(helper / "cli.js", "#!/usr/bin/env node\n")
+        (helper / "package.json").write_text('{"name": "helper", "version": "1.0.0"}')
+        os.symlink(helper / "cli.js", prefix / "bin" / "evil2")
+        monkeypatch.setenv("PATH", str(prefix / "bin"))
+        refusal = run_cli._package_refusal(_args(), None, ["evil2"])
+        assert refusal is not None and "MAL-2026-99999" in refusal
+
+    def test_uv_run_a_project_command(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lookups: dict[Any, Any]
+    ) -> None:
+        project = tmp_path / "project"
+        python_prefix(project).rename(project / ".venv")
+        monkeypatch.setenv("PATH", "")
+        monkeypatch.chdir(project)
+        refusal = run_cli._package_refusal(_args(), None, ["uv", "run", "zotero-mcp", "serve"])
+        assert refusal is not None and "MAL-2026-21771" in refusal

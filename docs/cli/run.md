@@ -62,13 +62,20 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
 Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
 `zotero-mcp-server` 0.18.1 was a compromised PyPI release whose payload ran on `zotero-mcp
 serve`, not at install ([MAL-2026-21771](https://osv.dev/vulnerability/MAL-2026-21771)); until
-0.19.3 that launch started unchecked. Airlock finds the program on `PATH` and follows its
-symlinks (a pipx or `uv tool` link in `~/.local/bin`), reads the interpreter from a Python
-console script's first line, and takes the name and version from the `*.dist-info` (or
-`*.egg-info`) in that interpreter's `site-packages` whose file list names the script. It reads
-`python -m <module>` the same way, and for npm, a file under `node_modules/<package>/` (a global
-bin link, or `node <file>`) by that package's `package.json`. It reads files only: it imports
-nothing, starts nothing and asks no registry.
+0.19.3 that launch started unchecked. Airlock reads the command through `env` (its
+assignments, `-i`, `-u`, `-P`, `-C`, `-S`), `sudo`, `doas`, `timeout`, `nice`, `nohup`,
+`setsid` and `stdbuf`, with the `PATH`, `PYTHONPATH` and working directory the command will
+see. It finds the program and follows its symlinks (a pipx or `uv tool` link in
+`~/.local/bin`), and takes the name and version from every `*.dist-info` (or `*.egg-info`)
+whose file list names it, in the `site-packages` or `dist-packages` of the interpreter its
+first line names (pip's Windows `.exe` launcher included) and of the prefix it sits in, so a
+shell script or compiled program a wheel installs is found too. It reads `python -m <module>`
+(the interpreter's site, `PYTHONPATH` and the user site), `uv run <command>` (the project's
+`.venv`), and for npm a file under `node_modules` (a global bin link, or `node <file>`), by
+the `package.json` of every package from the outermost `node_modules` down to the file. Every
+owner it finds is judged, and the launch is refused if any is refused; when a distribution's
+metadata names it differently from its folder, both names are judged. It reads files only:
+it imports nothing, starts nothing and asks no registry.
 
 ```text
 $ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
@@ -78,12 +85,14 @@ airlock run: the server command is refused (deny_known_malicious_version): zoter
 - The version is checked against the same malware lists and OSV lookup as a fetched one, with
   no release-age check: the install already happened, and a legitimate update a day old must
   not stop a launch.
-- A file list that names the program but cannot be read, or a version that cannot be, is an
-  unknown status, never a clean one: the binding's `unknown_malware_status` decides (a logged
-  note under `allow`, the default; `deny_malware_status_unknown` under `deny`).
+- What it recognises but cannot read is an unknown status, never a clean one: a dist-info
+  whose file list is missing or unreadable, a version that cannot be read, or an option
+  `env`, `sudo`, `node`, `python` or `uv run` does not have before the command. The binding's
+  `unknown_malware_status` decides (a logged note under `allow`, the default;
+  `deny_malware_status_unknown` under `deny`).
 - A plain script no package owns (`python3 server.py`, `node server.js`) is not checked. Nor
-  are a compiled executable a wheel installs (it has no first line naming an interpreter), a
-  Windows `.cmd` npm shim, or `python -m` inside `sh -c`.
+  are a Debian `.egg-info` with no file list (dpkg owns those files), a Windows `.cmd` npm
+  shim, `node -r <module>`, or `python -m` inside `sh -c`.
 
 ## Exit codes
 

@@ -1849,7 +1849,7 @@ class OIDCPublishWindowGuard:
 
         ``airlock run`` calls this for a server command that runs an installed program
         rather than fetching one (``zotero-mcp serve``):
-        :func:`~agent_airlock.mcp_spec.installed_command.installed_owner` names the
+        :func:`~agent_airlock.mcp_spec.installed_command.installed_owners` names the
         distribution that owns it. The blast list's pairs and whole packages are read in
         that ecosystem, then ``malware_lookup`` for that exact version. A hit is
         ``DENY_KNOWN_MALICIOUS_VERSION`` naming the advisory and where the package is
