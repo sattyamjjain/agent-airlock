@@ -113,7 +113,7 @@ class TestReadsThatStayAdmitted:
 
 def _run_sql() -> Any:
     @Airlock(
-        policy=SecurityPolicy(guards=(ReadOnlySQLGuard(dialect="postgres"),)),
+        policy=SecurityPolicy(allowed_tools=["*"], guards=(ReadOnlySQLGuard(dialect="postgres"),)),
         config=AirlockConfig(enable_audit_log=False),
     )
     def run_sql(sql: str) -> str:

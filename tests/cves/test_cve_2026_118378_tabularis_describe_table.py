@@ -167,7 +167,9 @@ class TestTheReadOnlySQLGuardReadsTheBareString:
     def test_on_the_call_path_the_tool_never_runs(self) -> None:
         ran: list[str] = []
 
-        @Airlock(policy=SecurityPolicy(guards=(ReadOnlySQLGuard(dialect="sqlite"),)))
+        @Airlock(
+            policy=SecurityPolicy(allowed_tools=["*"], guards=(ReadOnlySQLGuard(dialect="sqlite"),))
+        )
         def describe_table_free(table_name: str) -> str:
             ran.append(table_name)
             return f"PRAGMA table_info('{table_name}')"

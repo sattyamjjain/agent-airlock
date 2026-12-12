@@ -101,7 +101,7 @@ class TestTheFromClauseFunctionIsRefused:
 
 def _execute_sql() -> Any:
     @Airlock(
-        policy=SecurityPolicy(guards=(ReadOnlySQLGuard(dialect="postgres"),)),
+        policy=SecurityPolicy(allowed_tools=["*"], guards=(ReadOnlySQLGuard(dialect="postgres"),)),
         config=AirlockConfig(enable_audit_log=False),
     )
     def execute_sql(sql: str) -> str:

@@ -77,7 +77,11 @@ _SHELL_ARGS = frozenset(
 
 
 def _tool(guard: ToolArgSinkGuard | None) -> Any:
-    policy = SecurityPolicy(tool_arg_sink_guard=guard) if guard else SecurityPolicy()
+    policy = (
+        SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard)
+        if guard
+        else SecurityPolicy(allowed_tools=["*"])
+    )
 
     @Airlock(policy=policy, config=AirlockConfig(enable_audit_log=False))
     def ssh_db(  # the arguments of ssh_db_list, ssh_db_dump, ssh_db_import and ssh_db_query
