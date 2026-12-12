@@ -56,8 +56,8 @@ and the traps.
 - **CHANGELOG lines are checked against the diff.** A fix to code that never shipped, or to
   an adapter new in the same release, is not a "Fixed" item.
 - **Deprecations** warn with `FutureWarning` and go no earlier than two minors later, never
-  in a patch. The 26 names deprecated in 0.18.0 can go from 0.20.0
-  ([why](../decisions/2026-12-07-deprecations-removable-from-0-20-0.md)).
+  in a patch. The 26 names deprecated in 0.18.0 leave with 1.0.0
+  ([why](../decisions/2026-12-13-deprecated-names-leave-at-1-0.md)).
 - **Python support**: every non-end-of-life CPython plus the newest; 3.10 was dropped in
   0.13.0 after a notice in 0.12.1 ([why](../decisions/2026-12-06-python-support-policy.md)).
 

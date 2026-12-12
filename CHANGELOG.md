@@ -55,6 +55,9 @@ below.
   `STRICT_POLICY`, `PERMISSIVE_POLICY` and the other built-in `["*"]` policies report as
   catch-alls, as they did when their allowlist was empty. The coverage messages now say
   "admitted only by a catch-all".
+- The 26 package-root names deprecated in 0.18.0 keep resolving with their `FutureWarning`,
+  which now says they leave no earlier than 1.0.0 (it said 0.20.0), so this release's
+  default change ships without an API removal beside it (`docs/reference/public-api.md`).
 - `SUPPORTED_GOOGLE_ADK_VERSIONS` adds google-adk 2.16.1, verified by a real run.
 - The Google ADK guide says ADK's `FunctionTool` passes a tool only the arguments it
   declares, so a ghost argument through ADK is dropped by ADK before Airlock sees it (never

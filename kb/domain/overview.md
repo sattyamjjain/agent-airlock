@@ -121,7 +121,7 @@ approval UI, no fleet dashboard, no SOC 2 or ISO 27001 for the project
   and a signed `airlock serve` image.
 - The completeness program's code side was done on 2026-12-10. What remains for 1.0 is a
   second maintainer, three public adopters and the removal of the names deprecated in
-  0.18.0 (no earlier than 0.20.0).
+  0.18.0 (with 1.0.0).
 - `ADOPTERS.md` lists nobody yet. The first outside pull requests (runnable framework
   examples) arrived in December 2026.
 
