@@ -412,6 +412,11 @@ preset, and
   also counts any program whose name ends in neither `.exe` nor `.com` (cross-spawn's
   `isExecutableRegExp`), so a bare `npx` meets the batch rules, `%NAME%` expansion included;
   the injection guard reads only the program word for that, never a whole shell line.
+- **The metacharacter sets of the two stdio checks** (0.20.0): `StdioGuardConfig.metachars`
+  holds every token of `DEFAULT_SHELL_METACHARS` (a lone `&`, `<(` and `>(` joined it) plus
+  a lone `$`; the guard leaves a bare `$VAR` alone on purpose (its CVE-2026-108953 and
+  CVE-2026-111451 fixtures pin it, and `ToolArgSinkGuard` shares the default set).
+  `tests/mcp_spec/test_stdio_metachars_agree_0_20_0.py` holds both directions.
 - **`tools/list` paging differs by SDK line.** mcp 2.x's result has `next_cursor` and no
   `nextCursor` (FastMCP 4 adds a `nextCursor` to it that warns on each read); mcp 1.x's has
   only `nextCursor`. `ClientSession.list_tools` takes `params=` (and on 1.x a deprecated

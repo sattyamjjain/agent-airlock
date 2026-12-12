@@ -16,7 +16,10 @@ the model's tool-call payload. A shell metachar in any element opens
 an injection path. The guard denies on:
 
 1. **Shell metachars in any element** of `command` or `args`:
-   `;`, `&&`, `||`, `|`, newline, carriage return, backtick, `$(`.
+   `;`, `&`, `&&`, `||`, `|`, newline, carriage return, backtick, `$(`, `<(`, `>(`
+   (`DEFAULT_SHELL_METACHARS`). A bare `$VAR` passes: `$` is ordinary in the arguments a
+   model writes. `validate_stdio_command`, the launch-time check, refuses every one of these
+   (since 0.20.0, when it gained `&`, `<(` and `>(`) and a lone `$` besides.
 2. **Path traversal** (`../` resolving outside an operator-supplied
    `cwd_allowlist`). The traversal check is **opt-in** — empty
    allowlist disables it.

@@ -410,7 +410,12 @@ class StdioGuardConfig:
         allow_shell_metachars: if True, ``metachars`` is ignored.
             Default False — keep False unless you deliberately want to
             spawn a shell from your MCP transport (you don't).
-        metachars: the shell metacharacter tokens that cause a reject.
+        metachars: the shell metacharacter tokens that cause a reject, each found as a
+            substring of any argv element. 0.20.0 added a lone ``&``, ``<(`` and ``>(``, so
+            ``validate_stdio_command`` refuses every token ``StdioCommandInjectionGuard``
+            does (``DEFAULT_SHELL_METACHARS``), and ``$`` besides, which that guard leaves
+            to ordinary text on purpose. ``&&`` is listed before ``&``, so ``a && b`` still
+            reports ``&&``.
     """
 
     allowed_binaries: frozenset[str] = field(default_factory=frozenset)
@@ -427,6 +432,10 @@ class StdioGuardConfig:
         "$",
         "\n",
         "\r",
+        # 0.20.0: the tokens StdioCommandInjectionGuard refused and this set did not.
+        "&",
+        "<(",
+        ">(",
     )
 
 

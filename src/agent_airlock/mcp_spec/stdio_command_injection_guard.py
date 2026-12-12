@@ -22,6 +22,16 @@ injection path. This guard fails-closed on:
    the command is a batch file or ``cmd``, or the guard evaluates for
    Windows (0.19.0, below).
 
+The other stdio check (0.20.0)
+------------------------------
+:func:`agent_airlock.mcp_spec.stdio_guard.validate_stdio_command` keeps its own copy of
+each rule. Since 0.20.0 its metacharacter set (``StdioGuardConfig.metachars``) holds every
+token in :data:`DEFAULT_SHELL_METACHARS`: it gained a lone ``&``, ``<(`` and ``>(``. It also
+refuses a lone ``$``, as it has since v0.5.1, and this guard does not, on purpose: this guard
+reads arguments a model wrote, where ``$`` is ordinary text, and the CVE-2026-108953 and
+CVE-2026-111451 fixtures pin that a bare ``$VAR`` passes (``SafeURL`` draws the same line).
+``validate_stdio_command`` reads a launch argv from configuration.
+
 Backslash before a quote (0.19.0, GHSA-m6qr-m48x-3xhh)
 ------------------------------------------------------
 On Windows a child process gets one command-line string, and the program
