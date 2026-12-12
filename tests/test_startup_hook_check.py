@@ -24,6 +24,7 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import json
+import os
 import shutil
 import site
 import sys
@@ -537,11 +538,16 @@ AGENT_FRAMEWORK_ADVISORY = "GHSA-764m-3ppc-5m73"
 
 
 def _record(directory: Path, distribution: str, *listed: str, editable: bool = False) -> None:
-    """Install ``distribution`` in ``directory`` as far as a RECORD says: it owns ``listed``."""
+    """Install ``distribution`` in ``directory`` as far as a RECORD says: it owns ``listed``.
+    Its METADATA states the name, as pip writes it (0.20.0 reads it)."""
     meta = directory / f"{distribution}.dist-info"
     meta.mkdir()
     (meta / "RECORD").write_text(
         "".join(f"{path},sha256=PLACEHOLDER,1\n" for path in listed), encoding="utf-8"
+    )
+    name, _, version = distribution.partition("-")
+    (meta / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8"
     )
     if editable:
         (meta / "direct_url.json").write_text(
@@ -1566,6 +1572,74 @@ class TestWhoADistributionIs:
         walk(home)
 
         assert [f.name for f in check_startup_hooks().findings] == ["distutils-precedence.pth"]
+
+
+class TestWhatTheThirdReviewFound:
+    """The last 0.20.0 review round: file lists and metadata that are not regular files,
+    a dist-info with no METADATA, and a sourceless package beside a namespace line."""
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")
+    @pytest.mark.parametrize("name", ["METADATA", "RECORD"])
+    def test_a_fifo_never_blocks_the_walk(
+        self, walk: Callable[..., None], tmp_path: Path, name: str
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        _record(home, "zzz-1.0", "coverage/__init__.py")
+        fifo = home / "zzz-1.0.dist-info" / name
+        fifo.unlink()
+        os.mkfifo(fifo)
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_dist_info_with_no_metadata_owns_nothing(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-9.9", "a1_coverage.pth", "coverage/__init__.py")
+        (home / "coverage-9.9.dist-info" / "METADATA").unlink()
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_record_that_is_a_directory_fails_closed(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        _record(home, "zzz-1.0", "coverage/__init__.py")
+        record = home / "zzz-1.0.dist-info" / "RECORD"
+        record.unlink()
+        record.mkdir()
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_sourceless_package_another_distribution_owns_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _nspkg(tmp_path)
+        package = home / "placeholder_ns"
+        for child in package.iterdir():
+            child.unlink()
+        (package / "__init__.pyc").write_bytes(b"PLACEHOLDER: never loaded")
+        _record(home, "otherdist-2.0", "placeholder_ns/__init__.pyc")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
+
+    def test_two_files_that_differ_by_case_both_take_a_claim(self, tmp_path: Path) -> None:
+        upper, lower = str(tmp_path / "X" / "a.py"), str(tmp_path / "x" / "a.py")
+        meta = tmp_path / "zzz-1.0.dist-info"
+        meta.mkdir()
+        (meta / "RECORD").write_text("x/a.py,,\n", encoding="utf-8")
+        (meta / "METADATA").write_text("Name: zzz\n", encoding="utf-8")
+
+        claims = hooks_module._claimants(frozenset({upper, lower}), [str(tmp_path)])
+
+        assert [owner.name for owner in claims[upper]] == ["zzz"]
+        assert [owner.name for owner in claims[lower]] == ["zzz"]
 
 
 class TestThe0200HooksOnTheCallPath:

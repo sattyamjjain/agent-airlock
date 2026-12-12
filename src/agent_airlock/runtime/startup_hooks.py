@@ -68,6 +68,7 @@ import json
 import os
 import re
 import site
+import stat
 import sys
 import sysconfig
 import threading
@@ -648,8 +649,9 @@ def _nspkg_candidate(path: str, directory: str, text: str) -> _Candidate | None:
     """A legacy namespace package's ``*-nspkg.pth`` (0.20.0): every line one setuptools wrote
     (:data:`SETUPTOOLS_NSPKG_TEMPLATES`) for a package :func:`_namespace_ok` accepts, and the
     file claimed by one installed distribution, which must also be the only one that claims
-    an ``__init__.py`` the named package has here. Otherwise the line could leave another
-    distribution's package uninitialised (``module_from_spec`` never runs it)."""
+    an ``__init__`` module (any suffix a loader takes) the named package has here. Otherwise
+    the line could leave another distribution's package uninitialised (``module_from_spec``
+    never runs it)."""
     lines = text.splitlines()
     if not lines or _ODD_LINE_BREAKS & set(text):
         return None
@@ -661,9 +663,12 @@ def _nspkg_candidate(path: str, directory: str, text: str) -> _Candidate | None:
             return None
         if not _namespace_ok(match.group(1), directory):
             return None
-        init = os.path.join(directory, *match.group(1).split("."), "__init__.py")
-        if os.path.isfile(init):
-            files.add(_key(init))
+        package = os.path.join(directory, *match.group(1).split("."))
+        # every __init__ a loader takes, `.pyc` alone included (a sourceless package)
+        for suffix in importlib.machinery.all_suffixes():
+            init = os.path.join(package, "__init__" + suffix)
+            if os.path.lexists(init):
+                files.add(_key(init))
     return _Candidate("namespace package", frozenset(files), _one_owner, ((hook, ""),))
 
 
@@ -807,8 +812,11 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
     """
     claims: dict[str, list[_Distribution]] = {path: [] for path in files}
     # Matched whatever the case (0.20.0): macOS and Windows open `Coverage/__init__.py` as
-    # `coverage/__init__.py`, and a RECORD may spell it either way.
-    folded = {path.lower(): path for path in files}
+    # `coverage/__init__.py`, and a RECORD may spell it either way. Two files that differ
+    # only by case (a case-sensitive file system) both take the claim.
+    folded: dict[str, list[str]] = {}
+    for path in files:
+        folded.setdefault(path.lower(), []).append(path)
     directories = list(directories)
     tokens = _record_tokens(files, directories)
     for directory in directories:
@@ -825,8 +833,7 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
             else:
                 continue
             try:
-                with open(listing, "rb") as handle:
-                    text = handle.read().decode("utf-8", "replace")
+                text = _read_regular(listing).decode("utf-8", "replace")
             except OSError:
                 # A RECORD pip always writes, or a list that is there, that cannot be read
                 # (0.20.0: a mode-000 file, a dangling link) could claim any of these files.
@@ -857,8 +864,7 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
                 continue
             owner: _Distribution | None = None
             for key in keys:
-                claimed = folded.get(key.lower())
-                if claimed is not None:
+                for claimed in folded.get(key.lower(), ()):
                     owner = owner or _distribution(entry, meta)
                     claims[claimed].append(owner)
     return claims
@@ -885,14 +891,28 @@ def _record_tokens(files: frozenset[str], directories: list[str]) -> frozenset[s
 _UNREADABLE = _Distribution(name="", editable=False)
 
 
-def _metadata_name(path: str) -> str | None:
-    """The normalised ``Name:`` a core metadata file states; None with no file there, and
-    ``""`` for one that cannot be read or states no name."""
-    if not os.path.lexists(path):
-        return None
+def _read_regular(path: str, limit: int = -1) -> bytes:
+    """A regular file's bytes (at most ``limit``), opened without blocking.
+
+    Raises:
+        OSError: It cannot be opened, or it is not a regular file: a FIFO would block the
+            walk for good, a device or a directory is no file list.
+    """
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     try:
-        with open(path, "rb") as handle:
-            head = handle.read(65536).decode("utf-8", "replace")
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(f"not a regular file: {path}")
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            return handle.read(limit)
+    finally:
+        os.close(descriptor)
+
+
+def _metadata_name(path: str) -> str:
+    """The normalised ``Name:`` a core metadata file states; ``""`` for one that is
+    missing (pip always writes it), cannot be read, or states no name."""
+    try:
+        head = _read_regular(path, 65536).decode("utf-8", "replace")
     except OSError:
         return ""
     for line in head.splitlines():
@@ -918,7 +938,7 @@ def _distribution(entry: str, meta: str) -> _Distribution:
     name = _normalized_name(stem.split("-", 1)[0])
     if entry.endswith(".dist-info"):
         stated = _metadata_name(os.path.join(meta, "METADATA"))
-        if stem.count("-") != 1 or stated not in (None, name):
+        if stem.count("-") != 1 or stated != name:
             return _UNREADABLE
     editable = False
     try:

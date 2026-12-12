@@ -187,9 +187,12 @@ name and content together with a module of its own:
   `.egg-info` with no file list claims nothing. A `RECORD` is read whole as CSV, so a quoted
   file name holding a line break cannot hide the claim on the row after it, and a
   `.dist-info` directory counts as a distribution's only when its name is `NAME-VERSION`
-  exactly and its `METADATA` states that name: a wheel named `cov` shipping
-  `coverage-9.9.dist-info`, or a `coverage-xyz-1.0.dist-info`, owns nothing a benign kind
-  accepts.
+  exactly and its `METADATA` (which pip always writes) states that name: a wheel named
+  `cov` shipping `coverage-9.9.dist-info`, a `coverage-xyz-1.0.dist-info`, or one with no
+  `METADATA`, owns nothing a benign kind accepts. A file list or `METADATA` is read only as
+  a regular file, opened without blocking: a FIFO, a directory or a device fails closed.
+  A namespace package's `__init__` counts in any form a loader takes, a sourceless
+  `__init__.pyc` included.
 
 A look-alike stays a finding: the shipped line with a statement after it, a second line,
 another call in place of `process_startup()`, or the same content under another name.

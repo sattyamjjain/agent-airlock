@@ -143,7 +143,10 @@ the site directories once per process, on the first guarded call with it on.
   The second round: a `RECORD` is parsed whole as CSV (a quoted name holding a line break
   hid the claim on the next row), and a `.dist-info` owns a file only when its name is
   `NAME-VERSION` exactly and its `METADATA` states that name (a wheel named `cov` could ship
-  `coverage-9.9.dist-info`).
+  `coverage-9.9.dist-info`). The third: file lists and `METADATA` are read only as regular
+  files opened without blocking (a FIFO `METADATA` hung the walk), a dist-info with no
+  `METADATA` owns nothing, every `__init__` suffix counts beside a namespace line (a
+  sourceless `.pyc`), and two files differing only by case both take a claim.
   Trap: conda's `zope` package ships `zope/__init__.py` with no `RECORD`, so an unclaimed
   `__init__.py` must stay acceptable.
 - Cost, once per process: about 5 ms in a fresh venv; 86 ms warm and 255 ms cold in an
