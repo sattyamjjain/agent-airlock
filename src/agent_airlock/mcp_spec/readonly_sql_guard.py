@@ -39,14 +39,20 @@ What it does
   or reads their metadata, runs commands, connects to another server or runs SQL held in a
   string. Since 0.20.0 that includes PostgreSQL's ``pg_stat_file`` and
   ``pg_current_logfile``, adminpack's ``pg_logdir_ls``, and any call whose name starts with
-  ``dblink_``, ``pg_ls_``, ``pg_file_`` or ``crosstab`` (the ``dblink`` extension, the
-  server directory listers, adminpack's file functions and tablefunc's ``crosstab`` family),
-  so a later release's additions to those families are refused too; a column so named, with
-  no ``(`` after it, passes. The guard does not read inside string literals, so every
-  function that runs SQL held in a string argument is on the list whatever that SQL says:
-  ``query_to_xml`` and its schema variants, ``ts_stat`` and ``ts_rewrite`` (its
-  three-``tsquery`` form too, since the name is refused), tablefunc's ``crosstab`` family and
-  ``connectby``, xml2's ``xpath_table`` and the ``dblink`` family. Since 0.10.37 that
+  ``dblink_``, ``pg_ls_``, ``pg_file_``, ``crosstab``, ``run_command_on_`` or
+  ``pg_background_`` (the ``dblink`` extension, the server directory listers, adminpack's
+  file functions, tablefunc's ``crosstab`` family, Citus's ``run_command_on_*`` family and
+  pg_background's functions), so a later release's additions to those families are refused
+  too; a column so named, with no ``(`` after it, passes. The guard does not read inside
+  string literals, so every function of core PostgreSQL, dblink, tablefunc, xml2, Citus and
+  pg_background that runs SQL held in a string argument is on the list whatever that SQL
+  says: core's ``query_to_xml`` and its schema variants, ``ts_stat`` and ``ts_rewrite`` (its
+  three-``tsquery`` form too, since the name is refused); the ``dblink`` family; tablefunc's
+  ``crosstab`` family and ``connectby``; xml2's ``xpath_table``; Citus's
+  ``run_command_on_workers``, ``run_command_on_all_nodes``, ``run_command_on_shards`` and
+  ``run_command_on_colocated_placements``; pg_background's ``pg_background_launch``,
+  ``pg_background_submit``, ``pg_background_run`` and ``pg_background_run_query``. Since
+  0.10.37 that
   list holds DuckDB's file and URL readers (``read_text``, ``read_csv_auto``,
   ``read_parquet``, ``glob`` ...) and
   ClickHouse's ``url``, ``file``, ``s3``, ``hdfs``, ``remote`` and ``executable`` table
@@ -136,6 +142,9 @@ What it does not cover
   large-object writers ``lo_put``, ``lo_from_bytea`` and ``lo_create`` (rows in the
   database, not server files), ``pg_relation_size`` and the like. Run the server's role
   read-only too; the guard narrows what reaches the database, it does not replace that.
+- A function that runs SQL held in a string and comes from neither core PostgreSQL nor
+  dblink, tablefunc, xml2, Citus or pg_background (another extension's, or a user-defined
+  one): the guard does not read the string, and the function is not on the list.
 - The guard is a tokeniser, not a parser. It refuses on a keyword's presence, so a
   column named like a write keyword (``copy``, ``call``) must be quoted, and
   ``SELECT ... FOR UPDATE`` is refused (PostgreSQL refuses it in a read-only
@@ -330,11 +339,13 @@ _WRITE_KEYWORDS_ALSO_FUNCTIONS: frozenset[str] = frozenset({"INSERT", "REPLACE",
 # Functions that read or write server files or read their metadata, run commands, connect to
 # other servers or run SQL held in a string literal the guard does not read, plus MySQL's
 # ``INTO OUTFILE / DUMPFILE``. Matched case-insensitively as a bare word or a quoted
-# identifier. The ``dblink``, ``pg_ls_``, ``pg_file_`` and ``crosstab`` families are refused by
-# prefix as well (``_DANGEROUS_FUNCTION_PREFIXES``). Literals are not read, so a function that
-# runs SQL held in a string argument is listed by name: ``query_to_xml`` and its variants,
-# ``ts_stat``, ``ts_rewrite``, ``connectby`` and ``xpath_table`` (``connectby`` and
-# ``xpath_table`` splice their text arguments into a SELECT they run).
+# identifier. The ``dblink``, ``pg_ls_``, ``pg_file_``, ``crosstab``, ``run_command_on_`` and
+# ``pg_background_`` families are refused by prefix as well (``_DANGEROUS_FUNCTION_PREFIXES``).
+# Literals are not read, so a function of core PostgreSQL, dblink, tablefunc, xml2, Citus or
+# pg_background that runs SQL held in a string argument is listed here by name or covered by a
+# prefix: ``query_to_xml`` and its variants, ``ts_stat``, ``ts_rewrite``, ``connectby`` and
+# ``xpath_table`` (``connectby`` and ``xpath_table`` splice their text arguments into a SELECT
+# they run).
 _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
     {
         "pg_read_file",
@@ -377,10 +388,21 @@ _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
 # extension function (each opens, uses or reports on a connection to another server), the
 # ``pg_ls_*`` server directory listers, adminpack's ``pg_file_*`` file functions, and
 # tablefunc's ``crosstab`` family (``crosstab``, ``crosstab2`` to ``crosstab4`` and the
-# ``crosstabN`` wrappers its documentation has users create), each of which runs SQL held in
-# a string. A prefix covers the names a later PostgreSQL or extension release adds; a column
-# named with one of these prefixes, with no ``(`` after it, is not a call and passes.
-_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = ("dblink_", "pg_ls_", "pg_file_", "crosstab")
+# ``crosstabN`` wrappers its documentation has users create), Citus's ``run_command_on_*``
+# family (``run_command_on_workers``, ``_all_nodes``, ``_shards``,
+# ``_colocated_placements``: each runs a command string on other nodes) and pg_background's
+# functions (``pg_background_launch``, ``_submit``, ``_run`` and ``_run_query`` run SQL text
+# in a background worker, outside the caller's transaction). A prefix covers the names a
+# later PostgreSQL or extension release adds; a column named with one of these prefixes, with
+# no ``(`` after it, is not a call and passes.
+_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = (
+    "dblink_",
+    "pg_ls_",
+    "pg_file_",
+    "crosstab",
+    "run_command_on_",
+    "pg_background_",
+)
 
 # Table functions that read a file or URL, or run SQL held in a string: DuckDB's readers
 # (CVE-2026-138027: bagel-mcp's "read-only" tool ran DuckDB SQL, and ``read_text`` /

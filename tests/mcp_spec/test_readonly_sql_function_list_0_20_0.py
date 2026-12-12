@@ -5,8 +5,9 @@ metadata, functions that connect to another server, and functions that run SQL h
 string argument (the guard does not read inside literals). Since 0.20.0 that is
 ``pg_stat_file``, ``pg_current_logfile``, adminpack's ``pg_logdir_ls``, ``ts_rewrite``,
 tablefunc's ``connectby``, xml2's ``xpath_table``, and every call whose name starts with
-``dblink_``, ``pg_ls_``, ``pg_file_`` or ``crosstab``, so a name a later release adds to one
-of those families is refused too. Each name is refused in the shapes the other list
+``dblink_``, ``pg_ls_``, ``pg_file_``, ``crosstab``, ``run_command_on_`` (Citus) or
+``pg_background_``, so a name a later release adds to one of those families is refused
+too. Each name is refused in the shapes the other list
 tests use: a call, schema-qualified, quoted, in a ``FROM`` clause, ``LATERAL``, in a CTE, after
 a comment and in a fragment field. Ordinary reads stay admitted, columns named with one of
 the prefixes included, and ``set_config`` and the large-object writers stay outside the list,
@@ -74,6 +75,27 @@ PG_FILE_FAMILY = (
 #: its documentation has users create.
 CROSSTAB_FAMILY = ("crosstab", "crosstab2", "crosstab3", "crosstab4", "crosstab5", "crosstab_hash")
 
+#: Citus's ``run_command_on_*`` functions, as its Manual Query Propagation page names them.
+CITUS_FAMILY = (
+    "run_command_on_workers",
+    "run_command_on_all_nodes",
+    "run_command_on_shards",
+    "run_command_on_colocated_placements",
+)
+
+#: pg_background's functions, as its README names them; the first four take SQL text.
+PG_BACKGROUND_FAMILY = (
+    "pg_background_launch",
+    "pg_background_submit",
+    "pg_background_run",
+    "pg_background_run_query",
+    "pg_background_result",
+    "pg_background_detach",
+    "pg_background_cancel",
+    "pg_background_wait",
+    "pg_background_list",
+)
+
 #: Functions that run SQL held in a string argument, by name (``query_to_xml``, its two
 #: variants and ``ts_stat`` were listed before).
 QUERY_TEXT_FUNCTIONS = (
@@ -98,6 +120,8 @@ ADDED = (
     *(name for name in PG_LS_FAMILY if name != "pg_ls_dir"),
     *PG_FILE_FAMILY,
     *CROSSTAB_FAMILY,
+    *CITUS_FAMILY,
+    *PG_BACKGROUND_FAMILY,
 )
 
 SHAPES = (
@@ -137,7 +161,10 @@ class TestEveryAddedNameIsRefused:
 
     @pytest.mark.parametrize(
         "name",
-        [*DBLINK_FAMILY, *PG_LS_FAMILY, *PG_FILE_FAMILY, *CROSSTAB_FAMILY, *QUERY_TEXT_FUNCTIONS],
+        [
+            *(*DBLINK_FAMILY, *PG_LS_FAMILY, *PG_FILE_FAMILY, *CROSSTAB_FAMILY),
+            *(*CITUS_FAMILY, *PG_BACKGROUND_FAMILY, *QUERY_TEXT_FUNCTIONS),
+        ],
     )
     def test_every_member_of_each_family(self, name: str) -> None:
         decision = ReadOnlySQLGuard(dialect="postgres").evaluate({"sql": f"SELECT {name}('x')"})
@@ -145,7 +172,11 @@ class TestEveryAddedNameIsRefused:
 
     @pytest.mark.parametrize("dialect", ["postgres", "generic"])
     @pytest.mark.parametrize(
-        "name", ["dblink_next_call", "pg_ls_newdir", "pg_file_copy", "crosstab7"]
+        "name",
+        [
+            *("dblink_next_call", "pg_ls_newdir", "pg_file_copy", "crosstab7"),
+            *("run_command_on_new_scope", "pg_background_next_call"),
+        ],
     )
     def test_a_name_a_later_release_adds_to_a_family(self, name: str, dialect: str) -> None:
         for shape in SHAPES:
@@ -167,6 +198,10 @@ class TestAQueryTextFunctionIsRefusedWhateverItsText:
             " AS t(keyid text, parent_keyid text, level int)",
             "SELECT * FROM xpath_table('id', 'xml', 'docs', '/doc/title', 'true')"
             " AS t(id int, title text)",
+            "SELECT run_command_on_workers('SHOW work_mem')",
+            "SELECT * FROM run_command_on_shards('events', 'SELECT count(*) FROM %s')",
+            "SELECT * FROM pg_background_run('SELECT 1')",
+            "SELECT * FROM pg_background_launch('SELECT 42') AS h",
         ],
     )
     def test_the_call_is_refused(self, sql: str, dialect: str) -> None:
@@ -183,6 +218,7 @@ class TestReadsThatStayAdmitted:
             "SELECT dblink_status, pg_ls_note, pg_file_label FROM connection_log",
             "SELECT * FROM t ORDER BY pg_ls_rank, pg_file_size",
             "SELECT crosstab_total, ts_rewrite_count FROM report_stats",
+            "SELECT run_command_on_total, pg_background_jobs FROM ops_stats",
             "SELECT ts_rank(v, to_tsquery('english', 'a & b')) FROM docs",
             "SELECT to_tsquery('english', 'cat & rat')",
             "SELECT * FROM pg_stat_activity",
@@ -226,6 +262,7 @@ class TestOnTheCallPath:
         [
             *("pg_stat_file", "dblink_connect", "dblink_get_result", "pg_ls_waldir"),
             *("pg_file_write", "ts_rewrite", "crosstab", "connectby", "xpath_table"),
+            *("run_command_on_workers", "pg_background_launch", "pg_background_run"),
         ],
     )
     def test_the_call_never_runs(self, name: str) -> None:
