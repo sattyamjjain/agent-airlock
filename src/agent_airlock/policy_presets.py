@@ -5830,7 +5830,7 @@ def tool_arg_sink_defaults(
     return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
-#: The hosts ``shell_command_defaults()`` admits to the internal-URL check (v0.20.0): this
+#: The hosts ``shell_command_defaults()`` admits to the internal-URL check (v0.20.1): this
 #: machine's loopback names and addresses, which a coding agent's ``curl localhost:3000``
 #: names. ``0.0.0.0`` reaches this machine too.
 SHELL_LOOPBACK_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
@@ -5868,9 +5868,9 @@ def shell_command_defaults(
     - deny reading credential, key and env files, agent configuration that carries secrets
       and a process's environment (``cat ~/.claude/settings.json``, ``rg model
       ~/.claude.json``, ``cat /proc/self/environ``), and a home or root directory above them
-      (``rg -uuu key ~``), the policy's ``read_deny`` default (v0.20.0);
+      (``rg -uuu key ~``), the policy's ``read_deny`` default (v0.20.1);
     - deny a URL or network-client host with a cloud-metadata, link-local, private or other
-      internal address (``curl http://169.254.169.254/...``), ``internal_urls`` (v0.20.0).
+      internal address (``curl http://169.254.169.254/...``), ``internal_urls`` (v0.20.1).
       Loopback (``allow_internal_hosts``) is admitted to that check, so ``curl
       localhost:3000`` is asked about as before.
 

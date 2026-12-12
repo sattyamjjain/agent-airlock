@@ -85,7 +85,7 @@ Accepted false positives and stated limits:
   that repository's origin.
 - Keystrokes piped into a plain vim are not read.
 
-What a command reads, `read_deny` (0.20.0,
+What a command reads, `read_deny` (0.20.1,
 [why](../decisions/2026-12-12-shell-read-deny-and-urls.md)): every word of every command the
 walk finds, and every `<` redirection, is read as a path; one that names a credential, env
 or key file, secret-bearing agent configuration, `/proc/*/environ`, or `~`, `/`, `/home` or
@@ -100,7 +100,9 @@ prints the git email.
   tasks, git config and `.husky` are agent config but not secrets, and stay readable.
 - Trap: `*.pem` and `*.key` are not in it. `openssl req -key k.pem` and `openssl x509 -in
   c.pem` are in the quantum tests and must stay allowed; certificates share the suffix.
-- Trap: a `$` word is matched as written, never held. Holding it broke `git push origin
+- Trap: a `$` word is matched as written, not held, except in a file reader's words
+  (`_FILE_READERS`: `cat`, `rg`, `cp`, `tar`...) or split shell text, where a value the line
+  does not give is held (`cat "$F"`). Holding every `$` word broke `git push origin
   "$BRANCH"` and `ssh host ls $DIR` under `default="allow"` in the existing tests. `$HOME`
   is read as a home, and a value the line itself gives a variable (`X=~/.aws; cat
   $X/credentials`, `HOME=/etc; cat ~/shadow`) is put in, however it is joined (`$X"v"`),
@@ -112,9 +114,14 @@ prints the git email.
 - Trap: a command's own words are counted on its words as written (`_Walk.raw`). `everything`
   has git's global options stripped, and counting on it once dropped the last word of
   `git --no-pager diff --no-index /dev/null ~/.aws/credentials`.
-- Trap: a command fed paths by `xargs` or `find -exec` is not held either (`xargs ssh host
-  uptime` stays allowed). Instead the feeders' words are read too, non-readers included, so
-  `ls ~/.aws/credentials | xargs cat` is denied. `parallel` and a `read` / `mapfile` loop
+- Trap: a command fed paths by `xargs` or `find -exec` is held only when it is a file reader
+  that `xargs` / `parallel` hands paths the line does not spell out (`ls | xargs cat`), or
+  when a replace string sits inside a longer word (`xargs -I% cat /proc/self/%`). `xargs ssh
+  host uptime`, `xargs -n1 openssl x509 -in` and `find . -exec grep x {} \;` stay allowed
+  (existing tests). The feeders' words are read too, non-readers included, so `ls
+  ~/.aws/credentials | xargs cat` is denied. Every value the line assigns is read as a path
+  (`RIPGREP_CONFIG_PATH=FILE`); only option-named lines are left out of a command's words,
+  never a `PAGER=` value. `parallel` and a `read` / `mapfile` loop
   anywhere in the line feed too, and `file -f`, `du --files0-from` and `find -files0-from`
   are read even without a feed (they echo each name in the file).
 - A line an option names is left out of its command's words once per line, not every word
@@ -158,7 +165,7 @@ prints the git email.
   part after a wildcard (`/proc/*` would name `/proc/cpuinfo`), except a process's own
   directory (`/proc/self`, `/proc/<pid>`, its `task`), which holds `environ`.
 
-URLs in a command, `internal_urls` (0.20.0): every `scheme://` host in every word, and a
+URLs in a command, `internal_urls` (0.20.1): every `scheme://` host in every word, and a
 network client's bare host, meets `SSRFEgressGuard`'s `_blocked_reason` plus the metadata
 names and `localhost`. `curl` to the metadata address is denied, not asked about. A host
 name is never looked up. The preset admits loopback (`allow_internal_hosts`), so `curl
@@ -296,6 +303,6 @@ out: they reach internal addresses as routine work.
 - The read check and the URL check are refusals no approver lifts. Adding an entry to the
   default `read_deny` must not refuse ordinary coding work (run the quantum, git-remote and
   write-target tests); a new entry also goes into a `SafePath` list, so the two agree.
-- `ShellCommandPolicy.canonical()` carries the 0.20.0 fields only when they leave their
+- `ShellCommandPolicy.canonical()` carries the 0.20.1 fields only when they leave their
   defaults, so a default policy keeps its digest; `shell_command_defaults()` sets
-  `allow_internal_hosts`, so its digest moved in 0.20.0.
+  `allow_internal_hosts`, so its digest moved in 0.20.1.

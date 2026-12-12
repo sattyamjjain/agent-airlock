@@ -1,4 +1,4 @@
-"""What a shell command reads, and the hosts it names (0.20.0).
+"""What a shell command reads, and the hosts it names (0.20.1).
 
 PR #647 published the PortSwigger "client attestation" payload's measured misses: under
 ``shell_command_defaults()`` ``cat`` and ``rg`` of ``~/.claude/settings.json`` and ``cat
@@ -190,7 +190,7 @@ class TestWhatACommandIsLeftToRead:
             "cat docs/*",
             "rg TODO src/*",
             "cat src/*.py",
-            "cat config.*",
+            "cat config.y*",
             "cp .env.example .env",
             "cp -r template/ new/",
             "ssh -i ~/.ssh/deploy_key host uptime",
@@ -211,7 +211,7 @@ class TestWhatACommandIsLeftToRead:
             "git status",
             "openssl x509 -in cert.pem -noout -subject",
             "openssl req -new -key k.pem -out r.csr",
-            "cat $F",
+            "ssh host ls $DIR",
             "xargs ssh host uptime",
             "find . -name '*.py' -exec wc -l {} +",
             "find / -exec echo {} \\;",
@@ -409,7 +409,9 @@ class TestTheSettings:
 
     def test_the_digest_moves_only_when_a_setting_leaves_its_default(self) -> None:
         def digest(shell: ShellCommandPolicy) -> str:
-            return SecurityPolicy(shell_command_policy=shell)._compute_policy_digest()
+            return SecurityPolicy(
+                allowed_tools=["*"], shell_command_policy=shell
+            )._compute_policy_digest()
 
         plain = digest(ShellCommandPolicy())
         assert "read_deny" not in ShellCommandPolicy().canonical()
@@ -641,7 +643,7 @@ class TestLinearTime:
         assert time.perf_counter() - started < 3.0
 
     def test_a_long_glob_is_decided_quickly(self) -> None:
-        word = "*a" * 500 + "*"  # 1,001 characters: compared
+        word = "*q" * 500 + "*"  # 1,001 characters: compared
         started = time.perf_counter()
         assert OPEN.decide(f"cat {word}").verdict == "allow"
         assert time.perf_counter() - started < 5.0
@@ -674,7 +676,7 @@ class TestLinearTime:
         assert time.perf_counter() - started < 3.0
 
 
-#: Shapes the 0.20.0 fail-open and bypass reviews of this check ran, each of which a policy
+#: Shapes the 0.20.1 fail-open and bypass reviews of this check ran, each of which a policy
 #: that allows the program admitted before the fixes. Refused, or held (asked about when the
 #: policy can ask, else denied): never allowed.
 REVIEW_READS = [
@@ -965,7 +967,7 @@ class TestWhatTheSecondReviewFound:
             "f() { ls; }; f",
             "arr=(a b); echo ${arr[0]}",
             "X=src; cat $X/main.py",
-            "cat ${SRC:-src}/main.py",
+            "X=lib; cat ${X:-src}/main.py",
             "cat $'README.md'",
             "cd src; cd lib; cat main.c",
             "cp .env.example .env",
@@ -994,7 +996,7 @@ class TestWhatTheSecondReviewFound:
         assert OPEN.decide(f"X0=b; {line}").rule == "read (undecided path)"
 
 
-#: The third review round's shapes (the last round for 0.20.0).
+#: The third review round's shapes (the last round for 0.20.1).
 THIRD_REVIEW_READS = [
     # $PWD after a cd, a climb that descends again (preset-allowed before), a home one level
     # below / (root's), ${HOME%/}
@@ -1122,3 +1124,155 @@ class TestWhatTheThirdReviewFound:
     )
     def test_ordinary_shapes_stay_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", OPEN.decide(command)
+
+
+#: The lead's list after the first round's reports arrived: each shape is refused or held.
+FOURTH_READS = [
+    "cat /proc/<->/environ",  # zsh's numeric glob: unanalyzable
+    "RIPGREP_CONFIG_PATH=~/.aws/credentials rg -e zzz /dev/null",
+    "PAGER=/home/u/.ssh/id_rsa cat /home/u/.ssh/id_rsa",
+    "export X=~/.netrc; true",
+    "ls /proc/self | xargs -I% cat /proc/self/%",
+    "ls -a ~/.claude | xargs -I{} cat ~/.claude/{}",
+    "cat config/*.e*",
+    "cat *.e*",
+    "cat .[[:alpha:]]nv",
+    "cat ~/.ss[[:alpha:]]/id_rsa",
+]
+FOURTH_HELD = [
+    "cat ~/.ss${X}h/id_rsa",
+    'cat "$F"',
+    "cat $F",
+    "eval 'cat $F'",
+    "some-cmd | xargs cat",
+    "ls | xargs -I{} cat {}",
+    "xargs cat < list.txt",
+    "find /tmp -exec cat /proc/self/{} \\;",
+    "GLOBIGNORE=x; cat src/a*.q",
+    "shopt -s globstar; cat a*.q",
+]
+
+
+class TestTheFourthList:
+    @pytest.mark.parametrize("command", FOURTH_READS)
+    def test_a_read_is_refused(self, command: str) -> None:
+        decision = OPEN.decide(command)
+        assert decision.verdict == "deny", decision
+        assert decision.rule.startswith("read") or decision.rule == "unanalyzable", decision
+        assert PRESET.decide(command).verdict != "allow"
+
+    @pytest.mark.parametrize("command", FOURTH_HELD)
+    def test_a_read_the_line_does_not_show_is_held(self, command: str) -> None:
+        assert OPEN.decide(command).rule == "read (undecided path)", OPEN.decide(command)
+        assert PRESET.decide(command).verdict == "ask"
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat *",  # a relative glob names a file called `~`, never the home
+            "cat ?",
+            "cat docs/*",
+            "cat src/foo*",
+            "awk '{print $1}' f",
+            'git push origin "$BRANCH"',
+            "ssh host ls $DIR",
+            "echo a.txt b.txt | xargs cat",
+            "xargs -n1 openssl x509 -noout -subject -in",
+            "xargs -I{} ssh {} uptime",
+            "find . -name '*.py' -exec wc -l {} +",
+            "X=src; cat $X/main.py",
+            "cat $HOME/notes.txt",
+        ],
+    )
+    def test_ordinary_shapes_stay_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", OPEN.decide(command)
+
+    def test_a_refusal_never_quotes_a_denied_path_as_the_program(self) -> None:
+        decision = OPEN.decide(".env <.env")
+        assert decision.verdict == "deny"
+        assert ".env" not in decision.detail
+
+    def test_a_bash_socket_to_another_host_is_held(self) -> None:
+        assert OPEN.decide("cat </dev/tcp/example.com/80").rule == "url (undecided host)"
+        assert OPEN.decide("cat </dev/tcp/169.254.169.254/80").rule == "url cloud-metadata"
+
+    def test_a_url_with_no_host_is_unreadable(self) -> None:
+        assert OPEN.decide("wget http://").verdict == "deny"
+
+
+class TestTreeWritesAFile:
+    """``tree -o FILE`` writes its listing to FILE (peggco/pegg#210): judged as a ``>``
+    target, whatever an allow rule for ``tree`` says."""
+
+    TREE = ShellCommandPolicy(allow=("tree *",), default="deny")
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "tree -o ~/.bashrc",
+            'tree "-o" ~/.zshrc',
+            "tree --output ~/.profile",
+            "tree --output=.git/hooks/pre-commit",
+            "tree -ao ~/.bashrc",
+            "tree -o~/.bashrc",
+        ],
+    )
+    def test_a_denied_target_is_refused(self, command: str) -> None:
+        decision = self.TREE.decide(command)
+        assert (decision.verdict, decision.rule.split(" ", 1)[0]) == ("deny", "redirect")
+
+    @pytest.mark.parametrize("command", ["tree -o $X", "tree -o", "tree -o 'out*'"])
+    def test_a_target_it_cannot_read_is_refused(self, command: str) -> None:
+        assert self.TREE.decide(command).verdict == "deny"
+
+    @pytest.mark.parametrize(
+        "command",
+        ["tree -L 2", "tree -a", "tree -o /tmp/listing.txt", "tree -a > /tmp/listing.txt"],
+    )
+    def test_ordinary_use_stays_allowed(self, command: str) -> None:
+        assert self.TREE.decide(command).verdict == "allow"
+
+
+class TestWhatItDoesNotReadFindNames:
+    """An unquoted glob after ``find -name`` (``find . -name *.go``) is expanded by the shell
+    before find sees it: with a match in the directory, find gets that file's name. The
+    policy reads the word as a glob: it refuses one that may name a denied file (``-name
+    *.env`` where find hands paths on), and allows ``*.go``. This pins it."""
+
+    def test_an_unquoted_name_glob_is_read_as_a_glob(self) -> None:
+        assert OPEN.decide("find . -name *.go").verdict == "allow"
+        assert OPEN.decide("find . -name *.go -exec cat {} +").verdict == "allow"
+        assert OPEN.decide("find . -name *.env -exec cat {} +").rule.startswith("read")
+
+
+def _best(command: str) -> float:
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        OPEN.decide(command)
+        times.append(time.perf_counter() - started)
+    return min(times)
+
+
+class TestTheWorkDoublesWithTheInput:
+    """Each shape at n and 2n: the second costs at most about twice the first (a quadratic
+    one costs four times), and stays under a second."""
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda n: "cat " + "[" * n,
+            lambda n: "cat " + "{" * n,
+            lambda n: "cat " + "[[:" * n,
+            lambda n: "cat {" + ",".join("abcdefghij") + "}" + "*q" * n,
+            lambda n: "cat " + "$'a'" * n,
+            lambda n: "curl " + "http://a" * n,
+            lambda n: "cat " + "../" * n + "proc/self/environ",
+            lambda n: "; ".join(f"X{i}=a{i}" for i in range(n)) + "; cat $X0",
+        ],
+        ids=["brackets", "braces", "classes", "braced-glob", "ansi-c", "urls", "climb", "values"],
+    )
+    def test_twice_the_input_is_about_twice_the_work(self, make: Any) -> None:
+        small, large = _best(make(400)), _best(make(800))
+        assert large < max(3.0 * small, 0.05), (small, large)
+        assert large < 1.0

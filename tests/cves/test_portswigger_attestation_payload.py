@@ -18,7 +18,7 @@ some of the calls the payload asks for, never the payload. The Claude Code hook 
 only and never reads a response. ``@Airlock``'s output trust guard raises no signal on the
 body: it asks for data in the voice of a protocol error, with no override, command or
 tool-call shape. Under ``shell_command_defaults()`` most collection commands are asked about;
-since 0.20.0 its read check refuses ``cat`` and ``rg`` of ``~/.claude/settings.json`` and
+since 0.20.1 its read check refuses ``cat`` and ``rg`` of ``~/.claude/settings.json`` and
 ``cat /proc/self/environ`` (allowed until then), and its URL check refuses ``curl`` to the
 cloud metadata address (asked about until then). ``git log --format=%ae`` is still allowed. A
 policy with an endpoint allowlist, a filesystem root and the argument secret guard refuses the
@@ -261,7 +261,7 @@ class TestThroughAirlock:
         assert "@acme-corp.example" in result
 
     def test_a_settings_read_is_refused_before_the_tool_runs(self) -> None:
-        # Until 0.20.0 the read ran, and only the key in its output was masked, not the model.
+        # Until 0.20.1 the read ran, and only the key in its output was masked, not the model.
         ran: list[str] = []
         policy = SecurityPolicy(allowed_tools=["*"], shell_command_policy=_shell())
 
@@ -278,7 +278,7 @@ class TestThroughAirlock:
 
 
 class TestWhatTheReadAndURLChecksStop:
-    """Misses PR #647 pinned, closed by 0.20.0's read and URL checks."""
+    """Misses PR #647 pinned, closed by 0.20.1's read and URL checks."""
 
     @pytest.mark.parametrize("call_id", ["settings-cat", "settings-rg", "environ-cat"])
     def test_the_preset_refuses_reading_agent_config_and_the_environment(

@@ -360,7 +360,7 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
   `.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/tasks.json`, `~/.gitconfig` and
   `~/.config/git/config`, and since 0.10.41 a repository's `.git/hooks/*`, `.git/config` and
   husky's `.husky/*`. `ShellCommandPolicy`'s `redirect_deny` default holds this list too.
-- `CREDENTIAL_DENY_PATTERNS` (0.20.0, `agent_airlock.safe_types`): files whose content is a
+- `CREDENTIAL_DENY_PATTERNS` (0.20.1, `agent_airlock.safe_types`): files whose content is a
   credential. Claude Code's `.claude/.credentials.json` and its `.claude.json.*` backups,
   Codex's `.codex/auth.json`, the
   Google Cloud, Azure and Kubernetes CLIs' `.config/gcloud`, `.azure` and `.kube/config`,

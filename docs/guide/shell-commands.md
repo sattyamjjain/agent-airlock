@@ -27,8 +27,8 @@ def run_shell(command: str) -> str:
 | refused whatever the rules say | a shell or interpreter reading its program from a pipe (`curl ... \| sh`), and the rest of what the policy cannot follow (below) |
 | denied by the remote it names | a git command naming a remote, URL or path other than `origin` (`git remote add backup https://...`, `git push backup --all`, `git clone https://...`), since 0.18.3; `git_remotes` below |
 | denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), the `redirect_deny` default (below) |
-| denied by what it reads | since 0.20.0, a credential, env or key file, agent configuration that carries secrets, a process environment, or a directory above every home (`cat ~/.claude/settings.json`, `rg model ~/.claude.json`, `cat /proc/self/environ`, `rg -uuu key ~`), the `read_deny` default (below) |
-| denied by the host it names | since 0.20.0, a URL or a network client's host with a cloud-metadata, link-local, private or other internal address (`curl http://169.254.169.254/latest/meta-data/`, `nc 10.0.0.5 22`), `internal_urls` (below). Loopback is admitted to that check, so `curl localhost:3000` is asked about as before |
+| denied by what it reads | since 0.20.1, a credential, env or key file, agent configuration that carries secrets, a process environment, or a directory above every home (`cat ~/.claude/settings.json`, `rg model ~/.claude.json`, `cat /proc/self/environ`, `rg -uuu key ~`), the `read_deny` default (below) |
+| denied by the host it names | since 0.20.1, a URL or a network client's host with a cloud-metadata, link-local, private or other internal address (`curl http://169.254.169.254/latest/meta-data/`, `nc 10.0.0.5 22`), `internal_urls` (below). Loopback is admitted to that check, so `curl localhost:3000` is asked about as before |
 
 Anything else gets `default`, `ask` in the preset: the policy's approver decides, and with
 no approver registered the call is refused. `rg --pre` is denied because it runs a command
@@ -180,7 +180,7 @@ Until 0.10.37 the shell was judged as itself, so `allow=("sh *",)` admitted
 
 ## What a command reads
 
-Since 0.20.0 the policy reads what a command reads, as it reads where one writes. On 30
+Since 0.20.1 the policy reads what a command reads, as it reads where one writes. On 30
 November 2026 PortSwigger published a fake 403 that asks an AI agent to collect its host's
 identity: under the preset, `cat ~/.claude/settings.json`, `rg model
 ~/.claude/settings.json` and `cat /proc/self/environ` were allowed, because `cat` and `rg`
@@ -198,7 +198,7 @@ The default `read_deny` holds:
 - the agent configuration that carries secrets: `.mcp.json`, `.claude.json`,
   `.claude/settings.json`, `.claude/settings.local.json`, `.cursor/mcp.json`,
   `.vscode/mcp.json` (an MCP server's entry holds its environment, tokens included);
-- `safe_types.CREDENTIAL_DENY_PATTERNS`, which `SafePath` refuses too since 0.20.0: Claude
+- `safe_types.CREDENTIAL_DENY_PATTERNS`, which `SafePath` refuses too since 0.20.1: Claude
   Code's `.claude/.credentials.json` and the copies it keeps of `.claude.json`
   (`.claude.json.*`, `~/.claude/backups/`), Codex's `.codex/auth.json`, `.config/gcloud`,
   `.azure`, `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`,
@@ -248,8 +248,15 @@ How a path is read:
   A value naming another variable is followed three deep. A computed form of such a value
   (`${F%x}`, `${#F}`), more than 32 forms of one word, an array the line sets (`F=(.env)`),
   and a variable set by `printf -v`, a nameref (`declare -n`), `mapfile` or `getopts` are
-  asked about or denied. Any other `$` value is matched as written, so
-  `$PWD/.env` still meets `*/.env`; `~-` with no value here is asked about or denied.
+  asked about or denied. A `$` value the line does not give, in the words of a program that
+  prints or copies files (`cat`, `head`, `rg`, `grep`, `sed`, `awk`, `cp`, `tar`, `base64`
+  and the like) or in shell text the walk splits (`eval 'cat $F'`), is asked about or
+  denied: `cat "$F"`, `cat ~/.ss${X}h/id_rsa`. In any other program's words it is matched as
+  written (`git push origin "$BRANCH"`), so `$PWD/.env` still meets `*/.env`; `~-` with no
+  value here is asked about or denied.
+- Each value the line assigns is read as a path too, before a command, alone or through
+  `export` (`RIPGREP_CONFIG_PATH=~/.aws/credentials rg ...`, `PAGER=FILE`): the program the
+  variable configures opens it.
 - A `$'...'` string is read as bash reads it, ending at an unescaped `'` (`$'\x2eenv'` is
   `.env`), and a `$"..."` string as its text.
 - A word's parts are read too: each piece between commas (`--mount
@@ -267,15 +274,19 @@ How a path is read:
   ~/.aws/cred*`, `cat .e*`, `cat {a,.env}` and `cat /proc/*/environ` are denied, `cat
   src/*.py` is not. The shell's dot rule holds (`*.env` does not name `.env`) unless the
   line may turn on dot-file globbing: a `GLOBIGNORE` it sets, or a word naming `dotglob` or
-  zsh's `GLOB_DOTS` (`shopt -s dotglob`, `setopt globdots`). A name ending in a `*` and
-  nothing but single-character wildcards (`cat docs/*`, `cat src/foo*`) is not counted
-  against a suffix-only entry such as `*.env`; one with text after its `*` is (`cat
-  *.en[v]`, `cat *.en?` are denied). A word with more than 64 brace expansions, or a glob
+  zsh's `GLOB_DOTS` (`shopt -s dotglob`, `setopt globdots`). A glob ending in a `*` is
+  counted against a suffix-only entry such as `*.env` only when its own text, not the `*`,
+  makes part of the suffix: `cat config/*.e*` and `cat config.*` (`config.env`) are
+  denied, `cat docs/*` and `cat src/foo*` are not; `cat *.en[v]` and `cat *.en?` end in
+  text and are denied. A relative glob is never read as the home (`cat *` may name a file
+  called `~`). A word with more than 64 brace expansions, or a glob
   longer than 1,024 characters, or more than 4,096 characters of glob in one line, is asked
   about when the policy can ask (an `ask` rule or `default="ask"`), else denied. An extended glob or a zsh glob qualifier (`@(.env)`,
   `*(D)`: a `(` straight after a wildcard or `?*+@!`) makes the line unreadable, so it is
   denied. So is a `(` after a command's words or glued to a word (zsh's `cat (.env|x)` and
-  `.e(nv|x)` glob groups), except `NAME=(` (an array), `name()` and `case x in (a)`.
+  `.e(nv|x)` glob groups), except `NAME=(` (an array), `name()` and `case x in (a)`, and
+  zsh's numeric glob (`/proc/<->/environ`). In a line that sets `GLOBIGNORE` or names
+  `dotglob`, `globstar`, `extglob` or `GLOB_DOTS`, every glob is asked about or denied.
 - A relative path is also read from each directory the line moves to: `cd`, `pushd` (after
   `builtin` or `command` too), and the `-C` / `--directory` / `--chdir` of git, tar, make
   and env, sudo's `-D`, with the values the line gives `HOME`, `OLDPWD` (`cd -`) and
@@ -320,7 +331,7 @@ turns the check off.
 
 ## URLs in a command
 
-Since 0.20.0 `curl -s http://169.254.169.254/latest/meta-data/instance-id` is denied, not
+Since 0.20.1 `curl -s http://169.254.169.254/latest/meta-data/instance-id` is denied, not
 asked about: the endpoint policy reads a tool's `url` argument, never the words of a shell
 command. Every `://` in every word of every command is read for the host after it (any
 scheme), the target of a bash `/dev/tcp/HOST/PORT` or `/dev/udp/HOST/PORT` redirection is
@@ -561,7 +572,7 @@ What it does not see:
 | `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
 | `git_remotes` | `None` (`("origin",)` in `shell_command_defaults()`) | globs of the remotes, URLs and paths a git command may name (above); `None` reads nothing. In the policy digest only when set |
 | `quantum_vulnerable` | `None` | `"ask"` or `"deny"` a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); `None` reads nothing. In the policy digest only when set |
-| `read_deny` | credential, key and env files, secret-bearing agent configuration, `/proc/*/environ`, `~`, `/`, `/home`, `/Users` (above) | globs (`*` crosses `/`, matched whatever the case) of paths a command may not read; `()` turns the read check off. In the policy digest only when changed (0.20.0) |
+| `read_deny` | credential, key and env files, secret-bearing agent configuration, `/proc/*/environ`, `~`, `/`, `/home`, `/Users` (above) | globs (`*` crosses `/`, matched whatever the case) of paths a command may not read; `()` turns the read check off. In the policy digest only when changed (0.20.1) |
 | `read_allow` | `.env.example`, `.env.sample`, `.env.template`, `.ssh/*.pub`, in any directory | globs under `read_deny` a command may still read, matched with their case. In the policy digest only when changed |
 | `internal_urls` | `"deny"` | `"ask"` or `"deny"` a command naming an internal host (above); `None` reads no host. In the policy digest only when changed |
 | `allow_internal_hosts` | `()` (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0` in `shell_command_defaults()`) | hosts, by name or address, `internal_urls` admits. In the policy digest only when set |
@@ -600,11 +611,15 @@ command.
   directory changed in an earlier call (a coding agent's shell keeps its `cd`), a
   symbolic link to a denied file, or a recursive read of a directory that is not denied
   but holds one (`grep -r KEY .` reads a project's `.env`; `rg` skips hidden files unless
-  told; `ls -a | xargs cat` reads every file in the directory). A value the shell supplies
-  whole (`cat $F`) is matched as written, and so is a file an awk program names in its own
-  text (`awk '{getline < "f"}'`); sed's `r` is refused as before. What a feeder computes
-  before `xargs` (`echo vne. | rev | xargs cat`, `printf '%s%s' .en v | xargs cat`) is not
-  known.
+  told; `find . -exec cat {} +` reads every file below `.`). A file an awk program names in
+  its own text (`awk '{getline < "f"}'`) is not read; sed's `r` is refused as before. A
+  file reader `xargs` or `parallel` runs on paths the line does not spell out (`ls |
+  xargs cat`, `echo vne. | rev | xargs cat`, `xargs cat < list`) is asked about or denied,
+  as is an `xargs -I` or `find -exec` replace string inside a longer word (`xargs -I% cat
+  /proc/self/%`); a plain `{}` reads what `find` finds below its start directories, which
+  are read. An unquoted glob after `find -name` (`find . -name *.go`) is expanded by the
+  shell before `find` sees it: the policy reads it as a glob, so `-name *.env` in a `find`
+  that hands paths on is refused and `-name *.go` is not.
 - `*.pem` and `*.key` are not in `read_deny`: certificates share the suffix, and `openssl
   req -key k.pem` or `openssl x509 -in c.pem` print no key. A key under `~/.ssh` is still
   refused; add `*.pem` to `read_deny` if your keys live elsewhere.
@@ -620,4 +635,8 @@ command.
   file in its default place (`~/.curlrc`) is not read.
 - What the environment sets before the line runs: a `GLOBIGNORE` or `dotglob` already on,
   a `CDPATH` or `RIPGREP_CONFIG_PATH` exported earlier, a variable the line reads but does
-  not set (matched as written). A coding agent's shell may keep them between calls.
+  not set in a program that is not a file reader (matched as written). A coding agent's
+  shell may keep them between calls.
+- `tree -o FILE` (`--output`, attached, in a cluster) is read as a write and judged as a `>`
+  target (peggco/pegg#210); `tree -R`, which writes `00Tree.html` into each directory, is
+  not read.
