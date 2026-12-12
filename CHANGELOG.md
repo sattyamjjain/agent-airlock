@@ -11,6 +11,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.19.3] - 2026-12-12
+
+Three changes in one release:
+
+- fixes for what adaptive red-team seeds 2 to 6 found against `CodeSandboxBridgeGuard` in
+  0.19.2, and for what three reviews of those fixes found before release
+- a report of package versions with a published advisory at the install call and at `airlock
+  run` launch (CVE-2026-95858)
+- a check of the installed package behind an `airlock run` server command (MAL-2026-21771)
+
+### Security
+
+- `CodeSandboxBridgeGuard` closes the 24 host reaches red-team seed 3 found against 0.19.2,
+  their siblings, and what three reviews of the fix found before release:
+  - The module name counts in any argument of any Python loader or of `sys.modules`. This
+    covers any string prefix, triple quotes, `pyodide` submodules, and a loader call inside an
+    f-string field or `exec("...")`.
+  - A module-returning loader (`__import__`, `importlib.import_module`,
+    `pkgutil.resolve_name`, importlib's `_gcd_import`) is refused when handed on, imported
+    under another name, replaced or looked up by name.
+  - Literal pieces are joined before reading (`'j' 's'`, `'De' + 'no'`, `${'fs'}`,
+    `String.raw`), and a receiver's parentheses are dropped.
+  - Any Node host-module subpath is read (`node:fs/constants`).
+  - The other globals `node -e` predefines (`fs`, `os`, `net`, `http`, `https`, `http2`,
+    `dns`, `tls`, `vm`, `v8`, `cluster`, `inspector`, `repl`) are refused by their Node-only
+    members, by a binding, and by destructuring off the global object.
+
+  A differential of 1,000,000 generated inputs found none that 0.19.2 refuses and 0.19.3
+  admits.
+- `airlock run` checks the installed package a server command runs when the command fetches
+  nothing (`zotero-mcp serve`, MAL-2026-21771):
+  - The command is read through `env`, `sudo` and the other wrappers, with the `PATH` it will
+    see.
+  - It is resolved to every distribution that owns its program, `python -m` module, `uv run`
+    command or `node_modules` file.
+  - Each version is judged against the malware lists and the OSV malware lookup, with no
+    release-age check.
+  - A file list or version that cannot be read is an unknown status, never a clean one.
+
+### Added
+
+- `osv_advisory_lookup` and `vulnerable_versions` on `OIDCPublishWindowGuard`: the install
+  call and `airlock run` launch report a package version with a published advisory that is
+  not malware. The preset warns by default, and `vulnerable_versions="deny"` refuses with
+  `DENY_KNOWN_VULNERABLE_VERSION`. One OSV request per version serves the malware and the
+  advisory check.
+- `agent_airlock.mcp_spec.installed_command.installed_owners` and `InstalledOwner`;
+  `OIDCPublishWindowGuard.judge_installed`.
+- pydantic-ai 2.81.0 in the tested versions (`SUPPORTED_PYDANTIC_AI_VERSIONS`), with
+  real-SDK cases for resumed approvals and tool-less models.
+
+### Changed
+
+- `CodeSandboxBridgeGuard` refuses some Python it admitted before:
+  - an object named `fs`, `os`, `net`, `http` or another `node -e` global used with one of
+    that Node module's own members (`fs.readFileSync`, `cluster.fork`)
+  - import-hook code that hands `__import__` or `import_module` on (`imp = import_module`,
+    `staticmethod(__import__)`, `builtins.__import__ = hook`)
+
+  On large Python sources it reads a value in about 2.7 times 0.19.2's time, still linearly.
+
+### Fixed
+
+- The adaptive red-team's bridge reference closes a string only with the quote that opened
+  it, and no longer decodes `\u` or `\x` without hex digits. Seeds 2 and 4 had scored 55
+  syntax errors as bypasses.
+
+### Documentation
+
+- Policy docs: versions with a published advisory, the severity floor, and how the check sits
+  beside the release-age gate.
+- `airlock run` docs: installed commands, what is resolved, and that no release-age check
+  applies.
+- The bridge guard's page and `benchmarks/adaptive_redteam/RESULTS.md` (seeds 2 to 7, F25 to
+  F27): what the seeds and reviews found, what stays out of reach, and the cost.
+
 ## [0.19.2] - 2026-12-12
 
 Fixes for what the adaptive red-team's second seed against `CodeSandboxBridgeGuard` got past
