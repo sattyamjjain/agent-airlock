@@ -214,9 +214,14 @@ other text, such as a Basic auth header, is not matched. The detection carries t
 the span, never the value; the sanitizer never logs it, a HASH tag for it is not put in
 `reverse_map`, and `AirlockConfig` leaves `known_secrets` out of its repr. A value shorter
 than 8 characters would mask ordinary words, so it is ignored, with one warning per call.
-The audit log's argument and result previews go through the default detectors only, so a
-known value passed as an argument, or returned with `sanitize_output=False`, can reach the
-audit file.
+Since 0.20.0 the values are masked in the audit log too, whatever `mask_secrets` says: the
+argument and result previews, a stripped ghost argument's preview and the record's `error`
+(a refusal can quote an argument, such as a refused path), and in the log lines that
+quote an argument through `audit.masked_for_log`: `@Airlock`'s refusal line, a refused path
+or URL, and the eval and stdio guards' snippets. Until then those went through the default detectors only, so a known
+value passed as an argument, or returned with `sanitize_output=False`, reached the audit
+file. `@Airlock` masks them for the duration of each call, and a call made inside another
+masks the outer call's values too.
 
 ## Hidden HTML
 

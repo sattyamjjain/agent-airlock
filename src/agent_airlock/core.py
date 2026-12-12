@@ -103,7 +103,13 @@ from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
 from ._sandbox_errors import SandboxUnavailableError as SandboxUnavailableError
 from .approvals import args_digest, unserializable_arguments
-from .audit import AuditLogger, _safe_repr, masked_for_log
+from .audit import (
+    AuditLogger,
+    _safe_repr,
+    call_known_secrets,
+    known_secrets_scope,
+    masked_for_log,
+)
 from .capabilities import (
     Capability,
     CapabilityDeniedError,
@@ -157,7 +163,6 @@ from .policy import (
 )
 from .roles import names_with, role_for, roles_of
 from .sanitizer import (
-    _config_known_secrets,
     _rebuild_like,
     sanitize_output,
     sanitize_structured_report,
@@ -1212,7 +1217,7 @@ def _sanitize_tool_output(
         "pii_locales": config.pii_locales or None,
         "strip_hidden_html": config.strip_hidden_html,
     }
-    known = _config_known_secrets(config)
+    known = call_known_secrets(config)
     if known is not None:
         options["known_secrets"] = known
     if isinstance(result, str):
@@ -3607,7 +3612,7 @@ class Airlock:
 
             @functools.wraps(func)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
-                with _identity_scope():
+                with _identity_scope(), known_secrets_scope(self.config):
                     if not traced:
                         if not _telemetry.active():
                             return await _async_call(*args, **kwargs)
@@ -3827,7 +3832,7 @@ class Airlock:
 
             @functools.wraps(func)
             def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
-                with _identity_scope():
+                with _identity_scope(), known_secrets_scope(self.config):
                     if not traced:
                         if not _telemetry.active():
                             return _sync_call(*args, **kwargs)
@@ -6577,7 +6582,8 @@ class Airlock:
             "airlock_blocked",
             function=func_name,
             reason=response.block_reason.value if response.block_reason else "unknown",
-            error=response.error,
+            # 0.20.0: a refusal can quote an argument (a refused path); masked like a preview.
+            error=masked_for_log(response.error, limit=1000) if response.error else response.error,
             elapsed_ms=round(elapsed * 1000, 2),
         )
 

@@ -38,7 +38,7 @@ Generated from the source at build time, so it cannot drift from the code.
 | `mask_secrets` | `bool` | `True` | Mask secrets in outputs |
 | `pii_locales` | `list[str]` | `[]` | `["in"]` adds the India PII types |
 | `strip_hidden_html` | `bool` | `False` | Remove the HTML a person cannot see (inline-styled out of view, `hidden`, comments) from a string result before it is masked. See [Hidden HTML](../guide/sanitization.md#hidden-html) |
-| `known_secrets` | `tuple[str, ...]` | `()` | Values you already hold, masked wherever they appear in a result, exactly, URL-encoded or base64-encoded, while `mask_secrets` is on. See [Known secret values](../guide/sanitization.md#known-secret-values) |
+| `known_secrets` | `tuple[str, ...]` | `()` | Values you already hold, masked wherever they appear in a result, exactly, URL-encoded or base64-encoded, while `mask_secrets` is on, and in the audit record and the log lines that quote an argument whatever it says (since 0.20.0). See [Known secret values](../guide/sanitization.md#known-secret-values) |
 | `known_secret_env` | `tuple[str, ...]` | `()` | Environment variables whose current values join `known_secrets` at each call; a name that is not set is skipped |
 | `max_output_chars` | `int` | `20000` | Truncate string results at this many characters; `0` means no limit |
 | `max_output_tokens` | `int` | `5000` | Deprecated, removal in v1.0.0: nothing has ever truncated on it (it is read from `AIRLOCK_MAX_OUTPUT_TOKENS` too); any other value warns |

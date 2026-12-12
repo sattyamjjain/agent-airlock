@@ -65,9 +65,18 @@ passes unmasked; that gap is why `known_secrets` exists.
 - An object the sanitiser cannot read is returned as is and reported as not masked,
   unless `withhold_unmaskable_output` is on. `strip_hidden_html` reads inline styles only.
 
-Known gap, documented in `docs/guide/sanitization.md`: audit previews use the default
-detectors only. A known secret passed as an argument, or returned with sanitising off, can
-reach the audit file. A follow-up was offered on 2026-11-29 and not built.
+- **Known secrets in the audit log and log lines** (0.20.0): `@Airlock` opens
+  `audit.known_secrets_scope(config)` around each call (a context variable, so threads and
+  tasks do not share it), and `audit._masked` and `masked_for_log` mask the call's known
+  secrets beside the default detectors, whatever `mask_secrets` says, as previews already
+  ignored it ([why](../decisions/2026-12-12-known-secrets-masked-in-audit-and-logs.md)). A
+  call inside another masks the outer call's values too. The result path takes its forms
+  from the scope (`call_known_secrets`), so a short value still warns once per call. Until
+  0.20.0 a known secret passed as an argument reached `args_preview` as given.
+- Trap: a refusal's text can quote an argument (a refused path), so the audit record's
+  `error` and the `airlock_blocked` log line are masked like a preview since 0.20.0. A new
+  log line that quotes an argument goes through `masked_for_log`; the guards' own log lines
+  were not all swept (the eval and stdio guards' `snippet` and the stdio `path` were).
 
 ## Checks on the result
 
@@ -103,9 +112,9 @@ reach the audit file. A follow-up was offered on 2026-11-29 and not built.
   `audit_backup_count`, `audit_retention_days`. Until 0.17.0 one failed rotation stopped
   every later write; now a failure is logged once and the write goes on. One process
   should own a rotated log; across processes use logrotate.
-- **Previews** are masked by the default detectors, and argument names in
-  `AUDIT_REDACT_PARAMS` are redacted by substring (so `file_handle` is too: the safe
-  direction).
+- **Previews** are masked by the default detectors and the call's known secrets, and
+  argument names in `AUDIT_REDACT_PARAMS` are redacted by substring (so `file_handle` is
+  too: the safe direction). The record's `error` is masked the same way since 0.20.0.
 - **Keep audit logs out of the checkout:** `AIRLOCK_AUDIT_LOG_PATH` or a temp cwd for any
   subprocess or snippet (`tests/CLAUDE.md`).
 

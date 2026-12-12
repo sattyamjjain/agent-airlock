@@ -168,6 +168,14 @@ _BATCH_SUFFIXES = (".cmd", ".bat")
 _BATCH_SHELLS = frozenset({"cmd", "cmd.exe"})
 
 
+def _logged(value: str, limit: int = 200) -> str:
+    """``value`` for a log line, masked as an audit preview is and cut to ``limit`` (0.20.0:
+    the default detectors and the call's known secrets; until then it was logged as given)."""
+    from ..audit import masked_for_log
+
+    return masked_for_log(value, limit=limit)
+
+
 class StdioCommandInjectionVerdict(str, enum.Enum):
     """Stable reason codes for :class:`StdioCommandInjectionDecision`."""
 
@@ -378,7 +386,7 @@ class StdioCommandInjectionGuard:
                 logger.warning(
                     "stdio_command_injection_metachar",
                     metachar=metachar,
-                    snippet=value[:64],
+                    snippet=_logged(value, 64),
                 )
                 return StdioCommandInjectionDecision(
                     allowed=False,
@@ -443,7 +451,7 @@ class StdioCommandInjectionGuard:
                 if self._is_path_traversal(value):
                     logger.warning(
                         "stdio_command_injection_path_traversal",
-                        path=value,
+                        path=_logged(value),
                         cwd_allowlist=self._cwd_allowlist,
                     )
                     return StdioCommandInjectionDecision(

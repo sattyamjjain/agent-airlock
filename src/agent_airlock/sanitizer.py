@@ -851,12 +851,19 @@ def _config_known_secrets(config: Any) -> _KnownSecretForms | None:
     """
     if not getattr(config, "mask_secrets", True):
         return None
+    values = _config_known_secret_values(config)
+    return _known_secret_forms(values) if values else None
+
+
+def _config_known_secret_values(config: Any) -> list[str]:
+    """An ``AirlockConfig``'s ``known_secrets`` plus the current value of each
+    ``known_secret_env`` variable that is set, as given. Never logged."""
     values = list(getattr(config, "known_secrets", ()) or ())
     for name in getattr(config, "known_secret_env", ()) or ():
         value = os.environ.get(name)
         if value:
             values.append(value)
-    return _known_secret_forms(values) if values else None
+    return values
 
 
 def _known_secret_detections(content: str, forms: _KnownSecretForms) -> list[dict[str, Any]]:
