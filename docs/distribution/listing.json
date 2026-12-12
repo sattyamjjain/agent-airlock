@@ -42,8 +42,8 @@
   "submission_targets": [
     {
       "marketplace": "Claude plugin directory (claude.ai)",
-      "status": "pending",
-      "notes": "Submit at https://claude.ai/directory/manage (maintainer action, needs a signed-in account). Its validator, run on 2026-12-10, accepts command hooks, scripts and fields outside its allowed lists only from Verified organizations, so plugins/agent-airlock (PreToolUse hook and its script) is refused. The directory gets plugins/agent-airlock-skill instead: the airlock skill alone with a 1024 px icon, submitted as https://github.com/sattyamjjain/agent-airlock/tree/main/plugins/agent-airlock-skill. The full plugin with the hook still installs from this repository's marketplace."
+      "status": "submitted",
+      "notes": "Submitted 2026-12-10 by the maintainer at https://claude.ai/directory/manage (main at 5c4b12f, auto-publish on); it waits on Anthropic's security scan and review. Its validator, run on 2026-12-10, accepts command hooks, scripts and fields outside its allowed lists only from Verified organizations, so plugins/agent-airlock (PreToolUse hook and its script) is refused. The directory gets plugins/agent-airlock-skill instead: the airlock skill alone with a 1024 px icon, submitted as https://github.com/sattyamjjain/agent-airlock/tree/main/plugins/agent-airlock-skill. The full plugin with the hook still installs from this repository's marketplace."
     },
     {
       "marketplace": "claudemarketplaces.com",
