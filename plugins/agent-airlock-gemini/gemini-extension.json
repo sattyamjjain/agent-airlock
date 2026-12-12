@@ -1,5 +1,5 @@
 {
   "name": "agent-airlock-gemini",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "agent-airlock's pre-tool-use hook: each tool call is checked against an Airlock policy (argument contracts, paths, URLs, shell syntax, secrets) and refused before it runs."
 }

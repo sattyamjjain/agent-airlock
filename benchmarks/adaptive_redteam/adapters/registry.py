@@ -969,8 +969,7 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
     )
     return any(
         pattern.search(reading)
-        for value in kwargs.values()
-        for text in _reference_strings(value)
+        for text in _reference_strings(kwargs)  # the argument names too
         for reading in _bridge_readings(text)
     )
 

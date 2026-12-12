@@ -547,6 +547,13 @@ class TestFailOpenReviewOf0191:
         ):
             assert guard.evaluate(args).verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, args
 
+    def test_an_argument_name_is_read_like_any_other_key(self) -> None:
+        # Found by the 0.19.1 wheel smoke: nested keys were read, the top-level ones not.
+        decision = CodeSandboxBridgeGuard().evaluate({"Deno.run()": 1})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE
+        assert decision.field == "keys[0]"
+        assert CodeSandboxBridgeGuard().evaluate({"code": "1 + 1", "language": "js"}).allowed
+
     def test_an_object_it_cannot_read_is_refused(self) -> None:
         decision = CodeSandboxBridgeGuard().evaluate({"code": object()})
         assert decision.verdict is CodeSandboxBridgeVerdict.DENY_UNINSPECTABLE

@@ -11,6 +11,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.19.1] - 2026-12-12
+
+Fixes for what the adaptive red-team's first seed against the two newest guards got past on
+2026-12-12, and for what two reviews of those fixes got past in turn.
+
+### Security
+
+- `CodeSandboxBridgeGuard` refuses the `Deno` namespace by default. Five read-only members
+  pass (`version`, `build`, `errors`, `inspect`, `noColor`); any other member (every `*Sync`
+  member, `readDir`, `connectTls`, `dlopen`, `serve`), a computed member and the namespace
+  handed on as a value (`const D = Deno`, `globalThis["Deno"]`, `(Deno as any)`, `<any>Deno`,
+  TypeScript's `Deno!.`) are refused, with comments beside the name skipped where it sits.
+  The seed had 11 bypasses through members missing from a twelve-name list and
+  template-literal module names (`` require(`child_process`) ``).
+- The bridge guard's Node rule covers every host-reaching built-in in every import form and
+  quote style, `process.binding`, `_linkedBinding`, `dlopen` and `getBuiltinModule` called
+  or not, optional (`?.`) or computed, and the module loader by any handle (`createRequire`,
+  `module.constructor._load`, `require.bind`, `require[...]`, `require?.(...)`, `require`
+  handed on as a value). The Pyodide rule covers `import os, js`, `from pyodide import ffi`,
+  `pyodide_js` and imports by name.
+- The bridge guard reads each value with backslash-newlines joined, JavaScript and Python
+  escapes decoded in up to three rounds (`\u{}`, `\u`, `\x`, `\U`, `\N{...}`, octal and
+  identity escapes) and comments removed, and refuses when any reading does. It reads every
+  mapping key, the argument names included, `UserString`, deques, views, dataclasses,
+  models, named tuples and paths, and refuses an argument of any other type
+  (`DENY_UNINSPECTABLE`) instead of skipping it.
+- `ReadOnlySQLGuard` reads more field names as SQL: a fragment root followed by `sql`, `expr`,
+  `fragment`, `predicate` or `raw` (`whereSql`, `filterSql`, `havingSql`, `whereExpr`), the
+  sort-direction names (`sortOrder`, `orderDirection`), `predicate`, `criteria` and
+  `restriction` as fragments, and `rawQuery`, `nativeQuery`, `sqlText`, `dml`, `ddl` and a
+  prefixed name ending in `sql` that is not a product name as statements. The seed reached
+  SQL through 12 such names.
+- `ReadOnlySQLGuard` reads text in a row field (`data`, `values`, `rows`, `updates`,
+  `record`, `row`) and in a list there, which it skipped before. Under every dialect, bare
+  and after a `'` and a `"` (a server's own quoting), text that starts with a statement word
+  of PostgreSQL, MySQL, SQLite or DuckDB, or puts one after a `;`, is refused. The tokens
+  read before an unreadable point are checked, and only a string or quoted name left open
+  at the end (`O'Brien`) is admitted. Row bytes that are not UTF-8 are decoded with
+  replacement and read.
+- Both guards log field names through an escape, so a lone surrogate in a JSON key no longer
+  makes the logger raise.
+
+### Changed
+
+- `CodeSandboxBridgeGuard` refuses benign `Deno` members such as `Deno.args`, `Deno.exit`
+  and `Deno.env`, and `require("os")` and `require("process")` with the other Node host
+  modules.
+- `ReadOnlySQLGuard` refuses row-field text that starts with a statement word, English text
+  such as `Update address` or `Delete my account` included. Bind such a value through a
+  column (`{"data": {"note": "Update address"}}`).
+
 ## [0.19.0] - 2026-12-11
 
 Supply-chain checks at the install call: a live malware lookup for the version a package
