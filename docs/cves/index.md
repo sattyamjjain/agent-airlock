@@ -106,6 +106,7 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-79538](#cve-2026-79538) | MetaMCP inspector proxy spawns the stdio command its query string names | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-94 | Partial |
 | [CVE-2026-79748](#cve-2026-79748) | MCPHub server-config endpoints spawn attacker-supplied stdio commands | 9.9 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H, CWE-862 | Partial |
 | [CVE-2026-85620](#cve-2026-85620) | Postgres MCP Pro restricted mode reads files through a FROM-clause function | 8.6 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N, CWE-863 (CVSS 4.0: 9.2 CRITICAL) | Partial |
+| [CVE-2026-85787](#cve-2026-85787) | awslabs postgres-mcp-server's read-only denylist missed the dblink functions | 6.5 (MEDIUM) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N, CWE-184 (CVSS 4.0: 7.1 HIGH) | Partial |
 | [CVE-2026-90898](#cve-2026-90898) | Bifrost MCP client registration spawns an unauthenticated stdio command | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-284 + CWE-306 | Partial |
 
 ## Covered inside umbrella modules
@@ -2624,6 +2625,43 @@ itself is the server's. A second-defence fixture against an existing guard, not 
 guard.
 
 <a id="cve-2026-85620"></a>
+
+### CVE-2026-85787
+
+**awslabs postgres-mcp-server's read-only denylist missed the dblink functions**
+
+- **CVSS:** 6.5 (MEDIUM) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N, CWE-184 (CVSS 4.0: 7.1 HIGH)
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-85787](https://nvd.nist.gov/vuln/detail/CVE-2026-85787)
+- **Advisory:** [https://github.com/awslabs/mcp/security/advisories/GHSA-pwr4-hmph-gqgc](https://github.com/awslabs/mcp/security/advisories/GHSA-pwr4-hmph-gqgc)
+- **Regression test:** [`tests/cves/test_cve_2026_85787_awslabs_postgres_mcp_dblink.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_85787_awslabs_postgres_mcp_dblink.py)
+
+**Vulnerability**
+
+Amazon awslabs postgres-mcp-server before 1.1.7, read-only mode: ``run_query`` ran the
+model's ``sql`` inside ``SET TRANSACTION READ ONLY`` after a keyword regex and a denylist
+of dangerous functions, and the denylist was incomplete (CWE-184). The ``dblink``
+extension's functions open a second connection, which is not read-only, and send it SQL
+held in a string, which can be assembled at run time so no write keyword is ever spelled
+out. Crafted SQL a model was steered into writing could therefore modify data beyond the
+read-only scope. The 1.1.7 fix (awslabs/mcp commit d3a840dbd9, released 2026-06-25) adds
+the nine dblink functions to the denylist, treats ``set_config`` like ``SET`` in
+read-only mode, refuses ``COPY ... PROGRAM``, and folds comments and quoted names before
+matching. Neither the advisory nor the bulletin published a payload.
+
+**Airlock mitigation**
+
+The SQL is the tool-call argument ``sql``, and
+:class:`~agent_airlock.mcp_spec.readonly_sql_guard.ReadOnlySQLGuard` (whose list holds
+every ``dblink_`` function by prefix since 0.20.0) refuses each of the nine functions the
+1.1.7 fix added, in every spelling tried, and a connect-then-send pair in one ``SELECT``
+whatever its SQL string says. It also refuses the other shapes the fix closed: ``COPY``,
+and comments or quotes around a name. Partial, because ``set_config``, which 1.1.7
+blocks in read-only mode, stays outside the guard's list by design (row-level security
+setups call it in read queries), and the read-only transaction is the server's. A
+second-defence fixture against an existing guard, not a new guard.
+
+<a id="cve-2026-85787"></a>
 
 ### CVE-2026-90898
 

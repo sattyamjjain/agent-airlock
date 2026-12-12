@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-4v4f-rrh9-85cq.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-12T20:30:39Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-4v4f-rrh9-85cq",
+        "name": "GHSA-4v4f-rrh9-85cq",
+        "description": "ReadOnlySQLGuard (v0.10.34 to v0.19.3) admitted PostgreSQL functions inside its documented scope: most of the dblink family, the server directory listers, adminpack's file functions, and functions that run SQL held in a string, so SQL in a tool argument could read server files or run statements outside a read-only transaction."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@0.20.0",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@0.20.0"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-4v4f-rrh9-85cq (severity medium) as fixed in v0.20.0. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}
