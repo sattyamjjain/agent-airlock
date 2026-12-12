@@ -6094,6 +6094,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#installed-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installed commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7342,6 +7353,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#installed-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installed commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#exit-codes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7417,7 +7439,7 @@ Logs go to stderr; stdout is the MCP transport.</p>
 </tr>
 <tr>
 <td><code>--no-package-check</code></td>
-<td>skip the check of the package a launcher fetches (below)</td>
+<td>skip the check of the package a launcher fetches or the command runs (below)</td>
 </tr>
 </tbody>
 </table>
@@ -7454,7 +7476,42 @@ dependency from one, refused. Since 0.19.3 the same OSV answer's other advisorie
 <li>A package published in the last seven days is refused: pin an older version, list the
   package in the binding's <code>release_age_allow</code>, or pass <code>--no-package-check</code>.</li>
 <li>A check that cannot run refuses the launch (<code>package_check_error</code>). A command that fetches
-  nothing (<code>node server.js</code>, <code>uv run server.py</code>) is not checked.</li>
+  nothing is checked by what it runs (next section).</li>
+</ul>
+<h2 id="installed-commands">Installed commands<a class="headerlink" href="#installed-commands" title="Permanent link">&para;</a></h2>
+<p>Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
+<code>zotero-mcp-server</code> 0.18.1 was a compromised PyPI release whose payload ran on <code>zotero-mcp
+serve</code>, not at install (<a href="https://osv.dev/vulnerability/MAL-2026-21771">MAL-2026-21771</a>); until
+0.19.3 that launch started unchecked. Airlock reads the command through <code>env</code> (its
+assignments, <code>-i</code>, <code>-u</code>, <code>-P</code>, <code>-C</code>, <code>-S</code>), <code>sudo</code>, <code>doas</code>, <code>timeout</code>, <code>nice</code>, <code>nohup</code>,
+<code>setsid</code> and <code>stdbuf</code>, with the <code>PATH</code>, <code>PYTHONPATH</code> and working directory the command will
+see. It finds the program and follows its symlinks (a pipx or <code>uv tool</code> link in
+<code>~/.local/bin</code>), and takes the name and version from every <code>*.dist-info</code> (or <code>*.egg-info</code>)
+whose file list names it, in the <code>site-packages</code> or <code>dist-packages</code> of the interpreter its
+first line names (pip's Windows <code>.exe</code> launcher included) and of the prefix it sits in, so a
+shell script or compiled program a wheel installs is found too. It reads <code>python -m &lt;module&gt;</code>
+(the interpreter's site, <code>PYTHONPATH</code> and the user site), <code>uv run &lt;command&gt;</code> (the project's
+<code>.venv</code>), and for npm a file under <code>node_modules</code> (a global bin link, or <code>node &lt;file&gt;</code>), by
+the <code>package.json</code> of every package from the outermost <code>node_modules</code> down to the file. Every
+owner it finds is judged, and the launch is refused if any is refused; when a distribution's
+metadata names it differently from its folder, both names are judged. It reads files only:
+it imports nothing, starts nothing and asks no registry.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>$ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>airlock run: the server command is refused (deny_known_malicious_version): zotero-mcp-server==0.18.1 (installed at /home/me/.local/share/pipx/venvs/zotero-mcp-server/bin/zotero-mcp) is listed as malware (MAL-2026-21771)
+</code></pre></div>
+<ul>
+<li>The version is checked against the same malware lists and OSV malware lookup as a fetched
+  one, with no release-age check: the install already happened, and a legitimate update a day
+  old must not stop a launch. The advisory check (<code>vulnerable_versions</code>) is not applied to an
+  installed command.</li>
+<li>What it recognises but cannot read is an unknown status, never a clean one: a dist-info
+  whose file list is missing or unreadable, a version that cannot be read, or an option
+  <code>env</code>, <code>sudo</code>, <code>node</code>, <code>python</code> or <code>uv run</code> does not have before the command. The binding's
+  <code>unknown_malware_status</code> decides (a logged note under <code>allow</code>, the default;
+  <code>deny_malware_status_unknown</code> under <code>deny</code>).</li>
+<li>A plain script no package owns (<code>python3 server.py</code>, <code>node server.js</code>) is not checked. Nor
+  are a Debian <code>.egg-info</code> with no file list (dpkg owns those files), a Windows <code>.cmd</code> npm
+  shim, <code>node -r &lt;module&gt;</code>, or <code>python -m</code> inside <code>sh -c</code>.</li>
 </ul>
 <h2 id="exit-codes">Exit codes<a class="headerlink" href="#exit-codes" title="Permanent link">&para;</a></h2>
 <table>
