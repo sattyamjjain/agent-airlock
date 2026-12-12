@@ -100,10 +100,12 @@ catalog and the tests stay in lockstep.
 | [CVE-2026-6980](#cve-2026-6980) | GitPilot-MCP repo_path injection | — | — |
 | [CVE-2026-75062](#cve-2026-75062) | Google langfun lf.query evaluates model-generated Python unsandboxed | 9.2 (CRITICAL) — CWE-95, CWE-1188 | Partial |
 | [CVE-2026-75130](#cve-2026-75130) | Upstash Context7 "ContextCrush" MCP instruction injection | 9.0 (Critical, CVSS v3.1; NVD also records 6.4 Medium under v4.0) | Strongest |
+| [CVE-2026-77383](#cve-2026-77383) | mcp-ssh-manager splices ssh_db_* tool arguments into a shell command | 8.7 (HIGH) — CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N, CWE-78 | Partial |
 | [CVE-2026-77521](#cve-2026-77521) | MaxKB SandboxShellBackend exposes an unapproved `execute` shell tool | 10.0 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H | Partial |
 | [CVE-2026-78575](#cve-2026-78575) | IBM Langflow MCP stdio server config takes unvalidated command-line arguments | 8.8 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H, CWE-78 | Partial |
 | [CVE-2026-79538](#cve-2026-79538) | MetaMCP inspector proxy spawns the stdio command its query string names | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-94 | Partial |
 | [CVE-2026-79748](#cve-2026-79748) | MCPHub server-config endpoints spawn attacker-supplied stdio commands | 9.9 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H, CWE-862 | Partial |
+| [CVE-2026-85620](#cve-2026-85620) | Postgres MCP Pro restricted mode reads files through a FROM-clause function | 8.6 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N, CWE-863 (CVSS 4.0: 9.2 CRITICAL) | Partial |
 | [CVE-2026-90898](#cve-2026-90898) | Bifrost MCP client registration spawns an unauthenticated stdio command | 9.8 (CRITICAL) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H, CWE-284 + CWE-306 | Partial |
 
 ## Covered inside umbrella modules
@@ -1049,17 +1051,22 @@ SQLite data, bypassing read-only mode and write approval." Fixed in 0.28.0.
 **Airlock mitigation**
 
 **In scope:** a stacked SQL statement carried in the ``table_name`` argument of an MCP
-tool, the "carried in an argument" shape of ``docs/cve-triage.md``. agent-airlock has no
-SQL parser, so the defence is the strict-validation contract, the CVE-2025-68144 and
-CVE-2026-105793 primitive: a tool that declares its identifier argument as a constrained
-type, here ``Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")]``,
-has every payload in the fixture refused under ``@Airlock`` as ``validation_error``
-before the tool runs, while ``users`` is admitted. No guard and no preset.
+tool, the "carried in an argument" shape of ``docs/cve-triage.md``. Two defences refuse
+it. The strict-validation contract, the CVE-2025-68144 and CVE-2026-105793 primitive: a
+tool that declares its identifier argument as a constrained type, here
+``Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")]``, has
+every payload in the fixture refused under ``@Airlock`` as ``validation_error`` before
+the tool runs, while ``users`` is admitted. And
+:class:`~agent_airlock.mcp_spec.readonly_sql_guard.ReadOnlySQLGuard` (0.10.34), a
+stdlib SQL tokenizer rather than a parser, reads ``table_name`` as an identifier field
+and refuses every payload as ``DENY_NOT_AN_IDENTIFIER`` even when the tool declares
+``table_name: str`` (``TestTheReadOnlySQLGuardReadsTheBareString``). No preset.
 
-**Not covered.** A tool that declares ``table_name: str`` gets no protection: there is
-no SQL grammar here, and the payload passes strict validation as the string it is
-(``TestABareStrIsOutOfReach``). The declared shape is the tool author's, and it refuses
-legal SQLite names outside it, such as ``order items``. **Out of scope:** the read-only
+**Not covered.** A tool that declares ``table_name: str`` and binds no
+``ReadOnlySQLGuard`` gets no protection: the payload passes strict validation as the
+string it is (``TestABareStrIsOutOfReach``). The declared shape is the tool author's,
+and it refuses legal SQLite names outside it, such as ``order items``; the guard admits
+those only in a name's quotes. **Out of scope:** the read-only
 mode and write approval the stacked statement bypasses are Tabularis's own server logic,
 and the quoting of the ``PRAGMA`` argument is upstream's to fix, which 0.28.0 does.
 Triage: #393.
@@ -2351,6 +2358,42 @@ which is the seam this library exists to cover.
 
 <a id="cve-2026-75130"></a>
 
+### CVE-2026-77383
+
+**mcp-ssh-manager splices ssh_db_* tool arguments into a shell command**
+
+- **CVSS:** 8.7 (HIGH) — CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N, CWE-78
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-77383](https://nvd.nist.gov/vuln/detail/CVE-2026-77383)
+- **Advisory:** [https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-4jx9-2fwj-pg4j](https://github.com/bvisible/mcp-ssh-manager/security/advisories/GHSA-4jx9-2fwj-pg4j)
+- **Regression test:** [`tests/cves/test_cve_2026_77383_mcp_ssh_manager_db.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_77383_mcp_ssh_manager_db.py)
+
+**Vulnerability**
+
+mcp-ssh-manager before 3.6.7: the builders in ``src/database-manager.js`` interpolate the
+``ssh_db_list`` / ``dump`` / ``import`` / ``query`` tools' arguments (``database``,
+``tables``, ``collection``, ``outputFile``, ``inputFile``, ``dbUser``, ``dbPassword``,
+``dbHost``) into a string that ``ssh.execCommand`` runs through the remote login shell:
+bare, inside double quotes, or (the password) inside single quotes. ``ssh_db_list`` is
+classified read-only, so it runs in the readonly and restricted modes too. The 3.6.5
+fix covered only ``ssh_db_query``'s query text; 3.6.7 single-quotes every value with
+``shellQuote()``. The backup builders were a separate advisory (GHSA-qwwm-vrm9-4mw8).
+
+**Airlock mitigation**
+
+The command is carried in the tool-call arguments, and
+:class:`~agent_airlock.tool_arg_sink_guard.ToolArgSinkGuard` refuses every escape the
+advisory lists (``$(...)``, backticks, ``;``, ``|``, ``&&``, and a newline) in the
+arguments the operator names, at step 2.75; the bare ``> file`` redirect only when
+``>`` is added to ``extra_metachars``. Partial, because a space in a bare position, or a
+closing ``'`` in the password, adds options to the database client (CWE-88) with no
+shell syntax for the guard to read, and some client options write files or run client
+commands. A tool that declares a name shape refuses that (``TestAnAddedClientOption``).
+The tools declare ``dbPort`` a number, which strict validation enforces. A
+second-defence fixture against an existing guard, not a new guard.
+
+<a id="cve-2026-77383"></a>
+
 ### CVE-2026-77521
 
 **MaxKB SandboxShellBackend exposes an unapproved `execute` shell tool**
@@ -2544,6 +2587,43 @@ split, the primitive decides whether a second-defence test is worth adding.
 This is that case, written down.
 
 <a id="cve-2026-79748"></a>
+
+### CVE-2026-85620
+
+**Postgres MCP Pro restricted mode reads files through a FROM-clause function**
+
+- **CVSS:** 8.6 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N, CWE-863 (CVSS 4.0: 9.2 CRITICAL)
+- **Airlock fit:** partial
+- **NVD:** [https://nvd.nist.gov/vuln/detail/CVE-2026-85620](https://nvd.nist.gov/vuln/detail/CVE-2026-85620)
+- **Advisory:** [https://www.vulncheck.com/advisories/postgres-mcp-pro-0.3.0-restricted-mode-bypass-via-from-clause-function](https://www.vulncheck.com/advisories/postgres-mcp-pro-0.3.0-restricted-mode-bypass-via-from-clause-function)
+- **Regression test:** [`tests/cves/test_cve_2026_85620_postgres_mcp_from_clause.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_85620_postgres_mcp_from_clause.py)
+
+**Vulnerability**
+
+Postgres MCP Pro 0.3.0, ``--access-mode=restricted``: ``SafeSqlDriver`` checks the
+``execute_sql`` tool's ``sql`` against an allowlist of AST node types and function names,
+but the name check runs only on ``FuncCall`` nodes. A function in a ``FROM`` clause
+parses as a ``RangeFunction``, an allowed node type whose inner call the walk never
+reached, so ``SELECT * FROM pg_read_file('/etc/passwd')`` returns the file while
+``SELECT pg_read_file(...)`` is refused. The read-only transaction does not stop a read.
+The reporter names ``pg_read_binary_file`` and ``pg_ls_dir`` too. The fix (PR #200,
+commit 9b89026e) was merged on 2026-11-25, but no release carried it when this row was
+added: PyPI's newest postgres-mcp was still 0.3.0 on 2026-12-12.
+
+**Airlock mitigation**
+
+The SQL is the tool-call argument ``sql``, and
+:class:`~agent_airlock.mcp_spec.readonly_sql_guard.ReadOnlySQLGuard` refuses the
+file-reading functions by name wherever they stand: in a ``FROM`` clause, ``ROWS FROM``,
+``LATERAL`` or a CTE, schema-qualified, double-quoted, upper case, or with a comment
+before the parenthesis; a ``U&"..."`` name it cannot decode is refused as uninspectable.
+Partial, because the guard's list is a short deny list where ``SafeSqlDriver`` is an
+allowlist: a function it does not name passes, so a database role without
+``pg_read_server_files`` stays the control, as the reporter advised. The restricted mode
+itself is the server's. A second-defence fixture against an existing guard, not a new
+guard.
+
+<a id="cve-2026-85620"></a>
 
 ### CVE-2026-90898
 
