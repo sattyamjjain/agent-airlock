@@ -27,7 +27,7 @@ the correction for each.
 One factual sentence, reused verbatim across every list that takes a free-form bullet:
 
 > **agent-airlock**: in-process least-privilege decorator for AI tool calls;
-> strict argument validation, PII masking, per-CVE presets, 16,510 tests.
+> strict argument validation, PII masking, per-CVE presets, 17,216 tests.
 
 The longer form, for lists that take a sentence or two:
 
@@ -38,8 +38,8 @@ The longer form, for lists that take a sentence or two:
 
 > [!NOTE]
 > **Refresh the test count** to the current README **TEST-BADGE** value at the
-> moment you submit each PR (badge is regenerated every release). As of v0.19.0
-> it is **16,510**.
+> moment you submit each PR (badge is regenerated every release). As of v0.19.2
+> it is **17,216**.
 
 ## PyPI description (already on-message)
 

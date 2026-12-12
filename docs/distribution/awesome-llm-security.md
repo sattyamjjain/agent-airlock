@@ -12,7 +12,7 @@
   as it ships, so the line needs replacing before anyone reviews it. The replacement line and
   the comment to post are in [`submissions.md`](submissions.md#corca-aiawesome-llm-security-240).
 - **Test count:** this list's format has no room for one. If a later list does, use the
-  README TEST-BADGE value at submission time (v0.19.0 = 16,510).
+  README TEST-BADGE value at submission time (v0.19.2 = 17,216).
 
 ## Entry (the list's own format: name, colon, description, stars badge)
 

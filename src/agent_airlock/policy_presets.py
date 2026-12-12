@@ -430,6 +430,10 @@ _OIDC_GUARD_ARGS = (
     "refuse_non_registry_sources",
     "refuse_non_registry_dependencies",
     "allowed_source_hosts",
+    "advisory_lookup",
+    "vulnerable_versions",
+    "vulnerable_min_severity",
+    "vulnerable_allow",
 )
 
 #: The ``readonly_sql_tool_args_2026_125322_defaults`` keys its ``ReadOnlySQLGuard`` is built
@@ -3114,8 +3118,11 @@ def code_sandbox_bridge_defaults(
     (``generate_prefab_ui``, ``run_python``, ``execute_python``,
     ``execute_code``, ``code_interpreter``, ``run_code``). **Every bridge group
     denies** — the Pyodide-to-JS proxy (``from js import`` / ``import js`` /
-    ``js.Deno`` / ``pyodide.ffi`` / ``pyodide.code``), the Deno host API calls,
-    and the Node ``child_process`` bridges — because legitimate code sent to a
+    ``js.Deno`` / ``pyodide.ffi`` / ``pyodide.code`` and those modules imported by
+    name), the ``Deno`` namespace used as anything but a read-only member (since
+    0.19.1 every other member is refused, not a list of them), and the Node bridges
+    (``child_process`` and the other host-reaching built-ins, ``process.binding``,
+    ``process.dlopen``, the module loader by any other handle) — because legitimate code sent to a
     generative-UI tool is Python and Prefab components only: the sandbox ships
     the standard library plus the UI package and nothing reaches ``js``, so a
     ``js`` import in that argument is an escape, not a feature.
@@ -3402,6 +3409,29 @@ def _warn_malware_lookup_off(why: str) -> None:
     )
 
 
+#: Whether this process has logged that the preset built no advisory lookup (0.19.3): once.
+_advisory_lookup_off_warned = False
+
+
+def _warn_advisory_lookup_off(why: str) -> None:
+    """Log, once per process, that ``vulnerable_versions`` is on but no advisory lookup was
+    built, so the preset returns it ``"off"``."""
+    global _advisory_lookup_off_warned
+    if _advisory_lookup_off_warned:
+        return
+    _advisory_lookup_off_warned = True
+    logger.warning(
+        "oidc_publish_window_advisory_lookup_off",
+        reason=why,
+        hint=(
+            "the advisory lookup reads the answers of the OSV malware lookup the preset "
+            "builds with malware_lookup='osv'; build the guard with "
+            "advisory_lookup=osv_advisory_lookup() to use it with your own lookups, or pass "
+            "vulnerable_versions='off' to say so"
+        ),
+    )
+
+
 #: Whether this process has logged that the preset left the dependency check off (0.19.0).
 _dependency_check_off_warned = False
 
@@ -3453,6 +3483,9 @@ def npm_oidc_publish_window_guard_defaults(
     refuse_non_registry_sources: bool = True,
     refuse_non_registry_dependencies: bool = True,
     allowed_source_hosts: frozenset[str] = frozenset(),
+    vulnerable_versions: Literal["off", "warn", "deny"] = "warn",
+    vulnerable_min_severity: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"] = "HIGH",
+    vulnerable_allow: frozenset[str] = frozenset(),
 ) -> PresetBundle:
     """Recommended config for the TanStack 2026-05-11 OIDC publish-window guard.
 
@@ -3512,6 +3545,18 @@ def npm_oidc_publish_window_guard_defaults(
     own ``release_time_lookup`` (a mirror) gets no OSV lookup unless it passes one too. Build
     the guard from all of them.
 
+    The same OSV answer lists the version's other advisories, which the malware lookup drops:
+    ``@circleci/mcp-server-circleci`` 0.19.1 has GHSA-xv5j-cwgj-22r4 (CVE-2026-95858,
+    CRITICAL), fixed in 0.19.2, and was admitted with no note. So since 0.19.3 the preset
+    also builds :func:`agent_airlock.mcp_spec.malware_lookup.osv_advisory_lookup` on the
+    malware lookup's answers (no second request), and the guard notes each advisory at or
+    above ``vulnerable_min_severity`` (``vulnerable_versions="warn"``, the default), or
+    refuses the version under ``"deny"``. An advisory with no severity, or an answer OSV
+    could not give, is noted and never refuses. The advisory lookup is built only beside the
+    ``"osv"`` malware lookup; with ``malware_lookup="off"`` or a callable there is none, and
+    ``vulnerable_versions`` comes back ``"off"`` (logged once as
+    ``oidc_publish_window_advisory_lookup_off`` unless the malware lookup was turned off).
+
     Since 0.19.0 the preset also refuses what installs from outside a registry, which no
     list, release age or malware lookup can judge: a spec or ``version`` that is a URL off the
     npm registry, a git spec (``git+``, ``git://``, ``github:``, ``gitlab:``, ``bitbucket:``,
@@ -3547,6 +3592,10 @@ def npm_oidc_publish_window_guard_defaults(
             refuse_non_registry_sources=cfg["refuse_non_registry_sources"],
             refuse_non_registry_dependencies=cfg["refuse_non_registry_dependencies"],
             allowed_source_hosts=cfg["allowed_source_hosts"],
+            advisory_lookup=cfg["advisory_lookup"],
+            vulnerable_versions=cfg["vulnerable_versions"],
+            vulnerable_min_severity=cfg["vulnerable_min_severity"],
+            vulnerable_allow=cfg["vulnerable_allow"],
             rescope_allow=frozenset({"@yourco/md-doc-mcp"}),  # only if you publish one
         )
 
@@ -3595,21 +3644,37 @@ def npm_oidc_publish_window_guard_defaults(
             (``min_release_age_hours=None``, or a lookup of your own).
         allowed_source_hosts: Passed back for the guard: hosts a source or dependency may
             come from, such as your own git server.
+        vulnerable_versions: ``"warn"`` (the default) notes a version with a published
+            advisory at or above ``vulnerable_min_severity``, ``"deny"`` refuses it
+            (``DENY_KNOWN_VULNERABLE_VERSION``), ``"off"`` does not ask. ``"warn"`` comes
+            back ``"off"`` when the preset built no advisory lookup; ``"deny"`` then raises.
+            With the check off, the guard refuses a ``vulnerable_min_severity`` other than
+            ``"HIGH"`` or a ``vulnerable_allow``, since neither would do anything.
+        vulnerable_min_severity: Passed back for the guard: the lowest severity that counts,
+            ``"LOW"``, ``"MODERATE"``, ``"HIGH"`` (the default) or ``"CRITICAL"``.
+        vulnerable_allow: Passed back for the guard: advisories you have accepted, as a
+            package name or ``name@version``.
 
     Raises:
         TypeError: ``min_release_age_hours`` is not an int, ``release_time_lookup`` is
             not callable, ``unknown_release_age`` or ``unknown_malware_status`` is not a
             string, ``release_age_allow`` or ``allowed_source_hosts`` is not a frozenset of
-            strings, ``malware_lookup`` is neither ``"osv"``, ``"off"`` nor callable, or a
-            ``refuse_non_registry_*`` flag is not a bool.
-        ValueError: ``min_release_age_hours`` is negative, or ``unknown_release_age`` or
-            ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``.
+            strings, ``malware_lookup`` is neither ``"osv"``, ``"off"`` nor callable, a
+            ``refuse_non_registry_*`` flag is not a bool, ``vulnerable_versions`` or
+            ``vulnerable_min_severity`` is not a string, or ``vulnerable_allow`` is not a
+            frozenset of strings.
+        ValueError: ``min_release_age_hours`` is negative, ``unknown_release_age`` or
+            ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``,
+            ``vulnerable_versions`` or ``vulnerable_min_severity`` is not one of its
+            values, or ``vulnerable_versions="deny"`` is given where the preset builds no
+            advisory lookup.
 
     Primary sources:
       https://github.com/advisories/GHSA-g7cv-rxg3-hmpx
       https://github.com/advisories/GHSA-m5xq-h2p4-962g (rescoped MCP malware names)
       https://github.com/advisories/GHSA-h82f-cjm4-g22r (the release-age check)
       https://osv.dev/vulnerability/MAL-2026-21078 (the malware lookup)
+      https://nvd.nist.gov/vuln/detail/CVE-2026-95858 (the advisory check)
       https://osv.dev/vulnerability/MAL-2026-21623 (a git dependency)
       https://osv.dev/vulnerability/MAL-2026-21564 (a URL dependency)
       https://osv.dev/vulnerability/MAL-2026-21130 (a URL dependency)
@@ -3624,7 +3689,13 @@ def npm_oidc_publish_window_guard_defaults(
         load_malware_blast_snapshot,
         rescoped_name_index,
     )
-    from .mcp_spec.malware_lookup import osv_malware_lookup
+    from .mcp_spec.malware_lookup import (
+        SEVERITY_ORDER,
+        AdvisoryLookup,
+        osv_advisory_lookup,
+        osv_malware_lookup,
+        shares_osv_answers,
+    )
     from .mcp_spec.oidc_publish_window_guard import load_blast_list_from_2026_05_11
     from .mcp_spec.release_age import RegistryLookup, registry_release_time_lookup
 
@@ -3682,6 +3753,21 @@ def npm_oidc_publish_window_guard_defaults(
         raise ValueError(
             f"unknown_malware_status must be 'allow' or 'deny'; got {unknown_malware_status!r}"
         )
+    for label, setting, choices in (
+        ("vulnerable_versions", vulnerable_versions, ("off", "warn", "deny")),
+        ("vulnerable_min_severity", vulnerable_min_severity, SEVERITY_ORDER),
+    ):
+        if not isinstance(setting, str):
+            raise TypeError(f"{label} must be one of {choices}; got {type(setting).__name__}")
+        if setting not in choices:
+            raise ValueError(f"{label} must be one of {choices}; got {setting!r}")
+    if not isinstance(vulnerable_allow, frozenset):
+        raise TypeError(
+            f"vulnerable_allow must be a frozenset[str]; got {type(vulnerable_allow).__name__}"
+        )
+    for allowed in vulnerable_allow:
+        if not isinstance(allowed, str):
+            raise TypeError(f"vulnerable_allow members must be str; got {allowed!r}")
     min_release_age = (
         timedelta(hours=min_release_age_hours) if min_release_age_hours is not None else None
     )
@@ -3696,6 +3782,24 @@ def npm_oidc_publish_window_guard_defaults(
         # caller with their own lookup (a private mirror) sends no package name to OSV.
         _warn_malware_lookup_off(
             "release_time_lookup was given" if lookup is not None else "min_release_age_hours=None"
+        )
+    # The advisory check reads the "osv" malware lookup's own answers, so it never sends a
+    # request the malware lookup would not (0.19.3).
+    advisories: AdvisoryLookup | None = None
+    if vulnerable_versions != "off" and malware_lookup == "osv" and shares_osv_answers(online):
+        advisories = osv_advisory_lookup(sharing=online)
+    if vulnerable_versions == "deny" and advisories is None:
+        # An explicit deny the preset cannot serve is refused, not dropped to "off".
+        raise ValueError(
+            "vulnerable_versions='deny' needs the advisory lookup, which the preset builds only "
+            "beside its own OSV malware lookup (malware_lookup='osv' with the registry lookup "
+            "it builds); build the guard with advisory_lookup=osv_advisory_lookup() instead"
+        )
+    if vulnerable_versions == "warn" and advisories is None and malware_lookup != "off":
+        _warn_advisory_lookup_off(
+            "malware_lookup was given as a callable"
+            if callable(malware_lookup)
+            else "the preset built no OSV malware lookup"
         )
     reads_dependencies = refuse_non_registry_dependencies and isinstance(lookup, RegistryLookup)
     if refuse_non_registry_dependencies and not reads_dependencies:
@@ -3733,6 +3837,10 @@ def npm_oidc_publish_window_guard_defaults(
         "refuse_non_registry_sources": refuse_non_registry_sources,
         "refuse_non_registry_dependencies": reads_dependencies,
         "allowed_source_hosts": hosts,
+        "advisory_lookup": advisories,
+        "vulnerable_versions": "off" if advisories is None else vulnerable_versions,
+        "vulnerable_min_severity": vulnerable_min_severity,
+        "vulnerable_allow": vulnerable_allow,
     }
     from .mcp_spec.oidc_publish_window_guard import OIDCPublishWindowGuard
 

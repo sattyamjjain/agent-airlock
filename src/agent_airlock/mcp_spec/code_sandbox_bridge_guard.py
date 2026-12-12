@@ -20,31 +20,86 @@ version detection of the vulnerable package is not this library's job.
 What it matches (any string argument, at any depth)
 ---------------------------------------------------
 - **Pyodide-to-JS bridge**: ``from js import``, ``import js``, ``pyodide.ffi``,
-  ``pyodide.code``, ``js.Deno`` — the proxy a Pyodide program uses to reach the
-  host JS runtime.
-- **Deno host API**: ``Deno.`` followed by a filesystem, process or network
-  call (``writeTextFile``, ``writeFile``, ``readTextFile``, ``readFile``,
-  ``open``, ``remove``, ``mkdir``, ``Command``, ``run``, ``env``, ``connect``,
-  ``listen``).
-- **Node bridge**: ``process.binding(``, ``require("child_process")``,
-  ``import("child_process")``, ``node:child_process`` — the equivalent escape
-  on a Node-hosted sandbox.
+  ``pyodide.code``, ``pyodide.__dict__``, ``from pyodide import ffi`` / ``code`` / ``*``,
+  ``pyodide_js``, ``js.Deno``, ``from js.<name> import``, ``import os, js`` and
+  ``import os . path, js`` (however many modules come first), those module names (plain
+  ``pyodide`` too) passed to ``__import__``, ``importlib.import_module``, ``find_spec`` or
+  ``sys.modules``, and ``pyodide`` under another name (``import pyodide as p``,
+  ``p = pyodide``, ``getattr(pyodide, 'code')``) — the proxy a Pyodide program uses to
+  reach the host JS runtime.
+- **Deno host API**: the ``Deno`` namespace used as anything but a read-only member.
+  ``Deno.version``, ``Deno.build``, ``Deno.errors``, ``Deno.inspect`` and
+  ``Deno.noColor`` pass; every other member is refused, ``Sync`` and ``Tls`` variants,
+  ``dlopen``, ``serve``, ``kill`` and members added in later Deno releases included, as is
+  a computed member (``Deno[name]``), the namespace passed on as a value
+  (``const D = Deno``, ``f(Deno)``, ``{d: Deno}``, ``return Deno``,
+  ``globalThis.Deno``) and the string ``"Deno"`` as an index or call argument
+  (``globalThis["Deno"]``), TypeScript's non-null ``Deno!.`` and ``Deno!["..."]`` (any
+  number of ``!``) and its ``<any>Deno`` cast included, comments beside the name skipped
+  where it sits. A member reached across whitespace (``Deno. readTextFileSync``) is
+  refused when code follows it, or when it is lowercase and no word follows it on its
+  line, as in a sentence; a capitalised word with nothing after it (``Built on Deno.
+  Version``) reads as the next sentence. ``typeof Deno`` and the word in prose pass.
+- **Node bridge**: ``process.binding``, ``process._linkedBinding``, ``process.dlopen``
+  and ``process.getBuiltinModule`` (called or not, ``?.`` or computed), and any Node
+  built-in that reaches
+  the host (``child_process``, ``fs``, ``net``, ``http``, ``vm``, ``worker_threads`` and
+  the rest of ``_NODE_HOST_MODULES``, with or without ``node:``) named in ``require``,
+  ``require?.``, ``_load(...)`` on any receiver, a dynamic ``import()``, a static
+  ``import`` or ``export ... from``, in any of JavaScript's three quote styles, an
+  argument in parentheses (``require(('fs'))``) included; the name ``child_process`` in
+  any quoted string; the Node-only modules ``node -e`` and the REPL predefine as globals,
+  by their host members (``child_process.execSync``, ``worker_threads.Worker``,
+  ``trace_events.createTracing``, ``dgram.createSocket``, ``wasi.WASI``,
+  ``tty.WriteStream``), a quoted index (``child_process['execSync']``) or a binding
+  (``const cp = child_process``, ``} = child_process``); and the module loader reached
+  another way (``createRequire``, ``process.mainModule``, ``require.main``,
+  ``require.cache``, ``require`` or ``_load`` through ``bind``, ``call`` or ``apply``,
+  ``require[...]``, ``Module._load`` and ``['_load']``, ``module.constructor``,
+  ``module.__proto__``, ``module.require``, ``getPrototypeOf(module)``, ``} = module``,
+  ``require`` handed on as a value before any operator or the line's end).
 - Operator-supplied ``extra_bridges`` (each matched as a literal substring).
+
+Each value is read as written, NFKC-folded (Python folds identifiers so), with a
+backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decoded
+(JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
+and ``\\N{...}``, up to three rounds) and comments removed several ways: block comments
+first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
+that keeps strings, template literals and regular-expression literals whole (so a ``//``
+inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
+comments too; a refusal on any reading refuses the value, and every reading 0.19.1 made is
+still made. Mapping
+keys, the argument names included, are read too, and an argument of a type the guard cannot
+read as source is refused.
 
 Honest scope
 ------------
 A **syntax-shape screen**, like :class:`EvalRCEGuard`. It catches the disclosed
-class and the obvious spellings. It does not catch a bridge assembled at run
-time *inside* the sandbox (``getattr(__import__(chr(106)+'s'), 'Deno')``,
-a name built from pieces, a base64 blob decoded and exec'd): a string the guard
-cannot see through is not a string it can screen. The real fix is to upgrade the
-sandbox runtime so the host API is not reachable and its permissions are
-revoked before untrusted code runs (CVE-2026-120338 was fixed that way). Pair
-this guard with ``AirlockConfig(startup_hook_check="warn")`` (the default since
+class and the obvious spellings. It does not catch a bridge assembled at run time
+*inside* the sandbox (``getattr(__import__(chr(106)+'s'), 'Deno')``,
+``globalThis['De' + 'no']``, a name built from pieces, a base64 blob decoded and
+exec'd): a string the guard cannot see through is not a string it can screen. Web APIs
+every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide's
+``pyfetch`` are not bridges by this definition; the sandbox's own network permission
+governs them. Because the ``Deno`` rule refuses by default, a comment or string in a code
+argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
+(``# runtimes: Node, Deno``, ``"(Deno)"``) is refused too; the preset scopes the guard to
+code-execution tools, where that is rare. ``node -e`` and the Node REPL also predefine
+``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
+``cluster``, ``inspector`` and ``repl`` as globals (``fs.readFileSync(...)`` with no
+``require``), and the guard does not refuse those names: they are everyday names in Python
+code. A deployment that runs JavaScript that way can add them through ``extra_bridges``
+(``"fs."``, a substring, so ``myfs.`` matches too). The bare names ``child_process``,
+``worker_threads``, ``trace_events``, ``dgram``, ``wasi`` and ``tty`` are Python names too
+(dramatiq's ``worker_threads=4``, a ``child_process`` loop variable), so only their host
+members and bindings are refused, and ``_load`` reached by a route no string shows
+(``module.children[0].constructor``, a name built at run time) is outside this screen. The
+real fix is to upgrade the sandbox runtime so the host API is not reachable and its
+permissions are revoked before untrusted code runs (CVE-2026-120338 was fixed that way).
+Pair this guard with ``AirlockConfig(startup_hook_check="warn")`` (the default since
 V0.10.36) so a persistence file written through some other path is caught at the next
-process start, and
-with the default :class:`SafePath` deny list, which now refuses ``.pth`` writes
-into site directories.
+process start, and with the default :class:`SafePath` deny list, which now refuses
+``.pth`` writes into site directories.
 
 Why structural (no SDK import)
 ------------------------------
@@ -62,10 +117,15 @@ from __future__ import annotations
 import enum
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections import UserString
+from collections.abc import Iterator, Mapping, Sequence, Set, ValuesView
 from dataclasses import dataclass
-from typing import Any
+from datetime import date, time, timedelta
+from numbers import Number
+from pathlib import PurePath
+from typing import Any, Protocol
 
+from .._arg_walk import object_fields
 from .._log import structlog
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.code_sandbox_bridge_guard")
@@ -80,62 +140,866 @@ class BridgeGroup(str, enum.Enum):
     EXTRA = "extra"
 
 
-#: Deno host-API members that read/write the filesystem, spawn a process, read
-#: the environment, or open the network. ``Deno.<member>`` of one of these is a
-#: host reach-out from inside the sandbox.
-_DENO_MEMBERS: tuple[str, ...] = (
-    "writeTextFile",
-    "writeFile",
-    "readTextFile",
-    "readFile",
-    "open",
-    "remove",
-    "mkdir",
-    "Command",
-    "run",
-    "env",
-    "connect",
-    "listen",
+#: Members of the ``Deno`` global a sandboxed program may read: the runtime's version and
+#: build information, its error classes and its value formatting. None of them reaches the
+#: host's files, processes, environment, native code or network. Every other member is
+#: refused (0.19.1): the 2026-12-12 red-team seed walked past a list of the members to
+#: refuse with ``readTextFileSync``, ``connectTls`` and ``readDir``, and ``dlopen``,
+#: ``serve``, ``kill`` and ``stat`` were never on it.
+_DENO_READ_ONLY_MEMBERS: frozenset[str] = frozenset(
+    {"build", "errors", "inspect", "noColor", "version"}
+)
+
+#: JavaScript keywords after which the next word is an expression: ``return Deno`` hands
+#: the namespace on as a value. ``typeof`` is left out on purpose, since ``typeof Deno``
+#: only asks whether the runtime is Deno.
+_EXPRESSION_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "await",
+        "case",
+        "default",
+        "delete",
+        "do",
+        "else",
+        "extends",
+        "in",
+        "instanceof",
+        "new",
+        "of",
+        "return",
+        "throw",
+        "void",
+        "yield",
+    }
+)
+
+#: A character before ``Deno`` (whitespace skipped) that makes it a value in an
+#: expression: an assignment or destructuring (``=``), a call argument, array, object or
+#: grouping (``( [ { , :``), a ternary or logical operand (``? | &``) and a member of
+#: another object (``globalThis.Deno``, ``...Deno``). ``=>`` (an arrow body) counts too.
+_VALUE_CONTEXT = frozenset("=([{,:?|&.")
+
+_DENO_WORD = re.compile(r"(?<![\w$])Deno(?![\w$])")
+# TypeScript's non-null assertion may sit between the name and the dot or bracket
+# (``Deno!.readTextFileSync``, ``Deno!["run"]``), as many times as the writer likes
+# (``Deno!!!!!!!!!.run``, 2026-12-12 seed 1 review): ``!`` never starts ``!=`` there.
+# ``!`` and whitespace never overlap, so a long run is read in linear time.
+_DENO_DOT = re.compile(r"\s*(?:!\s*)*(?:\?\.|\.)(\s*)((?:[^\W\d]|\$)[\w$]*)")
+_DENO_INDEX = re.compile(r"\s*(?:!\s*)*(?:\?\.\s*)?\[")
+#: Code after a member: a call, a member, an index, a tagged template, a type argument,
+#: ``;``, ``)``, ``=`` or ``?`` (0.19.1's set, kept whole: the review's capitalised-word
+#: allowance may admit only what 0.19.1 admitted), or TypeScript's ``!`` before a call,
+#: member or index.
+_CODE_AFTER_MEMBER = re.compile(r"\s*(?:[(.\[`<;)=?]|!+\s*[(.\[])")
+
+
+class _DenoReach:
+    """Find the ``Deno`` namespace used as anything but a read-only member or a word.
+
+    Refused: ``Deno.<member>`` or ``Deno?.<member>`` for a member not in
+    :data:`_DENO_READ_ONLY_MEMBERS` (whitespace allowed around the dot), any computed
+    member (``Deno[...]``), ``Deno`` used as a value (``const D = Deno``,
+    ``f(Deno)``, ``{a: Deno}``, ``...Deno``, ``return Deno``, ``globalThis.Deno``) and
+    the string ``"Deno"`` as an index or as an argument after an object
+    (``globalThis["Deno"]``, ``Reflect.get(globalThis, 'Deno')``). Admitted: a read-only
+    member, ``typeof Deno``, the word followed by another word on its line
+    (``Node, Deno and Bun``, ``It runs on Node. Deno is faster``) and a quoted name that
+    is not an index (``'Deno Industries'``, ``print('Deno')``, ``['Node', 'Deno']``).
+    One pass over the text, each match judged from the characters around it.
+    """
+
+    def search(self, text: str, /) -> bool:
+        for match in _DENO_WORD.finditer(text):
+            # Judged once per line-end rule (:data:`_LINE_RULES`); either finding a reach
+            # refuses, so the JavaScript rule only adds to what 0.19.1's LF rule refused.
+            if any(
+                self._reaches(text, match.start(), match.end(), line_end, terminators)
+                for line_end, terminators in _LINE_RULES
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _reaches(
+        text: str, start: int, end: int, line_end: re.Pattern[str], terminators: str
+    ) -> bool:
+        # Comments next to the name are skipped here, where the guard knows it is in code:
+        # removing comments from the whole text is fooled by a ``//`` or ``/*`` inside a
+        # string earlier on (``"http://a"; D = /**/Deno``).
+        after = _after_comments(text, end, line_end)
+        if after < 0:
+            return True  # a comment after the name that never ends within reach
+        for at in (end, after) if after != end else (end,):
+            dot = _DENO_DOT.match(text, at)
+            if dot is not None:
+                gap, member = dot.group(1), dot.group(2)
+                if member in _DENO_READ_ONLY_MEMBERS:
+                    return False
+                # Across whitespace (``Deno. readTextFileSync``) the member is code when
+                # code follows it (a call, member or index), and a member in lower case is
+                # code unless a word follows it on its line (``on Deno. it runs``): what
+                # follows code may be nothing at all, a newline, ``!(`` or ``<T>(``
+                # (2026-12-12 seed 1). A capitalised word with no code after it starts a
+                # sentence (``Built on Deno. Version: 2``, seed 1 review) and is judged
+                # below as ``Deno`` itself is, so ``const C = Deno. Command`` stays a value.
+                if not gap or _CODE_AFTER_MEMBER.match(text, dot.end()):
+                    return True
+                if not member[0].isupper() and not _prose_follows(
+                    text, dot.end(), _MEMBER_SUFFIX_WORDS
+                ):
+                    return True
+            if _DENO_INDEX.match(text, at):
+                return True
+        before = _previous_visible(text, start)
+        if before >= 0 and _hands_on(text, before, end):
+            return True
+        return any(
+            above >= 0 and _hands_on(text, above, end)
+            for above in _comment_lead_ins(text, start, before, line_end, terminators)
+        )
+
+
+def _hands_on(text: str, before: int, end: int) -> bool:
+    """Whether the character at ``before`` makes the ``Deno`` ending at ``end`` a value."""
+    char = text[before]
+    if char in "'\"`":
+        return _quoted_name_reaches(text, before, end)
+    if char in _VALUE_CONTEXT:
+        return not _prose_follows(text, end)
+    if char == ">":
+        if before > 0 and text[before - 1] == "-":
+            return False  # Python's ``-> Deno`` return annotation
+        if before > 0 and text[before - 1] != "=" and _markup_follows(text, end):
+            return False  # ``<b>Deno</b>``
+        # ``=> Deno`` (an arrow body) and TypeScript's ``<any>Deno``.
+        return not _prose_follows(text, end)
+    if char == "/" and before > 0 and text[before - 1] == "*":
+        # A block comment whose start the guard did not find within reach.
+        return not _prose_follows(text, end)
+    if char.isalnum() or char in "_$":
+        word_start = before
+        while word_start > 0 and (text[word_start - 1].isalnum() or text[word_start - 1] in "_$"):
+            word_start -= 1
+        if text[word_start : before + 1] in _EXPRESSION_KEYWORDS:
+            return not _prose_follows(text, end)
+    return False
+
+
+def _markup_follows(text: str, end: int) -> bool:
+    index = end
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    return text.startswith("<", index)
+
+
+#: How far a comment next to ``Deno`` is followed (0.19.1 review). A comment that does
+#: not end within this many characters is read as hiding a reach: the bound keeps a long
+#: run of ``Deno/*`` linear.
+_COMMENT_SPAN = 4096
+
+
+def _after_comments(text: str, index: int, line_end_rule: re.Pattern[str]) -> int:
+    """The index after the whitespace and comments at ``index``, or -1 when a comment
+    there does not end within :data:`_COMMENT_SPAN` characters. A ``//`` comment ends at
+    the first match of ``line_end_rule``."""
+    length = len(text)
+    while True:
+        while index < length and text[index].isspace():
+            index += 1
+        if text.startswith("/*", index):
+            close = text.find("*/", index + 2, index + 2 + _COMMENT_SPAN)
+            if close < 0:
+                return -1
+            index = close + 2
+        elif text.startswith("//", index):
+            line_end = line_end_rule.search(text, index, index + _COMMENT_SPAN)
+            if line_end is None:
+                return length if length - index <= _COMMENT_SPAN else -1
+            index = line_end.start()
+        else:
+            return index
+
+
+def _comment_lead_ins(
+    text: str, start: int, before: int, line_end: re.Pattern[str], terminators: str
+) -> Iterator[int]:
+    """When ``Deno`` starts its line, the last visible character before each ``//`` on the
+    line above (-1 where there is none): ``const D = // why`` then ``Deno`` on the next line
+    hands the namespace on. Every ``//`` is tried, since the first may sit inside a string
+    (``"a//b"; const D = // c``, 2026-12-12 seed 1 review: taking only the first let that
+    past), and the whole line is read. Each line is read for at most one ``Deno`` that
+    starts the next one, so the text is read in linear time."""
+    if before < 0 or line_end.search(text, before, start) is None:
+        return
+    line_start = before
+    while line_start > 0 and text[line_start - 1] not in terminators:
+        line_start -= 1
+    comment = text.find("//", line_start, before + 1)
+    while comment >= 0:
+        yield _previous_visible(text, comment)
+        comment = text.find("//", comment + 2, before + 1)
+
+
+def _quoted_name_reaches(text: str, quote: int, end: int) -> bool:
+    """Whether a quoted ``'Deno'`` names the global: an index (``globalThis['Deno']``) or
+    an argument after an object (``Reflect.get(globalThis, 'Deno')``). A list of names
+    (``['Node', 'Deno']``) or a printed word (``print('Deno')``) does not."""
+    if not text.startswith(text[quote], end):
+        return False  # the word inside a longer string: 'Deno Industries'
+    opener = _previous_visible(text, quote)
+    if opener < 0 or text[opener] not in "[,":
+        return False
+    owner = _previous_visible(text, opener)
+    if owner < 0:
+        return False
+    if text[opener] == "[":
+        return text[owner].isalnum() or text[owner] in "_$)].?!"
+    return text[owner].isalnum() or text[owner] in "_$)]!"
+
+
+#: Words that keep ``Deno`` a value when they follow it: TypeScript's ``(Deno as any)``.
+_VALUE_SUFFIX_WORDS: frozenset[str] = frozenset({"as", "satisfies"})
+#: The same after a member reached across whitespace, plus the operators that take it as
+#: an operand (``Deno. run instanceof Function``, seed 1 review).
+_MEMBER_SUFFIX_WORDS: frozenset[str] = _VALUE_SUFFIX_WORDS | {"in", "instanceof"}
+
+
+def _prose_follows(text: str, end: int, operators: frozenset[str] = _VALUE_SUFFIX_WORDS) -> bool:
+    """Whether a word follows ``Deno`` on the same line (``Node, Deno and Bun``), which
+    no expression that hands the namespace on allows, TypeScript's ``as`` and
+    ``satisfies`` aside. A line break, a comment, punctuation or the end of the text
+    after it leaves ``Deno`` the value (``const D = Deno`` then a newline)."""
+    index = end
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    word_end = index
+    while word_end < len(text) and (text[word_end].isalnum() or text[word_end] in "_$"):
+        word_end += 1
+    if word_end == index or not text[index].isalpha():
+        return False
+    return text[index:word_end] not in operators
+
+
+def _previous_visible(text: str, index: int) -> int:
+    """The index of the last character before ``index`` that is not whitespace or inside
+    a ``/* */`` comment, or -1. A ``*/`` whose ``/*`` is not within
+    :data:`_COMMENT_SPAN` characters is returned as its ``/``."""
+    index -= 1
+    while index >= 0:
+        if text[index].isspace():
+            index -= 1
+        elif text[index] == "/" and index > 0 and text[index - 1] == "*":
+            opener = text.rfind("/*", max(0, index - 1 - _COMMENT_SPAN), index - 1)
+            if opener < 0:
+                return index
+            index = opener - 1
+        else:
+            return index
+    return -1
+
+
+#: Node built-in modules that reach the host: processes, files, the network, native code,
+#: the module loader and the inspector, tracing (``trace_events`` writes trace files) and
+#: terminals (``tty`` opens a file descriptor by number). Pure-computation modules
+#: (``path``, ``util``, ``crypto``, ``events``) are not listed. ``node:test`` (its runner
+#: starts processes) exists only with the prefix, so it is matched only so.
+_NODE_HOST_MODULES: tuple[str, ...] = (
+    "child_process",
+    "cluster",
+    "dgram",
+    "dns",
+    "fs",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "module",
+    "net",
+    "os",
+    "process",
+    "repl",
+    "sqlite",
+    "tls",
+    "trace_events",
+    "tty",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+)
+_NODE_MODULE = r"(?:(?:node:)?(?:" + "|".join(_NODE_HOST_MODULES) + r")(?:/promises)?|node:test)"
+#: Built-in modules that ``node -e`` and the REPL also predefine as globals, so they reach
+#: the host with no ``require`` (``child_process.execSync(...)``, 2026-12-12 seed 1), each
+#: with the members that reach it. A Python program may name a variable ``child_process``,
+#: ``dgram`` or ``worker_threads`` (dramatiq's ``Worker(broker, worker_threads=4)``, seed 1
+#: review), so the name alone is not refused: a host member, a quoted index and the module
+#: handed on by a JavaScript declaration or destructuring are. ``fs``, ``os``, ``net``,
+#: ``http`` and the rest are left to ``extra_bridges`` (module docstring).
+_NODE_GLOBAL_MEMBERS: dict[str, str] = {
+    "child_process": "exec|execSync|execFile|execFileSync|spawn|spawnSync|fork"
+    "|ChildProcess|_forkChild",
+    "worker_threads": "Worker",
+    "trace_events": "createTracing",
+    "dgram": "createSocket|Socket",
+    "wasi": "WASI",
+    "tty": "ReadStream|WriteStream",
+}
+_NODE_GLOBAL = r"(?:" + "|".join(_NODE_GLOBAL_MEMBERS) + r")"
+_NODE_GLOBAL_USE = (
+    r"(?<![\w$.])(?:"
+    + "|".join(
+        name + r"\s*(?:\?\.|\.)\s*(?:" + members + r")"
+        for name, members in _NODE_GLOBAL_MEMBERS.items()
+    )
+    + r")(?![\w$])"
+    r"|(?<![\w$.])" + _NODE_GLOBAL + r"\s*(?:\?\.\s*)?\[\s*['\"`]"
+    r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
+    + _NODE_GLOBAL
+    + r"[ \t]*(?:[;,\n\r\u2028\u2029]|\Z)"
 )
 
 
-def _deno_member_pattern() -> re.Pattern[str]:
-    """``Deno.<member>`` with a word boundary and optional whitespace before ``(``.
-
-    The member list is alternated; the trailing ``\\b`` rejects a longer
-    identifier (``Deno.runner`` does not match ``run``), and the optional
-    ``\\s*`` before ``(`` is tolerated but not required so a bare
-    ``Deno.env`` property access still matches.
-    """
-    members = "|".join(re.escape(m) for m in _DENO_MEMBERS)
-    return re.compile(rf"\bDeno\.(?:{members})\b\s*\(?")
+# One quote of any JavaScript string style, closed by the same quote (template literals
+# included: ``require(`child_process`)`` was the 2026-12-12 seed's way past ``['"]``).
+def _quoted(body: str) -> str:
+    return r"""(['"`])""" + body + r"\1"
 
 
-#: Ordered (label, group, pattern). Priority runs top to bottom so the most
+# ``require(``, ``require?.(``, ``require.call(null, `` and ``require.apply(null, [``. No
+# two whitespace runs meet, so a long run of spaces is read in linear time.
+# ``<anything>._load(`` with a host module named is the loader itself, however the
+# ``Module`` class was reached (``Object.getPrototypeOf(module).constructor``, 2026-12-12
+# seed 1); a name built at run time is outside the guard (module docstring).
+# An argument may sit in any number of parentheses or one array (``require(('fs'))``,
+# ``_load(['fs'])``, seed 1 review).
+_LOAD_CALL = r"\b_load\s*(?:\?\.\s*)?\(\s*(?:[(\[]\s*)*"
+_REQUIRE = (
+    r"\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?"
+    r"(?:[(\[]\s*)*"
+)
+# Dynamic ``import(``, static ``import ... from`` / ``export ... from`` and a bare
+# ``import '...'``.
+_IMPORT = r"(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s*(?=['\"`]))"
+# ``pyodide`` itself by name too: ``__import__('pyodide').code`` (seed 1 review).
+_PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide(?:\.ffi|\.code)?)"
+# Node's module loader reached some other way than ``require("name")`` (0.19.1 review):
+# ``createRequire``, ``process.mainModule`` / ``require.main``, ``Module._load``,
+# ``module.constructor`` (the ``Module`` class in CommonJS) and the other ways to the class
+# that name no module (``module['constructor']``, ``Object.getPrototypeOf(module)``,
+# ``module.__proto__``, ``require.cache``), ``module.require``, ``require`` or ``_load``
+# through ``bind``, ``call`` or ``apply`` (whatever the first argument: ``require.call({},
+# 'fs')``, 2026-12-12 seed 1 review), a computed member of either, ``'_load'`` as an index
+# or an argument (``M['_load']``, ``Reflect.get(M, '_load')``) and ``require`` handed on as
+# a value (``const r = require``, ``f(require)``, ``require || 0``, ``{require}``, a CRLF
+# after it), after which any call loads a module. Late in the table, so a
+# ``require("fs")`` keeps its own label.
+_NODE_LOADER = (
+    r"\bcreateRequire\b|\bmainModule\b|\brequire\s*(?:\?\.|\.)\s*(?:main|cache)\b"
+    r"|\b(?:Module|constructor)\s*(?:\?\.|\.)\s*_load\b"
+    r"|(?<![\w$.])module\s*(?:(?:\?\.|\.)\s*(?:constructor|__proto__|require)\b"
+    r"|(?:\?\.\s*)?\[\s*['\"`](?:constructor|__proto__|require)['\"`])"
+    r"|\bgetPrototypeOf\s*\(\s*module\b|\}\s*=\s*module\b(?!\s*(?:\?\.|\.|\[))"
+    r"|\b(?:require|_load)\s*(?:\??\.\s*(?:bind|call|apply)\b|(?:\?\.\s*)?\[)"
+    r"|[\[,]\s*(['\"`])_load\1"
+    r"|(?:[=(,:\[?|&>{]|\breturn)\s*require(?![\w$])[ \t]*(?![ \t.(\[`=:\w$]|\?\.)"
+    r"|\?\s*require[ \t]*:"
+)
+
+
+def _process_member(names: str) -> str:
+    """``process.<name>``, ``process?.<name>`` or ``process["<name>"]`` for one of
+    ``names``, called or not: ``process.binding?.(``, ``process['getBuiltinModule'](``
+    and a ``.call`` / ``.bind`` of the member reach the same function."""
+    return (
+        r"\bprocess\s*(?:(?:\?\.|\.)\s*(?:" + names + r")\b"
+        r"|(?:\?\.\s*)?\[\s*['\"`](?:" + names + r")['\"`])"
+    )
+
+
+def _loggable(text: str) -> str:
+    """``text`` with any lone surrogate escaped: a JSON key such as ``"code\\udfff"``
+    decodes to one, and a logger that writes UTF-8 strictly would raise on it."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+class _Matcher(Protocol):
+    def search(self, string: str, /) -> object: ...
+
+
+_FROM_PYODIDE = re.compile(r"\bfrom\s+pyodide\s+import\s*")
+# An unparenthesised list ends at LF, ``;`` or ``#``. Python also ends a line at CR, but
+# 0.19.1 read through one and the wider read can only add refusals (a differential against
+# 0.19.1 found ``import x`` CR ``ffi`` admitted with CR as an end).
+_STATEMENT_END = re.compile(r"[\n;#]")
+# A ``#`` comment inside a parenthesised list runs to LF: U+2028 ends no Python line, and
+# CR is read through for the same reason as above.
+_COMMENT_END = re.compile(r"\n")
+# ``from pyodide import *`` binds ``ffi`` and ``code`` too (they are in its ``__all__``).
+_FFI_OR_CODE = re.compile(r"\b(?:ffi|code)\b|\*")
+_PAREN_STOP = re.compile(r"[)#]")
+
+
+class _FromPyodideImport:
+    """``from pyodide import ...`` naming ``ffi``, ``code`` or ``*``, however long the list
+    (2026-12-12 seed 1 review: a bound of 200 characters let a longer list past). Every
+    ``from pyodide import`` is tried, one inside another's list included, and each list is
+    read to the further of its closing ``)`` and the end of its line (0.19.1 read a
+    parenthesised list both ways; a differential against it found each narrower read
+    admitting what it refused). The next name, the next statement end and the closing
+    ``)`` are each found by a pointer that only moves forward, so the text is read in
+    linear time."""
+
+    def search(self, text: str, /) -> bool:
+        length = len(text)
+        name: re.Match[str] | None = None
+        names_left = True
+        statement_end = -1
+        paren_end = -1
+        position = 0
+        while (opener := _FROM_PYODIDE.search(text, position)) is not None:
+            body_start = opener.end()
+            if statement_end < body_start:
+                stop = _STATEMENT_END.search(text, body_start)
+                statement_end = stop.start() if stop is not None else length
+            body_end = statement_end
+            if text.startswith("(", body_start):
+                # A list opened inside an earlier one that is still open closes where that
+                # one does: its part before that ``)`` was read with the earlier list.
+                if paren_end <= body_start:
+                    paren_end = _paren_end(text, body_start + 1)
+                body_end = max(body_end, paren_end)
+            if names_left and (name is None or name.start() < body_start):
+                name = _FFI_OR_CODE.search(text, body_start)
+                names_left = name is not None
+            if name is not None and name.start() < body_end:
+                return True
+            position = body_start
+        return False
+
+
+def _paren_end(text: str, index: int) -> int:
+    """The ``)`` that closes a parenthesised import list, past any ``#`` comment (a ``)``
+    inside one does not close it, seed 1 review), or the end of the text."""
+    while (stop := _PAREN_STOP.search(text, index)) is not None:
+        if stop.group() == ")":
+            return stop.start()
+        line_end = _COMMENT_END.search(text, stop.end())
+        if line_end is None:
+            break
+        index = line_end.end()
+    return len(text)
+
+
+_PYODIDE_WORD = re.compile(r"(?<![\w.])pyodide(?!\w)")
+_PYODIDE_MEMBER = re.compile(r"\s*\.\s*(\w+)")
+_ALIAS = re.compile(r"\s+as\b")
+_IMPORT_STATEMENT = re.compile(r"[ \t]*(?:import|from)\b")
+_PYODIDE_BRIDGE_MEMBERS = frozenset({"ffi", "code", "__dict__"})
+
+
+class _PyodideReach:
+    """The ``pyodide`` module under another name, where ``ffi`` and ``code`` are a member
+    away (seed 1 review: ``import pyodide as p`` then ``p.code.run_js``): ``pyodide as``
+    on an import line, ``pyodide.__dict__`` and the module handed on as a value (``p =
+    pyodide``, ``getattr(pyodide, ...)``, ``vars(pyodide)``), judged as ``Deno`` is.
+    Admitted: ``import pyodide``, ``import sys, pyodide``, ``pyodide.http``, and the word
+    in a sentence (``# we use pyodide as the runtime``). Each line is read once for the import test, so the text is read in linear
+    time."""
+
+    def search(self, text: str, /) -> bool:
+        line_end = -1
+        importing = False
+        for match in _PYODIDE_WORD.finditer(text):
+            start, end = match.start(), match.end()
+            member = _PYODIDE_MEMBER.match(text, end)
+            if member is not None:
+                if member.group(1) in _PYODIDE_BRIDGE_MEMBERS:
+                    return True
+                continue
+            if start > line_end:
+                line_start = start
+                while line_start > 0 and text[line_start - 1] not in _LINE_TERMINATORS:
+                    line_start -= 1
+                found = _LINE_END.search(text, end)
+                line_end = found.start() if found is not None else len(text)
+                importing = _IMPORT_STATEMENT.match(text, line_start) is not None
+            if importing:
+                if _ALIAS.match(text, end):
+                    return True  # ``import pyodide as p``, ``import sys, pyodide as p``
+            elif self._handed_on(text, start, end):
+                return True
+        return False
+
+    @staticmethod
+    def _handed_on(text: str, start: int, end: int) -> bool:
+        before = _previous_visible(text, start)
+        if before < 0:
+            return False
+        char = text[before]
+        if char in "=([{,:":
+            return not _prose_follows(text, end)
+        word_start = before
+        while word_start > 0 and (text[word_start - 1].isalnum() or text[word_start - 1] == "_"):
+            word_start -= 1
+        if text[word_start : before + 1] in {"return", "yield", "lambda"}:
+            return not _prose_follows(text, end)
+        return False
+
+
+#: Ordered (label, group, matcher). Priority runs top to bottom so the most
 #: specific primitive is the one reported: ``js.Deno`` before ``import js`` for
 #: a string that contains both, and the Pyodide-JS proxy before the bare
 #: ``Deno.*`` call it leads into.
-def _build_primitives() -> tuple[tuple[str, BridgeGroup, re.Pattern[str]], ...]:
+def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
     return (
-        ("js.Deno", BridgeGroup.PYODIDE_JS, re.compile(r"\bjs\.Deno\b")),
-        ("from js import", BridgeGroup.PYODIDE_JS, re.compile(r"\bfrom\s+js\s+import\b")),
-        ("import js", BridgeGroup.PYODIDE_JS, re.compile(r"\bimport\s+js\b")),
-        ("pyodide.ffi", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\.ffi\b")),
-        ("pyodide.code", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\.code\b")),
-        ("Deno host API", BridgeGroup.DENO_API, _deno_member_pattern()),
-        ("process.binding", BridgeGroup.NODE_BRIDGE, re.compile(r"\bprocess\.binding\s*\(")),
+        ("js.Deno", BridgeGroup.PYODIDE_JS, re.compile(r"\bjs\s*\.\s*Deno\b")),
+        (
+            "from js import",
+            BridgeGroup.PYODIDE_JS,
+            # ``from js.globalThis import Deno`` too: Pyodide imports a JS object's member.
+            re.compile(r"\bfrom\s+js(?:\s+import\b|\s*\.)"),
+        ),
+        (
+            "import js",
+            BridgeGroup.PYODIDE_JS,
+            # Any number of modules before ``js`` (2026-12-12 seed 1: the 33rd got past a
+            # bound of 32), dotted with or without spaces (``os . path``, seed 1 review).
+            # Each item ends at a comma, so a long list is read once.
+            re.compile(r"\bimport\s+(?:\w+(?:\s*\.\s*\w+)*(?:\s+as\s+\w+)?\s*,\s*)*js\b"),
+        ),
+        ("pyodide.ffi", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\s*\.\s*ffi\b")),
+        ("pyodide.code", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\s*\.\s*code\b")),
+        ("from pyodide import", BridgeGroup.PYODIDE_JS, _FromPyodideImport()),
+        ("pyodide_js", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide_js\b")),
+        ("pyodide handed on", BridgeGroup.PYODIDE_JS, _PyodideReach()),
+        (
+            "import by name",
+            BridgeGroup.PYODIDE_JS,
+            re.compile(
+                r"(?:\b(?:__import__|import_module|find_spec)\s*\(\s*(?:name\s*=\s*)?"
+                r"|\bmodules\s*(?:\[|\.\s*get\s*\()\s*)"
+                r"""(['"])""" + _PYODIDE_MODULES + r"\1"
+            ),
+        ),
+        ("Deno host API", BridgeGroup.DENO_API, _DenoReach()),
+        (
+            "process.binding",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_process_member(r"binding|_linkedBinding")),
+        ),
+        (
+            "process native load",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_process_member(r"dlopen|getBuiltinModule")),
+        ),
         (
             "require(child_process)",
             BridgeGroup.NODE_BRIDGE,
-            re.compile(r"""\brequire\s*\(\s*['"]child_process['"]"""),
+            re.compile(_REQUIRE + _quoted(r"(?:node:)?child_process")),
         ),
         (
             "import(child_process)",
             BridgeGroup.NODE_BRIDGE,
-            re.compile(r"""\bimport\s*\(\s*['"]child_process['"]"""),
+            re.compile(_IMPORT + _quoted(r"(?:node:)?child_process")),
         ),
         ("node:child_process", BridgeGroup.NODE_BRIDGE, re.compile(r"node:child_process")),
+        (
+            "child_process named",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_quoted(r"(?:node:)?child_process")),
+        ),
+        (
+            "require(node host module)",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_REQUIRE + _quoted(_NODE_MODULE)),
+        ),
+        (
+            "import of node host module",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_IMPORT + _quoted(_NODE_MODULE)),
+        ),
+        ("node module loader", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_LOADER)),
+        # After the loader, so ``Module._load("net")`` keeps that label.
+        (
+            "_load(node host module)",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_LOAD_CALL + _quoted(_NODE_MODULE)),
+        ),
+        ("node global", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_GLOBAL_USE)),
     )
+
+
+# Other ways the same text reads (0.19.1). JavaScript decodes ``\u0044eno``,
+# ``\u{44}eno``, ``\x44`` and ``\D`` (an identity escape) in names and strings, Python
+# ``\104``, ``\U00000044`` and ``\N{LATIN CAPITAL LETTER D}`` in strings, and each is
+# decoded again in case the program decodes and runs it; a comment may sit between any two
+# tokens (``Deno/**/.readTextFile``, ``= // x`` newline ``Deno``), so each value is also
+# read with those escapes decoded and with comments removed; the comment-free reading also
+# joins a backslash-newline, a line continuation in Python code and in JavaScript strings
+# (``import os, \`` newline ``js``). Each extra reading can only add a refusal.
+_ESCAPE = re.compile(
+    r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})"
+    r"|\\N\{([^{}\n]{1,100})\}|\\([0-7]{1,3})|\\([A-Za-z_$])"
+)
+#: Escape letters left as they are: control characters, and the escapes above when their
+#: digits are missing.
+_KEPT_ESCAPES = frozenset("bfnrtvuxUN")
+#: Rounds of decoding: code a program decodes and then runs (``eval("\\\\u0044eno...")``)
+#: is escaped twice.
+_DECODE_ROUNDS = 3
+_BLOCK_COMMENT = re.compile(r"/\*[\s\S]*?(?:\*/|\Z)")
+# JavaScript ends a line, and so a ``//`` comment, at LF, CR, U+2028 and U+2029, and Python
+# at LF and CR; a backslash before any of them continues a JavaScript string, and before
+# CR or LF a Python line (2026-12-12 seed 1 review: ``import \`` CR ``js`` and
+# ``require('child_\`` CR ``process')`` ran).
+_LINE_COMMENT = re.compile(r"//[^\n\r\u2028\u2029]*")
+_LF_LINE_COMMENT = re.compile(r"//[^\n]*")
+_LINE_JOIN = re.compile(r"\\(?:\r\n|[\n\r\u2028\u2029])")
+# 0.19.1's join, kept as a reading of its own: joining a lone CR too can glue a word onto
+# ``Deno`` that the LF-only join left apart (``e\`` CR ``Deno.\`` LF ``d``).
+_LF_JOIN = re.compile(r"\\\r?\n")
+_LINE_END = re.compile(r"[\n\r\u2028\u2029]")
+_LINE_TERMINATORS = "\n\r\u2028\u2029"
+#: The line ends ``_DenoReach`` tries in turn: JavaScript's four, then LF alone (0.19.1's
+#: rule). ``// a`` U+2028 ``/* b`` is two lines to JavaScript and one to 0.19.1, and
+#: each reading can find a reach the other misses.
+_LINE_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_LINE_END, _LINE_TERMINATORS),
+    (re.compile(r"\n"), "\n"),
+)
+
+
+def _decode_escape(match: re.Match[str]) -> str:
+    hex_digits = match.group(1) or match.group(2) or match.group(3) or match.group(4)
+    if hex_digits:
+        code = int(hex_digits, 16)
+        return chr(code) if code <= 0x10FFFF else match.group(0)
+    if match.group(5) is not None:
+        try:
+            return unicodedata.lookup(match.group(5))
+        except KeyError:
+            return match.group(0)
+    if match.group(6) is not None:
+        return chr(int(match.group(6), 8))
+    letter = match.group(7)
+    return match.group(0) if letter in _KEPT_ESCAPES else letter
+
+
+def _decoded(text: str) -> list[str]:
+    """``text`` after each round of escape decoding, until a round changes nothing."""
+    rounds = []
+    for _ in range(_DECODE_ROUNDS):
+        decoded = _ESCAPE.sub(_decode_escape, text)
+        if decoded == text:
+            break
+        rounds.append(decoded)
+        text = decoded
+    return rounds
+
+
+def _readings(value: str) -> tuple[str, ...]:
+    """The text as written, NFKC-folded, escape-decoded and with comments removed (and
+    backslash-newlines joined)."""
+    texts: dict[str, None] = {}
+    for base in (value, unicodedata.normalize("NFKC", value)):
+        # A backslash-newline is joined both before comments are removed (a string that
+        # holds ``//`` earlier on the line) and after (a comment that hides the join).
+        for joined in dict.fromkeys((base, _LF_JOIN.sub("", base), _LINE_JOIN.sub("", base))):
+            for text in (joined, *_decoded(joined)):
+                for bare in _without_comments(text):
+                    texts.setdefault(bare, None)
+                    texts.setdefault(_LF_JOIN.sub("", bare), None)
+                    texts.setdefault(_LINE_JOIN.sub("", bare), None)
+    return tuple(texts)
+
+
+def _without_comments(text: str) -> tuple[str, ...]:
+    """``text`` as written and with its comments removed five ways: block comments first
+    and line comments first (each fooled by a ``//`` or ``/*`` inside a string, and by a
+    ``/*`` inside the other kind of comment: 2026-12-12 seed 1 review), 0.19.1's reading
+    (block comments, then ``//`` to the next LF only, so every reading 0.19.1 refused on is
+    still read), and by a reader that skips strings as JavaScript does, once reading a
+    ``/`` where an operand may start as a regular expression and once never (the two
+    disagree only where the guard cannot tell division from a regular expression without
+    parsing)."""
+    if "/" not in text and "-->" not in text and "<!--" not in text:
+        return (text,)
+    without_blocks = _BLOCK_COMMENT.sub(" ", text)
+    return (
+        text,
+        _LINE_COMMENT.sub("", without_blocks),
+        _LF_LINE_COMMENT.sub("", without_blocks),
+        _BLOCK_COMMENT.sub(" ", _LINE_COMMENT.sub("", text)),
+        _JsReader(text, regex_literals=True).code(),
+        _JsReader(text, regex_literals=False).code(),
+    )
+
+
+# A JavaScript reader that removes comments and keeps strings, for the readings above. It
+# follows strings, template literals (``${...}`` nesting included), ``//`` and ``/* */``
+# comments and Annex B's HTML-like ``<!--`` and line-leading ``-->`` comments. A ``/`` that
+# starts neither comment starts a regular expression after an operator, an opening
+# bracket, a keyword such as ``return``, a ``}`` or the ``)`` of an ``if`` / ``while`` /
+# ``for`` / ``with`` condition, and is division anywhere else. Each step moves forward, and
+# once a regular expression fails to parse on a line every later ``/`` on it is division
+# (an unclosed ``[`` class is otherwise read to the line's end again at each ``/``), so the
+# text is read once.
+# ``<`` and ``-`` stand for the whole ``<!--`` and ``-->`` (JavaScript has no other HTML-like
+# comment marks, Annex B.1.1), matched where those start.
+_JS_STOP = re.compile(r"""['"`/{}()\n\r  ]|<(?=!--)|-(?=->)""")
+_JS_STRING = {
+    "'": re.compile(r"(?:[^'\\\n\r  ]|\\[\s\S])*'?"),
+    '"': re.compile(r'(?:[^"\\\n\r  ]|\\[\s\S])*"?'),
+}
+_JS_TEMPLATE = re.compile(r"(?:[^`\\$]|\\[\s\S]|\$(?!\{))*(`|\$\{)?")
+_JS_REGEX_BODY = re.compile(r"(?:[^\\/\[\n\r  ]|\\.|\[(?:[^\]\\\n\r]|\\.)*\])+/")
+_JS_REGEX_AFTER = frozenset("(,=:[!&|?{};+-*%<>~^")
+_JS_REGEX_KEYWORDS = frozenset(
+    {
+        "return",
+        "typeof",
+        "instanceof",
+        "in",
+        "of",
+        "new",
+        "delete",
+        "void",
+        "throw",
+        "case",
+        "do",
+        "else",
+        "yield",
+        "await",
+    }
+)
+_JS_CONTROL_KEYWORDS = frozenset({"if", "while", "for", "with"})
+
+
+class _JsReader:
+    def __init__(self, text: str, *, regex_literals: bool) -> None:
+        self.text = text
+        self.regex_literals = regex_literals
+        self.out: list[str] = []
+        self.pos = 0
+        self.last = -1  # the last character of code that is not whitespace
+        self.last_closed_control = False
+        self.line_has_code = False
+        self.templates: list[int] = []  # brace depth inside each open ``${``
+        self.parens: list[bool] = []  # whether each open ``(`` is a control condition
+        self.no_regex_before = 0  # where a failed regular expression's line ends
+
+    def code(self) -> str:
+        text = self.text
+        while self.pos < len(text):
+            stop = _JS_STOP.search(text, self.pos)
+            end = stop.start() if stop is not None else len(text)
+            self._plain(end)
+            if stop is None:
+                break
+            self._token(stop.group())
+        return "".join(self.out)
+
+    def _plain(self, end: int) -> None:
+        chunk = self.text[self.pos : end]
+        self.out.append(chunk)
+        kept = chunk.rstrip()
+        if kept:
+            self.last = self.pos + len(kept) - 1
+            self.line_has_code = True
+        self.pos = end
+
+    def _emit(self, end: int, *, significant: bool = True) -> None:
+        self.out.append(self.text[self.pos : end])
+        if significant:
+            self.last = end - 1
+            self.line_has_code = True
+        self.pos = end
+
+    def _token(self, mark: str) -> None:
+        if mark in "\n\r  ":
+            self.line_has_code = False
+            self._emit(self.pos + 1, significant=False)
+        elif mark in _JS_STRING:
+            string = _JS_STRING[mark].match(self.text, self.pos + 1)
+            assert string is not None  # nosec B101 - the pattern matches the empty string
+            self._emit(string.end())
+        elif mark == "`":
+            self._template(self.pos + 1)
+        elif mark in "{}()":
+            self._bracket(mark)
+        elif mark == "/":
+            self._slash()
+        elif mark == "<" or not self.line_has_code:
+            self._skip_line()  # ``<!--`` anywhere, ``-->`` first on its line
+        else:
+            self._emit(self.pos + 3)  # a ``-->`` after code: the three characters
+
+    def _template(self, start: int) -> None:
+        match = _JS_TEMPLATE.match(self.text, start)
+        assert match is not None  # nosec B101 - the pattern matches the empty string
+        if match.group(1) == "${":
+            self.templates.append(0)
+        self._emit(match.end())
+
+    def _bracket(self, mark: str) -> None:
+        if mark == "{" and self.templates:
+            self.templates[-1] += 1
+        elif mark == "}" and self.templates:
+            if self.templates[-1] == 0:
+                self.templates.pop()
+                self._template(self.pos + 1)
+                return
+            self.templates[-1] -= 1
+        elif mark == "(":
+            self.parens.append(self._word_before() in _JS_CONTROL_KEYWORDS)
+        elif mark == ")":
+            closed_control = self.parens.pop() if self.parens else False
+            self._emit(self.pos + 1)
+            self.last_closed_control = closed_control
+            return
+        self._emit(self.pos + 1)
+
+    def _slash(self) -> None:
+        text, pos = self.text, self.pos
+        if text.startswith("//", pos):
+            line_end = _LINE_END.search(text, pos)
+            self.pos = line_end.start() if line_end is not None else len(text)
+        elif text.startswith("/*", pos):
+            close = text.find("*/", pos + 2)
+            end = len(text) if close < 0 else close + 2
+            self.out.append("\n" if _LINE_END.search(text, pos, end) else " ")
+            self.pos = end
+        elif pos >= self.no_regex_before and self._regex_may_start():
+            body = _JS_REGEX_BODY.match(text, pos + 1)
+            if body is None:
+                line_end = _LINE_END.search(text, pos)
+                self.no_regex_before = line_end.start() if line_end is not None else len(text)
+            self._emit(body.end() if body is not None else pos + 1)
+        else:
+            self._emit(pos + 1)
+
+    def _skip_line(self) -> None:
+        line_end = _LINE_END.search(self.text, self.pos)
+        self.pos = line_end.start() if line_end is not None else len(self.text)
+
+    def _regex_may_start(self) -> bool:
+        if not self.regex_literals:
+            return False
+        if self.last < 0:
+            return True
+        char = self.text[self.last]
+        if char == ")":
+            return self.last_closed_control
+        if char == "}" or char in _JS_REGEX_AFTER:
+            return True
+        return self._word_before() in _JS_REGEX_KEYWORDS
+
+    def _word_before(self) -> str:
+        end = self.last + 1
+        start = end
+        while start > 0 and (self.text[start - 1].isalnum() or self.text[start - 1] in "_$"):
+            start -= 1
+        return self.text[start:end]
 
 
 #: Nesting deeper than this is refused rather than walked. A guard that stopped
@@ -197,7 +1061,7 @@ class CodeSandboxBridgeGuard:
             )
         if not all(isinstance(b, str) for b in extra_bridges):
             raise TypeError("extra_bridges entries must be str")
-        self._primitives: tuple[tuple[str, BridgeGroup, re.Pattern[str]], ...] = _build_primitives()
+        self._primitives: tuple[tuple[str, BridgeGroup, _Matcher], ...] = _build_primitives()
         # Operator-supplied bridges are matched as literal substrings, appended
         # in sorted order so a refusal is deterministic.
         self._extra: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
@@ -227,6 +1091,11 @@ class CodeSandboxBridgeGuard:
             return decision or self._allow("no sandbox host-bridge pattern matched")
 
         top = frozenset({id(args)})
+        # The argument names are keys too: a server that takes free-form arguments can
+        # hand one to the sandbox as easily as a value.
+        decision = self._scan_value("keys", list(args), depth=1, ancestors=top)
+        if decision is not None:
+            return decision
         for key, value in args.items():
             decision = self._scan_value(str(key), value, depth=1, ancestors=top)
             if decision is not None:
@@ -237,8 +1106,8 @@ class CodeSandboxBridgeGuard:
         self, field: str, value: Any, *, depth: int, ancestors: frozenset[int]
     ) -> CodeSandboxBridgeDecision | None:
         """Scan a str/bytes value or walk a container; ``None`` when nothing fires."""
-        if isinstance(value, str):
-            return self._inspect_value(field=field, value=value)
+        if isinstance(value, (str, UserString)):
+            return self._inspect_value(field=field, value=str(value))
         if isinstance(value, (bytes, bytearray, memoryview)):
             try:
                 text = bytes(value).decode("utf-8")
@@ -246,12 +1115,21 @@ class CodeSandboxBridgeGuard:
                 return self._deny_uninspectable(field, "is bytes that are not valid UTF-8")
             return self._inspect_value(field=field, value=text)
         children: list[tuple[str, Any]]
-        if isinstance(value, Mapping):
-            children = [(f"{field}.{key}", item) for key, item in value.items()]
-        elif isinstance(value, (list, tuple, set, frozenset)):
+        named = value if isinstance(value, Mapping) else object_fields(value)
+        if named is not None:
+            # A mapping key can carry source text too (a code cell keyed by its code).
+            children = [(f"{field}.keys", list(named))]
+            children += [(f"{field}.{key}", item) for key, item in named.items()]
+        elif isinstance(value, (Sequence, Set, ValuesView)):
             children = [(f"{field}[{idx}]", item) for idx, item in enumerate(value)]
+        elif isinstance(value, PurePath):
+            return self._inspect_value(field=field, value=str(value))
+        elif value is None or isinstance(value, (Number, date, time, timedelta)):
+            return None  # numbers, booleans, dates and None carry no source text
         else:
-            return None  # numbers, booleans, None and other objects carry no source text
+            return self._deny_uninspectable(
+                field, f"holds a {type(value).__name__}, which the guard cannot read as source"
+            )
         if depth >= _MAX_DEPTH:
             return self._deny_uninspectable(field, f"nests deeper than {_MAX_DEPTH} levels")
         if id(value) in ancestors:
@@ -266,19 +1144,18 @@ class CodeSandboxBridgeGuard:
     def _inspect_value(self, *, field: str, value: str) -> CodeSandboxBridgeDecision | None:
         """Return a deny decision if any bridge primitive fires on ``value``.
 
-        The NFKC form is read as well as the text as written. Python folds an identifier to
+        Every reading :func:`_readings` gives is checked. Python folds an identifier to
         NFKC (PEP 3131), so until 0.10.33 ``from ｊｓ import Deno`` in fullwidth letters
-        imported ``js`` and matched nothing. Python does not fold keywords, so the import
-        keywords themselves still have to be ASCII to run.
+        imported ``js`` and matched nothing; Python does not fold keywords, so the import
+        keywords themselves still have to be ASCII to run. Since 0.19.1 the text is also
+        read with JavaScript escapes decoded and with comments removed.
         """
-        folded = unicodedata.normalize("NFKC", value)
-        texts = (value,) if folded == value else (value, folded)
-        for text in texts:
+        for text in _readings(value):
             for label, group, pattern in self._primitives:
                 if pattern.search(text):
                     return self._deny_bridge(field, label, group)
-            for label, pattern in self._extra:
-                if pattern.search(text):
+            for label, extra in self._extra:
+                if extra.search(text):
                     return self._deny_bridge(field, label, BridgeGroup.EXTRA)
         return None
 
@@ -287,7 +1164,7 @@ class CodeSandboxBridgeGuard:
     ) -> CodeSandboxBridgeDecision:
         logger.warning(
             "code_sandbox_bridge_match",
-            field=field,
+            field=_loggable(field),
             primitive=primitive,
             group=group.value,
         )
@@ -304,7 +1181,7 @@ class CodeSandboxBridgeGuard:
         )
 
     def _deny_uninspectable(self, field: str, why: str) -> CodeSandboxBridgeDecision:
-        logger.warning("code_sandbox_bridge_uninspectable", field=field, reason=why)
+        logger.warning("code_sandbox_bridge_uninspectable", field=_loggable(field), reason=why)
         return CodeSandboxBridgeDecision(
             allowed=False,
             verdict=CodeSandboxBridgeVerdict.DENY_UNINSPECTABLE,

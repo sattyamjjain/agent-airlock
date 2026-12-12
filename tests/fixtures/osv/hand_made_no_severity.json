@@ -1,0 +1,15 @@
+{
+  "vulns": [
+    {
+      "id": "PYSEC-0000-0001",
+      "summary": "Hand-made for the tests: a PyPI record with no database_specific.severity, as PYSEC records come",
+      "aliases": ["CVE-0000-0001"],
+      "affected": [
+        {
+          "package": {"name": "example-mcp-server", "ecosystem": "PyPI"},
+          "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.0.1"}]}]
+        }
+      ]
+    }
+  ]
+}

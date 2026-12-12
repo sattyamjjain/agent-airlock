@@ -1,6 +1,6 @@
 [package]
 name = "agent-airlock-client"
-version = "0.19.0"
+version = "0.19.2"
 edition = "2021"
 description = "Client for airlock serve: ask agent-airlock whether an AI agent's tool call may run. Fails closed."
 license = "Apache-2.0"

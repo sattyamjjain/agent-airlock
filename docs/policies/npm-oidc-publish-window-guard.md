@@ -329,6 +329,46 @@ guard.evaluate({"command": "npm install gate-local-mcp"})
 The `airlock run` door runs the same check on the package a launcher fetches before it starts
 an MCP server ([`airlock run`](../cli/run.md)).
 
+## Versions with a published advisory (0.19.3)
+
+The guard asks OSV once about the version a spec resolves to and reads two
+things from the answer: malware records, and every other advisory that is not
+withdrawn. The preset warns by default, so the call goes through and the
+decision carries a note with the advisory, its severity and the fixed version.
+Set `vulnerable_versions="deny"` to refuse instead. `vulnerable_min_severity`
+(HIGH by default) sets the floor. A record with no severity goes in a note and
+never refuses. `vulnerable_allow` takes a name or name@version you have accepted.
+
+Example: `@circleci/mcp-server-circleci@0.19.1` has GHSA-xv5j-cwgj-22r4
+(CVE-2026-95858, CRITICAL), fixed in 0.19.2. 0.19.2 has been on npm since
+2026-08-05 and passes the release-age gate. 0.21.0 was published on 2026-12-09,
+so the 168-hour gate holds it until 2026-12-16 unless you list it in
+`release_age_allow`.
+
+```text
+$ airlock run --policy policy.toml -- npx -y @circleci/mcp-server-circleci@0.19.1
+airlock run: the server command is refused (deny_known_vulnerable_version): @circleci/mcp-server-circleci@0.19.1 has advisory GHSA-xv5j-cwgj-22r4 (CVE-2026-95858, CRITICAL, fixed in 0.19.2)
+```
+
+(with `args = { installs_from = "npm", vulnerable_versions = "deny" }` in the policy's
+`[[guards]]` binding; under the preset default the server starts and the note is logged as
+`run_package_check_note`).
+
+- **One request.** The preset builds the advisory lookup on the OSV malware lookup's own
+  answers (`osv_advisory_lookup(sharing=...)`), so both checks cost one OSV request per
+  version, and a malware hit is still what a refusal reports. With `malware_lookup="off"` or
+  a callable of your own there is no advisory lookup, and `vulnerable_versions` comes back
+  `"off"`; build the guard with `advisory_lookup=osv_advisory_lookup()` to add one.
+- **What never refuses.** A lookup that cannot answer, answers a record it cannot read, or a
+  version the guard cannot resolve adds `advisory lookup unavailable for ...` to the notes
+  and lets the call through, whatever `vulnerable_versions` says: an outage at OSV does not
+  stop installs. A failed answer is not kept: the next call asks again.
+- **Building the guard by hand.** `advisory_lookup` alone turns the check on (`"warn"`), as
+  `malware_lookup` alone turns its own on. A `vulnerable_min_severity` other than `"HIGH"`,
+  a `vulnerable_allow`, or an `advisory_lookup` given with the check `"off"` is refused
+  (`ValueError`), since it would do nothing, and so is an allow entry with an empty version
+  (`name@`, `name==`).
+
 ## Non-registry sources and dependencies
 
 A list, a release age or a malware lookup can only judge what a registry serves. Three npm
@@ -482,6 +522,7 @@ passes until the next refresh.
 | `DENY_RELEASE_AGE_UNKNOWN` | with `min_release_age` set, a version whose publish time the lookup could not tell (0.10.36) |
 | `DENY_KNOWN_MALICIOUS_VERSION` | the version a spec resolves to is listed as malware by `malware_lookup` (0.19.0) |
 | `DENY_MALWARE_STATUS_UNKNOWN` | under `unknown_malware_status="deny"`, a version whose malware status could not be told (0.19.0) |
+| `DENY_KNOWN_VULNERABLE_VERSION` | under `vulnerable_versions="deny"`, the version a spec resolves to has a published advisory at or above `vulnerable_min_severity` (0.19.3) |
 | `DENY_NON_REGISTRY_SOURCE` | a spec or version that installs from a URL off the npm registry, a git repository or a PEP 508 direct reference, on a host `allowed_source_hosts` does not name (0.19.0) |
 | `DENY_NON_REGISTRY_DEPENDENCY` | the resolved npm version's manifest names such a dependency, or, under `unknown_release_age="deny"` with the age check passed or off, it could not be read or a range may install a release that names one (0.19.0) |
 | `DENY_UNINSPECTABLE` | an argument shape the guard cannot read |
@@ -510,6 +551,10 @@ passes until the next refresh.
   three PyPI rows appear in neither source it cited.
 - The malware lookup knows what OSV lists when the call is made. A package published as
   malware and not yet reported passes it; the release-age check is what covers those days.
+- The advisory check (0.19.3) reads OSV's records for the exact version, not the CVE feeds
+  or the package's own security notes: a vulnerability OSV does not list for that version
+  is not reported, and the fixed version is the lowest `fixed` event above it that OSV
+  gives.
 - The wider Mini Shai-Hulud wave (Mistral, UiPath and other npm scopes, per
   Aikido) is not in the list. Pass those pairs as a caller-supplied
   `blast_list` from their own advisories.

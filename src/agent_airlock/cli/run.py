@@ -16,7 +16,15 @@ the :class:`~agent_airlock.mcp_spec.oidc_publish_window_guard.OIDCPublishWindowG
 policy file binds, or else the one ``npm_oidc_publish_window_guard_defaults`` builds for the
 launcher's registry: the malware lists, the OSV malware lookup for the version the spec
 resolves to, and the seven-day release age. That makes HTTPS requests to the registry and to
-api.osv.dev. ``--no-package-check`` skips it (an offline host, a local package path).
+api.osv.dev. Since 0.19.3 the same OSV answer's other advisories for that version are logged
+as ``run_package_check_note`` under the preset, and refuse the launch under a binding with
+``vulnerable_versions = "deny"`` (CVE-2026-95858). Since 0.19.3 too, a command that fetches
+nothing is checked by the installed packages it runs (``zotero-mcp serve``, MAL-2026-21771):
+every distribution that owns its program, ``python -m`` module, ``uv run`` command or
+``node_modules`` file (:mod:`~agent_airlock.mcp_spec.installed_command`), against the same
+malware lists and lookup, with no release-age check; a plain script no package owns
+(``python3 server.py``) is not checked. ``--no-package-check`` skips both (an offline host,
+a local package path).
 
 Exit status: the server's own, or 2 when Airlock cannot start it.
 """
@@ -161,32 +169,80 @@ def _package_guards(policy: Any, registry: str) -> list[tuple[Any, bool, str]]:
 
 
 def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) -> str | None:
-    """Why the packages the server command fetches are refused, or None (0.19.0).
+    """Why the packages the server command fetches or runs are refused, or None (0.19.0).
 
     Every ``OIDCPublishWindowGuard`` the policy binds decides, and an enforcing one's
     refusal refuses the launch (a shadow binding only logs); with none bound, the preset's
-    guard decides. A check that cannot run refuses.
+    guard decides. A check that cannot run refuses. Since 0.19.3 a command that fetches
+    nothing is checked by what it runs: the installed distribution that owns its program
+    (:func:`~agent_airlock.mcp_spec.installed_command.installed_owners`), each judged by
+    ``judge_installed``; a plain script with no owner (``python3 server.py``) is not.
     """
     if args.no_package_check:
         return None
     try:
         installs = _installs(command)
         if not installs:
-            return None
+            return _installed_refusal(policy, command)
         guards = _package_guards(policy, installs[0].kind)
     except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
         return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
+    return _decided(guards, lambda guard: guard.evaluate({"command": command}), releases=True)
+
+
+def _installed_refusal(policy: Any, command: list[str]) -> str | None:
+    """Why an installed package the command runs is refused, or None (0.19.3,
+    MAL-2026-21771): ``zotero-mcp serve`` runs the console script ``zotero-mcp-server``
+    installed, and that version is what is checked. Every owner is judged, each by the
+    guards for its own ecosystem, and any enforcing refusal refuses the launch."""
+    from ..mcp_spec.installed_command import installed_owners
+
+    owners = installed_owners(command, env=os.environ)
+    if not owners:
+        logger.debug("run_package_check_unowned", program=command[0] if command else None)
+        return None
+    guards_for: dict[str, list[tuple[Any, bool, str]]] = {}
+    for owner in owners:
+        logger.info(
+            "run_package_check_installed",
+            ecosystem=owner.kind,
+            package=owner.name,
+            version=owner.version,
+            path=owner.path,
+            how=owner.how,
+        )
+        if owner.kind not in guards_for:
+            guards_for[owner.kind] = _package_guards(policy, owner.kind)
+        refusal = _decided(
+            guards_for[owner.kind],
+            lambda guard, owner=owner: guard.judge_installed(
+                owner.kind, owner.name, owner.version, path=owner.path
+            ),
+            releases=False,
+        )
+        if refusal is not None:
+            return refusal
+    return None
+
+
+def _decided(guards: list[tuple[Any, bool, str]], judge: Any, *, releases: bool) -> str | None:
+    """The first enforcing guard's refusal, logging partial checks, notes and shadow
+    refusals; a guard that raises refuses the launch. ``releases`` says whether the release
+    age applies (an installed package has none to check)."""
     refusals: list[str] = []
     for guard, shadowed, name in guards:
-        if getattr(guard, "_malware_lookup", None) is None or not guard._checks_releases:
+        partial = getattr(guard, "_malware_lookup", None) is None or (
+            releases and not guard._checks_releases
+        )
+        if partial:
             logger.warning(
                 "run_package_check_partial",
                 guard=name,
                 malware_lookup=getattr(guard, "_malware_lookup", None) is not None,
-                release_age=bool(guard._checks_releases),
+                release_age=bool(guard._checks_releases) if releases else None,
             )
         try:
-            decision = guard.evaluate({"command": command})
+            decision = judge(guard)
         except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
             return (
                 f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"

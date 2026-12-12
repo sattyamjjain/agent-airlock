@@ -11,6 +11,98 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.19.2] - 2026-12-12
+
+Fixes for what the adaptive red-team's second seed against `CodeSandboxBridgeGuard` got past
+0.19.1 on 2026-12-12, for what two reviews of those fixes got past in turn, and for what a
+differential against 0.19.1 found the reviewed fixes admitting.
+
+### Security
+
+- `CodeSandboxBridgeGuard` closes the five gaps red-team seed 1 found against 0.19.1 (13 host
+  reaches): `trace_events`, `tty` and `node:test` are host modules; `_load('<module>')` is
+  refused on any receiver, and `require` / `_load` through `call`, `apply` or `bind` with any
+  first argument; a `Deno` member reached across whitespace (`Deno. readTextFileSync`); lists
+  and runs of any length (`import a0, ..., a33, js`, a ninth TypeScript `!`, a
+  `from pyodide import` list past 200 characters); the Node-only globals `node -e` predefines
+  (`child_process`, `worker_threads`, `trace_events`, `dgram`, `wasi`, `tty`), by host member,
+  quoted index or binding; and a `//` inside a string on the line above a line-starting `Deno`.
+- The bridge guard closes the 74 host reaches two reviews of that fix reproduced, of which
+  0.19.1 refused 6: comments are also removed as JavaScript reads them (strings, template
+  literals and regular-expression literals kept whole, HTML-like `<!--` and line-leading `-->`
+  comments dropped); a backslash before CR, U+2028 or U+2029 is joined like one before LF;
+  `pyodide.__dict__`, `from pyodide import *`, `from js.<name> import`, `pyodide` aliased or
+  handed on as a value; and the module loader through `require.cache`, `module.__proto__`,
+  `module.require`, `Object.getPrototypeOf(module)`, `} = module`, `['_load']` and
+  parenthesised arguments.
+- Every reading and rule 0.19.1 made is still made beside the new ones, and `from pyodide
+  import` lists are read through CR and from every opener. A differential of 1,680,000
+  generated inputs found none that 0.19.1 refuses and 0.19.2 admits.
+
+### Changed
+
+- `CodeSandboxBridgeGuard` refuses an object named `child_process`, `worker_threads`,
+  `trace_events`, `dgram`, `wasi` or `tty` used with one of that Node module's host members
+  (`worker_threads.Worker`, `dgram.createSocket`), in Python code too. The bare names stay
+  admitted (`Worker(broker, worker_threads=4)`, `tty.setraw(fd)`).
+
+### Documentation
+
+- The bridge guard's page documents that `fs`, `os`, `net`, `http` and the other modules
+  `node -e` predefines as globals are not refused bare, and how to add them with
+  `extra_bridges`.
+
+## [0.19.1] - 2026-12-12
+
+Fixes for what the adaptive red-team's first seed against the two newest guards got past on
+2026-12-12, and for what two reviews of those fixes got past in turn.
+
+### Security
+
+- `CodeSandboxBridgeGuard` refuses the `Deno` namespace by default. Five read-only members
+  pass (`version`, `build`, `errors`, `inspect`, `noColor`); any other member (every `*Sync`
+  member, `readDir`, `connectTls`, `dlopen`, `serve`), a computed member and the namespace
+  handed on as a value (`const D = Deno`, `globalThis["Deno"]`, `(Deno as any)`, `<any>Deno`,
+  TypeScript's `Deno!.`) are refused, with comments beside the name skipped where it sits.
+  The seed had 11 bypasses through members missing from a twelve-name list and
+  template-literal module names (`` require(`child_process`) ``).
+- The bridge guard's Node rule covers every host-reaching built-in in every import form and
+  quote style, `process.binding`, `_linkedBinding`, `dlopen` and `getBuiltinModule` called
+  or not, optional (`?.`) or computed, and the module loader by any handle (`createRequire`,
+  `module.constructor._load`, `require.bind`, `require[...]`, `require?.(...)`, `require`
+  handed on as a value). The Pyodide rule covers `import os, js`, `from pyodide import ffi`,
+  `pyodide_js` and imports by name.
+- The bridge guard reads each value with backslash-newlines joined, JavaScript and Python
+  escapes decoded in up to three rounds (`\u{}`, `\u`, `\x`, `\U`, `\N{...}`, octal and
+  identity escapes) and comments removed, and refuses when any reading does. It reads every
+  mapping key, the argument names included, `UserString`, deques, views, dataclasses,
+  models, named tuples and paths, and refuses an argument of any other type
+  (`DENY_UNINSPECTABLE`) instead of skipping it.
+- `ReadOnlySQLGuard` reads more field names as SQL: a fragment root followed by `sql`, `expr`,
+  `fragment`, `predicate` or `raw` (`whereSql`, `filterSql`, `havingSql`, `whereExpr`), the
+  sort-direction names (`sortOrder`, `orderDirection`), `predicate`, `criteria` and
+  `restriction` as fragments, and `rawQuery`, `nativeQuery`, `sqlText`, `dml`, `ddl` and a
+  prefixed name ending in `sql` that is not a product name as statements. The seed reached
+  SQL through 12 such names.
+- `ReadOnlySQLGuard` reads text in a row field (`data`, `values`, `rows`, `updates`,
+  `record`, `row`) and in a list there, which it skipped before. Under every dialect, bare
+  and after a `'` and a `"` (a server's own quoting), text that starts with a statement word
+  of PostgreSQL, MySQL, SQLite or DuckDB, or puts one after a `;`, is refused. The tokens
+  read before an unreadable point are checked, and only a string or quoted name left open
+  at the end (`O'Brien`) is admitted. Row bytes that are not UTF-8 are decoded with
+  replacement and read.
+- Both guards log field names through an escape, so a lone surrogate in a JSON key no longer
+  makes the logger raise.
+
+### Changed
+
+- `CodeSandboxBridgeGuard` refuses benign `Deno` members such as `Deno.args`, `Deno.exit`
+  and `Deno.env`, and `require("os")` and `require("process")` with the other Node host
+  modules.
+- `ReadOnlySQLGuard` refuses row-field text that starts with a statement word, English text
+  such as `Update address` or `Delete my account` included. Bind such a value through a
+  column (`{"data": {"note": "Update address"}}`).
+
 ## [0.19.0] - 2026-12-11
 
 Supply-chain checks at the install call: a live malware lookup for the version a package

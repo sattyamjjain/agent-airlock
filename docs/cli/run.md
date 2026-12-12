@@ -18,7 +18,7 @@ Logs go to stderr; stdout is the MCP transport.
 | `--allow-binary NAME` | another launcher name to accept as the server's `argv[0]` |
 | `--container IMAGE` | run the server in this Docker image, with no network and no capabilities |
 | `--container-network NAME` | the container's network (default `none`) |
-| `--no-package-check` | skip the check of the package a launcher fetches (below) |
+| `--no-package-check` | skip the check of the package a launcher fetches or the command runs (below) |
 
 The state directory is `$AIRLOCK_STATE_DIR`, else `$XDG_STATE_HOME/agent-airlock`, else
 `~/.local/state/agent-airlock`; the audit log is there too.
@@ -36,7 +36,9 @@ check is the
 [publish-window guard](../policies/npm-oidc-publish-window-guard.md): the malware lists, the
 OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
 preset's defaults) a package from a URL or git repository, or whose npm manifest names a
-dependency from one, refused.
+dependency from one, refused. Since 0.19.3 the same OSV answer's other advisories are noted
+(`run_package_check_note`), or refused under a binding with `vulnerable_versions = "deny"`
+([versions with a published advisory](../policies/npm-oidc-publish-window-guard.md#versions-with-a-published-advisory-0193)).
 
 ```text
 $ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2
@@ -55,7 +57,45 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
 - A package published in the last seven days is refused: pin an older version, list the
   package in the binding's `release_age_allow`, or pass `--no-package-check`.
 - A check that cannot run refuses the launch (`package_check_error`). A command that fetches
-  nothing (`node server.js`, `uv run server.py`) is not checked.
+  nothing is checked by what it runs (next section).
+
+## Installed commands
+
+Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
+`zotero-mcp-server` 0.18.1 was a compromised PyPI release whose payload ran on `zotero-mcp
+serve`, not at install ([MAL-2026-21771](https://osv.dev/vulnerability/MAL-2026-21771)); until
+0.19.3 that launch started unchecked. Airlock reads the command through `env` (its
+assignments, `-i`, `-u`, `-P`, `-C`, `-S`), `sudo`, `doas`, `timeout`, `nice`, `nohup`,
+`setsid` and `stdbuf`, with the `PATH`, `PYTHONPATH` and working directory the command will
+see. It finds the program and follows its symlinks (a pipx or `uv tool` link in
+`~/.local/bin`), and takes the name and version from every `*.dist-info` (or `*.egg-info`)
+whose file list names it, in the `site-packages` or `dist-packages` of the interpreter its
+first line names (pip's Windows `.exe` launcher included) and of the prefix it sits in, so a
+shell script or compiled program a wheel installs is found too. It reads `python -m <module>`
+(the interpreter's site, `PYTHONPATH` and the user site), `uv run <command>` (the project's
+`.venv`), and for npm a file under `node_modules` (a global bin link, or `node <file>`), by
+the `package.json` of every package from the outermost `node_modules` down to the file. Every
+owner it finds is judged, and the launch is refused if any is refused; when a distribution's
+metadata names it differently from its folder, both names are judged. It reads files only:
+it imports nothing, starts nothing and asks no registry.
+
+```text
+$ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
+airlock run: the server command is refused (deny_known_malicious_version): zotero-mcp-server==0.18.1 (installed at /home/me/.local/share/pipx/venvs/zotero-mcp-server/bin/zotero-mcp) is listed as malware (MAL-2026-21771)
+```
+
+- The version is checked against the same malware lists and OSV malware lookup as a fetched
+  one, with no release-age check: the install already happened, and a legitimate update a day
+  old must not stop a launch. The advisory check (`vulnerable_versions`) is not applied to an
+  installed command.
+- What it recognises but cannot read is an unknown status, never a clean one: a dist-info
+  whose file list is missing or unreadable, a version that cannot be read, or an option
+  `env`, `sudo`, `node`, `python` or `uv run` does not have before the command. The binding's
+  `unknown_malware_status` decides (a logged note under `allow`, the default;
+  `deny_malware_status_unknown` under `deny`).
+- A plain script no package owns (`python3 server.py`, `node server.js`) is not checked. Nor
+  are a Debian `.egg-info` with no file list (dpkg owns those files), a Windows `.cmd` npm
+  shim, `node -r <module>`, or `python -m` inside `sh -c`.
 
 ## Exit codes
 

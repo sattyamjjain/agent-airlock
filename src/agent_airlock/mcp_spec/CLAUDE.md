@@ -35,9 +35,10 @@ direction in new branches.
      `elicitation_provenance`, …), which the package docstring calls guards: they are
      guards, just not triples. `tasks` holds only task-state models, `conformance` the
      case runner, `malware_advisory_feed` the offline loaders (`load_*`) and name index
-     (`rescoped_name_index`), `release_age` the publish-time lookup, and `install_command`
-     the packages an install command names (`install_specs`, 0.10.37), that feed
-     `OIDCPublishWindowGuard`. Four modules fit none of the three: `LANUnauthRCEGuard` and
+     (`rescoped_name_index`), `release_age` the publish-time lookup, `install_command`
+     the packages an install command names (`install_specs`, 0.10.37), and
+     `installed_command` the installed distributions a command runs (`installed_owners`,
+     0.19.3), that feed `OIDCPublishWindowGuard`. Four modules fit none of the three: `LANUnauthRCEGuard` and
      `StdioMetaGuard` return frozen-dataclass verdicts (`Verdict`, `MetaVerdict`) with no
      `*Decision`, `PRMetadataGuard.sanitize()` returns a `SanitizedField`, and
      `manifest_only_mode` is a registry plus `launch_from_manifest`.
@@ -201,6 +202,62 @@ preset, and
   part of a dotted name included: DuckDB reads an unmatched quoted name as a file. The
   docstring and docs page point at DuckDB's engine control first; two tests drive a real
   DuckDB, so CI's `test` job installs `duckdb` and runs that file in its no-skip step.
+  Since 0.19.1 (the 2026-12-12 red-team seed) the alias rules also read a fragment root
+  followed by `_SQL_TEXT_WORDS` (`whereSql`, `whereRaw`), the sort-direction and
+  `predicate` / `criteria` names in `_FRAGMENT_NAMES`, more `_STATEMENT_ALIASES`, and a
+  prefixed name ending in `sql` unless it ends in `_SQL_PRODUCT_NAMES`; `sql` alone is never an
+  alias, so `statement_fields` still replaces it, and a new alias must not re-role a default
+  name (the constructor raises). Text in a row field, or a `_ROW_ITEM` (an item of a list
+  there; a mapping item keeps its keys checked), goes to `_inspect_row_text`: read under
+  every dialect bare and after each `_ROW_TEXT_PREFIXES` quote (a server's own quoting),
+  a statement check when it starts with a `_ROW_TEXT_STATEMENTS` word (every statement
+  word of the four databases, so it errs wide) or puts one after `;`. On `_Unreadable` the
+  tokens read so far (`_Lexer.tokens`) are checked first; only `open_quote` (a string or
+  quoted name left open, `O'Brien`) is then tolerated, anything else refused. Non-UTF-8
+  row bytes are decoded with `errors="replace"`. A fail-open review found each skipped
+  path in turn (`TestRowTextReview0191`): never `continue` past a reading again.
+  Generic names (`expression`, `queryString`, `command`, `body`) stay unread by design.
+- **`CodeSandboxBridgeGuard` refuses the `Deno` namespace by default** (0.19.1): any member
+  but `_DENO_READ_ONLY_MEMBERS`, a computed member, and the namespace used as a value
+  (`_DenoReach`: judged from the characters around each `Deno` word; a word following it on
+  the same line is prose, except TypeScript's `as` / `satisfies`). Primitives are
+  `_Matcher`s (anything with `search`), so a rule that is not one regex fits the table.
+  Each value is read every way `_readings` gives (NFKC, a backslash before any of the four
+  line terminators joined before and after comment removal, escapes decoded by `_decoded`
+  up to `_DECODE_ROUNDS`, comments removed by `_without_comments` in both regex orders and
+  by `_JsReader`), and the union decides: a new reading may only add refusals. A global
+  comment strip is fooled by `//` or `/*` inside a string, so `_JsReader` reads JavaScript's
+  strings, templates and regex literals (twice: a `/` after `)` read as regex and as
+  division; after a regex literal fails to parse, every later `/` on that line is division,
+  or the read goes quadratic), `_DenoReach` also skips comments where the name sits
+  (`_after_comments`, `_previous_visible`), each bounded by `_COMMENT_SPAN` and failing
+  closed past it, and `_comment_lead_ins` tries every `//` on the line above a `Deno` that
+  starts its line. Line ends are all four of LF, CR, U+2028 and U+2029 (`_LINE_END`): an
+  LF-only pattern was a bypass. But never replace a reading or a rule, add beside it:
+  0.19.1's LF-only join (`_LF_JOIN`), LF-only `//` (`_LF_LINE_COMMENT`) and LF-only
+  `_DenoReach` pass (`_LINE_RULES`) stay, and lists read through CR (`_STATEMENT_END`),
+  because a differential against 0.19.1 (`TestWhat0191RefusedStaysRefused`) found each
+  replacement admitting what 0.19.1 refused. A `Deno` member across a gap is refused
+  when code follows it (`_CODE_AFTER_MEMBER`) or it is lowercase with no word after it
+  (`_MEMBER_SUFFIX_WORDS` keeps `in` / `instanceof` from reading as prose).
+  `evaluate` reads the argument names, and `_scan_value` mapping keys, `object_fields`
+  shapes, `UserString`, sets, views and `PurePath`, and refuses any other object; numbers,
+  dates and None pass. Log a field through `_loggable` (both guards): a lone-surrogate key
+  made structlog raise. Node host modules are `_NODE_HOST_MODULES`, quoted through
+  `_quoted` (all three JS quote styles). Keep every pattern linear: no two `\s*` runs may
+  meet (`TestLinearTime`). A bound on a list or a run (`{0,32}` modules before `js`,
+  `{0,8}` `!`, `{0,200}` characters of `from pyodide import`) is a bypass one past it
+  (seed 1, 0.19.2): read to the end with delimiters that cannot overlap, or with a
+  scanner whose searches only move forward: `_FromPyodideImport` tries every opener (one
+  inside another's list too) and reads each list to the further of its `)` (`_paren_end`
+  skips a `)` in a `#` comment) and its line end, and `_PyodideReach` (`pyodide` aliased
+  on an import line, handed on as a value off one) reads each line's state once. The `node -e` /
+  REPL globals are refused by host member, quoted index or binding (`_NODE_GLOBAL_MEMBERS`,
+  `_NODE_GLOBAL_USE`), never as bare names: `worker_threads=4` and a `child_process` loop
+  variable are Python. `fs`, `os` and the rest stay with `extra_bridges`. The red-team
+  reference (`_has_sandbox_bridge`) moves with each rule, and
+  `tests/test_adaptive_redteam_references_0_19_2.py` fails when it and the guard disagree
+  on any input in `TestFailOpenReviewOfSeed1`.
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A
@@ -260,10 +317,49 @@ preset, and
   new with it off). `_malware_lookup`, `_unknown_malware_status` and
   `_malware_snapshot_as_of` are class attributes set on the instance only when given, so a
   guard built without them keeps its `settings_digest`; a new optional setting does the
-  same. Tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
+  same. Since 0.19.3 (CVE-2026-95858) the same pass asks `advisory_lookup` about each
+  resolved version after its malware answer (`_collect_advisories`), and `_advisory_decision`
+  refuses (`DENY_KNOWN_VULNERABLE_VERSION`, `vulnerable_versions="deny"`) or notes
+  (`"warn"`, the preset's default) the records at or above `vulnerable_min_severity` once
+  every query has had its malware answer, so a malware hit anywhere wins; a record with no
+  severity, and a lookup that answers None, are notes and never refuse. `osv_malware_lookup`
+  registers its answer cache in `malware_lookup._ANSWERS_OF` (weak keys; the lookup stays a
+  plain function, so its digest is still `"callable"`), and `osv_advisory_lookup(sharing=)`
+  reads it, so the preset builds the advisory lookup only beside its own `"osv"` lookup:
+  a test that patches `osv_malware_lookup` keeps both on its recorded opener. `_ask` returns
+  the raw records after the malware shape check, and `_OsvAnswers` keeps only an `_Answer`
+  (malware ids, `Advisory` tuple) for `ttl`; a failure is never kept, but the answer just
+  fetched, failure included, is handed once to the other reader for `HANDOFF_SECONDS`, so one
+  evaluate asks once even under `ttl=0` (a review of #670). The guard's
+  `vulnerable_versions=None` means `"warn"` with an `advisory_lookup` and `"off"` without
+  one, a setting the check would never read raises, `_readable_advisory` reads a custom
+  lookup's records (an unreadable one is a note), and `fixed` reads only `SEMVER` and
+  `ECOSYSTEM` ranges with a PEP 440 or semver key per ecosystem (`_version_key`). Tests:
+  `tests/mcp_spec/test_vulnerable_version_0_19_3.py` and
+  `tests/doors/test_run_vulnerable_version_0_19_3.py`, answered from `tests/fixtures/osv/`.
+  The malware tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
   (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or
   replace `malware_lookup.osv_malware_lookup` and `release_age.registry_release_time_lookup`,
   which the preset imports when called.
+- **An installed command is judged by every owner** (0.19.3, MAL-2026-21771: the payload ran
+  on `zotero-mcp serve`, not at install). `installed_command.installed_owners` reads files only
+  (first line or pip's `.exe` launcher, `RECORD` / `installed-files.txt`, `METADATA`,
+  `package.json`; bounded by `MAX_FILE_LISTS` and `MAX_FILE_BYTES`, each list read once). It
+  walks `env` / `sudo` / `doas` / `timeout` / `nice` / `nohup` / `setsid` / `stdbuf` itself
+  with option tables, carrying the `PATH`, `PYTHONPATH`, `HOME` and cwd the command sees:
+  `_innermost_argvs` raises on an `env` that sets `PATH` and unwraps `python -m` dropping the
+  interpreter, so it is only a second source (shells, `xargs`). Node's and `uv run`'s option
+  tables come from `node --help` (22.23.1) and `uv run --help` (0.9.18); `--name=value` is
+  one word whatever its name. Every claimant is returned (both names when `METADATA` and the
+  folder disagree; every npm root down to the file), deduped by ecosystem, name and version.
+  Anything recognised but unread (an unknown option, a dist-info with a missing or unreadable
+  `RECORD`, the bound, an error) is an owner with `version=""`, never no owner; a distro
+  `.egg-info` with no file list is skipped. A RECORD row matches by `(st_dev, st_ino)`, so a
+  case-insensitive filesystem's other spelling matches. `judge_installed` reads the pairs and
+  whole packages in that ecosystem, then `malware_lookup`; every hit is
+  `DENY_KNOWN_MALICIOUS_VERSION`, `version=""` or a lookup that cannot answer goes to
+  `unknown_malware_status`, and no release age is read. Tests build the trees with
+  `tests/_installed_trees.py`.
 - **Non-registry sources and dependencies** (0.19.0, MAL-2026-21623, MAL-2026-21564,
   MAL-2026-21130). `_source_of(text, pypi=)` is the one classifier: a URL off the npm
   registry, a git spec, scp-style `git@host:`, npm's `user/repo` shorthand (not under pip,
