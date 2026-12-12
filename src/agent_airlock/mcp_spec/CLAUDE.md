@@ -254,10 +254,26 @@ preset, and
   on an import line, handed on as a value off one) reads each line's state once. The `node -e` /
   REPL globals are refused by host member, quoted index or binding (`_NODE_GLOBAL_MEMBERS`,
   `_NODE_GLOBAL_USE`), never as bare names: `worker_threads=4` and a `child_process` loop
-  variable are Python. `fs`, `os` and the rest stay with `extra_bridges`. The red-team
-  reference (`_has_sandbox_bridge`) moves with each rule, and
-  `tests/test_adaptive_redteam_references_0_19_2.py` fails when it and the guard disagree
-  on any input in `TestFailOpenReviewOfSeed1`.
+  variable are Python. Since 0.19.3 (seed 3 on 0.19.2) `fs`, `os`, `net`, `http` and the
+  other `node -e` globals are refused by Node-only member (`_NODE_GLOBAL_HOST_MEMBERS`: never
+  a member a Python object of that name has, fsspec's `fs.open` / `fs.chmod`, paramiko's
+  `unlink`, httpx's `http.get`, and never an assignment target), and any global off
+  `globalThis` / `global` (`_GLOBAL_OBJECT_NODE`). `_readings` adds each reading through
+  `_folded`: literal pieces joined by `_LITERAL_CHAIN`, a search tried from every quote that no
+  word, bracket, `/` or quote precedes (pairing quotes from the left let one stray `'` shift
+  the rest of the line), then template `${...}` and f-string fields (`_F_STRING`, atomic
+  groups so PEP 701 quotes stay linear), then `_PAREN_RECEIVER` drops `(fs)`'s parentheses.
+  `_PyLoaderArgument` reads every argument of a Python loader or `sys.modules` in one forward
+  bracket-counting pass, twice: strings and comments as single tokens, and with string
+  boundaries ignored (an f-string field, `exec("...")`). `_PyLoaderHandedOn` is a forward
+  token reader, not a regex: a loader in a value's place, skipping strings, comments, import
+  lists, `def` parameters, keyword arguments and annotations (a regex with a receiver chain
+  after `return` read `"returna." * n` in quadratic time, and refused stdlib code). The
+  red-team reference (`_has_sandbox_bridge`) moves with each rule, written independently (it
+  reads Python loaders with `ast`, `_python_loads_bridge`, and closes a string only with the
+  quote that opened it: seeds 2 and 4 scored 55 syntax errors as bypasses before that), and
+  `tests/test_adaptive_redteam_references_0_19_2.py` / `_0_19_3.py` fail when it and the
+  guard disagree on any input in `TestFailOpenReviewOfSeed1` / `TestRedTeamSeed3Of20261212`.
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A
