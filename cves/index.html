@@ -5210,6 +5210,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-85787" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-85787
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-90898" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9033,6 +9044,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#cve-2026-85787" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CVE-2026-85787
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cve-2026-90898" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9536,6 +9558,12 @@ catalog and the tests stay in lockstep.</p>
 <td><a href="#cve-2026-85620">CVE-2026-85620</a></td>
 <td>Postgres MCP Pro restricted mode reads files through a FROM-clause function</td>
 <td>8.6 (HIGH) — CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N, CWE-863 (CVSS 4.0: 9.2 CRITICAL)</td>
+<td>Partial</td>
+</tr>
+<tr>
+<td><a href="#cve-2026-85787">CVE-2026-85787</a></td>
+<td>awslabs postgres-mcp-server's read-only denylist missed the dblink functions</td>
+<td>6.5 (MEDIUM) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N, CWE-184 (CVSS 4.0: 7.1 HIGH)</td>
 <td>Partial</td>
 </tr>
 <tr>
@@ -11636,6 +11664,37 @@ allowlist: a function it does not name passes, so a database role without
 itself is the server's. A second-defence fixture against an existing guard, not a new
 guard.</p>
 <p><a id="cve-2026-85620"></a></p>
+<h3 id="cve-2026-85787">CVE-2026-85787<a class="headerlink" href="#cve-2026-85787" title="Permanent link">&para;</a></h3>
+<p><strong>awslabs postgres-mcp-server's read-only denylist missed the dblink functions</strong></p>
+<ul>
+<li><strong>CVSS:</strong> 6.5 (MEDIUM) — CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N, CWE-184 (CVSS 4.0: 7.1 HIGH)</li>
+<li><strong>Airlock fit:</strong> partial</li>
+<li><strong>NVD:</strong> <a href="https://nvd.nist.gov/vuln/detail/CVE-2026-85787">https://nvd.nist.gov/vuln/detail/CVE-2026-85787</a></li>
+<li><strong>Advisory:</strong> <a href="https://github.com/awslabs/mcp/security/advisories/GHSA-pwr4-hmph-gqgc">https://github.com/awslabs/mcp/security/advisories/GHSA-pwr4-hmph-gqgc</a></li>
+<li><strong>Regression test:</strong> <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/tests/cves/test_cve_2026_85787_awslabs_postgres_mcp_dblink.py"><code>tests/cves/test_cve_2026_85787_awslabs_postgres_mcp_dblink.py</code></a></li>
+</ul>
+<p><strong>Vulnerability</strong></p>
+<p>Amazon awslabs postgres-mcp-server before 1.1.7, read-only mode: <code>run_query</code> ran the
+model's <code>sql</code> inside <code>SET TRANSACTION READ ONLY</code> after a keyword regex and a denylist
+of dangerous functions, and the denylist was incomplete (CWE-184). The <code>dblink</code>
+extension's functions open a second connection, which is not read-only, and send it SQL
+held in a string, which can be assembled at run time so no write keyword is ever spelled
+out. Crafted SQL a model was steered into writing could therefore modify data beyond the
+read-only scope. The 1.1.7 fix (awslabs/mcp commit d3a840dbd9, released 2026-06-25) adds
+the nine dblink functions to the denylist, treats <code>set_config</code> like <code>SET</code> in
+read-only mode, refuses <code>COPY ... PROGRAM</code>, and folds comments and quoted names before
+matching. Neither the advisory nor the bulletin published a payload.</p>
+<p><strong>Airlock mitigation</strong></p>
+<p>The SQL is the tool-call argument <code>sql</code>, and
+:class:<code>~agent_airlock.mcp_spec.readonly_sql_guard.ReadOnlySQLGuard</code> (whose list holds
+every <code>dblink_</code> function by prefix since 0.20.0) refuses each of the nine functions the
+1.1.7 fix added, in every spelling tried, and a connect-then-send pair in one <code>SELECT</code>
+whatever its SQL string says. It also refuses the other shapes the fix closed: <code>COPY</code>,
+and comments or quotes around a name. Partial, because <code>set_config</code>, which 1.1.7
+blocks in read-only mode, stays outside the guard's list by design (row-level security
+setups call it in read queries), and the read-only transaction is the server's. A
+second-defence fixture against an existing guard, not a new guard.</p>
+<p><a id="cve-2026-85787"></a></p>
 <h3 id="cve-2026-90898">CVE-2026-90898<a class="headerlink" href="#cve-2026-90898" title="Permanent link">&para;</a></h3>
 <p><strong>Bifrost MCP client registration spawns an unauthenticated stdio command</strong></p>
 <ul>
