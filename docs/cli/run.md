@@ -36,7 +36,9 @@ check is the
 [publish-window guard](../policies/npm-oidc-publish-window-guard.md): the malware lists, the
 OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
 preset's defaults) a package from a URL or git repository, or whose npm manifest names a
-dependency from one, refused.
+dependency from one, refused. Since 0.19.3 the same OSV answer's other advisories are noted
+(`run_package_check_note`), or refused under a binding with `vulnerable_versions = "deny"`
+([versions with a published advisory](../policies/npm-oidc-publish-window-guard.md#versions-with-a-published-advisory-0193)).
 
 ```text
 $ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2

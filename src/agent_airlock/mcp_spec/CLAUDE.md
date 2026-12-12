@@ -316,7 +316,20 @@ preset, and
   new with it off). `_malware_lookup`, `_unknown_malware_status` and
   `_malware_snapshot_as_of` are class attributes set on the instance only when given, so a
   guard built without them keeps its `settings_digest`; a new optional setting does the
-  same. Tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
+  same. Since 0.19.3 (CVE-2026-95858) the same pass asks `advisory_lookup` about each
+  resolved version after its malware answer (`_collect_advisories`), and `_advisory_decision`
+  refuses (`DENY_KNOWN_VULNERABLE_VERSION`, `vulnerable_versions="deny"`) or notes
+  (`"warn"`, the preset's default) the records at or above `vulnerable_min_severity` once
+  every query has had its malware answer, so a malware hit anywhere wins; a record with no
+  severity, and a lookup that answers None, are notes and never refuse. `osv_malware_lookup`
+  registers its answer cache in `malware_lookup._ANSWERS_OF` (weak keys; the lookup stays a
+  plain function, so its digest is still `"callable"`), and `osv_advisory_lookup(sharing=)`
+  reads it, so the preset builds the advisory lookup only beside its own `"osv"` lookup:
+  a test that patches `osv_malware_lookup` keeps both on its recorded opener. `_ask` returns
+  the raw records after the malware shape check, so an answer neither check can read is
+  never cached. Tests: `tests/mcp_spec/test_vulnerable_version_0_19_3.py` and
+  `tests/doors/test_run_vulnerable_version_0_19_3.py`, answered from `tests/fixtures/osv/`.
+  The malware tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
   (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or
   replace `malware_lookup.osv_malware_lookup` and `release_age.registry_release_time_lookup`,
   which the preset imports when called.

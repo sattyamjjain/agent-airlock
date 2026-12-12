@@ -16,7 +16,10 @@ the :class:`~agent_airlock.mcp_spec.oidc_publish_window_guard.OIDCPublishWindowG
 policy file binds, or else the one ``npm_oidc_publish_window_guard_defaults`` builds for the
 launcher's registry: the malware lists, the OSV malware lookup for the version the spec
 resolves to, and the seven-day release age. That makes HTTPS requests to the registry and to
-api.osv.dev. ``--no-package-check`` skips it (an offline host, a local package path).
+api.osv.dev. ``--no-package-check`` skips it (an offline host, a local package path). Since
+0.19.3 the same OSV answer's other advisories for that version are logged as
+``run_package_check_note`` under the preset, and refuse the launch under a binding with
+``vulnerable_versions = "deny"`` (CVE-2026-95858).
 
 Exit status: the server's own, or 2 when Airlock cannot start it.
 """

@@ -1,0 +1,17 @@
+{
+  "vulns": [
+    {
+      "id": "GHSA-0000-0000-0001",
+      "summary": "Hand-made for the tests: a CRITICAL record withdrawn in 2026, which must not count",
+      "withdrawn": "2026-01-01T00:00:00Z",
+      "aliases": ["CVE-0000-0002"],
+      "database_specific": {"severity": "CRITICAL"},
+      "affected": [
+        {
+          "package": {"name": "example-withdrawn-mcp", "ecosystem": "npm"},
+          "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"fixed": "2.0.0"}]}]
+        }
+      ]
+    }
+  ]
+}
