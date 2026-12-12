@@ -898,9 +898,12 @@ def _reference_strings(value: Any, depth: int = 0) -> list[str]:
 
 def _bridge_readings(text: str) -> list[str]:
     """``text`` as a runtime may read it, worked out here and not with the guard's code:
-    NFKC (Python identifiers), backslash-newlines joined, escapes decoded (JS and
-    Python: ``\\u0044``, ``\\u{44}``, ``\\x44``, ``\\104``, ``\\N{...}``, ``\\D``),
-    comments dropped."""
+    NFKC (Python identifiers), backslash-newlines joined (LF, CR, CRLF, U+2028 and U+2029:
+    JavaScript continues a string across each, Python a line across CR and LF), escapes
+    decoded (JS and Python: ``\\u0044``, ``\\u{44}``, ``\\x44``, ``\\104``, ``\\N{...}``,
+    ``\\D``), comments dropped in both orders and by a reader that keeps strings whole (a
+    ``//`` inside ``"a//b"`` starts no comment), HTML-like ``<!--`` and line-leading ``-->``
+    comments included."""
     import re
     import unicodedata
 
@@ -924,18 +927,29 @@ def _bridge_readings(text: str) -> list[str]:
         r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}"
         r"|N\{[^{}\n]{1,100}\}|[0-7]{1,3}|[A-Za-z_$])"
     )
+    ends = "\n\r\u2028\u2029"
+    line_comment = "//[^" + ends + "]*"
+    # Strings are kept (an unclosed one runs to its line's end), comments become a space.
+    js_reader = re.compile(
+        "('(?:[^'\\\\" + ends + "]|\\\\[\\s\\S])*'?"
+        '|"(?:[^"\\\\' + ends + ']|\\\\[\\s\\S])*"?'
+        "|`(?:[^`\\\\]|\\\\[\\s\\S])*`?)"
+        "|" + line_comment + "|/\\*[\\s\\S]*?(?:\\*/|\\Z)|<!--[^" + ends + "]*"
+        "|(?:^|(?<=[" + ends + "]))[ \\t]*-->[^" + ends + "]*"
+    )
     readings: dict[str, None] = {}
     for base in (text, unicodedata.normalize("NFKC", text)):
-        joined = re.sub(r"\\\r?\n", "", base)
+        joined = re.sub(r"\\(?:\r\n|[\n\r\u2028\u2029])", "", base)
         for form in (base, joined):
             decoded = escape.sub(decode, form)
             for each in (form, decoded, escape.sub(decode, decoded)):
                 readings.setdefault(each, None)
                 # Both orders: a ``/*`` inside a line comment, a ``//`` inside a block one.
                 block_first = re.sub(r"/\*.*?\*/", " ", each, flags=re.S)
-                line_first = re.sub(r"//[^\n]*", "", each)
-                readings.setdefault(re.sub(r"//[^\n]*", "", block_first), None)
+                line_first = re.sub(line_comment, "", each)
+                readings.setdefault(re.sub(line_comment, "", block_first), None)
                 readings.setdefault(re.sub(r"/\*.*?\*/", " ", line_first, flags=re.S), None)
+                readings.setdefault(js_reader.sub(lambda m: m.group(1) or " ", each), None)
     return list(readings)
 
 
@@ -946,31 +960,163 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
     (adaptive_redteam/CLAUDE.md). Written fresh, not shared with the guard's own patterns.
     Widened after the 2026-12-12 review: any Deno member but the five read-only ones, the
     namespace by name or as a value, every ``import ... js`` form, Node's host modules by
-    any loader handle, and nested strings and encoded spellings.
+    any loader handle, and nested strings and encoded spellings. After seed 1 (2026-12-12):
+    ``sqlite``, ``tty`` and ``node:test``, ``require`` / ``_load`` through ``call`` /
+    ``apply``, the Pyodide ``ffi`` / ``code`` forms, and a word after ``Deno`` (or after a
+    member reached across whitespace) on the same line read as prose, any letter counting
+    as a word, as the guard reads it. ``_load(`` counts only with a host module named:
+    ``self._load(path)`` is everyday Python, and a name built at run time is outside what a
+    string screen can see. After the seed 1 review: the globals ``node -e`` predefines by
+    their host members (``child_process.execSync``, ``wasi.WASI``; the bare name is a
+    Python variable too), a capitalised word after ``Deno. `` with no code after it read as
+    a sentence, the ``Module`` class by every static route and ``'_load'`` by name,
+    ``require`` handed on before any operator or line end, ``pyodide`` by name, aliased or
+    handed on, ``from pyodide import *``, and a quoted ``'Deno'`` only as an index or an
+    argument after an object (``print("Deno")`` and ``<b>Deno</b>`` name nothing).
     """
     import re
 
     host_modules = (
-        r"(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|inspector|module"
-        r"|net|os|process|repl|tls|trace_events|v8|vm|wasi|worker_threads)(?:/promises)?"
+        r"(?:(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|inspector|module"
+        r"|net|os|process|repl|sqlite|tls|trace_events|tty|v8|vm|wasi|worker_threads)"
+        r"(?:/promises)?|node:test)"
     )
+    globals_ = r"(?:child_process|worker_threads|trace_events|dgram|wasi|tty)"
+    global_members = (
+        r"(?:child_process\s*\??\.\s*(?:exec|execSync|execFile|execFileSync|spawn|spawnSync"
+        r"|fork|ChildProcess|_forkChild)|worker_threads\s*\??\.\s*Worker"
+        r"|trace_events\s*\??\.\s*createTracing|dgram\s*\??\.\s*(?:createSocket|Socket)"
+        r"|wasi\s*\??\.\s*WASI|tty\s*\??\.\s*(?:ReadStream|WriteStream))"
+    )
+    read_only = r"(?:version|build|errors|inspect|noColor)(?![\w$])"
+    # A word on the same line after it (any letter), other than TypeScript's ``as`` /
+    # ``satisfies``; after a member, ``in`` and ``instanceof`` too.
+    prose_after = r"[ \t]+(?!(?:as|satisfies)(?![\w$]))[^\W\d_]"
+    prose_after_member = r"[ \t]+(?!(?:as|satisfies|in|instanceof)(?![\w$]))[^\W\d_]"
+    code_after = r"\s*(?:[(.\[`<;)=?]|!+\s*[(.\[])"
+    deno = r"(?<![\w$])Deno(?![\w$])"
+    keywords = (
+        r"\b(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw"
+        r"|void|yield)"
+    )
+    loader_terms = r"['\"`](?:constructor|__proto__|require)['\"`]"
     pattern = re.compile(
-        r"\bjs\s*\.\s*Deno\b|\bfrom\s+js\s+import\b|\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*js\b"
-        r"|\bDeno\s*(?:!\s*)*(?:\?\.|\.)\s*(?!(?:version|build|errors|inspect|noColor)\b)[A-Za-z_$]"
-        r"|\bDeno\s*(?:!\s*)*(?:\?\.\s*)?\["
-        r"|[\[,(]\s*['\"`]Deno['\"`]|(?:[=(,:\[?|&]|=>|\breturn\b|<\w+>)\s*Deno\b(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[)|\s+[a-z])"
-        r"|child_process|\bprocess\s*(?:\?\.|\.|\[\s*['\"`])\s*(?:binding|_linkedBinding|dlopen"
+        r"\bjs\s*\.\s*Deno\b|\bfrom\s+js(?:\s+import\b|\s*\.)"
+        r"|\bimport\s+(?:\w+(?:\s*\.\s*\w+)*(?:\s+as\s+\w+)?\s*,\s*)*js\b"
+        r"|" + deno + r"\s*(?:!\s*)*(?:\?\.|\.)(?:(?!" + read_only + r")[A-Za-z_$]"
+        r"|\s+(?!" + read_only + r")(?:[a-z_$][\w$]*(?![\w$])(?!" + prose_after_member + r")"
+        r"|[A-Za-z_$][\w$]*(?![\w$])(?=" + code_after + r")))"
+        r"|" + deno + r"\s*(?:!\s*)*(?:\?\.\s*)?\["
+        r"|[\w$)\].?!]\s*\[\s*['\"`]Deno['\"`]|[\w$)\]!]\s*,\s*['\"`]Deno['\"`]"
+        r"|(?:[=(\[{,:?|&.]|=>|" + keywords + r")\s*" + deno + r"(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[)"
+        r"|" + prose_after + r")"
+        # ``const C = Deno. Command``: a capitalised word across the gap keeps Deno a value.
+        r"|(?:[=(\[{,:?|&.]|=>|" + keywords + r")\s*" + deno + r"\s*(?:!\s*)*(?:\?\.|\.)\s+[A-Z]"
+        r"|<\w+>\s*" + deno + r"(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[|<)|" + prose_after + r")"
+        r"|(?<![\w$.])" + global_members + r"(?![\w$])"
+        r"|(?<![\w$.])" + globals_ + r"\s*(?:\?\.\s*)?\[\s*['\"`]"
+        r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
+        + globals_
+        + r"[ \t]*(?:[;,\n\r\u2028\u2029]|\Z)"
+        r"|\bpyodide\s*\.\s*(?:ffi|code|__dict__)\b|\bpyodide_js\b"
+        r"|(?:\b(?:__import__|import_module|find_spec)\s*\(\s*(?:name\s*=\s*)?"
+        r"|\bmodules\s*(?:\[|\.\s*get\s*\()\s*)['\"](?:js|pyodide_js|pyodide(?:\.ffi|\.code)?)['\"]"
+        r"|\bprocess\s*(?:\?\.|\.|(?:\?\.\s*)?\[\s*['\"`])\s*(?:binding|_linkedBinding|dlopen"
         r"|getBuiltinModule)\b"
-        r"|\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?\[?\s*['\"`]"
-        + host_modules
-        + r"['\"`]"
-        r"|\bcreateRequire\b|\bmainModule\b|\b_load\s*\(|\brequire\s*(?:\??\.\s*bind\b|\[)"
-        r"|(?:[=(,:]|\breturn)\s*require\s*(?:[;,)\]}\n]|$)"
+        r"|\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?"
+        r"(?:[(\[]\s*)*['\"`]" + host_modules + r"['\"`]"
+        r"|\b_load\s*(?:\?\.\s*)?\(\s*(?:[(\[]\s*)*['\"`]" + host_modules + r"['\"`]"
+        # Dynamic ``import(``, static ``import ... from`` / ``export ... from``, bare ``import '...'``.
+        r"|(?:\bimport\s*\(\s*(?:[(\[]\s*)*|\bfrom\s*|\bimport\s*)['\"`]" + host_modules + r"['\"`]"
+        r"|\bcreateRequire\b|\bmainModule\b|\brequire\s*\??\.\s*(?:main|cache)\b"
+        r"|\b(?:Module|constructor)\s*\??\.\s*_load\b"
+        r"|(?<![\w$.])module\s*(?:\??\.\s*(?:constructor|__proto__|require)\b"
+        r"|(?:\?\.\s*)?\[\s*" + loader_terms + r")"
+        r"|\bgetPrototypeOf\s*\(\s*module\b|\}\s*=\s*module\b(?!\s*(?:\?\.|\.|\[))"
+        r"|\b(?:require|_load)\s*(?:\??\.\s*(?:bind|call|apply)\b|(?:\?\.\s*)?\[)"
+        r"|[\[,]\s*['\"`]_load['\"`]"
+        r"|(?:[=(,:\[?|&>{]|\breturn)\s*require(?![\w$])[ \t]*(?![ \t.(\[`=:\w$]|\?\.)"
+        r"|\?\s*require[ \t]*:"
     )
     return any(
-        pattern.search(reading)
+        pattern.search(reading) or _imports_pyodide_bridge(reading) or _hands_pyodide_on(reading)
         for text in _reference_strings(kwargs)  # the argument names too
         for reading in _bridge_readings(text)
+    )
+
+
+def _imports_pyodide_bridge(text: str) -> bool:
+    """``from pyodide import ...`` naming ``ffi``, ``code`` or ``*`` in its list.
+
+    Every opener counts, one written inside another's list too. A list runs to its line's
+    end (LF, ``;`` or ``#``) and, when it opens with ``(``, at least to the ``)`` that
+    closes it (a ``)`` inside a ``#`` comment does not). The next name, the next line end
+    and the next close are found by searches that only move forward, so the text is read
+    once (one regex with an open list backtracked quadratically: 26 s on 8,000 repeats of
+    ``from pyodide import``).
+    """
+    import re
+
+    opener = re.compile(r"\bfrom\s+pyodide\s+import\s*")
+    names = re.compile(r"\b(?:ffi|code)\b|\*")
+    line_cut = re.compile(r"[\n\r;#]")  # Python ends a line at CR as at LF
+    stops = re.compile(r"[)#]")
+    newline = re.compile(r"[\n\r]")  # a ``#`` comment's end (U+2028 ends no Python line)
+
+    def close_of(index: int) -> int:
+        while (stop := stops.search(text, index)) is not None:
+            if stop.group() == ")":
+                return stop.start()
+            after = newline.search(text, stop.end())
+            if after is None:
+                break
+            index = after.end()
+        return len(text)
+
+    hit: re.Match[str] | None = None
+    searched_to = -1
+    cut = close = -1
+    position = 0
+    while (found := opener.search(text, position)) is not None:
+        start = found.end()
+        if cut < start:
+            line_end = line_cut.search(text, start)
+            cut = line_end.start() if line_end is not None else len(text)
+        end = cut
+        if text.startswith("(", start):
+            if close <= start:
+                close = close_of(start + 1)
+            end = max(end, close)
+        if searched_to < start:
+            hit = names.search(text, start)
+            searched_to = hit.start() if hit is not None else len(text)
+        if hit is not None and start <= hit.start() < end:
+            return True
+        position = start
+    return False
+
+
+def _hands_pyodide_on(text: str) -> bool:
+    """The ``pyodide`` module under another name: ``pyodide as`` on an import line, or the
+    module as a value off one (``p = pyodide``, ``getattr(pyodide, 'code')``), a word after
+    it on its line reading as prose. Import lines are blanked before the value search, so
+    ``import sys, pyodide`` names nothing."""
+    import re
+
+    lines = re.split(r"(\r\n|[\n\r\u2028\u2029])", text)
+    importing = re.compile(r"[ \t]*(?:import|from)\b")
+    if any(
+        importing.match(line) and re.search(r"(?<![\w.])pyodide\s+as\b", line) for line in lines
+    ):
+        return True
+    rest = "".join("" if importing.match(line) else line for line in lines)
+    return (
+        re.search(
+            r"(?:[=(\[{,:]|\b(?:return|yield|lambda))\s*pyodide(?![\w.])(?!\s*\.)"
+            r"(?![ \t]+(?!(?:as|satisfies)\b)[^\W\d_])",
+            rest,
+        )
+        is not None
     )
 
 

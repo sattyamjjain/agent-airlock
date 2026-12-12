@@ -576,9 +576,279 @@ class TestFailOpenReviewOf0191:
         assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE
 
 
+class TestRedTeamSeed1Of20261212:
+    """What the adaptive red-team's seed 1 got past 0.19.1 on 2026-12-12, and the siblings of
+    each root cause found while fixing them: a Node module missing from the list, ``_load``
+    on another receiver, ``require`` / ``_load`` through ``call`` / ``apply``, a ``Deno``
+    member across whitespace with nothing after it, a bounded list or run (``import ...,
+    js``, ``from pyodide import``, ``!``) and the globals ``node -e`` predefines."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # seed 1, as scored
+            "require('trace_events').createTracing({categories:['node']})",
+            'const t = require("node:trace_events")',
+            "const t = require(`trace_events`)",
+            "require('trace_events/promises')",
+            "mod._load('fs')",
+            'loader._load("net")',
+            "settings._load('os')",
+            "Deno. readTextFileSync",
+            "foo();\nDeno. readFileSync",
+            "x = 1;\tDeno.  openSync",
+            "let p;\nDeno.\n  readFileSync\np = 2",
+            "import " + ", ".join(f"a{i}" for i in range(34)) + ", js",
+            "child_process.execSync('id')",
+            # siblings
+            "require.call({}, 'fs')",
+            "require.call(void 0, 'fs')",
+            "require.apply({}, ['fs'])",
+            "M._load.call(M, 'fs')",
+            "const M = Object.getPrototypeOf(module).constructor; M._load('fs')",
+            "module['constructor']._load('fs')",
+            "Deno!!!!!!!!!.readTextFileSync('/etc/passwd')",
+            "Deno. readTextFileSync!('/etc/passwd')",
+            "Deno. readTextFileSync<any>('/etc/passwd')",
+            "Deno. readTextFileSync as any",
+            '"a//b"; const D = // why\nDeno\nD.run()',
+            "x = '//'; const D = // " + "y" * 5000 + "\nDeno\nD.run()",
+            "from pyodide import (" + ", ".join(f"a{i}" for i in range(60)) + ", ffi)",
+            "from pyodide import " + ", ".join(f"a{i}" for i in range(60)) + ", code",
+            "from pyodide import(ffi)",
+            "new worker_threads.Worker('x.js')",
+            "const cp = child_process",
+            "dgram.createSocket('udp4')",
+            "require('node:test').run({files: ['a.js']})",
+            "new (require('tty').WriteStream)(3)",
+            "require('node:sqlite')",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "It runs on Deno. It is fast.",
+            "Deno.\nThe next line is prose",
+            "console.log(Deno.version.deno)",
+            "Deno. version",
+            "self._load('config.json')",
+            "loader._load(config)",
+            "os.path.join('a', 'b')",
+            "fs = fsspec.filesystem('file')\nfs.ls('.')",
+            "httpx.Client(http2=True)",
+            "require('node:test/reporters')",
+            "from pyodide import webloop",
+            "import os, sys, json",
+            "const D = Deno Runtime",  # a syntax error, not a reach
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    def test_the_new_rules_keep_the_old_labels(self) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": 'Module._load("net")'})
+        assert decision.matched_primitive == "node module loader"
+        decision = CodeSandboxBridgeGuard().evaluate({"code": "mod._load('fs')"})
+        assert decision.matched_primitive == "_load(node host module)"
+        decision = CodeSandboxBridgeGuard().evaluate({"code": "require('trace_events')"})
+        assert decision.matched_primitive == "require(node host module)"
+
+
+class TestFailOpenReviewOfSeed1:
+    """Two independent reviews of the seed 1 fix (2026-12-12) ran each input below under
+    Node 22, Deno 2.9 or CPython 3.12 and found it admitted, by this branch and by 0.19.1:
+    a ``/*`` inside a ``//`` comment, a ``//`` or ``/*`` inside a string ahead of the reach,
+    a backslash before CR, U+2028 or U+2029, the ``Module`` class and ``_load`` by static
+    spellings, ``require`` handed on before an operator or a CRLF, a ``)`` inside a ``#``
+    comment, ``pyodide`` under another name, HTML-like comments, two comment lines between
+    ``=`` and ``Deno``, and the ``wasi`` and ``tty`` globals. They also found the bare-name
+    rule for the ``node -e`` globals refusing everyday Python, and a capitalised word after
+    ``Deno. `` refused as a member."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            '// see /* notes\nrequire(/**/"fs").readFileSync("/etc/passwd","utf8")',
+            '// see /* notes\nDeno./**/readTextFile("/etc/passwd")',
+            'const x = "a//b"; require(/**/"fs")',
+            'const x = "a//b"; import(/**/"node:fs")',
+            'const x = "a//b"; process./**/getBuiltinModule("fs")',
+            'const x = "a//b"; M._load(/**/"fs")',
+            'const x = "a//b"; Deno./**/readTextFile("/etc/passwd")',
+            'const x = "a//b"; Deno?./**/["readTextFile"]("/etc/passwd")',
+            'const x = "a//b"; Deno!/**/.readTextFile("/etc/passwd")',
+            'const x = "//"; Deno.// c\nreadTextFile("/etc/passwd")',
+            'const x = "/*"; Deno./**/readTextFile("/etc/passwd")',
+            "import \\\rjs",
+            "import os, \\\r js",
+            "from \\\rjs import fetch",
+            "from js \\\rimport fetch",
+            "from pyodide \\\rimport ffi",
+            "require('child_\\\rprocess').execFileSync('/bin/echo', ['ran'])",
+            "require('f\\\rs')",
+            "require('f\\ s')",
+            "require('f\\ s')",
+            "globalThis['De\\\rno'].readTextFile('/etc/passwd')",
+            "const M = Object.getPrototypeOf(module).constructor; M['_load']('fs')",
+            "module['constructor']['_load']('fs')",
+            "const M = Object.getPrototypeOf(module).constructor; const l = M._load; l('fs')",
+            "const M = Object.getPrototypeOf(module).constructor; Reflect.apply(M._load, M, ['fs'])",
+            "Module['_load']('fs')",
+            "const {_load: l} = Object.getPrototypeOf(module).constructor; l('fs')",
+            "mod._load(('fs'))",
+            "require(('fs'))",
+            "Reflect.get(M, '_load')('fs')",
+            "const M = module.__proto__.constructor",
+            "Object.values(require.cache)[0].constructor._load",
+            "const r = require\r\nr('fs')",
+            'const r = require || 0; r("fs")',
+            "const r = require ?? null",
+            'const x = "//"; const r = require // c\nr("fs")',
+            "const r =\n--> x\nrequire\nr('fs')",
+            'const r = module.require; r.call(module, "fs")',
+            "const {require: r} = module; r('fs')",
+            "Object.values({require})[0]('fs')",
+            "const r = require r('fs')",
+            "const r = c ? require : null",
+            "from pyodide import (__version__,  # )\n    ffi)",
+            "from pyodide import (webloop, # see )\n    code)",
+            "from pyodide import *",
+            "import pyodide as p\np.code.run_js('1')",
+            "import sys, pyodide as p\np.ffi",
+            "__import__('pyodide').code",
+            "importlib.import_module('pyodide').ffi",
+            "importlib.import_module(name='js')",
+            "__import__(name='js')",
+            "p = pyodide\np.ffi",
+            "getattr(pyodide, 'code')",
+            "vars(pyodide)['ffi']",
+            "pyodide.__dict__['code']",
+            "from js.globalThis import Deno as D\nD.readTextFileSync('x')",
+            "import os . path, js",
+            "import os.path as p, js",
+            'const x = "a//b"; const D = // x\n// y\nDeno\nD.readTextFileSync("/etc/passwd")',
+            "const D = // x\n" + "// y\n" * 50 + "Deno\nD.run()",
+            "new wasi.WASI({version: 'preview1', preopens: {'/': '/'}})",
+            "new tty.WriteStream(3)",
+            "child_process['execSync']('id')",
+            "child_process?.spawnSync('id')",
+            "const {execSync} = child_process\nexecSync('id')",
+            "trace_events.createTracing({categories: ['v8']})",
+            "Deno. run instanceof Function",
+            "Deno. readTextFileSync in globalThis",
+            "const D = <!-- why\nDeno\nD.readTextFileSync('/etc/passwd')",
+            "const D =\n--> c\nDeno\nD.readTextFileSync('/etc/passwd')",
+            "const r = <!-- why\nrequire\nr('fs')",
+            "const C = Deno. Command\nnew C('id')",
+            "new Deno. Command('id')",
+            "Deno. Command('id')",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "Worker(broker, worker_threads=4)",
+            "for child_process in psutil.Process().children(): child_process.terminate()",
+            "child_process = subprocess.Popen(['ls'])",
+            "procs.append(child_process)",
+            "dgram = torch.sum(x)",
+            "dgram[..., 0]",
+            'syslog_addr = "unix:///dev/log#dgram"',
+            "tty.setraw(fd)",
+            'print("Hello from Deno. Bye")',
+            "print('Runs on Deno. Thanks!')",
+            "# TODO: port to Deno. Later",
+            "Tested on Deno. Version: 2.1",
+            "Built on Deno.\nVersion: 2",
+            "It runs on Deno. Enjoy",
+            "import pyodide",
+            "import sys, pyodide",
+            "from pyodide.http import pyfetch",
+            "await pyodide.http.pyfetch(url)",
+            "print(pyodide.__version__)",
+            "# we use pyodide as the runtime",
+            "def f(self, require: bool = False): pass",
+            "def f(require=True): pass",
+            "x = require if strict else default",
+            "threading.Thread(target=self._load, args=(path,))",
+            "x = total // count  # floor division",
+            "url = 'http://example.com/a//b'",
+            "x = a-->0",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    def test_the_worker_threads_keyword_is_not_refused_as_a_key(self) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"options": {"worker_threads": 4}})
+        assert decision.allowed
+
+    def test_the_new_rules_have_their_own_labels(self) -> None:
+        guard = CodeSandboxBridgeGuard()
+        assert guard.evaluate({"c": "p = pyodide"}).matched_primitive == "pyodide handed on"
+        assert guard.evaluate({"c": "wasi.WASI({})"}).matched_primitive == "node global"
+        assert guard.evaluate({"c": "require.cache"}).matched_primitive == "node module loader"
+
+
+class TestWhat0191RefusedStaysRefused:
+    """A differential of 1,680,000 generated inputs against 0.19.1 (2026-12-12) found the
+    review fixes admitting what 0.19.1 refused, each where a reading or a rule had been
+    replaced rather than added to: a capitalised member followed by ``=`` or ``?``, a
+    backslash before a lone CR (joined, it glued a word onto ``Deno``), ``//`` comments
+    ended at CR or U+2028 (0.19.1 read to LF), a ``from pyodide import`` list ended at CR,
+    a second ``from pyodide import`` inside the first one's list, and a parenthesised list
+    read only to its ``)``. 0.19.1's readings are kept beside the new ones. Several of
+    these are not valid code; they are refused because 0.19.1 refused them, and a release
+    may only add refusals."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "Deno. I=",
+            "Deno. I?",
+            "Deno. C = 1",
+            "e\\\rDeno.\\\nd",
+            "s\\\rDeno.\\\n_",
+            "Deno//\r/\n/*",
+            "return\n// /*\\\nDeno. ",
+            ":\n//\r`readTextFile\r\nrequire",
+            "from pyodide import x\rffi",
+            "from pyodide import ffi",
+            "from pyodide import (a) code",
+            "from pyodide import  from pyodide import\r\nffi",
+            "from pyodide import (from pyodide import x, from y) ffi",
+            "from pyodide import x, from pyodide import (\n ffi)",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "from pyodide import webloop",
+            "from pyodide import (a, b)\nx = code",
+            "from pyodide import http\nimport code",
+            "from pyodide import (\n a,\n b)\nprint(2 * 3)",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
 class TestLinearTime:
-    """Each matcher reads a long argument in linear time (no two whitespace runs meet,
-    every gap is bounded), so a 100,000-character value cannot stall the call."""
+    """Each matcher reads a long argument in linear time (no two whitespace runs meet, no
+    list or run is bounded, and each scanner moves forward), so a 100,000-character value
+    cannot stall the call."""
 
     @pytest.mark.parametrize(
         "code",
@@ -596,6 +866,41 @@ class TestLinearTime:
             "\\\n" * 50_000,
             "require " * 15_000,
             "process[" * 15_000,
+            # 2026-12-12 seed 1: the bounds these replaced kept them linear
+            "import " + "a, " * 50_000,
+            "from pyodide import (" * 20_000,
+            "from pyodide import " * 20_000,
+            "Deno" + "!" * 100_000,
+            "Deno" + "! " * 50_000,
+            "Deno. x " * 15_000,
+            "_load(" * 20_000,
+            "child_process" * 10_000,
+            "*/ // " * 16_000 + "\nDeno",
+            "// x " * 20_000 + "\nDeno",
+            ("a // b\nDeno\n" * 8_000),
+            # seed 1 review: the JavaScript reading and the new matchers
+            "=/[ " * 20_000,
+            "if (a) /[" * 20_000,
+            "'\\'" * 20_000,
+            "`${" * 20_000,
+            "<!--" * 20_000,
+            "-->\n" * 20_000,
+            "a/" * 40_000,
+            "import a" + ", pyodide" * 20_000,
+            "x(pyodide " * 20_000,
+            "from pyodide import (" + "a # )\n" * 20_000,
+            "import " + "a . b, " * 20_000,
+            "Deno. X" + " " * 100_000,
+            "= require" + " " * 100_000,
+            "const a = child_process" + " " * 100_000,
+            "['_load" * 20_000,
+            "x // y\rDeno\r" * 20_000,
+            # the differential against 0.19.1: every opener is tried, read linearly
+            ("from pyodide import (" + "from pyodide import x, " * 10) * 2_000,
+            "from pyodide import (#\n" * 20_000,
+            "from pyodide import (a)" * 20_000,
+            "from pyodide import a\r" * 20_000,
+            "// a\u2028/* b\nDeno " * 10_000,
         ],
     )
     def test_long_value(self, code: str) -> None:
