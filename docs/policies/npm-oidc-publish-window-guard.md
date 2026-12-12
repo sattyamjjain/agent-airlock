@@ -504,7 +504,26 @@ someone edited a JSON file.
   from a partial read.
 
 The snapshot is only as current as its date (`malware_feed_as_of`). A package flagged after it
-passes until the next refresh.
+passes until the next refresh, unless the malware lookup (above) is on and answers.
+
+### When the snapshot is old (0.20.0)
+
+A guard that names its snapshot's date (`malware_snapshot_as_of`, which the preset passes)
+logs `oidc_publish_window_malware_snapshot_stale` once per process when that date is more than
+30 days (`MALWARE_SNAPSHOT_MAX_AGE_DAYS`) before today, in UTC, and nothing covers the
+gap: the guard has no `malware_lookup` (checked when it is built: `malware_lookup="off"`, your
+own `release_time_lookup`, or `min_release_age_hours=None` in the preset), or the lookup could
+not answer for a version (checked then, on a tool call or an `airlock run` launch). The event
+carries `snapshot_as_of`, `age_days` (None when the date cannot be read) and a `hint`. It is a
+log line, not a refusal and not a Python warning, so a test suite run under `-W error` is not
+stopped by it. It reads the time itself and never calls the guard's `clock`, so a clock that
+answers differently on each call gives the release-age check the answer it would have given.
+
+To clear it, upgrade agent-airlock for a newer snapshot (from a source checkout,
+`scripts/refresh_malware_blast.py` writes one; see above), or turn the live lookup on: the
+preset builds it with `malware_lookup="osv"` (its default) beside the registry lookup it
+builds, and a guard you build takes `malware_lookup=osv_malware_lookup()`. A guard built
+without `malware_snapshot_as_of` says nothing: it cannot tell the date.
 
 ## Decision shape
 

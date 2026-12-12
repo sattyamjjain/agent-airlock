@@ -17,7 +17,7 @@ paths:
 - Unknown age is `deny`; unknown malware status is `allow` with a note; a missing advisory answer never refuses. Do not flip these without his ruling.
 - `installs_from` is required with `blocked_packages`, and never skips an install that names another registry.
 - Only exact-version registry answers are cached; one OSV request per version serves malware and advisories.
-- Never hand-edit a `malware_blast_*.json`; refresh with the script in its own PR, keep older files, never delete one a test loads by name.
+- Never hand-edit a `malware_blast_*.json`; refresh with the script in its own PR, keep older files, never delete one a test loads by name. The stale-snapshot warning (over 30 days, lookup off or failed) is a once-per-process log line, never a `RuntimeWarning` or a refusal.
 - `airlock run`'s installed-command check is malware only (no release age); anything unread is an owner with an empty version, never "no owner".
 - Never put a real embedded token in a fixture; refusal text redacts user information.
 Full context: kb/areas/package-install-checks.md
