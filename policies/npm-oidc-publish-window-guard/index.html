@@ -3758,6 +3758,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#versions-with-a-published-advisory-0193" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Versions with a published advisory (0.19.3)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#non-registry-sources-and-dependencies" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7540,6 +7551,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#versions-with-a-published-advisory-0193" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Versions with a published advisory (0.19.3)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#non-registry-sources-and-dependencies" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7928,6 +7950,41 @@ resolves to. It runs after the lists and before the release-age check:</p>
 </ul>
 <p>The <code>airlock run</code> door runs the same check on the package a launcher fetches before it starts
 an MCP server (<a href="../../cli/run/"><code>airlock run</code></a>).</p>
+<h2 id="versions-with-a-published-advisory-0193">Versions with a published advisory (0.19.3)<a class="headerlink" href="#versions-with-a-published-advisory-0193" title="Permanent link">&para;</a></h2>
+<p>The guard asks OSV once about the version a spec resolves to and reads two
+things from the answer: malware records, and every other advisory that is not
+withdrawn. The preset warns by default, so the call goes through and the
+decision carries a note with the advisory, its severity and the fixed version.
+Set <code>vulnerable_versions="deny"</code> to refuse instead. <code>vulnerable_min_severity</code>
+(HIGH by default) sets the floor. A record with no severity goes in a note and
+never refuses. <code>vulnerable_allow</code> takes a name or name@version you have accepted.</p>
+<p>Example: <code>@circleci/mcp-server-circleci@0.19.1</code> has GHSA-xv5j-cwgj-22r4
+(CVE-2026-95858, CRITICAL), fixed in 0.19.2. 0.19.2 has been on npm since
+2026-08-05 and passes the release-age gate. 0.21.0 was published on 2026-12-09,
+so the 168-hour gate holds it until 2026-12-16 unless you list it in
+<code>release_age_allow</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>$ airlock run --policy policy.toml -- npx -y @circleci/mcp-server-circleci@0.19.1
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>airlock run: the server command is refused (deny_known_vulnerable_version): @circleci/mcp-server-circleci@0.19.1 has advisory GHSA-xv5j-cwgj-22r4 (CVE-2026-95858, CRITICAL, fixed in 0.19.2)
+</code></pre></div>
+<p>(with <code>args = { installs_from = "npm", vulnerable_versions = "deny" }</code> in the policy's
+<code>[[guards]]</code> binding; under the preset default the server starts and the note is logged as
+<code>run_package_check_note</code>).</p>
+<ul>
+<li><strong>One request.</strong> The preset builds the advisory lookup on the OSV malware lookup's own
+  answers (<code>osv_advisory_lookup(sharing=...)</code>), so both checks cost one OSV request per
+  version, and a malware hit is still what a refusal reports. With <code>malware_lookup="off"</code> or
+  a callable of your own there is no advisory lookup, and <code>vulnerable_versions</code> comes back
+  <code>"off"</code>; build the guard with <code>advisory_lookup=osv_advisory_lookup()</code> to add one.</li>
+<li><strong>What never refuses.</strong> A lookup that cannot answer, answers a record it cannot read, or a
+  version the guard cannot resolve adds <code>advisory lookup unavailable for ...</code> to the notes
+  and lets the call through, whatever <code>vulnerable_versions</code> says: an outage at OSV does not
+  stop installs. A failed answer is not kept: the next call asks again.</li>
+<li><strong>Building the guard by hand.</strong> <code>advisory_lookup</code> alone turns the check on (<code>"warn"</code>), as
+  <code>malware_lookup</code> alone turns its own on. A <code>vulnerable_min_severity</code> other than <code>"HIGH"</code>,
+  a <code>vulnerable_allow</code>, or an <code>advisory_lookup</code> given with the check <code>"off"</code> is refused
+  (<code>ValueError</code>), since it would do nothing, and so is an allow entry with an empty version
+  (<code>name@</code>, <code>name==</code>).</li>
+</ul>
 <h2 id="non-registry-sources-and-dependencies">Non-registry sources and dependencies<a class="headerlink" href="#non-registry-sources-and-dependencies" title="Permanent link">&para;</a></h2>
 <p>A list, a release age or a malware lookup can only judge what a registry serves. Three npm
 packages in OSV show what passes when the code comes from somewhere else:</p>
@@ -7942,15 +7999,15 @@ packages in OSV show what passes when the code comes from somewhere else:</p>
 <p>On 0.18.0 <code>npm install furukotest@4.7.0</code>, <code>npm install https://aiinvaders.art/uttr.tar</code>,
 <code>npm install github:someone/somepkg#v1</code> and <code>pip install git+https://...</code> were all admitted.
 Since 0.19.0 the preset turns on two checks:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install connect-express-redis@1.0.1"</span><span class="p">})</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># decision.detail == "connect-express-redis@1.0.1 depends on 'reflect-metadata', which</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1">#   installs from a git repository on github.com:</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1">#   git+https://***@github.com/antti-vii/reflect-metadata.git; allowed_source_hosts names</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="c1">#   the hosts a dependency may come from"</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install https://aiinvaders.art/uttr.tar"</span><span class="p">})</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_SOURCE</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install connect-express-redis@1.0.1"</span><span class="p">})</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="c1"># decision.detail == "connect-express-redis@1.0.1 depends on 'reflect-metadata', which</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="c1">#   installs from a git repository on github.com:</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1">#   git+https://***@github.com/antti-vii/reflect-metadata.git; allowed_source_hosts names</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="c1">#   the hosts a dependency may come from"</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install https://aiinvaders.art/uttr.tar"</span><span class="p">})</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_SOURCE</span>
 </code></pre></div>
 <ul>
 <li><strong>Sources</strong> (<code>refuse_non_registry_sources</code>). A spec, or a <code>version</code>, that is a URL off the
@@ -8105,6 +8162,10 @@ passes until the next refresh.</p>
 <td>under <code>unknown_malware_status="deny"</code>, a version whose malware status could not be told (0.19.0)</td>
 </tr>
 <tr>
+<td><code>DENY_KNOWN_VULNERABLE_VERSION</code></td>
+<td>under <code>vulnerable_versions="deny"</code>, the version a spec resolves to has a published advisory at or above <code>vulnerable_min_severity</code> (0.19.3)</td>
+</tr>
+<tr>
 <td><code>DENY_NON_REGISTRY_SOURCE</code></td>
 <td>a spec or version that installs from a URL off the npm registry, a git repository or a PEP 508 direct reference, on a host <code>allowed_source_hosts</code> does not name (0.19.0)</td>
 </tr>
@@ -8142,6 +8203,10 @@ passes until the next refresh.</p>
   three PyPI rows appear in neither source it cited.</li>
 <li>The malware lookup knows what OSV lists when the call is made. A package published as
   malware and not yet reported passes it; the release-age check is what covers those days.</li>
+<li>The advisory check (0.19.3) reads OSV's records for the exact version, not the CVE feeds
+  or the package's own security notes: a vulnerability OSV does not list for that version
+  is not reported, and the fixed version is the lowest <code>fixed</code> event above it that OSV
+  gives.</li>
 <li>The wider Mini Shai-Hulud wave (Mistral, UiPath and other npm scopes, per
   Aikido) is not in the list. Pass those pairs as a caller-supplied
   <code>blast_list</code> from their own advisories.</li>
