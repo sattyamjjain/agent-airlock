@@ -3156,12 +3156,12 @@ def _meet(left: _Chars, right: _Chars) -> _Chars:
     )
 
 
-def _glob_tokens(pattern: str, *, shell: bool) -> list[_GlobToken]:
-    """``pattern`` as tokens; ``shell`` reads ``[^...]`` as negated and keeps ``/`` out of
+def _glob_tokens(pattern: str, *, shell_syntax: bool) -> list[_GlobToken]:
+    """``pattern`` as tokens; ``shell_syntax`` reads ``[^...]`` as negated and keeps ``/`` out of
     every wildcard, as a shell's file name expansion does."""
     tokens: list[_GlobToken] = []
     index = 0
-    wild = _without(_EVERY, "/") if shell else _EVERY
+    wild = _without(_EVERY, "/") if shell_syntax else _EVERY
     last_close = pattern.rfind("]")  # a `[` with no `]` after it is a character
     while index < len(pattern):
         char = pattern[index]
@@ -3175,7 +3175,7 @@ def _glob_tokens(pattern: str, *, shell: bool) -> list[_GlobToken]:
         elif (
             char == "["
             and index + 1 < last_close
-            and (bracket := _bracket(pattern, index, shell=shell)) is not None
+            and (bracket := _bracket(pattern, index, shell_syntax=shell_syntax)) is not None
         ):
             chars, index = bracket
             tokens.append(_GlobToken(False, _meet(chars, wild)))
@@ -3185,11 +3185,13 @@ def _glob_tokens(pattern: str, *, shell: bool) -> list[_GlobToken]:
     return tokens
 
 
-def _bracket(pattern: str, start: int, *, shell: bool) -> tuple[_Chars, int] | None:
+def _bracket(pattern: str, start: int, *, shell_syntax: bool) -> tuple[_Chars, int] | None:
     """The characters ``[...]`` at ``start`` matches, and the index after it; None when it
     does not close (then ``[`` is a character)."""
     index = start + 1
-    negated = index < len(pattern) and (pattern[index] == "!" or (shell and pattern[index] == "^"))
+    negated = index < len(pattern) and (
+        pattern[index] == "!" or (shell_syntax and pattern[index] == "^")
+    )
     index += negated
     first = index
     ranges: list[tuple[int, int]] = []
@@ -3230,8 +3232,8 @@ def _globs_meet(shell_glob: str, deny_glob: str, *, dots: bool = False) -> bool:
     """Whether some path matches both ``shell_glob`` (expanded by a shell) and
     ``deny_glob`` (an :mod:`fnmatch` glob). ``dots``: the shell's wildcards match a leading
     dot (bash's ``dotglob``, a ``GLOBIGNORE``, zsh's ``GLOB_DOTS``)."""
-    word = _glob_tokens(shell_glob, shell=True)
-    deny = _glob_tokens(deny_glob, shell=False)
+    word = _glob_tokens(shell_glob, shell_syntax=True)
+    deny = _glob_tokens(deny_glob, shell_syntax=False)
     # Whether each word token's name starts with a wildcard: then its first character is
     # never a dot.
     led: list[bool] = []

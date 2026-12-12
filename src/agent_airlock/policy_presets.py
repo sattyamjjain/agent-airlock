@@ -5833,7 +5833,7 @@ def tool_arg_sink_defaults(
 #: The hosts ``shell_command_defaults()`` admits to the internal-URL check (v0.21.0): this
 #: machine's loopback names and addresses, which a coding agent's ``curl localhost:3000``
 #: names. ``0.0.0.0`` reaches this machine too.
-SHELL_LOOPBACK_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+SHELL_LOOPBACK_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "::1", "0.0.0.0")  # nosec B104 - hosts a URL may name, not a bind address
 
 
 @preset(surface="call", attaches=True)
