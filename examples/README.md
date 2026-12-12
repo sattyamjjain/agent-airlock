@@ -76,6 +76,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`strands_agents_integration.py`](strands_agents_integration.py) | AWS Strands Agents | AirlockStrandsHooks, @tool, BeforeToolCallEvent / AfterToolCallEvent |
 | [`semantic_kernel_integration.py`](semantic_kernel_integration.py) | Semantic Kernel | `AirlockKernelFilter`, scripted model (no API key), refused call |
 | [`haystack_integration.py`](haystack_integration.py) | Haystack | `AirlockToolHooks`, `MockChatGenerator` (no API key), refused call |
+| [`dspy_integration.py`](dspy_integration.py) | DSPy | `AirlockDSPyTools`, `DummyLM` (no API key), refused call |
 
 ## Common Patterns
 
