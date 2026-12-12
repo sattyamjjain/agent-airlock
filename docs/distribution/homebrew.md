@@ -41,7 +41,12 @@ into the formula's virtualenv is not supported; use pip for those.
 On 12 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.19.0 from the local tap
 (0.18.3 was skipped, since 0.19.0 came out the same day): `brew upgrade --build-from-source`
 built it from the sdist in 4 seconds, pydantic was imported from the pydantic formula's
-prefix, and `brew test`, `brew audit --strict --formula` and `brew style` passed.
+prefix, and `brew test`, `brew audit --strict --formula` and `brew style` passed. The
+formula was then pushed to the tap (commit 185a40c, a day after the 2026-12-11 14:37 UTC
+upload), and at 14:46 UTC `brew update` (Homebrew 7.0.21) brought the local tap to that
+commit. `brew uninstall` and `brew install sattyamjjain/tap/agent-airlock` built 0.19.0 from
+the sdist in 62 seconds, `brew test` passed, the installed `__version__` was 0.19.0, and
+`brew update-python-resources --print-only` printed no resource block.
 
 On 11 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.18.2 from the tap:
 `brew upgrade` built it from the sdist in 26 seconds, pydantic was imported from the
