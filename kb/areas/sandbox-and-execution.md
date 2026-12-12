@@ -108,7 +108,7 @@ the site directories once per process, on the first guarded call with it on.
   anyone can name a file `distutils-precedence.pth`. Five kinds pass: setuptools'
   `distutils-precedence.pth` holding a line setuptools shipped, virtualenv's
   `_virtualenv.pth`, a setuptools editable install's finder, a customize module in the
-  interpreter's own standard-library directory, and since 0.20.1 coverage's
+  interpreter's own standard-library directory, and since 0.21.0 coverage's
   `a1_coverage.pth` ([why](../decisions/2026-12-12-startup-hook-recognizer-coverage.md)).
   coloredlogs' `coloredlogs.pth` and `*-nspkg.pth` files stay findings: a namespace line
   puts a module in `sys.modules` that another wheel's code can be loaded into, and
@@ -127,7 +127,7 @@ the site directories once per process, on the first guarded call with it on.
 - A file named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
 - An allowlist entry pins a hook file's bytes, not the modules its `import` lines load.
   Allowlist a `.pth` only when you also trust what it imports.
-- **coverage's hook must also be claimed** (0.20.1): listed in coverage's own `RECORD`,
+- **coverage's hook must also be claimed** (0.21.0): listed in coverage's own `RECORD`,
   with the package beside the hook and no extension module (`__init__*.so`, `.pyd`) in its
   place. Its line must be exactly one coverage shipped (read from every release wheel). A
   look-alike with any extra code stays a finding.

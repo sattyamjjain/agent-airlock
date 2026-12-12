@@ -170,7 +170,7 @@ AGENT_CONFIG_DENY_PATTERNS = [
     "*/.husky/*",
 ]
 
-# Files whose content is a credential (0.20.1): a coding agent's own login, cloud and
+# Files whose content is a credential (0.21.0): a coding agent's own login, cloud and
 # cluster CLIs' tokens, package registries' tokens, git's stored passwords, GnuPG's keys and
 # the shadow password files. Each is where its tool's documentation puts it. ``SafePath``
 # refuses them, and ``ShellCommandPolicy``'s default ``read_deny`` refuses a command that reads
@@ -275,7 +275,7 @@ DEFAULT_PATH_DENY_PATTERNS = [
     # OS persistence and agent config (V0.10.30)
     *PERSISTENCE_DENY_PATTERNS,
     *AGENT_CONFIG_DENY_PATTERNS,
-    # Credential files (0.20.1)
+    # Credential files (0.21.0)
     *CREDENTIAL_DENY_PATTERNS,
 ]
 

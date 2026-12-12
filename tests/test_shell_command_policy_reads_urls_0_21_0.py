@@ -1,4 +1,4 @@
-"""What a shell command reads, and the hosts it names (0.20.1).
+"""What a shell command reads, and the hosts it names (0.21.0).
 
 PR #647 published the PortSwigger "client attestation" payload's measured misses: under
 ``shell_command_defaults()`` ``cat`` and ``rg`` of ``~/.claude/settings.json`` and ``cat
@@ -676,7 +676,7 @@ class TestLinearTime:
         assert time.perf_counter() - started < 3.0
 
 
-#: Shapes the 0.20.1 fail-open and bypass reviews of this check ran, each of which a policy
+#: Shapes the 0.21.0 fail-open and bypass reviews of this check ran, each of which a policy
 #: that allows the program admitted before the fixes. Refused, or held (asked about when the
 #: policy can ask, else denied): never allowed.
 REVIEW_READS = [
@@ -996,7 +996,7 @@ class TestWhatTheSecondReviewFound:
         assert OPEN.decide(f"X0=b; {line}").rule == "read (undecided path)"
 
 
-#: The third review round's shapes (the last round for 0.20.1).
+#: The third review round's shapes (the last round for 0.21.0).
 THIRD_REVIEW_READS = [
     # $PWD after a cd, a climb that descends again (preset-allowed before), a home one level
     # below / (root's), ${HOME%/}

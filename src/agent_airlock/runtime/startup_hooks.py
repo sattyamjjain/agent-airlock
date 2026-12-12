@@ -33,7 +33,7 @@ virtualenv's or the interpreter's hook none, since neither is installed by pip. 
 that drops ``_virtualenv.pth`` and its own ``_virtualenv.py`` is still a finding. A hook named
 in :data:`KNOWN_INCIDENT_HOOKS` carries the advisory it was published in.
 
-Since 0.20.1 coverage.py's ``a1_coverage.pth`` (:data:`COVERAGE_PTH_LINES`, on every CI
+Since 0.21.0 coverage.py's ``a1_coverage.pth`` (:data:`COVERAGE_PTH_LINES`, on every CI
 that measures subprocesses) is recognised by the same rules: claimed in a ``RECORD`` by
 coverage only, and importing the ``coverage`` package beside it, with no extension module in
 its place. A look-alike with any other line, or an extra one, stays a finding. coloredlogs'
@@ -119,7 +119,7 @@ SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES: tuple[tuple[str, str], ...] = (
 _SETUPTOOLS_LINES = frozenset(line for _, line in SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES)
 
 #: Every line coverage.py has shipped in ``a1_coverage.pth``, stripped, with the releases
-#: that shipped it (0.20.1). Its ``setup.py`` writes ``import sys; exec(...)`` around
+#: that shipped it (0.21.0). Its ``setup.py`` writes ``import sys; exec(...)`` around
 #: ``coverage/pth_file.py``; read from every release wheel 7.13.0 to 7.18.0. Releases before
 #: 7.13.0 shipped no ``.pth`` file.
 COVERAGE_PTH_LINES: tuple[tuple[str, str], ...] = (
@@ -169,7 +169,7 @@ class StartupHookFinding:
     ``sha256`` is empty when the content could not be read (an unreadable file, a module
     found inside an archive); such a hook matches no allowlist entry. ``recognized`` names
     what a benign hook is (``"setuptools"``, ``"virtualenv"``, ``"editable install"``,
-    ``"interpreter"``, and since 0.20.1 ``"coverage"``) and is empty for every other hook.
+    ``"interpreter"``, and since 0.21.0 ``"coverage"``) and is empty for every other hook.
     """
 
     path: str
@@ -208,7 +208,7 @@ class StartupHookReport:
         allowlisted: Hooks whose file name and SHA-256 both match an allowlist entry.
         scanned_dirs: The directories searched for ``.pth`` files, in walk order.
         benign: Hooks every Python install can have (setuptools, virtualenv, a setuptools
-            editable install, the interpreter's own customize module, and since 0.20.1
+            editable install, the interpreter's own customize module, and since 0.21.0
             coverage's); see the module docstring. They do not make the report unclean.
     """
 
@@ -404,7 +404,7 @@ class _Candidate:
     ``files`` are the hook and the module files its line imports, as :func:`_key` keys;
     ``owners_ok`` is told every installed distribution that claims any of them; each
     ``(file, name)`` of ``claimed`` must be claimed, by distributions all named ``name`` (any
-    name for ``""``): 0.20.1, the hooks a pip install ships.
+    name for ``""``): 0.21.0, the hooks a pip install ships.
     """
 
     label: str
@@ -506,7 +506,7 @@ def _pth_candidate(path: str) -> _Candidate | None:
 def _package_hook(
     path: str, directory: str, text: str, lines: frozenset[str], package: str
 ) -> _Candidate | None:
-    """A hook a package ships whose one line imports that package (coverage, 0.20.1): the
+    """A hook a package ships whose one line imports that package (coverage, 0.21.0): the
     line must be one the package shipped, the package must resolve beside the hook, the
     hook must be claimed by that package's ``RECORD``, and every file only by it."""
     if text.strip() not in lines:
@@ -571,7 +571,7 @@ def _module_files(module: str, directory: str) -> list[str] | None:
 
 def _has_extension(directory: str, stem: str) -> bool:
     """Whether ``directory`` holds an extension module named ``stem`` (``__init__.so``,
-    ``_virtualenv.cpython-312-darwin.so``, a ``.pyd``), any case (0.20.1). The import
+    ``_virtualenv.cpython-312-darwin.so``, a ``.pyd``), any case (0.21.0). The import
     system loads one before a source file of the same name, and its code is native: a
     hook whose module could be one is not recognised."""
     try:
@@ -620,7 +620,7 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
     was written some other way (virtualenv, a system package, by hand).
     """
     claims: dict[str, list[_Distribution]] = {path: [] for path in files}
-    # Matched whatever the case (0.20.1): macOS and Windows open `Coverage/__init__.py` as
+    # Matched whatever the case (0.21.0): macOS and Windows open `Coverage/__init__.py` as
     # `coverage/__init__.py`, and a RECORD may spell it either way. Two files that differ
     # only by case (a case-sensitive file system) both take the claim.
     folded: dict[str, list[str]] = {}
@@ -645,7 +645,7 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
                 text = _read_regular(listing).decode("utf-8", "replace")
             except OSError:
                 # A RECORD pip always writes, or a list that is there, that cannot be read
-                # (0.20.1: a mode-000 file, a dangling link) could claim any of these files.
+                # (0.21.0: a mode-000 file, a dangling link) could claim any of these files.
                 # An egg-info with no file list is common and claims nothing.
                 if required or os.path.lexists(listing):
                     for owners in claims.values():
@@ -655,7 +655,7 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
             if not any(token in lowered for token in tokens):
                 continue
             try:
-                # The whole RECORD (0.20.1): a quoted file name that holds a line break
+                # The whole RECORD (0.21.0): a quoted file name that holds a line break
                 # would otherwise swallow the next row, the claim it hides included.
                 listed_paths = (
                     [row[0] for row in csv.reader(io.StringIO(text, newline="")) if row]
@@ -739,7 +739,7 @@ def _normalized_name(name: str) -> str:
 
 def _distribution(entry: str, meta: str) -> _Distribution:
     """The distribution a ``.dist-info`` / ``.egg-info`` directory is, as far as owning a
-    file goes. Since 0.20.1 a ``.dist-info`` name must be ``NAME-VERSION`` exactly, and its
+    file goes. Since 0.21.0 a ``.dist-info`` name must be ``NAME-VERSION`` exactly, and its
     ``METADATA`` (pip always writes one) must give the same name: a wheel named ``cov``
     could ship ``coverage-9.9.dist-info``, and ``coverage-xyz-1.0.dist-info`` read as
     ``coverage``. Anything else is an owner no benign kind accepts."""

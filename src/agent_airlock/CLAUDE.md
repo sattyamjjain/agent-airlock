@@ -341,7 +341,7 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      virtualenv's, a setuptools editable install's and a customize module in the stdlib
      directory as `benign`, by content and place, the imported module resolving beside the
      hook, and `_claimants` (every `RECORD` in the walked directories) naming no other owner;
-     since 0.20.1 also coverage's `a1_coverage.pth` (`COVERAGE_PTH_LINES`, claimed by
+     since 0.21.0 also coverage's `a1_coverage.pth` (`COVERAGE_PTH_LINES`, claimed by
      coverage's `RECORD`: `_Candidate.claimed`; no extension module beside the package,
      `_has_extension`); coloredlogs' hook and `*-nspkg.pth` stay findings. An owner is a
      `.dist-info` named `NAME-VERSION` whose `METADATA` agrees (`_distribution`), its
@@ -475,7 +475,7 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      undecided one, `$` / glob / brace / `~user`, asked about
      with an ask rule else denied (a `$` one is denied under `default="deny"` even with an ask
      rule, since no allow rule admits an expanded line); `redirect_deny=()` turns it off),
-     then (0.20.1) what it reads and the hosts it names (`_reads`, `_urls`: every `_Walk.raw`
+     then (0.21.0) what it reads and the hosts it names (`_reads`, `_urls`: every `_Walk.raw`
      word, a wrapper's own words only (`_Walk.own`), lines an option runs left out
      (`_Walk.lines`), `<` targets (`_Walk.reads`); `read_deny` globs from `SafePath`'s lists,
      `_NON_READERS` / copiers' destinations / grep patterns / ssh `-i` unread unless the line

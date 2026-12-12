@@ -109,7 +109,7 @@ Every door loads the same file; no door has a `--preset` flag of its own
   ([why](../decisions/2026-11-02-bridge-preset-denies-every-group.md)).
 - `shell_command_defaults()` is the coding-agent preset: allow read-only commands, ask
   before publishing, deny destruction, and since 0.18.3 deny every git remote but `origin`
-  ([why](../decisions/2026-12-10-coding-agent-preset-allows-only-origin.md)). Since 0.20.1
+  ([why](../decisions/2026-12-10-coding-agent-preset-allows-only-origin.md)). Since 0.21.0
   the policy also refuses reading credential files and naming internal hosts, and the
   preset admits loopback to the host check. Its rules are on
   [argument value gates](argument-value-gates.md).
@@ -133,8 +133,8 @@ Every door loads the same file; no door has a `--preset` flag of its own
   redirect deny list grew (0.10.36, 0.10.41), `shell_command_defaults()` gained
   `git_remotes` (0.18.3), and 0.20.0 moved every policy that leaves `default_deny` unset
   (its payload now says `true`) plus those that gained `allowed_tools=["*"]`. A policy that
-  sets `default_deny` either way and kept its allowlist kept its digest. In 0.20.1
-  `shell_command_defaults()` gained `allow_internal_hosts`, and the shell policy's 0.20.1
+  sets `default_deny` either way and kept its allowlist kept its digest. In 0.21.0
+  `shell_command_defaults()` gained `allow_internal_hosts`, and the shell policy's 0.21.0
   fields (`read_deny`, `read_allow`, `internal_urls`, `allow_internal_hosts`) join its
   canonical form only away from their defaults.
 

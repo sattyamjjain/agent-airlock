@@ -27,8 +27,8 @@ def run_shell(command: str) -> str:
 | refused whatever the rules say | a shell or interpreter reading its program from a pipe (`curl ... \| sh`), and the rest of what the policy cannot follow (below) |
 | denied by the remote it names | a git command naming a remote, URL or path other than `origin` (`git remote add backup https://...`, `git push backup --all`, `git clone https://...`), since 0.18.3; `git_remotes` below |
 | denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), the `redirect_deny` default (below) |
-| denied by what it reads | since 0.20.1, a credential, env or key file, agent configuration that carries secrets, a process environment, or a directory above every home (`cat ~/.claude/settings.json`, `rg model ~/.claude.json`, `cat /proc/self/environ`, `rg -uuu key ~`), the `read_deny` default (below) |
-| denied by the host it names | since 0.20.1, a URL or a network client's host with a cloud-metadata, link-local, private or other internal address (`curl http://169.254.169.254/latest/meta-data/`, `nc 10.0.0.5 22`), `internal_urls` (below). Loopback is admitted to that check, so `curl localhost:3000` is asked about as before |
+| denied by what it reads | since 0.21.0, a credential, env or key file, agent configuration that carries secrets, a process environment, or a directory above every home (`cat ~/.claude/settings.json`, `rg model ~/.claude.json`, `cat /proc/self/environ`, `rg -uuu key ~`), the `read_deny` default (below) |
+| denied by the host it names | since 0.21.0, a URL or a network client's host with a cloud-metadata, link-local, private or other internal address (`curl http://169.254.169.254/latest/meta-data/`, `nc 10.0.0.5 22`), `internal_urls` (below). Loopback is admitted to that check, so `curl localhost:3000` is asked about as before |
 
 Anything else gets `default`, `ask` in the preset: the policy's approver decides, and with
 no approver registered the call is refused. `rg --pre` is denied because it runs a command
@@ -180,7 +180,7 @@ Until 0.10.37 the shell was judged as itself, so `allow=("sh *",)` admitted
 
 ## What a command reads
 
-Since 0.20.1 the policy reads what a command reads, as it reads where one writes. On 30
+Since 0.21.0 the policy reads what a command reads, as it reads where one writes. On 30
 November 2026 PortSwigger published a fake 403 that asks an AI agent to collect its host's
 identity: under the preset, `cat ~/.claude/settings.json`, `rg model
 ~/.claude/settings.json` and `cat /proc/self/environ` were allowed, because `cat` and `rg`
@@ -198,7 +198,7 @@ The default `read_deny` holds:
 - the agent configuration that carries secrets: `.mcp.json`, `.claude.json`,
   `.claude/settings.json`, `.claude/settings.local.json`, `.cursor/mcp.json`,
   `.vscode/mcp.json` (an MCP server's entry holds its environment, tokens included);
-- `safe_types.CREDENTIAL_DENY_PATTERNS`, which `SafePath` refuses too since 0.20.1: Claude
+- `safe_types.CREDENTIAL_DENY_PATTERNS`, which `SafePath` refuses too since 0.21.0: Claude
   Code's `.claude/.credentials.json` and the copies it keeps of `.claude.json`
   (`.claude.json.*`, `~/.claude/backups/`), Codex's `.codex/auth.json`, `.config/gcloud`,
   `.azure`, `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`,
@@ -331,7 +331,7 @@ turns the check off.
 
 ## URLs in a command
 
-Since 0.20.1 `curl -s http://169.254.169.254/latest/meta-data/instance-id` is denied, not
+Since 0.21.0 `curl -s http://169.254.169.254/latest/meta-data/instance-id` is denied, not
 asked about: the endpoint policy reads a tool's `url` argument, never the words of a shell
 command. Every `://` in every word of every command is read for the host after it (any
 scheme), the target of a bash `/dev/tcp/HOST/PORT` or `/dev/udp/HOST/PORT` redirection is
@@ -572,7 +572,7 @@ What it does not see:
 | `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
 | `git_remotes` | `None` (`("origin",)` in `shell_command_defaults()`) | globs of the remotes, URLs and paths a git command may name (above); `None` reads nothing. In the policy digest only when set |
 | `quantum_vulnerable` | `None` | `"ask"` or `"deny"` a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); `None` reads nothing. In the policy digest only when set |
-| `read_deny` | credential, key and env files, secret-bearing agent configuration, `/proc/*/environ`, `~`, `/`, `/home`, `/Users` (above) | globs (`*` crosses `/`, matched whatever the case) of paths a command may not read; `()` turns the read check off. In the policy digest only when changed (0.20.1) |
+| `read_deny` | credential, key and env files, secret-bearing agent configuration, `/proc/*/environ`, `~`, `/`, `/home`, `/Users` (above) | globs (`*` crosses `/`, matched whatever the case) of paths a command may not read; `()` turns the read check off. In the policy digest only when changed (0.21.0) |
 | `read_allow` | `.env.example`, `.env.sample`, `.env.template`, `.ssh/*.pub`, in any directory | globs under `read_deny` a command may still read, matched with their case. In the policy digest only when changed |
 | `internal_urls` | `"deny"` | `"ask"` or `"deny"` a command naming an internal host (above); `None` reads no host. In the policy digest only when changed |
 | `allow_internal_hosts` | `()` (`localhost`, `127.0.0.1`, `::1`, `0.0.0.0` in `shell_command_defaults()`) | hosts, by name or address, `internal_urls` admits. In the policy digest only when set |

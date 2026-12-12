@@ -85,7 +85,7 @@ code a call gets.
 - A refresh can remove entries: GitHub withdraws advisories (three dropped on 13 Nov,
   `screenshot-desktop` 1.16.0 on 16 Nov). A test that needs a name pins an older snapshot.
 - No workflow refreshes the snapshot. Since 0.19.0 the OSV lookup covers releases after the
-  snapshot date, except when the lookup is off or unreachable. Since 0.20.1 a guard that
+  snapshot date, except when the lookup is off or unreachable. Since 0.21.0 a guard that
   names its snapshot's date logs `oidc_publish_window_malware_snapshot_stale` once per process
   when that date is more than 30 days before today (UTC, its own clock: never the guard's
   `clock`, so a stepping clock still gives the release-age check its answer) and the lookup

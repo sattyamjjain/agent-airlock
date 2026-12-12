@@ -119,7 +119,7 @@ Honest scope
   say which version it resolved) has an unknown status, as does a lookup that fails. Unknown
   is allowed by default (``unknown_malware_status``) and noted in the decision, with the
   snapshot's date, because an outage at OSV would otherwise stop every install. A bare name
-  with no ``installs_from`` is asked in both registries, as its age is. Since 0.20.1 a guard
+  with no ``installs_from`` is asked in both registries, as its age is. Since 0.21.0 a guard
   whose snapshot (``malware_snapshot_as_of``) is more than 30 days old logs
   ``oidc_publish_window_malware_snapshot_stale`` once per process when it has no lookup or
   the lookup could not answer: nothing else says the snapshot has aged.
@@ -196,11 +196,11 @@ logger = structlog.get_logger("agent-airlock.mcp_spec.oidc_publish_window_guard"
 _release_age_off_warned = False
 
 #: Days after its ``as_of`` date that the malware snapshot a guard names counts as old
-#: (0.20.1). Past it, a guard whose live malware lookup is off or could not answer logs
+#: (0.21.0). Past it, a guard whose live malware lookup is off or could not answer logs
 #: ``oidc_publish_window_malware_snapshot_stale`` once per process.
 MALWARE_SNAPSHOT_MAX_AGE_DAYS = 30
 
-# Whether this process has logged that the malware snapshot is old (0.20.1): once.
+# Whether this process has logged that the malware snapshot is old (0.21.0): once.
 _snapshot_stale_warned = False
 
 
@@ -806,7 +806,7 @@ def _utc_now() -> datetime:
 def _warn_if_snapshot_stale(as_of: str, now: datetime, why: str) -> None:
     """Log, once per process, that the malware snapshot dated ``as_of`` is more than
     :data:`MALWARE_SNAPSHOT_MAX_AGE_DAYS` old (or its date cannot be read) while ``why``
-    (0.20.1).
+    (0.21.0).
 
     Since 0.19.0 the OSV lookup covers releases published after the snapshot, but only
     while it is on and reachable; until then nothing said how old the snapshot was.
@@ -1102,7 +1102,7 @@ class OIDCPublishWindowGuard:
             ``malware_snapshot_as_of``; ``"deny"`` refuses it
             (``DENY_MALWARE_STATUS_UNKNOWN``).
         malware_snapshot_as_of: The date of the snapshot the lists came from, named in that
-            note (the preset passes the feed's ``as_of``). Since 0.20.1, when that date is
+            note (the preset passes the feed's ``as_of``). Since 0.21.0, when that date is
             more than :data:`MALWARE_SNAPSHOT_MAX_AGE_DAYS` (30) days before today (UTC, the
             module's own clock, never ``clock``) and the guard has no ``malware_lookup``
             (checked when it is built) or the lookup could not answer (checked then), the
@@ -1372,7 +1372,7 @@ class OIDCPublishWindowGuard:
 
     def _note_stale_snapshot(self, why: str) -> None:
         """Say once per process that the snapshot ``malware_snapshot_as_of`` names is old
-        (0.20.1). It reads :func:`_utc_now`, never the guard's ``clock``: a clock that
+        (0.21.0). It reads :func:`_utc_now`, never the guard's ``clock``: a clock that
         answers differently each call (or once) would then give the release-age check
         another time, and a warning must not change a decision."""
         as_of = self._malware_snapshot_as_of

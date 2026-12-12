@@ -85,7 +85,7 @@ Accepted false positives and stated limits:
   that repository's origin.
 - Keystrokes piped into a plain vim are not read.
 
-What a command reads, `read_deny` (0.20.1,
+What a command reads, `read_deny` (0.21.0,
 [why](../decisions/2026-12-12-shell-read-deny-and-urls.md)): every word of every command the
 walk finds, and every `<` redirection, is read as a path; one that names a credential, env
 or key file, secret-bearing agent configuration, `/proc/*/environ`, or `~`, `/`, `/home` or
@@ -165,7 +165,7 @@ prints the git email.
   part after a wildcard (`/proc/*` would name `/proc/cpuinfo`), except a process's own
   directory (`/proc/self`, `/proc/<pid>`, its `task`), which holds `environ`.
 
-URLs in a command, `internal_urls` (0.20.1): every `scheme://` host in every word, and a
+URLs in a command, `internal_urls` (0.21.0): every `scheme://` host in every word, and a
 network client's bare host, meets `SSRFEgressGuard`'s `_blocked_reason` plus the metadata
 names and `localhost`. `curl` to the metadata address is denied, not asked about. A host
 name is never looked up. The preset admits loopback (`allow_internal_hosts`), so `curl
@@ -300,10 +300,10 @@ out: they reach internal addresses as routine work.
   shell policy's digest: list it as a behaviour change.
 - A new address range goes into all four predicates, never into the signed CVE range list.
 - A new refusal must not echo the argument's value or the deny rule.
-- The read check and the URL check (0.20.1) add refusals only, and every existing shell test
+- The read check and the URL check (0.21.0) add refusals only, and every existing shell test
   stays green unchanged. They are refusals no approver lifts. Adding an entry to the
   default `read_deny` must not refuse ordinary coding work (run the quantum, git-remote and
   write-target tests); a new entry also goes into a `SafePath` list, so the two agree.
-- `ShellCommandPolicy.canonical()` carries the 0.20.1 fields only when they leave their
+- `ShellCommandPolicy.canonical()` carries the 0.21.0 fields only when they leave their
   defaults, so a default policy keeps its digest; `shell_command_defaults()` sets
-  `allow_internal_hosts`, so its digest moved in 0.20.1.
+  `allow_internal_hosts`, so its digest moved in 0.21.0.

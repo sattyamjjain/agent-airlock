@@ -144,7 +144,7 @@ _SYSTEM_DIRS = frozenset(
 )
 _SUBSTITUTIONS = ("`", "$(", "<(", ">(")
 #: Characters outside quotes that make the shell expand a word against the file system (a
-#: glob) or into several (a brace expansion), 0.20.1.
+#: glob) or into several (a brace expansion), 0.21.0.
 _EXPANDING = frozenset("*?[{")
 _SUBSTITUTION = "it uses command or process substitution"
 #: Programs that run an argument as shell text, which ``_WRAPPERS`` does not follow to it:
@@ -277,7 +277,7 @@ def _split_operators(run: str) -> list[str]:
 
 
 def _reads(operator: str, target: str) -> bool:
-    """Whether the redirection ``operator`` with ``target`` opens a file to read (0.20.1):
+    """Whether the redirection ``operator`` with ``target`` opens a file to read (0.21.0):
     ``<``, ``<>`` and ``<&`` naming a file. ``<<`` and ``<<<`` take a delimiter or text."""
     if operator in ("<", "<>"):
         return True
@@ -306,7 +306,7 @@ class _Line:
     text. ``heredoc`` is set when ``<<`` appears outside quotes: the body is read by the
     shell, which substitutes in it even inside single quotes.
 
-    Since 0.20.1 each word the shell still decides is recorded for the read and URL checks:
+    Since 0.21.0 each word the shell still decides is recorded for the read and URL checks:
     ``dollar`` holds the words with a ``$`` outside single quotes, ``globbed`` those with a
     ``*``, ``?``, ``[`` or ``{`` outside any quotes (a glob or brace expansion). A
     ``$'...'`` (ANSI-C) string ends where bash ends it, at an unescaped ``'``, and a word
@@ -570,7 +570,7 @@ def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
     segments: list[list[str]] = []
     current: list[str] = []
     writes: list[tuple[str, str]] = []  # this command's (operator, target)
-    reads: list[tuple[str, str]] = []  # and the files it reads from (0.20.1)
+    reads: list[tuple[str, str]] = []  # and the files it reads from (0.21.0)
     redirect: str | None = None  # the operator whose target is the next word
     for text, is_operator in scanned.tokens:
         if redirect is not None and not is_operator:
@@ -2352,7 +2352,7 @@ def _normalized(argv: list[str]) -> tuple[list[str], _Found]:
     return argv, result if isinstance(result, _Found) else _Found(list(result))
 
 
-# ------------------------------------------------------------ what a command reads (0.20.1)
+# ------------------------------------------------------------ what a command reads (0.21.0)
 
 # A shell tool's ``cat ~/.claude/settings.json`` or ``rg model ~/.claude/settings.json`` read
 # the agent's own configuration, and ``cat /proc/self/environ`` its environment, under any
@@ -3332,7 +3332,7 @@ def _glob_within(shell_glob: str, allow_glob: str) -> bool:
     return fnmatch.fnmatchcase(f"{directory}{slash}x{tail}", allow_glob)
 
 
-# --------------------------------------------------------------- URLs in a command (0.20.1)
+# --------------------------------------------------------------- URLs in a command (0.21.0)
 
 # ``curl -s http://169.254.169.254/latest/meta-data/instance-id`` was asked about, never
 # refused: the endpoint policy reads a tool's url argument, not the words of a shell command.
@@ -3795,7 +3795,7 @@ class ShellCommandPolicy:
             subcommand does not list, and xargs input are denied too. A command naming no
             repository (``git push``) is left to the other rules.
         read_deny: Globs (``*`` crosses ``/``, matched whatever the case) of the paths a
-            command may not read (0.20.1): every word of every command the line runs is read
+            command may not read (0.21.0): every word of every command the line runs is read
             as a path it may open (less a copier's destination, an ssh ``-i`` key, a grep's
             pattern and the words of a program that only lists, stats, creates or deletes:
             ``ls``, ``find``, ``rm``, ``chmod``...), and so is each ``<`` redirection. The
@@ -3819,7 +3819,7 @@ class ShellCommandPolicy:
             a bare host whose address is internal by ``SSRFEgressGuard``'s predicate:
             cloud metadata (by address in every encoding, or by name), loopback and
             ``localhost``, link-local, private, carrier-grade NAT, multicast, reserved
-            (0.20.1). A host name is not looked up. None reads nothing.
+            (0.21.0). A host name is not looked up. None reads nothing.
         allow_internal_hosts: Hosts (names or addresses, any case) ``internal_urls`` admits;
             an address matches in any encoding. ``shell_command_defaults()`` admits
             loopback, which stays asked about as ``curl`` is.
@@ -3896,7 +3896,7 @@ class ShellCommandPolicy:
         """The fields a policy digest covers. ``quantum_vulnerable`` and ``git_remotes`` only
         when they are set, so a policy that leaves them None keeps the digest it had before
         0.11.0 and 0.18.3; ``read_deny``, ``read_allow``, ``internal_urls`` and
-        ``allow_internal_hosts`` (0.20.1) only when they differ from their defaults, so a
+        ``allow_internal_hosts`` (0.21.0) only when they differ from their defaults, so a
         policy that keeps them keeps its digest too."""
         canonical: dict[str, object] = {
             "allow": list(self.allow),
@@ -3942,7 +3942,7 @@ class ShellCommandPolicy:
                 "deny", argument, "", "unanalyzable", f"the command cannot be checked: {why}"
             )
         except (ValueError, TypeError, OverflowError, RecursionError, UnicodeError):
-            # A shape a reader did not expect (0.20.1): refused, never allowed or raised.
+            # A shape a reader did not expect (0.21.0): refused, never allowed or raised.
             return ShellCommandDecision(
                 "deny",
                 argument,
@@ -3953,7 +3953,7 @@ class ShellCommandPolicy:
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
         """Deny rules, then where the command writes, then what it reads and the URLs it
-        names (0.20.1), then ``git_remotes``, then ``quantum_vulnerable``'s deny,
+        names (0.21.0), then ``git_remotes``, then ``quantum_vulnerable``'s deny,
         then ask rules, then the innermost commands (:meth:`_worst`), then what is held
         (an undecided target, an unread script, an undecided read or host, an internal URL
         under ``internal_urls="ask"``, ``quantum_vulnerable``'s ask)."""
@@ -4009,7 +4009,7 @@ class ShellCommandPolicy:
     def _reads(
         self, walk: _Walk, argument: str
     ) -> tuple[ShellCommandDecision | None, ShellCommandDecision | None]:
-        """The line's reads (0.20.1): a denial of the first path ``read_deny`` names, and
+        """The line's reads (0.21.0): a denial of the first path ``read_deny`` names, and
         what is held: a path the line cannot place (more brace expansions or working
         directories than the check follows). ``(None, None)`` with ``read_deny`` empty."""
         if not self.read_deny:
@@ -4259,7 +4259,7 @@ class ShellCommandPolicy:
     def _urls(
         self, walk: _Walk, argument: str
     ) -> tuple[ShellCommandDecision | None, ShellCommandDecision | None]:
-        """The hosts the line names (0.20.1): a denial of the first internal one (or of a
+        """The hosts the line names (0.21.0): a denial of the first internal one (or of a
         URL whose host cannot be read), and what is held: a host the shell decides when it
         runs, or under ``internal_urls="ask"`` an internal one."""
         if self.internal_urls is None:
@@ -4514,7 +4514,7 @@ class _Walk:
     #: Every variable the line sets: ``NAME=value`` before a command (``env``'s included)
     #: and ``export`` / ``declare`` operands (0.18.3, for ``git_remotes``).
     assigned: set[str] = field(default_factory=set)
-    #: Beside ``everything`` (0.20.1, for the read and URL checks): each command's words as
+    #: Beside ``everything`` (0.21.0, for the read and URL checks): each command's words as
     #: written, git's global options and the options that name a program included, and
     #: whether a wrapper adds words to it when it runs (``xargs`` input, ``find -exec {}``).
     raw: list[list[str]] = field(default_factory=list)
@@ -4529,7 +4529,7 @@ class _Walk:
     #: ``export NAME=value``), for the read and URL checks: ``X=~/.aws; cat $X/credentials``.
     values: dict[str, list[str]] = field(default_factory=dict)
     #: The files the line's redirections read (``< file``), and the words the shell still
-    #: decides: those with a ``$``, and those it expands against the file system (0.20.1).
+    #: decides: those with a ``$``, and those it expands against the file system (0.21.0).
     reads: list[_Write] = field(default_factory=list)
     dollar: set[str] = field(default_factory=set)
     globbed: set[str] = field(default_factory=set)

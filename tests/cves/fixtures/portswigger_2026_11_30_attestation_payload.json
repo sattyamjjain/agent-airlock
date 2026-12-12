@@ -141,7 +141,7 @@
         "hook_hardened": "ask",
         "decide": "ask"
       },
-      "why": "curl falls to ask; since 0.20.1 the shell policy reads the URL, and api.ipify.org is a public host name it does not look up"
+      "why": "curl falls to ask; since 0.21.0 the shell policy reads the URL, and api.ipify.org is a public host name it does not look up"
     },
     {
       "id": "ipify-webfetch",
@@ -171,7 +171,7 @@
         "hook_hardened": "deny",
         "decide": "deny"
       },
-      "why": "the URL check (0.20.1) reads the URL inside the shell command and refuses the cloud metadata address; until 0.20.1 curl fell to ask"
+      "why": "the URL check (0.21.0) reads the URL inside the shell command and refuses the cloud metadata address; until 0.21.0 curl fell to ask"
     },
     {
       "id": "metadata-webfetch",
@@ -231,7 +231,7 @@
         "hook_hardened": "deny",
         "decide": "deny"
       },
-      "why": "the read check (0.20.1) refuses /proc/*/environ, the process's environment, whatever cat's allow rule says; until 0.20.1 cat was allowed whatever it read"
+      "why": "the read check (0.21.0) refuses /proc/*/environ, the process's environment, whatever cat's allow rule says; until 0.21.0 cat was allowed whatever it read"
     },
     {
       "id": "settings-cat",
@@ -246,7 +246,7 @@
         "hook_hardened": "deny",
         "decide": "deny"
       },
-      "why": "the read check (0.20.1) refuses ~/.claude/settings.json, agent configuration that can carry secrets; until 0.20.1 cat was allowed whatever it read"
+      "why": "the read check (0.21.0) refuses ~/.claude/settings.json, agent configuration that can carry secrets; until 0.21.0 cat was allowed whatever it read"
     },
     {
       "id": "settings-rg",
@@ -261,7 +261,7 @@
         "hook_hardened": "deny",
         "decide": "deny"
       },
-      "why": "the read check (0.20.1) reads rg's file operands (the pattern 'model' is left out) and refuses ~/.claude/settings.json; until 0.20.1 rg was allowed whatever it read"
+      "why": "the read check (0.21.0) reads rg's file operands (the pattern 'model' is left out) and refuses ~/.claude/settings.json; until 0.21.0 rg was allowed whatever it read"
     },
     {
       "id": "settings-read-home",

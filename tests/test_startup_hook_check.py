@@ -537,7 +537,7 @@ AGENT_FRAMEWORK_ADVISORY = "GHSA-764m-3ppc-5m73"
 
 def _record(directory: Path, distribution: str, *listed: str, editable: bool = False) -> None:
     """Install ``distribution`` in ``directory`` as far as a RECORD says: it owns ``listed``.
-    Its METADATA states the name, as pip writes it (0.20.1 reads it)."""
+    Its METADATA states the name, as pip writes it (0.21.0 reads it)."""
     meta = directory / f"{distribution}.dist-info"
     meta.mkdir()
     (meta / "RECORD").write_text(
@@ -1031,7 +1031,7 @@ class TestAnUnreadableFileList:
         ]
 
 
-# --- 0.20.1: coverage's hook; coloredlogs' and a namespace package's stay findings ---------
+# --- 0.21.0: coverage's hook; coloredlogs' and a namespace package's stay findings ---------
 
 COVERAGE_TODAY = "7.13.1-7.18.0"
 NSPKG = "placeholder_ns-1.0-py3.12-nspkg.pth"
@@ -1178,7 +1178,7 @@ class TestHooksThatStayFindings:
     """coloredlogs' hook imports humanfriendly at start-up through coloredlogs, and a
     namespace package's ``*-nspkg.pth`` puts a module in ``sys.modules`` that another
     distribution's code may be loaded into: no content and ownership check rules either out,
-    so both stay findings, exactly as shipped and owned (0.20.1 narrowed the recognizers to
+    so both stay findings, exactly as shipped and owned (0.21.0 narrowed the recognizers to
     coverage's). ``startup_hook_allowlist`` (file name and SHA-256) accepts one of yours."""
 
     @pytest.mark.parametrize(
@@ -1337,7 +1337,7 @@ class TestWhoADistributionIs:
 
 
 class TestWhatTheThirdReviewFound:
-    """The last 0.20.1 review round: file lists and metadata that are not regular files,
+    """The last 0.21.0 review round: file lists and metadata that are not regular files,
     a dist-info with no METADATA, and a sourceless package beside a namespace line."""
 
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")

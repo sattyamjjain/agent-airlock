@@ -506,7 +506,7 @@ someone edited a JSON file.
 The snapshot is only as current as its date (`malware_feed_as_of`). A package flagged after it
 passes until the next refresh, unless the malware lookup (above) is on and answers.
 
-### When the snapshot is old (0.20.1)
+### When the snapshot is old (0.21.0)
 
 A guard that names its snapshot's date (`malware_snapshot_as_of`, which the preset passes)
 logs `oidc_publish_window_malware_snapshot_stale` once per process when that date is more than
