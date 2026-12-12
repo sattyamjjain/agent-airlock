@@ -844,7 +844,9 @@ def _without_comments(text: str) -> tuple[str, ...]:
 # once a regular expression fails to parse on a line every later ``/`` on it is division
 # (an unclosed ``[`` class is otherwise read to the line's end again at each ``/``), so the
 # text is read once.
-_JS_STOP = re.compile(r"""['"`/{}()\n\r  ]|<!--|-->""")
+# ``<`` and ``-`` stand for the whole ``<!--`` and ``-->`` (JavaScript has no other HTML-like
+# comment marks, Annex B.1.1), matched where those start.
+_JS_STOP = re.compile(r"""['"`/{}()\n\r  ]|<(?=!--)|-(?=->)""")
 _JS_STRING = {
     "'": re.compile(r"(?:[^'\\\n\r  ]|\\[\s\S])*'?"),
     '"': re.compile(r'(?:[^"\\\n\r  ]|\\[\s\S])*"?'),
@@ -927,10 +929,10 @@ class _JsReader:
             self._bracket(mark)
         elif mark == "/":
             self._slash()
-        elif mark == "<!--" or not self.line_has_code:
+        elif mark == "<" or not self.line_has_code:
             self._skip_line()  # ``<!--`` anywhere, ``-->`` first on its line
         else:
-            self._emit(self.pos + len(mark))
+            self._emit(self.pos + 3)  # a ``-->`` after code: the three characters
 
     def _template(self, start: int) -> None:
         match = _JS_TEMPLATE.match(self.text, start)
