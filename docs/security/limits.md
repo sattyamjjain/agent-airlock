@@ -37,6 +37,11 @@ CoSAI's MCP taxonomy, Microsoft's agent failure-mode taxonomy and the 2026 CVE r
   not isolate processes itself.
 - **Coverage claims are bounded by the benchmarks.** Each benchmark row in the README states
   its corpus, its denominators and what it does not measure.
+- **Some paths are not exercised by any test.** CI holds no E2B key, so the E2B path behind
+  `@Airlock(sandbox=True)` never runs in CI, and the Modal backend is tested against a mock.
+  Of the coding-agent hosts, only Claude Code and Codex have been checked in a live session;
+  the Copilot CLI and Gemini CLI hook bundles are tested against their documented contracts
+  only (see [hooks](../doors/hooks.md)).
 
 For how to report a vulnerability in agent-airlock itself, see
 [SECURITY.md](../SECURITY.md).

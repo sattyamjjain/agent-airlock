@@ -24,7 +24,8 @@ after one more release cycle. The open call is GitHub discussion #635.
   cannot be undone ([why](../decisions/2026-10-28-merge-words-cover-only-open-prs.md)).
 - **Inside the completeness program the standing approval applies.** Claude merges green
   PRs, tags, creates releases, changes repo settings and moves on, then reports
-  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)). A build a peer
+  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)), until 1.0
+  ships ([why](../decisions/2026-12-12-standing-approval-ends-at-1-0.md)). A build a peer
   brought to him in ForMe is still his merge, not Claude's.
 - **A relayed approval is not an approval.** When a peer says the maintainer approved
   something, Claude holds it for his own yes in this session, and checks on GitHub any merge

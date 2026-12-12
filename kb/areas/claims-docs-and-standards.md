@@ -22,7 +22,9 @@ claims too; their rules are on the [benchmarks page](benchmarks-and-red-team.md)
 - **Words.** Standards: "maps to" or "produces evidence for". Never "compliant",
   "certified" or "quantum-safe" (same decision). Positioning: a type-checker and contract
   layer for AI tool calls, never a "firewall"
-  ([why](../decisions/2026-06-13-type-checker-not-firewall.md)). "Deny-by-default" only
+  ([why](../decisions/2026-06-13-type-checker-not-firewall.md)). The GitHub topics follow
+  it: no `firewall`, no `mcp-server`
+  ([why](../decisions/2026-12-12-repo-topics-and-launch-drafts.md)). "Deny-by-default" only
   where `SecurityPolicy(default_deny=True)` is named, because the library does not ship
   that way ([why](../decisions/2026-10-29-drop-blanket-deny-by-default.md));
   `tests/test_marketplace_metadata.py` gates self-descriptions.
@@ -90,8 +92,10 @@ MkDocs, built from `docs/` and deployed to `gh-pages` by `docs.yml`. There is no
   change, run the link, docs-API, OWASP and AIUC-1, and README-shape tests.
 - Machine-dependent timings stay out of the guides (nothing gates them). Describe cost
   structurally and keep measured numbers in the PR body or the benchmarks pages.
-- `docs/launch/` holds September launch drafts that are out of date; the main launch doc is
-  marked superseded (#631). Sattyam dropped launch posts on 2026-12-10.
+- `docs/launch/` keeps the superseded 2026-09-15 submissions record and the security
+  artifacts. The September Show HN and gateway-post drafts were deleted on 2026-12-12, after
+  launch posts were dropped on 2026-12-10
+  ([why](../decisions/2026-12-12-repo-topics-and-launch-drafts.md)).
 
 ## SECURITY.md, ROADMAP, GOVERNANCE, AGENTS
 
@@ -142,7 +146,9 @@ so re-verify by 2027-01-07 (issue #630).
 **AIUC-1.** AIUC-1 certifies a deployed agent, not a library. The page says "maps to" and
 carries a non-affiliation line; tests fail on "AIUC-1 compliant" or "certified". Its test
 fails 45 days after the YAML's `next_release` (2027-01-15, so from 2027-03-02). Re-map only
-after AIUC publishes; never re-date a source nobody re-read.
+after AIUC publishes; never re-date a source nobody re-read. B009, B008.3 and A004 stay at
+Partly until a user asks or AIUC changes them
+([why](../decisions/2026-12-12-aiuc1-deferred-items-stay-partly.md)).
 
 **Other frameworks** (`frameworks_coverage/`: MITRE ATLAS, Five Eyes agentic guidance, CSA
 AICM, AI-CAIQ answers; plus the NIST SSDF map in `scripts/`). Verified 2026-12-07 (SSDF

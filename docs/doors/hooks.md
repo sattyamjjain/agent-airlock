@@ -77,7 +77,10 @@ An allowed call goes on to the host's own permission rules where the host lets a
 nothing: Airlock never answers Claude Code's `allow`, which would skip them. Cursor needs a
 decision from a permission hook (an answer without one blocks), so an allowed call is
 answered `permission: "allow"`; Cursor's documentation does not say whether that also
-skips its own approval prompt.
+skips its own approval prompt, and it has not been checked in a live Cursor session. The
+Copilot CLI and Gemini CLI bundles have not been run under their real hosts either: they
+are tested against each host's documented hook contract. Claude Code (2026-12-06) and Codex
+(2026-12-08) were checked live.
 
 ## Which schema a call is checked against
 

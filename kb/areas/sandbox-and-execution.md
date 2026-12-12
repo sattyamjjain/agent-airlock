@@ -68,7 +68,9 @@ order itself is on [call path](call-path.md).
 ## What CI does and does not prove
 
 - The E2B leg never runs in CI: no job installs `[sandbox]` or holds an E2B key, so
-  `tests/test_sandbox_integration.py` skips. Modal is tested only against a mock.
+  `tests/test_sandbox_integration.py` skips. Modal is tested only against a mock. Both are
+  stated as known limits in `docs/security/limits.md`
+  ([why](../decisions/2026-12-12-unverified-hosts-and-e2b-are-known-limits.md)).
 - Docker runs for real in the required `docker-sandbox` job, against an image built from the
   root `Dockerfile`. That image exists only for this job: cloudpickle sends the test helpers
   by reference, so the image needs the package, `pytest` and the `tests` package baked in,

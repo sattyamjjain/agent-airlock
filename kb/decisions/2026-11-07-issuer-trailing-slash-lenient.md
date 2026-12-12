@@ -3,7 +3,7 @@ date: 2026-11-07
 decided_by: Claude (maintainer session), as a default; Sattyam Jain has not ruled
 recorded_by: Sattyam Jain
 area: mcp-spec-and-cve-guards
-status: accepted
+status: superseded-by 2026-12-12-issuer-trailing-slash-stays-lenient.md
 source: session 2026-11-07 (issuer binding, 0.10.32); kept on 2026-11-10 after it was explained to Sattyam
 ---
 The RFC 8414 issuer check (`from_discovery`) and the `iss` check share `_normalize_issuer`,

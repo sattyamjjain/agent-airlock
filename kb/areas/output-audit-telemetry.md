@@ -163,7 +163,8 @@ attributes (personal data), and the rule id is the join key.
 The agentest trace checker reads Airlock refusals as tool failures, because Airlock does
 not set `gen_ai.tool.call.result`. Five candidate fixes (`gen_ai.tool.type`,
 `gen_ai.agent.name`, refusal as an opt-in tool result, `gen_ai.tool.description`, masked
-arguments as opt-in) stay candidates until Sattyam says yes (2026-12-11).
+arguments as opt-in) are not built until the GenAI conventions settle names for guard
+decisions ([why](../decisions/2026-12-12-otel-attributes-wait-for-semconv.md)).
 
 ## SIEM export
 

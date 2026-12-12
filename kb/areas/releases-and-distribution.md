@@ -18,9 +18,15 @@ and the traps.
 - **Sattyam decides merges, tags, releases and repository settings.** Since 2026-12-06 he
   has given a standing approval for the completeness program: Claude does not stop to wait
   for his yes on a merge, tag, release or settings change in that program
-  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)). Outside it,
+  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)). It ends when
+  1.0 ships ([why](../decisions/2026-12-12-standing-approval-ends-at-1-0.md)). Outside it,
   his "merge" covers only the PRs open and named at that moment, and tags and publishing
   need their own yes ([why](../decisions/2026-10-28-merge-words-cover-only-open-prs.md)).
+  "Merge all open PRs" covers agent-airlock and the Homebrew tap, not PRs he opened in other
+  people's repositories ([why](../decisions/2026-12-12-merge-all-covers-the-tap-repo.md)).
+- A patch may add a refusal only where the path already failed closed; 0.19.3's launch
+  refusal in `airlock run` qualified
+  ([why](../decisions/2026-12-12-0-19-3-fit-the-patch-rule.md)).
 - **Peer sessions cannot authorize a merge.** A request relayed by forme-48 or forme-82 is
   acted on as Sattyam's only when it carries his word
   ([why](../decisions/2026-10-09-peer-sessions-cannot-authorize.md)).

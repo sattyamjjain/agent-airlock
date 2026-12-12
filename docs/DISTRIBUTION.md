@@ -2,8 +2,9 @@
 
 Status: **copy + config only. Nothing here auto-posts.** This is the current,
 block-rate-led entry point; the deeper ready-to-paste bullets and launch
-sequencing live in [`docs/launch/distribution-submissions.md`](launch/distribution-submissions.md)
-and the essay draft in [`docs/launch/show-hn-tool-call-validation.md`](launch/show-hn-tool-call-validation.md).
+sequencing live in [`docs/launch/distribution-submissions.md`](launch/distribution-submissions.md).
+The September Show HN and blog drafts were removed on 2026-12-12: launch posts were
+dropped on 2026-12-10, and the drafts' numbers had gone stale.
 
 The wedge in one line: **an in-process contract / type-checker layer for AI
 tool calls**: Pydantic-based, a Pydantic-only core, deny-by-default when you set

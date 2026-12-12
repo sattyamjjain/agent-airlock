@@ -96,8 +96,9 @@ and new branches in a guard keep that direction (unknown input fails closed).
   practice, but the maintainer runs his own schedulers for that; the repo carries no
   standards-watch tooling ([why](../decisions/2026-12-05-track-the-market-no-watch-tooling.md)).
 
-A longer list of non-goals (no injection classifier of its own, no approval UI, no fleet
-dashboard, no SOC 2) was proposed on 2026-12-06 and never confirmed. It is an open question.
+Four more non-goals were accepted on 2026-12-12: no injection classifier of its own, no
+approval UI, no fleet dashboard, no SOC 2 or ISO 27001 for the project
+([why](../decisions/2026-12-12-non-goals-accepted.md)).
 
 ## Rules from outside that shape it
 

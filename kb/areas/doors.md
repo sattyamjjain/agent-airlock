@@ -118,7 +118,8 @@ sidecar" stays true of the decorator, not of the doors.
   ([why](../decisions/2026-12-06-only-claude-code-gets-ask.md)).
 - **Cursor** answers `{"permission": "allow"}`. Cursor's docs do not say whether `allow`
   also skips Cursor's own prompt, and an answer with no decision probably blocks, so the
-  docs say so plainly ([why](../decisions/2026-12-06-cursor-hook-answers-allow.md)).
+  docs say so plainly ([why](../decisions/2026-12-06-cursor-hook-answers-allow.md)). No live
+  Cursor session has checked it; that is a documented known limit.
 - **Relative paths.** A relative path with no working directory in the payload is refused.
   Relative paths in arguments are anchored to the hook's cwd only when the policy checks
   filesystem paths ([why](../decisions/2026-12-06-relative-paths-anchored-only-under-a-path-policy.md)).
@@ -144,7 +145,9 @@ sidecar" stays true of the decorator, not of the doors.
   `|| exit 2` or the launcher. Kiro is linted only in its V3 list shape.
 - **Live checks.** Claude Code (2026-12-06, a denied `Bash` exited 2, $0.12 on Haiku) and
   Codex (2026-12-08, codex-cli 0.154.0, recorded in `docs/doors/hooks.md`). No other host
-  has been checked live.
+  has been checked live; the Copilot CLI and Gemini CLI bundles are documented as tested
+  against their contracts only
+  ([why](../decisions/2026-12-12-unverified-hosts-and-e2b-are-known-limits.md)).
 
 ## Plugins and hook bundles
 
