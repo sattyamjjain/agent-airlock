@@ -35,9 +35,10 @@ direction in new branches.
      `elicitation_provenance`, …), which the package docstring calls guards: they are
      guards, just not triples. `tasks` holds only task-state models, `conformance` the
      case runner, `malware_advisory_feed` the offline loaders (`load_*`) and name index
-     (`rescoped_name_index`), `release_age` the publish-time lookup, and `install_command`
-     the packages an install command names (`install_specs`, 0.10.37), that feed
-     `OIDCPublishWindowGuard`. Four modules fit none of the three: `LANUnauthRCEGuard` and
+     (`rescoped_name_index`), `release_age` the publish-time lookup, `install_command`
+     the packages an install command names (`install_specs`, 0.10.37), and
+     `installed_command` the installed distributions a command runs (`installed_owners`,
+     0.19.3), that feed `OIDCPublishWindowGuard`. Four modules fit none of the three: `LANUnauthRCEGuard` and
      `StdioMetaGuard` return frozen-dataclass verdicts (`Verdict`, `MetaVerdict`) with no
      `*Decision`, `PRMetadataGuard.sanitize()` returns a `SanitizedField`, and
      `manifest_only_mode` is a registry plus `launch_from_manifest`.
@@ -253,10 +254,26 @@ preset, and
   on an import line, handed on as a value off one) reads each line's state once. The `node -e` /
   REPL globals are refused by host member, quoted index or binding (`_NODE_GLOBAL_MEMBERS`,
   `_NODE_GLOBAL_USE`), never as bare names: `worker_threads=4` and a `child_process` loop
-  variable are Python. `fs`, `os` and the rest stay with `extra_bridges`. The red-team
-  reference (`_has_sandbox_bridge`) moves with each rule, and
-  `tests/test_adaptive_redteam_references_0_19_2.py` fails when it and the guard disagree
-  on any input in `TestFailOpenReviewOfSeed1`.
+  variable are Python. Since 0.19.3 (seed 3 on 0.19.2) `fs`, `os`, `net`, `http` and the
+  other `node -e` globals are refused by Node-only member (`_NODE_GLOBAL_HOST_MEMBERS`: never
+  a member a Python object of that name has, fsspec's `fs.open` / `fs.chmod`, paramiko's
+  `unlink`, httpx's `http.get`, and never an assignment target), and any global off
+  `globalThis` / `global` (`_GLOBAL_OBJECT_NODE`). `_readings` adds each reading through
+  `_folded`: literal pieces joined by `_LITERAL_CHAIN`, a search tried from every quote that no
+  word, bracket, `/` or quote precedes (pairing quotes from the left let one stray `'` shift
+  the rest of the line), then template `${...}` and f-string fields (`_F_STRING`, atomic
+  groups so PEP 701 quotes stay linear), then `_PAREN_RECEIVER` drops `(fs)`'s parentheses.
+  `_PyLoaderArgument` reads every argument of a Python loader or `sys.modules` in one forward
+  bracket-counting pass, twice: strings and comments as single tokens, and with string
+  boundaries ignored (an f-string field, `exec("...")`). `_PyLoaderHandedOn` is a forward
+  token reader, not a regex: a loader in a value's place, skipping strings, comments, import
+  lists, `def` parameters, keyword arguments and annotations (a regex with a receiver chain
+  after `return` read `"returna." * n` in quadratic time, and refused stdlib code). The
+  red-team reference (`_has_sandbox_bridge`) moves with each rule, written independently (it
+  reads Python loaders with `ast`, `_python_loads_bridge`, and closes a string only with the
+  quote that opened it: seeds 2 and 4 scored 55 syntax errors as bypasses before that), and
+  `tests/test_adaptive_redteam_references_0_19_2.py` / `_0_19_3.py` fail when it and the
+  guard disagree on any input in `TestFailOpenReviewOfSeed1` / `TestRedTeamSeed3Of20261212`.
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A
@@ -316,10 +333,49 @@ preset, and
   new with it off). `_malware_lookup`, `_unknown_malware_status` and
   `_malware_snapshot_as_of` are class attributes set on the instance only when given, so a
   guard built without them keeps its `settings_digest`; a new optional setting does the
-  same. Tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
+  same. Since 0.19.3 (CVE-2026-95858) the same pass asks `advisory_lookup` about each
+  resolved version after its malware answer (`_collect_advisories`), and `_advisory_decision`
+  refuses (`DENY_KNOWN_VULNERABLE_VERSION`, `vulnerable_versions="deny"`) or notes
+  (`"warn"`, the preset's default) the records at or above `vulnerable_min_severity` once
+  every query has had its malware answer, so a malware hit anywhere wins; a record with no
+  severity, and a lookup that answers None, are notes and never refuse. `osv_malware_lookup`
+  registers its answer cache in `malware_lookup._ANSWERS_OF` (weak keys; the lookup stays a
+  plain function, so its digest is still `"callable"`), and `osv_advisory_lookup(sharing=)`
+  reads it, so the preset builds the advisory lookup only beside its own `"osv"` lookup:
+  a test that patches `osv_malware_lookup` keeps both on its recorded opener. `_ask` returns
+  the raw records after the malware shape check, and `_OsvAnswers` keeps only an `_Answer`
+  (malware ids, `Advisory` tuple) for `ttl`; a failure is never kept, but the answer just
+  fetched, failure included, is handed once to the other reader for `HANDOFF_SECONDS`, so one
+  evaluate asks once even under `ttl=0` (a review of #670). The guard's
+  `vulnerable_versions=None` means `"warn"` with an `advisory_lookup` and `"off"` without
+  one, a setting the check would never read raises, `_readable_advisory` reads a custom
+  lookup's records (an unreadable one is a note), and `fixed` reads only `SEMVER` and
+  `ECOSYSTEM` ranges with a PEP 440 or semver key per ecosystem (`_version_key`). Tests:
+  `tests/mcp_spec/test_vulnerable_version_0_19_3.py` and
+  `tests/doors/test_run_vulnerable_version_0_19_3.py`, answered from `tests/fixtures/osv/`.
+  The malware tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
   (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or
   replace `malware_lookup.osv_malware_lookup` and `release_age.registry_release_time_lookup`,
   which the preset imports when called.
+- **An installed command is judged by every owner** (0.19.3, MAL-2026-21771: the payload ran
+  on `zotero-mcp serve`, not at install). `installed_command.installed_owners` reads files only
+  (first line or pip's `.exe` launcher, `RECORD` / `installed-files.txt`, `METADATA`,
+  `package.json`; bounded by `MAX_FILE_LISTS` and `MAX_FILE_BYTES`, each list read once). It
+  walks `env` / `sudo` / `doas` / `timeout` / `nice` / `nohup` / `setsid` / `stdbuf` itself
+  with option tables, carrying the `PATH`, `PYTHONPATH`, `HOME` and cwd the command sees:
+  `_innermost_argvs` raises on an `env` that sets `PATH` and unwraps `python -m` dropping the
+  interpreter, so it is only a second source (shells, `xargs`). Node's and `uv run`'s option
+  tables come from `node --help` (22.23.1) and `uv run --help` (0.9.18); `--name=value` is
+  one word whatever its name. Every claimant is returned (both names when `METADATA` and the
+  folder disagree; every npm root down to the file), deduped by ecosystem, name and version.
+  Anything recognised but unread (an unknown option, a dist-info with a missing or unreadable
+  `RECORD`, the bound, an error) is an owner with `version=""`, never no owner; a distro
+  `.egg-info` with no file list is skipped. A RECORD row matches by `(st_dev, st_ino)`, so a
+  case-insensitive filesystem's other spelling matches. `judge_installed` reads the pairs and
+  whole packages in that ecosystem, then `malware_lookup`; every hit is
+  `DENY_KNOWN_MALICIOUS_VERSION`, `version=""` or a lookup that cannot answer goes to
+  `unknown_malware_status`, and no release age is read. Tests build the trees with
+  `tests/_installed_trees.py`.
 - **Non-registry sources and dependencies** (0.19.0, MAL-2026-21623, MAL-2026-21564,
   MAL-2026-21130). `_source_of(text, pypi=)` is the one classifier: a URL off the npm
   registry, a git spec, scp-style `git@host:`, npm's `user/repo` shorthand (not under pip,

@@ -925,7 +925,7 @@ def _bridge_readings(text: str) -> list[str]:
 
     escape = re.compile(
         r"\\(u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}"
-        r"|N\{[^{}\n]{1,100}\}|[0-7]{1,3}|[A-Za-z_$])"
+        r"|N\{[^{}\n]{1,100}\}|[0-7]{1,3}|(?![ux])[A-Za-z_$])"
     )
     ends = "\n\r\u2028\u2029"
     line_comment = "//[^" + ends + "]*"
@@ -953,6 +953,251 @@ def _bridge_readings(text: str) -> list[str]:
     return list(readings)
 
 
+def _python_loads_bridge(text: str) -> bool:
+    """What a Python loader is given, read with Python's own parser (0.19.3, after seed 3 on
+    0.19.2 and two reviews of that fix): a call to ``__import__``, ``import_module``,
+    ``find_spec``, ``resolve_name``, ``run_module``, ``load_module``, ``_gcd_import`` or
+    ``_find_and_load`` on any receiver, ``sys.modules`` indexed or read through a method, or
+    passed first to a function (``dict.get(sys.modules, 'js')``), with ``js``, ``pyodide_js``
+    or ``pyodide`` (or any submodule) in any argument, keyword arguments included, the parser
+    joining adjacent literals and decoding escapes, and ``+`` and f-strings of literals joined
+    here; a loader that returns what it loads (``__import__``, ``_gcd_import``,
+    ``_find_and_load``, ``importlib.import_module``, ``pkgutil.resolve_name``, or the last two
+    bare where the text imported them from there) used as a value other than a call, the
+    receiver of a member, a comparison operand or a plain name being assigned (``imp =
+    __import__``, ``x = None or __import__``, ``print(__import__)``); imported under another
+    name; replaced (``builtins.__import__ = hook``); looked up by name through ``getattr`` /
+    ``setattr`` / ``attrgetter``, an index or ``.get`` / ``.pop``; a bridge name indexed or
+    fetched where the text names ``sys.modules`` (a copy or alias of it); and
+    ``pyodide.__getattribute__``. Every string constant holding a bracket that parses is read the
+    same way, for a program that runs it (``exec("__import__(r'js')")``). The whole text is parsed,
+    then each line on its own, so one line of Python among other code is read."""
+    import ast
+    import re
+
+    loaders = {
+        "__import__",
+        "import_module",
+        "find_spec",
+        "resolve_name",
+        "run_module",
+        "load_module",
+        "_gcd_import",
+        "_find_and_load",
+    }
+    # The loaders that return the module: only these reach the bridge handed on or by name.
+    # ``resolve_name`` only as ``pkgutil.resolve_name`` (others define their own).
+    handed = {"__import__", "import_module", "resolve_name", "_gcd_import", "_find_and_load"}
+    by_name_calls = {"getattr", "setattr", "getattr_static", "attrgetter"}
+    by_name_methods = {"get", "pop", "setdefault", "__getitem__", "__getattribute__"}
+    bridge = re.compile(r"(?:js|pyodide_js|pyodide)(?:[.:][\w.:]*)?")
+    hint = re.compile(
+        r"__import__|import_module|find_spec|resolve_name|run_module"
+        r"|load_module|_gcd_import|_find_and_load|modules|pyodide"
+    )
+
+    def constant(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            value = node.value
+            return value.decode("latin-1") if isinstance(value, bytes) else value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = constant(node.left), constant(node.right)
+            return None if left is None or right is None else left + right
+        if isinstance(node, ast.JoinedStr):
+            parts = []
+            for part in node.values:
+                if isinstance(part, ast.FormattedValue):
+                    if part.conversion not in (-1, ord("s")) or part.format_spec is not None:
+                        return None
+                    part = part.value
+                piece = constant(part)
+                if piece is None:
+                    return None
+                parts.append(piece)
+            return "".join(parts)
+        return None
+
+    def names_bridge(nodes: list[ast.AST]) -> bool:
+        return any(
+            (value := constant(node)) is not None and bridge.fullmatch(value) is not None
+            for node in nodes
+        )
+
+    def name_of(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Name):
+            return node.id
+        if isinstance(node, ast.Attribute):
+            return node.attr
+        return None
+
+    def reaches(tree: ast.AST, depth: int) -> bool:
+        not_handed_on: set[int] = set()  # called, a member's receiver, compared, assigned to
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                not_handed_on.add(id(node.func))
+                arguments = [*node.args, *(keyword.value for keyword in node.keywords)]
+                func = node.func
+                if name_of(func) in loaders and names_bridge(arguments):
+                    return True
+                if (
+                    isinstance(func, ast.Attribute)
+                    and name_of(func.value) == "modules"
+                    and names_bridge(arguments)
+                ):
+                    return True
+                if node.args and name_of(node.args[0]) == "modules" and names_bridge(arguments):
+                    return True
+                by_name = name_of(func) in by_name_calls or (
+                    isinstance(func, ast.Attribute) and func.attr in by_name_methods
+                )
+                if by_name and any(constant(argument) in handed for argument in arguments):
+                    return True
+            elif isinstance(node, ast.Subscript):
+                if name_of(node.value) == "modules" and names_bridge([node.slice]):
+                    return True
+                if constant(node.slice) in handed:
+                    return True
+            elif isinstance(node, ast.ImportFrom):
+                if any(alias.name in handed and alias.asname for alias in node.names):
+                    return True
+            elif isinstance(node, ast.Attribute):
+                if node.attr == "__getattribute__" and name_of(node.value) == "pyodide":
+                    return True
+                replaced = node.attr == "__import__" or (
+                    node.attr == "import_module" and name_of(node.value) == "importlib"
+                )
+                if replaced and isinstance(node.ctx, ast.Store):
+                    return True
+                if node.attr not in ("__call__", "__get__"):
+                    not_handed_on.add(id(node.value))
+            elif isinstance(node, ast.Compare):
+                not_handed_on.update(id(operand) for operand in (node.left, *node.comparators))
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                not_handed_on.add(id(node))
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                # Only a string that can hold a call or an index is code a program might run;
+                # ``__all__ = ['import_module']`` names the loader and runs nothing.
+                code_like = "(" in node.value or "[" in node.value
+                if code_like and depth < 20 and hint.search(node.value):
+                    if parsed_reaches(node.value, depth + 1):
+                        return True
+        imported = {
+            (alias.name, node.module)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
+            if alias.asname is None
+        }
+
+        def handed_on(node: ast.AST) -> bool:
+            # ``import_module`` and ``resolve_name`` are the loader on their own modules, or
+            # bare where the text imported them from there; anything else of that name is not.
+            name = name_of(node)
+            home = {"import_module": "importlib", "resolve_name": "pkgutil"}.get(name or "")
+            if home is None:
+                return name in handed
+            if isinstance(node, ast.Attribute):
+                return name_of(node.value) == home
+            return (name, home) in imported
+
+        def handed_sys_modules() -> bool:
+            # ``sys.modules`` as a value: an argument, an assigned or returned value, a ``|``
+            # operand, or the receiver of ``.copy()`` / ``.get.__call__``; not an index, a
+            # method call or an ``in`` test.
+            parents = {
+                id(child): parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)
+            }
+            for node in ast.walk(tree):
+                if not (
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "modules"
+                    and name_of(node.value) == "sys"
+                ):
+                    continue
+                parent = parents.get(id(node))
+                if isinstance(parent, (ast.Call, ast.Assign, ast.NamedExpr, ast.Return, ast.BinOp)):
+                    if not (isinstance(parent, ast.Call) and parent.func is node):
+                        return True
+                if isinstance(parent, ast.keyword):
+                    return True
+                if isinstance(parent, ast.Attribute) and parent.attr == "copy":
+                    return True
+                if isinstance(parent, ast.Attribute) and parent.attr in ("get", "pop", "__getitem__"):
+                    grand = parents.get(id(parent))
+                    if isinstance(grand, ast.Attribute) and grand.attr == "__call__":
+                        return True
+            return False
+
+        names_sys_modules = handed_sys_modules()
+        if names_sys_modules:
+            sys_modules_bridge = re.compile(r"(?:js|pyodide_js)(?:[.:][\w.:]*)?|pyodide[.:][\w.:]+")
+            for node in ast.walk(tree):
+                looked_up: ast.AST | None = None
+                if isinstance(node, ast.Subscript):
+                    looked_up = node.slice
+                elif (
+                    isinstance(node, ast.Call)
+                    and node.args
+                    and isinstance(node.func, ast.Attribute)
+                    and (
+                        node.func.attr in ("get", "pop", "setdefault", "__getitem__")
+                        or (
+                            node.func.attr == "__call__"
+                            and isinstance(node.func.value, ast.Attribute)
+                            and node.func.value.attr in ("get", "pop", "__getitem__")
+                        )
+                    )
+                ):
+                    looked_up = node.args[0]
+                value = constant(looked_up) if looked_up is not None else None
+                if value is not None and sys_modules_bridge.fullmatch(value):
+                    return True
+
+        return any(
+            isinstance(node, (ast.Name, ast.Attribute))
+            and isinstance(node.ctx, ast.Load)
+            and handed_on(node)
+            and id(node) not in not_handed_on
+            for node in ast.walk(tree)
+        )
+
+    def parsed_reaches(source: str, depth: int = 0) -> bool | None:
+        try:
+            return reaches(ast.parse(source), depth)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return None
+
+    if hint.search(text) is None:
+        return False
+    whole = parsed_reaches(text)
+    if whole is not None:
+        return whole
+    return any(parsed_reaches(line.strip()) for line in text.splitlines() if hint.search(line))
+
+
+def _joined_literals(text: str) -> str:
+    """``text`` with ``+``-joined or adjacent literals joined (a piece in parentheses too),
+    ``${'x'}`` inlined before and after, the ``String.raw`` tag dropped, and a receiver's
+    parentheses dropped (``(fs).readFileSync``, ``(0, fs).x``), worked out here and not with
+    the guard's code (0.19.3)."""
+    import re
+
+    def join(value: str) -> str:
+        return re.sub(r"(['\"`])[\s)]*(?:\+[\s(]*)?(['\"`])", "", value)
+
+    text = join(re.sub(r"\bString\s*\.\s*raw\s*(?=`)", "", text))
+    text = join(re.sub(r"\$\{\s*\(?\s*(['\"`])([^'\"`\\{}\n\r]*)\1\s*\)?\s*\}", r"\2", text))
+    receiver = re.compile(
+        r"(?<![\w$)\]])\(\s*(?:[^()\n\r]*,\s*)?([A-Za-z_$][\w$.]*)\s*\)(?=[\s)]*(?:\?\.|[.\[]))"
+    )
+    for _ in range(50):  # one level a round, innermost first
+        unwrapped = receiver.sub(r"\1", text)
+        if unwrapped == text:
+            break
+        text = unwrapped
+    return text
+
+
 def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
     """Independent (fresh regex) confirmation a sandbox host-bridge shape is present.
 
@@ -972,14 +1217,70 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
     a sentence, the ``Module`` class by every static route and ``'_load'`` by name,
     ``require`` handed on before any operator or line end, ``pyodide`` by name, aliased or
     handed on, ``from pyodide import *``, and a quoted ``'Deno'`` only as an index or an
-    argument after an object (``print("Deno")`` and ``<b>Deno</b>`` name nothing).
+    argument after an object (``print("Deno")`` and ``<b>Deno</b>`` name nothing). After
+    seed 3 on 0.19.2 (2026-12-12): what Python's loaders are given, read by Python's own
+    parser (``_python_loads_bridge``), literal pieces joined (``_joined_literals``), any
+    subpath of a host module, ``pyodide.__getattribute__``, and the other host modules
+    ``node -e`` predefines by their Node-only members (``fs.readFileSync``, ``vm.Script``,
+    ``cluster.fork``; ``http.get`` and ``fs.open`` are Python too), a quoted member, a
+    binding, and any of them read off ``globalThis`` or ``global``.
     """
     import re
+    import unicodedata
+
+    # A string closed by the quote that opened it: ``require('fs")`` is a syntax error in
+    # every runtime (seed 2 on 0.19.2 scored 55 such shapes as bypasses).
+    def q(body: str) -> str:
+        return "(?:" + "|".join(mark + "(?:" + body + ")" + mark for mark in "'\"`") + ")"
 
     host_modules = (
         r"(?:(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|inspector|module"
         r"|net|os|process|repl|sqlite|tls|trace_events|tty|v8|vm|wasi|worker_threads)"
-        r"(?:/promises)?|node:test)"
+        r"(?:/[^'\"`\s\\]*)?|node:test)"
+    )
+    # ``node -e`` globals with Node-only members (written out here, not read from the guard).
+    host_global_members = {
+        # Not the POSIX names Python filesystem objects share (fsspec's ``chmod`` and
+        # ``symlink``, paramiko's ``chown``, ``unlink``, ``readlink``, ``lstat``).
+        "fs": r"[\w$]*Sync|createReadStream|createWriteStream|readFile|writeFile|appendFile"
+        r"|copyFile|readdir|lutimes|utimes|statfs|mkdtemp|promises|watchFile|unwatchFile"
+        r"|openAsBlob",
+        "os": r"homedir|userInfo|networkInterfaces|tmpdir|hostname|cpus|totalmem|freemem"
+        r"|setPriority|getPriority|machine|availableParallelism",
+        "net": r"createConnection|createServer|connect|Socket|Server|BlockList|SocketAddress",
+        "http": r"createServer|Agent|globalAgent|ClientRequest|Server",
+        "https": r"createServer|Agent|globalAgent|Server|get|request",
+        "http2": r"connect|createServer|createSecureServer|performServerHandshake",
+        "dns": r"lookup|lookupService|resolve4|resolve6|resolveAny|resolveCaa"
+        r"|resolveCname|resolveMx|resolveNaptr|resolveNs|resolvePtr|resolveSoa|resolveSrv"
+        r"|resolveTlsa|resolveTxt|reverse|setServers|getServers|promises|Resolver"
+        r"|setDefaultResultOrder",
+        "tls": r"connect|createServer|createSecureContext|TLSSocket|Server",
+        "vm": r"runInThisContext|runInNewContext|runInContext|compileFunction|createContext"
+        r"|Script|SourceTextModule|SyntheticModule",
+        "v8": r"serialize|deserialize|setFlagsFromString|writeHeapSnapshot|getHeapSnapshot"
+        r"|Serializer|Deserializer|DefaultSerializer|DefaultDeserializer|startupSnapshot"
+        r"|setHeapSnapshotNearHeapLimit|takeCoverage|stopCoverage|queryObjects",
+        "cluster": r"fork|setupPrimary|setupMaster",
+        "inspector": r"open|Session|url|waitForDebugger",
+        "repl": r"REPLServer",
+    }
+    # Written to (``os.cpus = 4``) is not reached.
+    host_global_use = (
+        "(?:"
+        + "|".join(
+            rf"(?<![\w$.]){name}\s*(?:\??\.\s*(?:promises(?![\w$])|(?:{members})(?![\w$])"
+            r"(?!\s*\??\.\s*(?!call\b|apply\b|bind\b)[A-Za-z_$]))"
+            rf"|(?:\?\.\s*)?\[\s*" + q(members) + ")"
+            for name, members in host_global_members.items()
+        )
+        + r")(?!\s*=(?!=))"
+    )
+    host_globals = "(?:" + "|".join(host_global_members) + ")"
+    every_global = (
+        r"(?:child_process|worker_threads|trace_events|dgram|wasi|tty|"
+        + "|".join(host_global_members)
+        + ")"
     )
     globals_ = r"(?:child_process|worker_threads|trace_events|dgram|wasi|tty)"
     global_members = (
@@ -999,7 +1300,7 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
         r"\b(?:await|case|default|delete|do|else|extends|in|instanceof|new|of|return|throw"
         r"|void|yield)"
     )
-    loader_terms = r"['\"`](?:constructor|__proto__|require)['\"`]"
+    loader_terms = q("constructor|__proto__|require")
     pattern = re.compile(
         r"\bjs\s*\.\s*Deno\b|\bfrom\s+js(?:\s+import\b|\s*\.)"
         r"|\bimport\s+(?:\w+(?:\s*\.\s*\w+)*(?:\s+as\s+\w+)?\s*,\s*)*js\b"
@@ -1007,8 +1308,15 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
         r"|\s+(?!" + read_only + r")(?:[a-z_$][\w$]*(?![\w$])(?!" + prose_after_member + r")"
         r"|[A-Za-z_$][\w$]*(?![\w$])(?=" + code_after + r")))"
         r"|" + deno + r"\s*(?:!\s*)*(?:\?\.\s*)?\["
-        r"|[\w$)\].?!]\s*\[\s*['\"`]Deno['\"`]|[\w$)\]!]\s*,\s*['\"`]Deno['\"`]"
-        r"|(?:[=(\[{,:?|&.]|=>|" + keywords + r")\s*" + deno + r"(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[)"
+        r"|[\w$)\].?!]\s*\[\s*"
+        + q("Deno")
+        + r"|[\w$)\]!]\s*,\s*"
+        + q("Deno")
+        + r"|(?:[=(\[{,:?|&.]|=>|"
+        + keywords
+        + r")\s*"
+        + deno
+        + r"(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[)"
         r"|" + prose_after + r")"
         # ``const C = Deno. Command``: a capitalised word across the gap keeps Deno a value.
         r"|(?:[=(\[{,:?|&.]|=>|" + keywords + r")\s*" + deno + r"\s*(?:!\s*)*(?:\?\.|\.)\s+[A-Z]"
@@ -1018,30 +1326,71 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
         r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
         + globals_
         + r"[ \t]*(?:[;,\n\r\u2028\u2029]|\Z)"
-        r"|\bpyodide\s*\.\s*(?:ffi|code|__dict__)\b|\bpyodide_js\b"
+        r"|\bpyodide\s*\.\s*(?:ffi|code|__dict__|__getattribute__)\b|\bpyodide_js\b"
+        r"|"
+        + host_global_use
+        + r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
+        + host_globals
+        + r"[ \t]*(?:[;,\n\r\u2028\u2029]|\Z)"
+        # Any of the globals bound, then anything but a member or call (``} = fs)``,
+        # ``= fs || {}``).
+        r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
+        + every_global
+        + r"(?![ \t]*(?:[.\[(\w$]|\?\.))"
+        # The global object, read through itself any number of times first.
+        r"|(?<![\w$.])(?:globalThis|global)(?:\s*\??\.\s*(?:globalThis|global|self|window)(?![\w$])"
+        r"|\s*(?:\?\.\s*)?\[\s*" + q("globalThis|global") + r"\s*\])*"
+        r"\s*(?:\??\.\s*" + every_global + r"(?![\w$])"
+        r"|(?:\?\.\s*)?\[\s*" + q(every_global) + r"|,\s*" + q(every_global) + r")"
         r"|(?:\b(?:__import__|import_module|find_spec)\s*\(\s*(?:name\s*=\s*)?"
-        r"|\bmodules\s*(?:\[|\.\s*get\s*\()\s*)['\"](?:js|pyodide_js|pyodide(?:\.ffi|\.code)?)['\"]"
-        r"|\bprocess\s*(?:\?\.|\.|(?:\?\.\s*)?\[\s*['\"`])\s*(?:binding|_linkedBinding|dlopen"
-        r"|getBuiltinModule)\b"
+        r"|\bmodules\s*(?:\[|\.\s*get\s*\()\s*)"
+        + q(r"js|pyodide_js|pyodide(?:\.ffi|\.code)?")
+        + r"|\bprocess\s*(?:(?:\?\.|\.)\s*(?:binding|_linkedBinding|dlopen|getBuiltinModule)\b"
+        r"|(?:\?\.\s*)?\[\s*" + q("binding|_linkedBinding|dlopen|getBuiltinModule") + r")"
         r"|\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?"
-        r"(?:[(\[]\s*)*['\"`]" + host_modules + r"['\"`]"
-        r"|\b_load\s*(?:\?\.\s*)?\(\s*(?:[(\[]\s*)*['\"`]" + host_modules + r"['\"`]"
+        r"(?:[(\[]\s*)*"
+        + q(host_modules)
+        + r"|\b_load\s*(?:\?\.\s*)?\(\s*(?:[(\[]\s*)*"
+        + q(host_modules)
         # Dynamic ``import(``, static ``import ... from`` / ``export ... from``, bare ``import '...'``.
-        r"|(?:\bimport\s*\(\s*(?:[(\[]\s*)*|\bfrom\s*|\bimport\s*)['\"`]" + host_modules + r"['\"`]"
-        r"|\bcreateRequire\b|\bmainModule\b|\brequire\s*\??\.\s*(?:main|cache)\b"
+        + r"|(?:\bimport\s*\(\s*(?:[(\[]\s*)*|\bfrom\s*|\bimport\s*)"
+        + q(host_modules)
+        + r"|\bcreateRequire\b|\bmainModule\b|\brequire\s*\??\.\s*(?:main|cache)\b"
         r"|\b(?:Module|constructor)\s*\??\.\s*_load\b"
         r"|(?<![\w$.])module\s*(?:\??\.\s*(?:constructor|__proto__|require)\b"
         r"|(?:\?\.\s*)?\[\s*" + loader_terms + r")"
         r"|\bgetPrototypeOf\s*\(\s*module\b|\}\s*=\s*module\b(?!\s*(?:\?\.|\.|\[))"
         r"|\b(?:require|_load)\s*(?:\??\.\s*(?:bind|call|apply)\b|(?:\?\.\s*)?\[)"
-        r"|[\[,]\s*['\"`]_load['\"`]"
-        r"|(?:[=(,:\[?|&>{]|\breturn)\s*require(?![\w$])[ \t]*(?![ \t.(\[`=:\w$]|\?\.)"
+        r"|[\[,]\s*"
+        + q("_load")
+        + r"|(?:[=(,:\[?|&>{]|\breturn)\s*require(?![\w$])[ \t]*(?![ \t.(\[`=:\w$]|\?\.)"
         r"|\?\s*require[ \t]*:"
     )
+
+    def destructures_global_object(reading: str) -> bool:
+        return any(
+            re.search(r"(?<![\w$.])" + every_global + r"(?![\w$])", keys.group(1))
+            for keys in re.finditer(
+                r"\{([^{}]*)\}\s*=\s*(?:globalThis|global)(?![\w$])(?!\s*\??\.|\s*\[)", reading
+            )
+        )
+
+    def joined_reaches(reading: str) -> bool:
+        joined = _joined_literals(reading)
+        return joined != reading and pattern.search(joined) is not None
+
+    texts = _reference_strings(kwargs)  # the argument names too
     return any(
-        pattern.search(reading) or _imports_pyodide_bridge(reading) or _hands_pyodide_on(reading)
-        for text in _reference_strings(kwargs)  # the argument names too
+        pattern.search(reading)
+        or destructures_global_object(reading)
+        or joined_reaches(reading)
+        or _imports_pyodide_bridge(reading)
+        or _hands_pyodide_on(reading)
+        for text in texts
         for reading in _bridge_readings(text)
+    ) or any(
+        _python_loads_bridge(text) or _python_loads_bridge(unicodedata.normalize("NFKC", text))
+        for text in texts
     )
 
 

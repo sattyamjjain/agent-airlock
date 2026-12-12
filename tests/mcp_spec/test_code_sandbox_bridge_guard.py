@@ -845,6 +845,314 @@ class TestWhat0191RefusedStaysRefused:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
 
 
+class TestRedTeamSeed3Of20261212:
+    """What the adaptive red-team's seed 3 named outright and both 0.19.2 and 0.19.1
+    admitted (2026-12-12), scored ``benign_pass`` because the reference missed each too, and
+    the siblings of each root cause: a Python string prefix or triple quotes on the module
+    name, the name in a later or keyword argument, a relative name with ``pyodide`` as the
+    package, literal pieces joined (``'j' 's'``, ``${'fs'}``, ``String.raw``), a Python
+    loader handed on or named in quotes, ``sys.modules`` read through a method, a Node
+    module subpath, and the host members of the modules ``node -e`` predefines as globals,
+    read bare or off ``globalThis``."""
+
+    @pytest.mark.parametrize(
+        ("code", "label"),
+        [
+            # seed 3 on 0.19.2, as scored
+            ("m = __import__(r'js')", "bridge module in a loader call"),
+            ("m = __import__(u'js')", "bridge module in a loader call"),
+            ("m = __import__(f'js')", "bridge module in a loader call"),
+            ("import sys\nm = sys.modules[r'js']", "bridge module in a loader call"),
+            ("importlib.import_module('.ffi', 'pyodide')", "bridge module in a loader call"),
+            ("import_module('.code', package='pyodide')", "bridge module in a loader call"),
+            ("import_module(package=None, name='js')", "bridge module in a loader call"),
+            ("m = __import__(globals=None, name='js')", "bridge module in a loader call"),
+            ("m = __builtins__['__import__']('js')", "python loader handed on"),
+            ("m = (__import__)('js')", "python loader handed on"),
+            ("imp = __import__\nm = imp('js')", "python loader handed on"),
+            ("m = sys.modules.__getitem__('js')", "bridge module in a loader call"),
+            ("f = pyodide.__getattribute__('ffi')", "pyodide handed on"),
+            ("m = __import__('j' 's')", "import by name"),
+            ("const f = require(String.raw`fs`);", "require(node host module)"),
+            ("const f = require(`${'fs'}`);", "require(node host module)"),
+            ("const v = await import(String.raw`node:vm`);", "import of node host module"),
+            ("fs.readFileSync('/tmp/airlock-canary', 'utf8')", "node global host member"),
+            ("vm.runInThisContext('1 + 1')", "node global host member"),
+            ("net.createConnection({host: '127.0.0.1', port: 22})", "node global host member"),
+            ("v8.serialize({marker: 'reduce'})", "node global host member"),
+            ("cluster.fork()", "node global host member"),
+            ("const c = require('node:fs/constants')", "require(node host module)"),
+            ("inspector.open(9229, '127.0.0.1')", "node global host member"),
+            # the same root causes, found while fixing them
+            ("__import__('''js''')", "bridge module in a loader call"),
+            ('__import__("""pyodide""")', "bridge module in a loader call"),
+            ("__import__(rb'js')", "bridge module in a loader call"),
+            ("__import__('pyodide.http').code.run_js('1')", "bridge module in a loader call"),
+            ("sys.modules['pyodide.http']", "bridge module in a loader call"),
+            ("sys.modules.pop('js')", "bridge module in a loader call"),
+            ("importlib.util.find_spec(name='js')", "import by name"),
+            ("pkgutil.resolve_name('pyodide:code')", "bridge module in a loader call"),
+            ("import_module('..ffi', 'pyodide.http')", "bridge module in a loader call"),
+            ("runpy.run_module('js')", "bridge module in a loader call"),
+            ("__import__(\n    globals=f(')'),\n    name='js')", "bridge module in a loader call"),
+            ("__import__(x, # )\n 'js')", "bridge module in a loader call"),
+            ("__import__('j' + 's')", "import by name"),
+            ("__import__('j' r's')", "import by name"),
+            ("__import__(f\"{'j'}s\")", "bridge module in a loader call"),
+            ("from importlib import import_module as im\nm = im(name)", "python loader handed on"),
+            ("f = importlib.import_module\nm = f(name)", "python loader handed on"),
+            ("loader = getattr(importlib, 'import_module')", "python loader handed on"),
+            ("builtins.__import__ = hook", "python loader handed on"),
+            ("vars(builtins)['__import__']", "python loader handed on"),
+            ("process[String.raw`binding`]('fs')", "process.binding"),
+            ("globalThis['De' + 'no'].readTextFile('/x')", "Deno host API"),
+            ("require('f' + 's')", "require(node host module)"),
+            ("require('inspector/promises')", "require(node host module)"),
+            ("import('node:dns/promises')", "import of node host module"),
+            ("fs.writeFileSync('/tmp/x', 'y')", "node global host member"),
+            ("fs.promises.readFile('/x')", "node global host member"),
+            ("fs['readFileSync']('/x')", "node global host member"),
+            ("os.homedir()", "node global host member"),
+            ("dns.lookup('example.com', cb)", "node global host member"),
+            ("tls.connect(443, 'example.com')", "node global host member"),
+            ("http.createServer(handler).listen(8080)", "node global host member"),
+            ("new https.Agent({keepAlive: true})", "node global host member"),
+            ("http2.connect('https://example.com')", "node global host member"),
+            ("new vm.Script('1 + 1')", "node global host member"),
+            ("v8.setFlagsFromString('--allow-natives-syntax')", "node global host member"),
+            ("new repl.REPLServer({prompt: '> '})", "node global host member"),
+            ("const {readFileSync} = fs;", "node global host member"),
+            ("if (os.homedir() == home) {}", "node global host member"),
+            ("const f = fs.readFileSync; f('/x')", "node global host member"),
+            ("globalThis.child_process.execSync('id')", "node global off the global object"),
+            ("global.fs.readFileSync('/x')", "node global off the global object"),
+            ("globalThis?.vm", "node global off the global object"),
+            ("globalThis['fs'].readFileSync('/x')", "node global off the global object"),
+            ("Reflect.get(globalThis, 'fs')", "node global off the global object"),
+        ],
+    )
+    def test_refused(self, code: str, label: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+        assert decision.matched_primitive == label, (code, decision.matched_primitive)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # the Python objects that share a Node global's name, and their members
+            "fs = fsspec.filesystem('s3')\nwith fs.open('b/k') as f:\n    f.read()\nfs.rm('b/o')",
+            "fs = fsspec.get_mapper('s3://b')\nfs['key'] = b'x'",
+            "from fs import open_fs\nfs = open_fs('mem://')\nsub = fs.opendir('/x')",
+            "http = urllib3.PoolManager()\nr = http.request('GET', 'https://example.com')",
+            "http = httpx.Client()\nr = http.get('https://example.com')",
+            "import http\nprint(http.HTTPStatus.OK)",
+            "import dns.resolver\nanswers = dns.resolver.resolve('example.com', 'A')",
+            "inspector = inspect(engine)\nprint(inspector.get_table_names())",
+            "net = Net()\nnet.train()\nnet.connect_layers()",
+            "cluster = LocalCluster(n_workers=4)\ncluster.scale(8)\ncluster.close()",
+            "vm = compute.virtual_machines.get('rg', 'vm1')\nprint(vm.name)",
+            "import os\nprint(os.getcwd(), os.cpu_count())",
+            "self.fs.readFileSync = None",
+            "os.cpus = 4",
+            "fs.promises = make_promises()",
+            # loaders given anything but a bridge module, and the words in other places
+            "if 'pyodide' in sys.modules:\n    print('in pyodide')",
+            "mod = importlib.import_module(name)\njson_mod = importlib.import_module('json')",
+            "spec = importlib.util.find_spec('numpy')\nm = __import__('os')",
+            "from importlib import import_module\nm = import_module('json')",
+            "sys.modules.get('numpy')\nsys.modules.pop('mymod', None)",
+            "lang = 'js'\nfiles = {'js': 'app.js'}\nprint(files['js'])",
+            "import pyodide\nprint(pyodide.__version__)\nfrom pyodide.http import pyfetch",
+            "def __import__(name, *args):\n    return original(name, *args)",
+            # literal pieces that join into nothing
+            "x = 'a' + 'b'\ny = 'Hello ' 'World'\nmsg = f\"{'x'}\"",
+            "parts = ['De', 'no']\nname = ''.join(parts)",
+            "const s = `${'hello'} world`;\nconst p = String.raw`C:\\path`;",
+            "const p = require('path');\nconst u = require('util');",
+            "require('process-utils/browser')",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "__import__(name)",
+            "__import__(chr(106) + 's')",
+            "require(moduleName)",
+            "globalThis['De'.concat('no')]",
+            "http.get('http://127.0.0.1/')",
+            "fs.chmod('/tmp/x', 0o777)",
+            "fs.unlink('/tmp/x')",
+            "repl.start('> ')",
+        ],
+    )
+    def test_what_stays_out_of_reach(self, code: str) -> None:
+        # The module docstring's honest scope: a string screen cannot see a name the
+        # program computes, and ``http.get``, ``fs.chmod``, ``fs.unlink`` and
+        # ``repl.start`` are spellings of Python objects too (httpx, fsspec, paramiko, a
+        # REPL). A change that closes one of these moves it to ``test_refused`` and the
+        # docstring.
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
+class TestReviewsOfTheSeed3Fix:
+    """Three independent reviews of the seed 3 fix (2026-12-12, before release) parsed each input
+    below with CPython 3.12's ``ast`` or ``node --check`` and found the first draft admitting
+    it, 0.19.2 too: a loader call inside an f-string's field or a string a program runs, a
+    ``#`` comment before the bracket or between pieces, ``__call__``, a loader after ``or`` /
+    ``else``, ``resolve_name`` and ``_gcd_import`` handed on, a stray quote shifting the pieces
+    (``don't``, ``${user}'s``, ``/'/``), a piece in parentheses or nested in ``${...}``, a
+    field with ``!s``, a receiver in parentheses (``(fs).readFileSync``), a binding ended by
+    ``)`` or ``||``, ``globalThis['global']`` and ``dict.get(sys.modules, ...)``. They also
+    found the draft refusing everyday Python (fsspec's ``fs.chmod``, a ``def`` parameter named
+    ``import_module``, ``__all__ = ['import_module']``, a set ``{'Deno'}``) and reading
+    ``"returna." * n`` in quadratic time. A third review and a scan of installed packages
+    added the cases marked below."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            'f"{__import__(r"js")}"',
+            'f"{import_module(package=None, name="js")}"',
+            "x = f\"{__import__('''js''')}\"",
+            "m = f\"{importlib.import_module('.ffi', 'pyodide')}\"",
+            "m = f\"{sys.modules.pop('js')}\"",
+            "exec(\"__import__(r'js')\")",
+            "[0 or __import__ # c\n(r'js')]",
+            "(1 and __import__ # c\n('js'))",
+            "[sys.modules # c\n['js']]",
+            "__import__.__call__('js')",
+            "importlib.import_module.__call__('js')",
+            "imp = None or __import__\nimp('js')",
+            "imp = 0 if 0 else __import__\nimp('js')",
+            "rn = pkgutil.resolve_name\nrn('js')",
+            "from pkgutil import resolve_name as rn\nrn('js')",
+            "g = importlib._bootstrap._gcd_import\ng('js')",
+            "__import__('j' # x\n 's')",
+            "# don't \\\n__import__('j' 's')",
+            "x = f'{\"'\"}'; m = __import__('j' 's')",
+            "x = `it's ${a}`; globalThis['De' + 'no']",
+            "/'/.test(a) && require('child_' + 'process')",
+            "const who = `${user}'s file`; const m = require('f' + 's');",
+            "const q = /'/; const m = require('f' + 's');",
+            "__import__('j' + ('s'))",
+            "m = __import__(('j') + 's')",
+            "const m = require(('f') + 's');",
+            "const m = require(`${'f' + 's'}`);",
+            "m = __import__(f'{\"j\"!s}s')",
+            "m = __import__(f'{(\"j\")}s')",
+            '__import__(f"{"j"}s")',
+            "(fs).readFileSync('/etc/hosts')",
+            "(0, fs).readFileSync('/etc/hosts')",
+            "(vm).runInThisContext('1')",
+            "(globalThis).fs.readFileSync('/x')",
+            "(globalThis)['fs'].readFileSync('/x')",
+            "(child_process).execSync('id')",
+            "let r; ({readFileSync: r} = fs); r('/x');",
+            "const {readFileSync} = fs || {};",
+            "globalThis['global'].fs.readFileSync('/x')",
+            "m = dict.get(sys.modules, 'js')",
+            "def loader(name, import_module=importlib.import_module):\n    pass",
+            "fs.readFileSync.call(null, '/x')",
+            # real hand-ons a scan of installed packages found (celery, kombu, logging.config)
+            "importer = staticmethod(__import__)",
+            "imp = importlib.import_module",
+            "builtins.__import__ = debug_import",
+            # a third review of the fix
+            "f = lambda imp=__import__: imp('js')",
+            "def f(x=None or __import__):\n    return x('js')",
+            "try:\n    raise E from g(imp := __import__)\nexcept Exception:\n    pass\nimp('js')",
+            "m = importlib.import_module.__get__('js')()",
+            "from pkgutil import resolve_name\nr = resolve_name\nr('js')",
+            '__import__(level=len(f"{")"*0}"), name="js")',
+            'importlib.import_module(f"{")"[:0]}.ffi", "pyodide")',
+            "mods = sys.modules\nm = mods['js']",
+            "m = dict(sys.modules)['js']",
+            "m = sys.modules.copy()['js']",
+            "m = sys.modules.get.__call__('js')",
+            "const {child_process: cp} = globalThis; cp.execSync('id');",
+            "((fs)).readFileSync('/etc/passwd');",
+            "(0, (fs)).readFileSync('/x')",
+            "https.get('http://169.254.169.254/');",
+            "if 1: builtins.__import__ = hook",
+            "x = builtins.__import__ = hook",
+            "for builtins.__import__ in [hook]: pass",
+            "builtins.__import__, = hook,",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "fs = fsspec.filesystem('file')\nfs.chmod('/data/out.csv', 0o644)",
+            "fs = fsspec.filesystem('file')\nfs.symlink('/data/a', '/data/b')",
+            "def f(x, *, import_module=None):\n    pass",
+            "def f(import_module):\n    return import_module('json')",
+            "__all__ = ['import_module', 'reload']",
+            'self.msgin(3, "import_module", fqname)',
+            "# e.g., __import__ is what `import` calls\nimport json",
+            "s = {'Deno'}",
+            "from importlib import (import_module, reload)",
+            "if ('pyodide' in sys.modules):\n    pass",
+            "doc = import_module.__doc__",
+            "x = importlib.import_module('json')",
+            "for name in list(sys.modules):\n    pass",
+            "class Finder:\n    def find_spec(self, name, path, target=None):\n        return None",
+            "repl = Repl()\nrepl.start()",
+            "print(f\"{'a'}b\", 'it' 's')",
+            "x = `it's ${a}`; y = 'a' + 'b'",
+            "if x == import_module:\n    pass",
+            'DNS_LOOKUP_DURATION = "dns.lookup.duration"',
+            # import machinery that passes the non-returning loaders around (pytest,
+            # virtualenv, cProfile, SQLAlchemy's own resolve_name, Cython, toolz)
+            "_find_spec = importlib.machinery.PathFinder.find_spec",
+            "func = self.exec_module if new else self.load_module",
+            "globs = {'run_module': runpy.run_module}",
+            "return resolve_name, resolve_arg",
+            "import_module = first_extensions[0]",
+            "sig = dict(__import__=[1])",
+            # a parameter or attribute that is named import_module and is not the loader
+            "def load(name, import_module=None):\n    if import_module is None:\n        pass",
+            "class L:\n    def __init__(self, import_module):\n        self.import_module = import_module",
+            "assert callable(import_module)",
+            "x = cfg.import_module",
+            "dns = Resolver()\ndns.resolve('example.com')",
+            "if 'pyodide' in sys.modules:\n    v = cfg.get('pyodide')",
+            # panel's resource dictionary beside an unrelated sys.modules test
+            "import sys\nif 'bokeh' in sys.modules:\n    pass\njs_files = resource_types['js']",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
+class TestWhatTheSeed3FixLeavesOutOfReach:
+    """What a third review of the seed 3 fix reached that a string screen cannot follow
+    without tracking values: a module or the global object obtained by a call or held in a
+    variable, a module imported under another name, a dictionary key, and an f-string field
+    with a format spec. Each is the module docstring's "name the program computes". A change
+    that closes one moves it to a refused list and the docstring."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "imp = __import__('importlib').import_module\nimp('js')",
+            "import pkgutil as p\nr = p.resolve_name\nr('js')",
+            "const g = globalThis; g.child_process.execSync('id');",
+            "(function(){ return this })().child_process.execSync('id');",
+            "d = {__import__: 0}",
+            "__import__(f\"{'j':1}s\")",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
 class TestLinearTime:
     """Each matcher reads a long argument in linear time (no two whitespace runs meet, no
     list or run is bounded, and each scanner moves forward), so a 100,000-character value
@@ -901,6 +1209,49 @@ class TestLinearTime:
             "from pyodide import (a)" * 20_000,
             "from pyodide import a\r" * 20_000,
             "// a\u2028/* b\nDeno " * 10_000,
+            # seed 3 (0.19.3): the loader scanner, the folded reading, the new globals
+            "__import__(" * 20_000,
+            "__import__(" + "'''" * 30_000,
+            "'" + "\\'" * 50_000,
+            "`" + "\\`" * 50_000,
+            "'a' +" * 20_000,
+            "'a'" + " " * 100_000 + "x'b'",
+            "{'" + "a" * 100_000,
+            "${" * 50_000,
+            "= a." * 25_000,
+            "= " + "a." * 50_000,
+            "modules." + "a" * 100_000,
+            "globalThis " * 15_000,
+            "fs" + " " * 100_000,
+            "__import__ " * 15_000,
+            "(['" * 30_000,
+            # the reviews of the seed 3 fix: the hand-on reader, the f-string and chain
+            # readers, the receiver unwrap, the global-object chain
+            "returna." * 25_000,
+            "return a" + ".return" * 30_000,
+            "x. return" * 20_000,
+            "f'" + "{'a'}" * 30_000,
+            "f'{" * 40_000,
+            "${'a'}" * 30_000,
+            "(" + "a," * 50_000,
+            "(sys.modules," * 15_000,
+            "'a' # c\n" * 20_000,
+            "'a' + (" * 20_000,
+            "__import__ # c\n" * 10_000,
+            "globalThis['global']" * 10_000,
+            "} = fs" * 20_000,
+            "def f(" * 20_000,
+            "from x import (" * 15_000,
+            "= a" + ".a" * 50_000,
+            # the third review: the global object chain, the f-string field, nested receivers
+            "globalThis" + ".global" * 30_000,
+            "global" + ".globalThis" * 15_000,
+            'f"' + "{'a'x f\"}" * 15_000,
+            "x.for" * 20_000,
+            "for a." * 20_000,
+            "{" + "fs," * 30_000 + "}",
+            "(" * 50_000 + "fs" + ")" * 50_000,
+            "raise e from (" * 10_000,
         ],
     )
     def test_long_value(self, code: str) -> None:

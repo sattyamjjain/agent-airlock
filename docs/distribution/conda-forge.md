@@ -1,6 +1,6 @@
 # conda-forge recipe
 
-`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 0.18.2 in conda-forge's
+`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 0.19.0 in conda-forge's
 v1 recipe format (CEP 13, built by rattler-build), the format of staged-recipes'
 [`recipes/example-v1`](https://github.com/conda-forge/staged-recipes/tree/main/recipes/example-v1).
 It was submitted on 9 December 2026 as
@@ -24,7 +24,7 @@ the version bumps.
 
 ## Checked
 
-Built on 11 December 2026 (0.18.2; 0.18.1 and 0.18.0 on 9 December, 0.17.0 on 8 December) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
+Built on 12 December 2026 (0.19.0; 0.18.2 on 11 December, 0.18.1 and 0.18.0 on 9 December, 0.17.0 on 8 December; 0.18.3 was skipped, since 0.19.0 came out the same day) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
 Silicon, against the conda-forge channel, with a variant file setting `python_min` to
 `"3.11"` as the global pinning does:
 
@@ -32,7 +32,7 @@ Silicon, against the conda-forge channel, with a variant file setting `python_mi
 $ rattler-build build --recipe recipe.yaml --variant-config variants.yaml -c conda-forge
 ...
  ✔ all tests passed!
- Artifact: .../noarch/agent-airlock-0.18.2-pyhf69ad22_0.conda (1.23 MiB)
+ Artifact: .../noarch/agent-airlock-0.19.0-pyhf69ad22_0.conda (1.27 MiB)
 ```
 
 The import tests and `pip check` passed under Python 3.11.18 and 3.15.2, and every script

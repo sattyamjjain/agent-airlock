@@ -7,7 +7,7 @@
   <groupId>io.github.sattyamjjain</groupId>
   <artifactId>agent-airlock-client</artifactId>
   <!-- Moves with the agent-airlock release (scripts/CLAUDE.md, release checklist). -->
-  <version>0.19.2</version>
+  <version>0.19.3</version>
   <packaging>jar</packaging>
 
   <name>agent-airlock client</name>

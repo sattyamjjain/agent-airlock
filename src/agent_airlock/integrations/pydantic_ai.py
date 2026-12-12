@@ -88,6 +88,7 @@ SUPPORTED_PYDANTIC_AI_VERSIONS: tuple[str, ...] = (
     "2.63.0",
     "2.71.0",
     "2.80.0",
+    "2.81.0",
 )
 """PydanticAI versions this adapter has been smoke-tested against.
 
@@ -125,6 +126,14 @@ wrote one audit record per call.
 ``[pydantic-ai]`` extra installs nothing below 2.80.0, the release that fixes
 CVE-2026-148142 / GHSA-h696-j8vf-685g. The older entries stay because they record what
 was verified; the adapter still runs on them if you install pydantic-ai yourself.
+
+**2.81.0 is verified by the same real-SDK tests (0.19.3)**, plus two cases for what 2.81.0
+added: a deferred tool resumed with an approval is still refused when the policy denies
+it, and runs once when it allows it, with the approver
+(``DeferredToolResults.answered_by``) reaching the ``execute_tool`` span as
+``pydantic_ai.approval.answered_by`` unchanged; and a function tool on a model whose
+profile declares no tool support raises the same ``ModelFeatureUnsupportedError`` wrapped
+as unwrapped. No adapter change was needed.
 """
 
 _INSTALL_HINT = (
