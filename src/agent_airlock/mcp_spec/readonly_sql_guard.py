@@ -35,8 +35,10 @@ What it does
   must be one statement, start with ``SELECT``, ``WITH``, ``VALUES``, ``SHOW``,
   ``DESCRIBE`` / ``DESC`` or ``EXPLAIN``, and contain no data-changing keyword
   (``EXPLAIN ANALYZE DELETE`` runs the ``DELETE``, so the whole text is read), no
-  ``SELECT ... INTO`` and no function from a short list that reads files, runs commands
-  or runs SQL held in a string. Since 0.10.37 that list holds DuckDB's file and URL
+  ``SELECT ... INTO`` and no function from a short list that reads files or their
+  metadata, runs commands, connects to another server or runs SQL held in a string (since
+  0.20.0 PostgreSQL's ``pg_stat_file`` and the whole ``dblink`` family, ``dblink_connect``
+  to ``dblink_get_connections``). Since 0.10.37 that list holds DuckDB's file and URL
   readers (``read_text``, ``read_csv_auto``, ``read_parquet``, ``glob`` ...) and
   ClickHouse's ``url``, ``file``, ``s3``, ``hdfs``, ``remote`` and ``executable`` table
   functions, each refused only where ``(`` follows it, and a single-quoted string where a
@@ -121,8 +123,9 @@ What it does not cover
   PostgreSQL with ``standard_conforming_strings`` off: use ``generic`` for those, whose
   PostgreSQL and MySQL readings cover them.
 - Functions that write or leak outside the short list: user-defined functions,
-  ``nextval``, ``set_config``, ``pg_relation_size`` and the like. Run the server's role
-  read-only too; the guard narrows what reaches the database, it does not replace that.
+  ``nextval``, ``set_config`` (row-level security setups call it in read queries),
+  ``pg_relation_size`` and the like. Run the server's role read-only too; the guard
+  narrows what reaches the database, it does not replace that.
 - The guard is a tokeniser, not a parser. It refuses on a keyword's presence, so a
   column named like a write keyword (``copy``, ``call``) must be quoted, and
   ``SELECT ... FOR UPDATE`` is refused (PostgreSQL refuses it in a read-only
@@ -314,18 +317,28 @@ _WRITE_KEYWORDS: frozenset[str] = frozenset(
 # dialect accepts a statement of that shape.
 _WRITE_KEYWORDS_ALSO_FUNCTIONS: frozenset[str] = frozenset({"INSERT", "REPLACE", "TRUNCATE"})
 
-# Functions that read server files, run commands, reach other servers or run SQL held in
-# a string literal the guard does not read, plus MySQL's ``INTO OUTFILE / DUMPFILE``.
-# Matched case-insensitively as a bare word or a quoted identifier.
+# Functions that read server files or their metadata, run commands, connect to other
+# servers or run SQL held in a string literal the guard does not read, plus MySQL's
+# ``INTO OUTFILE / DUMPFILE``. Matched case-insensitively as a bare word or a quoted
+# identifier. Every ``dblink`` function is listed (0.20.0): each opens or uses a connection
+# to another server.
 _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
     {
         "pg_read_file",
         "pg_read_binary_file",
         "pg_ls_dir",
+        "pg_stat_file",
         "lo_import",
         "lo_export",
         "dblink",
+        "dblink_connect",
+        "dblink_connect_u",
         "dblink_exec",
+        "dblink_send_query",
+        "dblink_open",
+        "dblink_fetch",
+        "dblink_close",
+        "dblink_get_connections",
         "query_to_xml",
         "query_to_xmlschema",
         "query_to_xml_and_xmlschema",
