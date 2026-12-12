@@ -300,7 +300,7 @@ preset, and
   (GHSA-h82f-cjm4-g22r), which a caller builds, or the preset does by default since 0.10.37
   (`min_release_age_hours=None` stops it; a guard given `installs_from` with no
   `min_release_age` logs `oidc_publish_window_release_age_off` once per process, a module
-  flag a test resets; since 0.20.0 one whose `malware_snapshot_as_of` is over 30 days before
+  flag a test resets; since 0.20.1 one whose `malware_snapshot_as_of` is over 30 days before
   today logs `oidc_publish_window_malware_snapshot_stale` once when it has no
   `malware_lookup` or the lookup could not answer: `_snapshot_stale_warned`, and `_utc_now`,
   the only clock it reads (never the guard's `clock`, whose next answer the release-age

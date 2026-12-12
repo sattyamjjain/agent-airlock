@@ -43,7 +43,7 @@ def _default_audit_log_outside_the_checkout() -> Iterator[None]:
     yield
 
 
-# Since 0.20.0 a publish-window guard logs, once per process, when the malware snapshot it
+# Since 0.20.1 a publish-window guard logs, once per process, when the malware snapshot it
 # names is more than 30 days old and its live lookup is off or failed. A test's outcome must
 # not depend on the day the suite runs, so the clock the warning reads (`_utc_now`, never a
 # guard's `clock`) gives the date in the newest bundled snapshot's name, and each test starts

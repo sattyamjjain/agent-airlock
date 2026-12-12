@@ -506,11 +506,12 @@ someone edited a JSON file.
 The snapshot is only as current as its date (`malware_feed_as_of`). A package flagged after it
 passes until the next refresh, unless the malware lookup (above) is on and answers.
 
-### When the snapshot is old (0.20.0)
+### When the snapshot is old (0.20.1)
 
 A guard that names its snapshot's date (`malware_snapshot_as_of`, which the preset passes)
 logs `oidc_publish_window_malware_snapshot_stale` once per process when that date is more than
-30 days (`MALWARE_SNAPSHOT_MAX_AGE_DAYS`) before today, in UTC, and nothing covers the
+30 days (`MALWARE_SNAPSHOT_MAX_AGE_DAYS`) before today, in UTC (or is after today, said as a
+date that cannot be read), and nothing covers the
 gap: the guard has no `malware_lookup` (checked when it is built: `malware_lookup="off"`, your
 own `release_time_lookup`, or `min_release_age_hours=None` in the preset), or the lookup could
 not answer for a version (checked then, on a tool call or an `airlock run` launch). The event
