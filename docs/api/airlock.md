@@ -366,7 +366,8 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
   Google Cloud, Azure and Kubernetes CLIs' `.config/gcloud`, `.azure` and `.kube/config`,
   `.docker/config.json`, the GitHub CLI's `.config/gh/hosts.yml`, git's
   `.git-credentials` and `.config/git/credentials`, `.netrc`, `.npmrc`, `.pypirc`, Cargo's
-  and RubyGems' credentials, `.gnupg`, `/etc/gshadow` and `/etc/master.passwd`.
+  and RubyGems' credentials, `.gnupg`, `/etc/gshadow`, `/etc/master.passwd`, and the `/etc/shadow-` and
+  `/etc/gshadow-` backups.
   `ShellCommandPolicy`'s `read_deny` default holds this list, with the secret-bearing
   entries of the two lists above and of `DEFAULT_PATH_DENY_PATTERNS`.
 

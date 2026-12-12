@@ -209,6 +209,9 @@ CREDENTIAL_DENY_PATTERNS = [
     "*/.gnupg/*",
     "/etc/gshadow",
     "/etc/master.passwd",
+    # the backups shadow-utils keeps of the two hash files (Debian, Ubuntu)
+    "/etc/shadow-",
+    "/etc/gshadow-",
 ]
 
 # The patterns matched whatever the case. The older defaults keep their case-sensitive

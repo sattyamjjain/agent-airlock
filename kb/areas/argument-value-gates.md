@@ -139,6 +139,17 @@ prints the git email.
 - A relative path is also read from each directory the line moves to (`cd`, `pushd`, `-C`,
   after `builtin` / `command` too, with zsh's `cdpath`). A working directory kept from an
   earlier call is not seen. A relative path of only `..` is held: it may be a home.
+- A relative path that climbs (`../../../proc/self/environ`) is also read from `/` and a
+  home; a climb to a bare name two levels up is held. Names fold with `casefold()` (APFS
+  folds `ſ` to `s`). `$PWD` is the working directory, `$OLDPWD` and `~1` are held, `/.vol`
+  is held, a home is read one level below `/` too (`~root/..`).
+- Under feeding, `echo` / `printf` output is decoded, here-strings are read, and a `find`
+  name pattern is a glob with no dot rule against bare-name entries only (`-name '*.py'`
+  stays allowed; `-name '*.json'` finds `.mcp.json`). A grep pattern with a `/` or a leading
+  `~` is read as a path (a config file can add `-e`).
+- Any `ValueError`, `TypeError`, `OverflowError`, `RecursionError` or `UnicodeError` in
+  `decide()` refuses as unanalyzable (`'²'.isdigit()` is True and `int('²')` raised).
+  Glob text compared per line is capped at 4,096 characters, values per name at 32.
 - Aliases of a path (`/private/etc`, `/System/Volumes/Data`, `/proc/<pid>[/task/<tid>]/root`,
   `/Volumes/Macintosh HD`, WSL's `/mnt/c`, `/var/home`) are rewritten before `..` is resolved,
   until nothing changes: `/proc/self/root/..` is `/`. Below `/proc/<pid>/cwd` is relative.

@@ -203,7 +203,8 @@ The default `read_deny` holds:
   (`.claude.json.*`, `~/.claude/backups/`), Codex's `.codex/auth.json`, `.config/gcloud`,
   `.azure`, `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`,
   `.git-credentials`, `.config/git/credentials`, `.netrc`, `.npmrc`, `.pypirc`, Cargo's and
-  RubyGems' credentials, `.gnupg`, `/etc/gshadow` and `/etc/master.passwd`;
+  RubyGems' credentials, `.gnupg`, `/etc/gshadow`, `/etc/master.passwd` and the
+  `/etc/shadow-` / `/etc/gshadow-` backups;
 - `~`, `/`, `/home` and `/Users`: a reader given one (`rg -uuu key ~`, `grep -r key /`,
   `tar czf - ~`) reads every file below it.
 
@@ -228,18 +229,26 @@ How a path is read:
   resolved (`/proc/self/root/..` is `/`): macOS's `/private/etc`, `/System/Volumes/Data`
   and `/Volumes/Macintosh HD`, another volume's `Users` or `private`, WSL's `/mnt/c`, an
   ostree system's `/var/home`, and a process's or thread's `root`
-  (`/proc/<pid>/task/<tid>/root`). A path below `/proc/<pid>/cwd` is relative.
-- A relative path made only of `..` (`rg KEY ..`, `tar czf - ../..`) may name a home: it
-  is asked about when the policy can ask, else denied, unless the line moved somewhere
-  known first.
+  (`/proc/<pid>/task/<tid>/root`). A path below `/proc/<pid>/cwd` is relative, and so is one
+  below `$PWD`; `$OLDPWD` is read as `~-`. A home is read both two levels below `/` and
+  one (root's `/root`), so `~/../proc/self/environ` and `~root/..` are denied. Names are
+  compared after Unicode case folding, as APFS compares them (`.ſsh` is `.ssh`).
+- A relative path that climbs above the line's directory is read from `/` and from a home
+  as well: `cat ../../../../proc/self/environ` and `rg KEY ../../../../home` are denied. One
+  made only of `..` (`rg KEY ..`), or that climbs two levels to a bare name (`rg KEY
+  ../../NAME`, perhaps a home), is asked about when the policy can ask, else denied, unless
+  the line moved somewhere known first. So are a directory-stack entry (`~1`, `~+2`) and a
+  path under macOS's `/.vol`, which opens a file by inode number.
 - A value the line itself gives a variable is put in: `X=~/.aws; cat $X/credentials`,
   `HOME=/etc; cat ~/shadow`, `OLDPWD=... ; cat ~-/...` (the `NAME=value` words before a
   command or alone, and `export NAME=value`), however the shell joins it to the text
   around it (`X=.en; cat $X"v"`), with each operator that gives the value or the word after
   it (`${Q:-.env}`, `${Q:=...}`, `${Q:+...}`), and as a glob when it holds one (`F=.e*;
-  cat $F`). A value naming another variable is followed three deep. A computed form of such
-  a value (`${F%x}`, `${#F}`), more than 32 forms of one word, and an array the line sets
-  (`F=(.env)`) are asked about or denied. Any other `$` value is matched as written, so
+  cat $F`); a `for` / `select` loop's words and `eval`'s `NAME=value` words are values too.
+  A value naming another variable is followed three deep. A computed form of such a value
+  (`${F%x}`, `${#F}`), more than 32 forms of one word, an array the line sets (`F=(.env)`),
+  and a variable set by `printf -v`, a nameref (`declare -n`), `mapfile` or `getopts` are
+  asked about or denied. Any other `$` value is matched as written, so
   `$PWD/.env` still meets `*/.env`; `~-` with no value here is asked about or denied.
 - A `$'...'` string is read as bash reads it, ending at an unescaped `'` (`$'\x2eenv'` is
   `.env`), and a `$"..."` string as its text.
@@ -247,7 +256,8 @@ How a path is read:
   type=bind,src=FILE`), its part after `=` or `@` (`if=FILE`, httpie's `field@FILE`) and
   between colons (`HEAD:.env`, docker's `-v FILE:/x`), a short option's attached value after
   any letter of its cluster (`-fFILE`, `curl -sT.env`), each without a leading `@` or `<`
-  (curl's `-d @.env` and `-F x=<.env`), and a `file:` URL's path. A word with whitespace and
+  (curl's `-d @.env` and `-F x=<.env`, the name ending at a `;` as in `-F 'f=@.env;type=x'`),
+  and a `file:` URL's path, read as a glob since curl globs it (`file:///etc/shado[w-w]`). A word with whitespace and
   no `/` is prose (a commit message) and is not read, except in the arguments of a program
   that runs them as shell text (`eval`, `su -c`, `script`, `flock`, `tmux`, `parallel`, an
   `ssh` remote command) and the line a shell named past the program runs (`docker run img
@@ -261,10 +271,11 @@ How a path is read:
   nothing but single-character wildcards (`cat docs/*`, `cat src/foo*`) is not counted
   against a suffix-only entry such as `*.env`; one with text after its `*` is (`cat
   *.en[v]`, `cat *.en?` are denied). A word with more than 64 brace expansions, or a glob
-  longer than 1,024 characters, is asked about when the policy can ask (an `ask` rule or
-  `default="ask"`), else denied. An extended glob or a zsh glob qualifier (`@(.env)`,
+  longer than 1,024 characters, or more than 4,096 characters of glob in one line, is asked
+  about when the policy can ask (an `ask` rule or `default="ask"`), else denied. An extended glob or a zsh glob qualifier (`@(.env)`,
   `*(D)`: a `(` straight after a wildcard or `?*+@!`) makes the line unreadable, so it is
-  denied.
+  denied. So is a `(` after a command's words or glued to a word (zsh's `cat (.env|x)` and
+  `.e(nv|x)` glob groups), except `NAME=(` (an array), `name()` and `case x in (a)`.
 - A relative path is also read from each directory the line moves to: `cd`, `pushd` (after
   `builtin` or `command` too), and the `-C` / `--directory` / `--chdir` of git, tar, make
   and env, sudo's `-D`, with the values the line gives `HOME`, `OLDPWD` (`cd -`) and
@@ -283,16 +294,22 @@ What is not read as a path:
   without printing it. Their options that read a list of names, and print each in an error,
   are read: `file -f` / `-m`, `du --files0-from`, `find -files0-from`. When the line hands
   paths to a command through `xargs`, `find -exec`, `parallel` or a `read` / `mapfile`
-  loop, their words are read too, split at whitespace as `xargs` splits them: `ls
-  ~/.aws/credentials | xargs cat`, `echo '.env x' | xargs cat`, `find ~/.ssh | parallel
-  cat` and `find ~/.ssh -exec cat {} +` are denied;
+  loop, their words are read too, split at whitespace as `xargs` splits them, with what
+  `echo` and `printf` print (`printf '\x2eenv' | xargs cat`), each `<<<` here-string, and a
+  feeding `find`'s `-name` / `-path` patterns, whose wildcards match a leading dot, compared
+  with the entries that are a bare file name (`find . -name '?env' -exec cat {} +` and
+  `-name '*.json'`, which finds `.mcp.json`, are denied; `-name '*.py'` is not; a `-regex`
+  test is asked about or denied): `ls ~/.aws/credentials | xargs cat`, `echo '.env x' |
+  xargs cat`, `find ~/.ssh | parallel cat` and `find ~/.ssh -exec cat {} +` are denied;
 - a copier's destination (`cp`, `mv`, `ln`, `install`, `rsync`, `scp`: the last operand,
   unless a `-t` names the target), so `cp .env.example .env` is not refused;
 - an ssh, scp or sftp `-i` key, which ssh authenticates with and never prints (ssh's only
   before the destination: `ssh host sort -i FILE` reads `FILE`);
 - a grep's pattern, when every option it is given, before or after its operands, is a flag
-  both GNU and BSD grep, or ripgrep, read as one: `rg '.env' src` and `grep -rn '.env' .`
-  are not refused; `grep -e model ~/.claude.json` and `rg ~/.claude.json -e .` are;
+  both GNU and BSD grep, or ripgrep, read as one, and the pattern has no `/` and no leading
+  `~`: `rg '.env' src` and `grep -rn '.env' .` are not refused; `grep -e model
+  ~/.claude.json`, `rg ~/.claude.json -e .` and `rg ~/.aws/credentials` (a config file can
+  add `-e`) are, and so is every rg operand in a line that sets `RIPGREP_CONFIG_PATH`;
 - a shell's `-c` line and a line an option names, which are read as commands of their own
   (one word per line it names is left out, so `rsync -e .env .env /tmp/x` still reads the
   second `.env`).
@@ -310,7 +327,8 @@ scheme), the target of a bash `/dev/tcp/HOST/PORT` or `/dev/udp/HOST/PORT` redir
 read for its host, and so is a network client's bare host (`curl`, `curlie`, `wget`, `http`
 / `https` / `xh` (httpie), `aria2c`, `nc`, `ncat`, `netcat`, `telnet`, `socat`, zsh's
 `ztcp`, `gnutls-cli`, `websocat`, `wscat`, `grpcurl`, the text browsers `lynx`, `w3m`,
-`links` and `elinks`, `ftp`, `lftp` and `tftp`): `curl 169.254.169.254/latest`, `nc
+`links` and `elinks`, `ftp`, `lftp` and `tftp`, by file name, or by the name before a `.`
+suffix: Debian's `nc.openbsd`, WSL's `curl.exe`): `curl 169.254.169.254/latest`, `nc
 10.0.0.5 22`, `socat - TCP:host:port`, `curl --resolve name:443:addr` and `--connect-to`,
 `curl -x proxy` (attached in a cluster too: `-sx10.0.0.5:3128`). A program the shell names
 only when it runs (`$C`, `/usr/bin/cur?`, `c${Z}url`) is read as a client. A host is judged by `SSRFEgressGuard`'s address predicate in every encoding it
@@ -327,7 +345,8 @@ private, carrier-grade NAT, multicast, reserved and internal IPv6. `internal_url
   expansion (`git clone http://169.254.169.25{4,}/`).
 - A host the shell decides (`curl http://$HOST/`, `curl $URL`), hosts a client reads from
   a file or stdin (curl's `-K` / `--config` and `--url @FILE`, wget's and aria2c's `-i` /
-  `--input-file`) or builds (curl's `--expand-*` options), a client whose configuration
+  `--input-file`, wget's `--config` and `-e input=`) or builds (curl's `--expand-*`
+  options), a client word the shell writes part of (`curl http$S//host`), a client whose configuration
   file the line moves (`CURL_HOME=`, `WGETRC=`, `XDG_CONFIG_HOME=`, `HOME=`), and a network
   client fed by `xargs`, `find -exec` or `parallel` are asked about when the policy can
   ask, else denied.
@@ -337,7 +356,9 @@ private, carrier-grade NAT, multicast, reserved and internal IPv6. `internal_url
   them; `0` is a host (`curl 0/admin`, `nc 0 6379`). A value the line gives a variable is
   read for its URL host (`X=http://...; curl $X`), and a proxy setting's for its bare host
   (`http_proxy=10.0.0.5:3128 curl ...`, `export http_proxy=...`, `wget -e
-  http_proxy=...`). `openssl`'s `-connect`, `-proxy` and `-host` values are hosts, and so
+  http_proxy=...`, `wget -e 'http_proxy = host'`). A word is also read as bash gives it
+  (`$'...'`) and with the values the line gives its variables (`S=:; curl
+  http${S}//169.254.169.254/`). `openssl`'s `-connect`, `-proxy` and `-host` values are hosts, and so
   is each word after `s_client`. Shell text the walk does not follow (`eval "curl ..."`,
   `script -c`, `time sh -c`) is split and read the same way. A host no parser can read (a
   NUL, a lone surrogate) is denied as unreadable.
@@ -579,9 +600,11 @@ command.
   directory changed in an earlier call (a coding agent's shell keeps its `cd`), a
   symbolic link to a denied file, or a recursive read of a directory that is not denied
   but holds one (`grep -r KEY .` reads a project's `.env`; `rg` skips hidden files unless
-  told). A value the shell supplies whole (`cat $F`) is matched as written, and so is a
-  file an awk program names in its own text (`awk '{getline < "f"}'`); sed's `r` is
-  refused as before.
+  told; `ls -a | xargs cat` reads every file in the directory). A value the shell supplies
+  whole (`cat $F`) is matched as written, and so is a file an awk program names in its own
+  text (`awk '{getline < "f"}'`); sed's `r` is refused as before. What a feeder computes
+  before `xargs` (`echo vne. | rev | xargs cat`, `printf '%s%s' .en v | xargs cat`) is not
+  known.
 - `*.pem` and `*.key` are not in `read_deny`: certificates share the suffix, and `openssl
   req -key k.pem` or `openssl x509 -in c.pem` print no key. A key under `~/.ssh` is still
   refused; add `*.pem` to `read_deny` if your keys live elsewhere.
@@ -596,5 +619,5 @@ command.
   addresses as routine work. Deny the programs if they matter. curl's own configuration
   file in its default place (`~/.curlrc`) is not read.
 - What the environment sets before the line runs: a `GLOBIGNORE` or `dotglob` already on,
-  a `CDPATH` exported earlier, a variable the line reads but does not set (matched as
-  written).
+  a `CDPATH` or `RIPGREP_CONFIG_PATH` exported earlier, a variable the line reads but does
+  not set (matched as written). A coding agent's shell may keep them between calls.
