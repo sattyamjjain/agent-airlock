@@ -23,16 +23,45 @@ reachable is exposed.
 
 Any string argument, at any depth (mappings, lists, tuples, sets; `bytes` decoded strictly):
 
-- **Pyodide-to-JS bridge**: `from js import`, `import js`, `pyodide.ffi`, `pyodide.code`,
-  `js.Deno`.
-- **Deno host API**: `Deno.` followed by `writeTextFile`, `writeFile`, `readTextFile`,
-  `readFile`, `open`, `remove`, `mkdir`, `Command`, `run`, `env`, `connect`, `listen`.
-- **Node bridge**: `process.binding(`, `require("child_process")`, `import("child_process")`,
-  `node:child_process`.
+- **Pyodide-to-JS bridge**: `from js import`, `import js` (`import os, js` too),
+  `pyodide.ffi`, `pyodide.code`, `from pyodide import ffi` / `code`, `pyodide_js`, `js.Deno`,
+  and those module names passed to `__import__`, `importlib.import_module`, `find_spec` or
+  `sys.modules`.
+- **Deno host API** (refused by default since 0.19.1): the `Deno` namespace used as anything
+  but a read-only member. `Deno.version`, `Deno.build`, `Deno.errors`, `Deno.inspect` and
+  `Deno.noColor` pass; every other member is refused, `Sync` and `Tls` variants, `readDir`,
+  `dlopen`, `serve`, `kill` and members a later Deno adds included. So is a computed member
+  (`Deno[name]`), the namespace handed on as a value (`const D = Deno`, `f(Deno)`,
+  `{d: Deno}`, `return Deno`, `globalThis.Deno`, `(Deno as any)`) and the string `"Deno"`
+  as an index or an argument after an object (`globalThis["Deno"]`,
+  `Reflect.get(globalThis, "Deno")`), TypeScript's non-null `Deno!.run` and `Deno!["run"]`
+  and its cast `<any>Deno` included, with comments allowed beside the name
+  (`Deno/**/.run`, `const D = /* c */ Deno`). `typeof Deno`, the word followed by another word on its
+  line (`Node, Deno and Bun`) and a quoted name that is not an index (`print('Deno')`) pass.
+- **Node bridge**: `process.binding`, `process._linkedBinding`, `process.dlopen` and
+  `process.getBuiltinModule`, called or not, optional (`?.(`) or computed
+  (`process["getBuiltinModule"]`), and any Node built-in that reaches the host (`child_process`,
+  `fs`, `net`, `http`, `https`, `vm`, `worker_threads`, `os` and the rest, with or without
+  `node:`) named in `require(...)`, `require?.(...)`, `require.call` / `require.apply`, a dynamic `import()`, a
+  static `import` or `export ... from`, in any of JavaScript's three quote styles; the name
+  `child_process` in any quoted string; and the module loader reached another way
+  (`createRequire`, `process.mainModule`, `require.main`, `require.bind`, `require[...]`,
+  `Module._load`, `module.constructor`, or `require` handed on as a value:
+  `const r = require`, `f(require)`).
 - Operator-supplied `extra_bridges` (each matched as a literal substring).
 
-Input the guard cannot fully read — nesting past 32 levels, a container holding itself,
-bytes that are not UTF-8 — is refused (`DENY_UNINSPECTABLE`), not skipped.
+Each value is read as written, NFKC-folded, with backslash-newline continuations joined,
+with escapes decoded (JavaScript's `\u`, `\u{}`, `\x` and identity escapes such as `\D`;
+Python's octal `\104`, `\U` and `\N{...}`; up to three rounds, for code that decodes and
+runs a string), and with `/* */` and `//` comments removed; a refusal on any reading refuses
+the value. Comments next to a `Deno` are also skipped where the name sits, so a `//` or `/*`
+inside an earlier string cannot hide it. Every pattern reads a long value in linear time.
+
+Mapping keys are read as well as values, and so are a `UserString`, a deque, a mapping's
+values view, a pydantic model, a dataclass, a named tuple and a path. Input the guard cannot
+fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
+object of any other type) is refused (`DENY_UNINSPECTABLE`), not skipped. Numbers, dates and
+`None` carry no source and pass.
 
 ## Quickstart
 
@@ -59,8 +88,16 @@ argument is an escape, not a feature. The preset's `recommended_config` is
 
 A syntax-shape screen, the second defence at the argument seam. It catches the disclosed
 class and the obvious spellings. It does **not** catch a bridge assembled at run time inside
-the sandbox (a name built from pieces, a blob decoded and executed): a string it cannot see
-through is a string it cannot screen. The real fix is to upgrade the sandbox runtime so the
+the sandbox (a name built from pieces, `globalThis["De" + "no"]`, a blob decoded and
+executed): a string it cannot see through is a string it cannot screen. Web APIs every
+JavaScript runtime has (`fetch`, `WebSocket`, `Worker`) and Pyodide's `pyfetch` are not
+bridges here; the sandbox's own network permission governs them. Because the `Deno` rule
+refuses by default, a comment or string in a code argument where the word ends a phrase after
+`(`, `,`, `:` or `=` (`# runtimes: Node, Deno`) is refused too.
+
+The 2026-12-12 adaptive red-team seed found eleven spellings the member list missed
+(`*Sync`, `connectTls`, `readDir`, template-literal `child_process`); the namespace rule
+replaced the list ([results](../benchmarks/adaptive-redteam.md)). The real fix is to upgrade the sandbox runtime so the
 host API is unreachable and its permissions are revoked before untrusted code runs — how
 CVE-2026-120338 was fixed upstream. Pair this guard with:
 

@@ -201,6 +201,37 @@ preset, and
   part of a dotted name included: DuckDB reads an unmatched quoted name as a file. The
   docstring and docs page point at DuckDB's engine control first; two tests drive a real
   DuckDB, so CI's `test` job installs `duckdb` and runs that file in its no-skip step.
+  Since 0.19.1 (the 2026-12-12 red-team seed) the alias rules also read a fragment root
+  followed by `_SQL_TEXT_WORDS` (`whereSql`, `whereRaw`), the sort-direction and
+  `predicate` / `criteria` names in `_FRAGMENT_NAMES`, more `_STATEMENT_ALIASES`, and a
+  prefixed name ending in `sql` unless it ends in `_SQL_PRODUCT_NAMES`; `sql` alone is never an
+  alias, so `statement_fields` still replaces it, and a new alias must not re-role a default
+  name (the constructor raises). Text in a row field, or a `_ROW_ITEM` (an item of a list
+  there; a mapping item keeps its keys checked), goes to `_inspect_row_text`: read under
+  every dialect bare and after each `_ROW_TEXT_PREFIXES` quote (a server's own quoting),
+  a statement check when it starts with a `_ROW_TEXT_STATEMENTS` word (every statement
+  word of the four databases, so it errs wide) or puts one after `;`. On `_Unreadable` the
+  tokens read so far (`_Lexer.tokens`) are checked first; only `open_quote` (a string or
+  quoted name left open, `O'Brien`) is then tolerated, anything else refused. Non-UTF-8
+  row bytes are decoded with `errors="replace"`. A fail-open review found each skipped
+  path in turn (`TestRowTextReview0191`): never `continue` past a reading again.
+  Generic names (`expression`, `queryString`, `command`, `body`) stay unread by design.
+- **`CodeSandboxBridgeGuard` refuses the `Deno` namespace by default** (0.19.1): any member
+  but `_DENO_READ_ONLY_MEMBERS`, a computed member, and the namespace used as a value
+  (`_DenoReach`: judged from the characters around each `Deno` word; a word following it on
+  the same line is prose, except TypeScript's `as` / `satisfies`). Primitives are
+  `_Matcher`s (anything with `search`), so a rule that is not one regex fits the table.
+  Each value is read every way `_readings` gives (NFKC, backslash-newlines joined before
+  and after comment removal, escapes decoded by `_decoded` up to `_DECODE_ROUNDS`,
+  comments removed), and the union decides: a new reading may only add refusals. A global
+  comment strip is fooled by `//` or `/*` inside a string, so `_DenoReach` also skips
+  comments where the name sits (`_after_comments`, `_previous_visible`,
+  `_before_line_comment`), each bounded by `_COMMENT_SPAN` and failing closed past it.
+  `_scan_value` reads mapping keys, `object_fields` shapes, `UserString`, sets, views and
+  `PurePath`, and refuses any other object; numbers, dates and None pass. Log a field
+  through `_loggable` (both guards): a lone-surrogate key made structlog raise. Node host modules
+  are `_NODE_HOST_MODULES`, quoted through `_quoted` (all three JS quote styles). Keep
+  every pattern linear: no two `\s*` runs may meet (`TestLinearTime`).
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A

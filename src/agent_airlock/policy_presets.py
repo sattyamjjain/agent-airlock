@@ -3114,8 +3114,11 @@ def code_sandbox_bridge_defaults(
     (``generate_prefab_ui``, ``run_python``, ``execute_python``,
     ``execute_code``, ``code_interpreter``, ``run_code``). **Every bridge group
     denies** — the Pyodide-to-JS proxy (``from js import`` / ``import js`` /
-    ``js.Deno`` / ``pyodide.ffi`` / ``pyodide.code``), the Deno host API calls,
-    and the Node ``child_process`` bridges — because legitimate code sent to a
+    ``js.Deno`` / ``pyodide.ffi`` / ``pyodide.code`` and those modules imported by
+    name), the ``Deno`` namespace used as anything but a read-only member (since
+    0.19.1 every other member is refused, not a list of them), and the Node bridges
+    (``child_process`` and the other host-reaching built-ins, ``process.binding``,
+    ``process.dlopen``, the module loader by any other handle) — because legitimate code sent to a
     generative-UI tool is Python and Prefab components only: the sandbox ships
     the standard library plus the UI package and nothing reaches ``js``, so a
     ``js`` import in that argument is an escape, not a feature.
