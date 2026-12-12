@@ -85,9 +85,9 @@ What it reads:
   older version of this one.
 - **Last review** is the latest review recorded for the agent, whatever the window.
 
-Both grant lists are `null` without `--policy`, and when the policy names no tool and
-admits every one (an empty allowlist with `default_deny = false`, so there is no list to
-compare). An empty allowlist under the default `default_deny` grants nothing: every tool
+Both grant lists are `null` without `--policy`, and when the policy admits every tool by a
+catch-all (`allowed_tools = ["*"]`, or an empty allowlist with `default_deny = false`), so
+there is no list to compare. An empty allowlist under the default `default_deny` grants nothing: every tool
 used is listed as used but not granted.
 
 Records that `airlock access-review record` and `airlock quarantine` write are an

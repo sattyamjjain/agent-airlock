@@ -31,7 +31,12 @@ and the guard protocol are on [call path](call-path.md).
 - `STRICT_POLICY` requires an agent identity and limits rates. It does not restrict tool
   names: its allowlist is `["*"]` (an empty one until 0.20.0). `BUSINESS_HOURS_POLICY` too.
 - Trap: a policy the library builds whose purpose is not tool naming must say
-  `allowed_tools=["*"]`, or it refuses every tool. That covers the guard-carrying presets
+  `allowed_tools=["*"]`, or it refuses every tool.
+- A bare `"*"` is the catch-all, read as an empty allowlist under `default_deny=False` is:
+  by delegation, by `airlock policy coverage` / `assert_policy_covers` (a tool only `"*"`
+  admits is `admitted_by_default`, so it is uncovered) and by `airlock access-review`
+  (`every_tool_allowed`). A narrower pattern beside `"*"` still names its tools
+  ([why](../decisions/2026-12-13-bare-wildcard-is-the-catch-all.md)). That covers the guard-carrying presets
   and settings bundles and the default bases of `compose_policy`, `InstalledPack.attach`,
   `red_team` and `openclaw_cve_2026_41349_defaults`.
 - Inside `SecurityPolicy.check`, escalation is checked last, so a denied tool is never

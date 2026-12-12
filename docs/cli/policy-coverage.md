@@ -1,21 +1,25 @@
 # `airlock policy coverage` — every tool named by a rule
 
-A `SecurityPolicy` with an empty `allowed_tools` and `default_deny=False` admits any tool it
-does not deny (since 0.20.0 only when `default_deny=False` is set: by default an empty
-allowlist refuses every tool). A tool added to the codebase later is then admitted without
-anyone deciding to admit it. `airlock policy coverage` lists every `@Airlock` tool of a module and fails
+A `SecurityPolicy` admits any tool it does not deny when its allowlist is a catch-all: an
+empty `allowed_tools` under `default_deny=False` (since 0.20.0 an empty allowlist refuses
+every tool unless that is set), or a bare `"*"` on it, as `STRICT_POLICY` and
+`PERMISSIVE_POLICY` have since 0.20.0. A tool added to the codebase later is then admitted
+without anyone deciding to admit it. `airlock policy coverage` lists every `@Airlock` tool of a module and fails
 when one is admitted only that way. Run it in CI the way you would fail on an unclassified
 route.
+
+Here `POLICY` is `SecurityPolicy(allowed_tools=["read_file", "*"], denied_tools=["delete_*"],
+escalate_tools={"wire_*": "moves money"})`:
 
 ```console
 $ airlock policy coverage --module myapp.tools --policy myapp.policy:POLICY
 policy coverage of myapp.tools under myapp.policy:POLICY (4 tools)
-  denied               delete_all    denied_tools: delete_*
-  allowed_by_name      read_file     allowed_tools: read_file
-  admitted_by_default  send_email    no rule names it; allowed_tools is empty
-  escalated            wire_money    escalate_tools: wire_*
+  denied               delete_all  denied_tools: delete_*
+  allowed_by_name      read_file   allowed_tools: read_file
+  admitted_by_default  send_email  no rule names it; allowed_tools: * admits every tool
+  escalated            wire_money  escalate_tools: wire_*
 
-1 tool is admitted only because allowed_tools is empty: send_email
+1 tool is admitted only by a catch-all (an empty allowed_tools, or allowed_tools ['*']): send_email
 Name each in allowed_tools, deny it, or escalate it.
 $ echo $?
 1
@@ -42,7 +46,7 @@ Each tool gets exactly one class, in the order `SecurityPolicy.check` decides:
 | `escalated` | an `escalate_tools` pattern matches a tool the lists above admit |
 | `allowed_by_name` | its exact name is on `allowed_tools` |
 | `allowed_by_pattern` | an `allowed_tools` glob matches it |
-| `admitted_by_default` | none of the above, because `allowed_tools` is empty and `default_deny=False` |
+| `admitted_by_default` | none of the above: only a catch-all admits it, an empty `allowed_tools` under `default_deny=False` or a bare `"*"` (a narrower pattern on the list wins over `"*"`) |
 
 The classes are read from the policy's fields, so nothing is called on it and no
 rate-limit token is spent. Roles, time windows and rate limits still apply when a call is

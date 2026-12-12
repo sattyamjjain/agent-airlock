@@ -24,7 +24,13 @@ import pytest
 from agent_airlock import Airlock, SecurityPolicy
 from agent_airlock.cli import __main__ as dispatcher
 from agent_airlock.cli import policy as policy_cli
-from agent_airlock.policy import PolicyEscalation, PolicyViolation
+from agent_airlock.policy import (
+    BUSINESS_HOURS_POLICY,
+    PERMISSIVE_POLICY,
+    STRICT_POLICY,
+    PolicyEscalation,
+    PolicyViolation,
+)
 from agent_airlock.policy_coverage import CoverageClass, airlock_tools, classify_tool
 from agent_airlock.testing import assert_policy_covers
 
@@ -67,6 +73,7 @@ COVERED = SecurityPolicy(
     escalate_tools={"wire_*": "money moves need a human"},
 )
 UNCOVERED = SecurityPolicy(default_deny=False, denied_tools=["delete_*"])
+WILDCARD = SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_*"])
 
 
 def resolver(context):
@@ -291,3 +298,55 @@ class TestAssertPolicyCovers:
             assert_policy_covers(["pay"], object())  # type: ignore[arg-type]
         with pytest.raises(TypeError, match="name"):
             assert_policy_covers([object()], SecurityPolicy())  # type: ignore[list-item]
+
+
+class TestTheCatchAll:
+    """0.20.0: a bare ``"*"`` is the catch-all an empty allowlist under ``default_deny=False``
+    was. ``STRICT_POLICY`` and ``PERMISSIVE_POLICY`` say ``["*"]`` since 0.20.0, and until
+    this fix a tool they admitted only by it passed as ``allowed_by_pattern``, so
+    ``assert_policy_covers(["delete_everything"], STRICT_POLICY)`` stopped failing."""
+
+    @pytest.mark.parametrize(
+        "policy",
+        [
+            STRICT_POLICY,
+            PERMISSIVE_POLICY,
+            BUSINESS_HOURS_POLICY,
+            SecurityPolicy(allowed_tools=["*"]),
+        ],
+        ids=["strict", "permissive", "business-hours", "wildcard"],
+    )
+    def test_a_tool_admitted_only_by_the_wildcard_is_uncovered(
+        self, policy: SecurityPolicy
+    ) -> None:
+        entry = classify_tool(policy, "delete_everything")
+        assert entry.coverage is CoverageClass.ADMITTED_BY_DEFAULT
+        assert entry.rule == "no rule names it; allowed_tools: * admits every tool"
+        with pytest.raises(AssertionError, match="catch-all"):
+            assert_policy_covers(["delete_everything"], policy)
+
+    def test_a_narrower_pattern_beside_the_wildcard_still_names_the_tool(self) -> None:
+        policy = SecurityPolicy(allowed_tools=["*", "read_file", "pay*"])
+        assert classify_tool(policy, "read_file").coverage is CoverageClass.ALLOWED_BY_NAME
+        assert classify_tool(policy, "payout").coverage is CoverageClass.ALLOWED_BY_PATTERN
+        assert classify_tool(policy, "refund").coverage is CoverageClass.ADMITTED_BY_DEFAULT
+        report = assert_policy_covers(["read_file", "payout"], policy)
+        assert report.covered
+
+    def test_a_denial_or_escalation_still_covers_a_tool_under_the_wildcard(self) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], denied_tools=["drop_*"], escalate_tools={"wire_*": "money"}
+        )
+        assert classify_tool(policy, "drop_table").coverage is CoverageClass.DENIED
+        assert classify_tool(policy, "wire_out").coverage is CoverageClass.ESCALATED
+        assert_policy_covers(["drop_table", "wire_out"], policy)
+
+    def test_a_pattern_that_only_looks_like_a_catch_all_is_a_pattern(self) -> None:
+        """Only a bare ``"*"`` is the catch-all; ``"*_file"`` names a family of tools."""
+        entry = classify_tool(SecurityPolicy(allowed_tools=["*_file"]), "read_file")
+        assert entry.coverage is CoverageClass.ALLOWED_BY_PATTERN
+
+    def test_the_command_reports_the_catch_all(self, project: str) -> None:
+        code, out, _ = _run("--module", project, "--policy", f"{project}.policies:WILDCARD")
+        assert code == 1
+        assert "admitted only by a catch-all" in out
