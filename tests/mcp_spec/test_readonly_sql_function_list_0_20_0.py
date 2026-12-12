@@ -1,10 +1,12 @@
 """0.20.0: ``ReadOnlySQLGuard`` refuses every function its docstring scope names.
 
 The dangerous-function list covers functions that read or write server files or read their
-metadata, and functions that connect to another server. Since 0.20.0 that is
-``pg_stat_file``, ``pg_current_logfile``, adminpack's ``pg_logdir_ls``, and every call whose
-name starts with ``dblink_``, ``pg_ls_`` or ``pg_file_``, so a name a later release adds to
-one of those families is refused too. Each name is refused in the shapes the other list
+metadata, functions that connect to another server, and functions that run SQL held in a
+string argument (the guard does not read inside literals). Since 0.20.0 that is
+``pg_stat_file``, ``pg_current_logfile``, adminpack's ``pg_logdir_ls``, ``ts_rewrite``,
+tablefunc's ``connectby``, xml2's ``xpath_table``, and every call whose name starts with
+``dblink_``, ``pg_ls_``, ``pg_file_`` or ``crosstab``, so a name a later release adds to one
+of those families is refused too. Each name is refused in the shapes the other list
 tests use: a call, schema-qualified, quoted, in a ``FROM`` clause, ``LATERAL``, in a CTE, after
 a comment and in a fragment field. Ordinary reads stay admitted, columns named with one of
 the prefixes included, and ``set_config`` and the large-object writers stay outside the list,
@@ -68,14 +70,34 @@ PG_FILE_FAMILY = (
     "pg_file_length",
 )
 
+#: tablefunc's ``crosstab`` family: the predefined functions and the ``crosstabN`` wrappers
+#: its documentation has users create.
+CROSSTAB_FAMILY = ("crosstab", "crosstab2", "crosstab3", "crosstab4", "crosstab5", "crosstab_hash")
+
+#: Functions that run SQL held in a string argument, by name (``query_to_xml``, its two
+#: variants and ``ts_stat`` were listed before).
+QUERY_TEXT_FUNCTIONS = (
+    "query_to_xml",
+    "query_to_xmlschema",
+    "query_to_xml_and_xmlschema",
+    "ts_stat",
+    "ts_rewrite",
+    "connectby",
+    "xpath_table",
+)
+
 #: Every name this release refuses that 0.19.3 admitted.
 ADDED = (
     "pg_stat_file",
     "pg_current_logfile",
     "pg_logdir_ls",
+    "ts_rewrite",
+    "connectby",
+    "xpath_table",
     *(name for name in DBLINK_FAMILY if name not in ("dblink", "dblink_exec")),
     *(name for name in PG_LS_FAMILY if name != "pg_ls_dir"),
     *PG_FILE_FAMILY,
+    *CROSSTAB_FAMILY,
 )
 
 SHAPES = (
@@ -113,17 +135,43 @@ class TestEveryAddedNameIsRefused:
         )
         assert decision.verdict is V.DENY_DANGEROUS_FUNCTION
 
-    @pytest.mark.parametrize("name", [*DBLINK_FAMILY, *PG_LS_FAMILY, *PG_FILE_FAMILY])
+    @pytest.mark.parametrize(
+        "name",
+        [*DBLINK_FAMILY, *PG_LS_FAMILY, *PG_FILE_FAMILY, *CROSSTAB_FAMILY, *QUERY_TEXT_FUNCTIONS],
+    )
     def test_every_member_of_each_family(self, name: str) -> None:
         decision = ReadOnlySQLGuard(dialect="postgres").evaluate({"sql": f"SELECT {name}('x')"})
         assert decision.verdict is V.DENY_DANGEROUS_FUNCTION
 
     @pytest.mark.parametrize("dialect", ["postgres", "generic"])
-    @pytest.mark.parametrize("name", ["dblink_next_call", "pg_ls_newdir", "pg_file_copy"])
+    @pytest.mark.parametrize(
+        "name", ["dblink_next_call", "pg_ls_newdir", "pg_file_copy", "crosstab7"]
+    )
     def test_a_name_a_later_release_adds_to_a_family(self, name: str, dialect: str) -> None:
         for shape in SHAPES:
             decision = ReadOnlySQLGuard(dialect=dialect).evaluate({"sql": _sql(shape, name)})
             assert decision.verdict is V.DENY_DANGEROUS_FUNCTION, shape
+
+
+class TestAQueryTextFunctionIsRefusedWhateverItsText:
+    @pytest.mark.parametrize("dialect", ["postgres", "generic"])
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT ts_rewrite('a & b'::tsquery, 'SELECT t, s FROM aliases')",
+            "SELECT ts_rewrite('a & b'::tsquery, 'a'::tsquery, 'c'::tsquery)",
+            "SELECT * FROM crosstab('SELECT rowid, attribute, value FROM ct ORDER BY 1, 2')"
+            " AS ct(row_name text, category_1 text, category_2 text)",
+            "SELECT * FROM crosstab3('SELECT rowid, attribute, value FROM ct ORDER BY 1, 2')",
+            "SELECT * FROM connectby('connectby_tree', 'keyid', 'parent_keyid', 'row2', 0)"
+            " AS t(keyid text, parent_keyid text, level int)",
+            "SELECT * FROM xpath_table('id', 'xml', 'docs', '/doc/title', 'true')"
+            " AS t(id int, title text)",
+        ],
+    )
+    def test_the_call_is_refused(self, sql: str, dialect: str) -> None:
+        decision = ReadOnlySQLGuard(dialect=dialect).evaluate({"sql": sql})
+        assert decision.verdict is V.DENY_DANGEROUS_FUNCTION
 
 
 class TestReadsThatStayAdmitted:
@@ -134,6 +182,9 @@ class TestReadsThatStayAdmitted:
             "SELECT dblink_status FROM connection_log",
             "SELECT dblink_status, pg_ls_note, pg_file_label FROM connection_log",
             "SELECT * FROM t ORDER BY pg_ls_rank, pg_file_size",
+            "SELECT crosstab_total, ts_rewrite_count FROM report_stats",
+            "SELECT ts_rank(v, to_tsquery('english', 'a & b')) FROM docs",
+            "SELECT to_tsquery('english', 'cat & rat')",
             "SELECT * FROM pg_stat_activity",
             "SELECT relname, n_live_tup FROM pg_stat_user_tables",
             "SELECT 'dblink_connect' AS label, 'pg_stat_file' AS other",
@@ -172,7 +223,10 @@ def _run_sql() -> Any:
 class TestOnTheCallPath:
     @pytest.mark.parametrize(
         "name",
-        ["pg_stat_file", "dblink_connect", "dblink_get_result", "pg_ls_waldir", "pg_file_write"],
+        [
+            *("pg_stat_file", "dblink_connect", "dblink_get_result", "pg_ls_waldir"),
+            *("pg_file_write", "ts_rewrite", "crosstab", "connectby", "xpath_table"),
+        ],
     )
     def test_the_call_never_runs(self, name: str) -> None:
         refused = _run_sql()(sql=f"SELECT {name}('x')")

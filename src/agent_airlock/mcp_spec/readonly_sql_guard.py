@@ -39,9 +39,14 @@ What it does
   or reads their metadata, runs commands, connects to another server or runs SQL held in a
   string. Since 0.20.0 that includes PostgreSQL's ``pg_stat_file`` and
   ``pg_current_logfile``, adminpack's ``pg_logdir_ls``, and any call whose name starts with
-  ``dblink_``, ``pg_ls_`` or ``pg_file_`` (the ``dblink`` extension, the server directory
-  listers and adminpack's file functions), so a later release's additions to those families
-  are refused too; a column so named, with no ``(`` after it, passes. Since 0.10.37 that
+  ``dblink_``, ``pg_ls_``, ``pg_file_`` or ``crosstab`` (the ``dblink`` extension, the
+  server directory listers, adminpack's file functions and tablefunc's ``crosstab`` family),
+  so a later release's additions to those families are refused too; a column so named, with
+  no ``(`` after it, passes. The guard does not read inside string literals, so every
+  function that runs SQL held in a string argument is on the list whatever that SQL says:
+  ``query_to_xml`` and its schema variants, ``ts_stat`` and ``ts_rewrite`` (its
+  three-``tsquery`` form too, since the name is refused), tablefunc's ``crosstab`` family and
+  ``connectby``, xml2's ``xpath_table`` and the ``dblink`` family. Since 0.10.37 that
   list holds DuckDB's file and URL readers (``read_text``, ``read_csv_auto``,
   ``read_parquet``, ``glob`` ...) and
   ClickHouse's ``url``, ``file``, ``s3``, ``hdfs``, ``remote`` and ``executable`` table
@@ -325,8 +330,11 @@ _WRITE_KEYWORDS_ALSO_FUNCTIONS: frozenset[str] = frozenset({"INSERT", "REPLACE",
 # Functions that read or write server files or read their metadata, run commands, connect to
 # other servers or run SQL held in a string literal the guard does not read, plus MySQL's
 # ``INTO OUTFILE / DUMPFILE``. Matched case-insensitively as a bare word or a quoted
-# identifier. The ``dblink``, ``pg_ls_`` and ``pg_file_`` families are refused by prefix as
-# well (``_DANGEROUS_FUNCTION_PREFIXES``).
+# identifier. The ``dblink``, ``pg_ls_``, ``pg_file_`` and ``crosstab`` families are refused by
+# prefix as well (``_DANGEROUS_FUNCTION_PREFIXES``). Literals are not read, so a function that
+# runs SQL held in a string argument is listed by name: ``query_to_xml`` and its variants,
+# ``ts_stat``, ``ts_rewrite``, ``connectby`` and ``xpath_table`` (``connectby`` and
+# ``xpath_table`` splice their text arguments into a SELECT they run).
 _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
     {
         "pg_read_file",
@@ -350,6 +358,9 @@ _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
         "query_to_xmlschema",
         "query_to_xml_and_xmlschema",
         "ts_stat",
+        "ts_rewrite",
+        "connectby",
+        "xpath_table",
         "load_file",
         "sys_exec",
         "sys_eval",
@@ -364,10 +375,12 @@ _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
 
 # Function families refused by name prefix where ``(`` follows (0.20.0): every ``dblink``
 # extension function (each opens, uses or reports on a connection to another server), the
-# ``pg_ls_*`` server directory listers and adminpack's ``pg_file_*`` file functions. A prefix
-# covers the names a later PostgreSQL or extension release adds; a column named with one of
-# these prefixes, with no ``(`` after it, is not a call and passes.
-_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = ("dblink_", "pg_ls_", "pg_file_")
+# ``pg_ls_*`` server directory listers, adminpack's ``pg_file_*`` file functions, and
+# tablefunc's ``crosstab`` family (``crosstab``, ``crosstab2`` to ``crosstab4`` and the
+# ``crosstabN`` wrappers its documentation has users create), each of which runs SQL held in
+# a string. A prefix covers the names a later PostgreSQL or extension release adds; a column
+# named with one of these prefixes, with no ``(`` after it, is not a call and passes.
+_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = ("dblink_", "pg_ls_", "pg_file_", "crosstab")
 
 # Table functions that read a file or URL, or run SQL held in a string: DuckDB's readers
 # (CVE-2026-138027: bagel-mcp's "read-only" tool ran DuckDB SQL, and ``read_text`` /
