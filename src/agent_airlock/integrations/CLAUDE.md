@@ -140,8 +140,11 @@ vaccination in `../vaccine.py`; neither imports from here.
   unset in `after_run_callback` or `on_run_error_callback`) and drops that run's entries
   through `SecurityPolicy.reset_run`; a run the host named is left to the host. ADK
   reports a non-abort `CancelledError` to no hook (google/adk-python#7770), so `close()` and the
-  guards' `max_sessions` LRUs are the backstop; test it with a runner stand-in that calls the hooks
-  as `_exec_with_plugin` does.
+  guards' `max_sessions` LRUs are the backstop; test a hook ordering ADK cannot be made to
+  produce on demand with a runner stand-in that calls the hooks as `_exec_with_plugin` does, and
+  the rest on ADK's own `Runner` (`tests/integrations/real_sdk/test_google_adk_plugin.py`, 0.20.0).
+  ADK's `FunctionTool` drops undeclared argument keys before the guarded callable, so a ghost
+  argument through ADK is dropped, never refused or audited.
 - **Hook adapters** (0.15.0, `strands_agents`, `microsoft_agent_framework`) wrap no tool.
   A Strands hook provider (`AirlockStrandsHooks`, a duck-typed `HookProvider`) and Agent
   Framework function middleware (`AirlockFunctionMiddleware`, built on the installed

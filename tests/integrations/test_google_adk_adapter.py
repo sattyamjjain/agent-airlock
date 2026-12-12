@@ -21,8 +21,9 @@ meets the allowlist), #7575 (identity the client supplies is never read) and #72
 run leaves nothing behind on the agent). Its ``_dispatch`` mirrors
 ``FunctionTool.run_async`` in both releases: ``tool_context`` injected by keyword, the
 arguments filtered to the callable's parameters, ADK's confirmation asked only when the
-tool was built with ``require_confirmation``, then ``func(**args)``. No real-SDK twin is
-added, since no CI job installs ``google-adk``.
+tool was built with ``require_confirmation``, then ``func(**args)``. CI's ``integrations``
+job runs this module against the real SDK, beside
+``tests/integrations/real_sdk/test_google_adk_plugin.py``, which drives ADK's own ``Runner``.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import os
+import subprocess
 import sys
 import warnings
 from pathlib import Path
@@ -536,13 +539,25 @@ class TestUnguardableEntriesAreReported:
 class TestSdkGating:
     """No ADK import at module load; a clear error for real ADK objects."""
 
-    def test_importing_agent_airlock_does_not_import_adk(self) -> None:
-        import importlib
+    def test_importing_agent_airlock_does_not_import_adk(self, tmp_path: Path) -> None:
+        # A fresh interpreter: another test in this process (the real-SDK plugin test) may
+        # have imported google.adk already, which says nothing about the adapter.
+        import agent_airlock
 
-        importlib.import_module("agent_airlock")
-        importlib.import_module("agent_airlock.integrations.google_adk")
-
-        assert "google.adk" not in sys.modules, (
+        env = dict(os.environ, PYTHONPATH=str(Path(agent_airlock.__file__).parents[1]))
+        probe = (
+            "import sys, agent_airlock, agent_airlock.integrations.google_adk;"
+            "print('google.adk' in sys.modules)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=tmp_path,
+            env=env,
+        )
+        assert result.stdout.strip() == "False", (
             "the adapter must not import google.adk at module load"
         )
 
@@ -564,8 +579,10 @@ class TestSdkGating:
             "the error must carry the install hint"
         )
 
-    def test_stub_agents_bypass_the_sdk_check(self) -> None:
+    def test_stub_agents_bypass_the_sdk_check(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A stub never triggers the import — that is the test seam."""
+        for name in [n for n in sys.modules if n == "google.adk" or n.startswith("google.adk.")]:
+            monkeypatch.delitem(sys.modules, name)  # loaded by an earlier test, if any
         agent = _StubAgent([get_weather])
 
         wrap_agent(agent)

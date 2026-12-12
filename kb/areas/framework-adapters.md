@@ -46,7 +46,7 @@ The doors themselves (`airlock serve`, hooks, gateways other than LiteLLM, the
 | Anthropic Messages | `anthropic.py` | none | `anthropic` entry |
 | Claude Agent SDK | `anthropic_claude_agent_sdk.py` | `[claude-agent]`, yes | yes |
 | CrewAI | `crewai.py` | `[crewai]`, no | yes |
-| Google ADK | `google_adk.py`, `google_adk_plugin.py` | `[google-adk]`, yes | walker only |
+| Google ADK | `google_adk.py`, `google_adk_plugin.py` | `[google-adk]`, yes | yes, walker and plugin |
 | smolagents | `smolagents_wrapper.py` | none | yes |
 | Strands | `strands_agents.py` | `[strands]`, no | yes |
 | Microsoft Agent Framework | `microsoft_agent_framework.py` | `[agent-framework]`, no | yes |
@@ -55,17 +55,21 @@ The doors themselves (`airlock serve`, hooks, gateways other than LiteLLM, the
 | agno, DSPy, LlamaIndex | `agno.py`, `dspy.py`, `llamaindex.py` | own extras, no | yes |
 | LiteLLM proxy | `litellm_guardrail.py` | none (`litellm[proxy]`) | yes |
 
-No real-SDK test in CI: `google_adk_plugin` (a runner stand-in), the Gemini 3 and GPT-5.5
-payload shape adapters (no SDK), Model Armor, and the Managed Agents gate (only
-`tests/live/`, which spends API credit). The README's "Adapter-shipped (23) modules for 19
+No real-SDK test in CI, a known limit: the Managed Agents gate (only `tests/live/`, which
+spends API credit), the Gemini 3 and GPT-5.5 payload shape adapters (no SDK; the real shape
+comes from a paid model call) and Model Armor (Google Cloud credentials)
+([why](../decisions/2026-12-12-adapters-without-real-sdk-ci-known-limit.md)). `google_adk_plugin`
+runs on ADK's own `Runner` with ADK's `MockModel`
+([why](../decisions/2026-12-12-adk-plugin-on-the-real-runner.md)). The README's "Adapter-shipped (23) modules for 19
 frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
 `tests/test_readme_framework_claims.py`.
 
 ## Real-SDK tests are the proof
 
-- Every adapter is tested against its real SDK in CI's `integrations` job, one entry per
-  SDK at the newest release its pin allows; the step fails on any skip
-  ([why](../decisions/2026-12-06-adapters-tested-against-real-sdks.md)). A new adapter's
+- Every adapter whose SDK runs locally is tested against it in CI's `integrations` job, one
+  entry per SDK at the newest release its pin allows; the step fails on any skip
+  ([why](../decisions/2026-12-06-adapters-tested-against-real-sdks.md)). The four that need
+  a paid key or cloud credentials are the recorded exception above. A new adapter's
   real-SDK test joins the matrix in the same PR. Layout and the no-skip step are in
   `tests/CLAUDE.md` ("Key Dependencies").
 - The job is not a required check
@@ -182,6 +186,14 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   signature from the tool's `input_schema` instead.
 - **Managed Agents:** the harness tool names match `agent_toolset_20260401` since 0.10.25.
   Older notes saying they did not are stale.
+- **Google ADK drops a ghost argument before Airlock sees it.** `FunctionTool` passes the
+  callable only the keys it declares (google-adk 2.16.1), so a key the model invented is
+  dropped, never refused or audited, even under `unknown_args=BLOCK`; the real-SDK test pins
+  it ([why](../decisions/2026-12-12-adk-plugin-on-the-real-runner.md)). The walker builds
+  `Airlock(policy=...)` with `DEFAULT_CONFIG`, read from the environment once at import, so
+  `AIRLOCK_UNKNOWN_ARGS` counts only when set before the process imports `agent_airlock`.
+  ADK's own argument validation is an experimental flag, off by default, so a wrong-typed
+  value reaches Airlock and is refused.
 - **Haystack and Semantic Kernel** are deliberately absent from
   `_arg_walk._FRAMEWORK_DISTRIBUTIONS`: listing them would stop the walk of Haystack
   dataclasses such as `Document` passed to `@Airlock` tools. Every other new framework
