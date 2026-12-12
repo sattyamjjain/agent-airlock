@@ -94,6 +94,13 @@ passes unmasked; that gap is why `known_secrets` exists.
   - Preparing the forms never raises: a value POSIX could not decode is encoded with
     `surrogateescape` (any other lone surrogate with `surrogatepass`). Until the fix it
     raised `UnicodeEncodeError` from every guarded call.
+- An exception a tool raised is logged with `audit.masked_exception` (type, masked message,
+  traceback without frame locals) on `logger.error`, never `logger.exception`: a host's
+  renderer may print every frame's locals, the wrapper's `kwargs` included
+  ([why](../decisions/2026-12-13-tool-exceptions-logged-masked.md)). The same review masked
+  the airgap's `network_blocked` host (a secret as a subdomain is the DNS-exfiltration
+  shape), the SSRF guard's `host`, the subprocess guard's `command`, the capability-cap
+  `target`, `callback_error` and the argument path of a path or endpoint refusal.
 
 ## Checks on the result
 

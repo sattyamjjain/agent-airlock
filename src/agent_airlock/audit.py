@@ -22,6 +22,7 @@ import contextlib
 import json
 import threading
 import time
+import traceback
 from collections.abc import Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
@@ -284,6 +285,30 @@ def _masked(text: str, *, whole: bool = False) -> str:
 
 #: How much of a masked argument value a log line keeps.
 LOG_VALUE_CHARS = 200
+
+
+#: How much of a formatted traceback a log line keeps: the end, where the frames nearest
+#: the error are.
+LOG_TRACEBACK_CHARS = 6000
+
+
+def masked_exception(error: BaseException) -> dict[str, str]:
+    """Log-line fields for an exception, masked as an audit preview is (0.20.0).
+
+    ``error_type``, ``error`` (its message) and ``traceback`` (formatted without frame
+    locals). A tool's exception can quote its arguments, and ``logger.exception`` hands the
+    traceback to the host's renderer, which may print every frame's locals: the wrapper's
+    ``kwargs`` included. Use these fields on ``logger.error`` instead.
+    """
+    try:
+        text = "".join(traceback.format_exception(error))
+    except Exception:  # noqa: BLE001 - a traceback that cannot be formatted is named only
+        text = f"<{type(error).__name__}: traceback could not be formatted>"
+    return {
+        "error_type": type(error).__name__,
+        "error": masked_for_log(str(error), limit=1000),
+        "traceback": _masked(text[-LOG_TRACEBACK_CHARS:], whole=True),
+    }
 
 
 def masked_name(name: str) -> str:

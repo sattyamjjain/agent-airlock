@@ -517,7 +517,10 @@ class DockerBackend(SandboxBackend):
 
         except Exception as e:
             elapsed = (time.time() - start_time) * 1000
-            logger.exception("docker_execution_failed", error=str(e))
+            from .audit import masked_exception
+
+            # 0.20.0: masked, without logger.exception: this frame holds the call's code.
+            logger.error("docker_execution_failed", **masked_exception(e))
             # best-effort cleanup if the container was created but the
             # code path that would normally remove it did not run.
             if container is not None:

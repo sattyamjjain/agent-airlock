@@ -611,7 +611,10 @@ def execute_in_sandbox(
 
     except Exception as e:
         elapsed = (time.time() - start_time) * 1000
-        logger.exception("sandbox_execution_failed", error=str(e))
+        from .audit import masked_exception
+
+        # 0.20.0: masked, without logger.exception: this frame holds the call's arguments.
+        logger.error("sandbox_execution_failed", **masked_exception(e))
         return SandboxResult(
             success=False,
             error=f"Sandbox execution failed: {e}",
@@ -856,7 +859,9 @@ def execute_with_files(
             return result, downloaded_files
 
     except Exception as e:
-        logger.exception("execute_with_files_failed", error=str(e))
+        from .audit import masked_exception
+
+        logger.error("execute_with_files_failed", **masked_exception(e))  # 0.20.0: masked
         return (
             SandboxResult(
                 success=False,

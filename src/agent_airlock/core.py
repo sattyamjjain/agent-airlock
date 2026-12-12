@@ -110,6 +110,7 @@ from .audit import (
     call_known_secrets,
     current_call_secrets,
     known_secrets_scope,
+    masked_exception,
     masked_for_log,
     masked_known_names,
     reentered_known_secrets,
@@ -3374,7 +3375,8 @@ class Airlock:
                 # The sandbox failed, not the tool: E2B was missing, no sandbox could be
                 # created, or no result came back. Until 0.10.17 this got the generic
                 # answer below, tagged validation_error.
-                logger.error("sandbox_failed", function=func_name, error=str(error))
+                # 0.20.0: masked; the sandbox's error can quote the tool's own message.
+                logger.error("sandbox_failed", function=func_name, **masked_exception(error))
                 response = AirlockResponse.blocked_response(
                     reason=BlockReason.SANDBOX_ERROR,
                     error=f"AIRLOCK_BLOCK: '{func_name}' could not run in its sandbox",
@@ -3385,7 +3387,9 @@ class Airlock:
                     ],
                 )
             else:
-                logger.exception("unexpected_error", function=func_name, error=str(error))
+                # 0.20.0: masked, without logger.exception, whose traceback a host's renderer
+                # may print with every frame's locals (this wrapper's kwargs included).
+                logger.error("unexpected_error", function=func_name, **masked_exception(error))
                 response = AirlockResponse.blocked_response(
                     reason=BlockReason.VALIDATION_ERROR,
                     error=f"AIRLOCK_BLOCK: Unexpected error in '{func_name}'",
@@ -5139,7 +5143,7 @@ class Airlock:
                     logger.warning(
                         "path_validation_failed",
                         function=func_name,
-                        argument=item.path,
+                        argument=masked_for_log(item.path),
                         path=masked_for_log(e.path),
                         violation_type=e.violation_type,
                     )
@@ -5152,7 +5156,7 @@ class Airlock:
             logger.warning(
                 "path_validation_failed",
                 function=func_name,
-                argument=e.path,
+                argument=masked_for_log(e.path),
                 violation_type="uninspectable_argument",
             )
             return self._refuse_path(
@@ -6158,7 +6162,7 @@ class Airlock:
                     logger.warning(
                         "endpoint_policy_violation",
                         function=func_name,
-                        argument=item.path,
+                        argument=masked_for_log(item.path),
                         url=masked_for_log(url),
                         reason=reason,
                     )
@@ -6175,7 +6179,7 @@ class Airlock:
             logger.warning(
                 "endpoint_policy_violation",
                 function=func_name,
-                argument=e.path,
+                argument=masked_for_log(e.path),
                 reason="uninspectable_argument",
             )
             # Until 0.10.26 this went through ``handle_endpoint_violation`` with the
@@ -6505,7 +6509,7 @@ class Airlock:
         try:
             callback(*args, **kwargs)
         except Exception as e:
-            logger.warning("callback_error", callback=callback_name, error=str(e))
+            logger.warning("callback_error", callback=callback_name, **masked_exception(e))
 
     def _drive_held(self, steps: Generator[_ApprovalAsk, _ApproverOutcome, _T]) -> _T:
         """:func:`_drive` with the gates' ``on_blocked`` calls held until it ends."""
