@@ -89,7 +89,7 @@ def events(monkeypatch: pytest.MonkeyPatch) -> _Events:
 
 
 def _policy(**guard: Any) -> SecurityPolicy:
-    return SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(**guard))
+    return SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(**guard))
 
 
 def _refused(result: Any) -> dict[str, Any]:
@@ -440,7 +440,7 @@ class TestModes:
         assert "shadow" not in details
 
     def test_no_guard_changes_nothing(self, events: _Events) -> None:
-        @Airlock(policy=SecurityPolicy())
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"]))
         def check_issue(repo: str) -> str:
             return RAN
 

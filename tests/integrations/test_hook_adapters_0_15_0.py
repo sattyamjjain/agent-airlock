@@ -65,7 +65,9 @@ class TestApprovalAnswers:
 class TestTheGate:
     def _gate(self, tmp_path: Path, policy: SecurityPolicy | None = None) -> ToolCallGate:
         config = AirlockConfig(audit_log_path=tmp_path / "audit.json")
-        return ToolCallGate(policy or SecurityPolicy(), host="test", config=config)
+        return ToolCallGate(
+            policy or SecurityPolicy(allowed_tools=["*"]), host="test", config=config
+        )
 
     def test_arguments_that_are_not_an_object_are_refused(self, tmp_path: Path) -> None:
         verdict = self._gate(tmp_path).check("t", None, ["a"])
@@ -85,7 +87,7 @@ class TestTheGate:
         from agent_airlock import UnknownArgsMode
 
         gate = ToolCallGate(
-            SecurityPolicy(),
+            SecurityPolicy(allowed_tools=["*"]),
             host="test",
             config=AirlockConfig(
                 audit_log_path=tmp_path / "a.json", unknown_args=UnknownArgsMode.BLOCK
@@ -131,7 +133,7 @@ class TestTheAuditTrail:
 
     def test_an_escalation_with_no_approver_is_audited_as_a_refusal(self, tmp_path: Path) -> None:
         gate = ToolCallGate(
-            SecurityPolicy(escalate_tools={"t": "needs a person"}),
+            SecurityPolicy(allowed_tools=["*"], escalate_tools={"t": "needs a person"}),
             host="test",
             config=AirlockConfig(audit_log_path=tmp_path / "audit.json"),
         )
@@ -142,7 +144,7 @@ class TestTheAuditTrail:
 
     def test_a_door_still_defers_to_its_host(self, tmp_path: Path) -> None:
         gate = ToolCallGate(
-            SecurityPolicy(escalate_tools={"t": "needs a person"}),
+            SecurityPolicy(allowed_tools=["*"], escalate_tools={"t": "needs a person"}),
             host="test",
             config=AirlockConfig(audit_log_path=tmp_path / "audit.json"),
             defer_to_host=True,

@@ -42,6 +42,7 @@ from agent_airlock.integrations.openai_agents import InterruptionApprovals
 from agent_airlock.policy import SecurityPolicy
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     escalate_tools={"delete_file": "deletes a file"},
     approval_ledger=SQLiteApprovalLedger("approvals.db"),
 )
@@ -128,7 +129,7 @@ from agent_airlock import Airlock
 from agent_airlock.integrations.openai_agents import airlock_tool_input_guardrail
 from agent_airlock.policy import SecurityPolicy
 
-policy = SecurityPolicy(denied_tools=["drop_*"])
+policy = SecurityPolicy(allowed_tools=["*"], denied_tools=["drop_*"])
 
 
 @function_tool(tool_input_guardrails=[airlock_tool_input_guardrail(policy)])

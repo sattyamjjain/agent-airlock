@@ -91,7 +91,9 @@ def _cases(workdir: Path) -> list[Case]:
             allowed_tools=["lookup"], default_deny=True, rate_limits={"*": "100000000/hour"}
         ),
     )
-    identity = guarded(lookup, config=config(), policy=SecurityPolicy(require_agent_id=True))
+    identity = guarded(
+        lookup, config=config(), policy=SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
+    )
     filesystem = guarded(
         read_file, config=config(filesystem_policy=FilesystemPolicy(allowed_roots=[workdir]))
     )
@@ -106,19 +108,24 @@ def _cases(workdir: Path) -> list[Case]:
         ),
     )
     secrets = guarded(
-        lookup, config=config(), policy=SecurityPolicy(argument_secret_guard=ArgumentSecretGuard())
+        lookup,
+        config=config(),
+        policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard()),
     )
     sink = guarded(
         run_shell,
         config=config(),
         policy=SecurityPolicy(
-            tool_arg_sink_guard=ToolArgSinkGuard(shell_args=frozenset({"command"}))
+            allowed_tools=["*"],
+            tool_arg_sink_guard=ToolArgSinkGuard(shell_args=frozenset({"command"})),
         ),
     )
     shell = guarded(
         run_shell,
         config=config(),
-        policy=SecurityPolicy(shell_command_policy=ShellCommandPolicy(allow=("git status",))),
+        policy=SecurityPolicy(
+            allowed_tools=["*"], shell_command_policy=ShellCommandPolicy(allow=("git status",))
+        ),
     )
     context = AirlockContext(agent_id="bench-agent")
 
@@ -185,7 +192,7 @@ def _engine_case(workdir: Path) -> Case | None:
     from agent_airlock.doors.engine import DecisionEngine
 
     engine = DecisionEngine(
-        SecurityPolicy(),
+        SecurityPolicy(allowed_tools=["*"]),
         config=AirlockConfig(audit_log_path=workdir / "door-audit.jsonl"),
         state_dir=workdir / "state",
     )

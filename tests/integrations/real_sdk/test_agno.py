@@ -132,7 +132,9 @@ def _config(tmp_path: Path, **kwargs: Any) -> AirlockConfig:
 
 
 def _hook(tmp_path: Path, policy: SecurityPolicy | None = None, **kwargs: Any) -> AirlockAgnoHook:
-    return AirlockAgnoHook(policy or SecurityPolicy(), config=_config(tmp_path, **kwargs))
+    return AirlockAgnoHook(
+        policy or SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path, **kwargs)
+    )
 
 
 def _run(
@@ -198,14 +200,19 @@ class TestTheHook:
         assert RAN == [] and model.results[0][1]
 
     def test_an_escalation_with_no_approver_is_refused_and_audited(self, tmp_path: Path) -> None:
-        hook = _hook(tmp_path, SecurityPolicy(escalate_tools={"lookup": "customer data"}))
+        hook = _hook(
+            tmp_path,
+            SecurityPolicy(allowed_tools=["*"], escalate_tools={"lookup": "customer data"}),
+        )
         model = _run([("lookup", {"city": "Pune"})], [hook])
         assert RAN == [] and "no approver" in model.results[0][0].lower()
         records = list(iter_audit_records(tmp_path / "audit.json"))
         assert [r["blocked"] for r in records] == [True]
 
     def test_a_toolkits_methods_are_checked(self, tmp_path: Path) -> None:
-        hook = _hook(tmp_path, SecurityPolicy(denied_tools=["delete_customer"]))
+        hook = _hook(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_customer"])
+        )
         calls = [("delete_customer", {"customer_id": "123"}), ("profile", {"customer_id": "7"})]
         model = _run(calls, [hook], tools=[CustomerTools()])
         assert RAN == [{"tool": "profile", "customer_id": "7"}]
@@ -266,7 +273,7 @@ class TestTheDecorator:
     def test_airlock_under_agnos_tool_decorator(self, tmp_path: Path) -> None:
         """The docs page's alternative: ``@tool`` over ``@Airlock`` on one function; a
         refusal is the tool's result (a dict), not the call's error."""
-        policy = SecurityPolicy(denied_tools=["wipe"])
+        policy = SecurityPolicy(allowed_tools=["*"], denied_tools=["wipe"])
 
         @tool
         @Airlock(policy=policy, config=_config(tmp_path))
@@ -283,7 +290,7 @@ class TestTheDecorator:
 
 class TestIdentity:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
-        hook = _hook(tmp_path, SecurityPolicy(require_agent_id=True))
+        hook = _hook(tmp_path, SecurityPolicy(allowed_tools=["*"], require_agent_id=True))
         _run([("lookup", {"city": "Pune"})], [hook])
         assert RAN == []
         with AirlockContext(agent_id="planner"):
@@ -300,4 +307,4 @@ class TestMissingSdk:
     def test_it_names_the_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(sys.modules, "agno.tools.function", None)
         with pytest.raises(AgnoMissingError, match=r"agent-airlock\[agno\]"):
-            AirlockAgnoHook(SecurityPolicy())
+            AirlockAgnoHook(SecurityPolicy(allowed_tools=["*"]))

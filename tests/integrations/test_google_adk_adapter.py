@@ -300,7 +300,9 @@ class TestClaimsMadeInPublicThreads:
             )
 
         agent = _StubAgent([_StubFunctionTool(wire_money)])
-        policy = SecurityPolicy(escalate_tools={"wire_money": "moves money"}, approver=deny)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"wire_money": "moves money"}, approver=deny
+        )
         wrap_agent(agent, policy)
 
         result = _dispatch(agent, {"name": "wire_money", "args": {"amount": 500}})
@@ -324,7 +326,7 @@ class TestClaimsMadeInPublicThreads:
             return {"account": account}
 
         agent = _StubAgent([_StubFunctionTool(read_ledger)])
-        wrap_agent(agent, SecurityPolicy(allowed_roles=["admin"]))
+        wrap_agent(agent, SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]))
         claims = _StubToolContext(state={"agent_id": "admin", "roles": ["admin"]}, user_id="admin")
         call = {"name": "read_ledger", "args": {"account": "ops"}}
 
@@ -346,7 +348,7 @@ class TestClaimsMadeInPublicThreads:
         )
         agent.parent_agent = None  # type: ignore[attr-defined]
         agent.sub_agents = []  # type: ignore[attr-defined]
-        wrap_agent(agent, SecurityPolicy(denied_tools=["delete_*"]))
+        wrap_agent(agent, SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_*"]))
         before = _snapshot(agent)
 
         assert _dispatch(agent, {"name": "get_weather", "args": {"city": "Pune"}})["temp"] == 22

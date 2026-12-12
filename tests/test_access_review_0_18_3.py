@@ -177,11 +177,13 @@ class TestGrantedAgainstUsed:
         # The call ran under another policy than the one reviewed.
         audit = tmp_path / "audit.jsonl"
 
-        @Airlock(config=AirlockConfig(audit_log_path=audit), policy=SecurityPolicy())
+        @Airlock(
+            config=AirlockConfig(audit_log_path=audit), policy=SecurityPolicy(allowed_tools=["*"])
+        )
         def wire_money() -> str:
             return "wired"
 
-        with AirlockContext(agent_id="a"), pytest.warns(FutureWarning):
+        with AirlockContext(agent_id="a"):
             wire_money()
         reviewed = SecurityPolicy(allowed_tools=["read_invoice"], default_deny=True)
         (entry,) = build_access_review(audit, policy=reviewed)["agents"]
@@ -191,9 +193,20 @@ class TestGrantedAgainstUsed:
         self, setup: tuple[Path, Path]
     ) -> None:
         _, audit = setup
-        report = build_access_review(audit, policy=SecurityPolicy())
+        report = build_access_review(audit, policy=SecurityPolicy(default_deny=False))
         assert report["policy"]["granted"]["every_tool_allowed"] is True
         assert _agent(report, "billing-bot")["unused_grants"] is None
+
+    def test_an_empty_allowlist_grants_nothing_so_every_use_is_outside_it(
+        self, setup: tuple[Path, Path]
+    ) -> None:
+        """0.20.0: ``SecurityPolicy()`` refuses every tool, so nothing it reviews was granted."""
+        _, audit = setup
+        report = build_access_review(audit, policy=SecurityPolicy())
+        assert report["policy"]["granted"]["every_tool_allowed"] is False
+        billing = _agent(report, "billing-bot")
+        assert billing["unused_grants"] == []
+        assert billing["used_not_granted"] == sorted(billing["used"])
 
     def test_without_a_policy_use_is_still_reported(self, setup: tuple[Path, Path]) -> None:
         _, audit = setup

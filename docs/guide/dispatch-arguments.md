@@ -43,7 +43,7 @@ guard = ToolArgSinkGuard(
 frames: dict[str, pd.DataFrame] = {}
 
 
-@Airlock(policy=SecurityPolicy(tool_arg_sink_guard=guard))
+@Airlock(policy=SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard))
 def create_pandas_dataframe(
     dataframe_name: str, create_using_function: str, function_parameters: dict
 ) -> str:
@@ -51,7 +51,7 @@ def create_pandas_dataframe(
     return dataframe_name
 
 
-@Airlock(policy=SecurityPolicy(tool_arg_sink_guard=guard))
+@Airlock(policy=SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard))
 def run_dataframe_operation(
     dataframe_name: str, operation: str, operation_parameters: dict
 ) -> str:

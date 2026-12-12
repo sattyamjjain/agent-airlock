@@ -166,6 +166,7 @@ config = AirlockConfig(
 )
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     rate_limits={"execute_*": "10/minute"},
 )
 

@@ -419,7 +419,9 @@ class TestTheEndpointGateReadsEveryArgument:
 
 class TestTheDeserializationGuardReadsNestedValues:
     def test_a_positional_or_nested_pickle(self) -> None:
-        policy = SecurityPolicy(deserialization_guard=UnsafeDeserializationGuard())
+        policy = SecurityPolicy(
+            allowed_tools=["*"], deserialization_guard=UnsafeDeserializationGuard()
+        )
 
         @Airlock(policy=policy)
         def load_blob(payload: bytes) -> str:

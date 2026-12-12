@@ -108,7 +108,9 @@ def _config(tmp_path: Path, **kwargs: Any) -> AirlockConfig:
 def _guard(
     tmp_path: Path, policy: SecurityPolicy | None = None, **kwargs: Any
 ) -> AirlockLlamaIndexTools:
-    return AirlockLlamaIndexTools(policy or SecurityPolicy(), config=_config(tmp_path, **kwargs))
+    return AirlockLlamaIndexTools(
+        policy or SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path, **kwargs)
+    )
 
 
 def _run(script: Script, tools: list[Any]) -> None:
@@ -158,7 +160,10 @@ class TestTheAgent:
         assert RAN == []
 
     def test_an_escalation_with_no_approver_is_refused_and_audited(self, tmp_path: Path) -> None:
-        guard = _guard(tmp_path, SecurityPolicy(escalate_tools={"lookup": "customer data"}))
+        guard = _guard(
+            tmp_path,
+            SecurityPolicy(allowed_tools=["*"], escalate_tools={"lookup": "customer data"}),
+        )
         script = Script([("lookup", {"city": "Pune"})])
         _run(script, guard.wrap_tools([lookup]))
         assert RAN == []
@@ -192,7 +197,7 @@ class TestOtherAgents:
                 text = "Thought: I can answer.\nAnswer: done"
             return ChatMessage(role=MessageRole.ASSISTANT, content=text)
 
-        guard = _guard(tmp_path, SecurityPolicy(denied_tools=["lookup"]))
+        guard = _guard(tmp_path, SecurityPolicy(allowed_tools=["*"], denied_tools=["lookup"]))
         llm = MockFunctionCallingLLM(response_generator=react_turns)
         agent = ReActAgent(tools=guard.wrap_tools([lookup]), llm=llm)
 
@@ -239,7 +244,9 @@ class TestTheTools:
         assert guard.wrap(once) is once
 
     def test_a_refusal_is_the_sdks_error_shape(self, tmp_path: Path) -> None:
-        guarded = _guard(tmp_path, SecurityPolicy(denied_tools=["lookup"])).wrap(lookup)
+        guarded = _guard(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], denied_tools=["lookup"])
+        ).wrap(lookup)
         output = guarded.call(city="Pune")
         assert isinstance(output, ToolOutput) and output.is_error
         assert output.content.startswith("AIRLOCK_BLOCK") and RAN == []
@@ -265,7 +272,9 @@ class TestTheTools:
         output = call_tool(guarded, {"input": "pricing"})
         assert RAN == [{"tool": "search", "input": "pricing"}]
         assert "bob@example.com" not in output.content
-        refused = _guard(tmp_path, SecurityPolicy(denied_tools=["search"])).wrap(Search())
+        refused = _guard(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], denied_tools=["search"])
+        ).wrap(Search())
         assert call_tool(refused, {"input": "pricing"}).is_error
         assert len(RAN) == 1
 
@@ -302,7 +311,9 @@ class TestTheTools:
         assert output.is_error and RAN == []
 
     def test_the_functions_a_codeact_agent_reads_are_guarded(self, tmp_path: Path) -> None:
-        guarded = _guard(tmp_path, SecurityPolicy(denied_tools=["read_file"])).wrap(read_file)
+        guarded = _guard(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], denied_tools=["read_file"])
+        ).wrap(read_file)
         assert inspect.signature(guarded.real_fn) == inspect.signature(read_file)
         with pytest.raises(LlamaIndexToolRefused):
             guarded.real_fn("/etc/passwd")
@@ -324,7 +335,7 @@ class TestTheTools:
 
 class TestIdentity:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
-        guard = _guard(tmp_path, SecurityPolicy(require_agent_id=True))
+        guard = _guard(tmp_path, SecurityPolicy(allowed_tools=["*"], require_agent_id=True))
         tools = guard.wrap_tools([lookup])
         _run(Script([("lookup", {"city": "Pune"})]), tools)
         assert RAN == []
@@ -337,4 +348,4 @@ class TestMissingSdk:
     def test_it_names_the_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(sys.modules, "llama_index.core.tools", None)
         with pytest.raises(LlamaIndexMissingError, match=r"agent-airlock\[llama-index\]"):
-            AirlockLlamaIndexTools(SecurityPolicy())
+            AirlockLlamaIndexTools(SecurityPolicy(allowed_tools=["*"]))

@@ -32,7 +32,8 @@ as the [managed-settings](managed-settings.md) snippets do with `|| exit 2`. Log
 setting.
 
 `--self-test` (0.18.0) checks a setup without deciding a call: `airlock hook --host HOST
---self-test` checks that the policy loads and could be decided in-process, and with a
+--self-test` checks that the policy loads, has a non-empty allowlist (since 0.20.0 an
+empty one refuses every tool) and could be decided in-process, and with a
 serve URL (or `airlock-hook --host HOST --self-test`) that `airlock serve` answers
 `GET /v1/contract` with the token and serves the host's route. It pins nothing and writes
 no audit record, exits 0 with a line on stdout when ready and 2 with the reason on stderr

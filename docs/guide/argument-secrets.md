@@ -9,7 +9,7 @@ memory tool then stores it where every later run reads it back. `ArgumentSecretG
 from agent_airlock import Airlock, SecurityPolicy
 from agent_airlock.argument_secret_guard import ArgumentSecretGuard
 
-policy = SecurityPolicy(argument_secret_guard=ArgumentSecretGuard())
+policy = SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard())
 
 
 @Airlock(policy=policy)

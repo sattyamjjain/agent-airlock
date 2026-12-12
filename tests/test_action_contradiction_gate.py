@@ -406,7 +406,7 @@ class TestSecurityPolicyIntegration:
 
     def test_airlock_seam_blocks_privileged_sink_on_contradiction(self) -> None:
         gate = ActionContradictionGate(signal_field_key="evidence_contradiction")
-        policy = SecurityPolicy(action_contradiction_gate=gate)
+        policy = SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate)
 
         @Airlock(policy=policy)
         def send_email(_ctx: Any, to: str, body: str) -> str:
@@ -425,7 +425,7 @@ class TestSecurityPolicyIntegration:
 
     def test_airlock_seam_admits_non_sink_under_contradiction(self) -> None:
         gate = ActionContradictionGate(signal_field_key="evidence_contradiction")
-        policy = SecurityPolicy(action_contradiction_gate=gate)
+        policy = SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate)
 
         @Airlock(policy=policy)
         def read_kb(_ctx: Any, query: str) -> str:
@@ -443,7 +443,7 @@ class TestSecurityPolicyIntegration:
 
     def test_airlock_seam_admits_clean_session(self) -> None:
         gate = ActionContradictionGate(signal_field_key="evidence_contradiction")
-        policy = SecurityPolicy(action_contradiction_gate=gate)
+        policy = SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate)
 
         @Airlock(policy=policy)
         def send_email(_ctx: Any, to: str, body: str) -> str:

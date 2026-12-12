@@ -113,7 +113,8 @@ class TestTheUnexpectedArgumentNeverReachesTheServer:
             "arguments": {"input_value": "hello", name: value},
         }
         stripping = DecisionEngine(
-            SecurityPolicy(), config=AirlockConfig(audit_log_path=tmp_path / "a.json"),
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(audit_log_path=tmp_path / "a.json"),
             state_dir=tmp_path / "s1",
         )  # fmt: skip
         verdict = stripping.check(request)

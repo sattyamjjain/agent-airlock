@@ -133,7 +133,10 @@ sidecar" stays true of the decorator, not of the doors.
   call with no arguments field. The 0.14.0 hosts keep `object_argument`, where None reads
   as `{}`.
 - **`--self-test`** checks readiness without deciding a call. The OpenCode, Kilo and Amp
-  plugins run it at load and refuse every call after a failure. A payload on stdin is
+  plugins run it at load and refuse every call after a failure. In-process it also fails a
+  policy file with an empty allowlist, which since 0.20.0 refuses every call
+  ([why](../decisions/2026-12-12-empty-allowlist-denies-from-0-20-0.md)); a door's quick
+  start policy says `allowed_tools = ["*"]`. A payload on stdin is
   answered with a refusal, so a hook command that runs it by mistake blocks.
 - **Codex** reads the refusal reason from stderr, so a wrapper must send it there too.
   Codex hooks never see its hosted tools (web search). Codex runs a hook only if a person

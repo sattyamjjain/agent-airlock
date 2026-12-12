@@ -14,7 +14,8 @@ and logs go to ``<state dir>/hook.log``, never to the streams the host reads. Ei
 (0.18.0), so a slow or trickling answer is refused before the host's own hook timeout.
 
 ``airlock hook --host <host> --self-test`` (0.18.0) decides no call: it checks that the
-policy loads and can be decided in-process (or, with a serve URL, that ``airlock serve``
+policy loads, names at least one tool (0.20.0: an empty allowlist refuses every tool) and
+can be decided in-process (or, with a serve URL, that ``airlock serve``
 answers ``GET /v1/contract`` with the token and serves the host's route), within the
 timeout, and exits 0 with a line on stdout, else 2 with the reason on stderr. Airlock's
 plugins run it once when they load. A payload on stdin is answered with the host's
@@ -257,6 +258,11 @@ def _ready_in_process(args: argparse.Namespace) -> str:
         raise _NotReady(
             f"the policy counts across calls ({', '.join(counted)}), which a hook run once "
             "per call cannot do: run airlock serve"
+        )
+    if not loaded.policy.allowed_tools and loaded.policy.default_deny:
+        raise _NotReady(
+            f"the policy file {args.policy} has an empty allowlist, which refuses every tool "
+            '(since 0.20.0): name the tools in allowed_tools, or allowed_tools = ["*"]'
         )
     DecisionEngine(
         loaded.policy, config=loaded.config, agent_id=args.agent_id or args.host, state_dir=state

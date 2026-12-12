@@ -12,6 +12,7 @@ read_only = SecurityPolicy(
 
 # Deny dangerous operations
 no_delete = SecurityPolicy(
+    allowed_tools=["*"],
     denied_tools=["delete_*", "drop_*", "truncate_*", "remove_*"],
 )
 
@@ -31,6 +32,7 @@ def delete_user(user_id: int) -> dict:
 from agent_airlock import Airlock, SecurityPolicy
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     rate_limits={
         "*": "1000/hour",            # Default limit
         "search_*": "100/minute",    # Higher for searches
@@ -62,6 +64,7 @@ config = AirlockConfig(on_rate_limit=on_rate_limit)
 from agent_airlock import Airlock, SecurityPolicy
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     time_restrictions={
         "delete_*": "09:00-17:00",     # Business hours only
         "send_notification": "08:00-22:00",  # Daytime only
@@ -86,7 +89,7 @@ as the tool's own model or dataclass, is not a run wrapper and is never read for
 ```python
 from agent_airlock import Airlock, AirlockContext, SecurityPolicy
 
-policy = SecurityPolicy(require_agent_id=True, allowed_roles=["admin"])
+policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True, allowed_roles=["admin"])
 
 @Airlock(policy=policy)
 def admin_operation(ctx) -> dict:
@@ -151,12 +154,14 @@ from agent_airlock import SecurityPolicy
 DENIED = ["delete_*"]
 
 production = SecurityPolicy(
+    allowed_tools=["*"],
     denied_tools=DENIED,
     rate_limits={"*": "1000/hour"},
     time_restrictions={"*": "09:00-17:00"},  # Business hours
 )
 
 development = SecurityPolicy(
+    allowed_tools=["*"],
     denied_tools=DENIED,
     rate_limits={"*": "10000/hour"},  # Very high limits
 )
@@ -225,7 +230,7 @@ def on_blocked(tool_name: str, reason: str, context: dict):
     print(f"BLOCKED: {tool_name} - {reason}")
 
 config = AirlockConfig(on_blocked=on_blocked)
-policy = SecurityPolicy(denied_tools=["delete_*"])
+policy = SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_*"])
 
 @Airlock(config=config, policy=policy)
 def delete_user(user_id: int) -> dict:

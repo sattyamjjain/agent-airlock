@@ -78,7 +78,9 @@ class TestCodexPatches:
         assert decide_hook(engine, HOSTS["codex"], payload).exit_code == 2
 
     def test_an_indented_header_outside_the_roots_is_refused(self, tmp_path: Path) -> None:
-        engine = DecisionEngine(SecurityPolicy(), config=_roots(tmp_path), state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=_roots(tmp_path), state_dir=tmp_path / "s"
+        )
         patch = "*** Begin Patch\n   *** Add File: /etc/cron.d/x\n+x\n*** End Patch"
         payload = {
             "tool_name": "apply_patch",
@@ -90,7 +92,9 @@ class TestCodexPatches:
 
 class TestIdentity:
     def test_a_hook_route_does_not_lend_its_host_name(self, tmp_path: Path) -> None:
-        engine = DecisionEngine(SecurityPolicy(require_agent_id=True), state_dir=tmp_path)
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], require_agent_id=True), state_dir=tmp_path
+        )
         payload = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
         assert decide_hook(engine, HOSTS["codex"], payload).exit_code == 2
         assert decide_hook(engine, HOSTS["codex"], payload, "ci-bot").exit_code == 0
@@ -99,7 +103,9 @@ class TestIdentity:
 class TestEveryEscalationCanAsk:
     def test_a_shell_ask_rule_is_ask(self, tmp_path: Path) -> None:
         shell = ShellCommandPolicy(ask=["git push *"], default="allow", command_args=("command",))
-        engine = DecisionEngine(SecurityPolicy(shell_command_policy=shell), state_dir=tmp_path)
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell), state_dir=tmp_path
+        )
         schema = {"type": "object", "properties": {"command": {"type": "string"}}}
         verdict = engine.check(_request("Bash", {"command": "git push origin main"}, schema))
         assert verdict.decision == "ask"
@@ -114,7 +120,9 @@ class TestRelativePaths:
         assert answer.exit_code == 2 and "relative path" in answer.stderr
 
     def test_an_absolute_path_needs_no_cwd(self, tmp_path: Path) -> None:
-        engine = DecisionEngine(SecurityPolicy(), config=_roots(tmp_path), state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=_roots(tmp_path), state_dir=tmp_path / "s"
+        )
         payload = {"tool_name": "Read", "tool_input": {"file_path": str(tmp_path / "notes.md")}}
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
 
@@ -152,7 +160,7 @@ class TestContracts:
                 }
             },
         }
-        engine = DecisionEngine(SecurityPolicy(), state_dir=tmp_path)
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path)
         assert engine.check(_request("t", {"q": "x"}, schema)).decision == "allow"
         assert engine.check(_request("t", {"q": 1}, schema)).decision == "deny"
 
@@ -163,7 +171,7 @@ class TestContracts:
                 "opts": {"type": "object", "properties": {}, "additionalProperties": False}
             },
         }
-        engine = DecisionEngine(SecurityPolicy(), state_dir=tmp_path)
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path)
         assert engine.check(_request("t", {"opts": {}}, schema)).decision == "allow"
         assert engine.check(_request("t", {"opts": {"x": 1}}, schema)).decision == "deny"
 
@@ -172,7 +180,7 @@ class TestContracts:
             "type": "object",
             "properties": {"env": {"type": "object", "additionalProperties": {"type": "string"}}},
         }
-        engine = DecisionEngine(SecurityPolicy(), state_dir=tmp_path)
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path)
         assert engine.check(_request("t", {"env": {"A": "1"}}, schema)).decision == "allow"
         assert engine.check(_request("t", {"env": {"A": 1}}, schema)).decision == "deny"
 
@@ -198,7 +206,9 @@ class TestRolesOnDottedNames:
             "type": "object",
             "properties": {"out.file": {"type": "string", "x-airlock-role": "path"}},
         }
-        engine = DecisionEngine(SecurityPolicy(), config=_roots(tmp_path), state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=_roots(tmp_path), state_dir=tmp_path / "s"
+        )
         verdict = engine.check(_request("t", {"out.file": "README"}, schema))
         assert (verdict.decision, verdict.block_reason) == ("deny", "path_violation")
 
@@ -245,14 +255,17 @@ class TestASecondReview:
         work = tmp_path / "work"
         work.mkdir()
         path = tmp_path / "policy.toml"
-        path.write_text(f'schema_version = 1\n\n[airlock.filesystem]\nallowed_roots = ["{work}"]\n')
+        path.write_text(
+            f'schema_version = 1\nallowed_tools = ["*"]\n\n[airlock.filesystem]\n'
+            f'allowed_roots = ["{work}"]\n'
+        )
         path.chmod(0o600)
         engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "s")
         payload = {"tool_name": "Read", "tool_input": {"file_path": "a.txt"}, "cwd": str(work)}
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
         path.write_text(
-            f'schema_version = 1\n\n[airlock.filesystem]\nallowed_roots = ["{work}"]\n'
-            'deny_patterns = ["*.txt"]\n'
+            f'schema_version = 1\nallowed_tools = ["*"]\n\n[airlock.filesystem]\n'
+            f'allowed_roots = ["{work}"]\ndeny_patterns = ["*.txt"]\n'
         )
         assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
 
@@ -260,7 +273,9 @@ class TestASecondReview:
         inside, outside = tmp_path / "in", tmp_path / "out"
         inside.mkdir()
         outside.mkdir()
-        engine = DecisionEngine(SecurityPolicy(), config=_roots(inside), state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=_roots(inside), state_dir=tmp_path / "s"
+        )
         call = {"tool_name": "mcp__fs__read_file", "tool_input": {"path": "id_rsa.txt"}}
         host = HOSTS["claude-code"]
         assert decide_hook(engine, host, {**call, "cwd": str(inside)}).exit_code == 0
@@ -268,14 +283,16 @@ class TestASecondReview:
         assert decide_hook(engine, host, call).exit_code == 2
 
     def test_without_a_filesystem_policy_nothing_is_anchored(self, tmp_path: Path) -> None:
-        engine = DecisionEngine(SecurityPolicy(), state_dir=tmp_path)
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path)
         call = {"tool_name": "mcp__github__get_repo", "tool_input": {"repo": "owner/name"}}
         assert decide_hook(engine, HOSTS["claude-code"], call).exit_code == 0
 
     def test_an_anchored_path_goes_back_as_it_was_sent(self, tmp_path: Path) -> None:
         from agent_airlock.argument_secret_guard import ArgumentSecretGuard
 
-        policy = SecurityPolicy(argument_secret_guard=ArgumentSecretGuard(mode="mask"))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard(mode="mask")
+        )
         engine = DecisionEngine(policy, config=_roots(tmp_path), state_dir=tmp_path / "s")
         payload = {
             "tool_name": "mcp__x__save",
@@ -287,8 +304,8 @@ class TestASecondReview:
         assert update["path"] == "out/a.txt" and "AKIAIOSFODNN7EXAMPLE" not in update["body"]
 
     def test_alternating_policies_keep_their_buckets(self, tmp_path: Path) -> None:
-        tight = SecurityPolicy(rate_limits={"*": "2/hour"})
-        loose = SecurityPolicy(rate_limits={"*": "100/hour"})
+        tight = SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "2/hour"})
+        loose = SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "100/hour"})
 
         def resolver(context: Any) -> SecurityPolicy:
             return tight if context is not None and context.session_id == "a" else loose
@@ -318,7 +335,9 @@ class TestASecondReview:
     def test_a_patch_through_codexs_shell_is_path_checked(
         self, tmp_path: Path, command: Any
     ) -> None:
-        engine = DecisionEngine(SecurityPolicy(), config=_roots(tmp_path), state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=_roots(tmp_path), state_dir=tmp_path / "s"
+        )
         payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(tmp_path)}
         assert decide_hook(engine, HOSTS["codex"], payload).exit_code == 2
 
@@ -402,7 +421,9 @@ class TestASecondReview:
                 "a": {"type": "object"},
             },
         }
-        engine = DecisionEngine(SecurityPolicy(), config=_roots(tmp_path), state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=_roots(tmp_path), state_dir=tmp_path / "s"
+        )
         verdict = engine.check(_request("t", {"a": {"b": "/etc/passwd"}}, schema))
         assert (verdict.decision, verdict.block_reason) == ("deny", "path_violation")
 

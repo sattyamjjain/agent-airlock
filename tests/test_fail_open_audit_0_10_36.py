@@ -158,7 +158,7 @@ class TestAnObjectIsReadByItsFieldsOrRefused:
 
 def _memory_tool(guard: ArgumentSecretGuard) -> Callable[..., Any]:
     @Airlock(
-        policy=SecurityPolicy(argument_secret_guard=guard),
+        policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=guard),
         config=AirlockConfig(enable_audit_log=False),
     )
     def remember(text: str = "", data: Any = None, password: str = "") -> str:

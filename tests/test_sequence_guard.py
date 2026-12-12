@@ -425,6 +425,7 @@ class TestSecurityPolicyIntegration:
 
     def test_airlock_seam_blocks_dag_violation(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             sequence_guard=SequenceGuard(
                 mode="declared",
                 dag={ENTRY_SENTINEL: {"read"}, "read": {"write"}},
@@ -454,6 +455,7 @@ class TestSecurityPolicyIntegration:
 
     def test_airlock_seam_warn_mode_does_not_block(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             sequence_guard=SequenceGuard(
                 mode="declared",
                 action="warn",
@@ -470,6 +472,7 @@ class TestSecurityPolicyIntegration:
 
     def test_airlock_seam_admits_clean_run(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             sequence_guard=SequenceGuard(
                 mode="declared",
                 dag={ENTRY_SENTINEL: {"read"}, "read": {"write"}, "write": set()},

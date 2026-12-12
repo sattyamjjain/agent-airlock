@@ -7,9 +7,11 @@ refusals are the ones you want.
 
 ## The policy
 
-- **Deny by default.** `SecurityPolicy(default_deny=True, allowed_tools=[...])`: an empty
-  allowlist denies every tool instead of admitting it. `STRICT_POLICY` is a starting point
-  that also requires an agent identity and a global rate limit.
+- **Deny by default.** `SecurityPolicy(allowed_tools=[...])` names the tools a deployment
+  needs and refuses the rest; since 0.20.0 an empty allowlist denies every tool
+  (`default_deny=True` is the default), so leave `default_deny=False` unset. `STRICT_POLICY`
+  is a starting point that also requires an agent identity and a global rate limit; narrow
+  its `["*"]` allowlist with `STRICT_POLICY.narrow(allowed_tools=[...])`.
 - **Require an identity.** `require_agent_id=True`, with `allowed_roles` where roles
   differ, so a call with no caller is refused ([policy engine](../guide/policy.md)).
 - **Escalate what is irreversible.** `escalate_tools` and an `approver` for deletes,

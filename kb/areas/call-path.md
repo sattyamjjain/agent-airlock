@@ -199,8 +199,9 @@ so warn-mode findings and shadow-mode refusals land in one place.
 ## Configuration (`AirlockConfig`)
 
 - On by default: ghost-argument stripping, strict validation, output sanitising, the audit
-  log and the startup-hook warning. The rest is opt-in. An empty tool allowlist allows every
-  tool unless `default_deny=True` ([policies and presets](policies-and-presets.md)).
+  log and the startup-hook warning. The rest is opt-in. A `SecurityPolicy` is opt-in, but
+  its empty allowlist refuses every tool since 0.20.0
+  ([policies and presets](policies-and-presets.md)).
 - **No silent no-ops.** A stored setting nothing applies is listed in `config._NOT_APPLIED`
   and warns (`FutureWarning`) when set. The six there are removed in v1.0.0, not earlier
   ([why](../decisions/2026-09-27-unapplied-settings-removed-at-1-0.md)).

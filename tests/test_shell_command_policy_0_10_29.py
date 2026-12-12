@@ -267,28 +267,38 @@ def _shell(policy: SecurityPolicy, **airlock: Any) -> Any:
 
 class TestOnTheCallPath:
     def test_a_denied_command_is_refused_without_naming_the_rule(self) -> None:
-        result = _shell(SecurityPolicy(shell_command_policy=POLICY))(command="env rm -rf /")
+        result = _shell(SecurityPolicy(allowed_tools=["*"], shell_command_policy=POLICY))(
+            command="env rm -rf /"
+        )
         assert _reason(result) == "shell_command_denied"
         assert "`rm`" in result["error"] and "-*[rR]*" not in result["error"]
         assert result["fix_hints"]
 
     def test_an_unreadable_command_says_why(self) -> None:
-        result = _shell(SecurityPolicy(shell_command_policy=POLICY))(command="python -c 'x'")
+        result = _shell(SecurityPolicy(allowed_tools=["*"], shell_command_policy=POLICY))(
+            command="python -c 'x'"
+        )
         assert _reason(result) == "shell_command_unanalyzable"
         assert "inline code" in result["error"]
 
     def test_an_ask_rule_escalates(self) -> None:
         shell = ShellCommandPolicy(allow=("ls",), ask=("git push",))
         approve = _approver(OversightVerdict.GRANT)
-        run = _shell(SecurityPolicy(shell_command_policy=shell, approver=approve))
+        run = _shell(
+            SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell, approver=approve)
+        )
         assert run(command="git push origin main") == "ran git push origin main"
         assert approve.asked[0].args["escalation_rule"] == "shell_command"
-        refused = _shell(SecurityPolicy(shell_command_policy=shell))(command="git push")
+        refused = _shell(SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell))(
+            command="git push"
+        )
         assert _reason(refused) == "escalation_required"
 
     def test_a_denial_holds_across_retries_whatever_the_approver_says(self) -> None:
         approve = _approver(OversightVerdict.GRANT)
-        run = _shell(SecurityPolicy(shell_command_policy=POLICY, approver=approve))
+        run = _shell(
+            SecurityPolicy(allowed_tools=["*"], shell_command_policy=POLICY, approver=approve)
+        )
         results = [run(command="sudo rm -rf /") for _ in range(3)]
         assert [_reason(result) for result in results] == ["shell_command_denied"] * 3
         assert len({result["error"] for result in results}) == 1
@@ -296,6 +306,7 @@ class TestOnTheCallPath:
 
     def test_metacharacters_are_still_refused_with_the_arg_sink_guard(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             shell_command_policy=POLICY,
             tool_arg_sink_guard=ToolArgSinkGuard(shell_args=frozenset({"command"}), mode="deny"),
         )
@@ -305,23 +316,25 @@ class TestOnTheCallPath:
         assert run(command="git status") == "ran git status"
 
     def test_a_positional_command_is_judged_too(self) -> None:
-        run = _shell(SecurityPolicy(shell_command_policy=POLICY))
+        run = _shell(SecurityPolicy(allowed_tools=["*"], shell_command_policy=POLICY))
         assert _reason(run("rm -rf /")) == "shell_command_denied"
 
     def test_tools_limit_the_policy(self) -> None:
         shell = ShellCommandPolicy(deny=("rm -*r*",), default="allow", tools=("run_*",))
 
-        @Airlock(policy=SecurityPolicy(shell_command_policy=shell))
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell))
         def describe(command: str) -> str:
             return "a description, nothing runs"
 
         assert describe(command="rm -rf /") == "a description, nothing runs"
-        assert _reason(_shell(SecurityPolicy(shell_command_policy=shell))(command="rm -rf /"))
+        refused = _shell(SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell))
+        assert _reason(refused(command="rm -rf /")) == "shell_command_denied"
 
     def test_the_decision_record_names_step_2_77(self, tmp_path: Path) -> None:
         log = DecisionLog(tmp_path / "decisions.jsonl")
         run = _shell(
-            SecurityPolicy(shell_command_policy=POLICY), config=AirlockConfig(decision_log=log)
+            SecurityPolicy(allowed_tools=["*"], shell_command_policy=POLICY),
+            config=AirlockConfig(decision_log=log),
         )
         run(command="rm -rf /")
         assert (log.records()[-1].details or {})["layer"] == "2.77:shell_command"

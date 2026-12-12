@@ -144,6 +144,7 @@ from agent_airlock.integrations.pydantic_ai import PydanticAIAdapter
 from agent_airlock.policy import SecurityPolicy
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     escalate_tools={"delete_file": "deletes a file"},
     approval_ledger=InMemoryApprovalLedger(),
 )

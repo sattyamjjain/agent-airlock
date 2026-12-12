@@ -68,7 +68,7 @@ def _ctx(call_id: Any = "call-1") -> AirlockContext[Any]:
 
 
 def _guarded(guard: EffectGuard | None = None, **policy: Any) -> SecurityPolicy:
-    return SecurityPolicy(effect_guard=guard or EffectGuard(), **policy)
+    return SecurityPolicy(effect_guard=guard or EffectGuard(), **{"allowed_tools": ["*"], **policy})
 
 
 def _charge(runs: list[Any], policy: Any = None, config: AirlockConfig | None = None) -> Any:
@@ -583,7 +583,9 @@ class TestBesideTheOtherGates:
         from agent_airlock import DataFlowPolicy, source
 
         fetched: list[str] = []
-        policy = SecurityPolicy(effect_guard=EffectGuard(), data_flow_policy=DataFlowPolicy())
+        policy = SecurityPolicy(
+            allowed_tools=["*"], effect_guard=EffectGuard(), data_flow_policy=DataFlowPolicy()
+        )
 
         @Airlock(policy=policy)
         @source(kind="web")

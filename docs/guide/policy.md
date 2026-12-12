@@ -44,6 +44,7 @@ Specified tools are blocked:
 
 ```python
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     denied_tools=["delete_*", "drop_*", "truncate_*"],
 )
 ```
@@ -65,6 +66,7 @@ Prevent abuse with rate limits:
 
 ```python
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     rate_limits={
         "*": "100/hour",           # Default for all tools
         "search_*": "1000/hour",   # Higher limit for searches
@@ -105,6 +107,7 @@ Restrict when tools can be called:
 
 ```python
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     time_restrictions={
         "delete_*": "09:00-17:00",  # Business hours only
         "backup_*": "02:00-05:00",  # Night maintenance window
@@ -136,7 +139,7 @@ holds no role, so it is refused too:
 ```python
 from agent_airlock import Airlock, SecurityPolicy
 
-policy = SecurityPolicy(require_agent_id=True, allowed_roles=["admin", "operator"])
+policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True, allowed_roles=["admin", "operator"])
 
 @Airlock(policy=policy)
 def delete_records(ctx, table: str) -> str:
@@ -307,7 +310,7 @@ from agent_airlock import Airlock, SecurityPolicy
 from agent_airlock.context import AirlockContext
 
 production = SecurityPolicy(allowed_tools=["read_*"])
-default = SecurityPolicy(denied_tools=["delete_*"])
+default = SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_*"])
 
 def pick(context: AirlockContext) -> SecurityPolicy:
     return production if context.workspace_id == "prod" else default

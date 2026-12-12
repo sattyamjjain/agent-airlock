@@ -632,6 +632,7 @@ def gtg_1002_defense_policy() -> SecurityPolicy:
     )
 
     return SecurityPolicy(
+        allowed_tools=["*"],
         require_agent_id=True,
         denied_tools=[
             "exec_*",
@@ -773,6 +774,7 @@ def owasp_mcp_top_10_2026_policy() -> SecurityPolicy:
     )
 
     return SecurityPolicy(
+        allowed_tools=["*"],
         require_agent_id=True,
         denied_tools=[
             # MCP05 Command injection
@@ -854,6 +856,7 @@ def eu_ai_act_article_15_policy() -> SecurityPolicy:
     )
 
     return SecurityPolicy(
+        allowed_tools=["*"],
         require_agent_id=True,
         rate_limits={"*": "500/hour"},
         capability_policy=cap_policy,
@@ -1358,10 +1361,10 @@ def openclaw_cve_2026_41349_defaults(
 
     This preset:
 
-    1. Accepts an optional base policy (or defaults to a conservative
-       template that forbids ``*config_patch*`` / ``*update_policy*``
-       / ``*mutate_policy*`` tool name patterns, which are the
-       advisory's named attack surface).
+    1. Accepts an optional base policy (or defaults to a template that
+       allows every other tool name, ``allowed_tools=["*"]``) and forbids
+       ``*config_patch*`` / ``*update_policy*`` / ``*mutate_policy*``
+       tool name patterns, which are the advisory's named attack surface.
     2. Returns a :meth:`~SecurityPolicy.freeze`-d deep copy.
     3. The hosting ``Airlock`` dispatch re-verifies the digest before
        every tool call (see ``core.py``). Any mutation of the policy
@@ -1379,7 +1382,7 @@ def openclaw_cve_2026_41349_defaults(
     Primary source:
       https://www.thehackerwire.com/vulnerability/CVE-2026-41349/
     """
-    policy = base_policy if base_policy is not None else SecurityPolicy()
+    policy = base_policy if base_policy is not None else SecurityPolicy(allowed_tools=["*"])
     # Refuse the three known attack-surface name classes unless the
     # base policy already denied them (idempotent union).
     canary_denies = {"*config_patch*", "*update_policy*", "*mutate_policy*"}
@@ -4377,7 +4380,7 @@ def strict_tier_budget_policy(
             strict_tier=STRICT_MODEL_TIER_BUDGET.strict_tier,
             tier_resolver=tier_resolver,
         )
-    return SecurityPolicy(model_tier_budget=budget)
+    return SecurityPolicy(allowed_tools=["*"], model_tier_budget=budget)
 
 
 # -----------------------------------------------------------------------------
@@ -5240,6 +5243,7 @@ def lerobot_cve_2026_25874_defaults() -> SecurityPolicy:
     from .safe_types import UnsafeDeserializationGuard
 
     return SecurityPolicy(
+        allowed_tools=["*"],
         denied_tools=list(_LEROBOT_DESERIALIZATION_DENIED_TOOLS),
         deserialization_guard=UnsafeDeserializationGuard(
             require_authenticated_transport=True,
@@ -5816,7 +5820,7 @@ def tool_arg_sink_defaults(
         "severity": "high",
         "default_action": guard.mode,
         "guard": guard,
-        "policy": SecurityPolicy(tool_arg_sink_guard=guard),
+        "policy": SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard),
         "owasp": "MCP05",
         "cwe": ("CWE-78", "CWE-829"),
         "cves": TOOL_ARG_SINK_CVES,
@@ -5918,7 +5922,7 @@ def shell_command_defaults(
         "severity": "high",
         "default_action": "deny",
         "shell_policy": shell_policy,
-        "policy": SecurityPolicy(shell_command_policy=shell_policy),
+        "policy": SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell_policy),
         "owasp": "MCP05",
         "cwe": ("CWE-78",),
         "advisory_url": "https://github.com/langchain-ai/langchain/issues/40197",
@@ -5999,7 +6003,7 @@ def argument_secret_defaults(
         "severity": "high",
         "default_action": guard.mode,
         "guard": guard,
-        "policy": SecurityPolicy(argument_secret_guard=guard),
+        "policy": SecurityPolicy(allowed_tools=["*"], argument_secret_guard=guard),
         "owasp": "MCP01",
         "cwe": ("CWE-200", "CWE-312"),
         "cves": (),
@@ -6095,7 +6099,7 @@ def reflection_sink_defaults(
         "severity": "high",
         "default_action": guard.mode,
         "guard": guard,
-        "policy": SecurityPolicy(tool_arg_sink_guard=guard),
+        "policy": SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard),
         "owasp": "MCP05",
         "cwe": ("CWE-470",),
         "cves": ("CVE-2026-119050",),

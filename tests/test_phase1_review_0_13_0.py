@@ -42,7 +42,7 @@ class TestAttachKeepsRuntimeState:
         assert attached.standing_grant_for("refund", {"order": "1"}) is None
 
     def test_a_spent_rate_limit_stays_spent(self) -> None:
-        policy = SecurityPolicy(rate_limits={"tool": "1/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"tool": "1/hour"})
 
         @Airlock(policy=policy, config=QUIET)
         def tool() -> str:
@@ -62,7 +62,7 @@ class TestShadowModeLimits:
     def test_a_delegation_chains_pq_requirement_is_not_shadowed(self) -> None:
         parent = SecurityPolicy(allowed_tools=["send"], require_pq_key_exchange=True)
 
-        @Airlock(policy=SecurityPolicy(enforcement="shadow"), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], enforcement="shadow"), config=QUIET)
         def send(text: str) -> str:
             return "sent"
 
@@ -75,6 +75,7 @@ class TestShadowModeLimits:
 
     def test_the_sandbox_requirement_is_not_shadowed(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             capability_policy=CapabilityPolicy(granted=Capability.PROCESS_SHELL),
             enforcement="shadow",
         )
@@ -92,7 +93,7 @@ class TestShadowModeLimits:
             filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]),
         )
 
-        @Airlock(policy=SecurityPolicy(enforcement="shadow"), config=config)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], enforcement="shadow"), config=config)
         def read(path: str) -> str:
             return "read"
 
@@ -108,6 +109,7 @@ class TestShadowModeLimits:
 
         audit = tmp_path / "audit.jsonl"
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             guards=(GuardBinding(Deny("a"), id="a"), GuardBinding(Deny("b"), id="b")),
             enforcement="shadow",
         )
@@ -257,7 +259,7 @@ class TestSecondReview:
             "secret": {"argument_secret_guard": ArgumentSecretGuard()},
             "guard": {"guards": (EvalRCEGuard(),)},
         }[gate]
-        policy = SecurityPolicy(enforcement="shadow", **fields)
+        policy = SecurityPolicy(allowed_tools=["*"], enforcement="shadow", **fields)
 
         @Airlock(policy=policy, config=QUIET)
         def tool(data: Any) -> str:
@@ -314,7 +316,10 @@ class TestSecondReview:
             enable_audit_log=False, on_blocked=lambda name, why, info: heard.append(info)
         )
 
-        @Airlock(policy=SecurityPolicy(guards=(GuardBinding(Broken(), id="b"),)), config=config)
+        @Airlock(
+            policy=SecurityPolicy(allowed_tools=["*"], guards=(GuardBinding(Broken(), id="b"),)),
+            config=config,
+        )
         def tool() -> str:
             return "ran"
 
@@ -346,7 +351,9 @@ class TestSecondReview:
             assert heard == ["lookup_denied"], "the inner refusal waited for the outer call"
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
-        policy = SecurityPolicy(escalate_tools={"pay": "review"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "review"}, approver=approver
+        )
 
         @Airlock(policy=policy, config=config)
         def pay() -> str:
@@ -358,7 +365,7 @@ class TestSecondReview:
     def test_every_string_reads_nested_and_refuses_unreadable(self) -> None:
         from agent_airlock.policy_presets import mobile_mcp_intent_guard_2026_05
 
-        policy = mobile_mcp_intent_guard_2026_05().attach(SecurityPolicy())
+        policy = mobile_mcp_intent_guard_2026_05().attach(SecurityPolicy(allowed_tools=["*"]))
 
         @Airlock(policy=policy, config=QUIET)
         def mobile_open_url(urls: list[str]) -> str:
@@ -405,7 +412,8 @@ class TestSecondReview:
         guard = SequenceGuard(mode="declared", action="warn", dag={ENTRY_SENTINEL: {"other"}})
 
         @Airlock(
-            policy=SecurityPolicy(sequence_guard=guard), config=AirlockConfig(audit_log_path=audit)
+            policy=SecurityPolicy(allowed_tools=["*"], sequence_guard=guard),
+            config=AirlockConfig(audit_log_path=audit),
         )
         def tool() -> str:
             return "ran"

@@ -23,7 +23,9 @@ DOCKER = HOSTS["docker-mcp"]
 
 
 def _engine(tmp_path: Path, policy: SecurityPolicy | None = None) -> DecisionEngine:
-    return DecisionEngine(policy or SecurityPolicy(), state_dir=tmp_path / "state")
+    return DecisionEngine(
+        policy or SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "state"
+    )
 
 
 def _docker(tool: str, arguments: Any, *, key: str = "Params") -> dict[str, Any]:
@@ -104,7 +106,9 @@ class TestDockerMcpGateway:
 
         root = tmp_path / "srv"
         config = AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[root]))
-        engine = DecisionEngine(SecurityPolicy(), config=config, state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=config, state_dir=tmp_path / "s"
+        )
         PinStore(engine.state_dir).approve(
             "docker-mcp:read_file", {"type": "object", "properties": {"path": {"type": "string"}}}
         )
@@ -136,7 +140,9 @@ class TestDockerMcpGateway:
 
         root = tmp_path / "srv"
         config = AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[root]))
-        engine = DecisionEngine(SecurityPolicy(), config=config, state_dir=tmp_path / "s")
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), config=config, state_dir=tmp_path / "s"
+        )
         PinStore(engine.state_dir).approve(
             "docker-mcp:read_file", {"type": "object", "properties": {"path": {"type": "string"}}}
         )
@@ -269,7 +275,8 @@ class TestSilentFailures:
         from agent_airlock import AirlockConfig
 
         return DecisionEngine(
-            SecurityPolicy(), config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
             state_dir=tmp_path / "s",
         )  # fmt: skip
 

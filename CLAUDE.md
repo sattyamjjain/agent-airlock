@@ -10,8 +10,9 @@ is argument validation at the call boundary; every other layer wraps it. Since 0
 same decision also runs in front of calls Airlock does not own ("doors": `airlock serve`,
 `airlock check`, coding-agent hooks; `src/agent_airlock/doors/`). Output sanitising,
 the audit log and (since 0.10.36, as `warn`) the startup-hook check are on by default
-(`AirlockConfig` defaults); the rest is opt-in (`SecurityPolicy(default_deny=True)` makes an
-empty allowlist deny every tool).
+(`AirlockConfig` defaults); the rest is opt-in. A `SecurityPolicy` is opt-in too, but since
+0.20.0 its empty allowlist denies every tool (`default_deny` is `True` by default;
+`allowed_tools=["*"]` allows all, `default_deny=False` restores the old reading).
 
 **The installed core is Pydantic-only**; everything else,
 structlog included, is an extra (`src/agent_airlock/_log.py` falls back to a stdlib shim).

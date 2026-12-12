@@ -128,7 +128,7 @@ def _run(script: Script, airlock: AirlockToolHooks, tools: list[Any] | None = No
 
 class TestTheHooks:
     def test_each_hook_registers_only_at_its_own_point(self, tmp_path: Path) -> None:
-        airlock = AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         with pytest.raises(ValueError, match="before_tool"):
             Agent(
                 chat_generator=MockChatGenerator(responses="done"),
@@ -166,26 +166,30 @@ class TestTheHooks:
         """Haystack hands a tool the model's arguments as they are: ``"2"`` would reach an
         ``int`` parameter as a string. The tool's schema says integer, so it is refused."""
         script = Script([("lookup", {"city": "Pune", "limit": "2"})])
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path)))
+        _run(
+            script, AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
+        )
         assert RAN == []
         assert script.text().startswith("AIRLOCK_BLOCK")
 
     def test_a_ghost_argument_is_stripped_before_the_tool_runs(self, tmp_path: Path) -> None:
         script = Script([("lookup", {"city": "Pune", "admin": True})])
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path)))
+        _run(
+            script, AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
+        )
         assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 3}]
 
     def test_a_ghost_argument_is_refused_under_block(self, tmp_path: Path) -> None:
         script = Script([("lookup", {"city": "Pune", "admin": True})])
         config = _config(tmp_path, unknown_args=UnknownArgsMode.BLOCK)
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=config))
+        _run(script, AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert RAN == []
         assert script.text().startswith("AIRLOCK_BLOCK")
 
     def test_a_path_outside_the_roots_is_refused(self, tmp_path: Path) -> None:
         script = Script([("read_file", {"path": "/etc/passwd"})])
         config = _config(tmp_path, filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=config))
+        _run(script, AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert RAN == []
 
     def test_arguments_the_gates_changed_reach_the_tool(
@@ -195,7 +199,7 @@ class TestTheHooks:
         policy = FilesystemPolicy(allowed_roots=[tmp_path], bind_resolved_paths=True)
         script = Script([("read_file", {"path": "notes.txt"})])
         config = _config(tmp_path, filesystem_policy=policy)
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=config))
+        _run(script, AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert [ran["tool"] for ran in RAN] == ["read_file"]
         assert RAN[0]["path"] == str(tmp_path.resolve() / "notes.txt")
 
@@ -215,14 +219,18 @@ class TestTheHooks:
             chat_generator=MockChatGenerator(response_fn=script),
             tools=[searcher],
             state_schema={"repository": {"type": str}},
-            hooks=AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path)).hooks(),
+            hooks=AirlockToolHooks(
+                SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+            ).hooks(),
         )
         agent.run(messages=[ChatMessage.from_user("go")], repository="team/repo")
         assert RAN == [{"tool": "search", "query": "auth", "repo": "team/repo"}]
 
     def test_an_unknown_tool_is_refused_and_audited(self, tmp_path: Path) -> None:
         script = Script([("delete_everything", {})])
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path)))
+        _run(
+            script, AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
+        )
         assert script.text().startswith("AIRLOCK_BLOCK")
         records = list(iter_audit_records(tmp_path / "audit.json"))
         assert [(r["tool_name"], r["blocked"]) for r in records] == [("delete_everything", True)]
@@ -234,12 +242,18 @@ class TestTheHooks:
         _run(script, AirlockToolHooks(policy, config=_config(tmp_path)), tools=[greet])
         assert RAN == []
         script = Script([("greet", {"name": "Asha"})])
-        _run(script, AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path)), tools=[greet])
+        _run(
+            script,
+            AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)),
+            tools=[greet],
+        )
         assert RAN == [{"tool": "greet", "name": "Asha"}]
 
     def test_an_escalation_with_no_approver_is_refused(self, tmp_path: Path) -> None:
         script = Script([("lookup", {"city": "Pune"})])
-        policy = SecurityPolicy(escalate_tools={"lookup": "looks up customer data"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"lookup": "looks up customer data"}
+        )
         _run(script, AirlockToolHooks(policy, config=_config(tmp_path)))
         assert RAN == []
         assert "no approver" in script.text().lower()
@@ -254,7 +268,9 @@ class TestTheHooks:
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
         script = Script([("lookup", {"city": "Pune"})])
-        policy = SecurityPolicy(escalate_tools={"lookup": "customer data"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"lookup": "customer data"}, approver=approver
+        )
         agent = _agent(script, AirlockToolHooks(policy, config=_config(tmp_path)))
         asyncio.run(agent.run_async(messages=[ChatMessage.from_user("go")]))
         assert RAN and threads and threads[0] != threading.main_thread().name
@@ -267,7 +283,7 @@ class TestTheHooks:
         assert RAN == []
 
     def test_the_hooks_are_not_serialized(self, tmp_path: Path) -> None:
-        airlock = AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         agent = Agent(
             chat_generator=MockChatGenerator(responses="done"), tools=[lookup],
             hooks=airlock.hooks(),
@@ -310,7 +326,9 @@ class TestOrder:
 
 class TestResults:
     def _after(self, tmp_path: Path, **config: Any) -> Any:
-        return AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path, **config)).after_tool
+        return AirlockToolHooks(
+            SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path, **config)
+        ).after_tool
 
     def _state(self, result: Any) -> State:
         call = ToolCall(tool_name="t", arguments={}, id="c1")
@@ -352,7 +370,9 @@ class TestResults:
 class TestFailClosed:
     def test_a_result_of_another_shape_is_masked_as_airlock_masks_it(self, tmp_path: Path) -> None:
         state = TestResults()._state({"owner": "bob@example.com"})
-        AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path)).after_tool.run(state)
+        AirlockToolHooks(
+            SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+        ).after_tool.run(state)
         result = state.data["messages"][-1].tool_call_result
         assert "bob@example.com" not in str(result.result)
 
@@ -363,7 +383,7 @@ class TestFailClosed:
 
         config = _config(tmp_path, withhold_unmaskable_output=True)
         state = TestResults()._state(Report())
-        AirlockToolHooks(SecurityPolicy(), config=config).after_tool.run(state)
+        AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=config).after_tool.run(state)
         result = state.data["messages"][-1].tool_call_result
         assert result.error is True and result.result.startswith("AIRLOCK_BLOCK")
         assert "bob@example.com" not in result.result
@@ -371,14 +391,16 @@ class TestFailClosed:
         assert [(r["blocked"], r["block_reason"]) for r in records] == [(True, "output_unreadable")]
 
     def test_the_hooks_are_not_deserialized(self, tmp_path: Path) -> None:
-        airlock = AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         with pytest.raises(AirlockError, match="not deserialized"):
             type(airlock.before_tool).from_dict({})
 
 
 class TestIdentity:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
-        airlock = AirlockToolHooks(SecurityPolicy(require_agent_id=True), config=_config(tmp_path))
+        airlock = AirlockToolHooks(
+            SecurityPolicy(allowed_tools=["*"], require_agent_id=True), config=_config(tmp_path)
+        )
         _run(Script([("lookup", {"city": "Pune"})]), airlock)
         assert RAN == []
         with AirlockContext(agent_id="planner"):
@@ -392,7 +414,7 @@ class TestMissingHaystack:
     ) -> None:
         monkeypatch.setitem(sys.modules, "haystack.dataclasses", None)
         with pytest.raises(HaystackMissingError, match=r"agent-airlock\[haystack\]"):
-            AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path))
+            AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
 
 
 class TestAMessageWithSeveralResults:
@@ -400,7 +422,7 @@ class TestAMessageWithSeveralResults:
         """0.18.0 review: a tool message holding several results passed on unmasked."""
         from haystack.dataclasses import ChatMessage, ToolCall, ToolCallResult
 
-        hooks = AirlockToolHooks(SecurityPolicy(), config=_config(tmp_path))
+        hooks = AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         call = ToolCall(tool_name="lookup", arguments={"city": "Pune"})
         secret = "AKIAIOSFODNN7EXAMPLQ"
         message = ChatMessage.from_tool(secret, call)

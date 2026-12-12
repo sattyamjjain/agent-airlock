@@ -101,7 +101,12 @@ def _unique(patterns: Sequence[str]) -> list[str]:
 
 
 def _admits_every_tool(policy: SecurityPolicy) -> bool:
-    return not policy.allowed_tools and not policy.default_deny
+    """An empty allowlist under ``default_deny=False``, or a ``"*"`` pattern (which
+    ``fnmatch`` matches against every name). Since 0.20.0 ``STRICT_POLICY`` and the
+    guard-carrying presets say ``["*"]`` where they used to leave the allowlist empty."""
+    if not policy.allowed_tools:
+        return not policy.default_deny
+    return "*" in policy.allowed_tools
 
 
 def _intersect(parent: SecurityPolicy, requested: Sequence[str]) -> list[str]:

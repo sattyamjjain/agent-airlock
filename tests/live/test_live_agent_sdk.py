@@ -62,7 +62,7 @@ def _notes_server(sdk: Any, calls: list[str]) -> Any:
         calls.append("delete_note")
         return {"content": [{"type": "text", "text": "Deleted."}]}
 
-    policy = SecurityPolicy(denied_tools=["delete_note"])
+    policy = SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_note"])
     return sdk.create_sdk_mcp_server(
         "notes", tools=wrap_tools([read_note, delete_note], policy=policy)
     )

@@ -131,6 +131,7 @@ config = AirlockConfig(
 )
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     rate_limits={"search_*": "100/hour"},
 )
 

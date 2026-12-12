@@ -65,7 +65,9 @@ def run_sql(sql: str) -> str: ...
 | `[[guards]]` | `preset` (a registered preset, with `args`) or `ref` (a call guard), plus `tools`, `mode` and, for a ref, `id` ([Call guards](guards.md)) |
 | `[airlock]` | an `AirlockConfig`, read as `AirlockConfig.from_toml` reads its `[airlock]` table |
 
-Fields left out keep `SecurityPolicy`'s defaults. A test holds every public
+Fields left out keep `SecurityPolicy`'s defaults. Since 0.20.0 that includes
+`default_deny = true`: a file with no `allowed_tools` refuses every tool, so name the tools
+(`allowed_tools = ["*"]` allows every one) or set `default_deny = false`. A test holds every public
 `SecurityPolicy` field to a spelling, so a field added later cannot be missing here.
 
 ## Values

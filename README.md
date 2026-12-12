@@ -130,7 +130,7 @@ from agent_airlock import Airlock, SecurityPolicy, ToolArgSinkGuard
 guard = ToolArgSinkGuard(shell_args={"repo"}, installer_args={"version"})
 
 
-@Airlock(policy=SecurityPolicy(tool_arg_sink_guard=guard))
+@Airlock(policy=SecurityPolicy(allowed_tools=["check_issue"], tool_arg_sink_guard=guard))
 def check_issue(repo: str, version: str = "1.4.4") -> str:
     return f"checked {repo}"
 ```
@@ -190,8 +190,8 @@ that airlock blocks (row 6 above).
 - Prompt injection is not detected, only contained ([limits](docs/security/limits.md)).
 - Airlock checks a call before it runs and cannot undo one that ran. It ships no
   approval channel; you wire one to Slack, a ticket queue or a prompt.
-- By default an empty allowlist allows every tool
-  ([policy API](docs/api/policy.md#check-order)).
+- `@Airlock` without a policy checks no tool name; with one, an empty allowlist refuses
+  every tool ([policy API](docs/api/policy.md#check-order)).
 - `EffectGuard` cannot tell a lost response from a crash partway through, so only a
   reversible tool runs again ([guide](docs/guide/effect-guard.md#what-it-does-not-do)).
 - A ledger approval binds to the tool and argument digest, not an agent

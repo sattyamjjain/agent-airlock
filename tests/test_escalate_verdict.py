@@ -54,7 +54,9 @@ class TestEscalationWithNoApproverBlocks:
 
     def test_no_approver_blocks_the_call(self) -> None:
         """The whole feature in one assertion: escalate with no approver → blocked."""
-        policy = SecurityPolicy(escalate_tools={"transfer_funds": "over threshold"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"transfer_funds": "over threshold"}
+        )
 
         @Airlock(policy=policy)
         def transfer_funds(amount: int) -> str:
@@ -69,7 +71,9 @@ class TestEscalationWithNoApproverBlocks:
     def test_the_tool_body_never_executes(self) -> None:
         """Stronger than checking the return value: prove no side effect happened."""
         calls: list[int] = []
-        policy = SecurityPolicy(escalate_tools={"charge_card": "needs a human"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"charge_card": "needs a human"}
+        )
 
         @Airlock(policy=policy)
         def charge_card(amount: int) -> str:
@@ -88,7 +92,9 @@ class TestEscalationWithNoApproverBlocks:
         a working control. Collapsing them into one reason makes the missing approver
         invisible, which is how a policy quietly escalates into a void for months.
         """
-        policy = SecurityPolicy(escalate_tools={"deploy_prod": "prod is gated"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"deploy_prod": "prod is gated"}
+        )
 
         @Airlock(policy=policy)
         def deploy_prod() -> str:
@@ -107,7 +113,8 @@ class TestEscalationWithNoApproverBlocks:
         """
         seen: list[dict[str, object]] = []
         policy = SecurityPolicy(
-            escalate_tools={"wire_*": "wires always need a second pair of eyes"}
+            allowed_tools=["*"],
+            escalate_tools={"wire_*": "wires always need a second pair of eyes"},
         )
 
         @Airlock(
@@ -138,7 +145,7 @@ class TestEscalationIsDistinguishableFromAllowAndDeny:
         assert not isinstance(excinfo.value, PolicyEscalation)
 
     def test_escalate_raises_policy_escalation(self) -> None:
-        policy = SecurityPolicy(escalate_tools={"refund": "over limit"})
+        policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"refund": "over limit"})
         with pytest.raises(PolicyEscalation) as excinfo:
             policy.check("refund")
         assert excinfo.value.rule == "refund"
@@ -155,7 +162,7 @@ class TestEscalationIsDistinguishableFromAllowAndDeny:
         """
         assert issubclass(PolicyEscalation, PolicyViolation)
 
-        policy = SecurityPolicy(escalate_tools={"t": "r"})
+        policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"t": "r"})
         caught = False
         try:
             policy.check("t")
@@ -178,7 +185,9 @@ class TestApproverPathRoutesThroughTheExistingPrimitive:
             )
 
         self.seen: list[OversightRequest] = []
-        return SecurityPolicy(escalate_tools={"refund_*": "refunds over 500"}, approver=approver)
+        return SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"refund_*": "refunds over 500"}, approver=approver
+        )
 
     def test_grant_lets_the_call_through(self) -> None:
         policy = self._policy(OversightVerdict.GRANT)
@@ -234,7 +243,9 @@ class TestApproverPathRoutesThroughTheExistingPrimitive:
         def exploding(request: OversightRequest) -> OversightResponse:
             raise RuntimeError("slack is down")
 
-        policy = SecurityPolicy(escalate_tools={"pay": "needs sign-off"}, approver=exploding)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "needs sign-off"}, approver=exploding
+        )
 
         @Airlock(policy=policy)
         def pay() -> str:
@@ -257,7 +268,9 @@ class TestApproverPathRoutesThroughTheExistingPrimitive:
                 detail="looks fine to me",
             )
 
-        policy = SecurityPolicy(escalate_tools={"pay": "needs sign-off"}, approver=wrong_id)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "needs sign-off"}, approver=wrong_id
+        )
 
         @Airlock(policy=policy)
         def pay() -> str:
@@ -270,7 +283,9 @@ class TestApproverPathRoutesThroughTheExistingPrimitive:
     def test_bundled_recorded_approver_composes(self) -> None:
         """The v0.8.4 test helper works unchanged against the new seam."""
         approver = InProcessRecordedApprover(decisions={"deploy": OversightVerdict.GRANT})
-        policy = SecurityPolicy(escalate_tools={"deploy": "prod"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"deploy": "prod"}, approver=approver
+        )
 
         @Airlock(policy=policy)
         def deploy() -> str:
@@ -282,7 +297,9 @@ class TestApproverPathRoutesThroughTheExistingPrimitive:
     def test_unknown_tool_defaults_to_timeout_and_blocks(self) -> None:
         """`InProcessRecordedApprover` defaults unknown tools to TIMEOUT — so this blocks."""
         approver = InProcessRecordedApprover(decisions={})
-        policy = SecurityPolicy(escalate_tools={"deploy": "prod"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"deploy": "prod"}, approver=approver
+        )
 
         @Airlock(policy=policy)
         def deploy() -> str:

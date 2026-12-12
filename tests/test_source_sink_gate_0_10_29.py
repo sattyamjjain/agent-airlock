@@ -36,7 +36,7 @@ from agent_airlock.policy import PolicyMutationError
 
 
 def _gated(**flow: Any) -> SecurityPolicy:
-    return SecurityPolicy(data_flow_policy=DataFlowPolicy(**flow))
+    return SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy(**flow))
 
 
 def _refusal(result: Any) -> str | None:
@@ -109,7 +109,9 @@ class TestSourceThenSink:
             return OversightResponse(request_id=request.request_id, verdict=verdict)
 
         policy = SecurityPolicy(
-            data_flow_policy=DataFlowPolicy(on_sink_after_source="escalate"), approver=approver
+            allowed_tools=["*"],
+            data_flow_policy=DataFlowPolicy(on_sink_after_source="escalate"),
+            approver=approver,
         )
         send = _sender(policy)
         with AirlockContext(agent_id="a"):

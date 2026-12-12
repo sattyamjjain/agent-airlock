@@ -73,7 +73,7 @@ class TestAmplificationLedgers:
         assert [e["session_key"] for e in logs.events("amplification_ledger_evicted")] == ["b"]
 
     def test_the_bound_holds_on_the_call_path(self) -> None:
-        policy = SecurityPolicy(amplification_budget=_budget(max_sessions=3))
+        policy = SecurityPolicy(allowed_tools=["*"], amplification_budget=_budget(max_sessions=3))
 
         @Airlock(policy=policy)
         def search(query: str) -> str:

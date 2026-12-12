@@ -220,7 +220,9 @@ class TestAcs:
     def test_a_changed_value_is_a_modify(self, tmp_path: Path) -> None:
         from agent_airlock.argument_secret_guard import ArgumentSecretGuard
 
-        policy = SecurityPolicy(argument_secret_guard=ArgumentSecretGuard(mode="mask"))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard(mode="mask")
+        )
         server = DoorServer(
             DecisionEngine(policy, state_dir=tmp_path), ServeOptions(port=0, tokens={TOKEN: "a"})
         )

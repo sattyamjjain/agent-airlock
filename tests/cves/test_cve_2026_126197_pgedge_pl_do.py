@@ -85,7 +85,10 @@ class TestTheTagBreaksTheBlock:
 
 
 def _tool(**policy: Any) -> Any:
-    @Airlock(policy=SecurityPolicy(**policy), config=AirlockConfig(enable_audit_log=False))
+    @Airlock(
+        policy=SecurityPolicy(**{"allowed_tools": ["*"], **policy}),
+        config=AirlockConfig(enable_audit_log=False),
+    )
     def custom_report(name: str = "", filters: dict[str, Any] | None = None) -> str:
         return "ran"
 

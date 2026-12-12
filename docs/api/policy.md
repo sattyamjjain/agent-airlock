@@ -23,9 +23,9 @@ Generated from the source at build time, so it cannot drift from the code.
 
 | Attribute | Type | Description |
 |-----------|------|-------------|
-| `allowed_tools` | `list[str]` | Allowlist of tool patterns. Empty allows every tool not denied. A value that is not a list or tuple of str (`None`, a bare string) raises `TypeError` |
+| `allowed_tools` | `list[str]` | Allowlist of tool patterns. Empty refuses every tool (since 0.20.0) unless `default_deny=False`; `["*"]` allows every tool not denied. A value that is not a list or tuple of str (`None`, a bare string) raises `TypeError` |
 | `denied_tools` | `list[str]` | Denylist of tool patterns. Takes precedence over the allowlist. Same type check |
-| `default_deny` | `bool` | With `True`, an empty allowlist denies every tool, refused as `empty_allowlist` and logged as `policy_indeterminate` |
+| `default_deny` | `bool` | `True` by default since 0.20.0: an empty allowlist denies every tool, refused as `empty_allowlist` and logged as `policy_indeterminate`. `False` is the older reading: an empty allowlist allows every tool not denied |
 | `rate_limits` | `dict[str, str]` | Rate limits per tool pattern (`"100/hour"`). The most specific pattern applies, or every matching one under `rate_limit_mode="all"`. A call refused after it took its token (by a later gate or the approver), or replayed by an effect guard, gives the token back |
 | `rate_limit_mode` | `str` | `"most_specific"` (default) or `"all"`: with `{"*": "3/hour", "search_*": "100/hour"}`, `"all"` admits 3 searches an hour, the default 100. Under `"all"` a call takes a token from every matching bucket or from none |
 | `rate_limit_scope` | `str` | `"policy"` (default): one bucket per pattern for every agent the policy serves. `"agent"`: one per pattern per agent id, and one shared bucket for calls with none |
@@ -77,18 +77,21 @@ the call:
 
 1. Agent identity (`require_agent_id`, `allowed_roles`)
 2. The deny list (`denied_tools`), which wins over the allowlist
-3. The allowlist (`allowed_tools`), or the default when it is empty
+3. The allowlist (`allowed_tools`); an empty one refuses every tool unless
+   `default_deny=False`
 4. The time window (`time_restrictions`)
 5. The rate limit (`rate_limits`)
 6. Escalation (`escalate_tools`), last, so a denied tool is never softened into "ask a
    human"
 
-**An empty allowlist.** With the default `default_deny=False`, an empty `allowed_tools`
-allows every tool that is not denied, and the policy warns once (a `FutureWarning`, since
-0.10.29) that it does: the default changes in a future minor release. Say what you mean:
-`allowed_tools=["*"]` allows every tool and stays quiet, and `default_deny=True` makes the
-empty allowlist deny every tool. `STRICT_POLICY` does not restrict tool names: it has no
-allowlist, so it requires an identity and limits rates but admits any tool.
+**An empty allowlist.** Since 0.20.0 an empty `allowed_tools` refuses every tool
+(`default_deny` is `True` by default), so a policy names the tools it allows. Until 0.20.0 it
+allowed every tool that was not denied, and from 0.10.29 the policy warned once (a
+`FutureWarning`) that the default would change; the warning went with the change. To allow
+every tool, say so: `allowed_tools=["*"]`. To keep the older reading, set
+`default_deny=False`. `STRICT_POLICY` does not restrict tool names: its allowlist is
+`["*"]`, so it requires an identity and limits rates but admits any tool. With no policy at
+all, `@Airlock()` checks no tool name.
 
 **Rate limits.** Only the most specific matching pattern applies, so a `"*"` ceiling stops
 applying to a tool that has its own pattern: with `{"*": "3/hour", "search_*": "100/hour"}`,
@@ -133,7 +136,7 @@ from agent_airlock import PERMISSIVE_POLICY
 ```
 
 `SecurityPolicy(allowed_tools=["*"])`: allows every tool, with no rate limit. Until 0.10.29
-it was an empty `SecurityPolicy()`, which allows the same tools but now warns.
+it was an empty `SecurityPolicy()`, which since 0.20.0 refuses every tool.
 
 ### STRICT_POLICY
 
@@ -143,8 +146,9 @@ from agent_airlock import STRICT_POLICY
 
 Requires an agent identity, limits every tool to 100 calls an hour, and applies a
 capability policy that grants `FILESYSTEM_READ`, `NETWORK_HTTPS` and `DATABASE_READ` and
-denies `PROCESS_SHELL` and `FILESYSTEM_DELETE`. It also turns on trace redaction. It has
-no allowlist, so it does not restrict which tools run.
+denies `PROCESS_SHELL` and `FILESYSTEM_DELETE`. It also turns on trace redaction. Its
+allowlist is `["*"]` (since 0.20.0; before, it had none), so it does not restrict which
+tools run. `STRICT_POLICY.narrow(allowed_tools=[...])` limits them.
 
 ### READ_ONLY_POLICY
 
@@ -162,7 +166,7 @@ from agent_airlock import BUSINESS_HOURS_POLICY
 ```
 
 Restricts `delete_*`, `drop_*` and `*_production` to 09:00-17:00. Other tools are not
-restricted.
+restricted: its allowlist is `["*"]` (since 0.20.0).
 
 ## RateLimit
 
@@ -258,7 +262,7 @@ from agent_airlock import Airlock, SecurityPolicy
 from agent_airlock.context import AirlockContext
 
 production = SecurityPolicy(allowed_tools=["read_*"])
-default = SecurityPolicy(denied_tools=["delete_*"])
+default = SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_*"])
 
 def pick(context: AirlockContext) -> SecurityPolicy:
     return production if context.workspace_id == "prod" else default

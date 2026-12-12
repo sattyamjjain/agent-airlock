@@ -32,7 +32,7 @@ async def greet(args):
     return {"content": [{"type": "text", "text": f"Hello, {args['name']}!"}]}
 
 
-policy = SecurityPolicy(rate_limits={"*": "100/hour"})
+policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "100/hour"})
 server = create_sdk_mcp_server("tools", tools=wrap_tools([greet], policy=policy))
 options = ClaudeAgentOptions(
     mcp_servers={"tools": server},

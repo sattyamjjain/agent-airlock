@@ -83,7 +83,9 @@ class TestTheGuardOnTheCallPath:
     def test_a_finding_is_refused_naming_the_argument_and_kind_never_the_value(self) -> None:
         stored: list[str] = []
 
-        @Airlock(policy=SecurityPolicy(argument_secret_guard=ArgumentSecretGuard()))
+        @Airlock(
+            policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard())
+        )
         def add_memories(fact: str) -> str:
             stored.append(fact)
             return "stored"
@@ -99,7 +101,9 @@ class TestTheGuardOnTheCallPath:
         assert stored == []
 
     def test_a_nested_value_is_screened_by_its_place(self) -> None:
-        @Airlock(policy=SecurityPolicy(argument_secret_guard=ArgumentSecretGuard()))
+        @Airlock(
+            policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard())
+        )
         def save_profile(profile: dict[str, Any]) -> str:
             return "saved"
 
@@ -108,7 +112,9 @@ class TestTheGuardOnTheCallPath:
         assert result["metadata"]["kinds"] == ["email"]
 
     def test_a_mapping_key_is_screened_and_named_by_its_argument(self) -> None:
-        @Airlock(policy=SecurityPolicy(argument_secret_guard=ArgumentSecretGuard()))
+        @Airlock(
+            policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard())
+        )
         def save_profile(profile: dict[str, Any]) -> str:
             return "saved"
 
@@ -143,7 +149,7 @@ class TestMaskMode:
     def _tool(self, received: list[Any]) -> Any:
         guard = ArgumentSecretGuard(mode="mask")
 
-        @Airlock(policy=SecurityPolicy(argument_secret_guard=guard))
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=guard))
         def add_memories(fact: str, tags: list[str] | None = None) -> str:
             received.append(fact)
             return "stored"
@@ -172,6 +178,7 @@ class TestMaskModeBesideAnApproval:
 
     def _tool(self, received: list[Any], approver: Any, config: AirlockConfig | None = None) -> Any:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             argument_secret_guard=ArgumentSecretGuard(mode="mask"),
             escalate_tools={"add_memories": "writes long-term memory"},
             approver=approver,

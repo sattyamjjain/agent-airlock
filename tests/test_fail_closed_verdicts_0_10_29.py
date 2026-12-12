@@ -83,6 +83,7 @@ def _gated(approver: Any, *, timeout: float = 300.0) -> tuple[Callable[[], Any],
     """A tool under an escalating policy, and the list its body appends to when it runs."""
     ran: list[str] = []
     policy = SecurityPolicy(
+        allowed_tools=["*"],
         escalate_tools={"pay": "money moves"},
         approver=approver,
         escalation_timeout_seconds=timeout,
@@ -183,6 +184,7 @@ class TestApproverTimeout:
     def test_async_refuses_at_the_deadline_and_ignores_the_late_grant(self) -> None:
         ran: list[str] = []
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             escalate_tools={"pay": "money"},
             approver=self._late(0.6),
             escalation_timeout_seconds=0.2,
@@ -217,7 +219,9 @@ class TestAsyncPathDoesNotBlockTheLoop:
             time.sleep(0.3)
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
-        policy = SecurityPolicy(escalate_tools={"pay": "money"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "money"}, approver=approver
+        )
 
         @Airlock(policy=policy)
         async def pay() -> str:
@@ -248,7 +252,11 @@ class TestAsyncPathDoesNotBlockTheLoop:
             await asyncio.sleep(0)
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
-        @Airlock(policy=SecurityPolicy(escalate_tools={"pay": "money"}, approver=approver))
+        @Airlock(
+            policy=SecurityPolicy(
+                allowed_tools=["*"], escalate_tools={"pay": "money"}, approver=approver
+            )
+        )
         async def pay() -> str:
             return "paid"
 

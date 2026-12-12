@@ -178,7 +178,7 @@ class TestTheAmbientIdentityIsRecorded:
             seen.append((context.agent_id, list(context.roles), context.workspace_id))
             from agent_airlock import SecurityPolicy
 
-            return SecurityPolicy()
+            return SecurityPolicy(allowed_tools=["*"])
 
         @Airlock(policy=pick)
         def tool() -> str:

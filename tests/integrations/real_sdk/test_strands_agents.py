@@ -143,19 +143,25 @@ class TestDecisions:
     def test_a_ghost_argument_is_stripped_by_default(self, tmp_path: Path) -> None:
         """The default ``unknown_args`` strips it: the call runs without the key."""
         model = ScriptedModel([("lookup", {"city": "Pune", "admin": True})])
-        _agent(model, AirlockStrandsHooks(SecurityPolicy(), config=_config(tmp_path)))("go")
+        _agent(
+            model,
+            AirlockStrandsHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)),
+        )("go")
         assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 3}]
 
     def test_a_path_outside_the_roots_is_refused(self, tmp_path: Path) -> None:
         model = ScriptedModel([("read_file", {"path": "/etc/passwd"})])
         config = _config(tmp_path, filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
-        _agent(model, AirlockStrandsHooks(SecurityPolicy(), config=config))("go")
+        _agent(model, AirlockStrandsHooks(SecurityPolicy(allowed_tools=["*"]), config=config))("go")
         assert RAN == []
         assert "AIRLOCK_BLOCK" in _text(model.results[0])
 
     def test_the_audit_log_stays_where_the_config_says(self, tmp_path: Path) -> None:
         model = ScriptedModel([("lookup", {"city": "Pune"})])
-        _agent(model, AirlockStrandsHooks(SecurityPolicy(), config=_config(tmp_path)))("go")
+        _agent(
+            model,
+            AirlockStrandsHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)),
+        )("go")
         records = list(iter_audit_records(tmp_path / "audit.json"))
         assert [r["tool_name"] for r in records] == ["lookup"]
 
@@ -163,7 +169,7 @@ class TestDecisions:
 class TestIdentityAndRuns:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
         model = ScriptedModel([("lookup", {"city": "Pune"})])
-        policy = SecurityPolicy(require_agent_id=True)
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
         hooks = AirlockStrandsHooks(policy, config=_config(tmp_path))
         _agent(model, hooks)("go")
         assert RAN == []  # no identity: refused
@@ -174,7 +180,7 @@ class TestIdentityAndRuns:
 
     def test_each_invocation_is_one_run(self, tmp_path: Path) -> None:
         seen: list[str | None] = []
-        policy = SecurityPolicy()
+        policy = SecurityPolicy(allowed_tools=["*"])
         original = policy.reset_run
         policy.reset_run = lambda key: (seen.append(key), original(key))  # type: ignore[method-assign]
         model = ScriptedModel([("lookup", {"city": "Pune"})])
@@ -188,7 +194,7 @@ class TestResults:
     def test_mcp_structured_content_and_metadata_are_masked(self, tmp_path: Path) -> None:
         from types import SimpleNamespace
 
-        hooks = AirlockStrandsHooks(SecurityPolicy(), config=_config(tmp_path))
+        hooks = AirlockStrandsHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         event = SimpleNamespace(
             cancel_message=None,
             agent=object(),
@@ -208,7 +214,9 @@ class TestResults:
 
 class TestApprovals:
     def _escalating(self) -> SecurityPolicy:
-        return SecurityPolicy(escalate_tools={"lookup": "looks up customer data"})
+        return SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"lookup": "looks up customer data"}
+        )
 
     def test_an_escalation_with_no_approver_is_refused(self, tmp_path: Path) -> None:
         model = ScriptedModel([("lookup", {"city": "Pune"})])

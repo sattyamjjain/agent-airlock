@@ -65,29 +65,33 @@ class TestTheDecorator:
 
 class TestFreeText:
     def test_free_text_passes_the_shell_screen(self) -> None:
-        policy = SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(screen_all_str_args=True))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(screen_all_str_args=True)
+        )
         assert _write_tool(policy)(file_path=str(ROOT / "a.txt"), content=CONTENT) == "wrote"
 
     def test_free_text_is_not_a_path_or_url(self) -> None:
         config = _config(
             endpoint_policies={"write_file": EndpointPolicy(allowed_endpoints=["example.com"])}
         )
-        result = _write_tool(SecurityPolicy(), config)(
+        result = _write_tool(SecurityPolicy(allowed_tools=["*"]), config)(
             file_path=str(ROOT / "a.txt"), content=CONTENT
         )
         assert result == "wrote"
 
     def test_free_text_is_not_a_deserialization_payload(self) -> None:
-        policy = SecurityPolicy(deserialization_guard=UnsafeDeserializationGuard())
+        policy = SecurityPolicy(
+            allowed_tools=["*"], deserialization_guard=UnsafeDeserializationGuard()
+        )
         text = "data = pickle.loads(blob)"
         assert _write_tool(policy)(file_path=str(ROOT / "a.py"), content=text) == "wrote"
 
     def test_adapted_guards_skip_free_text(self) -> None:
-        policy = SecurityPolicy(guards=(EvalRCEGuard(),))
+        policy = SecurityPolicy(allowed_tools=["*"], guards=(EvalRCEGuard(),))
         assert _write_tool(policy)(file_path=str(ROOT / "a.py"), content=CONTENT) == "wrote"
 
     def test_free_text_is_still_screened_for_secrets(self) -> None:
-        policy = SecurityPolicy(argument_secret_guard=ArgumentSecretGuard())
+        policy = SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard())
         refused = _write_tool(policy)(
             file_path=str(ROOT / "a.txt"), content="key AKIAIOSFODNN7EXAMPLE"
         )
@@ -95,7 +99,9 @@ class TestFreeText:
 
     def test_without_a_role_the_same_text_is_refused(self) -> None:
         @Airlock(
-            policy=SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(screen_all_str_args=True)),
+            policy=SecurityPolicy(
+                allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(screen_all_str_args=True)
+            ),
             config=_config(),
         )
         def write_file(file_path: str, content: str) -> str:
@@ -106,7 +112,7 @@ class TestFreeText:
 
 class TestForcedChecks:
     def test_a_path_role_checks_a_value_that_does_not_look_like_a_path(self) -> None:
-        refused = _write_tool(SecurityPolicy())(file_path="notes", content="x")
+        refused = _write_tool(SecurityPolicy(allowed_tools=["*"]))(file_path="notes", content="x")
         assert refused["block_reason"] == "path_violation"
 
     def test_a_url_role_checks_a_value_that_does_not_look_like_a_url(self) -> None:
@@ -124,7 +130,7 @@ class TestForcedChecks:
 
     def test_secret_ok_skips_the_secrets_screen(self) -> None:
         @Airlock(
-            policy=SecurityPolicy(argument_secret_guard=ArgumentSecretGuard()),
+            policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard()),
             config=AirlockConfig(enable_audit_log=False),
         )
         @argument_roles(password="secret_ok")
@@ -135,7 +141,9 @@ class TestForcedChecks:
 
     def test_a_command_is_not_screened_for_shell_syntax(self) -> None:
         @Airlock(
-            policy=SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(screen_all_str_args=True)),
+            policy=SecurityPolicy(
+                allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(screen_all_str_args=True)
+            ),
             config=AirlockConfig(enable_audit_log=False),
         )
         @argument_roles(command="command")
@@ -154,12 +162,16 @@ class TestGuardsSeeRoles:
                 seen.append(call)
                 return GuardResult.allow()
 
-        _write_tool(SecurityPolicy(guards=(Spy(),)))(file_path=str(ROOT / "a"), content="x")
+        _write_tool(SecurityPolicy(allowed_tools=["*"], guards=(Spy(),)))(
+            file_path=str(ROOT / "a"), content="x"
+        )
         assert dict(seen[0].roles) == {"file_path": "path", "content": "free_text"}
         assert "content" not in seen[0].screened_arguments()
 
     def test_deserialization_still_reads_other_arguments(self) -> None:
-        policy = SecurityPolicy(deserialization_guard=UnsafeDeserializationGuard())
+        policy = SecurityPolicy(
+            allowed_tools=["*"], deserialization_guard=UnsafeDeserializationGuard()
+        )
 
         @Airlock(policy=policy, config=AirlockConfig(enable_audit_log=False))
         @argument_roles(note="free_text")

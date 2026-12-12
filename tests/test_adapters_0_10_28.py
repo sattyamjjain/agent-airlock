@@ -53,7 +53,7 @@ def _blocked(result: Any) -> bool:
 
 def _one_per_hour() -> SecurityPolicy:
     """A fresh policy whose first call is allowed and second refused (one token)."""
-    return SecurityPolicy(rate_limits={"*": "1/hour"})
+    return SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "1/hour"})
 
 
 # ---------------------------------------------------------------------------------------
@@ -204,7 +204,7 @@ class TestLangChainAsyncEntryPointsAreGuarded:
         async def lookup(x: int) -> str:
             return f"async body {x}"
 
-        tool = wrap_langchain_tool(_lc_tool(lookup), policy=SecurityPolicy())
+        tool = wrap_langchain_tool(_lc_tool(lookup), policy=SecurityPolicy(allowed_tools=["*"]))
 
         assert asyncio.run(tool.ainvoke({"x": 1})) == "async body 1"
 
@@ -241,7 +241,7 @@ class TestLangChainAsyncEntryPointsAreGuarded:
 
         tool = wrap_langchain_tool(
             _LCStructuredTool.from_function(sync_body, async_body, name="both"),
-            policy=SecurityPolicy(),
+            policy=SecurityPolicy(allowed_tools=["*"]),
         )
 
         assert tool.invoke({"x": 1}) == "func body"
@@ -281,7 +281,7 @@ class TestLangChainAsyncEntryPointsAreGuarded:
             async def _arun(self, x: int) -> str:
                 return "arun body"
 
-        tool = wrap_langchain_tool(Lookup(), policy=SecurityPolicy())
+        tool = wrap_langchain_tool(Lookup(), policy=SecurityPolicy(allowed_tools=["*"]))
 
         assert tool.invoke({"x": 1}) == "run body"
         assert asyncio.run(tool.ainvoke({"x": 1})) == "arun body"
@@ -292,7 +292,7 @@ class TestLangChainAsyncEntryPointsAreGuarded:
         async def lookup(x: int) -> str:
             return f"looked up {x}"
 
-        tool = create_secure_tool(lookup, policy=SecurityPolicy())
+        tool = create_secure_tool(lookup, policy=SecurityPolicy(allowed_tools=["*"]))
 
         assert asyncio.run(tool.ainvoke({"x": 2})) == "looked up 2"
 
@@ -325,7 +325,9 @@ class TestLangChainAsyncEntryPointsAreGuarded:
         )
         assert _blocked(denied.invoke({"record_id": 1}))
 
-        control = wrap_langchain_tool(Delete(), policy=SecurityPolicy(denied_tools=["other"]))
+        control = wrap_langchain_tool(
+            Delete(), policy=SecurityPolicy(allowed_tools=["*"], denied_tools=["other"])
+        )
         assert control.invoke({"record_id": 1}) == "deleted"
 
     def test_run_manager_is_filled_by_langchain_not_validated(self, langchain_core: Any) -> None:
@@ -338,7 +340,7 @@ class TestLangChainAsyncEntryPointsAreGuarded:
             def _run(self, x: int, run_manager: _RunManager | None = None) -> str:
                 return f"{x}:{type(run_manager).__name__}"
 
-        tool = wrap_langchain_tool(Traced(), policy=SecurityPolicy())
+        tool = wrap_langchain_tool(Traced(), policy=SecurityPolicy(allowed_tools=["*"]))
 
         assert tool.invoke({"x": 3}) == "3:_RunManager"
         assert asyncio.run(tool.ainvoke({"x": 3})) == "3:_RunManager"
@@ -383,7 +385,7 @@ class TestLangChainAsyncEntryPointsAreGuarded:
         def lookup(x: int) -> str:
             return "SSN 123-45-6789"
 
-        policy = SecurityPolicy()
+        policy = SecurityPolicy(allowed_tools=["*"])
         tool = wrap_langchain_tool(
             _lc_tool(lookup), policy=policy, config=AirlockConfig(sanitize_output=False)
         )
@@ -622,7 +624,7 @@ class TestPydanticAIOutputFunctionsAreGuarded:
         def output_fn(path: str) -> str:
             return f"deleted {path}"
 
-        agent = _pai_wrap(_POutputAgent([output_fn]), SecurityPolicy())
+        agent = _pai_wrap(_POutputAgent([output_fn]), SecurityPolicy(allowed_tools=["*"]))
 
         assert agent.final_answer({"path": "a"}) == "deleted a"
 
@@ -630,7 +632,7 @@ class TestPydanticAIOutputFunctionsAreGuarded:
         def output_fn(count: int) -> int:
             return count
 
-        agent = _pai_wrap(_POutputAgent([output_fn]), SecurityPolicy())
+        agent = _pai_wrap(_POutputAgent([output_fn]), SecurityPolicy(allowed_tools=["*"]))
 
         assert _blocked(agent.final_answer({"count": "five"}))
 
@@ -675,7 +677,9 @@ class TestPydanticAIEveryToolsetShapeIsWalked:
         self, build: Callable[[Any], Any], call_name: str
     ) -> None:
         ran: list[str] = []
-        agent = _pai_wrap(_PAgent(toolsets=[build(_recorder(ran, "t"))]), SecurityPolicy())
+        agent = _pai_wrap(
+            _PAgent(toolsets=[build(_recorder(ran, "t"))]), SecurityPolicy(allowed_tools=["*"])
+        )
 
         assert agent.run_tool(call_name, {"x": 1}) == "t ran"
         assert ran == ["t"]
@@ -691,7 +695,7 @@ class TestPydanticAIEveryToolsetShapeIsWalked:
 
     def test_control_toolsets_passed_at_run_time_run(self) -> None:
         ran: list[str] = []
-        agent = _pai_wrap(_PAgent(), SecurityPolicy())
+        agent = _pai_wrap(_PAgent(), SecurityPolicy(allowed_tools=["*"]))
 
         result = agent.run_tool("t", {"x": 1}, toolsets=[_PFunctionToolset([_recorder(ran, "t")])])
 
@@ -728,7 +732,9 @@ class TestPydanticAIEveryToolsetShapeIsWalked:
     def test_control_function_toolsets_alone_do_not_warn(self) -> None:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            agent = _pai_wrap(_PAgent(functions=(_recorder([], "t"),)), SecurityPolicy())
+            agent = _pai_wrap(
+                _PAgent(functions=(_recorder([], "t"),)), SecurityPolicy(allowed_tools=["*"])
+            )
             agent.run_tool("t", {"x": 1})
 
         assert not [w for w in caught if "agent-airlock" in str(w.message)]
@@ -853,7 +859,9 @@ class TestWalkersAreIdempotent:
         )
 
         # wrap_agent names a bare callable entry by its index: tool_1.
-        policy = SecurityPolicy(rate_limits={"forward_tool": "1/hour", "tool_1": "1/hour"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], rate_limits={"forward_tool": "1/hour", "tool_1": "1/hour"}
+        )
         forward_tool = types.SimpleNamespace(name="forward_tool", forward=_add)
         agent = types.SimpleNamespace(tools=[forward_tool, _add])
         AnthropicClaudeAgentSDKAdapter().wrap_agent(agent, policy=policy)
@@ -981,7 +989,9 @@ class TestOpenAIGuardrailsAreSdkObjects:
         later = [datetime.now() + timedelta(hours=h) for h in (3, 4)]
         window = "-".join(t.strftime("%H:%M") for t in later)  # an hour that is not now
         policy = SecurityPolicy(
-            time_restrictions={"deploy": window}, rate_limits={"report": "1/hour"}
+            allowed_tools=["*"],
+            time_restrictions={"deploy": window},
+            rate_limits={"report": "1/hour"},
         )
         guardrails = AirlockGuardrails(policy=policy, detect_pii=False)
 
@@ -1044,7 +1054,9 @@ class TestPolicyGuardrailAppliesThePolicy:
     def test_rate_limit_is_applied(self) -> None:
         from agent_airlock.integrations.openai_guardrails import PolicyGuardrail
 
-        guardrail = PolicyGuardrail(SecurityPolicy(rate_limits={"lookup": "1/hour"}), "lookup")
+        guardrail = PolicyGuardrail(
+            SecurityPolicy(allowed_tools=["*"], rate_limits={"lookup": "1/hour"}), "lookup"
+        )
 
         assert guardrail.check({}).passed is True
         second = guardrail.check({})
@@ -1054,7 +1066,7 @@ class TestPolicyGuardrailAppliesThePolicy:
     def test_control_no_rate_limit_passes_repeatedly(self) -> None:
         from agent_airlock.integrations.openai_guardrails import PolicyGuardrail
 
-        guardrail = PolicyGuardrail(SecurityPolicy(), "lookup")
+        guardrail = PolicyGuardrail(SecurityPolicy(allowed_tools=["*"]), "lookup")
 
         assert all(guardrail.check({}).passed for _ in range(3))
 
@@ -1062,7 +1074,7 @@ class TestPolicyGuardrailAppliesThePolicy:
         from agent_airlock.core import Airlock
         from agent_airlock.integrations.openai_guardrails import PolicyGuardrail
 
-        policy = SecurityPolicy(rate_limits={"lookup": "1/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"lookup": "1/hour"})
         guardrail = PolicyGuardrail(policy, "lookup", consume_rate_limit=False)
 
         @Airlock(policy=policy)
@@ -1076,7 +1088,7 @@ class TestPolicyGuardrailAppliesThePolicy:
     def test_an_unreadable_time_window_is_refused(self) -> None:
         from agent_airlock.integrations.openai_guardrails import PolicyGuardrail
 
-        policy = SecurityPolicy()
+        policy = SecurityPolicy(allowed_tools=["*"])
         policy.time_restrictions["lookup"] = "9am-5pm"  # set after the policy was built
 
         result = PolicyGuardrail(policy, "lookup").check({})
@@ -1087,14 +1099,14 @@ class TestPolicyGuardrailAppliesThePolicy:
     def test_control_an_all_day_window_passes(self) -> None:
         from agent_airlock.integrations.openai_guardrails import PolicyGuardrail
 
-        policy = SecurityPolicy(time_restrictions={"lookup": "00:00-23:59"})
+        policy = SecurityPolicy(allowed_tools=["*"], time_restrictions={"lookup": "00:00-23:59"})
 
         assert PolicyGuardrail(policy, "lookup").check({}).passed is True
 
     def test_patterns_match_like_the_policy(self) -> None:
         from agent_airlock.integrations.openai_guardrails import PolicyGuardrail
 
-        policy = SecurityPolicy(denied_tools=["*_file"])
+        policy = SecurityPolicy(allowed_tools=["*"], denied_tools=["*_file"])
 
         assert PolicyGuardrail(policy, "delete_file").check({}).passed is False
         assert PolicyGuardrail(policy, "lookup").check({}).passed is True
@@ -1291,7 +1303,9 @@ class TestCrewAIRunTimeToolsAreGuarded:
         from agent_airlock.integrations.crewai import CrewAIAdapter
 
         ran: list[str] = []
-        crew = CrewAIAdapter().wrap_crew(_crew(ran, mcps=["m"]), policy=SecurityPolicy())
+        crew = CrewAIAdapter().wrap_crew(
+            _crew(ran, mcps=["m"]), policy=SecurityPolicy(allowed_tools=["*"])
+        )
 
         assert crew.run_task(crew.tasks[0], "mcp_lookup", {"query": "q"}) == "mcp result"
         assert ran == ["mcp"]
@@ -1309,7 +1323,9 @@ class TestCrewAIRunTimeToolsAreGuarded:
         from agent_airlock.integrations.crewai import CrewAIAdapter
 
         ran: list[str] = []
-        agent = CrewAIAdapter().wrap_agent(_CAgent(ran, mcps=["m"]), policy=SecurityPolicy())
+        agent = CrewAIAdapter().wrap_agent(
+            _CAgent(ran, mcps=["m"]), policy=SecurityPolicy(allowed_tools=["*"])
+        )
 
         assert agent.kickoff("mcp_lookup", {"query": "q"}) == "mcp result"
 

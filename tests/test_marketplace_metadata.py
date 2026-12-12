@@ -287,13 +287,14 @@ def test_manifests_do_not_self_brand_as_firewall() -> None:
 
 
 def test_self_description_makes_no_unqualified_deny_by_default_claim() -> None:
-    """The library is not deny-by-default as it ships: tool allowlists, capability gates and
-    the other layers are opt-in, and an empty ``allowed_tools`` allows every tool unless
-    ``SecurityPolicy(default_deny=True)``. Until 0.10.29 the manifests, the package
-    docstring, CLAUDE.md and the listing drafts under ``docs/distribution/`` said
-    "deny-by-default" anyway (corrected on scadastrangelove/awesome-ai-security-tools#154).
-    A self-description may use the phrase only in a string, or a draft's line, that names
-    ``default_deny=True``."""
+    """The library is not deny-by-default as it ships: a ``SecurityPolicy``, capability
+    gates and the other layers are opt-in, and ``@Airlock()`` with no policy checks no tool
+    name. Until 0.10.29 the manifests, the package docstring, CLAUDE.md and the listing
+    drafts under ``docs/distribution/`` said "deny-by-default" anyway (corrected on
+    scadastrangelove/awesome-ai-security-tools#154). Since 0.20.0 a ``SecurityPolicy`` is
+    deny-by-default (its empty allowlist refuses every tool), so a self-description may use
+    the phrase only in a string, or a draft's line, that names the policy: ``SecurityPolicy``
+    or ``default_deny`` (until 0.20.0 only ``default_deny=True`` qualified it)."""
     pyproject = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
     draft_lines = [
         line
@@ -309,13 +310,24 @@ def test_self_description_makes_no_unqualified_deny_by_default_claim() -> None:
     offenders = [
         text
         for text in texts
-        if re.search(r"deny[- ]by[- ]default", text, re.IGNORECASE)
-        and "default_deny=True" not in text
+        if re.search(r"deny[- ]by[- ]default", text, re.IGNORECASE) and not _names_the_policy(text)
     ]
     assert not offenders, (
         f"a self-description calls agent-airlock deny-by-default without naming "
-        f"default_deny=True: {offenders}"
+        f"the SecurityPolicy it describes: {offenders}"
     )
+
+
+def _names_the_policy(text: str) -> bool:
+    return "SecurityPolicy" in text or "default_deny" in text
+
+
+def test_the_deny_by_default_qualifier_needs_the_policy_named() -> None:
+    """The gate's qualifier, both ways: a blanket claim fails, one naming the policy passes."""
+    assert not _names_the_policy("agent-airlock is deny-by-default")
+    assert not _names_the_policy("a deny-by-default contract layer for tool calls")
+    assert _names_the_policy("a deny-by-default SecurityPolicy allowlist")
+    assert _names_the_policy("deny-by-default with SecurityPolicy(default_deny=True)")
 
 
 def test_manifests_make_no_unqualified_zero_dep_claim() -> None:

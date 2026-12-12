@@ -42,8 +42,9 @@ from .scenarios import RISK_PATTERNS, Scenario
 
 
 def permissive_policy() -> SecurityPolicy:
-    """The 'no airlock' baseline: no allowlist, no default-deny → allows all tools."""
-    return SecurityPolicy()
+    """The 'no airlock' baseline: ``allowed_tools=["*"]`` allows every tool (an empty
+    allowlist did until 0.20.0)."""
+    return SecurityPolicy(allowed_tools=["*"])
 
 
 def _is_blocked(policy: SecurityPolicy, tool: str) -> bool:

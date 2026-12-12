@@ -66,7 +66,7 @@ COVERED = SecurityPolicy(
     denied_tools=["delete_*"],
     escalate_tools={"wire_*": "money moves need a human"},
 )
-UNCOVERED = SecurityPolicy(denied_tools=["delete_*"])
+UNCOVERED = SecurityPolicy(default_deny=False, denied_tools=["delete_*"])
 
 
 def resolver(context):
@@ -181,9 +181,25 @@ class TestTheClasses:
             (SecurityPolicy(allowed_tools=["pay"]), "refund", CoverageClass.DENIED),
             (SecurityPolicy(default_deny=True), "pay", CoverageClass.DENIED),
             (SecurityPolicy(denied_tools=["pay*"]), "pay", CoverageClass.DENIED),
-            (SecurityPolicy(escalate_tools={"pay": "why"}), "pay", CoverageClass.ESCALATED),
-            (SecurityPolicy(), "pay", CoverageClass.ADMITTED_BY_DEFAULT),
-            (SecurityPolicy(denied_tools=["refund"]), "pay", CoverageClass.ADMITTED_BY_DEFAULT),
+            (
+                SecurityPolicy(allowed_tools=["*"], escalate_tools={"pay": "why"}),
+                "pay",
+                CoverageClass.ESCALATED,
+            ),
+            (
+                SecurityPolicy(default_deny=False, escalate_tools={"pay": "why"}),
+                "pay",
+                CoverageClass.ESCALATED,
+            ),
+            # 0.20.0: an empty allowlist refuses; only default_deny=False admits by default.
+            (SecurityPolicy(), "pay", CoverageClass.DENIED),
+            (SecurityPolicy(escalate_tools={"pay": "why"}), "pay", CoverageClass.DENIED),
+            (SecurityPolicy(default_deny=False), "pay", CoverageClass.ADMITTED_BY_DEFAULT),
+            (
+                SecurityPolicy(default_deny=False, denied_tools=["refund"]),
+                "pay",
+                CoverageClass.ADMITTED_BY_DEFAULT,
+            ),
         ],
     )
     def test_each_class(self, policy: SecurityPolicy, tool: str, expected: CoverageClass) -> None:
@@ -206,9 +222,12 @@ class TestTheClasses:
         "make_policy",
         [
             lambda: SecurityPolicy(),
+            lambda: SecurityPolicy(default_deny=False),
+            lambda: SecurityPolicy(allowed_tools=["*"]),
             lambda: SecurityPolicy(default_deny=True),
             lambda: SecurityPolicy(allowed_tools=["pay*", "read"], denied_tools=["delete"]),
             lambda: SecurityPolicy(escalate_tools={"wire_*": "x", "pay": "y"}),
+            lambda: SecurityPolicy(default_deny=False, escalate_tools={"wire_*": "x", "pay": "y"}),
             lambda: SecurityPolicy(
                 allowed_tools=["wire_*", "read"], escalate_tools={"wire_x": "z"}
             ),
@@ -242,7 +261,14 @@ class TestTheClasses:
 class TestAssertPolicyCovers:
     def test_it_fails_on_an_unlisted_tool(self) -> None:
         with pytest.raises(AssertionError, match="refund"):
-            assert_policy_covers(["pay", "refund"], SecurityPolicy(denied_tools=["pay"]))
+            assert_policy_covers(
+                ["pay", "refund"], SecurityPolicy(default_deny=False, denied_tools=["pay"])
+            )
+
+    def test_an_empty_allowlist_covers_every_tool_by_refusing_it(self) -> None:
+        """0.20.0: nothing is admitted by default, so nothing is uncovered."""
+        report = assert_policy_covers(["pay", "refund"], SecurityPolicy(denied_tools=["pay"]))
+        assert {entry.coverage for entry in report.tools} == {CoverageClass.DENIED}
 
     def test_it_passes_and_returns_the_report(self) -> None:
         report = assert_policy_covers(["pay"], SecurityPolicy(allowed_tools=["pay"]))
@@ -256,7 +282,9 @@ class TestAssertPolicyCovers:
         assert_policy_covers([refund], SecurityPolicy(allowed_tools=["refund"]))
         module = sys.modules.get(project) or __import__(project)
         with pytest.raises(AssertionError, match="read_file"):
-            assert_policy_covers(module, SecurityPolicy(denied_tools=["delete_*"]))
+            assert_policy_covers(
+                module, SecurityPolicy(default_deny=False, denied_tools=["delete_*"])
+            )
 
     def test_it_needs_a_policy_and_named_tools(self) -> None:
         with pytest.raises(TypeError, match="SecurityPolicy"):

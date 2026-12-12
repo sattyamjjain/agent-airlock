@@ -64,7 +64,7 @@ fields work correctly in normal use.
 ```python
 # On <= 0.8.73 this prints "allowlist". On 0.8.74 it prints "disabled".
 from agent_airlock import SecurityPolicy
-print(SecurityPolicy(stdio_mode="disabled").freeze().stdio_mode)
+print(SecurityPolicy(allowed_tools=["*"], stdio_mode="disabled").freeze().stdio_mode)
 ```
 
 If you froze a policy that set any of the five fields above, that policy has been running

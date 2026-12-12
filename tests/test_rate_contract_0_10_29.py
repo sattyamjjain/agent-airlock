@@ -71,7 +71,7 @@ class TestRetryable:
         assert unlisted["retryable"] is False
 
     def test_the_call_path_marks_validation_and_rate_refusals_retryable(self) -> None:
-        search = _search(SecurityPolicy(rate_limits={"search_*": "1/hour"}))
+        search = _search(SecurityPolicy(allowed_tools=["*"], rate_limits={"search_*": "1/hour"}))
         assert search(query=12)["retryable"] is True  # a wrong-typed argument
         search(query="x")
         limited = search(query="y")
@@ -92,18 +92,22 @@ class TestRateLimitMode:
     LIMITS = {"*": "3/hour", "search_*": "100/hour"}
 
     def test_all_patterns_must_have_a_token(self) -> None:
-        search = _search(SecurityPolicy(rate_limits=self.LIMITS, rate_limit_mode="all"))
+        search = _search(
+            SecurityPolicy(allowed_tools=["*"], rate_limits=self.LIMITS, rate_limit_mode="all")
+        )
         results = [search(query=str(i)) for i in range(5)]
         assert [r["success"] for r in results] == [True, True, True, False, False]
         assert results[3]["block_reason"] == "rate_limit"
 
     def test_the_most_specific_pattern_alone_by_default(self) -> None:
-        search = _search(SecurityPolicy(rate_limits=self.LIMITS))
+        search = _search(SecurityPolicy(allowed_tools=["*"], rate_limits=self.LIMITS))
         assert all(search(query=str(i))["success"] for i in range(5))
 
     def test_a_refused_call_takes_no_token_from_any_bucket(self) -> None:
         policy = SecurityPolicy(
-            rate_limits={"*": "100/hour", "search_*": "1/hour"}, rate_limit_mode="all"
+            allowed_tools=["*"],
+            rate_limits={"*": "100/hour", "search_*": "1/hour"},
+            rate_limit_mode="all",
         )
         search = _search(policy)
         search(query="a")
@@ -119,7 +123,11 @@ class TestRateLimitMode:
 
 class TestRateLimitScope:
     def test_each_agent_has_its_own_bucket(self) -> None:
-        search = _search(SecurityPolicy(rate_limits={"*": "1/hour"}, rate_limit_scope="agent"))
+        search = _search(
+            SecurityPolicy(
+                allowed_tools=["*"], rate_limits={"*": "1/hour"}, rate_limit_scope="agent"
+            )
+        )
         with AirlockContext(agent_id="a"):
             assert search(query="x")["success"] is True
             assert search(query="y")["block_reason"] == "rate_limit"
@@ -127,7 +135,7 @@ class TestRateLimitScope:
             assert search(query="x")["success"] is True
 
     def test_by_default_every_agent_shares_the_policys_bucket(self) -> None:
-        search = _search(SecurityPolicy(rate_limits={"*": "1/hour"}))
+        search = _search(SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "1/hour"}))
         with AirlockContext(agent_id="a"):
             search(query="x")
         with AirlockContext(agent_id="b"):
@@ -142,7 +150,10 @@ class TestOnlyCallsThatRunSpendATokens:
             return OversightResponse(request.request_id, next(verdicts))
 
         policy = SecurityPolicy(
-            rate_limits={"pay": "1/hour"}, escalate_tools={"pay": "moves money"}, approver=approver
+            allowed_tools=["*"],
+            rate_limits={"pay": "1/hour"},
+            escalate_tools={"pay": "moves money"},
+            approver=approver,
         )
 
         @Airlock(policy=policy, return_dict=True)
@@ -154,6 +165,7 @@ class TestOnlyCallsThatRunSpendATokens:
 
     def test_a_call_a_later_gate_refuses_spends_no_rate_token(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             rate_limits={"run_cmd": "1/hour"},
             tool_arg_sink_guard=ToolArgSinkGuard(shell_args=("cmd",)),
         )
@@ -171,7 +183,10 @@ class TestOnlyCallsThatRunSpendATokens:
             return OversightResponse(request.request_id, OversightVerdict.GRANT)
 
         policy = SecurityPolicy(
-            rate_limits={"pay": "1/hour"}, escalate_tools={"pay": "moves money"}, approver=approver
+            allowed_tools=["*"],
+            rate_limits={"pay": "1/hour"},
+            escalate_tools={"pay": "moves money"},
+            approver=approver,
         )
 
         @Airlock(policy=policy, return_dict=True)
@@ -182,7 +197,7 @@ class TestOnlyCallsThatRunSpendATokens:
         assert pay(amount=5)["block_reason"] == "rate_limit"
 
     def test_check_returns_what_it_charged_and_refunds_it_once(self) -> None:
-        policy = SecurityPolicy(rate_limits={"*": "3/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "3/hour"})
         first = policy.check("search_web")
         policy.check("search_web")
         assert policy._rate_limiters["*"].remaining() == 1
@@ -195,7 +210,9 @@ class TestWallClockCap:
     def test_a_run_is_refused_at_its_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
         clock = {"now": 1000.0}
         monkeypatch.setattr(amplification_module, "_now", lambda: clock["now"])
-        policy = SecurityPolicy(amplification_budget=AmplificationBudget(max_wall_seconds=60))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_wall_seconds=60)
+        )
         search = _search(policy)
         with AirlockContext(agent_id="a", session_id="run-1"):
             assert search(query="first")["success"] is True
@@ -212,7 +229,9 @@ class TestWallClockCap:
         clock = {"now": 1000.0}
         monkeypatch.setattr(amplification_module, "_now", lambda: clock["now"])
         search = _search(
-            SecurityPolicy(amplification_budget=AmplificationBudget(max_wall_seconds=60))
+            SecurityPolicy(
+                allowed_tools=["*"], amplification_budget=AmplificationBudget(max_wall_seconds=60)
+            )
         )
         with AirlockContext(agent_id="a", session_id="run-1"):
             search(query="x")
@@ -263,10 +282,12 @@ class TestBesideTheOtherGates:
     """The rate contract meets a delegated run's ceilings and the effect guard's replays."""
 
     def test_a_ceilings_token_comes_back_when_a_later_gate_refuses(self) -> None:
-        parent = SecurityPolicy(rate_limits={"run_cmd": "1/hour"})
+        parent = SecurityPolicy(allowed_tools=["*"], rate_limits={"run_cmd": "1/hour"})
 
         @Airlock(
-            policy=SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(shell_args=("cmd",))),
+            policy=SecurityPolicy(
+                allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(shell_args=("cmd",))
+            ),
             return_dict=True,
         )
         def run_cmd(cmd: str) -> str:
@@ -282,7 +303,9 @@ class TestBesideTheOtherGates:
 
     def test_a_replayed_call_gives_its_token_back(self) -> None:
         runs: list[int] = []
-        policy = SecurityPolicy(effect_guard=EffectGuard(), rate_limits={"charge": "2/hour"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], effect_guard=EffectGuard(), rate_limits={"charge": "2/hour"}
+        )
 
         @Airlock(policy=policy)
         def charge(account: str, cents: int) -> dict[str, Any]:
@@ -301,7 +324,9 @@ class TestBesideTheOtherGates:
 
     def test_an_async_replay_gives_its_token_back(self) -> None:
         runs: list[int] = []
-        policy = SecurityPolicy(effect_guard=EffectGuard(), rate_limits={"charge": "2/hour"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], effect_guard=EffectGuard(), rate_limits={"charge": "2/hour"}
+        )
 
         @Airlock(policy=policy)
         async def charge(account: str, cents: int) -> dict[str, Any]:

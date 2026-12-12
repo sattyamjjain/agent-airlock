@@ -422,9 +422,17 @@ class TestAgentIdentity:
 class TestSecurityPolicy:
     """Tests for SecurityPolicy."""
 
-    def test_empty_policy_allows_all(self) -> None:
-        policy = SecurityPolicy()
-        policy.check("any_tool")  # Should not raise
+    def test_empty_policy_denies_all(self) -> None:
+        """0.20.0: an empty allowlist refuses every tool; until then it allowed them all."""
+        with pytest.raises(PolicyViolation) as exc_info:
+            SecurityPolicy().check("any_tool")
+        assert exc_info.value.violation_type == ViolationType.EMPTY_ALLOWLIST.value
+
+    def test_empty_policy_with_default_deny_off_allows_all(self) -> None:
+        SecurityPolicy(default_deny=False).check("any_tool")  # Should not raise
+
+    def test_wildcard_policy_allows_all(self) -> None:
+        SecurityPolicy(allowed_tools=["*"]).check("any_tool")  # Should not raise
 
     def test_allowed_tools(self) -> None:
         policy = SecurityPolicy(allowed_tools=["read_file", "write_file"])
@@ -469,6 +477,7 @@ class TestSecurityPolicy:
 
     def test_time_restriction(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             time_restrictions={"delete_*": "09:00-17:00"},
         )
 
@@ -483,7 +492,7 @@ class TestSecurityPolicy:
         assert exc_info.value.violation_type == ViolationType.TIME_RESTRICTED.value
 
     def test_rate_limit(self) -> None:
-        policy = SecurityPolicy(rate_limits={"*": "2/second"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "2/second"})
 
         policy.check("any_tool")
         policy.check("any_tool")
@@ -494,10 +503,11 @@ class TestSecurityPolicy:
 
     def test_specific_rate_limit_pattern(self) -> None:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             rate_limits={
                 "*": "100/hour",
                 "expensive_*": "2/minute",
-            }
+            },
         )
 
         # Expensive tool has stricter limit
@@ -511,7 +521,7 @@ class TestSecurityPolicy:
         policy.check("read_file")
 
     def test_require_agent_id(self) -> None:
-        policy = SecurityPolicy(require_agent_id=True)
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
 
         with pytest.raises(PolicyViolation) as exc_info:
             policy.check("any_tool", agent=None)
@@ -522,7 +532,7 @@ class TestSecurityPolicy:
         policy.check("any_tool", agent=agent)  # Should not raise
 
     def test_allowed_roles(self) -> None:
-        policy = SecurityPolicy(allowed_roles=["admin", "operator"])
+        policy = SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin", "operator"])
 
         admin_agent = AgentIdentity(agent_id="agent-1", roles=["admin"])
         operator_agent = AgentIdentity(agent_id="agent-2", roles=["operator"])
@@ -599,7 +609,7 @@ class TestAirlockPolicyIntegration:
         assert result["block_reason"] == "policy_violation"
 
     def test_rate_limit_blocks_excessive_calls(self) -> None:
-        policy = SecurityPolicy(rate_limits={"multiply": "2/second"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"multiply": "2/second"})
 
         @Airlock(policy=policy)
         def multiply(x: int, y: int) -> int:

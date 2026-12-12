@@ -136,6 +136,7 @@ class _Harness:
 
 def _policy(**extra: Any) -> SecurityPolicy:
     settings: dict[str, Any] = {
+        "allowed_tools": ["*"],
         "escalate_tools": {"delete_file": "deletes a file"},
         "rate_limits": {"delete_file": "1/hour"},
         "approval_ledger": InMemoryApprovalLedger(),
@@ -372,7 +373,7 @@ class TestTheRunToolsetAddsNoArguments:
 
 
 def _one_call_per_hour(tool: str) -> SecurityPolicy:
-    return SecurityPolicy(rate_limits={tool: "1/hour"})
+    return SecurityPolicy(allowed_tools=["*"], rate_limits={tool: "1/hour"})
 
 
 class TestTwoWrapsStayTwoLayers:
@@ -399,7 +400,7 @@ class TestTwoWrapsStayTwoLayers:
                 agent, policy=_one_call_per_hour("read")
             )
             PydanticAIAdapter(attach_output_validate=False).wrap_agent(
-                agent, policy=SecurityPolicy()
+                agent, policy=SecurityPolicy(allowed_tools=["*"])
             )
             for _ in range(3):  # three runs, each walking the run toolset with both wraps
                 agent._get_toolset()
@@ -435,7 +436,7 @@ class TestTwoWrapsStayTwoLayers:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             CrewAIAdapter().wrap_crew(crew, policy=_one_call_per_hour("get_order_status"))
-            CrewAIAdapter().wrap_crew(crew, policy=SecurityPolicy())
+            CrewAIAdapter().wrap_crew(crew, policy=SecurityPolicy(allowed_tools=["*"]))
             for _ in range(3):  # three kickoffs
                 crew._prepare_tools()
         assert tool.func(order_id="A-1") == "A-1"

@@ -80,8 +80,9 @@ and new branches in a guard keep that direction (unknown input fails closed).
   calls. No one has a fix for injection, so the docs never claim to stop it.
 - **Undo a call.** It checks before a call runs. It ships no approval channel; the host
   wires one.
-- **Deny by default.** An empty allowlist allows every tool unless
-  `SecurityPolicy(default_deny=True)`.
+- **Deny by default without a policy.** `@Airlock()` with no `SecurityPolicy` checks no
+  tool name. A policy is deny-by-default since 0.20.0: its empty allowlist refuses every
+  tool.
 - **Isolate processes itself.** `sandbox=True` dispatches to a backend (E2B, Docker, Modal)
   for a tool the user decorates. It cannot be fitted onto someone else's container.
 - **See inside a library or a callee.** Bugs inside a dependency, a server's own

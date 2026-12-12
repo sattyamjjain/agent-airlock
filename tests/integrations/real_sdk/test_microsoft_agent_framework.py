@@ -108,7 +108,9 @@ def _text(result: Any) -> str:
 class TestTheMiddleware:
     def test_it_is_the_frameworks_function_middleware(self, tmp_path: Path) -> None:
         assert isinstance(
-            AirlockFunctionMiddleware(SecurityPolicy(), config=_config(tmp_path)),
+            AirlockFunctionMiddleware(
+                SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+            ),
             FunctionMiddleware,
         )
 
@@ -132,7 +134,7 @@ class TestTheMiddleware:
         fails; Airlock's strict check then refuses them before the tool runs."""
         client = ScriptedClient([("lookup", {"city": "Pune", "limit": "many"})])
         config = _config(tmp_path, unknown_args=UnknownArgsMode.BLOCK)
-        _run(client, AirlockFunctionMiddleware(SecurityPolicy(), config=config))
+        _run(client, AirlockFunctionMiddleware(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert RAN == []
         assert _text(client.results[0]).startswith("AIRLOCK_BLOCK")
 
@@ -142,18 +144,20 @@ class TestTheMiddleware:
         tool gets. The docs page states this limit."""
         client = ScriptedClient([("lookup", {"city": "Pune", "limit": "2", "admin": True})])
         config = _config(tmp_path, unknown_args=UnknownArgsMode.BLOCK)
-        _run(client, AirlockFunctionMiddleware(SecurityPolicy(), config=config))
+        _run(client, AirlockFunctionMiddleware(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 2}]
 
     def test_a_path_outside_the_roots_is_refused(self, tmp_path: Path) -> None:
         client = ScriptedClient([("read_file", {"path": "/etc/passwd"})])
         config = _config(tmp_path, filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
-        _run(client, AirlockFunctionMiddleware(SecurityPolicy(), config=config))
+        _run(client, AirlockFunctionMiddleware(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert RAN == []
 
     def test_an_escalation_with_no_approver_is_refused(self, tmp_path: Path) -> None:
         client = ScriptedClient([("lookup", {"city": "Pune"})])
-        policy = SecurityPolicy(escalate_tools={"lookup": "looks up customer data"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"lookup": "looks up customer data"}
+        )
         _run(client, AirlockFunctionMiddleware(policy, config=_config(tmp_path)))
         assert RAN == []
         assert "no approver" in _text(client.results[0]).lower()
@@ -168,14 +172,18 @@ class TestTheMiddleware:
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
         client = ScriptedClient([("lookup", {"city": "Pune"})])
-        policy = SecurityPolicy(escalate_tools={"lookup": "customer data"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"lookup": "customer data"}, approver=approver
+        )
         _run(client, AirlockFunctionMiddleware(policy, config=_config(tmp_path)))
         assert RAN and threads and threads[0] != threading.main_thread().name
 
 
 class TestResults:
     def _middleware(self, tmp_path: Path) -> Any:
-        return AirlockFunctionMiddleware(SecurityPolicy(), config=_config(tmp_path))
+        return AirlockFunctionMiddleware(
+            SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+        )
 
     def test_text_items_and_their_properties_are_masked(self, tmp_path: Path) -> None:
         item = Content.from_text(
@@ -209,7 +217,7 @@ class TestResults:
 
 class TestIdentity:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(require_agent_id=True)
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
         middleware = AirlockFunctionMiddleware(policy, config=_config(tmp_path))
         _run(ScriptedClient([("lookup", {"city": "Pune"})]), middleware)
         assert RAN == []
@@ -220,7 +228,9 @@ class TestIdentity:
     def test_the_call_id_reaches_the_audit_record(self, tmp_path: Path) -> None:
         _run(
             ScriptedClient([("lookup", {"city": "Pune"})]),
-            AirlockFunctionMiddleware(SecurityPolicy(), config=_config(tmp_path)),
+            AirlockFunctionMiddleware(
+                SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+            ),
         )
         records = list(iter_audit_records(tmp_path / "audit.json"))
         assert [r["tool_name"] for r in records] == ["lookup"]

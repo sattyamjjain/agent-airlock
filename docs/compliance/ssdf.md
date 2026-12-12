@@ -141,7 +141,7 @@ SP 800-218 Rev. 1 (SSDF Version 1.2) is an initial public draft, released 2025-1
 
 | Task | What it asks (paraphrase) | Status | What this repository does | Evidence |
 |------|---------------------------|--------|---------------------------|----------|
-| PW.9.1 | Define a secure baseline for every security-relevant setting | Partly | Strict argument validation, output masking, the audit log and the startup-hook warning are on by default, and a setting that nothing applies warns when set. Tool allowlists and most other checks are opt-in: an empty allowlist allows every tool unless default_deny is set. | `src/agent_airlock/config.py`, `docs/security/limits.md`, `docs/security/hardening.md` |
+| PW.9.1 | Define a secure baseline for every security-relevant setting | Partly | Strict argument validation, output masking, the audit log and the startup-hook warning are on by default, and a setting that nothing applies warns when set. A SecurityPolicy and most other checks are opt-in, and since 0.20.0 a policy's empty allowlist refuses every tool unless default_deny is turned off. | `src/agent_airlock/config.py`, `docs/security/limits.md`, `docs/security/hardening.md` |
 | PW.9.2 | Implement the defaults and document each setting | Partly | The defaults are implemented in AirlockConfig and described in the configuration and hardening guides. No gate checks that every setting is documented. | `src/agent_airlock/config.py`, `docs/getting-started/configuration.md`, `docs/security/hardening.md` |
 
 ## Respond to Vulnerabilities (RV)

@@ -25,8 +25,10 @@ claims too; their rules are on the [benchmarks page](benchmarks-and-red-team.md)
   ([why](../decisions/2026-06-13-type-checker-not-firewall.md)). The GitHub topics follow
   it: no `firewall`, no `mcp-server`
   ([why](../decisions/2026-12-12-repo-topics-and-launch-drafts.md)). "Deny-by-default" only
-  where `SecurityPolicy(default_deny=True)` is named, because the library does not ship
-  that way ([why](../decisions/2026-10-29-drop-blanket-deny-by-default.md));
+  where the `SecurityPolicy` is named (`SecurityPolicy` or `default_deny` in the same
+  string): since 0.20.0 a policy is deny-by-default, but `@Airlock()` with no policy checks
+  no tool name, so the library as a whole is not
+  ([why](../decisions/2026-12-12-deny-by-default-names-the-policy.md));
   `tests/test_marketplace_metadata.py` gates self-descriptions.
 - **No map, no claim.** The deck dropped NIST AI RMF and ISO 42001 because the repo has
   neither map. Do not claim a competitor gap that was not checked in its code.
@@ -56,7 +58,7 @@ claims too; their rules are on the [benchmarks page](benchmarks-and-red-team.md)
 The README is gated by `tests/test_readme_shape.py`: at most 3,000 words (whitespace split,
 so a markdown link counts as one word), at most 400 lines, the first code block within 50
 lines, no table of contents. Its framework and version-pin claims are gated too. As of
-2026-12-12 it stands at 2,986 words and 378 lines: there is almost no room.
+2026-12-12 it stands at 2,995 words and 378 lines (0.20.0 work): there is almost no room.
 
 - **The ceiling is never raised to fit new text.** New material goes to `docs/`
   ([why](../decisions/2026-09-12-readme-size-ceiling.md)). The README has no per-guard,

@@ -13,7 +13,7 @@ say "none".
 | the seam | The language-neutral decision API (`check` / `serve`) that every door translates into | `doors/server.py`, `doors/wire.py` |
 | reach / wiring | Completeness-audit terms. Reach: the surfaces an adopter can use Airlock through. Wiring: whether guards and presets actually run when attached to `@Airlock` | none |
 | fail-open | A guard that lets a call through when it should refuse. Treated as a security bug | none |
-| fail closed | Refuse when the input cannot be read or the state is unknown. The direction every new branch keeps | `SecurityPolicy(default_deny=True)` for the allowlist; per guard otherwise |
+| fail closed | Refuse when the input cannot be read or the state is unknown. The direction every new branch keeps | `SecurityPolicy.default_deny` for the allowlist (on by default since 0.20.0); per guard otherwise |
 | directory edition | The skill-only Claude Code plugin made for the Claude plugin directory: no hooks, no scripts | `plugins/agent-airlock-skill/` (the full hook plugin is `plugins/agent-airlock/`) |
 | the tap | The maintainer's Homebrew tap | `sattyamjjain/homebrew-tap`; formula source in `packaging/homebrew/` |
 | release cooldown | Homebrew's daily bump skips a release's first day on PyPI | `docs/distribution/homebrew.md` |

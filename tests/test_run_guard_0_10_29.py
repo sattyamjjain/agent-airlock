@@ -31,7 +31,7 @@ def _unreadable_approver(request: OversightRequest) -> OversightResponse:
 
 
 def _guarded(**guard: Any) -> SecurityPolicy:
-    return SecurityPolicy(run_guard=RunGuard(**guard))
+    return SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(**guard))
 
 
 def _reason(result: Any) -> str | None:
@@ -43,7 +43,10 @@ def _reason(result: Any) -> str | None:
 
 def _hard_stop() -> Any:
     policy = SecurityPolicy(
-        run_guard=RunGuard(), escalate_tools={"pay": "needs a human"}, approver=_unreadable_approver
+        allowed_tools=["*"],
+        run_guard=RunGuard(),
+        escalate_tools={"pay": "needs a human"},
+        approver=_unreadable_approver,
     )
 
     @Airlock(policy=policy)
@@ -91,7 +94,10 @@ class TestHardStops:
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
         policy = SecurityPolicy(
-            run_guard=RunGuard(), escalate_tools={"wire": "x"}, approver=slow_grant
+            allowed_tools=["*"],
+            run_guard=RunGuard(),
+            escalate_tools={"wire": "x"},
+            approver=slow_grant,
         )
 
         @Airlock(policy=policy)
@@ -172,7 +178,10 @@ class TestHardStops:
 
 def _hard_stop_policy() -> SecurityPolicy:
     return SecurityPolicy(
-        run_guard=RunGuard(), escalate_tools={"pay": "needs a human"}, approver=_unreadable_approver
+        allowed_tools=["*"],
+        run_guard=RunGuard(),
+        escalate_tools={"pay": "needs a human"},
+        approver=_unreadable_approver,
     )
 
 

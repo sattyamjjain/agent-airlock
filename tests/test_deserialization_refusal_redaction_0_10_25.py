@@ -28,7 +28,7 @@ def _tool(captured: list[dict[str, Any]]) -> Any:
     def on_blocked(name: str, reason: str, context: dict[str, Any]) -> None:
         captured.append({"name": name, "reason": reason, **context})
 
-    policy = SecurityPolicy(deserialization_guard=UnsafeDeserializationGuard())
+    policy = SecurityPolicy(allowed_tools=["*"], deserialization_guard=UnsafeDeserializationGuard())
 
     @Airlock(config=AirlockConfig(enable_audit_log=False, on_blocked=on_blocked), policy=policy)
     def load(blob: str) -> str:

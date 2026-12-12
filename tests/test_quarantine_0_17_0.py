@@ -62,7 +62,10 @@ class TestAcrossProcesses:
         fd = os.open(policy_path, os.O_WRONLY | os.O_CREAT, 0o600)
         os.write(
             fd,
-            f'schema_version = 1\n[[guards]]\npreset = "quarantine_defaults"\nargs = {{ store_path = "{path}" }}\n'.encode(),
+            (
+                'schema_version = 1\nallowed_tools = ["*"]\n[[guards]]\n'
+                f'preset = "quarantine_defaults"\nargs = {{ store_path = "{path}" }}\n'
+            ).encode(),
         )
         os.close(fd)
         loaded = load_policy_file(policy_path)

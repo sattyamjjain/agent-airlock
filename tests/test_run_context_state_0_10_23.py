@@ -194,7 +194,9 @@ class TestReauthFiresThroughTheDecorator:
 
 
 def _send_email(gate: ActionContradictionGate) -> Any:
-    @Airlock(policy=SecurityPolicy(action_contradiction_gate=gate), return_dict=True)
+    @Airlock(
+        policy=SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate), return_dict=True
+    )
     def send_email(to: str, body: str) -> str:
         return "sent"
 

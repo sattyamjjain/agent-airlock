@@ -3,7 +3,7 @@ date: 2026-10-29
 decided_by: Sattyam Jain (maintainer), relayed by a peer session (ForMe)
 recorded_by: Sattyam Jain
 area: claims-docs-and-standards
-status: accepted
+status: superseded-by 2026-12-12-deny-by-default-names-the-policy.md
 source: session 2026-10-29; gate added in #415 (2026-11-01); outside lists corrected 2026-12-09
 ---
 Airlock is not described as deny-by-default. The phrase stays only where

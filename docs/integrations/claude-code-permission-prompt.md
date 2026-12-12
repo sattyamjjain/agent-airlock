@@ -23,6 +23,7 @@ def ask_on_call(request: OversightRequest) -> OversightResponse:
 
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     denied_tools=["WebFetch"],
     rate_limits={"Bash": "60/hour"},
     escalate_tools={"Bash": "runs shell commands"},

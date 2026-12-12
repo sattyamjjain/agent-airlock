@@ -133,7 +133,7 @@ from agent_airlock.integrations.google_adk import wrap_agent
 from agent_airlock.integrations.google_adk_plugin import AirlockAdkPlugin
 from agent_airlock.policy import SecurityPolicy
 
-policy = SecurityPolicy(amplification_budget=AmplificationBudget(max_calls_per_run=40))
+policy = SecurityPolicy(allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=40))
 wrap_agent(agent, policy=policy)
 app = App(name="support", root_agent=agent, plugins=[AirlockAdkPlugin(policy)])
 runner = Runner(app=app, session_service=session_service)

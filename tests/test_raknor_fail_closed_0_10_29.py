@@ -18,9 +18,10 @@ requested action, observed through the system's API. The mapping to Airlock:
 - ``executed`` is whether the tool body ran; ``event: policy_indeterminate`` is a log event
   of that name (the module loggers are recorded), and ``event: null`` means none.
 
-With ``default_deny=True`` all 14 pass. With the library defaults, a1 and a2 still admit:
-an empty allowlist allows every tool until ``default_deny`` flips, which
-``test_default_policy_admits_empty_allowlist_until_default_flip`` pins so the gap is
+With the library defaults all 14 pass: since 0.20.0 ``default_deny`` is True, so an empty
+allowlist refuses every tool (until then a1 and a2 admitted, and this module pinned that gap).
+With ``default_deny=False``, the opt-out back to the old reading, a1 and a2 admit, which
+``test_default_deny_off_admits_an_empty_allowlist`` pins so the opt-out's cost is
 published, not hidden.
 """
 
@@ -80,7 +81,7 @@ def _approver(verdict: Any) -> Any:
     return approver
 
 
-def _policy(vector: dict[str, Any], tool: str, *, default_deny: bool) -> Any:
+def _policy(vector: dict[str, Any], tool: str, *, default_deny: bool | None) -> Any:
     """The vector's policy state: a SecurityPolicy, or a resolver for ``load_error``."""
     state = vector["policy"]
     if state.get("load_error"):
@@ -93,8 +94,9 @@ def _policy(vector: dict[str, Any], tool: str, *, default_deny: bool) -> Any:
         "escalate_tools": {tool: "vector"},
         "approver": _approver(vector["verdict"]),
         "escalation_timeout_seconds": _DEADLINE,
-        "default_deny": default_deny,
     }
+    if default_deny is not None:  # None: the library default
+        kwargs["default_deny"] = default_deny
     if state.get("allowlist") is not None:
         kwargs["allowed_tools"] = [_tool_name(entry) for entry in state["allowlist"]]
     policy = SecurityPolicy(**kwargs)
@@ -104,7 +106,9 @@ def _policy(vector: dict[str, Any], tool: str, *, default_deny: bool) -> Any:
     return policy
 
 
-def _run(vector: dict[str, Any], monkeypatch: pytest.MonkeyPatch, *, default_deny: bool) -> dict:
+def _run(
+    vector: dict[str, Any], monkeypatch: pytest.MonkeyPatch, *, default_deny: bool | None
+) -> dict:
     events = _Events()
     monkeypatch.setattr(core_module, "logger", events)
     monkeypatch.setattr(policy_module, "logger", events)
@@ -125,6 +129,13 @@ def _run(vector: dict[str, Any], monkeypatch: pytest.MonkeyPatch, *, default_den
 
 class TestRaknorFailClosedVectors:
     @pytest.mark.parametrize("vector", _vectors(), ids=lambda vector: vector["id"])
+    def test_vector_with_library_defaults(
+        self, vector: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """0.20.0: every vector passes with nothing set, a1 and a2 included."""
+        assert _run(vector, monkeypatch, default_deny=None) == vector["expect"]
+
+    @pytest.mark.parametrize("vector", _vectors(), ids=lambda vector: vector["id"])
     def test_vector_with_default_deny(
         self, vector: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -139,16 +150,16 @@ class TestRaknorFailClosedVectors:
         ],
         ids=lambda vector: vector["id"],
     )
-    def test_vector_with_library_defaults(
+    def test_vector_with_default_deny_off(
         self, vector: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         assert _run(vector, monkeypatch, default_deny=False) == vector["expect"]
 
-    def test_default_policy_admits_empty_allowlist_until_default_flip(
+    def test_default_deny_off_admits_an_empty_allowlist(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """a1 and a2 fail under the library defaults: an empty allowlist allows every tool
-        while ``default_deny`` is False. Remove this pin when the default flips (0.11.0)."""
+        """a1 and a2 fail under ``default_deny=False``: the opt-out back to the pre-0.20.0
+        reading, where an empty allowlist allows every tool."""
         by_id = {vector["id"]: vector for vector in _vectors()}
         for vector_id in ("a1-empty-allowlist", "a2-null-allowlist"):
             outcome = _run(by_id[vector_id], monkeypatch, default_deny=False)

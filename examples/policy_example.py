@@ -40,10 +40,11 @@ def delete_user(user_id: int) -> dict:
 
 # Example 2: Rate limiting
 rate_limited_policy = SecurityPolicy(
+    allowed_tools=["search_database", "expensive_*"],  # an empty list would allow no tool
     rate_limits={
         "*": "100/hour",  # Default limit for all tools
         "expensive_*": "5/minute",  # Stricter limit for expensive operations
-    }
+    },
 )
 
 
@@ -61,10 +62,11 @@ def expensive_operation(data: str) -> dict:
 
 # Example 3: Time-based restrictions
 time_restricted_policy = SecurityPolicy(
+    allowed_tools=["delete_logs", "deploy_production"],
     time_restrictions={
         "delete_*": "09:00-17:00",  # Deletions only during business hours
         "*_production": "10:00-16:00",  # Production ops only 10am-4pm
-    }
+    },
 )
 
 
@@ -82,6 +84,7 @@ def deploy_production(version: str) -> dict:
 
 # Example 4: Role-based access control
 admin_policy = SecurityPolicy(
+    allowed_tools=["manage_users"],
     require_agent_id=True,
     allowed_roles=["admin", "operator"],
     denied_tools=["format_disk"],

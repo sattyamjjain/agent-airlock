@@ -823,12 +823,14 @@ def build_config(spec: Mapping[str, Any]) -> AirlockConfig:
 
 
 def build_policy(spec: Mapping[str, Any]) -> SecurityPolicy | None:
-    """A fresh ``SecurityPolicy`` from the spec's ``policy`` key, or None."""
+    """A fresh ``SecurityPolicy`` from the spec's ``policy`` key, or None. A spec that names
+    no ``allowed_tools`` allows every tool (``["*"]``), as an empty allowlist did before
+    0.20.0, so the corpus's refusals are the ones it was generated against."""
     policy = spec.get("policy")
     if not policy:
         return None
     return SecurityPolicy(
-        allowed_tools=list(policy.get("allowed_tools") or []),
+        allowed_tools=list(policy.get("allowed_tools") or ["*"]),
         denied_tools=list(policy.get("denied_tools") or []),
     )
 

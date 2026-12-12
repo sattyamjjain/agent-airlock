@@ -465,6 +465,7 @@ class TestAttachingThroughAPolicyFile:
         path = self._write(
             tmp_path,
             """schema_version = 1
+allowed_tools = ["*"]
 [[guards]]
 preset = "egress_volume_defaults"
 args = { max_bytes_per_call = 20 }
@@ -490,6 +491,7 @@ preset = "computer_use_defaults"
         path = self._write(
             tmp_path,
             """schema_version = 1
+allowed_tools = ["*"]
 [[guards]]
 preset = "ap2_mandate_defaults"
 args = { verifier = { ref = "ap2" } }

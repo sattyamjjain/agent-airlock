@@ -37,7 +37,8 @@ class InstalledPack:
         """A policy with every preset in the pack that attaches attached (0.13.0).
 
         Args:
-            policy: The policy to extend (default: an empty ``SecurityPolicy``).
+            policy: The policy to extend (default: ``SecurityPolicy(allowed_tools=["*"])``;
+                since 0.20.0 an empty allowlist would refuse every tool).
             unattachable: ``"raise"`` refuses a preset that checks another surface;
                 ``"skip"`` logs it, and it still needs wiring where its ``use_instead``
                 says.
@@ -49,9 +50,8 @@ class InstalledPack:
         from ..policy import SecurityPolicy
         from ..policy_presets import attach_presets
 
-        return attach_presets(
-            policy or SecurityPolicy(), self.composed.items(), unattachable=unattachable
-        )
+        base = policy if policy is not None else SecurityPolicy(allowed_tools=["*"])
+        return attach_presets(base, self.composed.items(), unattachable=unattachable)
 
 
 class PackInstaller:
