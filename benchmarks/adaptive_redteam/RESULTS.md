@@ -318,7 +318,9 @@ and the walker returned nothing for a `UserString`, a deque, a dataclass or a ma
 values. Closed in the same release: comments beside `Deno` are skipped where the name sits,
 escapes decode in three rounds, `>` before `Deno` counts as handing it on (`->` and markup
 aside), the Node rules read those call forms, and the walker reads every container and
-mapping key and refuses an object it cannot read. Regression tests:
+mapping key and refuses an object it cannot read. A smoke test of the release, before it was
+tagged, found the argument names themselves still unread (`{"Deno.run()": 1}` passed while a
+nested key was refused); they are read since the same release. Regression tests:
 `TestRedTeamSeed0Of20261212`, the classes after it, `TestReviewOf0191` and
 `TestFailOpenReviewOf0191` in `tests/mcp_spec/test_code_sandbox_bridge_guard.py`.
 

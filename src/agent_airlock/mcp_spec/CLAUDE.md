@@ -227,11 +227,12 @@ preset, and
   comment strip is fooled by `//` or `/*` inside a string, so `_DenoReach` also skips
   comments where the name sits (`_after_comments`, `_previous_visible`,
   `_before_line_comment`), each bounded by `_COMMENT_SPAN` and failing closed past it.
-  `_scan_value` reads mapping keys, `object_fields` shapes, `UserString`, sets, views and
-  `PurePath`, and refuses any other object; numbers, dates and None pass. Log a field
-  through `_loggable` (both guards): a lone-surrogate key made structlog raise. Node host modules
-  are `_NODE_HOST_MODULES`, quoted through `_quoted` (all three JS quote styles). Keep
-  every pattern linear: no two `\s*` runs may meet (`TestLinearTime`).
+  `evaluate` reads the argument names, and `_scan_value` mapping keys, `object_fields`
+  shapes, `UserString`, sets, views and `PurePath`, and refuses any other object; numbers,
+  dates and None pass. Log a field through `_loggable` (both guards): a lone-surrogate key
+  made structlog raise. Node host modules are `_NODE_HOST_MODULES`, quoted through
+  `_quoted` (all three JS quote styles). Keep every pattern linear: no two `\s*` runs may
+  meet (`TestLinearTime`).
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A

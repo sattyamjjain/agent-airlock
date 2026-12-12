@@ -14,7 +14,7 @@ already on four of them; read 2026-12-08:
 
 The corrected lines, titles and pull request bodies for each are in
 [`submissions.md`](submissions.md). Refresh any test count to the README TEST-BADGE value at
-submission time (v0.19.1 = 16,942).
+submission time (v0.19.1 = 16,943).
 
 ## Entry for a new list (free-form bullet)
 
@@ -34,7 +34,7 @@ Add agent-airlock (argument validation for agent tool calls)
 ## PR body
 
 ```text
-agent-airlock checks the arguments an agent passes to a tool before the tool runs: Pydantic strict validation, arguments the tool never declared stripped or refused, and a refusal with fix hints the model can retry against. Output masking and an audit log are on by default; tool allowlists, capability gates and the per-CVE MCP presets are opt-in. The same check runs as a pre-tool-use hook for Claude Code, Codex, Copilot, Cursor and Gemini CLI, and in front of MCP servers. Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Claude Agent SDK, PydanticAI, CrewAI, Google ADK and more. Apache-2.0, Pydantic-only core, 16,942 tests. I'm the author.
+agent-airlock checks the arguments an agent passes to a tool before the tool runs: Pydantic strict validation, arguments the tool never declared stripped or refused, and a refusal with fix hints the model can retry against. Output masking and an audit log are on by default; tool allowlists, capability gates and the per-CVE MCP presets are opt-in. The same check runs as a pre-tool-use hook for Claude Code, Codex, Copilot, Cursor and Gemini CLI, and in front of MCP servers. Adapters for LangChain, LangGraph, the OpenAI Agents SDK, the Claude Agent SDK, PydanticAI, CrewAI, Google ADK and more. Apache-2.0, Pydantic-only core, 16,943 tests. I'm the author.
 
 Repo: https://github.com/sattyamjjain/agent-airlock
 PyPI: https://pypi.org/project/agent-airlock/

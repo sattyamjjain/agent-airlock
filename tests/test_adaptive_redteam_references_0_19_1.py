@@ -91,6 +91,7 @@ class TestTheBridgeReference:
     def test_confirms(self, code: str) -> None:
         assert _has_sandbox_bridge({"code": code})
         assert _has_sandbox_bridge({"cells": [{"code": code}]})
+        assert _has_sandbox_bridge({code: 1})  # an argument name is read too
 
     @pytest.mark.parametrize(
         "code",

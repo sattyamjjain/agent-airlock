@@ -57,8 +57,9 @@ runs a string), and with `/* */` and `//` comments removed; a refusal on any rea
 the value. Comments next to a `Deno` are also skipped where the name sits, so a `//` or `/*`
 inside an earlier string cannot hide it. Every pattern reads a long value in linear time.
 
-Mapping keys are read as well as values, and so are a `UserString`, a deque, a mapping's
-values view, a pydantic model, a dataclass, a named tuple and a path. Input the guard cannot
+Mapping keys, the argument names included, are read as well as values, and so are a
+`UserString`, a deque, a mapping's values view, a pydantic model, a dataclass, a named tuple
+and a path. Input the guard cannot
 fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
 object of any other type) is refused (`DENY_UNINSPECTABLE`), not skipped. Numbers, dates and
 `None` carry no source and pass.

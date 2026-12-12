@@ -33,9 +33,10 @@ Fixes for what the adaptive red-team's first seed against the two newest guards 
   `pyodide_js` and imports by name.
 - The bridge guard reads each value with backslash-newlines joined, JavaScript and Python
   escapes decoded in up to three rounds (`\u{}`, `\u`, `\x`, `\U`, `\N{...}`, octal and
-  identity escapes) and comments removed, and refuses when any reading does. It reads mapping
-  keys, `UserString`, deques, views, dataclasses, models, named tuples and paths, and
-  refuses an argument of any other type (`DENY_UNINSPECTABLE`) instead of skipping it.
+  identity escapes) and comments removed, and refuses when any reading does. It reads every
+  mapping key, the argument names included, `UserString`, deques, views, dataclasses,
+  models, named tuples and paths, and refuses an argument of any other type
+  (`DENY_UNINSPECTABLE`) instead of skipping it.
 - `ReadOnlySQLGuard` reads more field names as SQL: a fragment root followed by `sql`, `expr`,
   `fragment`, `predicate` or `raw` (`whereSql`, `filterSql`, `havingSql`, `whereExpr`), the
   sort-direction names (`sortOrder`, `orderDirection`), `predicate`, `criteria` and

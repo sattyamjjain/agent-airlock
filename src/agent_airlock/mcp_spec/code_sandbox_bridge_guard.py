@@ -51,7 +51,8 @@ Each value is read as written, NFKC-folded (Python folds identifiers so), with
 backslash-newlines joined, escapes decoded (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and
 identity escapes, Python's octal, ``\\U`` and ``\\N{...}``, up to three rounds) and
 ``/* */`` and ``//`` comments removed; a refusal on any reading refuses the value. Mapping
-keys are read too, and an argument of a type the guard cannot read as source is refused.
+keys, the argument names included, are read too, and an argument of a type the guard cannot
+read as source is refused.
 
 Honest scope
 ------------
@@ -644,6 +645,11 @@ class CodeSandboxBridgeGuard:
             return decision or self._allow("no sandbox host-bridge pattern matched")
 
         top = frozenset({id(args)})
+        # The argument names are keys too: a server that takes free-form arguments can
+        # hand one to the sandbox as easily as a value.
+        decision = self._scan_value("keys", list(args), depth=1, ancestors=top)
+        if decision is not None:
+            return decision
         for key, value in args.items():
             decision = self._scan_value(str(key), value, depth=1, ancestors=top)
             if decision is not None:
