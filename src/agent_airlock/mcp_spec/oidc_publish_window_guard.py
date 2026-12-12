@@ -176,7 +176,13 @@ from urllib.parse import unquote, urlsplit
 from .._log import structlog
 from .._url_paths import normalize_url_path
 from .install_command import install_specs
-from .malware_lookup import SEVERITY_ORDER, Advisory, AdvisoryLookup, MalwareLookup
+from .malware_lookup import (
+    SEVERITY_ORDER,
+    Advisory,
+    AdvisoryLookup,
+    MalwareLookup,
+    severity_level,
+)
 from .release_age import RegistryRelease, ReleaseTimeLookup, ReleaseTimeUnavailableError
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.oidc_publish_window_guard")
@@ -917,22 +923,46 @@ def _advisory_text(advisories: Sequence[Advisory]) -> str:
     return f"{word} {', '.join(parts)}"
 
 
+def _readable_advisory(item: object) -> Advisory | None:
+    """An advisory record as the check reads it: an :class:`Advisory` whose id, aliases and
+    fixed version are text and whose severity is ranked whatever its case (anything else
+    ``UNKNOWN``), or None for a record it cannot read (0.19.3). A custom lookup's record is
+    never trusted to be well formed."""
+    if not isinstance(item, Advisory):
+        return None
+    aliases = item.aliases
+    if (
+        not isinstance(item.id, str)
+        or not item.id
+        or not isinstance(aliases, tuple | list)
+        or not all(isinstance(alias, str) for alias in aliases)
+        or not isinstance(item.fixed, str)
+    ):
+        return None
+    return Advisory(
+        id=item.id,
+        aliases=tuple(alias for alias in aliases if alias),
+        severity=severity_level(item.severity),
+        fixed=item.fixed,
+    )
+
+
 def _note_once(notes: list[str], note: str) -> None:
     if note not in notes:
         notes.append(note)
 
 
 def _allow_entry(entry: str) -> tuple[str, str | None]:
-    """A ``vulnerable_allow`` entry as ``(name, version or None)``: ``name``,
+    """A ``vulnerable_allow`` entry as ``(name, version)``: ``name`` (version None),
     ``name@version`` or ``@scope/name@version`` (the ``@`` that starts a scope is not a
-    separator), and ``name==version``."""
+    separator), and ``name==version``. A separator with nothing after it gives ``""``."""
     text = entry.strip()
     if "==" in text:
         name, _, version = text.partition("==")
-        return name.strip(), version.strip() or None
+        return name.strip(), version.strip()
     at = text.rfind("@")
     if at > 0:
-        return text[:at].strip(), text[at + 1 :].strip() or None
+        return text[:at].strip(), text[at + 1 :].strip()
     return text, None
 
 
@@ -1009,11 +1039,14 @@ class OIDCPublishWindowGuard:
             :func:`~agent_airlock.mcp_spec.malware_lookup.osv_advisory_lookup` reads OSV, and
             with ``sharing=`` the malware lookup's own answers), 0.19.3. Required unless
             ``vulnerable_versions`` is ``"off"``.
-        vulnerable_versions: ``"off"`` (the default here) asks nothing; ``"warn"`` admits a
-            version with an advisory at or above ``vulnerable_min_severity`` and notes each
-            one; ``"deny"`` refuses it (``DENY_KNOWN_VULNERABLE_VERSION``). Checked after
-            the malware answer, so a malware hit is what a refusal reports. An advisory with
-            no severity, and a lookup that cannot answer, are noted and never refuse.
+        vulnerable_versions: ``"warn"`` admits a version with an advisory at or above
+            ``vulnerable_min_severity`` and notes each one; ``"deny"`` refuses it
+            (``DENY_KNOWN_VULNERABLE_VERSION``); ``"off"`` asks nothing. Left out, it is
+            ``"warn"`` when ``advisory_lookup`` is given and ``"off"`` when it is not, as a
+            ``malware_lookup`` alone turns its own check on. Checked after the malware
+            answer, so a malware hit is what a refusal reports. An advisory with no severity,
+            a lookup that cannot answer or answers records it cannot read, and a version that
+            cannot be resolved are noted and never refuse.
         vulnerable_min_severity: The lowest severity that counts: ``"LOW"``, ``"MODERATE"``,
             ``"HIGH"`` (the default) or ``"CRITICAL"``.
         vulnerable_allow: Advisories accepted: a package name (every version) or
@@ -1035,9 +1068,12 @@ class OIDCPublishWindowGuard:
             ``installs_from`` is not one of its values, ``min_release_age`` is negative or
             set without ``release_time_lookup``, ``unknown_release_age`` or
             ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``,
-            ``vulnerable_versions`` is not ``"off"``, ``"warn"`` or ``"deny"`` or is on with
-            no ``advisory_lookup``, ``vulnerable_min_severity`` is not a severity, or a
-            ``vulnerable_allow`` entry names no package.
+            ``vulnerable_versions`` is not ``"off"``, ``"warn"`` or ``"deny"``, is on with no
+            ``advisory_lookup`` or is ``"off"`` with an ``advisory_lookup``, a
+            ``vulnerable_min_severity`` other than ``"HIGH"`` or a ``vulnerable_allow`` is
+            given while the check is off (each would do nothing), ``vulnerable_min_severity``
+            is not a severity, or a ``vulnerable_allow`` entry names no package or an empty
+            version.
     """
 
     # The malware-lookup settings' defaults (0.19.0); an instance sets them only when given.
@@ -1074,7 +1110,7 @@ class OIDCPublishWindowGuard:
         refuse_non_registry_dependencies: bool = False,
         allowed_source_hosts: frozenset[str] = frozenset(),
         advisory_lookup: AdvisoryLookup | None = None,
-        vulnerable_versions: Literal["off", "warn", "deny"] = "off",
+        vulnerable_versions: Literal["off", "warn", "deny"] | None = None,
         vulnerable_min_severity: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"] = "HIGH",
         vulnerable_allow: frozenset[str] = frozenset(),
         clock: Callable[[], datetime] | None = None,
@@ -1284,9 +1320,12 @@ class OIDCPublishWindowGuard:
             self._allowed_source_hosts = frozenset(normalised)
 
     def _init_advisories(self, lookup: object, mode: object, floor: object, allow: object) -> None:
-        """Check and store the advisory keywords (0.19.3)."""
+        """Check and store the advisory keywords (0.19.3). A setting the check would never
+        read is refused, not ignored."""
         if lookup is not None and not callable(lookup):
             raise TypeError(f"advisory_lookup must be callable; got {type(lookup).__name__}")
+        if mode is None:
+            mode = "off" if lookup is None else "warn"
         for label, value, choices in (
             ("vulnerable_versions", mode, ("off", "warn", "deny")),
             ("vulnerable_min_severity", floor, SEVERITY_ORDER),
@@ -1311,9 +1350,26 @@ class OIDCPublishWindowGuard:
             name, version = _allow_entry(entry)
             if not name:
                 raise ValueError(f"vulnerable_allow entry names no package: {entry!r}")
+            if version == "":
+                raise ValueError(
+                    f"vulnerable_allow entry names an empty version: {entry!r} (give the "
+                    "version, or the name alone for every version)"
+                )
             for kind in ("npm", "pypi"):
                 normalised = _normalise_version(version) if version else None
                 accepted.add((kind, _normalise_name(kind, name), normalised))
+        if mode == "off":
+            for label, given in (
+                ("advisory_lookup", lookup is not None),
+                ("vulnerable_min_severity", floor != "HIGH"),
+                ("vulnerable_allow", bool(allow)),
+            ):
+                if given:
+                    raise ValueError(
+                        f"{label} is given but vulnerable_versions='off', so it would do "
+                        "nothing: set vulnerable_versions to 'warn' or 'deny', or leave "
+                        f"{label} out"
+                    )
         # Set only away from the class defaults, so a guard built without them keeps the
         # settings digest it had before 0.19.3.
         if lookup is not None:
@@ -1844,6 +1900,7 @@ class OIDCPublishWindowGuard:
         unknown: list[str] = []
         where: list[tuple[str, str | None]] = []  # (package, version) of each unknown
         vulnerable: list[_Vulnerable] = []
+        unresolved: list[str] = []  # specs whose installed version could not be told
         for query in queries:
             missing: list[str] = []  # registries that do not list the package
             for kind, name, version in query.lookups:
@@ -1852,6 +1909,7 @@ class OIDCPublishWindowGuard:
                 if len(unknown) > before:
                     where.append((name, None))
                 if resolved is None:
+                    unresolved.extend(unknown[before:])
                     continue
                 entry = self._lookup(name, resolved)
                 if entry is not None:
@@ -1869,6 +1927,7 @@ class OIDCPublishWindowGuard:
             if missing and len(missing) == len(query.lookups):
                 # No registry asked lists it: an install fails, or the lookup could not tell.
                 unknown.append(f"{query.label} (no registry asked lists it)")
+                unresolved.append(unknown[-1])
                 where.append((query.lookups[0][1], None))
             if query.inexact:
                 # The default version was checked above; the one a range or tag installs
@@ -1877,10 +1936,17 @@ class OIDCPublishWindowGuard:
                     f"{query.requested!r} ({', '.join(query.inexact)} names a range or tag, "
                     "so the version it installs is not known)"
                 )
+                unresolved.append(unknown[-1])
                 where.append((query.lookups[0][1], None))
         decision = self._advisory_decision(vulnerable, notes)
         if decision is not None:
             return decision
+        if self._asks_advisories and unresolved:
+            # The advisory check reads one exact version; it never refuses what it could not
+            # resolve, but says so (0.19.3).
+            _note_once(
+                notes, f"advisory lookup unavailable for {', '.join(dict.fromkeys(unresolved))}"
+            )
         if not unknown or not asks_malware:
             return None
         as_of = self._malware_snapshot_as_of
@@ -1966,18 +2032,21 @@ class OIDCPublishWindowGuard:
             return None
         if found is None:
             return None
-        if not isinstance(found, tuple | list) or not all(
-            isinstance(item, Advisory) for item in found
-        ):
+        read = (
+            [_readable_advisory(item) for item in found]
+            if isinstance(found, tuple | list)
+            else [None]
+        )
+        if any(item is None for item in read):
             logger.warning(
                 "oidc_publish_window_advisory_lookup_failed",
                 ecosystem=kind,
                 package=name,
                 version=version,
-                error=f"answered a {type(found).__name__}, not a tuple of Advisory records",
+                error=f"answered a {type(found).__name__} holding a record it cannot read",
             )
             return None
-        return tuple(found)
+        return tuple(item for item in read if item is not None)
 
     def _advisory_decision(
         self, vulnerable: list[_Vulnerable], notes: list[str]

@@ -153,21 +153,15 @@ class TestTheCircleCiVersion:
         assert XV5J in decision.detail
 
     def test_off_asks_nothing(self) -> None:
-        asked: list[tuple[str, str, str]] = []
-
-        def advisories(kind: str, name: str, version: str) -> tuple[Advisory, ...]:
-            asked.append((kind, name, version))
-            return ()
-
+        osv = _Osv()
         guard = OIDCPublishWindowGuard(
             installs_from="npm",
-            malware_lookup=osv_malware_lookup(opener=_Osv()),
-            advisory_lookup=advisories,
+            malware_lookup=osv_malware_lookup(opener=osv),
             vulnerable_versions="off",
         )
         decision = guard.evaluate(_npx("0.19.1"))
         assert decision.allowed and decision.notes == ()
-        assert asked == []
+        assert osv.asked == [f"npm/{CIRCLECI}/0.19.1"]  # the malware check's request only
 
     def test_an_unpinned_spec_names_the_version_it_resolves_to(self) -> None:
         malware = osv_malware_lookup(opener=_Osv())
@@ -384,13 +378,239 @@ class TestTheGuardsSettings:
             ({"vulnerable_min_severity": 3}, TypeError),
             ({"vulnerable_allow": {"x"}}, TypeError),
             ({"vulnerable_allow": frozenset({3})}, TypeError),
-            ({"vulnerable_allow": frozenset({"==1.0"})}, ValueError),
-            ({"vulnerable_allow": frozenset({"  "})}, ValueError),
         ],
     )
     def test_bad_settings_are_refused(self, kwargs: dict[str, Any], error: type) -> None:
         with pytest.raises(error):
             OIDCPublishWindowGuard(installs_from="npm", **kwargs)
+
+    @pytest.mark.parametrize(
+        "entry", ["==1.0", "  ", f"{CIRCLECI}@", "example-mcp-server==", f"{CIRCLECI}@  "]
+    )
+    def test_an_allow_entry_with_an_empty_name_or_version_is_refused(self, entry: str) -> None:
+        # Review fix 4: "name@" and "name==" admitted every version of the package.
+        with pytest.raises(ValueError, match="names"):
+            _guard("deny", vulnerable_allow=frozenset({entry}))
+
+
+class TestNoSettingIsASilentNoOp:
+    """Review fix 1: an advisory lookup given alone turns the check on, as a malware lookup
+    alone turns its own on, and a setting the check would never read is refused."""
+
+    def test_a_lookup_alone_turns_the_check_on(self) -> None:
+        malware = osv_malware_lookup(opener=_Osv())
+        guard = OIDCPublishWindowGuard(
+            installs_from="npm",
+            malware_lookup=malware,
+            advisory_lookup=osv_advisory_lookup(sharing=malware),
+        )
+        decision = guard.evaluate(_npx("0.19.1"))
+        assert decision.allowed and decision.notes == (XV5J,)
+
+    @pytest.mark.parametrize(
+        ("kwargs", "named"),
+        [
+            ({"advisory_lookup": lambda *a: (), "vulnerable_versions": "off"}, "advisory_lookup"),
+            ({"vulnerable_min_severity": "CRITICAL"}, "vulnerable_min_severity"),
+            ({"vulnerable_allow": frozenset({CIRCLECI})}, "vulnerable_allow"),
+            (
+                {"vulnerable_versions": "off", "vulnerable_min_severity": "LOW"},
+                "vulnerable_min_severity",
+            ),
+        ],
+    )
+    def test_a_setting_the_check_would_not_read_is_refused(
+        self, kwargs: dict[str, Any], named: str
+    ) -> None:
+        with pytest.raises(ValueError, match=named):
+            OIDCPublishWindowGuard(installs_from="npm", **kwargs)
+
+    def test_a_guard_without_them_sets_none_of_them(self) -> None:
+        guard = OIDCPublishWindowGuard(installs_from="npm")
+        assert not {
+            "_advisory_lookup",
+            "_vulnerable_versions",
+            "_vulnerable_min_severity",
+            "_vulnerable_allow",
+        } & set(vars(guard))
+
+
+class TestOneRequestPerEvaluate:
+    """Review fix 2: a failed answer, and a success under ttl=0, cost one request per
+    evaluate, as on origin/main; a failure is not kept for the next evaluate."""
+
+    def test_a_failure_is_asked_once_per_evaluate(self) -> None:
+        calls: list[int] = []
+
+        def down(url: str, body: bytes, timeout: float) -> bytes:
+            calls.append(1)
+            raise TimeoutError
+
+        guard = _guard("warn", osv=down)  # type: ignore[arg-type]
+        decision = guard.evaluate(_npx("0.19.1"))
+        assert decision.allowed
+        assert f"advisory lookup unavailable for {CIRCLECI}@0.19.1" in decision.notes
+        assert len(calls) == 1
+        guard.evaluate(_npx("0.19.1"))
+        assert len(calls) == 2  # never kept: the next evaluate asks again
+
+    def test_a_success_under_ttl_0_is_asked_once_per_evaluate(self) -> None:
+        osv = _Osv()
+        malware = osv_malware_lookup(opener=osv, ttl=0)
+        guard = OIDCPublishWindowGuard(
+            installs_from="npm",
+            malware_lookup=malware,
+            advisory_lookup=osv_advisory_lookup(sharing=malware),
+            vulnerable_versions="deny",
+        )
+        assert guard.evaluate(_npx("0.19.1")).verdict is V.DENY_KNOWN_VULNERABLE_VERSION
+        assert len(osv.asked) == 1
+        guard.evaluate(_npx("0.19.1"))
+        assert len(osv.asked) == 2
+
+    def test_the_handoff_lapses(self) -> None:
+        now = [0.0]
+        calls: list[int] = []
+
+        def down(url: str, body: bytes, timeout: float) -> bytes:
+            calls.append(1)
+            raise TimeoutError
+
+        malware = osv_malware_lookup(opener=down, monotonic=lambda: now[0])
+        advisories = osv_advisory_lookup(sharing=malware)
+        assert malware("npm", CIRCLECI, "0.19.1") is None
+        now[0] = malware_lookup.HANDOFF_SECONDS
+        assert advisories("npm", CIRCLECI, "0.19.1") is None
+        assert len(calls) == 2  # too old to hand on: asked again
+
+    def test_the_cache_keeps_what_the_checks_read_not_the_records(self) -> None:
+        # Review fix 7: only the malware ids and the Advisory tuple are kept.
+        malware = osv_malware_lookup(opener=_Osv())
+        malware("npm", CIRCLECI, "0.19.0")
+        kept = malware_lookup._ANSWERS_OF[malware]._kept._items
+        ((_, answer),) = kept.values()
+        assert answer == malware_lookup._Answer(
+            (),
+            (
+                Advisory("GHSA-4pxc-9x5p-39fc", ("CVE-2026-95857",), "HIGH", "0.19.1"),
+                Advisory("GHSA-xv5j-cwgj-22r4", ("CVE-2026-95858",), "CRITICAL", "0.19.2"),
+            ),
+        )
+
+
+class _Shaped:
+    """A custom lookup answering one record, built past Advisory's own checks."""
+
+    def __init__(self, **fields: Any) -> None:
+        record = object.__new__(Advisory)
+        for name, value in {
+            "id": "GHSA-xv5j-cwgj-22r4",
+            "aliases": ("CVE-2026-95858",),
+            "severity": "CRITICAL",
+            "fixed": "0.19.2",
+            **fields,
+        }.items():
+            object.__setattr__(record, name, value)
+        self.record = record
+
+    def __call__(self, kind: str, name: str, version: str) -> tuple[Advisory, ...]:
+        return (self.record,)
+
+
+class TestACustomLookupsRecords:
+    """Review fix 3: a custom lookup's records are read defensively; a malformed one is a
+    note, never an exception out of evaluate."""
+
+    def _guard(self, lookup: Any, mode: str = "deny") -> OIDCPublishWindowGuard:
+        return OIDCPublishWindowGuard(
+            installs_from="npm",
+            advisory_lookup=lookup,
+            vulnerable_versions=mode,  # type: ignore[arg-type]
+        )
+
+    @pytest.mark.parametrize("severity", ["critical", " Critical ", "CRITICAL"])
+    def test_severity_is_read_whatever_its_case(self, severity: str) -> None:
+        decision = self._guard(_Shaped(severity=severity)).evaluate(_npx("0.19.1"))
+        assert decision.verdict is V.DENY_KNOWN_VULNERABLE_VERSION
+        assert decision.detail == XV5J
+
+    def test_a_severity_it_does_not_know_is_unknown(self) -> None:
+        decision = self._guard(_Shaped(severity="SEVERE")).evaluate(_npx("0.19.1"))
+        assert decision.allowed
+        assert decision.notes == (
+            f"{CIRCLECI}@0.19.1 has advisory GHSA-xv5j-cwgj-22r4 (CVE-2026-95858, fixed in "
+            "0.19.2), with no severity, so it does not count against the HIGH floor",
+        )
+
+    @pytest.mark.parametrize(
+        "fields",
+        [{"aliases": None}, {"aliases": "CVE-1"}, {"aliases": (1,)}, {"id": ""}, {"fixed": None}],
+    )
+    @pytest.mark.parametrize("mode", ["warn", "deny"])
+    def test_a_malformed_record_is_a_note(self, fields: dict[str, Any], mode: str) -> None:
+        decision = self._guard(_Shaped(**fields), mode).evaluate(_npx("0.19.1"))
+        assert decision.allowed
+        assert decision.notes == (f"advisory lookup unavailable for {CIRCLECI}@0.19.1",)
+
+    def test_advisory_checks_its_own_fields(self) -> None:
+        with pytest.raises(TypeError):
+            Advisory("GHSA-a", None, "HIGH", "")  # type: ignore[arg-type]
+        with pytest.raises(TypeError):
+            Advisory("GHSA-a", "CVE-1", "HIGH", "")  # type: ignore[arg-type]
+
+    def test_a_lookup_that_cannot_build_its_record_is_a_note(self) -> None:
+        def building(kind: str, name: str, version: str) -> tuple[Advisory, ...]:
+            return (Advisory("GHSA-a", None, "HIGH", ""),)  # type: ignore[arg-type]
+
+        decision = self._guard(building, "warn").evaluate(_npx("0.19.1"))
+        assert decision.allowed and decision.notes == (
+            f"advisory lookup unavailable for {CIRCLECI}@0.19.1",
+        )
+
+    def test_under_airlock_warn_never_refuses_on_a_malformed_record(self) -> None:
+        from agent_airlock.guards import GuardBinding, GuardCall, as_call_guard
+
+        guard = self._guard(_Shaped(aliases=None), "warn")
+        binding = GuardBinding(as_call_guard(guard), id="advisories")
+        result = binding.guard.check_call(GuardCall(tool="install", arguments=_npx("0.19.1")))
+        assert result.allowed
+
+
+class TestAnUnresolvedVersion:
+    """Review fix 5: a version the check could not resolve is noted, never refused."""
+
+    def test_no_release_lookup(self) -> None:
+        guard = OIDCPublishWindowGuard(
+            installs_from="npm", advisory_lookup=lambda *a: (), vulnerable_versions="deny"
+        )
+        decision = guard.evaluate({"command": ["npx", "-y", CIRCLECI]})
+        assert decision.allowed
+        assert decision.notes == (
+            f"advisory lookup unavailable for {CIRCLECI} (no release_time_lookup to resolve "
+            "the version)",
+        )
+
+    def test_a_registry_that_cannot_answer(self) -> None:
+        class _Down(_Registry):
+            def release(self, kind: str, name: str, version: str | None) -> RegistryRelease:
+                raise release_age.ReleaseTimeUnavailableError(kind, name, version, "down")
+
+        malware = osv_malware_lookup(opener=_Osv())
+        guard = OIDCPublishWindowGuard(
+            installs_from="npm",
+            release_time_lookup=_Down(),
+            malware_lookup=malware,
+            advisory_lookup=osv_advisory_lookup(sharing=malware),
+            vulnerable_versions="deny",
+        )
+        decision = guard.evaluate({"command": ["npx", "-y", CIRCLECI]})
+        assert decision.allowed
+        advisory_notes = [n for n in decision.notes if n.startswith("advisory lookup")]
+        assert advisory_notes == [
+            f"advisory lookup unavailable for {CIRCLECI} (the registry did not say which "
+            "version it installs)"
+        ]
+        assert any(n.startswith("malware lookup unavailable") for n in decision.notes)
 
 
 class TestThePreset:
@@ -566,6 +786,69 @@ class TestTheAdvisoryLookup:
         }
         found = osv_advisory_lookup(opener=_Osv({f"npm/x/{version}": answer}))("npm", "x", version)
         assert found is not None and found[0].fixed == fixed
+
+    @pytest.mark.parametrize(
+        ("version", "fixed"),
+        [("1.0a1.dev1", "1.0a1"), ("1.0.post1.dev1", "1.0.post1"), ("2.0", "1!1.0")],
+    )
+    def test_pep_440_ordering(self, version: str, fixed: str) -> None:
+        # Review fix 6: each of these gave "" before.
+        answer = {
+            "vulns": [
+                {
+                    "id": "PYSEC-0000-0002",
+                    "affected": [
+                        {
+                            "package": {"name": "example-mcp-server", "ecosystem": "PyPI"},
+                            "ranges": [
+                                {
+                                    "type": "ECOSYSTEM",
+                                    "events": [{"introduced": "0"}, {"fixed": fixed}],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        }
+        lookup = osv_advisory_lookup(opener=_Osv({f"PyPI/example-mcp-server/{version}": answer}))
+        found = lookup("pypi", "example-mcp-server", version)
+        assert found is not None and found[0].fixed == fixed
+
+    def test_a_git_range_is_not_a_version(self) -> None:
+        # Review fix 6: a PYSEC record carries the commit that fixed it in a GIT range.
+        ranges = [
+            {
+                "type": "GIT",
+                "repo": "https://example.invalid/r",
+                "events": [
+                    {"introduced": "0"},
+                    {"fixed": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b"},
+                ],
+            },
+            {"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "1.0.1"}]},
+        ]
+        answer = {
+            "vulns": [
+                {
+                    "id": "PYSEC-0000-0003",
+                    "affected": [
+                        {
+                            "package": {"name": "example-mcp-server", "ecosystem": "PyPI"},
+                            "ranges": ranges,
+                        }
+                    ],
+                }
+            ]
+        }
+        lookup = osv_advisory_lookup(opener=_Osv({"PyPI/example-mcp-server/1.0.0": answer}))
+        found = lookup("pypi", "example-mcp-server", "1.0.0")
+        assert found is not None and found[0].fixed == "1.0.1"
+        answer["vulns"][0]["affected"][0]["ranges"] = ranges[:1]  # type: ignore[index]
+        found = osv_advisory_lookup(opener=_Osv({"PyPI/example-mcp-server/1.0.0": answer}))(
+            "pypi", "example-mcp-server", "1.0.0"
+        )
+        assert found is not None and found[0].fixed == ""
 
     def test_a_record_shape_it_cannot_read_is_none(self) -> None:
         answer = {"vulns": [{"id": "GHSA-a", "affected": "everything"}]}

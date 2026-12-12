@@ -326,8 +326,15 @@ preset, and
   plain function, so its digest is still `"callable"`), and `osv_advisory_lookup(sharing=)`
   reads it, so the preset builds the advisory lookup only beside its own `"osv"` lookup:
   a test that patches `osv_malware_lookup` keeps both on its recorded opener. `_ask` returns
-  the raw records after the malware shape check, so an answer neither check can read is
-  never cached. Tests: `tests/mcp_spec/test_vulnerable_version_0_19_3.py` and
+  the raw records after the malware shape check, and `_OsvAnswers` keeps only an `_Answer`
+  (malware ids, `Advisory` tuple) for `ttl`; a failure is never kept, but the answer just
+  fetched, failure included, is handed once to the other reader for `HANDOFF_SECONDS`, so one
+  evaluate asks once even under `ttl=0` (a review of #670). The guard's
+  `vulnerable_versions=None` means `"warn"` with an `advisory_lookup` and `"off"` without
+  one, a setting the check would never read raises, `_readable_advisory` reads a custom
+  lookup's records (an unreadable one is a note), and `fixed` reads only `SEMVER` and
+  `ECOSYSTEM` ranges with a PEP 440 or semver key per ecosystem (`_version_key`). Tests:
+  `tests/mcp_spec/test_vulnerable_version_0_19_3.py` and
   `tests/doors/test_run_vulnerable_version_0_19_3.py`, answered from `tests/fixtures/osv/`.
   The malware tests answer OSV from `tests/fixtures/malware/malware_lookup_2026_12_11.json`
   (recorded answers, an unrecorded query raises) through `osv_malware_lookup(opener=)`, or

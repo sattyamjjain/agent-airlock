@@ -3646,8 +3646,10 @@ def npm_oidc_publish_window_guard_defaults(
             come from, such as your own git server.
         vulnerable_versions: ``"warn"`` (the default) notes a version with a published
             advisory at or above ``vulnerable_min_severity``, ``"deny"`` refuses it
-            (``DENY_KNOWN_VULNERABLE_VERSION``), ``"off"`` does not ask. Returned ``"off"``
-            when the preset built no advisory lookup.
+            (``DENY_KNOWN_VULNERABLE_VERSION``), ``"off"`` does not ask. ``"warn"`` comes
+            back ``"off"`` when the preset built no advisory lookup; ``"deny"`` then raises.
+            With the check off, the guard refuses a ``vulnerable_min_severity`` other than
+            ``"HIGH"`` or a ``vulnerable_allow``, since neither would do anything.
         vulnerable_min_severity: Passed back for the guard: the lowest severity that counts,
             ``"LOW"``, ``"MODERATE"``, ``"HIGH"`` (the default) or ``"CRITICAL"``.
         vulnerable_allow: Passed back for the guard: advisories you have accepted, as a
@@ -3662,9 +3664,10 @@ def npm_oidc_publish_window_guard_defaults(
             ``vulnerable_min_severity`` is not a string, or ``vulnerable_allow`` is not a
             frozenset of strings.
         ValueError: ``min_release_age_hours`` is negative, ``unknown_release_age`` or
-            ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``, or
+            ``unknown_malware_status`` is neither ``"allow"`` nor ``"deny"``,
             ``vulnerable_versions`` or ``vulnerable_min_severity`` is not one of its
-            values.
+            values, or ``vulnerable_versions="deny"`` is given where the preset builds no
+            advisory lookup.
 
     Primary sources:
       https://github.com/advisories/GHSA-g7cv-rxg3-hmpx
@@ -3783,9 +3786,16 @@ def npm_oidc_publish_window_guard_defaults(
     # The advisory check reads the "osv" malware lookup's own answers, so it never sends a
     # request the malware lookup would not (0.19.3).
     advisories: AdvisoryLookup | None = None
-    if malware_lookup == "osv" and shares_osv_answers(online):
+    if vulnerable_versions != "off" and malware_lookup == "osv" and shares_osv_answers(online):
         advisories = osv_advisory_lookup(sharing=online)
-    if vulnerable_versions != "off" and advisories is None and malware_lookup != "off":
+    if vulnerable_versions == "deny" and advisories is None:
+        # An explicit deny the preset cannot serve is refused, not dropped to "off".
+        raise ValueError(
+            "vulnerable_versions='deny' needs the advisory lookup, which the preset builds only "
+            "beside its own OSV malware lookup (malware_lookup='osv' with the registry lookup "
+            "it builds); build the guard with advisory_lookup=osv_advisory_lookup() instead"
+        )
+    if vulnerable_versions == "warn" and advisories is None and malware_lookup != "off":
         _warn_advisory_lookup_off(
             "malware_lookup was given as a callable"
             if callable(malware_lookup)
@@ -3828,7 +3838,7 @@ def npm_oidc_publish_window_guard_defaults(
         "refuse_non_registry_dependencies": reads_dependencies,
         "allowed_source_hosts": hosts,
         "advisory_lookup": advisories,
-        "vulnerable_versions": vulnerable_versions if advisories is not None else "off",
+        "vulnerable_versions": "off" if advisories is None else vulnerable_versions,
         "vulnerable_min_severity": vulnerable_min_severity,
         "vulnerable_allow": vulnerable_allow,
     }

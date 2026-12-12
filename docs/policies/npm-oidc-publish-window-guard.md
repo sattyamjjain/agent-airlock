@@ -359,9 +359,15 @@ airlock run: the server command is refused (deny_known_vulnerable_version): @cir
   version, and a malware hit is still what a refusal reports. With `malware_lookup="off"` or
   a callable of your own there is no advisory lookup, and `vulnerable_versions` comes back
   `"off"`; build the guard with `advisory_lookup=osv_advisory_lookup()` to add one.
-- **What never refuses.** A lookup that cannot answer adds `advisory lookup unavailable for
-  <name>@<version>` to the notes and lets the call through, whatever `vulnerable_versions`
-  says: an outage at OSV does not stop installs.
+- **What never refuses.** A lookup that cannot answer, answers a record it cannot read, or a
+  version the guard cannot resolve adds `advisory lookup unavailable for ...` to the notes
+  and lets the call through, whatever `vulnerable_versions` says: an outage at OSV does not
+  stop installs. A failed answer is not kept: the next call asks again.
+- **Building the guard by hand.** `advisory_lookup` alone turns the check on (`"warn"`), as
+  `malware_lookup` alone turns its own on. A `vulnerable_min_severity` other than `"HIGH"`,
+  a `vulnerable_allow`, or an `advisory_lookup` given with the check `"off"` is refused
+  (`ValueError`), since it would do nothing, and so is an allow entry with an empty version
+  (`name@`, `name==`).
 
 ## Non-registry sources and dependencies
 
