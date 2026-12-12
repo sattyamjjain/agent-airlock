@@ -38,7 +38,7 @@ The longer form, for lists that take a sentence or two:
 
 > [!NOTE]
 > **Refresh the test count** to the current README **TEST-BADGE** value at the
-> moment you submit each PR (badge is regenerated every release). As of v0.19.1
+> moment you submit each PR (badge is regenerated every release). As of v0.19.2
 > it is **17,216**.
 
 ## PyPI description (already on-message)

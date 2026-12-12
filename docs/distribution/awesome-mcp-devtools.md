@@ -13,7 +13,7 @@
   not in alphabetical order today; put the line where alphabetical order would place it, as
   the guide asks.
 - **Test count:** the format has no room for one. If a count goes in the pull request body,
-  use the README TEST-BADGE value at submission time (v0.19.1 = 17,216).
+  use the README TEST-BADGE value at submission time (v0.19.2 = 17,216).
 
 ## Entry
 

@@ -11,6 +11,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.19.2] - 2026-12-12
+
+Fixes for what the adaptive red-team's second seed against `CodeSandboxBridgeGuard` got past
+0.19.1 on 2026-12-12, for what two reviews of those fixes got past in turn, and for what a
+differential against 0.19.1 found the reviewed fixes admitting.
+
+### Security
+
+- `CodeSandboxBridgeGuard` closes the five gaps red-team seed 1 found against 0.19.1 (13 host
+  reaches): `trace_events`, `tty` and `node:test` are host modules; `_load('<module>')` is
+  refused on any receiver, and `require` / `_load` through `call`, `apply` or `bind` with any
+  first argument; a `Deno` member reached across whitespace (`Deno. readTextFileSync`); lists
+  and runs of any length (`import a0, ..., a33, js`, a ninth TypeScript `!`, a
+  `from pyodide import` list past 200 characters); the Node-only globals `node -e` predefines
+  (`child_process`, `worker_threads`, `trace_events`, `dgram`, `wasi`, `tty`), by host member,
+  quoted index or binding; and a `//` inside a string on the line above a line-starting `Deno`.
+- The bridge guard closes the 74 host reaches two reviews of that fix reproduced, of which
+  0.19.1 refused 6: comments are also removed as JavaScript reads them (strings, template
+  literals and regular-expression literals kept whole, HTML-like `<!--` and line-leading `-->`
+  comments dropped); a backslash before CR, U+2028 or U+2029 is joined like one before LF;
+  `pyodide.__dict__`, `from pyodide import *`, `from js.<name> import`, `pyodide` aliased or
+  handed on as a value; and the module loader through `require.cache`, `module.__proto__`,
+  `module.require`, `Object.getPrototypeOf(module)`, `} = module`, `['_load']` and
+  parenthesised arguments.
+- Every reading and rule 0.19.1 made is still made beside the new ones, and `from pyodide
+  import` lists are read through CR and from every opener. A differential of 1,680,000
+  generated inputs found none that 0.19.1 refuses and 0.19.2 admits.
+
+### Changed
+
+- `CodeSandboxBridgeGuard` refuses an object named `child_process`, `worker_threads`,
+  `trace_events`, `dgram`, `wasi` or `tty` used with one of that Node module's host members
+  (`worker_threads.Worker`, `dgram.createSocket`), in Python code too. The bare names stay
+  admitted (`Worker(broker, worker_threads=4)`, `tty.setraw(fd)`).
+
+### Documentation
+
+- The bridge guard's page documents that `fs`, `os`, `net`, `http` and the other modules
+  `node -e` predefines as globals are not refused bare, and how to add them with
+  `extra_bridges`.
+
 ## [0.19.1] - 2026-12-12
 
 Fixes for what the adaptive red-team's first seed against the two newest guards got past on

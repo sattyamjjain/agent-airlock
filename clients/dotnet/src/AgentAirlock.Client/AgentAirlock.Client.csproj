@@ -12,7 +12,7 @@
 
     <PackageId>AgentAirlock.Client</PackageId>
     <!-- Moves with the agent-airlock release (scripts/CLAUDE.md, release checklist). -->
-    <Version>0.19.1</Version>
+    <Version>0.19.2</Version>
     <Description>.NET client for airlock serve: ask Airlock whether an AI agent's tool call may run. Fails closed.</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/sattyamjjain/agent-airlock/tree/main/clients/dotnet</PackageProjectUrl>
