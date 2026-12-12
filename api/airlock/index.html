@@ -8658,8 +8658,18 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
   <code>.cursor/mcp.json</code>, <code>.vscode/mcp.json</code>, <code>.vscode/tasks.json</code>, <code>~/.gitconfig</code> and
   <code>~/.config/git/config</code>, and since 0.10.41 a repository's <code>.git/hooks/*</code>, <code>.git/config</code> and
   husky's <code>.husky/*</code>. <code>ShellCommandPolicy</code>'s <code>redirect_deny</code> default holds this list too.</li>
+<li><code>CREDENTIAL_DENY_PATTERNS</code> (0.21.0, <code>agent_airlock.safe_types</code>): files whose content is a
+  credential. Claude Code's <code>.claude/.credentials.json</code> and its <code>.claude.json.*</code> backups,
+  Codex's <code>.codex/auth.json</code>, the
+  Google Cloud, Azure and Kubernetes CLIs' <code>.config/gcloud</code>, <code>.azure</code> and <code>.kube/config</code>,
+  <code>.docker/config.json</code>, the GitHub CLI's <code>.config/gh/hosts.yml</code>, git's
+  <code>.git-credentials</code> and <code>.config/git/credentials</code>, <code>.netrc</code>, <code>.npmrc</code>, <code>.pypirc</code>, Cargo's
+  and RubyGems' credentials, <code>.gnupg</code>, <code>/etc/gshadow</code>, <code>/etc/master.passwd</code>, and the <code>/etc/shadow-</code> and
+  <code>/etc/gshadow-</code> backups.
+  <code>ShellCommandPolicy</code>'s <code>read_deny</code> default holds this list, with the secret-bearing
+  entries of the two lists above and of <code>DEFAULT_PATH_DENY_PATTERNS</code>.</li>
 </ul>
-<p>Both lists match whatever the case, since macOS and Windows file systems ignore it by
+<p>The three lists match whatever the case, since macOS and Windows file systems ignore it by
 default, so <code>/Users/u/library/launchagents/x.plist</code> is refused too. The older patterns
 keep their case-sensitive match. Every pattern is also checked against the path with each
 component's trailing dots and spaces dropped, which is the path Windows opens:

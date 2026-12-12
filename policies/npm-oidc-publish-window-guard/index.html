@@ -3788,6 +3788,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Refreshing from malware advisories">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-snapshot-is-old-0210" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the snapshot is old (0.21.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7581,6 +7598,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Refreshing from malware advisories">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-snapshot-is-old-0210" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the snapshot is old (0.21.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -8116,7 +8150,26 @@ someone edited a JSON file.</p>
   from a partial read.</li>
 </ul>
 <p>The snapshot is only as current as its date (<code>malware_feed_as_of</code>). A package flagged after it
-passes until the next refresh.</p>
+passes until the next refresh, unless the malware lookup (above) is on and answers.</p>
+<h3 id="when-the-snapshot-is-old-0210">When the snapshot is old (0.21.0)<a class="headerlink" href="#when-the-snapshot-is-old-0210" title="Permanent link">&para;</a></h3>
+<p>A guard that names its snapshot's date (<code>malware_snapshot_as_of</code>, which the preset passes)
+logs <code>oidc_publish_window_malware_snapshot_stale</code> once per process when that date is more than
+30 days (<code>MALWARE_SNAPSHOT_MAX_AGE_DAYS</code>) before today, in UTC (or is after today, said as a
+date that cannot be read), and nothing covers the
+gap: the guard has no <code>malware_lookup</code> (checked when it is built: <code>malware_lookup="off"</code>, your
+own <code>release_time_lookup</code>, or <code>min_release_age_hours=None</code> in the preset), or the lookup could
+not answer for a version (checked then, on a tool call or an <code>airlock run</code> launch). The event
+carries <code>snapshot_as_of</code>, <code>age_days</code> (None when the date cannot be read) and a <code>hint</code>. It is a
+log line, not a refusal and not a Python warning, so a test suite run under <code>-W error</code> is not
+stopped by it. It reads the time itself and never calls the guard's <code>clock</code>, so a clock that
+answers differently on each call gives the release-age check the answer it would have given.
+A log call that fails (a closed stdout, a date the log cannot encode) is dropped: building or
+calling the guard never raises for it.</p>
+<p>To clear it, upgrade agent-airlock for a newer snapshot (from a source checkout,
+<code>scripts/refresh_malware_blast.py</code> writes one; see above), or turn the live lookup on: the
+preset builds it with <code>malware_lookup="osv"</code> (its default) beside the registry lookup it
+builds, and a guard you build takes <code>malware_lookup=osv_malware_lookup()</code>. A guard built
+without <code>malware_snapshot_as_of</code> says nothing: it cannot tell the date.</p>
 <h2 id="decision-shape">Decision shape<a class="headerlink" href="#decision-shape" title="Permanent link">&para;</a></h2>
 <p><code>evaluate(args)</code> returns <code>OIDCPublishWindowDecision</code> mirroring
 <code>AllowlistVerdict</code> / <code>OutcomesRubricDecision</code> / <code>FilterEvalRCEDecision</code>

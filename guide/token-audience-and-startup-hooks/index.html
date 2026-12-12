@@ -7721,7 +7721,7 @@ executable line, and finds <code>sitecustomize</code> and <code>usercustomize</c
 <code>path</code>, a <code>kind</code> (<code>pth</code>, <code>sitecustomize</code>, <code>usercustomize</code>) and the <code>sha256</code> of its
 content. A path-only <code>.pth</code> file is not a finding.</p>
 <h3 id="hooks-every-install-has">Hooks every install has<a class="headerlink" href="#hooks-every-install-has" title="Permanent link">&para;</a></h3>
-<p>Four kinds of hook are on most machines and are set apart as benign, in
+<p>Five kinds of hook are on many machines and are set apart as benign, in
 <code>report.benign</code>, with <code>recognized</code> saying which. They do not make the report unclean and
 are logged once per process at debug level (<code>airlock_startup_hook_recognized</code>). Each is
 recognised by its content and where it sits, never by its file name alone:</p>
@@ -7749,19 +7749,48 @@ recognised by its content and where it sits, never by its file name alone:</p>
 <td><code>sitecustomize</code> / <code>usercustomize</code></td>
 <td>it sits directly in the interpreter's standard-library directory (Debian and Ubuntu ship one there)</td>
 </tr>
+<tr>
+<td>coverage.py's <code>a1_coverage.pth</code> (since 0.21.0)</td>
+<td>its content, stripped, is exactly a line coverage has shipped (<code>COVERAGE_PTH_LINES</code>, read from every release wheel from 7.13.0, the first with the file, to 7.18.0), the <code>coverage</code> package is beside it, and coverage's <code>RECORD</code> claims the hook</td>
+</tr>
 </tbody>
 </table>
-<p>Two more conditions hold for all four, because a wheel could ship a file of the same name
-and content together with a module of its own:</p>
+<p>coloredlogs' <code>coloredlogs.pth</code> and a legacy namespace package's <code>&lt;name&gt;-nspkg.pth</code> stay
+findings, as in 0.19.3. coloredlogs' line imports coloredlogs, which imports humanfriendly at
+start-up; a namespace line puts a module in <code>sys.modules</code> that another distribution's code
+can then be loaded into (a line naming a regular package, a dotted name another directory
+provides, a name a meta-path finder serves). No content and ownership check rules that
+out, so neither is recognised. Accept one you trust with <code>AirlockConfig(
+startup_hook_allowlist={"coloredlogs.pth": "&lt;sha256&gt;"})</code>: the file name and the SHA-256 of
+its content.</p>
+<p>Two more conditions hold for all of them, because a wheel could ship a file of the same
+name and content together with a module of its own:</p>
 <ul>
 <li>the module the line imports must resolve on <code>sys.path</code> to the file beside the hook, so a
-  same-named module found first elsewhere is not passed;</li>
+  same-named module found first elsewhere is not passed, and (since 0.21.0) no extension
+  module of that name may sit beside it (<code>__init__.cpython-312-darwin.so</code>, a <code>.pyd</code>, any
+  case): the import system loads one before the source file;</li>
 <li>no installed distribution's <code>RECORD</code> may claim the hook or that module, except the one
   that writes it: only setuptools for setuptools' hook, only an editable install (its
   <code>direct_url.json</code> says so) for an editable one, and nothing at all for virtualenv's and
   the interpreter's, which pip never installs. Outside a virtual environment a wheel's
-  data files can reach the standard-library directory; its <code>RECORD</code> names them there.</li>
+  data files can reach the standard-library directory; its <code>RECORD</code> names them there.
+  coverage's hook must also be claimed, by coverage alone: pip lists every file it
+  installs, so a hook no <code>RECORD</code> names was written some other way. Since 0.21.0 a <code>RECORD</code> names a file
+  whatever the case and with <code>./</code> resolved (macOS opens <code>Coverage/__init__.py</code> as
+  <code>coverage/__init__.py</code>), and a <code>RECORD</code> that is missing or cannot be opened (mode 000, a
+  dangling link) leaves every hook a finding, as one that cannot be parsed did; an
+  <code>.egg-info</code> with no file list claims nothing. A <code>RECORD</code> is read whole as CSV, so a quoted
+  file name holding a line break cannot hide the claim on the row after it, and a
+  <code>.dist-info</code> directory counts as a distribution's only when its name is <code>NAME-VERSION</code>
+  exactly and its <code>METADATA</code> (which pip always writes) states that name: a wheel named
+  <code>cov</code> shipping <code>coverage-9.9.dist-info</code>, a <code>coverage-xyz-1.0.dist-info</code>, or one with no
+  <code>METADATA</code>, owns nothing a benign kind accepts. A file list or <code>METADATA</code> is read only as
+  a regular file, opened without blocking: a FIFO, a directory or a device fails closed.
+  These rules hold for setuptools' hook too.</li>
 </ul>
+<p>A look-alike stays a finding: the shipped line with a statement after it, a second line,
+another call in place of <code>process_startup()</code>, or the same content under another name.</p>
 <p>Reading those file lists is what the check costs: one read of each installed
 distribution's <code>RECORD</code>, once per process, and only when a hook looks benign.</p>
 <h3 id="known-incidents">Known incidents<a class="headerlink" href="#known-incidents" title="Permanent link">&para;</a></h3>
@@ -7791,10 +7820,9 @@ event is logged at error level. The table is <code>KNOWN_INCIDENT_HOOKS</code>:<
 site the interpreter does not load, a <code>.pth</code> file <code>site</code> skips because it is hidden.
 Another interpreter on the same machine may run it.</p>
 <h3 id="allowlist-and-modes">Allowlist and modes<a class="headerlink" href="#allowlist-and-modes" title="Permanent link">&para;</a></h3>
-<p>Beyond the four above, many environments carry hooks of their own. A virtualenv with this
-repo's <code>[dev]</code> extras has coverage's <code>a1_coverage.pth</code>; a long-lived interpreter adds the
-<code>-nspkg.pth</code> files of legacy namespace packages. Both are findings. List the ones you know
-by file name and SHA-256. A known name whose content has changed is a
+<p>Beyond the kinds above, many environments carry hooks of their own (a <code>.pth</code> an IDE or a
+debugger adds, an older pytest-cov's <code>pytest-cov.pth</code>). They are findings. List the ones you
+know by file name and SHA-256. A known name whose content has changed is a
 finding again, and a key that is a path or a value that is not a SHA-256 digest raises
 <code>ValueError</code> rather than never matching. An entry pins the hook file's own bytes, not the
 modules its <code>import</code> lines load: <code>distutils-precedence.pth</code> imports <code>_distutils_hack</code>, and a
@@ -7840,10 +7868,10 @@ not on every call. A hook added after that walk is not seen until the process re
 <code>check_startup_hooks()</code> itself walks every time it is called.</p>
 <p>The <code>RuntimeWarning</code> is there for a script that configures no logging. Under <code>-W error</code>
 (or <code>filterwarnings = ["error"]</code> in pytest), Python raises it instead: the first guarded
-call in the process raises <code>RuntimeWarning</code> before its tool runs, and later calls run. A
-test suite that treats warnings as errors and runs with coverage's <code>a1_coverage.pth</code>
-installed meets that on its first guarded call; allowlist the hook, or set
-<code>startup_hook_check="off"</code> for the tests.</p>
+call in the process raises <code>RuntimeWarning</code> before its tool runs, and later calls run. Until
+0.21.0 a test suite that treats warnings as errors and ran with coverage's <code>a1_coverage.pth</code>
+installed met that on its first guarded call; coverage's hook is now recognised. For any
+other hook, allowlist it, or set <code>startup_hook_check="off"</code> for the tests.</p>
 <p>A refusal has <code>block_reason</code> <code>"startup_hook"</code>. The <code>error</code> names the files; their full
 paths and digests are in <code>metadata.startup_hooks</code> and the <code>on_blocked</code> reason.</p>
 <h2 id="toml">TOML<a class="headerlink" href="#toml" title="Permanent link">&para;</a></h2>
