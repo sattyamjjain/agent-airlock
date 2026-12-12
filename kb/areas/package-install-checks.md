@@ -95,7 +95,8 @@ code a call gets.
   ([why](../decisions/2026-12-12-warn-when-malware-snapshot-is-old.md)). Sattyam had left the
   warning "for a later block" on 2026-11-11 and out of the release-age PR on 2026-11-21.
   `tests/conftest.py` pins that clock (`_utc_now`) to the newest snapshot's date, so no test
-  depends on the day it runs.
+  depends on the day it runs. The log call is wrapped: a closed stdout or an unencodable
+  date once made building a guard with no lookup raise.
 - OSV records count as malware only with a `MAL-*` id or CWE-506. A reviewed GHSA in OSV
   form lists vulnerable versions, not malicious ones.
 - GitHub writes "every version" as `> 0` (72,910 of 141,683 live entries on 2026-11-10), not

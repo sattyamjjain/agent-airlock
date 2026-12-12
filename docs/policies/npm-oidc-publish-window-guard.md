@@ -518,6 +518,8 @@ carries `snapshot_as_of`, `age_days` (None when the date cannot be read) and a `
 log line, not a refusal and not a Python warning, so a test suite run under `-W error` is not
 stopped by it. It reads the time itself and never calls the guard's `clock`, so a clock that
 answers differently on each call gives the release-age check the answer it would have given.
+A log call that fails (a closed stdout, a date the log cannot encode) is dropped: building or
+calling the guard never raises for it.
 
 To clear it, upgrade agent-airlock for a newer snapshot (from a source checkout,
 `scripts/refresh_malware_blast.py` writes one; see above), or turn the live lookup on: the

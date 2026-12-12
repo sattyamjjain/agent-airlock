@@ -166,6 +166,7 @@ Primary sources
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import json
 import re
@@ -826,6 +827,13 @@ def _warn_if_snapshot_stale(as_of: str, now: datetime, why: str) -> None:
         return
     _snapshot_stale_warned = True
     dated = f"{age} days old" if age is not None else "of a date that cannot be read"
+    # A log line never changes a decision: a closed stdout or a surrogate in a hand-given
+    # date must not make building the guard raise (its other log lines are unchanged).
+    with contextlib.suppress(Exception):
+        _log_stale_snapshot(as_of, age, why, dated)
+
+
+def _log_stale_snapshot(as_of: str, age: int | None, why: str, dated: str) -> None:
     logger.warning(
         "oidc_publish_window_malware_snapshot_stale",
         snapshot_as_of=as_of,
