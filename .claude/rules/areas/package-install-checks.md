@@ -1,0 +1,23 @@
+---
+paths:
+  - "src/agent_airlock/mcp_spec/oidc_publish_window_guard.py"
+  - "src/agent_airlock/mcp_spec/malware_lookup.py"
+  - "src/agent_airlock/mcp_spec/malware_advisory_feed.py"
+  - "src/agent_airlock/mcp_spec/release_age.py"
+  - "src/agent_airlock/mcp_spec/install_command.py"
+  - "src/agent_airlock/mcp_spec/installed_command.py"
+  - "src/agent_airlock/cli/run.py"
+  - "src/agent_airlock/data/malware_blast_*.json"
+  - "scripts/refresh_malware_blast.py"
+  - "src/agent_airlock/data/oidc_*.json"
+---
+# Package install checks: read before changing
+- Check order is fixed: lists, non-registry source, malware (snapshot then OSV), advisories, npm dependencies, release age. A malware hit always wins.
+- The preset (`npm_oidc_publish_window_guard_defaults`) is on by default for release age (168 h), OSV, advisories (warn) and non-registry checks; a hand-built guard stays off. Changing either set of defaults is Sattyam's call and a release-type question.
+- Unknown age is `deny`; unknown malware status is `allow` with a note; a missing advisory answer never refuses. Do not flip these without his ruling.
+- `installs_from` is required with `blocked_packages`, and never skips an install that names another registry.
+- Only exact-version registry answers are cached; one OSV request per version serves malware and advisories.
+- Never hand-edit a `malware_blast_*.json`; refresh with the script in its own PR, keep older files, never delete one a test loads by name.
+- `airlock run`'s installed-command check is malware only (no release age); anything unread is an owner with an empty version, never "no owner".
+- Never put a real embedded token in a fixture; refusal text redacts user information.
+Full context: kb/areas/package-install-checks.md

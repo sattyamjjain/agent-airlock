@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Sandbox execution image for the four `docker`-marked tests in
+# Sandbox execution image for the five `docker`-marked tests in
 # tests/test_sandbox_backend_docker_integration.py.
 #
 # WHY THIS IMAGE EXISTS

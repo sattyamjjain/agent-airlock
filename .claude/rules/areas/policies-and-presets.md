@@ -1,0 +1,48 @@
+---
+paths:
+  - "src/agent_airlock/policy.py"
+  - "src/agent_airlock/policy_file.py"
+  - "src/agent_airlock/policy_presets.py"
+  - "src/agent_airlock/preset_loader.py"
+  - "src/agent_airlock/delegation.py"
+  - "src/agent_airlock/run_guard.py"
+  - "src/agent_airlock/effect_guard.py"
+  - "src/agent_airlock/amplification.py"
+  - "src/agent_airlock/capabilities.py"
+  - "src/agent_airlock/lease_scope.py"
+  - "src/agent_airlock/data_flow.py"
+  - "src/agent_airlock/quarantine.py"
+  - "src/agent_airlock/approvals.py"
+  - "src/agent_airlock/oversight.py"
+  - "src/agent_airlock/identity.py"
+  - "src/agent_airlock/nested_runs.py"
+  - "src/agent_airlock/redis_rate_limit.py"
+  - "src/agent_airlock/policy_engines.py"
+  - "src/agent_airlock/cost_tracking.py"
+  - "src/agent_airlock/sequence_guard.py"
+  - "src/agent_airlock/action_contradiction_gate.py"
+  - "src/agent_airlock/alerts.py"
+  - "src/agent_airlock/schemas/**"
+  - "src/agent_airlock/capability_caps/**"
+  - "src/agent_airlock/policy_compiler/**"
+  - "src/agent_airlock/budget/**"
+  - "src/agent_airlock/pack/**"
+  - "src/agent_airlock/packs/**"
+  - "presets/**"
+  - "src/agent_airlock/anomaly.py"
+  - "src/agent_airlock/camouflage_resistant.py"
+  - "src/agent_airlock/vaccine.py"
+  - "src/agent_airlock/policy_coverage.py"
+  - "src/agent_airlock/baseline/**"
+  - "src/agent_airlock/data/anthropic_pricing_*.json"
+---
+# Policies and presets: read before changing
+- An empty `allowed_tools` allows every tool unless `default_deny=True`. Flipping that default needs Sattyam's yes and a minor release.
+- A new `SecurityPolicy` field goes in the policy file or `_NOT_IN_FILE`, into delegation's `_COMPARED` / `_CARRIED` / `_IGNORED`, and into the digest only when set.
+- No silent no-ops: a stored setting `@Airlock` does not apply is applied by a named consumer and documented as its carrier.
+- Policy files are strict and import no code. A reload keeps the last good policy and carries rate buckets, revoked grants and unchanged guards' state; a new stateful guard must survive it.
+- Factories are reached only through `build_preset`. Every `@preset` declares a surface; only `call` presets attach. Regenerate `docs/presets/attach.md` and update the count in `docs/distribution/listing.json`.
+- A new guard preset ships in `warn` mode unless legitimate use never trips it.
+- Approvals bind to the exact arguments; in process, an escalation with no approver refuses. Budget and call-id inputs come from host metadata, never arguments.
+- Quarantine is enforced under shadow mode, its store must open read-only, and add / release keep history and audit records.
+Full context: kb/areas/policies-and-presets.md

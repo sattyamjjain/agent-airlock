@@ -1,0 +1,208 @@
+---
+owners: [Sattyam Jain]
+last_verified: 2026-12-12
+---
+# Output, audit and telemetry
+
+What Airlock does after a tool runs, and what it records about every call. It masks
+secrets and personal data in results, can withhold a result that breaks an output rule,
+writes an audit record per call, and can add a hash-chained decision log, OpenTelemetry
+spans and metrics, SIEM events and signed receipts. The step-by-step result path is step 8
+in `src/agent_airlock/CLAUDE.md`; this page holds the rulings, reasons and traps.
+
+## Defaults (release 0.19.2)
+
+- **On:** output sanitising (`sanitize_output`, `mask_pii`, `mask_secrets`), the audit log
+  at `./airlock_audit.json`, and masked audit previews whatever `sanitize_output` says.
+  The audit log stays on by default
+  ([why](../decisions/2026-09-27-audit-log-on-by-default.md)).
+- **Off until set:** `telemetry="otel"`, `decision_log`, `output_policy`,
+  `output_trust_guard`, `strip_hidden_html`, `withhold_unmaskable_output`, `known_secrets`,
+  audit rotation and retention, and the India-locale types (`pii_locales=["in"]`).
+- `audit_otel_enabled`, `audit_otel_endpoint` and `audit_include_args_hash` were never
+  applied; they are in `config._NOT_APPLIED` and warn when set. To export audit records
+  over OTel, build an `OTelAuditExporter` yourself.
+
+## Output masking
+
+Masking is label- or shape-based. A bare high-entropy value with no label next to it
+passes unmasked; that gap is why `known_secrets` exists.
+
+- **Mapping keys.** `@Airlock` masks a returned dict one string at a time and never sees
+  the key. So since 0.10.36 a string of 8+ characters under a key ending in a secret label
+  is masked whole. A regex-only fix left `{"password": ...}` raw.
+- **Secret labels:** password, passwd, pwd, secret_key, secret, token, api_key,
+  access_key, private_key, client_secret, also at the end of longer names
+  (`OPENAI_API_KEY`, `refreshToken`). `secret_key` joined in 0.10.37 for
+  `AWS_SECRET_KEY`. Values need 8+ characters; `token_count` and `max_tokens` must not
+  match.
+- **Page cursors** are never masked
+  ([why](../decisions/2026-11-20-page-cursors-not-masked.md)).
+- **Quotes.** An unquoted secret runs past a quote unless the quote closes a string
+  ([why](../decisions/2026-11-26-quote-ends-unquoted-secret-only-when-closing.md)).
+  `BEARER_TOKEN` masks the whole token after "Bearer "; a JWT keeps its partial mask.
+- **The PASSWORD regex** has no leading `\b` (it broke `OPENAI_API_KEY=` and
+  `accessToken`), and its value class keeps `,` and `}` (excluding them missed
+  `password=P@ss,word2026`).
+- **argv flags, cookies and env name/value pairs** are masked
+  ([why](../decisions/2026-11-28-argv-cookie-env-pair-masking.md)). Every cookie value is
+  masked, harmless ones included.
+- **Environment dumps** (`ENV_DUMP`) read `declare -x` / `typeset -x` lines and need at
+  least three entries; `declare -a` / `-i` are not environment entries.
+- **+91 mobiles** in 5-5 groups are masked by default when prefixed
+  ([why](../decisions/2026-11-18-grouped-india-mobile-masking.md)).
+- **Known secrets** are masked by exact value, URL-encoded or base64
+  ([why](../decisions/2026-11-29-known-secrets-exact-value-masking.md)). The settings are
+  on `AirlockConfig`, not `SanitizationConfig`
+  ([why](../decisions/2026-11-29-known-secrets-on-airlockconfig.md)).
+- **Never let a masked value escape.** `SanitizationResult.detections` is `repr=False`,
+  because the repr leaked every masked original. Known-secret detections carry type and
+  span only. A log line carries an argument value only through `audit.masked_for_log`.
+- **A new `SensitiveDataType`** is public API: it goes in the CHANGELOG, joins the lists
+  named in `src/agent_airlock/CLAUDE.md` ("A new SensitiveDataType"), and moves the count
+  in `docs/distribution/listing.json` (19 types on 2026-12-12). Reuse an existing type
+  where it fits.
+- An object the sanitiser cannot read is returned as is and reported as not masked,
+  unless `withhold_unmaskable_output` is on. `strip_hidden_html` reads inline styles only.
+
+Known gap, documented in `docs/guide/sanitization.md`: audit previews use the default
+detectors only. A known secret passed as an argument, or returned with sanitising off, can
+reach the audit file. A follow-up was offered on 2026-11-29 and not built.
+
+## Checks on the result
+
+- **Output policy** (0.17.0, AIUC-1 B009.1, B008.3, A004): structured-size limit, return
+  type, and confidentiality markers. A refused result is withheld as `output_refused`
+  after the tool ran. The Phase 5 review (2026-12-07) set what it must do: read pydantic
+  models, dataclasses, bytes and MCP results, never raise, and check streamed values too. Policy files set it
+  under `[airlock.output_policy]` (the TOML reader rejects unknown sections).
+- **Tool-output trust guard:** a flagged result is enveloped, refused or halts the run.
+  Its tool-poisoning cues read folded text
+  ([why](../decisions/2026-11-30-tool-poisoning-cues-read-folded-text.md)). The 0.10.38
+  cue fix was kept unmentioned in public until it shipped, at the reporter's request.
+- `done_receipt_guard` is a helper the host calls; `@Airlock` never runs it
+  (`require_done_receipt` is in `_NOT_APPLIED`).
+
+## Audit log
+
+- JSON Lines: a `#` header, then one `AuditRecord` per call, refused calls included. A
+  honeypot answer is still `blocked: true` with `honeypot: true`.
+- **Record bytes are stable.** New fields default to None and go at the end; a test pins
+  the last eight (`tests/test_audit_attribution_0_12_0.py`)
+  ([why](../decisions/2026-12-05-audit-records-keep-their-bytes.md)). Changing a default or
+  the order changes every record's bytes and every decision hash.
+- **Attribution** (0.12.0): approvals with the approver and verdict, tool origin,
+  tool-definition digest, delegation chain. A new `audit_logger.log(` call site passes
+  them. `guard_note` (0.18.3) carries a guard's note: a quarantine refusal shows
+  `guard_denied`, rule `quarantine:quarantined`, the agent id and the time.
+- **A failed write never fails the call.** `AuditLogger` logs it and carries on (an
+  unwritable log stopped crashing decoration in 0.10.20). So a command that changes state
+  writes its own record and refuses when it cannot
+  ([why](../decisions/2026-12-11-state-changing-commands-write-own-audit-record.md)).
+- **Rotation and retention** (0.17.0, AIUC-1 E015.3): `audit_max_bytes`,
+  `audit_backup_count`, `audit_retention_days`. Until 0.17.0 one failed rotation stopped
+  every later write; now a failure is logged once and the write goes on. One process
+  should own a rotated log; across processes use logrotate.
+- **Previews** are masked by the default detectors, and argument names in
+  `AUDIT_REDACT_PARAMS` are redacted by substring (so `file_handle` is too: the safe
+  direction).
+- **Keep audit logs out of the checkout:** `AIRLOCK_AUDIT_LOG_PATH` or a temp cwd for any
+  subprocess or snippet (`tests/CLAUDE.md`).
+
+### Readers of the audit log
+
+`airlock audit summarize` counts a period for AIUC-1 periodic review and judges nothing;
+`airlock conformance export --profile aiuc-1` writes evidence by control;
+`airlock access-review` reports grants against use for RBI MRM
+([why](../decisions/2026-12-11-access-review-for-rbi-mrm.md)); `airlock audit export`
+feeds a SIEM; the console and graph show calls. Readers must tolerate odd lines. In 0.12.1
+the console showed every blocked call as `allow` and the graph looked for a `verdict` key
+records never had; a crash in the shared timestamp reader also broke `summarize` until
+#651 (0.18.3). A change to record keys is checked against every reader.
+
+## Decision log
+
+The opt-in, hash-chained `DecisionLog` adds the tamper evidence the plain audit log lacks
+(an AIUC-1 gap found on 2026-12-05). It stores decision metadata and digests, never raw
+arguments or results. An admitted call whose entry cannot be written is refused; the
+`layer` rule is on the [call-path page](call-path.md). `airlock audit summarize` can also
+verify a chain.
+
+## Telemetry
+
+- `AirlockConfig(telemetry="otel")` (0.15.0) opens an `execute_tool {tool}` span per call
+  with GenAI names plus `airlock.*` decision attributes, and records
+  `airlock.tool.duration` (seconds), `airlock.tool.calls` and `airlock.tool.blocks`. It
+  never sets a provider, never records arguments or results, and never decides a call
+  ([why](../decisions/2026-12-06-telemetry-never-decides-a-call.md)).
+- `telemetry.ATTRIBUTES` and `METRICS` are the contract. `docs/observability/semconv.md`,
+  `deploy/dashboards/` (Grafana, Datadog) and `deploy/sentinel/` may use only those names,
+  and tests hold them together. Before 0.12.1, `semconv.md` documented names no code set.
+- An untraced call nested in a traced one does not write into the outer span; before the
+  0.15.0 review an allowed call could show as `deny`.
+- The duration histogram uses second-scale buckets (0.18.0). Before, every call under 5
+  seconds landed in one bucket, so p95 meant nothing.
+- `OTelAuditExporter` is the older, user-called exporter: it takes `tracer_provider=`,
+  applies the policy's `trace_redaction`, and exports redacted values. Until 0.12.1 it
+  sent raw values for protected fields.
+- In tests, OTel global providers can be set once per process (`tests/CLAUDE.md`).
+
+### Standard names
+
+The OTel GenAI conventions are still "development". Airlock keeps decisions under
+`airlock.*` and drafted standard names (`gen_ai.tool.call.decision` and friends) in
+`docs/observability/otel-guard-decision-proposal.md`. It went upstream as a comment on
+semantic-conventions-genai#239
+([why](../decisions/2026-12-08-otel-proposal-on-semconv-genai-239.md)). If names are
+agreed, Airlock emits both sets for one release
+([why](../decisions/2026-12-07-standard-otel-names-migration.md)). Positions in the draft:
+an allow that changed arguments is `modify`, not `allow`, because `allow` misleads an
+auditor; shadow refusals need `enforced=false`; arguments and refusal text stay out of
+attributes (personal data), and the rule id is the join key.
+
+The agentest trace checker reads Airlock refusals as tool failures, because Airlock does
+not set `gen_ai.tool.call.result`. Five candidate fixes (`gen_ai.tool.type`,
+`gen_ai.agent.name`, refusal as an opt-in tool result, `gen_ai.tool.description`, masked
+arguments as opt-in) stay candidates until Sattyam says yes (2026-12-11).
+
+## SIEM export
+
+`airlock audit export --format ocsf|asim` writes OCSF API Activity and Sentinel ASIM
+AgentEvent events, and exits 1 when it skips a record
+([why](../decisions/2026-12-06-siem-export-ocsf-and-asim.md)). Do not write "no argument
+value is ever exported": a refusal's error text can name the refused path or host, and
+the docs were corrected for that in 0.15.0.
+
+## Attest receipts
+
+- `airlock attest` has no default key; with no key flag it exits 2
+  ([why](../decisions/2026-12-05-attest-cli-has-no-default-key.md)). Never add a fallback.
+- HMAC signers are symmetric: whoever can verify can sign. The ML-DSA signer lets a third
+  party verify with the public key alone. The 0.17.0 keyring adds Ed25519 receipt keys, a
+  JWKS with per-key validity windows, revocation, and a check that the key was valid when
+  the receipt was signed.
+- No CLI command signs an envelope; signing happens through `receipt emit` or the Python
+  API. Nothing on the call path builds receipts. Never call them "quantum-safe" (claims
+  rules: [claims page](claims-docs-and-standards.md)).
+
+## Logs
+
+The library leaves logging configuration to the application; structlog prints to stdout
+by default. The stdlib shim escapes CR and LF in the whole line
+([why](../decisions/2026-12-08-log-shim-escapes-whole-line.md)). `_log.py` sits outside
+every area's path globs, so this page is its home.
+
+## If you are changing this
+
+- A new `AuditRecord` field: None by default, appended last, the order test updated,
+  mirrored in decision details, passed at every `audit_logger.log(` site, and added to the
+  SIEM mapper and its docs pages if it should reach a SIEM.
+- A new span attribute or metric: add it to `ATTRIBUTES` / `METRICS` and `semconv.md`.
+  Dashboards and Sentinel rules may then use it.
+- A masking change: test it on JSON text, on MCP list pagination and on argv lines. False
+  positives break real tools (page cursors), false negatives leak.
+- Needs Sattyam: the five OTel attribute candidates; switching to standard OTel names;
+  known secrets in audit previews; moving or disabling the default audit log (never in a
+  patch release).
+- Alert rules (`alerts.py`) are on the [policies page](policies-and-presets.md); the
+  doors that write audit records are on the [doors page](doors.md).

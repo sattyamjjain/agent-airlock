@@ -156,6 +156,9 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   `tests/test_injection_benchmark_power.py` read the table through `_live_controls()`), and leave `power.Z_95`
   alone — the published intervals were computed with it.
 
+- Pinned issue #630 holds every dated upkeep job and its deadline. Do not run a dated job early just
+  to tick it: a re-run only moves the deadline a day or two.
+
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: dependencies -->

@@ -1,0 +1,33 @@
+---
+paths:
+  - "src/agent_airlock/sanitizer.py"
+  - "src/agent_airlock/hidden_html.py"
+  - "src/agent_airlock/output_policy.py"
+  - "src/agent_airlock/tool_output_trust_guard.py"
+  - "src/agent_airlock/done_receipt_guard.py"
+  - "src/agent_airlock/audit.py"
+  - "src/agent_airlock/audit_otel.py"
+  - "src/agent_airlock/audit_summary.py"
+  - "src/agent_airlock/access_review.py"
+  - "src/agent_airlock/observability.py"
+  - "src/agent_airlock/telemetry.py"
+  - "src/agent_airlock/trace_redaction.py"
+  - "src/agent_airlock/siem.py"
+  - "src/agent_airlock/_log.py"
+  - "src/agent_airlock/attest/**"
+  - "src/agent_airlock/conformance/**"
+  - "deploy/dashboards/**"
+  - "deploy/sentinel/**"
+  - "src/agent_airlock/_pq.py"
+  - "src/agent_airlock/fixtures/**"
+---
+# Output, audit and telemetry: read before changing
+- A new `AuditRecord` field defaults to None and goes last; never reorder or change a default (record bytes and decision hashes are pinned).
+- The audit log stays on by default at `./airlock_audit.json`; never move or disable it in a patch release.
+- A masked value never reaches a log or a repr: known-secret detections carry type and span only, and `SanitizationResult.detections` stays `repr=False`.
+- Page cursors (`nextPageToken`, `NextToken`) stay unmasked, and a quote ends an unquoted secret only when it closes a string.
+- Telemetry never sets a provider, never records arguments or results, and never decides a call; dashboards and Sentinel rules use only names in `telemetry.ATTRIBUTES` / `METRICS`.
+- `AuditLogger` swallows write failures, so a command that changes state writes its own audit record and refuses when it cannot.
+- `airlock attest` has no default key; never add a fallback key.
+- SIEM export exits 1 when it skips a record, and the OCSF / ASIM docs pages list exactly the fields the mapper emits.
+Full context: kb/areas/output-audit-telemetry.md

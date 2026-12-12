@@ -171,8 +171,9 @@ absolute-link rule is an authoring rule.
   trusted publisher (package settings on npmjs.com: user `sattyamjjain`, repository
   `agent-airlock`, workflow `publish-npm.yml`, allow `npm publish`). npm expires a trusted
   publisher that has not published within 2 days of being created, so the maintainer creates it
-  the day the tag is pushed, not ahead of time. Creating it, and pushing the tag, are his:
-  the auto-mode classifier refuses both for an agent.
+  the day the tag is pushed, not ahead of time. Creating the publisher is his. The auto-mode
+  classifier refuses an agent's tag push unless he says so in the session; on his word ("you
+  do it") Claude pushed the 0.19.x client tags itself, one per push.
   `clients/typescript/package.json` carries an npm `overrides` entry for `tar` (`^8.0.2`)
   because the `@openai/agents-core` dev dependency pins a `tar` 7.x with open advisories; drop
   it once agents-core moves to tar 8.
@@ -264,6 +265,48 @@ absolute-link rule is an authoring rule.
   under `.smoke-frameworks-venv/<key>/`, whose `--run --budget-usd N` makes paid Claude calls
   with `ANTHROPIC_API_KEY` (ask first) and whose `--write` rewrites the SMOKE-MATRIX block in
   `docs/COMPATIBILITY.md`.
+
+- When a Python version leaves CI (`RELEASES.md`), also remove its job from the `main` ruleset's
+  required checks, or no PR can merge: `test (3.10)` had to be removed by hand before 0.13.0.
+- Never take a gate's exit code from a pipe (`| tail`, `| tr`): run the gate on its own. A commit
+  once went in with 16 mypy errors this way.
+- `make lint` covers only `src/` and `tests/`; lint hits in `benchmarks/` are outside CI. An
+  explicit `ruff --select` bypasses the project's ignores.
+- Bandit B105 fires on names containing `token`, a dict key `"pass"` and keys like `"known_secret":
+  True`. Rename a falsely flagged variable (`token` became `lexeme`); otherwise use a scoped `#
+  nosec B105 - <reason>`. Re-run bandit after any agent rewrite and on stacked PRs.
+- Third-party code (another project's tool, an outside contributor's fork) runs only when the
+  maintainer asks, in a throwaway venv outside the repo with no API keys. Read the whole diff of an
+  outside PR before approving its CI run; a first-time contributor's fork needs that approval on
+  every push.
+- Never paste a token into chat. Secrets are set with `gh secret set` prompts in the maintainer's
+  own terminal; a screenshot showing a token counts as exposed.
+- Each commit of a multi-commit PR stands alone (lint, mypy, its tests). The PR body carries
+  Summary, a before and after probe table (measured on `main` in a throwaway worktree, re-run on the
+  published wheel after release), Test Plan, the owed CHANGELOG lines and any deviation from the
+  work order.
+- CI runs only on PRs into `main`: open a stacked PR as a draft against `main` carrying its parent's
+  commit, then `git rebase --onto origin/main <base> <branch>` once the parent merges.
+- The free plan's concurrent-job cap is per account and shared with the maintainer's other repos. A
+  push to a PR whose checks have started sends it to the back of the queue, so unrelated follow-ups
+  go on their own branch after it merges; cancel superseded runs.
+- CodeQL traps: a test assertion `"github.com" in x` reads as URL sanitising (match the whole
+  phrase); group-readable `chmod` in tests is flagged (write under a umask); fix log injection by
+  escaping the whole line; Analyze can fail on the Actions API rate limit (re-run the failed job
+  after the hour). Dismissing an alert is the maintainer's; each by-design alert is listed in
+  `docs/security/code-scanning.md`.
+- Dependabot PRs that touch only files `publish.yml` uses (the SBOM lock, the serve image,
+  `download-artifact`) get no PR CI signal; check them by hand.
+- `check_core_deps.py` reads the installed environment: it fails in a full dev venv and means
+  something only in a venv holding agent-airlock alone (a hand-installed `wheel` pulls `packaging`
+  in).
+- After a publish, PyPI's simple index lags its JSON API (pip says "No matching distribution" for a
+  short while), npm lookups 404 for a while, and CI on `main` can queue behind the job cap. When
+  Rekor returns a 500, re-run the job; never publish without attestation.
+- A script that loops over GitHub API calls keeps going past per-item errors and reports counts; the
+  advisory gate fails on 4xx and API shape changes instead of passing.
+- Check that `mkdocs build --strict` actually ran: mkdocs is in the `[docs]` extra, not every venv,
+  and Phase 1's "strict build passes" checks were silently empty.
 
 <!-- END AUTO-MANAGED -->
 
