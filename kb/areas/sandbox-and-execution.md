@@ -123,8 +123,9 @@ the site directories once per process, on the first guarded call with it on.
 - An allowlist entry pins a hook file's bytes, not the modules its `import` lines load.
   Allowlist a `.pth` only when you also trust what it imports.
 - **Still findings, by design:** coverage's `a1_coverage.pth` (every CI that uses
-  pytest-cov), legacy `*-nspkg.pth` and `coloredlogs.pth`. Recognizers for them were offered
-  on 18 Nov and not built (see open questions).
+  pytest-cov), legacy `*-nspkg.pth` and `coloredlogs.pth`. On 2026-12-12 Sattyam approved
+  recognizers; reviews of the first build showed the nspkg and coloredlogs ones could pass
+  another wheel's code as benign, so only the coverage recognizer is planned, for 0.20.1.
 - Cost, once per process: about 5 ms in a fresh venv; 86 ms warm and 255 ms cold in an
   Anaconda base with 1,072 packages. `airlock serve` runs the walk before it prints
   "listening" (`DecisionEngine.warm()`, 0.18.1), so no call pays it.

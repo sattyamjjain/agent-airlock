@@ -84,9 +84,9 @@ code a call gets.
   file (`scripts/CLAUDE.md`).
 - A refresh can remove entries: GitHub withdraws advisories (three dropped on 13 Nov,
   `screenshot-desktop` 1.16.0 on 16 Nov). A test that needs a name pins an older snapshot.
-- Nothing warns when the snapshot is old, and no workflow refreshes it. Sattyam left that
-  "for a later block" on 2026-11-11, and kept it out of the release-age PR on 2026-11-21 as
-  "a separate pending item". Since 0.19.0 the OSV lookup covers releases after the snapshot
+- Nothing warns when the snapshot is old yet, and no workflow refreshes it. Sattyam left that
+  "for a later block" on 2026-11-11 and kept it out of the release-age PR on 2026-11-21; on
+  2026-12-12 he approved a warning when the snapshot is over 30 days old, planned for 0.20.1. Since 0.19.0 the OSV lookup covers releases after the snapshot
   date, except when the lookup is off or unreachable.
 - OSV records count as malware only with a `MAL-*` id or CWE-506. A reviewed GHSA in OSV
   form lists vulnerable versions, not malicious ones.
