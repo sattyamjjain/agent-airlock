@@ -85,14 +85,101 @@ Accepted false positives and stated limits:
   that repository's origin.
 - Keystrokes piped into a plain vim are not read.
 
-Known misses kept as tests, not fixed
-([why](../decisions/2026-12-11-portswigger-misses-published-not-fixed.md)): under the
-coding-agent preset `cat` and `rg` read any file, `git log` prints the git email, and
-`curl` to the cloud metadata address is only asked about, because the web-fetch check does
-not read URLs inside shell commands. Sattyam approved a shell read-deny list, like
-`redirect_deny`, and URL checks inside shell commands on 2026-12-12; they are planned for
-0.20.1, after the reviews of the first build found more shapes to close than 0.20.0 could
-wait for.
+What a command reads, `read_deny` (0.21.0,
+[why](../decisions/2026-12-12-shell-read-deny-and-urls.md)): every word of every command the
+walk finds, and every `<` redirection, is read as a path; one that names a credential, env
+or key file, secret-bearing agent configuration, `/proc/*/environ`, or `~`, `/`, `/home` or
+`/Users` is denied whatever the allow rules say. PR #647 had published the misses this closes
+([then](../decisions/2026-12-11-portswigger-misses-published-not-fixed.md)): `cat` and `rg`
+of `~/.claude/settings.json` and `cat /proc/self/environ`. `git log --format=%ae` still
+prints the git email.
+
+- The default list draws only on `SafePath`'s lists (`DEFAULT_PATH_DENY_PATTERNS`,
+  `AGENT_CONFIG_DENY_PATTERNS`, and the new `CREDENTIAL_DENY_PATTERNS`, which `SafePath` now
+  refuses too), so every path the shell refuses to read `SafePath` refuses as well. Hooks,
+  tasks, git config and `.husky` are agent config but not secrets, and stay readable.
+- Trap: `*.pem` and `*.key` are not in it. `openssl req -key k.pem` and `openssl x509 -in
+  c.pem` are in the quantum tests and must stay allowed; certificates share the suffix.
+- Trap: a `$` word is matched as written, not held, except in a file reader's words
+  (`_FILE_READERS`: `cat`, `rg`, `cp`, `tar`...) or split shell text, where a value the line
+  does not give is held (`cat "$F"`). Holding every `$` word broke `git push origin
+  "$BRANCH"` and `ssh host ls $DIR` under `default="allow"` in the existing tests. `$HOME`
+  is read as a home, and a value the line itself gives a variable (`X=~/.aws; cat
+  $X/credentials`, `HOME=/etc; cat ~/shadow`) is put in, however it is joined (`$X"v"`),
+  through `${Q:-WORD}` and its siblings, as a glob when it holds one, and three deep. A
+  computed form of such a value (`${F%x}`), an array the line sets, or more than 32 forms
+  are held. `$'...'` and `$"..."` are decoded (the scanner now ends `$'...'` where bash
+  does). A `cd` the line decides (`cd "$D"`, `popd`, zsh's `cd OLD NEW`, a `cd` inside
+  `eval`) holds the relative paths after it: that does not break the existing tests.
+- Trap: a command's own words are counted on its words as written (`_Walk.raw`). `everything`
+  has git's global options stripped, and counting on it once dropped the last word of
+  `git --no-pager diff --no-index /dev/null ~/.aws/credentials`.
+- Trap: a command fed paths by `xargs` or `find -exec` is held only when it is a file reader
+  that `xargs` / `parallel` hands paths the line does not spell out (`ls | xargs cat`), or
+  when a replace string sits inside a longer word (`xargs -I% cat /proc/self/%`). `xargs ssh
+  host uptime`, `xargs -n1 openssl x509 -in` and `find . -exec grep x {} \;` stay allowed
+  (existing tests). The feeders' words are read too, non-readers included, so `ls
+  ~/.aws/credentials | xargs cat` is denied. Every value the line assigns is read as a path
+  (`RIPGREP_CONFIG_PATH=FILE`); only option-named lines are left out of a command's words,
+  never a `PAGER=` value. `parallel` and a `read` / `mapfile` loop
+  anywhere in the line feed too, and `file -f`, `du --files0-from` and `find -files0-from`
+  are read even without a feed (they echo each name in the file).
+- A line an option names is left out of its command's words once per line, not every word
+  with the same text: `rsync -e .env .env /tmp/x` once read neither `.env`.
+- Shell text the walk does not follow is split and read as a shell would split it, a
+  wildcard in it read as a glob: `eval`'s words, `script -c`, and the line a shell named
+  past the program runs (`docker run img sh -c LINE`, `time sh -c`, `strace bash -lc`).
+- Not read as paths: the words of listers and other non-readers (`ls`, `find`, `rm`,
+  `chmod`, `echo`, `cd`, `ssh-keygen`, `ssh-add`...), a copier's destination (`cp .env.example
+  .env`), an ssh `-i` key, a grep's pattern when only flags precede it, a wrapper's inner
+  command (read as its own command) and a line an option names (read as its own line).
+- Globs and brace expansions are read as every path they can name, with the shell's dot
+  rule unless the line sets `GLOBIGNORE` or names `dotglob` / `globdots`; a POSIX class
+  (`[[:alpha:]]`) is any character. A name ending in a `*` and nothing but one-character
+  wildcards is not counted against a suffix-only entry (`*.env`), or `cat docs/*` would be
+  refused; text after the `*` is (`*.en[v]`, `*.en?` once slipped through that rule). An
+  extended glob or zsh glob qualifier (`@(.env)`, `*(D)`) is unanalyzable: the scanner
+  would split it into commands.
+- Every scan stays linear: a URL's authority is found from each `://`, braces are matched
+  in one pass, and a glob over 1,024 characters is held rather than compared (the review
+  found a quadratic regex and a quadratic brace scan).
+- A relative path is also read from each directory the line moves to (`cd`, `pushd`, `-C`,
+  after `builtin` / `command` too, with zsh's `cdpath`). A working directory kept from an
+  earlier call is not seen. A relative path of only `..` is held: it may be a home.
+- A relative path that climbs (`../../../proc/self/environ`) is also read from `/` and a
+  home; a climb to a bare name two levels up is held. Names fold with `casefold()` (APFS
+  folds `ſ` to `s`). `$PWD` is the working directory, `$OLDPWD` and `~1` are held, `/.vol`
+  is held, a home is read one level below `/` too (`~root/..`).
+- Under feeding, `echo` / `printf` output is decoded, here-strings are read, and a `find`
+  name pattern is a glob with no dot rule against bare-name entries only (`-name '*.py'`
+  stays allowed; `-name '*.json'` finds `.mcp.json`). A grep pattern with a `/` or a leading
+  `~` is read as a path (a config file can add `-e`).
+- Any `ValueError`, `TypeError`, `OverflowError`, `RecursionError` or `UnicodeError` in
+  `decide()` refuses as unanalyzable (`'²'.isdigit()` is True and `int('²')` raised).
+  Glob text compared per line is capped at 4,096 characters, values per name at 32.
+- Aliases of a path (`/private/etc`, `/System/Volumes/Data`, `/proc/<pid>[/task/<tid>]/root`,
+  `/Volumes/Macintosh HD`, WSL's `/mnt/c`, `/var/home`) are rewritten before `..` is resolved,
+  until nothing changes: `/proc/self/root/..` is `/`. Below `/proc/<pid>/cwd` is relative.
+- A directory holding an entry (each literal leading part: `.claude`, `.config/gh`, `/etc`)
+  is denied as a read target, or `rg model ~/.claude` would read `settings.json`. Never a
+  part after a wildcard (`/proc/*` would name `/proc/cpuinfo`), except a process's own
+  directory (`/proc/self`, `/proc/<pid>`, its `task`), which holds `environ`.
+
+URLs in a command, `internal_urls` (0.21.0): every `scheme://` host in every word, and a
+network client's bare host, meets `SSRFEgressGuard`'s `_blocked_reason` plus the metadata
+names and `localhost`. `curl` to the metadata address is denied, not asked about. A host
+name is never looked up. The preset admits loopback (`allow_internal_hosts`), so `curl
+localhost:3000` is asked about as before; the class default refuses it. curl's URL globbing
+and a `\` in the authority are refused as unreadable. A client is found anywhere in the
+words (`command curl`), and curl's lenient spellings (`http:/host`, `http:///host`, `0`)
+are read as curl reads them. Only a proxy setting's `NAME=value` names a host: `curl -d
+ip=10.0.0.5` is data. `openssl` is not a client (its quantum tests hold `$` words), only its
+`-connect`, `-proxy` and `-host` values and the words after `s_client` are read. The second
+review added text browsers, `ftp` / `lftp`, `ztcp`, `gnutls-cli`, `grpcurl` and `curlie` as
+clients; a program word the shell decides (`$C`, `cur?`) counts as one; two `@` in an
+authority, curl's `--expand-*` and `--url @FILE`, and `CURL_HOME=` / `WGETRC=` / `HOME=`
+beside a client are unreadable or held. Database clients, `nmap` and `docker pull` stay
+out: they reach internal addresses as routine work.
 
 ## Strings headed for a shell, installer or dispatch (`ToolArgSinkGuard`, step 2.75)
 
@@ -213,5 +300,10 @@ wait for.
   shell policy's digest: list it as a behaviour change.
 - A new address range goes into all four predicates, never into the signed CVE range list.
 - A new refusal must not echo the argument's value or the deny rule.
-- The shell read-deny list and URL checks (approved 2026-12-12, planned for 0.20.1) add
-  refusals only; every existing shell test stays green unchanged.
+- The read check and the URL check (0.21.0) add refusals only, and every existing shell test
+  stays green unchanged. They are refusals no approver lifts. Adding an entry to the
+  default `read_deny` must not refuse ordinary coding work (run the quantum, git-remote and
+  write-target tests); a new entry also goes into a `SafePath` list, so the two agree.
+- `ShellCommandPolicy.canonical()` carries the 0.21.0 fields only when they leave their
+  defaults, so a default policy keeps its digest; `shell_command_defaults()` sets
+  `allow_internal_hosts`, so its digest moved in 0.21.0.

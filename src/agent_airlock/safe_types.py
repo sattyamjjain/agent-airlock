@@ -170,9 +170,55 @@ AGENT_CONFIG_DENY_PATTERNS = [
     "*/.husky/*",
 ]
 
+# Files whose content is a credential (0.21.0): a coding agent's own login, cloud and
+# cluster CLIs' tokens, package registries' tokens, git's stored passwords, GnuPG's keys and
+# the shadow password files. Each is where its tool's documentation puts it. ``SafePath``
+# refuses them, and ``ShellCommandPolicy``'s default ``read_deny`` refuses a command that reads
+# one (with the secret-bearing files of DEFAULT_PATH_DENY_PATTERNS and
+# AGENT_CONFIG_DENY_PATTERNS). Matched whatever the case, like the persistence list.
+CREDENTIAL_DENY_PATTERNS = [
+    # Claude Code's login on Linux (macOS keeps it in the keychain), Codex's, and the
+    # copies Claude Code keeps of .claude.json (`~/.claude/backups/.claude.json.backup.<n>`)
+    ".claude/.credentials.json",
+    ".claude.json.*",
+    ".codex/auth.json",
+    # Google Cloud, Azure and Kubernetes CLIs
+    ".config/gcloud",
+    ".config/gcloud/*",
+    "*/.config/gcloud/*",
+    ".azure",
+    ".azure/*",
+    "*/.azure/*",
+    ".kube/config",
+    # Docker's registry logins
+    ".docker/config.json",
+    # GitHub CLI, git's credential store, netrc
+    ".config/gh/hosts.yml",
+    ".git-credentials",
+    ".config/git/credentials",
+    ".netrc",
+    # package registries: npm, PyPI, Cargo, RubyGems
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".gem/credentials",
+    # GnuPG's private keys and the system's password hashes
+    ".gnupg",
+    ".gnupg/*",
+    "*/.gnupg/*",
+    "/etc/gshadow",
+    "/etc/master.passwd",
+    # the backups shadow-utils keeps of the two hash files (Debian, Ubuntu)
+    "/etc/shadow-",
+    "/etc/gshadow-",
+]
+
 # The patterns matched whatever the case. The older defaults keep their case-sensitive
 # match, as before.
-_CASELESS_PATTERNS = frozenset(PERSISTENCE_DENY_PATTERNS + AGENT_CONFIG_DENY_PATTERNS)
+_CASELESS_PATTERNS = frozenset(
+    PERSISTENCE_DENY_PATTERNS + AGENT_CONFIG_DENY_PATTERNS + CREDENTIAL_DENY_PATTERNS
+)
 
 
 # Default deny patterns for paths (can be customized)
@@ -229,6 +275,8 @@ DEFAULT_PATH_DENY_PATTERNS = [
     # OS persistence and agent config (V0.10.30)
     *PERSISTENCE_DENY_PATTERNS,
     *AGENT_CONFIG_DENY_PATTERNS,
+    # Credential files (0.21.0)
+    *CREDENTIAL_DENY_PATTERNS,
 ]
 
 

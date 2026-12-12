@@ -153,7 +153,7 @@ content. A path-only `.pth` file is not a finding.
 
 ### Hooks every install has
 
-Four kinds of hook are on most machines and are set apart as benign, in
+Five kinds of hook are on many machines and are set apart as benign, in
 `report.benign`, with `recognized` saying which. They do not make the report unclean and
 are logged once per process at debug level (`airlock_startup_hook_recognized`). Each is
 recognised by its content and where it sits, never by its file name alone:
@@ -164,17 +164,45 @@ recognised by its content and where it sits, never by its file name alone:
 | virtualenv's `_virtualenv.pth` | its content is `import _virtualenv` and `_virtualenv.py` is beside it |
 | a setuptools editable install's `__editable__.<name>.pth` | every executable line is `import __editable___<name>_finder; __editable___<name>_finder.install()` and that finder module is beside it |
 | `sitecustomize` / `usercustomize` | it sits directly in the interpreter's standard-library directory (Debian and Ubuntu ship one there) |
+| coverage.py's `a1_coverage.pth` (since 0.21.0) | its content, stripped, is exactly a line coverage has shipped (`COVERAGE_PTH_LINES`, read from every release wheel from 7.13.0, the first with the file, to 7.18.0), the `coverage` package is beside it, and coverage's `RECORD` claims the hook |
 
-Two more conditions hold for all four, because a wheel could ship a file of the same name
-and content together with a module of its own:
+coloredlogs' `coloredlogs.pth` and a legacy namespace package's `<name>-nspkg.pth` stay
+findings, as in 0.19.3. coloredlogs' line imports coloredlogs, which imports humanfriendly at
+start-up; a namespace line puts a module in `sys.modules` that another distribution's code
+can then be loaded into (a line naming a regular package, a dotted name another directory
+provides, a name a meta-path finder serves). No content and ownership check rules that
+out, so neither is recognised. Accept one you trust with `AirlockConfig(
+startup_hook_allowlist={"coloredlogs.pth": "<sha256>"})`: the file name and the SHA-256 of
+its content.
+
+Two more conditions hold for all of them, because a wheel could ship a file of the same
+name and content together with a module of its own:
 
 - the module the line imports must resolve on `sys.path` to the file beside the hook, so a
-  same-named module found first elsewhere is not passed;
+  same-named module found first elsewhere is not passed, and (since 0.21.0) no extension
+  module of that name may sit beside it (`__init__.cpython-312-darwin.so`, a `.pyd`, any
+  case): the import system loads one before the source file;
 - no installed distribution's `RECORD` may claim the hook or that module, except the one
   that writes it: only setuptools for setuptools' hook, only an editable install (its
   `direct_url.json` says so) for an editable one, and nothing at all for virtualenv's and
   the interpreter's, which pip never installs. Outside a virtual environment a wheel's
   data files can reach the standard-library directory; its `RECORD` names them there.
+  coverage's hook must also be claimed, by coverage alone: pip lists every file it
+  installs, so a hook no `RECORD` names was written some other way. Since 0.21.0 a `RECORD` names a file
+  whatever the case and with `./` resolved (macOS opens `Coverage/__init__.py` as
+  `coverage/__init__.py`), and a `RECORD` that is missing or cannot be opened (mode 000, a
+  dangling link) leaves every hook a finding, as one that cannot be parsed did; an
+  `.egg-info` with no file list claims nothing. A `RECORD` is read whole as CSV, so a quoted
+  file name holding a line break cannot hide the claim on the row after it, and a
+  `.dist-info` directory counts as a distribution's only when its name is `NAME-VERSION`
+  exactly and its `METADATA` (which pip always writes) states that name: a wheel named
+  `cov` shipping `coverage-9.9.dist-info`, a `coverage-xyz-1.0.dist-info`, or one with no
+  `METADATA`, owns nothing a benign kind accepts. A file list or `METADATA` is read only as
+  a regular file, opened without blocking: a FIFO, a directory or a device fails closed.
+  These rules hold for setuptools' hook too.
+
+A look-alike stays a finding: the shipped line with a statement after it, a second line,
+another call in place of `process_startup()`, or the same content under another name.
 
 Reading those file lists is what the check costs: one read of each installed
 distribution's `RECORD`, once per process, and only when a hook looks benign.
@@ -198,10 +226,9 @@ Another interpreter on the same machine may run it.
 
 ### Allowlist and modes
 
-Beyond the four above, many environments carry hooks of their own. A virtualenv with this
-repo's `[dev]` extras has coverage's `a1_coverage.pth`; a long-lived interpreter adds the
-`-nspkg.pth` files of legacy namespace packages. Both are findings. List the ones you know
-by file name and SHA-256. A known name whose content has changed is a
+Beyond the kinds above, many environments carry hooks of their own (a `.pth` an IDE or a
+debugger adds, an older pytest-cov's `pytest-cov.pth`). They are findings. List the ones you
+know by file name and SHA-256. A known name whose content has changed is a
 finding again, and a key that is a path or a value that is not a SHA-256 digest raises
 `ValueError` rather than never matching. An entry pins the hook file's own bytes, not the
 modules its `import` lines load: `distutils-precedence.pth` imports `_distutils_hack`, and a
@@ -235,10 +262,10 @@ not on every call. A hook added after that walk is not seen until the process re
 
 The `RuntimeWarning` is there for a script that configures no logging. Under `-W error`
 (or `filterwarnings = ["error"]` in pytest), Python raises it instead: the first guarded
-call in the process raises `RuntimeWarning` before its tool runs, and later calls run. A
-test suite that treats warnings as errors and runs with coverage's `a1_coverage.pth`
-installed meets that on its first guarded call; allowlist the hook, or set
-`startup_hook_check="off"` for the tests.
+call in the process raises `RuntimeWarning` before its tool runs, and later calls run. Until
+0.21.0 a test suite that treats warnings as errors and ran with coverage's `a1_coverage.pth`
+installed met that on its first guarded call; coverage's hook is now recognised. For any
+other hook, allowlist it, or set `startup_hook_check="off"` for the tests.
 
 A refusal has `block_reason` `"startup_hook"`. The `error` names the files; their full
 paths and digests are in `metadata.startup_hooks` and the `on_blocked` reason.

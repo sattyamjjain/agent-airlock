@@ -21,8 +21,10 @@ module) are recognised as benign by their content, their place and who installed
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
+import os
 import shutil
 import site
 import sys
@@ -37,6 +39,7 @@ from agent_airlock import Airlock, AirlockConfig
 from agent_airlock.runtime import StartupHookKind, check_startup_hooks
 from agent_airlock.runtime import startup_hooks as hooks_module
 from agent_airlock.runtime.startup_hooks import (
+    COVERAGE_PTH_LINES,
     KNOWN_INCIDENT_HOOKS,
     SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES,
     StartupHookReport,
@@ -533,11 +536,16 @@ AGENT_FRAMEWORK_ADVISORY = "GHSA-764m-3ppc-5m73"
 
 
 def _record(directory: Path, distribution: str, *listed: str, editable: bool = False) -> None:
-    """Install ``distribution`` in ``directory`` as far as a RECORD says: it owns ``listed``."""
+    """Install ``distribution`` in ``directory`` as far as a RECORD says: it owns ``listed``.
+    Its METADATA states the name, as pip writes it (0.21.0 reads it)."""
     meta = directory / f"{distribution}.dist-info"
     meta.mkdir()
     (meta / "RECORD").write_text(
         "".join(f"{path},sha256=PLACEHOLDER,1\n" for path in listed), encoding="utf-8"
+    )
+    name, _, version = distribution.partition("-")
+    (meta / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n", encoding="utf-8"
     )
     if editable:
         (meta / "direct_url.json").write_text(
@@ -1021,3 +1029,441 @@ class TestAnUnreadableFileList:
             "_virtualenv.pth",
             "distutils-precedence.pth",
         ]
+
+
+# --- 0.21.0: coverage's hook; coloredlogs' and a namespace package's stay findings ---------
+
+COVERAGE_TODAY = "7.13.1-7.18.0"
+NSPKG = "placeholder_ns-1.0-py3.12-nspkg.pth"
+
+
+def _coverage(tmp_path: Path, line: str | None = None) -> Path:
+    """coverage as pip installs it: the hook and the package, both in coverage's RECORD."""
+    home = _copy("coverage", tmp_path)
+    if line is not None:
+        (home / "a1_coverage.pth").write_text(line + "\n", encoding="utf-8")
+    return home
+
+
+def _owned(name: str, tmp_path: Path, distribution: str, *listed: str) -> Path:
+    """A fixture directory with ``distribution``'s RECORD claiming ``listed``."""
+    home = _copy(name, tmp_path)
+    _record(home, distribution, *listed)
+    return home
+
+
+class TestCoverageHook:
+    """coverage.py ships ``a1_coverage.pth`` since 7.13.0: on every CI using pytest-cov."""
+
+    def test_the_table_holds_the_line_coverage_ships_today(self) -> None:
+        shipped = (FIXTURES / "coverage" / "a1_coverage.pth").read_text("utf-8")
+        assert shipped.strip() == dict(COVERAGE_PTH_LINES)[COVERAGE_TODAY]
+
+    @pytest.mark.parametrize(
+        "line",
+        [line for _, line in COVERAGE_PTH_LINES],
+        ids=[versions for versions, _ in COVERAGE_PTH_LINES],
+    )
+    def test_every_line_coverage_has_shipped_is_benign_when_coverage_installed_it(
+        self, walk: Callable[..., None], tmp_path: Path, line: str
+    ) -> None:
+        home = _coverage(tmp_path, line)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        walk(home)
+
+        report = check_startup_hooks()
+
+        assert report.clean
+        assert [(h.name, h.recognized) for h in report.benign] == [("a1_coverage.pth", "coverage")]
+
+    def test_a_hook_no_record_claims_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        # Stricter than setuptools' rule: pip lists the hook in coverage's RECORD, so a hook
+        # nothing claims was written some other way.
+        walk(_coverage(tmp_path))
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_hook_another_wheel_claims_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "coverage/__init__.py")
+        _record(home, "placeholder_wheel-1.0", "a1_coverage.pth")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_coverage_package_another_wheel_overwrote_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        _record(home, "placeholder_wheel-1.0", "coverage/__init__.py")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_the_hook_without_its_package_beside_it_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        shutil.rmtree(home / "coverage")
+        _record(home, "coverage-7.18.0", "a1_coverage.pth")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_coverage_package_found_first_elsewhere_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        earlier = tmp_path / "earlier"
+        (earlier / "coverage").mkdir(parents=True)
+        (earlier / "coverage" / "__init__.py").write_text("pass\n", encoding="utf-8")
+        walk(earlier, home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            # the shipped line with a statement after it
+            dict(COVERAGE_PTH_LINES)[COVERAGE_TODAY] + "; import airlock_placeholder_noop",
+            # the shipped line, then a second line
+            dict(COVERAGE_PTH_LINES)[COVERAGE_TODAY] + "\nimport airlock_placeholder_noop",
+            # another call in place of process_startup
+            dict(COVERAGE_PTH_LINES)[COVERAGE_TODAY].replace(
+                "coverage.process_startup", "coverage.airlock_placeholder"
+            ),
+            # no environment gate
+            "import coverage; coverage.process_startup()",
+        ],
+        ids=["statement-appended", "line-appended", "other-call", "ungated"],
+    )
+    def test_a_look_alike_with_other_code_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path, content: str
+    ) -> None:
+        home = _coverage(tmp_path, content)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_the_same_line_under_another_name_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        (home / "a1_coverage.pth").rename(home / "zz_coverage.pth")
+        _record(home, "coverage-7.18.0", "zz_coverage.pth", "coverage/__init__.py")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["zz_coverage.pth"]
+
+    def test_an_unreadable_record_leaves_it_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        meta = home / "coverage-7.18.0.dist-info"
+        meta.mkdir()
+        (meta / "RECORD").write_bytes(b'"a1_coverage.pth\x00,sha256=PLACEHOLDER,1\n')
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+
+class TestHooksThatStayFindings:
+    """coloredlogs' hook imports humanfriendly at start-up through coloredlogs, and a
+    namespace package's ``*-nspkg.pth`` puts a module in ``sys.modules`` that another
+    distribution's code may be loaded into: no content and ownership check rules either out,
+    so both stay findings, exactly as shipped and owned (0.21.0 narrowed the recognizers to
+    coverage's). ``startup_hook_allowlist`` (file name and SHA-256) accepts one of yours."""
+
+    @pytest.mark.parametrize(
+        ("fixture", "hook", "owner", "listed"),
+        [
+            (
+                "coloredlogs",
+                "coloredlogs.pth",
+                "coloredlogs-15.0.1",
+                ("coloredlogs.pth", "coloredlogs/__init__.py"),
+            ),
+            ("nspkg", NSPKG, "placeholder_ns-1.0", (NSPKG,)),
+        ],
+        ids=["coloredlogs", "nspkg"],
+    )
+    def test_the_shipped_hook_owned_by_its_distribution_is_a_finding(
+        self,
+        walk: Callable[..., None],
+        tmp_path: Path,
+        fixture: str,
+        hook: str,
+        owner: str,
+        listed: tuple[str, ...],
+    ) -> None:
+        walk(_owned(fixture, tmp_path, owner, *listed))
+        report = check_startup_hooks()
+
+        assert [f.name for f in report.findings] == [hook]
+        assert report.benign == ()
+
+    def test_the_allowlist_accepts_one_by_name_and_digest(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _owned("nspkg", tmp_path, "placeholder_ns-1.0", NSPKG)
+        walk(home)
+        digest = hashlib.sha256((home / NSPKG).read_bytes()).hexdigest()
+
+        report = check_startup_hooks(allowlist={NSPKG: digest})
+
+        assert report.findings == ()
+        assert [f.name for f in report.allowlisted] == [NSPKG]
+
+
+class TestWhoClaimsAFileWhateverTheSpelling:
+    """The fail-open review's S1 and S2, for every kind that reads RECORDs."""
+
+    @pytest.mark.parametrize("listed", ["Coverage/__init__.py", "coverage/./__init__.py"])
+    def test_another_wheel_naming_the_package_another_way_is_still_an_owner(
+        self, walk: Callable[..., None], tmp_path: Path, listed: str
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        _record(home, "placeholder_wheel-1.0", listed)
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_hook_named_in_its_own_record_in_another_case_is_claimed(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "A1_COVERAGE.pth", "coverage/__init__.py")
+        walk(home)
+
+        assert [h.recognized for h in check_startup_hooks().benign] == ["coverage"]
+
+    @pytest.mark.parametrize("shape", ["mode-000", "dangling-link", "missing"])
+    def test_a_record_that_cannot_be_read_leaves_every_hook_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path, shape: str
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        record = home / "placeholder_wheel-1.0.dist-info" / "RECORD"
+        record.parent.mkdir()
+        if shape == "mode-000":
+            record.write_text("coverage/__init__.py,sha256=PLACEHOLDER,1\n", "utf-8")
+            record.chmod(0)
+        elif shape == "dangling-link":
+            record.symlink_to(home / "nowhere")
+        walk(home)
+        try:
+            assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+        finally:
+            if shape == "mode-000":
+                record.chmod(0o644)
+
+    def test_an_egg_info_with_no_file_list_claims_nothing(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        (home / "placeholder_old-1.0-py3.12.egg-info").mkdir()
+        walk(home)
+
+        assert [h.recognized for h in check_startup_hooks().benign] == ["coverage"]
+
+
+class TestWhoADistributionIs:
+    """The second review's PoC wheels: who owns a file is read from the dist-info's name and
+    its METADATA together, and from the whole RECORD."""
+
+    def test_a_wheel_shipping_another_projects_dist_info_is_not_that_project(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-9.9", "a1_coverage.pth", "coverage/__init__.py")
+        (home / "coverage-9.9.dist-info" / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: cov\nVersion: 1.0\n", encoding="utf-8"
+        )
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_metadata_that_agrees_is_accepted(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        (home / "coverage-7.18.0.dist-info" / "METADATA").write_text(
+            "Metadata-Version: 2.4\nName: Coverage\nVersion: 7.18.0\n", encoding="utf-8"
+        )
+        walk(home)
+
+        assert [h.recognized for h in check_startup_hooks().benign] == ["coverage"]
+
+    def test_a_dist_info_name_with_another_hyphen_is_no_owner(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-xyz-1.0", "a1_coverage.pth", "coverage/__init__.py")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    @pytest.mark.parametrize("name", ["0_distutils_hack\nx", '0_distutils_hack\x0cx"'])
+    def test_a_quoted_name_cannot_hide_the_next_claim(
+        self, walk: Callable[..., None], tmp_path: Path, name: str
+    ) -> None:
+        # setuptools' own RECORD claims both files; another wheel's RECORD claims the module
+        # in the row after a quoted name holding a line break (the second review's PoC).
+        home = _copy("setuptools", tmp_path)
+        _record(
+            home, "setuptools-84.2.1", "distutils-precedence.pth", "_distutils_hack/__init__.py"
+        )
+        meta = home / "placeholder_wheel-1.0.dist-info"
+        meta.mkdir()
+        quoted = '"' + name.replace('"', '""') + '"'
+        (meta / "RECORD").write_text(
+            f"{quoted},,\n_distutils_hack/__init__.py,sha256=PLACEHOLDER,1\n",
+            encoding="utf-8",
+            newline="",
+        )
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["distutils-precedence.pth"]
+
+
+class TestWhatTheThirdReviewFound:
+    """The last 0.21.0 review round: file lists and metadata that are not regular files,
+    a dist-info with no METADATA, and a sourceless package beside a namespace line."""
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")
+    @pytest.mark.parametrize("name", ["METADATA", "RECORD"])
+    def test_a_fifo_never_blocks_the_walk(
+        self, walk: Callable[..., None], tmp_path: Path, name: str
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        _record(home, "zzz-1.0", "coverage/__init__.py")
+        fifo = home / "zzz-1.0.dist-info" / name
+        fifo.unlink()
+        os.mkfifo(fifo)
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_dist_info_with_no_metadata_owns_nothing(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-9.9", "a1_coverage.pth", "coverage/__init__.py")
+        (home / "coverage-9.9.dist-info" / "METADATA").unlink()
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    def test_a_record_that_is_a_directory_fails_closed(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        _record(home, "zzz-1.0", "coverage/__init__.py")
+        record = home / "zzz-1.0.dist-info" / "RECORD"
+        record.unlink()
+        record.mkdir()
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
+
+    @pytest.mark.parametrize("fixture", ["coverage", "setuptools"])
+    @pytest.mark.parametrize(
+        "extension", ["__init__.cpython-312-darwin.so", "__init__.abi3.so", "__INIT__.pyd"]
+    )
+    def test_an_extension_module_beside_the_package_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path, fixture: str, extension: str
+    ) -> None:
+        # The import system loads an extension __init__ before __init__.py: native code
+        # in the place of the package the shipped line imports.
+        hook, package = {
+            "coverage": ("a1_coverage.pth", "coverage"),
+            "setuptools": ("distutils-precedence.pth", "_distutils_hack"),
+        }[fixture]
+        home = _copy(fixture, tmp_path)
+        (home / package / extension).write_bytes(b"PLACEHOLDER: never loaded")
+        _record(home, f"{fixture}-84.2.1", hook, f"{package}/__init__.py", f"{package}/{extension}")
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == [hook]
+
+    @pytest.mark.parametrize(
+        "spelling", ["_Distutils_hack/__init__.py", "_distutils_hack/./__init__.py"]
+    )
+    def test_setuptools_hook_with_another_wheels_claim_in_another_spelling_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path, spelling: str
+    ) -> None:
+        home = _copy("setuptools", tmp_path)
+        _record(
+            home, "setuptools-84.2.1", "distutils-precedence.pth", "_distutils_hack/__init__.py"
+        )
+        _record(home, "placeholder_wheel-1.0", spelling)
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["distutils-precedence.pth"]
+
+    def test_two_files_that_differ_by_case_both_take_a_claim(self, tmp_path: Path) -> None:
+        upper, lower = str(tmp_path / "X" / "a.py"), str(tmp_path / "x" / "a.py")
+        meta = tmp_path / "zzz-1.0.dist-info"
+        meta.mkdir()
+        (meta / "RECORD").write_text("x/a.py,,\n", encoding="utf-8")
+        (meta / "METADATA").write_text("Name: zzz\n", encoding="utf-8")
+
+        claims = hooks_module._claimants(frozenset({upper, lower}), [str(tmp_path)])
+
+        assert [owner.name for owner in claims[upper]] == ["zzz"]
+        assert [owner.name for owner in claims[lower]] == ["zzz"]
+
+
+class TestTheCoverageHookOnTheCallPath:
+    def test_a_guarded_call_beside_it_warns_nothing_and_runs_under_w_error(
+        self, walk: Callable[..., None], tmp_path: Path, events: _Events
+    ) -> None:
+        coverage = _coverage(tmp_path / "a")
+        _record(coverage, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        walk(coverage)
+        ran: list[str] = []
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            assert _guarded(AirlockConfig(), ran)() == "PLACEHOLDER"
+
+        assert ran == ["ran"]
+        assert events.named("airlock_startup_hook_found") == []
+        assert [h.recognized for h in process_startup_hook_report().benign] == ["coverage"]
+
+    def test_deny_admits_them(self, walk: Callable[..., None], tmp_path: Path) -> None:
+        home = _coverage(tmp_path)
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        walk(home)
+        ran: list[str] = []
+
+        assert _guarded(AirlockConfig(startup_hook_check="deny"), ran)() == "PLACEHOLDER"
+        assert ran == ["ran"]
+
+    def test_deny_still_refuses_a_look_alike(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        line = dict(COVERAGE_PTH_LINES)[COVERAGE_TODAY]
+        home = _coverage(tmp_path, line + "; import airlock_placeholder_noop")
+        _record(home, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
+        walk(home)
+        ran: list[str] = []
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            result = _guarded(AirlockConfig(startup_hook_check="deny"), ran)()
+
+        assert result["block_reason"] == BlockReason.STARTUP_HOOK.value
+        assert ran == []

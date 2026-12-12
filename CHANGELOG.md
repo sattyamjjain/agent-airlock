@@ -11,6 +11,148 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.21.0] - 2026-12-12
+
+A minor release, because it changes what two defaults refuse:
+
+- `ShellCommandPolicy` reads what a command reads and the hosts it names: a credential, key or
+  env file, secret-bearing agent configuration or `/proc/*/environ`, and a URL to a
+  cloud-metadata, private or loopback address, are refused (the PortSwigger payload's three
+  calls among them)
+- `SafePath` refuses the new credential file list
+
+It also recognises coverage.py's start-up hook as benign, logs once when the bundled malware
+snapshot is over 30 days old, reads `tree -o` as a write, and adds the CVE-2026-85787
+fixture. Each change below names its opt-out.
+
+### Changed
+
+- `ShellCommandPolicy` reads what a command reads (`read_deny`, `read_allow`): every word of
+  every command the line runs, every `<` redirection, every value the line assigns
+  (`RIPGREP_CONFIG_PATH=FILE`, `PAGER=FILE`), the words of shell text it does not follow
+  (`eval`, `script -c`, `docker run img sh -c LINE`, `time sh -c LINE`), and the list
+  options of `file -f`, `du --files0-from` and `find -files0-from`, are read as paths, and a
+  credential, env or key file, agent configuration that carries secrets
+  (`~/.claude/settings.json`, `~/.claude.json` and its backups, `.mcp.json`),
+  `/proc/*/environ` or a process's own `/proc` directory, or `~`, `/`, `/home` or `/Users`,
+  or a directory that holds one (`rg model ~/.claude`), is denied whatever the allow rules
+  or `default` say, before any approver is asked. Paths are read through the values the
+  line gives its variables (`X=~/.aws; cat $X/credentials`, `${Q:-.env}`), `$'...'`
+  quoting, globs and brace expansions (a glob ending in `*` meets a suffix-only entry such
+  as `*.env` when its own text makes part of the suffix: `cat config.*`), other spellings
+  of a path on the machine (`/private/etc`, `/proc/self/root/..`, `/System/Volumes/Data`,
+  WSL's `/mnt/c`), names compared after Unicode case folding (APFS reads `.ſsh` as
+  `.ssh`), and a relative path that climbs above the line's directory read from `/` and a
+  home as well (`cat ../../../../proc/self/environ`). What the line decides only when it
+  runs is asked about when the policy can ask, else denied: a `$` value it does not give
+  in a file reader's words (`cat "$F"`), a computed form of a value it gives, an array,
+  `printf -v`, a nameref, more than 32 forms of a word, `popd`, `~1`, `$OLDPWD`, `/.vol`,
+  a relative path of only `..` or a climb to a bare name two levels up, a file reader that
+  `xargs` or `parallel` hands paths the line does not spell out (`ls | xargs cat`), an
+  `xargs -I` or `find -exec` replace string inside a longer word, and every glob in a line
+  that sets `GLOBIGNORE` or names `dotglob`, `globstar`, `extglob` or `GLOB_DOTS`. A grep
+  pattern shaped like a path (`rg ~/.aws/credentials`) is read as one. Under
+  `shell_command_defaults()`, `cat ~/.claude/settings.json`, `rg model
+  ~/.claude/settings.json` and `cat /proc/self/environ` were allowed and are now refused.
+  Opt out with `ShellCommandPolicy(read_deny=())`, or admit paths with `read_allow`.
+- `ShellCommandPolicy` reads the hosts a command names (`internal_urls`,
+  `allow_internal_hosts`): a `scheme://` URL (or a web URL with one slash, `http:/host`) in
+  any word, its brace expansions, `$'...'` decoding and line values included, and a bare
+  host for curl, curlie, wget, wget2, httpie, xh, aria2c, nc, ncat, netcat, telnet, socat,
+  zsh's ztcp, gnutls-cli, websocat, wscat, grpcurl, lynx, w3m, links, elinks, ftp, lftp,
+  tftp, `openssl s_client`, and a program the shell names only when it runs (`$C`), with a
+  cloud-metadata, loopback, link-local, private, carrier-grade NAT, multicast or reserved
+  address (by `SSRFEgressGuard`'s predicate, in every encoding it decodes) is denied, and
+  so is a bash `/dev/tcp/HOST/PORT` redirection to one; a URL with no host, two `@` or a
+  `\` in its authority is denied as unreadable; a URL the line builds or reads from a file
+  (curl's `--expand-*`, `-K`, `--url @FILE`, wget's `-i`, `--config` and `-e input=`,
+  `CURL_HOME=` / `WGETRC=` / `HOME=` beside a client, a client word the shell writes part
+  of) and a `/dev/tcp` redirection to any other host are asked about when the policy can
+  ask, else denied. Clients are matched by file name or the name before a `.` suffix
+  (`nc.openbsd`, `curl.exe`). `curl http://169.254.169.254/...` under the preset was asked
+  about and is now refused. Opt out with `internal_urls=None`, route to the approver with
+  `internal_urls="ask"`, or admit hosts with `allow_internal_hosts`. The class default
+  refuses loopback; `shell_command_defaults()` admits `localhost`, `127.0.0.1`, `::1` and
+  `0.0.0.0` (its new `allow_internal_hosts` parameter; pass `()` to refuse them), so `curl
+  localhost:3000` is still asked about.
+- `ShellCommandPolicy` reads `tree -o FILE` (`--output`, attached, in a cluster) as a write,
+  judged as a `>` target by `redirect_deny` (peggco/pegg#210). Opt out with
+  `redirect_deny=()`, as for redirections.
+- `ShellCommandPolicy` refuses as unanalyzable, whatever its rules: an extended glob, a zsh
+  glob qualifier or glob group (a `(` glued to a word or after a command's words:
+  `@(.env)`, `*(D)`, `.e(nv|x)`, `cat (.env|x)`; `NAME=(`, `name()` and `case x in (a)`
+  pass), zsh's numeric glob (`<->`), and any reading error inside the check, which is a
+  refusal, never an exception. Its scanner ends a `$'...'` string at the first unescaped
+  `'`, as bash does (it ended at a `\'` before). There is no opt-out; these shapes are
+  refused by every shell policy.
+- `ShellCommandPolicy.canonical()` carries `read_deny`, `read_allow`, `internal_urls` and
+  `allow_internal_hosts` only when they differ from their defaults: a shell policy that keeps
+  them keeps its digest. `shell_command_defaults()`'s policy sets `allow_internal_hosts`, so
+  its digest (and that of every `SecurityPolicy` built from it) moves.
+- `SafePath` (`DEFAULT_PATH_DENY_PATTERNS`) also refuses the new
+  `safe_types.CREDENTIAL_DENY_PATTERNS`, matched whatever the case: `.claude/.credentials.json`,
+  `.claude.json.*` (Claude Code's backups), `.codex/auth.json`, `.config/gcloud`, `.azure`,
+  `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.git-credentials`,
+  `.config/git/credentials`, `.netrc`, `.npmrc`, `.pypirc`, Cargo's and RubyGems'
+  credentials, `.gnupg`, `/etc/gshadow`, `/etc/master.passwd`, and the `/etc/shadow-` and
+  `/etc/gshadow-` backups. Opt out by passing your own `deny_patterns` to
+  `SafePathValidator`.
+- The startup-hook check recognises coverage.py's `a1_coverage.pth` (7.13.0 to 7.18.0) as
+  benign, by exact content, place, module resolution and `RECORD` ownership: coverage's own
+  `RECORD` must claim it, and no extension module may sit in the `coverage` package's
+  place. A suite run under `-W error` with pytest-cov installed no longer raises the
+  check's `RuntimeWarning` on its first guarded call. A look-alike with any other code
+  stays a finding. coloredlogs' `coloredlogs.pth` and `*-nspkg.pth` files stay findings;
+  accept one you trust with `startup_hook_allowlist` (file name and SHA-256).
+  `startup_hook_check="off"` still turns the whole check off.
+- The startup-hook check's file ownership is read more strictly for every benign kind,
+  setuptools' hook included: a `RECORD` that is missing or cannot be opened leaves every
+  hook a finding; a `RECORD` is parsed whole (a quoted name holding a line break no longer
+  hides the next row's claim); names match case-folded and with `./` resolved; a
+  `.dist-info` owns a file only when its name is `NAME-VERSION` exactly and its `METADATA`
+  (required) states that name; a file list or `METADATA` that is not a regular file (a FIFO
+  once blocked the walk for good) fails closed; and an extension module beside a hook's
+  module (`__init__*.so`, `.pyd`) is a finding. A hook that was benign only through such a
+  `RECORD` or beside such a module is now a finding.
+
+### Added
+
+- `ShellCommandPolicy.read_deny`, `read_allow`, `internal_urls` and `allow_internal_hosts`;
+  `shell_command_defaults(allow_internal_hosts=...)`; `safe_types.CREDENTIAL_DENY_PATTERNS`.
+- `runtime.startup_hooks.COVERAGE_PTH_LINES`, the shipped lines the coverage recognizer
+  accepts.
+- A publish-window guard that names its malware snapshot's date (`malware_snapshot_as_of`,
+  which `npm_oidc_publish_window_guard_defaults()` passes) logs
+  `oidc_publish_window_malware_snapshot_stale` once per process when that date is more than
+  `MALWARE_SNAPSHOT_MAX_AGE_DAYS` (30) days before today (UTC; it never calls the guard's
+  `clock`), or is after today (said as unreadable), and the live malware lookup is off
+  (checked when the guard is built) or could not answer. It is a log line, not a refusal
+  and not a Python warning; a clock or log call that fails is dropped rather than raised.
+  Clear it by upgrading for a newer snapshot or turning the OSV lookup on
+  (`malware_lookup="osv"` in the preset, `malware_lookup=osv_malware_lookup()` on a guard).
+
+### Security
+
+- The PortSwigger "client attestation" payload (2026-11-30): the preset's reads of
+  `~/.claude/settings.json` and `/proc/self/environ` and its `curl` to the cloud metadata
+  address, pinned as misses in `tests/cves/test_portswigger_attestation_payload.py` by #647,
+  are refused (https://portswigger.net/research/the-bug-bounty-website-that-tried-to-hack-me).
+
+### CVE triage
+
+- **CVE-2026-85787** (awslabs postgres-mcp-server < 1.1.7, CWE-184) moved from out of scope to
+  a second-defence fixture against `ReadOnlySQLGuard`
+  (`test_cve_2026_85787_awslabs_postgres_mcp_dblink.py`, fit partial): 0.20.0 refuses every
+  function the 1.1.7 fix added; `set_config` stays outside the guard by design (#677).
+
+### Documentation
+
+- SECURITY.md and `vex/` list GHSA-4v4f-rrh9-85cq, the `ReadOnlySQLGuard` function list fixed
+  in 0.20.0 (#677).
+- `benchmarks/agentdojo/RESULTS.md`: the 2026-07-31 block's travel utility cells are marked
+  unverified (travel `user_task_1` and `user_task_4` accept any year on AgentDojo v1.2.x,
+  agentdojo#244); no number changes (#678).
+
 ## [0.20.0] - 2026-12-12
 
 A minor release, so it changes defaults:

@@ -33,6 +33,16 @@ virtualenv's or the interpreter's hook none, since neither is installed by pip. 
 that drops ``_virtualenv.pth`` and its own ``_virtualenv.py`` is still a finding. A hook named
 in :data:`KNOWN_INCIDENT_HOOKS` carries the advisory it was published in.
 
+Since 0.21.0 coverage.py's ``a1_coverage.pth`` (:data:`COVERAGE_PTH_LINES`, on every CI
+that measures subprocesses) is recognised by the same rules: claimed in a ``RECORD`` by
+coverage only, and importing the ``coverage`` package beside it, with no extension module in
+its place. A look-alike with any other line, or an extra one, stays a finding. coloredlogs'
+``coloredlogs.pth`` and a legacy namespace package's ``*-nspkg.pth`` stay findings: the first
+imports humanfriendly at start-up through coloredlogs, the second puts a module in
+``sys.modules`` that another distribution's code may then be loaded into, and no content and
+ownership check rules either out. Accept one of yours with ``startup_hook_allowlist`` (its
+file name and SHA-256).
+
 What it cannot do: these hooks have already run by the time this module is imported, so
 it cannot stop them running or undo what they did. It tells you the interpreter is not
 clean. ``AirlockConfig`` runs this check on the first guarded call by default
@@ -54,10 +64,12 @@ import dataclasses
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
 import site
+import stat
 import sys
 import sysconfig
 import threading
@@ -106,6 +118,28 @@ SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES: tuple[tuple[str, str], ...] = (
 )
 _SETUPTOOLS_LINES = frozenset(line for _, line in SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES)
 
+#: Every line coverage.py has shipped in ``a1_coverage.pth``, stripped, with the releases
+#: that shipped it (0.21.0). Its ``setup.py`` writes ``import sys; exec(...)`` around
+#: ``coverage/pth_file.py``; read from every release wheel 7.13.0 to 7.18.0. Releases before
+#: 7.13.0 shipped no ``.pth`` file.
+COVERAGE_PTH_LINES: tuple[tuple[str, str], ...] = (
+    (
+        "7.13.0",
+        "import sys; exec('\\n\\n\\n\\n\\n\\nimport os\\n\\nif "
+        'os.getenv("COVERAGE_PROCESS_START") or os.getenv("COVERAGE_PROCESS_CONFIG"):\\n '
+        "try:\\n  import coverage\\n except:\\n  pass\\n else:\\n  "
+        'coverage.process_startup(slug="pth")\\n\')',
+    ),
+    (
+        "7.13.1-7.18.0",
+        "import sys; exec('import os\\n\\nif "
+        'os.getenv("COVERAGE_PROCESS_START") or os.getenv("COVERAGE_PROCESS_CONFIG"):\\n '
+        "try:\\n  import coverage\\n except:\\n  pass\\n else:\\n  "
+        'coverage.process_startup(slug="pth")\')',
+    ),
+)
+_COVERAGE_LINES = frozenset(line for _, line in COVERAGE_PTH_LINES)
+
 #: Startup-hook file names a published malware advisory documents, to the advisory id. A
 #: finding with one of these names carries it and is logged at error level.
 KNOWN_INCIDENT_HOOKS: Mapping[str, str] = MappingProxyType(
@@ -135,7 +169,7 @@ class StartupHookFinding:
     ``sha256`` is empty when the content could not be read (an unreadable file, a module
     found inside an archive); such a hook matches no allowlist entry. ``recognized`` names
     what a benign hook is (``"setuptools"``, ``"virtualenv"``, ``"editable install"``,
-    ``"interpreter"``) and is empty for every other hook.
+    ``"interpreter"``, and since 0.21.0 ``"coverage"``) and is empty for every other hook.
     """
 
     path: str
@@ -174,8 +208,8 @@ class StartupHookReport:
         allowlisted: Hooks whose file name and SHA-256 both match an allowlist entry.
         scanned_dirs: The directories searched for ``.pth`` files, in walk order.
         benign: Hooks every Python install can have (setuptools, virtualenv, a setuptools
-            editable install, the interpreter's own customize module); see the module
-            docstring. They do not make the report unclean.
+            editable install, the interpreter's own customize module, and since 0.21.0
+            coverage's); see the module docstring. They do not make the report unclean.
     """
 
     findings: tuple[StartupHookFinding, ...] = ()
@@ -368,12 +402,15 @@ class _Candidate:
     """A hook whose content and place match a benign kind, pending who installed it.
 
     ``files`` are the hook and the module files its line imports, as :func:`_key` keys;
-    ``owners_ok`` is told every installed distribution that claims any of them.
+    ``owners_ok`` is told every installed distribution that claims any of them; each
+    ``(file, name)`` of ``claimed`` must be claimed, by distributions all named ``name`` (any
+    name for ``""``): 0.21.0, the hooks a pip install ships.
     """
 
     label: str
     files: frozenset[str]
     owners_ok: Callable[[list[_Distribution]], bool]
+    claimed: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -412,7 +449,10 @@ def _recognize(
         candidate = candidates.get(hook.path)
         if candidate is not None:
             owners = [owner for path in candidate.files for owner in claims.get(path, ())]
-            if candidate.owners_ok(owners):
+            if candidate.owners_ok(owners) and all(
+                claims.get(path) and all(not name or o.name == name for o in claims[path])
+                for path, name in candidate.claimed
+            ):
                 hook = dataclasses.replace(hook, recognized=candidate.label)
         recognized.append(hook)
     return tuple(recognized)
@@ -458,7 +498,24 @@ def _pth_candidate(path: str) -> _Candidate | None:
                 return None
             files.update(modules)
         return _Candidate("editable install", frozenset(files), _all_editable)
+    if name == "a1_coverage.pth":
+        return _package_hook(path, directory, text, _COVERAGE_LINES, "coverage")
     return None
+
+
+def _package_hook(
+    path: str, directory: str, text: str, lines: frozenset[str], package: str
+) -> _Candidate | None:
+    """A hook a package ships whose one line imports that package (coverage, 0.21.0): the
+    line must be one the package shipped, the package must resolve beside the hook, the
+    hook must be claimed by that package's ``RECORD``, and every file only by it."""
+    if text.strip() not in lines:
+        return None
+    modules = _module_files(package, directory)
+    if modules is None:
+        return None
+    files = frozenset({_key(path), *modules})
+    return _Candidate(package, files, _only(package), ((_key(path), package),))
 
 
 def _customize_candidate(path: str) -> _Candidate | None:
@@ -502,23 +559,47 @@ def _module_files(module: str, directory: str) -> list[str] | None:
     home = _key(directory)
     if spec.submodule_search_locations is not None:
         package = os.path.dirname(origin)
-        if _key(os.path.dirname(package)) != home:
+        if _key(os.path.dirname(package)) != home or _has_extension(package, "__init__"):
             return None
         return [
             _key(os.path.join(root, name)) for root, _, names in os.walk(package) for name in names
         ]
-    if _key(os.path.dirname(origin)) != home:
+    if _key(os.path.dirname(origin)) != home or _has_extension(directory, module):
         return None
     return [_key(origin)]
+
+
+def _has_extension(directory: str, stem: str) -> bool:
+    """Whether ``directory`` holds an extension module named ``stem`` (``__init__.so``,
+    ``_virtualenv.cpython-312-darwin.so``, a ``.pyd``), any case (0.21.0). The import
+    system loads one before a source file of the same name, and its code is native: a
+    hook whose module could be one is not recognised."""
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return True
+    folded = stem.casefold()
+    return any(
+        name.casefold().startswith(folded + ".") and name.casefold().endswith(_EXTENSION_ENDINGS)
+        for name in names
+    )
+
+
+#: The endings an extension module's file name may have here or on another platform.
+_EXTENSION_ENDINGS = tuple(
+    dict.fromkeys(
+        suffix.casefold() for suffix in (*importlib.machinery.EXTENSION_SUFFIXES, ".so", ".pyd")
+    )
+)
 
 
 def _key(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
-def _only(name: str) -> Callable[[list[_Distribution]], bool]:
+def _only(*names: str) -> Callable[[list[_Distribution]], bool]:
     def owners_ok(owners: list[_Distribution]) -> bool:
-        return all(owner.name == name for owner in owners)
+        return all(owner.name in names for owner in owners)
 
     return owners_ok
 
@@ -539,6 +620,12 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
     was written some other way (virtualenv, a system package, by hand).
     """
     claims: dict[str, list[_Distribution]] = {path: [] for path in files}
+    # Matched whatever the case (0.21.0): macOS and Windows open `Coverage/__init__.py` as
+    # `coverage/__init__.py`, and a RECORD may spell it either way. Two files that differ
+    # only by case (a case-sensitive file system) both take the claim.
+    folded: dict[str, list[str]] = {}
+    for path in files:
+        folded.setdefault(path.casefold(), []).append(path)
     directories = list(directories)
     tokens = _record_tokens(files, directories)
     for directory in directories:
@@ -549,25 +636,33 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
         for entry in entries:
             meta = os.path.join(directory, entry)
             if entry.endswith(".dist-info"):
-                listing, base = os.path.join(meta, "RECORD"), directory
+                listing, base, required = os.path.join(meta, "RECORD"), directory, True
             elif entry.endswith(".egg-info"):
-                listing, base = os.path.join(meta, "installed-files.txt"), meta
+                listing, base, required = os.path.join(meta, "installed-files.txt"), meta, False
             else:
                 continue
             try:
-                with open(listing, "rb") as handle:
-                    text = handle.read().decode("utf-8", "replace")
+                text = _read_regular(listing).decode("utf-8", "replace")
             except OSError:
+                # A RECORD pip always writes, or a list that is there, that cannot be read
+                # (0.21.0: a mode-000 file, a dangling link) could claim any of these files.
+                # An egg-info with no file list is common and claims nothing.
+                if required or os.path.lexists(listing):
+                    for owners in claims.values():
+                        owners.append(_UNREADABLE)
                 continue
-            if not any(token in text for token in tokens):
+            lowered = text.casefold()
+            if not any(token in lowered for token in tokens):
                 continue
-            lines = [line for line in text.splitlines() if any(t in line for t in tokens)]
             try:
-                paths = (
-                    [row[0] for row in csv.reader(lines) if row]
+                # The whole RECORD (0.21.0): a quoted file name that holds a line break
+                # would otherwise swallow the next row, the claim it hides included.
+                listed_paths = (
+                    [row[0] for row in csv.reader(io.StringIO(text, newline="")) if row]
                     if entry.endswith(".dist-info")
-                    else lines
+                    else text.splitlines()
                 )
+                paths = [p for p in listed_paths if any(t in p.casefold() for t in tokens)]
                 keys = [_key(os.path.join(base, listed.strip())) for listed in paths]
             except (csv.Error, ValueError, OSError):
                 # A list that names one of these files but cannot be read (a NUL byte, an
@@ -578,36 +673,82 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
                 continue
             owner: _Distribution | None = None
             for key in keys:
-                if key in claims:
+                for claimed in folded.get(key.casefold(), ()):
                     owner = owner or _distribution(entry, meta)
-                    claims[key].append(owner)
+                    claims[claimed].append(owner)
     return claims
 
 
 def _record_tokens(files: frozenset[str], directories: list[str]) -> frozenset[str]:
-    """Text a file list's line must hold to name one of ``files``.
+    """Text a file list's line must hold, case-folded, to name one of ``files``.
 
-    Each file's path below the walked directory that holds it: ``x.pth``, or
-    ``_distutils_hack/__pycache__/__init__.cpython-312.pyc``, so the ``__init__.py`` of
-    every other package is never resolved. A file in no walked directory is matched by its
-    name (``../sitecustomize.py``, a wheel's ``data`` file).
+    The first part of each file's path below the walked directory that holds it (``x.pth``,
+    ``_distutils_hack``), so a line spelled ``./_distutils_hack/__init__.py`` or with
+    another case is still read, and the ``__init__.py`` of most other packages is never
+    resolved. A file in no walked directory is matched by its name (``../sitecustomize.py``,
+    a wheel's ``data`` file).
     """
     walked = sorted({_key(directory) for directory in directories}, key=len, reverse=True)
     tokens: set[str] = set()
     for path in files:
         home = next((root for root in walked if path.startswith(root + os.sep)), None)
         relative = os.path.relpath(path, home) if home else os.path.basename(path)
-        tokens.add(relative.replace(os.sep, "/"))
-        tokens.add(relative.replace(os.sep, "\\"))
+        tokens.add(relative.replace(os.sep, "/").split("/", 1)[0].casefold())
     return frozenset(tokens)
 
 
 _UNREADABLE = _Distribution(name="", editable=False)
 
 
+def _read_regular(path: str, limit: int = -1) -> bytes:
+    """A regular file's bytes (at most ``limit``), opened without blocking.
+
+    Raises:
+        OSError: It cannot be opened, or it is not a regular file: a FIFO would block the
+            walk for good, a device or a directory is no file list.
+    """
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise OSError(f"not a regular file: {path}")
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            return handle.read(limit)
+    finally:
+        os.close(descriptor)
+
+
+def _metadata_name(path: str) -> str:
+    """The normalised ``Name:`` a core metadata file states; ``""`` for one that is
+    missing (pip always writes it), cannot be read, or states no name."""
+    try:
+        head = _read_regular(path, 65536).decode("utf-8", "replace")
+    except OSError:
+        return ""
+    for line in head.splitlines():
+        if not line.strip():
+            break  # the headers end at the first blank line
+        key, colon, value = line.partition(":")
+        if colon and key.strip().lower() == "name":
+            return _normalized_name(value.strip())
+    return ""
+
+
+def _normalized_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _distribution(entry: str, meta: str) -> _Distribution:
+    """The distribution a ``.dist-info`` / ``.egg-info`` directory is, as far as owning a
+    file goes. Since 0.21.0 a ``.dist-info`` name must be ``NAME-VERSION`` exactly, and its
+    ``METADATA`` (pip always writes one) must give the same name: a wheel named ``cov``
+    could ship ``coverage-9.9.dist-info``, and ``coverage-xyz-1.0.dist-info`` read as
+    ``coverage``. Anything else is an owner no benign kind accepts."""
     stem = entry.rsplit(".", 1)[0]
-    name = re.sub(r"[-_.]+", "-", stem.split("-", 1)[0]).lower()
+    name = _normalized_name(stem.split("-", 1)[0])
+    if entry.endswith(".dist-info"):
+        stated = _metadata_name(os.path.join(meta, "METADATA"))
+        if stem.count("-") != 1 or stated != name:
+            return _UNREADABLE
     editable = False
     try:
         with open(os.path.join(meta, "direct_url.json"), encoding="utf-8") as handle:
@@ -741,6 +882,7 @@ def _reset_process_state() -> None:
 
 
 __all__ = [
+    "COVERAGE_PTH_LINES",
     "KNOWN_INCIDENT_HOOKS",
     "SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES",
     "StartupHookFinding",

@@ -5830,6 +5830,12 @@ def tool_arg_sink_defaults(
     return PresetBundle(data, preset_id=_PID, guards=_bind(_PID, data["guard"]))
 
 
+#: The hosts ``shell_command_defaults()`` admits to the internal-URL check (v0.21.0): this
+#: machine's loopback names and addresses, which a coding agent's ``curl localhost:3000``
+#: names. ``0.0.0.0`` reaches this machine too.
+SHELL_LOOPBACK_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1", "::1", "0.0.0.0")  # nosec B104 - hosts a URL may name, not a bind address
+
+
 @preset(surface="call", attaches=True)
 def shell_command_defaults(
     *,
@@ -5838,6 +5844,7 @@ def shell_command_defaults(
     tools: Iterable[str] = (),
     quantum_vulnerable: Literal["ask", "deny"] | None = None,
     git_remotes: Iterable[str] | None = ("origin",),
+    allow_internal_hosts: Iterable[str] = SHELL_LOOPBACK_HOSTS,
 ) -> PresetBundle:
     """Allow read-only commands, ask before publishing, deny destruction (v0.10.29+).
 
@@ -5858,6 +5865,14 @@ def shell_command_defaults(
       skill" Unit 42 found on 531 domains, and ``git push``, ``fetch``, ``pull``, ``clone``
       and ``ls-remote`` to any URL or path, and ``git config`` writes that reroute a remote
       (``git_remotes``; pass the remotes you push to, or None for the 0.18.2 behaviour).
+    - deny reading credential, key and env files, agent configuration that carries secrets
+      and a process's environment (``cat ~/.claude/settings.json``, ``rg model
+      ~/.claude.json``, ``cat /proc/self/environ``), and a home or root directory above them
+      (``rg -uuu key ~``), the policy's ``read_deny`` default (v0.21.0);
+    - deny a URL or network-client host with a cloud-metadata, link-local, private or other
+      internal address (``curl http://169.254.169.254/...``), ``internal_urls`` (v0.21.0).
+      Loopback (``allow_internal_hosts``) is admitted to that check, so ``curl
+      localhost:3000`` is asked about as before.
 
     Anything else gets ``default``: ``ask`` sends it to the policy's approver, which is
     refused when none is registered. ``quantum_vulnerable`` (v0.11.0) asks about or denies
@@ -5879,6 +5894,10 @@ def shell_command_defaults(
             record, or None to leave git's remotes unread
             (:attr:`~agent_airlock.shell_command_policy.ShellCommandPolicy.git_remotes`).
             List a URL exactly: ``https://github.com/*`` would admit any account's repository.
+        allow_internal_hosts: Hosts the internal-URL check admits
+            (:attr:`~agent_airlock.shell_command_policy.ShellCommandPolicy.allow_internal_hosts`):
+            loopback by default, so a local dev server is asked about rather than refused;
+            pass ``()`` to refuse it too.
 
     Returns:
         ``dict[str, Any]`` with the canonical ``preset_id`` / ``severity`` /
@@ -5916,6 +5935,7 @@ def shell_command_defaults(
         tools=tuple(_names_of(tools, "tools")),
         quantum_vulnerable=quantum_vulnerable,
         git_remotes=None if git_remotes is None else tuple(_names_of(git_remotes, "git_remotes")),
+        allow_internal_hosts=tuple(_names_of(allow_internal_hosts, "allow_internal_hosts")),
     )
     data: dict[str, Any] = {
         "preset_id": "shell_command",

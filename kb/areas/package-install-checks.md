@@ -84,10 +84,20 @@ code a call gets.
   file (`scripts/CLAUDE.md`).
 - A refresh can remove entries: GitHub withdraws advisories (three dropped on 13 Nov,
   `screenshot-desktop` 1.16.0 on 16 Nov). A test that needs a name pins an older snapshot.
-- Nothing warns when the snapshot is old yet, and no workflow refreshes it. Sattyam left that
-  "for a later block" on 2026-11-11 and kept it out of the release-age PR on 2026-11-21; on
-  2026-12-12 he approved a warning when the snapshot is over 30 days old, planned for 0.20.1. Since 0.19.0 the OSV lookup covers releases after the snapshot
-  date, except when the lookup is off or unreachable.
+- No workflow refreshes the snapshot. Since 0.19.0 the OSV lookup covers releases after the
+  snapshot date, except when the lookup is off or unreachable. Since 0.21.0 a guard that
+  names its snapshot's date logs `oidc_publish_window_malware_snapshot_stale` once per process
+  when that date is more than 30 days before today (UTC, its own clock: never the guard's
+  `clock`, so a stepping clock still gives the release-age check its answer) and the lookup
+  is off (checked when
+  the guard is built) or could not answer (checked then). It is a log line only: a Python
+  warning would stop every suite run under `-W error` a month after each release
+  ([why](../decisions/2026-12-12-warn-when-malware-snapshot-is-old.md)). Sattyam had left the
+  warning "for a later block" on 2026-11-11 and out of the release-age PR on 2026-11-21.
+  `tests/conftest.py` pins that clock (`_utc_now`) to the newest snapshot's date, so no test
+  depends on the day it runs. The log call is wrapped: a closed stdout or an unencodable
+  date once made building a guard with no lookup raise. A date after today warns as
+  unreadable (a negative age once passed `age <= 30` silently).
 - OSV records count as malware only with a `MAL-*` id or CWE-506. A reviewed GHSA in OSV
   form lists vulnerable versions, not malicious ones.
 - GitHub writes "every version" as `> 0` (72,910 of 141,683 live entries on 2026-11-10), not

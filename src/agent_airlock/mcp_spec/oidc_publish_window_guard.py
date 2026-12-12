@@ -119,7 +119,10 @@ Honest scope
   say which version it resolved) has an unknown status, as does a lookup that fails. Unknown
   is allowed by default (``unknown_malware_status``) and noted in the decision, with the
   snapshot's date, because an outage at OSV would otherwise stop every install. A bare name
-  with no ``installs_from`` is asked in both registries, as its age is.
+  with no ``installs_from`` is asked in both registries, as its age is. Since 0.21.0 a guard
+  whose snapshot (``malware_snapshot_as_of``) is more than 30 days old logs
+  ``oidc_publish_window_malware_snapshot_stale`` once per process when it has no lookup or
+  the lookup could not answer: nothing else says the snapshot has aged.
 - The advisory check (0.19.3, ``advisory_lookup`` and ``vulnerable_versions``, CVE-2026-95858)
   reads the same OSV answer for every record that is not malware: a version with a published
   advisory at or above ``vulnerable_min_severity`` is noted (``"warn"``) or refused
@@ -163,12 +166,13 @@ Primary sources
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from importlib.resources import files
 from typing import Any, Literal, NamedTuple, TypeGuard
 from urllib.parse import unquote, urlsplit
@@ -190,6 +194,14 @@ logger = structlog.get_logger("agent-airlock.mcp_spec.oidc_publish_window_guard"
 # Whether this process has logged that a guard for a registry install has no release-age
 # check (0.10.37): once, not once per guard.
 _release_age_off_warned = False
+
+#: Days after its ``as_of`` date that the malware snapshot a guard names counts as old
+#: (0.21.0). Past it, a guard whose live malware lookup is off or could not answer logs
+#: ``oidc_publish_window_malware_snapshot_stale`` once per process.
+MALWARE_SNAPSHOT_MAX_AGE_DAYS = 30
+
+# Whether this process has logged that the malware snapshot is old (0.21.0): once.
+_snapshot_stale_warned = False
 
 
 _FIXTURE_PACKAGE = "agent_airlock.data"
@@ -785,6 +797,64 @@ def _warn_release_age_off(installs_from: str | None) -> None:
     )
 
 
+def _utc_now() -> datetime:
+    """The time the snapshot-age check reads for a guard built with no ``clock``: a module
+    function, so a test suite can pin it."""
+    return datetime.now(UTC)
+
+
+def _warn_if_snapshot_stale(as_of: str, now: datetime, why: str) -> None:
+    """Log, once per process, that the malware snapshot dated ``as_of`` is more than
+    :data:`MALWARE_SNAPSHOT_MAX_AGE_DAYS` old (or its date cannot be read) while ``why``
+    (0.21.0).
+
+    Since 0.19.0 the OSV lookup covers releases published after the snapshot, but only
+    while it is on and reachable; until then nothing said how old the snapshot was.
+    """
+    global _snapshot_stale_warned
+    if _snapshot_stale_warned:
+        return
+    try:
+        today = (now if now.tzinfo is not None else now.replace(tzinfo=UTC)).astimezone(UTC).date()
+    except Exception:  # noqa: BLE001 - a clock it cannot read (a tzinfo that raises, an overflow)
+        today = datetime.now(UTC).date()
+    age: int | None
+    try:
+        age = (today - date.fromisoformat(as_of)).days
+    except Exception:  # noqa: BLE001 - a date it cannot read: said as unreadable, never raised
+        age = None
+    if age is not None and age < 0:
+        age = None  # a snapshot dated after today: its date cannot be right, so say so
+    if age is not None and age <= MALWARE_SNAPSHOT_MAX_AGE_DAYS:
+        return
+    _snapshot_stale_warned = True
+    dated = f"{age} days old" if age is not None else "of a date that cannot be read"
+    # A log line never changes a decision: a closed stdout or a surrogate in a hand-given
+    # date must not make building the guard raise (its other log lines are unchanged).
+    with contextlib.suppress(Exception):
+        _log_stale_snapshot(as_of, age, why, dated)
+
+
+def _log_stale_snapshot(as_of: str, age: int | None, why: str, dated: str) -> None:
+    logger.warning(
+        "oidc_publish_window_malware_snapshot_stale",
+        snapshot_as_of=as_of,
+        age_days=age,
+        max_age_days=MALWARE_SNAPSHOT_MAX_AGE_DAYS,
+        reason=why,
+        detail=(
+            f"the malware snapshot this guard's lists come from is dated {as_of} ({dated}) "
+            f"and {why}, so a release published after that date is on no malware list here"
+        ),
+        hint=(
+            "upgrade agent-airlock for a newer snapshot (in a source checkout, "
+            "scripts/refresh_malware_blast.py writes one), or turn the live lookup on: "
+            "npm_oidc_publish_window_guard_defaults(malware_lookup='osv') builds it beside the "
+            "registry lookup it builds, and a guard takes malware_lookup=osv_malware_lookup()"
+        ),
+    )
+
+
 class OIDCPublishWindowVerdict(str, enum.Enum):
     """Stable reason codes for :class:`OIDCPublishWindowDecision`."""
 
@@ -1032,7 +1102,12 @@ class OIDCPublishWindowGuard:
             ``malware_snapshot_as_of``; ``"deny"`` refuses it
             (``DENY_MALWARE_STATUS_UNKNOWN``).
         malware_snapshot_as_of: The date of the snapshot the lists came from, named in that
-            note (the preset passes the feed's ``as_of``).
+            note (the preset passes the feed's ``as_of``). Since 0.21.0, when that date is
+            more than :data:`MALWARE_SNAPSHOT_MAX_AGE_DAYS` (30) days before today (UTC, the
+            module's own clock, never ``clock``) and the guard has no ``malware_lookup``
+            (checked when it is built) or the lookup could not answer (checked then), the
+            guard logs ``oidc_publish_window_malware_snapshot_stale`` once per process, with
+            the date and how to refresh or turn the lookup on.
         advisory_lookup: Asked which published advisories that are not malware list the
             exact version each registry spec resolves to
             (:data:`~agent_airlock.mcp_spec.malware_lookup.AdvisoryLookup`;
@@ -1053,7 +1128,7 @@ class OIDCPublishWindowGuard:
             ``name@version`` (that version), read in both registries as
             ``release_age_allow`` is.
         clock: The current time, aware; ``datetime.now(timezone.utc)`` by default. Tests
-            pin it.
+            pin it. The release-age check reads it.
 
     Raises:
         TypeError: ``blast_list`` or ``blocked_packages`` is not a frozenset, an entry is
@@ -1292,6 +1367,22 @@ class OIDCPublishWindowGuard:
             self._unknown_malware_status = unknown_malware_status
         if as_of is not None:
             self._malware_snapshot_as_of = as_of
+            if malware_lookup is None:
+                self._note_stale_snapshot("the guard has no live malware lookup")
+
+    def _note_stale_snapshot(self, why: str) -> None:
+        """Say once per process that the snapshot ``malware_snapshot_as_of`` names is old
+        (0.21.0). It reads :func:`_utc_now`, never the guard's ``clock``: a clock that
+        answers differently each call (or once) would then give the release-age check
+        another time, and a warning must not change a decision."""
+        as_of = self._malware_snapshot_as_of
+        if as_of is None or _snapshot_stale_warned:
+            return
+        try:
+            now = _utc_now()
+        except Exception:  # noqa: BLE001 - a patched clock that fails: the real time
+            now = datetime.now(UTC)
+        _warn_if_snapshot_stale(as_of, now, why)
 
     def _init_sources(self, sources: object, dependencies: object, hosts: object) -> None:
         """Check and store the non-registry keywords (0.19.0)."""
@@ -1949,6 +2040,7 @@ class OIDCPublishWindowGuard:
             )
         if not unknown or not asks_malware:
             return None
+        self._note_stale_snapshot("the live malware lookup could not answer")
         as_of = self._malware_snapshot_as_of
         note = f"malware lookup unavailable for {', '.join(dict.fromkeys(unknown))}; " + (
             f"snapshot as of {as_of}" if as_of else "only the lists this guard was given apply"
@@ -2239,6 +2331,7 @@ class OIDCPublishWindowGuard:
             if ids is not None:
                 return self._allow(f"{label}{where}: no malware record")
             why = "the malware lookup could not answer"
+            self._note_stale_snapshot("the live malware lookup could not answer")
         as_of = self._malware_snapshot_as_of
         note = f"malware status unknown for {label}{where}: {why}; " + (
             f"snapshot as of {as_of}" if as_of else "only the lists this guard was given apply"
@@ -2656,6 +2749,7 @@ class OIDCPublishWindowGuard:
 
 
 __all__ = [
+    "MALWARE_SNAPSHOT_MAX_AGE_DAYS",
     "OIDCPublishWindowDecision",
     "OIDCPublishWindowGuard",
     "OIDCPublishWindowVerdict",

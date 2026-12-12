@@ -5,12 +5,16 @@ from __future__ import annotations
 import os
 import tempfile
 from collections.abc import Iterator
+from datetime import UTC, datetime
+from importlib import resources
 from pathlib import Path
 
 import pytest
 
 from agent_airlock._log import structlog
 from agent_airlock.audit import AuditLogger
+from agent_airlock.mcp_spec import oidc_publish_window_guard
+from agent_airlock.mcp_spec.malware_advisory_feed import _newest_snapshot_name
 from agent_airlock.runtime import startup_hooks
 
 # A tool decorated with the default config writes its audit log to airlock_audit.json in
@@ -37,6 +41,22 @@ def _default_audit_log_outside_the_checkout() -> Iterator[None]:
     # Some tests clear AuditLogger._instances; register the redirect again for each test.
     _redirect_default_audit_log()
     yield
+
+
+# Since 0.21.0 a publish-window guard logs, once per process, when the malware snapshot it
+# names is more than 30 days old and its live lookup is off or failed. A test's outcome must
+# not depend on the day the suite runs, so the clock the warning reads (`_utc_now`, never a
+# guard's `clock`) gives the date in the newest bundled snapshot's name, and each test starts
+# with the warning not yet given. A test of the warning pins `_utc_now` itself.
+_SNAPSHOT_DAY = datetime.strptime(
+    _newest_snapshot_name(resources.files("agent_airlock.data")), "malware_blast_%Y_%m_%d.json"
+).replace(hour=12, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _snapshot_age_reads_the_snapshot_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oidc_publish_window_guard, "_utc_now", lambda: _SNAPSHOT_DAY)
+    monkeypatch.setattr(oidc_publish_window_guard, "_snapshot_stale_warned", False)
 
 
 @pytest.fixture(autouse=True)

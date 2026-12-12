@@ -360,8 +360,18 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
   `.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/tasks.json`, `~/.gitconfig` and
   `~/.config/git/config`, and since 0.10.41 a repository's `.git/hooks/*`, `.git/config` and
   husky's `.husky/*`. `ShellCommandPolicy`'s `redirect_deny` default holds this list too.
+- `CREDENTIAL_DENY_PATTERNS` (0.21.0, `agent_airlock.safe_types`): files whose content is a
+  credential. Claude Code's `.claude/.credentials.json` and its `.claude.json.*` backups,
+  Codex's `.codex/auth.json`, the
+  Google Cloud, Azure and Kubernetes CLIs' `.config/gcloud`, `.azure` and `.kube/config`,
+  `.docker/config.json`, the GitHub CLI's `.config/gh/hosts.yml`, git's
+  `.git-credentials` and `.config/git/credentials`, `.netrc`, `.npmrc`, `.pypirc`, Cargo's
+  and RubyGems' credentials, `.gnupg`, `/etc/gshadow`, `/etc/master.passwd`, and the `/etc/shadow-` and
+  `/etc/gshadow-` backups.
+  `ShellCommandPolicy`'s `read_deny` default holds this list, with the secret-bearing
+  entries of the two lists above and of `DEFAULT_PATH_DENY_PATTERNS`.
 
-Both lists match whatever the case, since macOS and Windows file systems ignore it by
+The three lists match whatever the case, since macOS and Windows file systems ignore it by
 default, so `/Users/u/library/launchagents/x.plist` is refused too. The older patterns
 keep their case-sensitive match. Every pattern is also checked against the path with each
 component's trailing dots and spaces dropped, which is the path Windows opens:

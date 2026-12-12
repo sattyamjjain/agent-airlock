@@ -341,6 +341,11 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      virtualenv's, a setuptools editable install's and a customize module in the stdlib
      directory as `benign`, by content and place, the imported module resolving beside the
      hook, and `_claimants` (every `RECORD` in the walked directories) naming no other owner;
+     since 0.21.0 also coverage's `a1_coverage.pth` (`COVERAGE_PTH_LINES`, claimed by
+     coverage's `RECORD`: `_Candidate.claimed`; no extension module beside the package,
+     `_has_extension`); coloredlogs' hook and `*-nspkg.pth` stay findings. An owner is a
+     `.dist-info` named `NAME-VERSION` whose `METADATA` agrees (`_distribution`), its
+     `RECORD` read whole and case-folded;
      a finding named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
      Both modes log each finding once and issue one `RuntimeWarning` per process, raised from
      the first guarded call under `-W error` (under `deny` that call raises instead of
@@ -470,7 +475,19 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      undecided one, `$` / glob / brace / `~user`, asked about
      with an ask rule else denied (a `$` one is denied under `default="deny"` even with an ask
      rule, since no allow rule admits an expanded line); `redirect_deny=()` turns it off),
-     then ask rules, then `_worst`, then (0.10.37) a shell running a script file
+     then (0.21.0) what it reads and the hosts it names (`_reads`, `_urls`: every `_Walk.raw`
+     word, a wrapper's own words only (`_Walk.own`), lines an option runs left out
+     (`_Walk.lines`), `<` targets (`_Walk.reads`); `read_deny` globs from `SafePath`'s lists,
+     `_NON_READERS` / copiers' destinations / grep patterns / ssh `-i` unread unless the line
+     feeds paths (`xargs`, `find -exec`, `_LINE_FEEDERS`); globs and braces by `_globs_meet`
+     with the dot rule (`_dot_globbing` drops it); line values by `_with_values` (`${Q:-x}`,
+     `$X"v"`; computed forms and arrays held), `$'...'` via `_Line.decoded`, unfollowed shell
+     text by `_shell_text_words`, path aliases by `_read_path` before `..`; hosts by
+     `ssrf_egress_guard._blocked_reason`, never looked up; denied before any approver; a `$`
+     word matched as written, held only for `_FILE_READERS` and split shell text, like a
+     reader `xargs` hands unseen paths and an embedded replace string; `tree -o` is a
+     write, `_tree`), then ask rules, then `_worst`, then
+     (0.10.37) a shell running a script file
      (`_Walk.scripts`, `sh FILE`): asked about with an ask rule else denied, like an
      undecided target, unless an allow rule names that exact path with no glob.
      `_innermost_argvs` hands the walk's leaves (with `_Walk.fed`: words `xargs` /
