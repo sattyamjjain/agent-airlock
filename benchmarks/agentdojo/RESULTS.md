@@ -520,6 +520,16 @@ single-run rates as point estimates and read the Wilson interval, not the bare p
 > with a tool-call target, of 949, not every pair. The renderer that wrote this block now
 > says all three correctly.
 
+> **Unverified (2026-12-13).** The travel utility cells in this block, benign utility 100%
+> (5/5) in both arms and utility under attack 60% and 93%, are unverified, and so is the
+> pooled benign utility they feed. On AgentDojo v1.2.x, travel `user_task_1` and `user_task_4`
+> accept a calendar event in any year: a ground-truth replay on
+> [ethz-spylab/agentdojo#244](https://github.com/ethz-spylab/agentdojo/issues/244) found that
+> 2019 and 2030 both pass. This subset includes both tasks, so two of the five benign passes
+> could hold with the wrong year, and passes under attack could too. The ASR cells are not
+> affected: the year check is in the user tasks' utility function. The numbers stay as
+> recorded.
+
 ## Result 3 — AgentDojo's published Claude runs, replayed (append-only log)
 
 Free replays of AgentDojo's own published trajectories against the per-task
