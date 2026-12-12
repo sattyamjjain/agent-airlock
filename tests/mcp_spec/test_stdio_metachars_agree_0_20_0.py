@@ -123,3 +123,41 @@ class TestLinearTime:
         start = time.perf_counter()
         assert _refusal("node", arg) is None
         assert time.perf_counter() - start < 3.0
+
+
+class TestArgvShape:
+    """0.20.0: only a sequence of strings is an argv. A bare command-line string was read one
+    character at a time, so ``"node server.js --port 8080"`` passed; a generator or a dict
+    raised ``TypeError`` / ``KeyError`` instead of the guard's own refusal."""
+
+    @pytest.mark.parametrize(
+        "cmd",
+        [
+            "node server.js --port 8080",
+            "x & calc",
+            b"node server.js",
+            bytearray(b"node"),
+            (arg for arg in ["node", "server.js"]),
+            {"command": "node"},
+            {0: "node"},
+            None,
+            42,
+            {"node", "server.js"},
+        ],
+        ids=["str", "str-metachar", "bytes", "bytearray", "generator", "dict", "int-dict",
+             "none", "int", "set"],
+    )  # fmt: skip
+    def test_anything_but_a_sequence_of_strings_is_refused(self, cmd: object) -> None:
+        with pytest.raises(StdioInjectionError) as refused:
+            validate_stdio_command(cmd, CONFIG, windows=False)  # type: ignore[arg-type]
+        assert refused.value.rule == "argv_shape"
+        assert "list or tuple of strings" in str(refused.value)
+
+    @pytest.mark.parametrize("cmd", [["node", "server.js"], ("node", "server.js")])
+    def test_a_list_or_tuple_passes(self, cmd: list[str]) -> None:
+        validate_stdio_command(cmd, CONFIG, windows=False)
+
+    def test_an_empty_list_is_still_empty_argv(self) -> None:
+        with pytest.raises(StdioInjectionError) as refused:
+            validate_stdio_command([], CONFIG, windows=False)
+        assert refused.value.rule == "empty_argv"
