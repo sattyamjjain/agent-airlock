@@ -295,6 +295,7 @@ def write_file(path: str, content: str) -> str:
 # For critical operations, combine multiple security layers
 
 ADMIN_POLICY = SecurityPolicy(
+    allowed_tools=["admin_operation"],
     require_agent_id=True,
     allowed_roles=["admin", "operator"],
     denied_tools=["delete_*", "drop_*"],

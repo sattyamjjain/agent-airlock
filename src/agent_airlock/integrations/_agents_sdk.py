@@ -2,7 +2,8 @@
 
 ``openai_agents.py`` and ``openai_guardrails.py`` both read the SDK through
 :func:`agents_sdk` and :func:`agents_module`. The adapters are written against the 0.x API,
-imported as ``agents``; 1.0 moved the SDK to ``openai_agents`` and kept the 0.x API under
+imported as ``agents``. 1.x is in alpha on GitHub (not on PyPI) as of 2026-12-12; its
+alphas move the SDK to ``openai_agents`` and keep the 0.x API under
 ``openai_agents.classic``, so an installed 1.x (pre-releases included) is refused here with
 an ``ImportError`` that says what to install, before anything is imported. The extra pins
 ``openai-agents>=0.24.0,<1.0``. A version string that cannot be read is refused too.

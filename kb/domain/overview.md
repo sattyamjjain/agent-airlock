@@ -80,8 +80,9 @@ and new branches in a guard keep that direction (unknown input fails closed).
   calls. No one has a fix for injection, so the docs never claim to stop it.
 - **Undo a call.** It checks before a call runs. It ships no approval channel; the host
   wires one.
-- **Deny by default.** An empty allowlist allows every tool unless
-  `SecurityPolicy(default_deny=True)`.
+- **Deny by default without a policy.** `@Airlock()` with no `SecurityPolicy` checks no
+  tool name. A policy is deny-by-default since 0.20.0: its empty allowlist refuses every
+  tool.
 - **Isolate processes itself.** `sandbox=True` dispatches to a backend (E2B, Docker, Modal)
   for a tool the user decorates. It cannot be fitted onto someone else's container.
 - **See inside a library or a callee.** Bugs inside a dependency, a server's own
@@ -96,8 +97,9 @@ and new branches in a guard keep that direction (unknown input fails closed).
   practice, but the maintainer runs his own schedulers for that; the repo carries no
   standards-watch tooling ([why](../decisions/2026-12-05-track-the-market-no-watch-tooling.md)).
 
-A longer list of non-goals (no injection classifier of its own, no approval UI, no fleet
-dashboard, no SOC 2) was proposed on 2026-12-06 and never confirmed. It is an open question.
+Four more non-goals were accepted on 2026-12-12: no injection classifier of its own, no
+approval UI, no fleet dashboard, no SOC 2 or ISO 27001 for the project
+([why](../decisions/2026-12-12-non-goals-accepted.md)).
 
 ## Rules from outside that shape it
 
@@ -119,7 +121,7 @@ dashboard, no SOC 2) was proposed on 2026-12-06 and never confirmed. It is an op
   and a signed `airlock serve` image.
 - The completeness program's code side was done on 2026-12-10. What remains for 1.0 is a
   second maintainer, three public adopters and the removal of the names deprecated in
-  0.18.0 (no earlier than 0.20.0).
+  0.18.0 (with 1.0.0).
 - `ADOPTERS.md` lists nobody yet. The first outside pull requests (runnable framework
   examples) arrived in December 2026.
 

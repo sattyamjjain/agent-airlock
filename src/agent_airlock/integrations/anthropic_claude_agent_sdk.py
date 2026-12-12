@@ -18,7 +18,7 @@ Usage — guard the tools you serve from an in-process SDK MCP server::
     async def greet(args):
         return {"content": [{"type": "text", "text": f"Hello, {args['name']}!"}]}
 
-    policy = SecurityPolicy(rate_limits={"*": "100/hour"})
+    policy = SecurityPolicy(allowed_tools=["greet"], rate_limits={"*": "100/hour"})
     server = create_sdk_mcp_server("tools", tools=wrap_tools([greet], policy=policy))
 
 :meth:`AnthropicClaudeAgentSDKAdapter.wrap_agent` does the same for the entries of any

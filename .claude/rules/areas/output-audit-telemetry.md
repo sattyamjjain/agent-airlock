@@ -24,7 +24,7 @@ paths:
 # Output, audit and telemetry: read before changing
 - A new `AuditRecord` field defaults to None and goes last; never reorder or change a default (record bytes and decision hashes are pinned).
 - The audit log stays on by default at `./airlock_audit.json`; never move or disable it in a patch release.
-- A masked value never reaches a log or a repr: known-secret detections carry type and span only, and `SanitizationResult.detections` stays `repr=False`.
+- A masked value never reaches a log or a repr: known-secret detections carry type and span only, and `SanitizationResult.detections` stays `repr=False`. An argument value reaches a log line or audit field only through `masked_for_log` / `_masked`, which mask the call's known secrets (`known_secrets_scope`, 0.20.0); a tool's exception through `masked_exception`, never `logger.exception`.
 - Page cursors (`nextPageToken`, `NextToken`) stay unmasked, and a quote ends an unquoted secret only when it closes a string.
 - Telemetry never sets a provider, never records arguments or results, and never decides a call; dashboards and Sentinel rules use only names in `telemetry.ATTRIBUTES` / `METRICS`.
 - `AuditLogger` swallows write failures, so a command that changes state writes its own audit record and refuses when it cannot.

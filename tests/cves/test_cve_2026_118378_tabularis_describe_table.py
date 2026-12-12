@@ -13,17 +13,22 @@ CVSS:     7.8 (HIGH) — CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H, CWE-89
 
 Airlock fit: partial.
     **In scope:** a stacked SQL statement carried in the ``table_name`` argument of an MCP
-    tool, the "carried in an argument" shape of ``docs/cve-triage.md``. agent-airlock has no
-    SQL parser, so the defence is the strict-validation contract, the CVE-2025-68144 and
-    CVE-2026-105793 primitive: a tool that declares its identifier argument as a constrained
-    type, here ``Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")]``,
-    has every payload in the fixture refused under ``@Airlock`` as ``validation_error``
-    before the tool runs, while ``users`` is admitted. No guard and no preset.
+    tool, the "carried in an argument" shape of ``docs/cve-triage.md``. Two defences refuse
+    it. The strict-validation contract, the CVE-2025-68144 and CVE-2026-105793 primitive: a
+    tool that declares its identifier argument as a constrained type, here
+    ``Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")]``, has
+    every payload in the fixture refused under ``@Airlock`` as ``validation_error`` before
+    the tool runs, while ``users`` is admitted. And
+    :class:`~agent_airlock.mcp_spec.readonly_sql_guard.ReadOnlySQLGuard` (0.10.34), a
+    stdlib SQL tokenizer rather than a parser, reads ``table_name`` as an identifier field
+    and refuses every payload as ``DENY_NOT_AN_IDENTIFIER`` even when the tool declares
+    ``table_name: str`` (``TestTheReadOnlySQLGuardReadsTheBareString``). No preset.
 
-    **Not covered.** A tool that declares ``table_name: str`` gets no protection: there is
-    no SQL grammar here, and the payload passes strict validation as the string it is
-    (``TestABareStrIsOutOfReach``). The declared shape is the tool author's, and it refuses
-    legal SQLite names outside it, such as ``order items``. **Out of scope:** the read-only
+    **Not covered.** A tool that declares ``table_name: str`` and binds no
+    ``ReadOnlySQLGuard`` gets no protection: the payload passes strict validation as the
+    string it is (``TestABareStrIsOutOfReach``). The declared shape is the tool author's,
+    and it refuses legal SQLite names outside it, such as ``order items``; the guard admits
+    those only in a name's quotes. **Out of scope:** the read-only
     mode and write approval the stacked statement bypasses are Tabularis's own server logic,
     and the quoting of the ``PRAGMA`` argument is upstream's to fix, which 0.28.0 does.
     Triage: #393.
@@ -41,6 +46,8 @@ from scripts.cve_watcher import classify_shape
 
 import agent_airlock.policy_presets as policy_presets
 from agent_airlock.core import Airlock
+from agent_airlock.mcp_spec.readonly_sql_guard import ReadOnlySQLGuard, ReadOnlySQLVerdict
+from agent_airlock.policy import SecurityPolicy
 
 CVE = "CVE-2026-118378"
 
@@ -129,7 +136,7 @@ class TestDocumentedLimit:
 
 
 class TestABareStrIsOutOfReach:
-    """The vulnerable tool's own shape: ``table_name`` as free text."""
+    """The vulnerable tool's own shape: ``table_name`` as free text, and no guard bound."""
 
     def test_the_stacked_statement_passes_strict_validation(self) -> None:
         @Airlock(return_dict=True)
@@ -141,6 +148,37 @@ class TestABareStrIsOutOfReach:
         assert result["success"] is True
         # The string that would have reached the driver: the quote closed, a statement stacked.
         assert result["result"] == "PRAGMA table_info('users'); DROP TABLE users; --')"
+
+
+class TestTheReadOnlySQLGuardReadsTheBareString:
+    """The same bare ``str`` with the SQL guard bound: ``table_name`` is read as a name."""
+
+    @pytest.mark.parametrize("dialect", ["sqlite", "generic"])
+    @pytest.mark.parametrize("table_name", PAYLOADS)
+    def test_every_payload_is_refused(self, table_name: str, dialect: str) -> None:
+        decision = ReadOnlySQLGuard(dialect=dialect).evaluate({"table_name": table_name})
+        assert decision.verdict is ReadOnlySQLVerdict.DENY_NOT_AN_IDENTIFIER
+        assert decision.matched_field == "table_name"
+
+    @pytest.mark.parametrize("table_name", [*BENIGN, '"order items"'])
+    def test_a_name_passes(self, table_name: str) -> None:
+        assert ReadOnlySQLGuard(dialect="sqlite").evaluate({"table_name": table_name}).allowed
+
+    def test_on_the_call_path_the_tool_never_runs(self) -> None:
+        ran: list[str] = []
+
+        @Airlock(
+            policy=SecurityPolicy(allowed_tools=["*"], guards=(ReadOnlySQLGuard(dialect="sqlite"),))
+        )
+        def describe_table_free(table_name: str) -> str:
+            ran.append(table_name)
+            return f"PRAGMA table_info('{table_name}')"
+
+        result = describe_table_free(table_name=DISCLOSED)
+        assert isinstance(result, dict)
+        assert result["block_reason"] == "guard_denied"
+        assert ran == []
+        assert describe_table_free(table_name="users") == "PRAGMA table_info('users')"
 
 
 class TestScopeBoundary:

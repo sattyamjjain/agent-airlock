@@ -23,6 +23,7 @@ class NoDrop:
 
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     guards=(
         GuardBinding(NoDrop(), id="no_drop", tools=("run_sql",)),
         EvalRCEGuard(),  # a shipped guard, adapted; bound to every tool

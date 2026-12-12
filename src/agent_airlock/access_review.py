@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audit_summary import NONE_KEY, ReadCounts, iter_audit_records, parse_timestamp
+from .delegation import _admits_every_tool
 
 if TYPE_CHECKING:
     from .conformance.decision_log import DecisionLog
@@ -106,14 +107,14 @@ def _capabilities(flag: Any) -> list[str]:
 def granted_by(policy: SecurityPolicy) -> dict[str, Any]:
     """What ``policy`` grants and limits, as plain JSON values.
 
-    ``every_tool_allowed`` is True when the allowlist is empty and ``default_deny`` is off,
-    so the policy names no tool and admits every one; there is then no list of grants to
-    compare use with.
+    ``every_tool_allowed`` is True when the policy admits every tool by a catch-all: an
+    empty allowlist with ``default_deny`` off, or a bare ``"*"`` on it (0.20.0, as
+    delegation reads it); there is then no list of grants to compare use with.
     """
     capability = policy.capability_policy
     return {
         "tools_allowed": sorted(policy.allowed_tools),
-        "every_tool_allowed": not policy.allowed_tools and not policy.default_deny,
+        "every_tool_allowed": _admits_every_tool(policy),
         "tools_denied": sorted(policy.denied_tools),
         "default_deny": policy.default_deny,
         "approval_required": dict(sorted(policy.escalate_tools.items())),
@@ -470,7 +471,7 @@ def _counts(mapping: Mapping[str, Any]) -> str:
 
 def _granted_lines(granted: Mapping[str, Any]) -> list[str]:
     tools = (
-        "every tool (the allowlist is empty and default_deny is off)"
+        "every tool (allowed_tools is ['*'], or empty with default_deny off)"
         if granted["every_tool_allowed"]
         else _names(granted["tools_allowed"])
     )

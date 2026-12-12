@@ -270,10 +270,14 @@ class ToolArgSinkGuard:
     Set it on :attr:`agent_airlock.SecurityPolicy.tool_arg_sink_guard`; ``@Airlock`` runs it
     as step 2.75, after the deserialization guard. Name the arguments a server splices into a
     command line, or screen every string argument and name the free-text ones instead, and
-    name the arguments a tool turns into a function call::
+    name the arguments a tool turns into a function call (the policy still names its
+    tools: since 0.20.0 an empty ``allowed_tools`` refuses every tool)::
 
-        SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"repo"}))
         SecurityPolicy(
+            allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"repo"})
+        )
+        SecurityPolicy(
+            allowed_tools=["*"],
             tool_arg_sink_guard=ToolArgSinkGuard(
                 screen_all_str_args=True,
                 free_text_args={"message"},
@@ -281,6 +285,7 @@ class ToolArgSinkGuard:
             )
         )
         SecurityPolicy(
+            allowed_tools=["*"],
             tool_arg_sink_guard=ToolArgSinkGuard(
                 dispatch_args={"operation": ("head", "describe")},
             )

@@ -14,7 +14,7 @@ from agent_airlock.policy import RateLimit
 
 
 def _exhaust(limit: str, config: AirlockConfig | None = None) -> dict:
-    @Airlock(policy=SecurityPolicy(rate_limits={"*": limit}), config=config)
+    @Airlock(policy=SecurityPolicy(allowed_tools=["*"], rate_limits={"*": limit}), config=config)
     def tool() -> str:
         return "ok"
 

@@ -82,6 +82,7 @@ ledger = SQLiteApprovalLedger("approvals.db")
 ledger.grant("pay", args_digest({"to": "bob", "amount": 10}), expires_at=time.time() + 300)
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     escalate_tools={"pay": "moves money"},
     approver=approver,
     approval_ledger=ledger,
@@ -104,6 +105,7 @@ from agent_airlock.approvals import StandingGrant
 
 payroll = StandingGrant(tool="pay", arguments={"to": "payroll"})
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     escalate_tools={"pay": "moves money"},
     approver=approver,
     standing_grants=[payroll],

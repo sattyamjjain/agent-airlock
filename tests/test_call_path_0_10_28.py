@@ -264,7 +264,9 @@ class TestTheEndpointGateWalksTheModelsArgument:
 class TestTheDeserializationGuardWalksTheModelsArgument:
     @staticmethod
     def _tool() -> Any:
-        policy = SecurityPolicy(deserialization_guard=UnsafeDeserializationGuard())
+        policy = SecurityPolicy(
+            allowed_tools=["*"], deserialization_guard=UnsafeDeserializationGuard()
+        )
 
         @Airlock(policy=policy, config=QUIET)
         def load(req: Any) -> str:
@@ -288,7 +290,7 @@ class TestTheDeserializationGuardWalksTheModelsArgument:
 class TestRolesComeFromTheHost:
     @staticmethod
     def _tool() -> Any:
-        @Airlock(policy=SecurityPolicy(allowed_roles=["admin"]), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]), config=QUIET)
         def admin_op(req: Any) -> str:
             return "ran"
 
@@ -357,7 +359,7 @@ class TestBudgetTagsComeFromTheHost:
             strict_tier="small",
         )
 
-        @Airlock(policy=SecurityPolicy(model_tier_budget=budget), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], model_tier_budget=budget), config=QUIET)
         def summarize(req: Any) -> str:
             return "ran"
 
@@ -379,7 +381,9 @@ class TestBudgetTagsComeFromTheHost:
 class TestTheRunLedgerIsTheHosts:
     @staticmethod
     def _tool() -> Any:
-        policy = SecurityPolicy(amplification_budget=AmplificationBudget(max_calls_per_run=2))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=2)
+        )
 
         @Airlock(policy=policy, config=QUIET)
         def search(req: Any) -> str:
@@ -528,7 +532,7 @@ class _DataRun:
 
 
 def _admin_tool() -> Any:
-    @Airlock(policy=SecurityPolicy(allowed_roles=["admin"]), config=QUIET)
+    @Airlock(policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]), config=QUIET)
     def admin_op(run: Any, q: str = "x") -> str:
         return "ran"
 
@@ -584,7 +588,7 @@ class TestHostWrappersStillCount:
         state = AirlockContext[None](agent_id="ops", roles=["admin"])
         assert _admin_tool()(_DataRun(state)) == "ran"
 
-        reauth = SecurityPolicy(reauth_on_untrusted_reinvocation=True)
+        reauth = SecurityPolicy(allowed_tools=["*"], reauth_on_untrusted_reinvocation=True)
 
         @Airlock(policy=reauth, config=QUIET, return_dict=True)
         def search(run: _DataRun, q: str) -> str:
@@ -669,7 +673,7 @@ def _guarded_by_audience_and_role(func: Any) -> Any:
         config=AirlockConfig(
             expected_token_audience=AUD, token_audience_mode="deny", enable_audit_log=False
         ),
-        policy=SecurityPolicy(allowed_roles=["admin"]),
+        policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]),
     )(func)
 
 
@@ -1065,7 +1069,11 @@ class TestKeywordArgumentsDoNotHideOthers:
 
 class TestMemoryviewAndUserStringAreRead:
     def test_a_pickle_in_a_memoryview(self) -> None:
-        @Airlock(policy=SecurityPolicy(deserialization_guard=UnsafeDeserializationGuard()))
+        @Airlock(
+            policy=SecurityPolicy(
+                allowed_tools=["*"], deserialization_guard=UnsafeDeserializationGuard()
+            )
+        )
         def load(x: Any) -> str:
             return "ran"
 
@@ -1113,7 +1121,7 @@ class TestUnreadableBudgetTagsRefuse:
     def _tool(cap_cents: int = 100) -> Any:
         budget = ModelTierBudget(tiers={"t": TierBudget(max_cost_cents=cap_cents)}, strict_tier="t")
 
-        @Airlock(policy=SecurityPolicy(model_tier_budget=budget), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], model_tier_budget=budget), config=QUIET)
         def tool(x: str) -> str:
             return "ran"
 
@@ -1197,9 +1205,10 @@ class TestTheTransportDeclarationIsTheHosts:
     @staticmethod
     def _tool(**guard: Any) -> Any:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             deserialization_guard=UnsafeDeserializationGuard(
                 require_authenticated_transport=True, **guard
-            )
+            ),
         )
 
         @Airlock(policy=policy, config=QUIET)
@@ -1451,7 +1460,9 @@ class TestCoreLogsLiteralEventNames:
         def approver(request: Any) -> OversightResponse:
             return OversightResponse(request_id=request.request_id, verdict=verdict, approver="h")
 
-        policy = SecurityPolicy(escalate_tools={"pay": "needs a human"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "needs a human"}, approver=approver
+        )
 
         @Airlock(policy=policy, config=QUIET)
         def pay(amount: int) -> str:

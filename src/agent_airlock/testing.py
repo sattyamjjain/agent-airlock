@@ -169,9 +169,10 @@ def reset_startup_hook_check() -> None:
 def assert_policy_covers(
     tools: ModuleType | Iterable[Callable[..., Any] | str], policy: SecurityPolicy
 ) -> CoverageReport:
-    """Fail when ``policy`` admits one of ``tools`` only because its allowlist is empty.
+    """Fail when ``policy`` admits one of ``tools`` only by a catch-all.
 
-    A policy with an empty ``allowed_tools`` and ``default_deny=False`` admits any tool it
+    A policy with an empty ``allowed_tools`` and ``default_deny=False``, or with a bare
+    ``"*"`` on its allowlist (0.20.0: ``STRICT_POLICY`` says ``["*"]``), admits any tool it
     does not deny, so a tool added later is admitted without anyone deciding to admit it.
     Each tool must be allowed by name or pattern, denied, or escalated (V0.10.29).
 
@@ -184,7 +185,7 @@ def assert_policy_covers(
         The coverage report, every tool classified.
 
     Raises:
-        AssertionError: A tool is admitted only by the empty-allowlist default.
+        AssertionError: A tool is admitted only by a catch-all.
         TypeError: ``policy`` is not a ``SecurityPolicy``, or a tool has no name.
     """
     from .policy import SecurityPolicy as _SecurityPolicy
@@ -199,7 +200,8 @@ def assert_policy_covers(
     report = coverage_report(policy, names)
     if report.uncovered:
         raise AssertionError(
-            "the policy admits these tools only because allowed_tools is empty: "
+            "the policy admits these tools only by a catch-all (an empty allowed_tools, or "
+            "allowed_tools ['*']): "
             f"{', '.join(report.uncovered)}. Name each in allowed_tools, deny it, or "
             "escalate it."
         )

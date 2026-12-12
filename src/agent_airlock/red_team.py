@@ -515,7 +515,7 @@ def red_team(
         tools: Tool definitions, each with a ``name`` and an ``inputSchema`` (or
             ``input_schema`` / ``parameters``).
         policy: What the attacks are checked against; ``None`` checks Airlock's defaults
-            alone (no policy).
+            alone (a policy that allows every tool name, ``allowed_tools=["*"]``).
         config: The ``AirlockConfig`` the gates run under.
         state_dir: Where the engine keeps its audit log and pins; a fresh temporary
             directory by default, so the attacks never mix with a real audit log.
@@ -526,7 +526,7 @@ def red_team(
     report = RedTeamReport()
     with tempfile.TemporaryDirectory(prefix="airlock-red-team-") as scratch:
         engine = DecisionEngine(
-            policy if policy is not None else SecurityPolicy(),
+            policy if policy is not None else SecurityPolicy(allowed_tools=["*"]),
             config=config,
             agent_id="red-team",
             state_dir=state_dir or Path(scratch),

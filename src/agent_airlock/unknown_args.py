@@ -141,11 +141,14 @@ def handle_unknown_args(
         )
 
     elif mode == UnknownArgsMode.STRIP_AND_LOG:
-        # Log the event for security monitoring
+        from .audit import masked_names
+
+        # Log the event for security monitoring. 0.20.0: a ghost argument's name can be a
+        # known secret, so the names are masked as values are.
         logger.warning(
             "unknown_args_stripped",
             function=func_name,
-            stripped_args=sorted(stripped_args),
+            stripped_args=masked_names(sorted(stripped_args)),
             count=len(stripped_args),
             mode=mode.value,
             hint="Consider switching to BLOCK mode in production",

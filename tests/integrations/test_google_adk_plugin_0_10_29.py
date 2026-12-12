@@ -123,7 +123,7 @@ def _policy(**kwargs: Any) -> SecurityPolicy:
     return SecurityPolicy(
         amplification_budget=AmplificationBudget(max_calls_per_run=2),
         sequence_guard=SequenceGuard(mode="declared", dag=dag),
-        **kwargs,
+        **{"allowed_tools": ["*"], **kwargs},
     )
 
 

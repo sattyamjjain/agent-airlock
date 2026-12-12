@@ -4,8 +4,8 @@ The in-process check that runs beneath your MCP gateway. The gateway routes and
 authenticates the connection; Airlock validates the actual tool-call payload the
 model produced — argument types (strict Pydantic, no coercion), hallucinated /
 ghost arguments — and returns a self-healing error the model can retry against.
-Tool allowlists, capability gates and the other layers are opt-in;
-``SecurityPolicy(default_deny=True)`` makes an empty allowlist deny every tool. It also
+A ``SecurityPolicy``, capability gates and the other layers are opt-in; since 0.20.0 a
+policy's empty allowlist denies every tool (``default_deny=False`` allows them). It also
 sandboxes dangerous operations. One decorator, any agent or MCP server; the only core
 dependency is Pydantic.
 
@@ -792,7 +792,7 @@ from .vaccine import (
 )
 from .validator import GhostArgumentError
 
-__version__ = "0.19.3"
+__version__ = "0.20.0"
 
 __all__ = [
     # Core

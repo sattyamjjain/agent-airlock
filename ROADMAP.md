@@ -36,8 +36,8 @@ What agent-airlock will not do, and why, is on the [limits page](docs/security/l
 **AgentDojo across model families.** The deterministic bound is **86.0% (524/609)**. The
 model-in-the-loop runs now cover two families: OpenAI (`gpt-4o-mini`, 2026-07-31) and
 Anthropic (Claude 5.5 Haiku and Sonnet, 2026-10-16, a near-null because both resist this
-fixed-template attack unaided). An open-weights family through Together has not run; it
-waits on an API-budget decision. Numbers and the arms that did not run:
+fixed-template attack unaided). An open-weights family has not run and will not: the
+maintainer dropped it on 2026-12-12 rather than spend API budget on it. Numbers and the arms that did not run:
 [`benchmarks/agentdojo/RESULTS.md`](benchmarks/agentdojo/RESULTS.md).
 
 **Rare behaviour in the multi-harness injection run.** At n = 36 per arm, a true 2% action

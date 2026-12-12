@@ -200,7 +200,7 @@ class TestSessionOnlyRun:
         budget = AmplificationBudget(max_calls_per_run=1)
 
         @Airlock(
-            policy=SecurityPolicy(amplification_budget=budget),
+            policy=SecurityPolicy(allowed_tools=["*"], amplification_budget=budget),
             config=AirlockConfig(enable_audit_log=False),
         )
         def step() -> str:

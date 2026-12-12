@@ -75,7 +75,7 @@ _SHELL_ARGS = frozenset(
 
 def _tool(guard: ToolArgSinkGuard) -> Any:
     @Airlock(
-        policy=SecurityPolicy(tool_arg_sink_guard=guard),
+        policy=SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard),
         config=AirlockConfig(enable_audit_log=False),
     )
     def ssh_backup(

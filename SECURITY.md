@@ -6,12 +6,12 @@ Agent-Airlock is pre-1.0, so support is stated as a rule rather than a list: **e
 lands on the current minor line**, as a new patch on that line, and **critical and
 high-severity security fixes are also backported to the previous minor line for 90 days
 after the next minor ships** ([RELEASES.md](RELEASES.md)). Upgrade to the newest patch of
-the current line. The current line is `0.19.x`; the previous one gets critical and
-high-severity security fixes until 2027-03-11.
+the current line. The current line is `0.20.x`; the previous one gets critical and
+high-severity security fixes until 2027-03-12.
 
 | Version | Supported |
 | ------- | ------------------ |
-| Current minor line (`0.19.x`) | :white_check_mark: |
+| Current minor line (`0.20.x`) | :white_check_mark: |
 | Previous minor line, for 90 days after the next minor ships | Critical and high-severity security fixes only |
 | Any earlier minor line | :x: |
 
@@ -66,9 +66,9 @@ resource*, and answers it well — but the arguments are the part it does not mo
 authorized principal calling an authorized action with fabricated arguments passes.
 
 That gap is the whole of airlock's wedge, and it is deliberately narrow: **a type-checker
-and contract layer for the arguments themselves, in-process, at the call boundary.** Tool
-allowlists and the other policy layers are opt-in; `SecurityPolicy(default_deny=True)`
-makes an empty allowlist deny every tool. The two compose in the obvious direction — containment bounds what a call can do,
+and contract layer for the arguments themselves, in-process, at the call boundary.** A tool
+policy and its other layers are opt-in; since 0.20.0 a `SecurityPolicy` with an empty
+allowlist denies every tool (`default_deny=False` restores the older allow-all reading). The two compose in the obvious direction — containment bounds what a call can do,
 airlock refuses the call before it is made — and they are complementary rather than
 overlapping. Note the ordering that follows from that: airlock validates in the *calling*
 process, before dispatch. That holds under `sandbox=True` as well (since v0.10.6): the

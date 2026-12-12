@@ -56,14 +56,16 @@ class TestScreening:
         }
 
     def test_a_masked_secret_comes_back_as_updated_input(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(argument_secret_guard=ArgumentSecretGuard(mode="mask"))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard(mode="mask")
+        )
         engine = DecisionEngine(policy, state_dir=tmp_path / "s")
         answer = _ask(policy, engine, "Bash", {"command": "echo AKIAIOSFODNN7EXAMPLE"})
         assert answer["behavior"] == "allow"
         assert "AKIAIOSFODNN7EXAMPLE" not in answer["updatedInput"]["command"]
 
     def test_an_escalation_without_an_approver_is_denied(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(escalate_tools={"Bash": "shell"})
+        policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"Bash": "shell"})
         engine = DecisionEngine(policy, state_dir=tmp_path / "s")
         assert _ask(policy, engine, "Bash", {"command": "ls"})["behavior"] == "deny"
 
@@ -71,7 +73,9 @@ class TestScreening:
         def grant(request: OversightRequest) -> OversightResponse:
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.GRANT)
 
-        policy = SecurityPolicy(escalate_tools={"Bash": "shell"}, approver=grant)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"Bash": "shell"}, approver=grant
+        )
         engine = DecisionEngine(policy, state_dir=tmp_path / "s")
         assert _ask(policy, engine, "Bash", {"command": "ls"})["behavior"] == "allow"
 
@@ -87,7 +91,7 @@ class TestScreening:
         assert _ask(SecurityPolicy(), engine, "Bash", {"command": "ls"})["behavior"] == "deny"
 
     def test_roles_reach_the_engine(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(allowed_roles=["operator"])
+        policy = SecurityPolicy(allowed_tools=["*"], allowed_roles=["operator"])
         agent = AgentIdentity(agent_id="cc", roles=["operator"])
         engine = DecisionEngine(
             policy, agent_id="cc", agent_roles=("operator",), state_dir=tmp_path / "s"
@@ -100,7 +104,7 @@ class TestScreening:
 
 class TestRateTokens:
     def test_one_admitted_request_spends_one_token(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(rate_limits={"Bash": "2/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"Bash": "2/hour"})
         engine = DecisionEngine(policy, state_dir=tmp_path / "s")
         answers = [_ask(policy, engine, "Bash", {"command": "ls"})["behavior"] for _ in range(3)]
         assert answers == ["allow", "allow", "deny"]
@@ -108,14 +112,14 @@ class TestRateTokens:
     def test_a_refused_request_gives_its_token_back(
         self, tmp_path: Path, roots: AirlockConfig
     ) -> None:
-        policy = SecurityPolicy(rate_limits={"Read": "1/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"Read": "1/hour"})
         engine = DecisionEngine(policy, config=roots, state_dir=tmp_path / "s")
         assert _ask(policy, engine, "Read", {"file_path": "/etc/passwd"})["behavior"] == "deny"
         inside = {"file_path": str(tmp_path / "a")}
         assert _ask(policy, engine, "Read", inside)["behavior"] == "allow"
 
     def test_a_badly_typed_extra_gives_its_token_back(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(rate_limits={"grep": "1/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"grep": "1/hour"})
         engine = DecisionEngine(policy, state_dir=tmp_path / "s")
         schema = {"type": "object", "properties": {"-A": {"type": "integer"}}}
 

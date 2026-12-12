@@ -27,7 +27,7 @@ that imports nothing from `agent_airlock`, which is what a host should run per c
 | `--serve URL` | ask `airlock serve` here (`http://...` or `unix:/path`); default `$AIRLOCK_SERVE_URL` |
 | `--token-file FILE` | default `$AIRLOCK_SERVE_TOKEN_FILE`, else `serve.token` in the state directory |
 | `--timeout S` | seconds the whole decision may take, the exchange with airlock serve included (at most 25); default `$AIRLOCK_HOOK_TIMEOUT`, else 10 |
-| `--self-test` | decide no call: check that the policy loads, or that airlock serve answers with the token and serves the host's route; exit 0 when ready, 2 with the reason on stderr when not; a payload on stdin gets the host's refusal |
+| `--self-test` | decide no call: check that the policy loads and names a tool in `allowed_tools`, or that airlock serve answers with the token and serves the host's route; exit 0 when ready, 2 with the reason on stderr when not; a payload on stdin gets the host's refusal |
 | `--cwd DIR` | where relative paths are read from when the payload names no working directory (an MCP gateway sends none: give the server's); default `$AIRLOCK_HOOK_CWD`. A payload's own wins |
 | `--agent-id ID` | the identity in-process; default `$AIRLOCK_AGENT_ID`, else the host's name |
 | `--stateless-ok` | decide in-process under a policy with cross-call settings anyway |

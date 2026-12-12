@@ -213,7 +213,7 @@ from agent_airlock import SecurityPolicy, ShellCommandPolicy
 from agent_airlock.policy_presets import shell_command_defaults
 
 shell = ShellCommandPolicy(allow=("git *",), default="deny", git_remotes=("origin", "upstream"))
-policy = SecurityPolicy(shell_command_policy=shell)
+policy = SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell)
 
 preset = shell_command_defaults()["policy"]  # git_remotes=("origin",)
 ```
@@ -276,7 +276,7 @@ from agent_airlock import SecurityPolicy, ShellCommandPolicy
 from agent_airlock.policy_presets import shell_command_defaults
 
 shell = ShellCommandPolicy(allow=("git status", "ls"), default="ask", quantum_vulnerable="deny")
-policy = SecurityPolicy(shell_command_policy=shell)
+policy = SecurityPolicy(allowed_tools=["*"], shell_command_policy=shell)
 
 preset = shell_command_defaults(quantum_vulnerable="ask")["policy"]
 ```

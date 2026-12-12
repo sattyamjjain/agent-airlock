@@ -140,8 +140,11 @@ vaccination in `../vaccine.py`; neither imports from here.
   unset in `after_run_callback` or `on_run_error_callback`) and drops that run's entries
   through `SecurityPolicy.reset_run`; a run the host named is left to the host. ADK
   reports a non-abort `CancelledError` to no hook (google/adk-python#7770), so `close()` and the
-  guards' `max_sessions` LRUs are the backstop; test it with a runner stand-in that calls the hooks
-  as `_exec_with_plugin` does.
+  guards' `max_sessions` LRUs are the backstop; test a hook ordering ADK cannot be made to
+  produce on demand with a runner stand-in that calls the hooks as `_exec_with_plugin` does, and
+  the rest on ADK's own `Runner` (`tests/integrations/real_sdk/test_google_adk_plugin.py`, 0.20.0).
+  ADK's `FunctionTool` drops undeclared argument keys before the guarded callable, so a ghost
+  argument through ADK is dropped, never refused or audited.
 - **Hook adapters** (0.15.0, `strands_agents`, `microsoft_agent_framework`) wrap no tool.
   A Strands hook provider (`AirlockStrandsHooks`, a duck-typed `HookProvider`) and Agent
   Framework function middleware (`AirlockFunctionMiddleware`, built on the installed
@@ -199,9 +202,12 @@ vaccination in `../vaccine.py`; neither imports from here.
   when a helper runs without the SDK. `openai_agents` and `openai_guardrails` read the SDK
   only through `_agents_sdk.agents_sdk()` / `agents_module()` (0.19.0, the
   `[openai-agents]` extra, `openai-agents>=0.24.0,<1.0`): a missing SDK, an installed 1.x
-  (pre-releases included; 1.0 moved the package to `openai_agents`) or an unreadable version
+  (pre-releases included; 1.x, in alpha on GitHub and not on PyPI as of 2026-12-12, moves
+  the package to `openai_agents`) or an unreadable version
   is a plain `ImportError` naming what to install, raised before anything is imported. A new
-  import of `agents` goes through that module too.
+  import of `agents` goes through that module too. No 1.x adapter until 1.0 is on PyPI
+  (`kb/decisions/2026-12-12-openai-agents-1x-waits-for-pypi.md`; the design is on the kb's
+  framework-adapters page).
 - **`claude_auto_memory`'s signing key has a 32-byte floor** (0.11.0): `AIRLOCK_MEMORY_HMAC_KEY`
   shorter than 32 bytes, UTF-8 encoded, raises `MemoryProvenanceError` with a `reason` naming the
   floor, never the key; until then any non-empty value signed and verified entries.

@@ -60,6 +60,14 @@ from ..exceptions import AirlockError
 logger = structlog.get_logger("agent-airlock.mcp_spec.subprocess_arg_guard")
 
 
+def _logged(value: object) -> str:
+    """``value`` for a log line, masked as an audit preview is (0.20.0: the default
+    detectors and the call's known secrets; until then it was logged as given)."""
+    from ..audit import masked_for_log
+
+    return masked_for_log(value)
+
+
 # Config keys that indicate the value is spawn-shaped (flows into a
 # subprocess command line). ``command`` / ``cmd`` carry the program;
 # ``args`` / ``argv`` the argument vector; ``env`` the process environment.
@@ -378,7 +386,7 @@ class McpSubprocessArgInjectionGuard:
             "mcp_subprocess_arg_blocked",
             verdict=McpSubprocessArgVerdict.DENY_UNTRUSTED_COMMAND.value,
             field=field_name,
-            command=resolved,
+            command=_logged(resolved),
             advisory=self._advisory,
         )
         prefix = f"({self._advisory}) " if self._advisory else ""

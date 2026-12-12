@@ -15,7 +15,7 @@ def fetch(url: str) -> str:
     ...
 
 
-@Airlock(policy=SecurityPolicy(data_flow_policy=DataFlowPolicy()))
+@Airlock(policy=SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()))
 @sink(kind="email")
 def send_email(to: str, body: str) -> str:
     ...

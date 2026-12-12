@@ -37,7 +37,7 @@ paths:
   - "src/agent_airlock/data/anthropic_pricing_*.json"
 ---
 # Policies and presets: read before changing
-- An empty `allowed_tools` allows every tool unless `default_deny=True`. Flipping that default needs Sattyam's yes and a minor release.
+- An empty `allowed_tools` refuses every tool (`default_deny=True` by default since 0.20.0); `default_deny=False` opts back. A library-built policy that is not about tool names says `allowed_tools=["*"]`, or it refuses every tool.
 - A new `SecurityPolicy` field goes in the policy file or `_NOT_IN_FILE`, into delegation's `_COMPARED` / `_CARRIED` / `_IGNORED`, and into the digest only when set.
 - No silent no-ops: a stored setting `@Airlock` does not apply is applied by a named consumer and documented as its carrier.
 - Policy files are strict and import no code. A reload keeps the last good policy and carries rate buckets, revoked grants and unchanged guards' state; a new stateful guard must survive it.

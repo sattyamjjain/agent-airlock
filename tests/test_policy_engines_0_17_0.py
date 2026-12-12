@@ -174,7 +174,7 @@ def test_a_policy_file_attaches_a_cel_policy(tmp_path: Path) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
     os.write(
         fd,
-        b'schema_version = 1\n[[guards]]\npreset = "cel_policy_defaults"\nargs = { expression = "tool != \\"rm\\"" }\n',
+        b'schema_version = 1\nallowed_tools = ["*"]\n[[guards]]\npreset = "cel_policy_defaults"\nargs = { expression = "tool != \\"rm\\"" }\n',
     )
     os.close(fd)
     engine = DecisionEngine(load_policy_file(path).policy, state_dir=tmp_path / "s")

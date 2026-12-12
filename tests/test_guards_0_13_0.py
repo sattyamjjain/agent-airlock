@@ -237,21 +237,24 @@ class TestPolicyField:
 
 class TestStep278:
     def test_a_refusal_shows_the_message_and_withholds_the_detail(self) -> None:
-        refusal = _tool(SecurityPolicy(guards=(GuardBinding(Deny(), id="no_drop"),)))(
-            sql="DROP TABLE users"
-        )
+        refusal = _tool(
+            SecurityPolicy(allowed_tools=["*"], guards=(GuardBinding(Deny(), id="no_drop"),))
+        )(sql="DROP TABLE users")
         assert refusal["block_reason"] == "guard_denied"
         assert "This tool may not drop tables." in refusal["error"]
         assert "matched DROP" not in str(refusal)
         assert refusal["fix_hints"]
 
     def test_an_allowed_call_runs(self) -> None:
-        assert _tool(SecurityPolicy(guards=(Deny(),)))(sql="select 1") == "ran"
+        assert _tool(SecurityPolicy(allowed_tools=["*"], guards=(Deny(),)))(sql="select 1") == "ran"
 
     def test_the_decision_record_names_the_layer_and_rule(self, tmp_path: Path) -> None:
         log = DecisionLog(tmp_path / "decisions.jsonl")
         config = AirlockConfig(enable_audit_log=False, decision_log=log)
-        _tool(SecurityPolicy(guards=(GuardBinding(Deny(), id="no_drop"),)), config)(sql="drop")
+        _tool(
+            SecurityPolicy(allowed_tools=["*"], guards=(GuardBinding(Deny(), id="no_drop"),)),
+            config,
+        )(sql="drop")
         (decision,) = [record.details or {} for record in log.records()]
         assert decision["layer"] == "2.78:guards"
         assert decision["rule_id"] == "no_drop:no_drop"
@@ -260,25 +263,26 @@ class TestStep278:
         log = DecisionLog(tmp_path / "decisions.jsonl")
         config = AirlockConfig(enable_audit_log=False, decision_log=log)
         policy = SecurityPolicy(
-            guards=(GuardBinding(Deny("first"), id="a"), GuardBinding(Deny("second"), id="b"))
+            allowed_tools=["*"],
+            guards=(GuardBinding(Deny("first"), id="a"), GuardBinding(Deny("second"), id="b")),
         )
         _tool(policy, config)(sql="drop")
         assert (log.records()[0].details or {})["rule_id"] == "a:first"
 
     def test_a_binding_checks_only_the_tools_it_names(self) -> None:
         guard = Deny()
-        assert _tool(SecurityPolicy(guards=(GuardBinding(guard, tools=("fetch",)),)))(
-            sql="drop"
-        ) == ("ran")
+        assert _tool(
+            SecurityPolicy(allowed_tools=["*"], guards=(GuardBinding(guard, tools=("fetch",)),))
+        )(sql="drop") == ("ran")
         assert guard.calls == []
 
     @pytest.mark.parametrize("guard", [Raises(), ReturnsNone()])
     def test_a_guard_that_cannot_decide_refuses(self, guard: object, tmp_path: Path) -> None:
         log = DecisionLog(tmp_path / "decisions.jsonl")
         config = AirlockConfig(enable_audit_log=False, decision_log=log)
-        refusal = _tool(SecurityPolicy(guards=(GuardBinding(guard, id="broken"),)), config)(
-            sql="select 1"
-        )
+        refusal = _tool(
+            SecurityPolicy(allowed_tools=["*"], guards=(GuardBinding(guard, id="broken"),)), config
+        )(sql="select 1")
         assert refusal["block_reason"] == "policy_indeterminate"
         assert refusal["retryable"] is False
         assert "guard bug" not in str(refusal)
@@ -286,22 +290,24 @@ class TestStep278:
 
     @pytest.mark.parametrize("guard", [Deny(), Raises()])
     def test_a_shadow_binding_lets_the_call_run(self, guard: object) -> None:
-        policy = SecurityPolicy(guards=(GuardBinding(guard, id="s", mode="shadow"),))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], guards=(GuardBinding(guard, id="s", mode="shadow"),)
+        )
         assert _tool(policy)(sql="drop") == "ran"
 
     def test_a_warn_mode_guard_only_records(self) -> None:
         sink = ToolArgSinkGuard(shell_args=frozenset({"sql"}), mode="warn")
-        assert _tool(SecurityPolicy(guards=(sink,)))(sql="x; id") == "ran"
+        assert _tool(SecurityPolicy(allowed_tools=["*"], guards=(sink,)))(sql="x; id") == "ran"
 
     def test_positional_arguments_are_read_by_name(self) -> None:
         guard = Deny()
-        _tool(SecurityPolicy(guards=(guard,)))("DROP TABLE t")
+        _tool(SecurityPolicy(allowed_tools=["*"], guards=(guard,)))("DROP TABLE t")
         assert guard.calls[0].arguments["sql"] == "DROP TABLE t"
 
     def test_the_guard_reads_identity_and_host_metadata(self) -> None:
         guard = Deny()
         with AirlockContext(agent_id="agent-7", metadata={"tenant": "acme"}):
-            _tool(SecurityPolicy(guards=(guard,)))(sql="select 1")
+            _tool(SecurityPolicy(allowed_tools=["*"], guards=(guard,)))(sql="select 1")
         call = guard.calls[0]
         assert (call.tool, call.agent_id, call.metadata["tenant"]) == (
             "run_sql",
@@ -314,7 +320,10 @@ class TestStep278:
         config = AirlockConfig(
             enable_audit_log=False, on_blocked=lambda name, why, info: seen.append((why, info))
         )
-        _tool(SecurityPolicy(guards=(GuardBinding(Deny(), id="no_drop"),)), config)(sql="drop")
+        _tool(
+            SecurityPolicy(allowed_tools=["*"], guards=(GuardBinding(Deny(), id="no_drop"),)),
+            config,
+        )(sql="drop")
         assert seen == [
             (
                 "matched DROP at 0",
@@ -331,7 +340,7 @@ class TestStep278:
         ]
 
     def test_an_async_tool_is_checked(self) -> None:
-        @Airlock(policy=SecurityPolicy(guards=(Deny(),)), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], guards=(Deny(),)), config=QUIET)
         async def run_sql(sql: str) -> str:
             return "ran"
 
@@ -356,7 +365,7 @@ class TestAdaptedGuardsOnTheCallPath:
         ],
     )
     def test_each_refuses_its_payload(self, guard: object, name: str, value: Any) -> None:
-        @Airlock(policy=SecurityPolicy(guards=(guard,)), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], guards=(guard,)), config=QUIET)
         def tool(**kwargs: Any) -> str:
             return "ran"
 
@@ -365,7 +374,7 @@ class TestAdaptedGuardsOnTheCallPath:
 
     def test_the_sink_guard_names_the_argument_and_token(self) -> None:
         guard = ToolArgSinkGuard(shell_args=frozenset({"sql"}))
-        refusal = _tool(SecurityPolicy(guards=(guard,)))(sql="x; id")
+        refusal = _tool(SecurityPolicy(allowed_tools=["*"], guards=(guard,)))(sql="x; id")
         assert "'sql'" in refusal["error"] and refusal["retryable"] is True
 
 
@@ -376,7 +385,7 @@ class TestDeserializationTransport:
     GUARD = UnsafeDeserializationGuard(require_authenticated_transport=True)
 
     def _tool(self) -> Any:
-        @Airlock(policy=SecurityPolicy(guards=(self.GUARD,)), config=QUIET)
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], guards=(self.GUARD,)), config=QUIET)
         def upload(blob: bytes, transport: Any = None) -> str:
             return "ran"
 

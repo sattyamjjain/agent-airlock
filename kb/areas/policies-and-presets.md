@@ -19,17 +19,26 @@ and the guard protocol are on [call path](call-path.md).
 
 ## What a policy does by default
 
-- An empty `allowed_tools` allows every tool that is not denied. `default_deny=True` makes
-  it deny every tool. The policy warns once (`FutureWarning`, since 0.10.29) that the
-  default will change.
-- The flip to deny was ruled for a minor release, planned for 0.11.0
-  ([why](../decisions/2026-11-01-empty-allowlist-flip-waits-for-a-minor.md)). It has not
-  happened: 0.19.2 still allows. Which release flips it is an open question for Sattyam.
-  Until it flips, never call the library deny-by-default except where `default_deny=True`
-  is named ([claims](claims-docs-and-standards.md)).
-- `PERMISSIVE_POLICY` is `allowed_tools=["*"]`: every tool, on purpose, with no warning.
+- An empty `allowed_tools` refuses every tool, as `empty_allowlist`, since 0.20.0:
+  `default_deny` defaults to `True`
+  ([why](../decisions/2026-12-12-empty-allowlist-denies-from-0-20-0.md)). `default_deny=False`
+  is the opt-out to the older reading (every tool not denied), with no warning.
+  `allowed_tools=["*"]` allows every tool whatever `default_deny` says. 0.10.29's
+  `FutureWarning` went with the flip.
+- With no policy, `@Airlock()` checks no tool name, so the library as a whole is still not
+  deny-by-default; a `SecurityPolicy` is ([claims](claims-docs-and-standards.md)).
+- `PERMISSIVE_POLICY` is `allowed_tools=["*"]`: every tool, on purpose.
 - `STRICT_POLICY` requires an agent identity and limits rates. It does not restrict tool
-  names.
+  names: its allowlist is `["*"]` (an empty one until 0.20.0). `BUSINESS_HOURS_POLICY` too.
+- Trap: a policy the library builds whose purpose is not tool naming must say
+  `allowed_tools=["*"]`, or it refuses every tool.
+- A bare `"*"` is the catch-all, read as an empty allowlist under `default_deny=False` is:
+  by delegation, by `airlock policy coverage` / `assert_policy_covers` (a tool only `"*"`
+  admits is `admitted_by_default`, so it is uncovered) and by `airlock access-review`
+  (`every_tool_allowed`). A narrower pattern beside `"*"` still names its tools
+  ([why](../decisions/2026-12-13-bare-wildcard-is-the-catch-all.md)). That covers the guard-carrying presets
+  and settings bundles and the default bases of `compose_policy`, `InstalledPack.attach`,
+  `red_team` and `openclaw_cve_2026_41349_defaults`.
 - Inside `SecurityPolicy.check`, escalation is checked last, so a denied tool is never
   softened into "ask a human".
 - `escalate_tools` must map a tool pattern to the reason the approver sees. A list raises
@@ -119,14 +128,19 @@ Every door loads the same file; no door has a `--preset` flag of its own
   guard's own settings are digested is on [call path](call-path.md).
 - Some changes move digests anyway, and each was listed as a behaviour change: the shell
   policy's canonical form gained `redirect_deny` and `redirect_allow` (0.10.35), the default
-  redirect deny list grew (0.10.36, 0.10.41), and `shell_command_defaults()` gained
-  `git_remotes` (0.18.3).
+  redirect deny list grew (0.10.36, 0.10.41), `shell_command_defaults()` gained
+  `git_remotes` (0.18.3), and 0.20.0 moved every policy that leaves `default_deny` unset
+  (its payload now says `true`) plus those that gained `allowed_tools=["*"]`. A policy that
+  sets `default_deny` either way and kept its allowlist kept its digest.
 
 ## Runs, delegation and at-most-once
 
 The mechanics are steps 0.7, 2.1, 2.3, 2.4 and 6.5 in `src/agent_airlock/CLAUDE.md`. The rules
 that break easily:
 
+- Delegation reads `["*"]` as admitting every tool, as it reads an empty allowlist under
+  `default_deny=False` (`_admits_every_tool`). Without that, a child under `STRICT_POLICY`
+  that admits every tool was refused once `STRICT_POLICY` said `["*"]`.
 - Delegation: a child policy can only admit less. `subset_problems` sorts every public
   `SecurityPolicy` field into compared (`_COMPARED`), carried as the parent's own object
   (`_CARRIED`) or ignored (`_IGNORED`, one field that cannot widen a policy). A field in
@@ -236,4 +250,6 @@ that break easily:
 - A change that moves a policy digest, or turns a preset's ask into a deny, is a behaviour
   change: list it under CHANGELOG "Changed" and check patch versus minor in `RELEASES.md`
   ([releases](releases-and-distribution.md)).
-- Flipping the empty-allowlist default needs Sattyam's yes and a minor release.
+- Turning `default_deny` back to `False` by default, or softening an empty allowlist
+  anywhere, needs Sattyam's yes and a minor release. A new library-built policy that is not
+  about tool names says `allowed_tools=["*"]`.

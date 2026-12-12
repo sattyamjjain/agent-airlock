@@ -17,8 +17,9 @@ vendor and several other "airlock" projects, and it undersells the in-process,
 per-argument angle).
 
 Do not call the library default-deny either. Validation, output masking and the audit log
-are on by default; tool allowlists and the guards are opt-in, and only
-`SecurityPolicy(default_deny=True)` makes an empty allowlist refuse every tool. Seven
+are on by default; a `SecurityPolicy` and the guards are opt-in, so `@Airlock()` with no
+policy checks no tool name. Since 0.20.0 a policy's empty allowlist refuses every tool
+(until then only `SecurityPolicy(default_deny=True)` made it refuse). Seven
 listing lines submitted between June and October 2026 said otherwise; `submissions.md` has
 the correction for each.
 
@@ -27,7 +28,7 @@ the correction for each.
 One factual sentence, reused verbatim across every list that takes a free-form bullet:
 
 > **agent-airlock**: in-process least-privilege decorator for AI tool calls;
-> strict argument validation, PII masking, per-CVE presets, 17,768 tests.
+> strict argument validation, PII masking, per-CVE presets, 19,288 tests.
 
 The longer form, for lists that take a sentence or two:
 
@@ -38,8 +39,8 @@ The longer form, for lists that take a sentence or two:
 
 > [!NOTE]
 > **Refresh the test count** to the current README **TEST-BADGE** value at the
-> moment you submit each PR (badge is regenerated every release). As of v0.19.3
-> it is **17,768**.
+> moment you submit each PR (badge is regenerated every release). As of v0.20.0
+> it is **19,288**.
 
 ## PyPI description (already on-message)
 
@@ -57,8 +58,8 @@ Keep them aligned: if you sharpen one, sharpen the other.
   front of an MCP server (`airlock run`, four gateway plug-ins); say "in-process" for the
   library and name the door when you mean one.
 - **least-privilege**: a `SecurityPolicy` allow-lists exactly the tools/args a
-  task needs; with `default_deny=True` everything else is refused. It is opt-in: an
-  empty allowlist without it allows every tool.
+  task needs, and everything else is refused, an empty allowlist included (since 0.20.0;
+  `default_deny=False` restores the older allow-all reading). The policy itself is opt-in.
 - **strict argument validation**: Pydantic strict mode at the call boundary: a
   wrong-typed argument is refused with fix hints before the tool runs, and ghost
   arguments are stripped or refused.

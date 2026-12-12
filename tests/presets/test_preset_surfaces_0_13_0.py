@@ -145,7 +145,7 @@ class TestAttachedPresetsRefuse:
         ],
     )
     def test_through_the_call_path(self, name: str, tool: str, arguments: dict[str, Any]) -> None:
-        policy = _build(name).attach(SecurityPolicy())
+        policy = _build(name).attach(SecurityPolicy(allowed_tools=["*"]))
 
         def run(**kwargs: Any) -> str:
             return "ran"
@@ -157,7 +157,7 @@ class TestAttachedPresetsRefuse:
         assert refusal["success"] is False
 
     def test_a_warn_mode_preset_only_records(self) -> None:
-        policy = pp.tool_arg_sink_defaults().attach(SecurityPolicy())
+        policy = pp.tool_arg_sink_defaults().attach(SecurityPolicy(allowed_tools=["*"]))
 
         @Airlock(policy=policy, config=QUIET)
         def clone(repo: str) -> str:
@@ -166,7 +166,9 @@ class TestAttachedPresetsRefuse:
         assert clone(repo="x; id") == "ran"
 
     def test_a_field_preset_runs_at_its_own_step(self) -> None:
-        policy = pp.argument_secret_defaults(tools=["remember"]).attach(SecurityPolicy())
+        policy = pp.argument_secret_defaults(tools=["remember"]).attach(
+            SecurityPolicy(allowed_tools=["*"])
+        )
 
         @Airlock(policy=policy, config=QUIET)
         def remember(text: str) -> str:

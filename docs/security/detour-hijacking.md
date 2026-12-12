@@ -108,6 +108,7 @@ from agent_airlock import SecurityPolicy
 from agent_airlock.sequence_guard import ENTRY_SENTINEL, SequenceGuard
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     sequence_guard=SequenceGuard(
         mode="declared",
         action="block",

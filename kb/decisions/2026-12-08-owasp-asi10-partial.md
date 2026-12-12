@@ -11,5 +11,6 @@ OWASP ASI10 (Rogue Agents) is Partial, citing `agent_airlock.quarantine` and the
 it monitor-only were corrected.
 
 Why: the re-verification credited quarantine as partial coverage. The previous day's point
-still keeps it short of Full: quarantine contains an agent, it does not detect one. The
-session notes record no more of the reasoning.
+still keeps it short of Full: quarantine contains an agent, it does not detect one. On
+2026-12-12 the maintainer confirmed that reason: containing a rogue agent is partial
+coverage of ASI10.

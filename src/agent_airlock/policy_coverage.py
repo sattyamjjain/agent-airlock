@@ -1,8 +1,9 @@
 """Which of a module's tools a policy names, and which it admits only by default (V0.10.29).
 
 A ``SecurityPolicy`` with an empty ``allowed_tools`` and ``default_deny=False`` admits every
-tool it does not deny, so a tool added to a codebase is admitted without anyone deciding to
-admit it. ``airlock policy coverage`` and :func:`agent_airlock.testing.assert_policy_covers`
+tool it does not deny, and so does one whose ``allowed_tools`` holds a bare ``"*"`` (0.20.0:
+``STRICT_POLICY``, ``PERMISSIVE_POLICY`` and the presets that name no tool say ``["*"]``),
+so a tool added to a codebase is admitted without anyone deciding to admit it. ``airlock policy coverage`` and :func:`agent_airlock.testing.assert_policy_covers`
 put each ``@Airlock`` tool in one class and fail on that last one, the way a CI job fails
 on a route nobody classified (OpenHands/OpenHands#17055).
 
@@ -68,7 +69,8 @@ class CoverageReport:
 
     @property
     def uncovered(self) -> tuple[str, ...]:
-        """The tools admitted only because the allowlist is empty."""
+        """The tools admitted only by a catch-all: an empty allowlist under
+        ``default_deny=False``, or a bare ``"*"`` that no narrower pattern beats."""
         return tuple(entry.tool for entry in self.tools if not entry.covered)
 
     @property
@@ -90,13 +92,16 @@ def _most_specific(patterns: list[str]) -> str:
 
 
 def _allowlist_class(policy: SecurityPolicy, tool: str) -> ToolCoverage | None:
-    """The allowlist's verdict, or None when the allowlist does not apply (empty, no
-    ``default_deny``)."""
+    """The allowlist's verdict, or None when it admits the tool only by a catch-all: it is
+    empty under ``default_deny=False``, or only a bare ``"*"`` matches (0.20.0; delegation
+    reads ``"*"`` the same way). ``classify_tool`` reports those as admitted by default."""
     if not policy.allowed_tools and not policy.default_deny:
         return None
     if tool in policy.allowed_tools:
         return ToolCoverage(tool, CoverageClass.ALLOWED_BY_NAME, f"allowed_tools: {tool}")
-    matching = [p for p in policy.allowed_tools if policy._matches_pattern(tool, p)]
+    matching = [p for p in policy.allowed_tools if p != "*" and policy._matches_pattern(tool, p)]
+    if "*" in policy.allowed_tools and not matching:
+        return None
     if matching:
         rule = f"allowed_tools: {_most_specific(matching)}"
         return ToolCoverage(tool, CoverageClass.ALLOWED_BY_PATTERN, rule)
@@ -119,9 +124,12 @@ def classify_tool(policy: SecurityPolicy, tool: str) -> ToolCoverage:
         return ToolCoverage(tool, CoverageClass.ESCALATED, f"escalate_tools: {rule}")
     if allowed is not None:
         return allowed
-    return ToolCoverage(
-        tool, CoverageClass.ADMITTED_BY_DEFAULT, "no rule names it; allowed_tools is empty"
+    rule = (
+        "no rule names it; allowed_tools: * admits every tool"
+        if "*" in policy.allowed_tools
+        else "no rule names it; allowed_tools is empty"
     )
+    return ToolCoverage(tool, CoverageClass.ADMITTED_BY_DEFAULT, rule)
 
 
 def coverage_report(policy: SecurityPolicy, tools: Iterable[str]) -> CoverageReport:

@@ -177,6 +177,7 @@ class _Executor:
 def _policy(**extra: Any) -> SecurityPolicy:
     return SecurityPolicy(
         **{
+            "allowed_tools": ["*"],
             "denied_tools": ["drop_*"],
             "escalate_tools": {"delete_file": "deletes a file"},
             **extra,

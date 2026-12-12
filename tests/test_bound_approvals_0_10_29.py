@@ -77,7 +77,11 @@ def _answer(verdict: OversightVerdict, **fields: Any) -> Any:
 
 
 def _escalating(approver: Any = None, **policy: Any) -> SecurityPolicy:
-    return SecurityPolicy(escalate_tools={"pay": "moves money"}, approver=approver, **policy)
+    return SecurityPolicy(
+        escalate_tools={"pay": "moves money"},
+        approver=approver,
+        **{"allowed_tools": ["*"], **policy},
+    )
 
 
 def _pay(policy: SecurityPolicy, ran: list[Any], config: AirlockConfig | None = None) -> Any:
@@ -297,7 +301,9 @@ class TestAuthorizeOnceBinding:
 class TestTheRequestIsBoundToTheCall:
     def test_the_request_carries_the_digest_and_a_masked_preview(self) -> None:
         approver = _answer(OversightVerdict.GRANT)
-        policy = SecurityPolicy(escalate_tools={"send": "leaves the org"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"send": "leaves the org"}, approver=approver
+        )
 
         @Airlock(policy=policy, return_dict=True)
         def send(to: str, body: str, api_key: str) -> str:

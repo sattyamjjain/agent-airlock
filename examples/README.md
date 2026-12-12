@@ -108,6 +108,7 @@ def get_data(id: str) -> dict:
 from agent_airlock import Airlock, SecurityPolicy
 
 API_POLICY = SecurityPolicy(
+    allowed_tools=["*"],
     rate_limits={"*": "30/minute"}
 )
 

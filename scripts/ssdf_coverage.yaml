@@ -228,7 +228,7 @@ tasks:
   - id: "PW.9.1"
     summary: "Define a secure baseline for every security-relevant setting"
     status: "Partly"
-    how: "Strict argument validation, output masking, the audit log and the startup-hook warning are on by default, and a setting that nothing applies warns when set. Tool allowlists and most other checks are opt-in: an empty allowlist allows every tool unless default_deny is set."
+    how: "Strict argument validation, output masking, the audit log and the startup-hook warning are on by default, and a setting that nothing applies warns when set. A SecurityPolicy and most other checks are opt-in, and since 0.20.0 a policy's empty allowlist refuses every tool unless default_deny is turned off."
     evidence: "src/agent_airlock/config.py, docs/security/limits.md, docs/security/hardening.md"
   - id: "PW.9.2"
     summary: "Implement the defaults and document each setting"

@@ -18,16 +18,26 @@ THREAD SAFETY:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
+import traceback
+from collections.abc import Iterable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ._log import structlog
-from .sanitizer import sanitize_output
+from .sanitizer import (
+    _config_known_secret_values,
+    _config_known_secrets,
+    _known_secret_forms,
+    _KnownSecretForms,
+    sanitize_output,
+)
 
 if TYPE_CHECKING:
     from .amplification import AmplificationDecision
@@ -178,13 +188,151 @@ class AuditRecord:
 _PREVIEW_SCAN_CHARS = 4000
 
 
-def _masked(text: str) -> str:
-    """``text`` with the secrets and PII the output sanitizer detects masked."""
-    return sanitize_output(text[:_PREVIEW_SCAN_CHARS], max_chars=None).content
+@dataclass(frozen=True)
+class _CallSecrets:
+    """The known secrets of the guarded call in progress (0.20.0).
+
+    ``config`` is the ``AirlockConfig`` the call runs under, compared by identity. ``output``
+    is what that config masks in a result (None when ``mask_secrets`` is off), so the result
+    path need not prepare the forms, and warn about a short value, a second time.
+    ``previews`` is what an audit preview or a log line masks: the config's values whatever
+    ``mask_secrets`` says, as the default detectors run there whatever it says, plus those
+    of any guarded call this one runs inside. Its repr names no value.
+    """
+
+    config: Any
+    output: _KnownSecretForms | None
+    previews: _KnownSecretForms | None
+
+
+_CALL_SECRETS: ContextVar[_CallSecrets | None] = ContextVar(
+    "agent_airlock_call_known_secrets", default=None
+)
+
+
+@contextlib.contextmanager
+def known_secrets_scope(config: Any) -> Iterator[None]:
+    """Mask ``config``'s known secrets in audit previews and log lines for one guarded call.
+
+    ``AirlockConfig.known_secrets`` (and ``known_secret_env``) were masked only in results
+    until 0.20.0: a known secret passed as an argument reached ``args_preview`` and any log
+    line that quoted the argument as given. ``@Airlock`` opens this around each call, so
+    :func:`masked_for_log` and every preview written during it mask the values by exact
+    value, URL-encoded or base64-encoded, as the output sanitizer does. Never logs a value.
+    """
+    outer = _CALL_SECRETS.get()
+    values = _config_known_secret_values(config)
+    own = _known_secret_forms(values) if values else None
+    previews = own
+    if outer is not None and outer.previews:
+        previews = _KnownSecretForms((*outer.previews, *(own or ())))
+    output = own if getattr(config, "mask_secrets", True) else None
+    token = _CALL_SECRETS.set(_CallSecrets(config, output, previews))
+    try:
+        yield
+    finally:
+        _CALL_SECRETS.reset(token)
+
+
+def current_call_secrets() -> _CallSecrets | None:
+    """The known secrets of the guarded call in progress, to carry into code that runs
+    after the call returned: a deferred result's steps (:func:`reentered_known_secrets`)."""
+    return _CALL_SECRETS.get()
+
+
+@contextlib.contextmanager
+def reentered_known_secrets(cell: _CallSecrets | None) -> Iterator[None]:
+    """Mask ``cell``'s known secrets again while code the call left behind runs (0.20.0).
+
+    A generator, coroutine or lazy iterator a tool returns runs after ``@Airlock`` returned
+    and :func:`known_secrets_scope` closed; a refusal it raises is audited then. Each step
+    re-enters the call's secrets, beside those of any guarded call the consumer is inside.
+    ``cell`` None (a call with no scope) changes nothing.
+    """
+    if cell is None:
+        yield
+        return
+    current = _CALL_SECRETS.get()
+    if current is not None and current is not cell and current.previews:
+        previews = _KnownSecretForms((*current.previews, *(cell.previews or ())))
+        cell = _CallSecrets(cell.config, cell.output, previews)
+    token = _CALL_SECRETS.set(cell)
+    try:
+        yield
+    finally:
+        _CALL_SECRETS.reset(token)
+
+
+def call_known_secrets(config: Any) -> _KnownSecretForms | None:
+    """The known secret forms ``config`` masks in a result: the ones the call's
+    :func:`known_secrets_scope` prepared, when it was opened for this config, else prepared
+    now. So a value too short to mask warns once per call."""
+    cell = _CALL_SECRETS.get()
+    if cell is not None and cell.config is config:
+        return cell.output
+    return _config_known_secrets(config)
+
+
+def _masked(text: str, *, whole: bool = False) -> str:
+    """``text`` with the secrets and PII the output sanitizer detects masked, and the
+    known secrets of the call in progress (0.20.0). A preview reads the first
+    ``_PREVIEW_SCAN_CHARS`` characters; ``whole`` reads all of it."""
+    cell = _CALL_SECRETS.get()
+    known = cell.previews if cell is not None else None
+    scanned = text if whole else text[:_PREVIEW_SCAN_CHARS]
+    return sanitize_output(scanned, max_chars=None, known_secrets=known).content
 
 
 #: How much of a masked argument value a log line keeps.
 LOG_VALUE_CHARS = 200
+
+
+#: How much of a formatted traceback a log line keeps: the end, where the frames nearest
+#: the error are.
+LOG_TRACEBACK_CHARS = 6000
+
+
+def masked_exception(error: BaseException) -> dict[str, str]:
+    """Log-line fields for an exception, masked as an audit preview is (0.20.0).
+
+    ``error_type``, ``error`` (its message) and ``traceback`` (formatted without frame
+    locals). A tool's exception can quote its arguments, and ``logger.exception`` hands the
+    traceback to the host's renderer, which may print every frame's locals: the wrapper's
+    ``kwargs`` included. Use these fields on ``logger.error`` instead.
+    """
+    try:
+        text = "".join(traceback.format_exception(error))
+    except Exception:  # noqa: BLE001 - a traceback that cannot be formatted is named only
+        text = f"<{type(error).__name__}: traceback could not be formatted>"
+    return {
+        "error_type": type(error).__name__,
+        "error": masked_for_log(str(error), limit=1000),
+        "traceback": _masked(text[-LOG_TRACEBACK_CHARS:], whole=True),
+    }
+
+
+def masked_name(name: str) -> str:
+    """An argument's name for an audit record or a log line, masked as its value is
+    (0.20.0): a known secret, or anything the default detectors find, can arrive as a
+    ghost argument's name or a ``**kwargs`` key, and until 0.20.0 names were written as
+    given."""
+    return _masked(name)
+
+
+def masked_names(names: Iterable[str]) -> list[str]:
+    """:func:`masked_name` of each name, in order."""
+    return [_masked(name) for name in names]
+
+
+def masked_known_names(names: Iterable[str]) -> list[str]:
+    """The call's known secrets masked in each name, and nothing else: the cheap form for a
+    line written on every call (``airlock_intercept``). Names unchanged when the call has
+    no known secrets."""
+    cell = _CALL_SECRETS.get()
+    pattern = cell.previews.pattern if cell is not None and cell.previews else None
+    if pattern is None:
+        return list(names)
+    return [pattern.sub("[REDACTED]", name) for name in names]
 
 
 def masked_for_log(value: Any, limit: int = LOG_VALUE_CHARS) -> str:
@@ -194,6 +342,17 @@ def masked_for_log(value: Any, limit: int = LOG_VALUE_CHARS) -> str:
     text = value if isinstance(value, str) else _safe_repr(value)
     masked = _masked(text)
     return masked if len(masked) <= limit else masked[:limit] + "..."
+
+
+def _unique_key(taken: Mapping[str, Any], key: str) -> str:
+    """``key``, or ``key #2`` and so on when two names mask to the same text, so neither
+    preview overwrites the other."""
+    if key not in taken:
+        return key
+    number = 2
+    while f"{key} #{number}" in taken:
+        number += 1
+    return f"{key} #{number}"
 
 
 def _safe_repr(value: Any) -> str:
@@ -386,9 +545,11 @@ class AuditLogger:
             args_preview=self._redact_args(args or {}),
             result_type=type(result).__name__ if result is not None else "None",
             result_preview=self._preview_result(result, blocked),
-            error=error,
+            # 0.20.0: masked like a preview. A refusal can quote an argument (a refused
+            # path), and until 0.20.0 it was written as given.
+            error=_masked(error, whole=True) if error else error,
             standing_grant=standing_grant,
-            stripped_args=list(stripped_args) if stripped_args else None,
+            stripped_args=masked_names(stripped_args) if stripped_args else None,
             requested_args_preview=(
                 self._redact_args(requested_args)
                 if stripped_args and requested_args is not None
@@ -536,18 +697,19 @@ class AuditLogger:
         0.10.20 only the parameter name was checked, and ``send_email(to=...)`` wrote the
         address as given into a log that lands in the working directory by default.
         """
-        result = {}
+        result: dict[str, str] = {}
         for key, value in args.items():
             # Check if parameter name suggests sensitive data
             key_lower = key.lower()
             if any(sensitive in key_lower for sensitive in AUDIT_REDACT_PARAMS):
-                result[key] = "[REDACTED]"
+                preview = "[REDACTED]"
             elif isinstance(value, str) and len(value) > 100:
                 # Truncate long string arguments
-                result[key] = _masked(value)[:100] + "..."
+                preview = _masked(value)[:100] + "..."
             else:
                 # Convert to string representation
-                result[key] = _masked(_safe_repr(value))[:200]
+                preview = _masked(_safe_repr(value))[:200]
+            result[_unique_key(result, masked_name(str(key)))] = preview
 
         return result
 

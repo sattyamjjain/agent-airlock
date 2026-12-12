@@ -27,32 +27,32 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 
 | Name | What it is | Import it from | Deprecated | Leaves the root |
 |---|---|---|---|---|
-| `bind_ledger` | context-variable plumbing behind `handle_run()` | `from agent_airlock.handles import bind_ledger` | 0.18.0 | 0.20.0 |
-| `capabilities_to_list` | formats capability flags for a refusal message | `from agent_airlock.capabilities import capabilities_to_list` | 0.18.0 | 0.20.0 |
-| `ContextExtractor` | how the decorator reads the context a host passed | `from agent_airlock.context import ContextExtractor` | 0.18.0 | 0.20.0 |
-| `create_context_from_args` | builds a context from a call's arguments | `from agent_airlock.context import create_context_from_args` | 0.18.0 | 0.20.0 |
-| `create_honeypot_response` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import create_honeypot_response` | 0.18.0 | 0.20.0 |
-| `create_honeypot_response_async` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import create_honeypot_response_async` | 0.18.0 | 0.20.0 |
-| `FRAMEWORK_DECORATORS` | the table of decorators `vaccinate()` patches | `from agent_airlock.vaccine import FRAMEWORK_DECORATORS` | 0.18.0 | 0.20.0 |
-| `get_required_capabilities` | reads what `@requires` recorded on a tool | `from agent_airlock.capabilities import get_required_capabilities` | 0.18.0 | 0.20.0 |
-| `is_async_generator_function` | a probe the streaming wrapper uses to pick a wrapper | `from agent_airlock.streaming import is_async_generator_function` | 0.18.0 | 0.20.0 |
-| `is_generator_function` | a probe the streaming wrapper uses to pick a wrapper | `from agent_airlock.streaming import is_generator_function` | 0.18.0 | 0.20.0 |
-| `is_path_within_roots` | a path check `validate_path` runs | `from agent_airlock.filesystem import is_path_within_roots` | 0.18.0 | 0.20.0 |
-| `mode_from_strict_bool` | converts the deprecated `strict_mode` flag | `from agent_airlock.unknown_args import mode_from_strict_bool` | 0.18.0 | 0.20.0 |
-| `reset_all` | a test-isolation helper | `from agent_airlock.testing import reset_all` | 0.18.0 | 0.20.0 |
-| `reset_audit_logger` | a test-isolation helper | `from agent_airlock.testing import reset_audit_logger` | 0.18.0 | 0.20.0 |
-| `reset_circuit_breakers` | a test-isolation helper | `from agent_airlock.testing import reset_circuit_breakers` | 0.18.0 | 0.20.0 |
-| `reset_context` | context-variable plumbing behind `with AirlockContext(...)` | `from agent_airlock.context import reset_context` | 0.18.0 | 0.20.0 |
-| `reset_conversation_tracker` | a test-isolation helper | `from agent_airlock.conversation import reset_conversation_tracker` | 0.18.0 | 0.20.0 |
-| `reset_cost_tracker` | a test-isolation helper | `from agent_airlock.testing import reset_cost_tracker` | 0.18.0 | 0.20.0 |
-| `reset_ledger` | context-variable plumbing behind `handle_run()` | `from agent_airlock.handles import reset_ledger` | 0.18.0 | 0.20.0 |
-| `reset_network_interceptors` | a test-isolation helper | `from agent_airlock.testing import reset_network_interceptors` | 0.18.0 | 0.20.0 |
-| `reset_observability` | a test-isolation helper | `from agent_airlock.testing import reset_observability` | 0.18.0 | 0.20.0 |
-| `reset_sandbox_pool` | a test-isolation helper | `from agent_airlock.testing import reset_sandbox_pool` | 0.18.0 | 0.20.0 |
-| `set_current_context` | context-variable plumbing behind `with AirlockContext(...)` | `from agent_airlock.context import set_current_context` | 0.18.0 | 0.20.0 |
-| `should_soft_block` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import should_soft_block` | 0.18.0 | 0.20.0 |
-| `should_use_honeypot` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import should_use_honeypot` | 0.18.0 | 0.20.0 |
-| `StreamingState` | the streaming wrapper's per-stream state | `from agent_airlock.streaming import StreamingState` | 0.18.0 | 0.20.0 |
+| `bind_ledger` | context-variable plumbing behind `handle_run()` | `from agent_airlock.handles import bind_ledger` | 0.18.0 | 1.0.0 |
+| `capabilities_to_list` | formats capability flags for a refusal message | `from agent_airlock.capabilities import capabilities_to_list` | 0.18.0 | 1.0.0 |
+| `ContextExtractor` | how the decorator reads the context a host passed | `from agent_airlock.context import ContextExtractor` | 0.18.0 | 1.0.0 |
+| `create_context_from_args` | builds a context from a call's arguments | `from agent_airlock.context import create_context_from_args` | 0.18.0 | 1.0.0 |
+| `create_honeypot_response` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import create_honeypot_response` | 0.18.0 | 1.0.0 |
+| `create_honeypot_response_async` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import create_honeypot_response_async` | 0.18.0 | 1.0.0 |
+| `FRAMEWORK_DECORATORS` | the table of decorators `vaccinate()` patches | `from agent_airlock.vaccine import FRAMEWORK_DECORATORS` | 0.18.0 | 1.0.0 |
+| `get_required_capabilities` | reads what `@requires` recorded on a tool | `from agent_airlock.capabilities import get_required_capabilities` | 0.18.0 | 1.0.0 |
+| `is_async_generator_function` | a probe the streaming wrapper uses to pick a wrapper | `from agent_airlock.streaming import is_async_generator_function` | 0.18.0 | 1.0.0 |
+| `is_generator_function` | a probe the streaming wrapper uses to pick a wrapper | `from agent_airlock.streaming import is_generator_function` | 0.18.0 | 1.0.0 |
+| `is_path_within_roots` | a path check `validate_path` runs | `from agent_airlock.filesystem import is_path_within_roots` | 0.18.0 | 1.0.0 |
+| `mode_from_strict_bool` | converts the deprecated `strict_mode` flag | `from agent_airlock.unknown_args import mode_from_strict_bool` | 0.18.0 | 1.0.0 |
+| `reset_all` | a test-isolation helper | `from agent_airlock.testing import reset_all` | 0.18.0 | 1.0.0 |
+| `reset_audit_logger` | a test-isolation helper | `from agent_airlock.testing import reset_audit_logger` | 0.18.0 | 1.0.0 |
+| `reset_circuit_breakers` | a test-isolation helper | `from agent_airlock.testing import reset_circuit_breakers` | 0.18.0 | 1.0.0 |
+| `reset_context` | context-variable plumbing behind `with AirlockContext(...)` | `from agent_airlock.context import reset_context` | 0.18.0 | 1.0.0 |
+| `reset_conversation_tracker` | a test-isolation helper | `from agent_airlock.conversation import reset_conversation_tracker` | 0.18.0 | 1.0.0 |
+| `reset_cost_tracker` | a test-isolation helper | `from agent_airlock.testing import reset_cost_tracker` | 0.18.0 | 1.0.0 |
+| `reset_ledger` | context-variable plumbing behind `handle_run()` | `from agent_airlock.handles import reset_ledger` | 0.18.0 | 1.0.0 |
+| `reset_network_interceptors` | a test-isolation helper | `from agent_airlock.testing import reset_network_interceptors` | 0.18.0 | 1.0.0 |
+| `reset_observability` | a test-isolation helper | `from agent_airlock.testing import reset_observability` | 0.18.0 | 1.0.0 |
+| `reset_sandbox_pool` | a test-isolation helper | `from agent_airlock.testing import reset_sandbox_pool` | 0.18.0 | 1.0.0 |
+| `set_current_context` | context-variable plumbing behind `with AirlockContext(...)` | `from agent_airlock.context import set_current_context` | 0.18.0 | 1.0.0 |
+| `should_soft_block` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import should_soft_block` | 0.18.0 | 1.0.0 |
+| `should_use_honeypot` | how the decorator answers a refused call when a honeypot is configured | `from agent_airlock.honeypot import should_use_honeypot` | 0.18.0 | 1.0.0 |
+| `StreamingState` | the streaming wrapper's per-stream state | `from agent_airlock.streaming import StreamingState` | 0.18.0 | 1.0.0 |
 
 ## Package root, by defining module
 

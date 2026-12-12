@@ -37,7 +37,7 @@ def _refused(result: Any) -> bool:
 class TestAllowedRolesThroughAirlock:
     @pytest.fixture
     def delete(self) -> Any:
-        @Airlock(policy=SecurityPolicy(allowed_roles=["admin"]))
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]))
         def delete_records(ctx: Any, table: str) -> str:
             return f"deleted {table}"
 
@@ -59,7 +59,9 @@ class TestAllowedRolesThroughAirlock:
         async def delete_records(ctx: Any, table: str) -> str:
             return f"deleted {table}"
 
-        guarded: Any = Airlock(policy=SecurityPolicy(allowed_roles=["admin"]))(delete_records)
+        guarded: Any = Airlock(policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]))(
+            delete_records
+        )
 
         assert _refused(await guarded(_caller("a1", "guest"), table="users"))
         assert await guarded(_caller("a2", "admin"), table="users") == "deleted users"
@@ -67,7 +69,7 @@ class TestAllowedRolesThroughAirlock:
 
 class TestRequireAgentIdThroughAirlock:
     def test_an_identified_caller_runs(self) -> None:
-        @Airlock(policy=SecurityPolicy(require_agent_id=True))
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], require_agent_id=True))
         def read(ctx: Any, key: str) -> str:
             return f"read {key}"
 
@@ -87,7 +89,7 @@ class TestIdentitySetAroundTheCall:
 
     @pytest.fixture
     def export(self) -> Any:
-        @Airlock(policy=SecurityPolicy(allowed_roles=["admin"]))
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]))
         def export_report(name: str) -> str:
             return f"exported {name}"
 
@@ -103,7 +105,9 @@ class TestIdentitySetAroundTheCall:
         async def export_report(name: str) -> str:
             return f"exported {name}"
 
-        guarded: Any = Airlock(policy=SecurityPolicy(allowed_roles=["admin"]))(export_report)
+        guarded: Any = Airlock(policy=SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"]))(
+            export_report
+        )
 
         async with AirlockContext(agent_id="host-agent", roles=["admin"]):
             assert await guarded(name="q3") == "exported q3"
@@ -129,7 +133,7 @@ class TestIdentitySetAroundTheCall:
 
 class TestPolicyCheck:
     def test_allowed_roles_refuses_a_caller_with_no_identity(self) -> None:
-        policy = SecurityPolicy(allowed_roles=["admin"])
+        policy = SecurityPolicy(allowed_tools=["*"], allowed_roles=["admin"])
 
         with pytest.raises(PolicyViolation) as exc_info:
             policy.check("any_tool", agent=None)

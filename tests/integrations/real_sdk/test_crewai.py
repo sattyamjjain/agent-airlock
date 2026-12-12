@@ -64,7 +64,7 @@ class TestRealCrew:
     def test_a_wrong_type_never_reaches_the_tool(self) -> None:
         """CrewAI's own schema check refuses ``"many"`` before Airlock's (it raises);
         a value it coerces reaches Airlock as the coerced value."""
-        agent = _crew(SecurityPolicy())
+        agent = _crew(SecurityPolicy(allowed_tools=["*"]))
         with pytest.raises(Exception, match="limit"):
             agent.tools[0].run(city="Pune", limit="many")
         assert RAN == []

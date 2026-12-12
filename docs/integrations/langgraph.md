@@ -13,7 +13,7 @@ from agent_airlock.integrations.langgraph import (
 )
 from agent_airlock.policy import SecurityPolicy
 
-policy = SecurityPolicy(denied_tools=["drop_*"])
+policy = SecurityPolicy(allowed_tools=["*"], denied_tools=["drop_*"])
 node = ToolNode(
     tools,
     wrap_tool_call=airlock_wrap_tool_call(policy),
@@ -87,7 +87,7 @@ from agent_airlock.integrations.langgraph import InterruptApprovals, airlock_wra
 from agent_airlock.policy import SecurityPolicy
 
 ledger = SQLiteApprovalLedger("approvals.db")  # not the checkpoint store
-policy = SecurityPolicy(escalate_tools={"delete_file": "deletes a file"}, approval_ledger=ledger)
+policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"delete_file": "deletes a file"}, approval_ledger=ledger)
 approvals = InterruptApprovals(key, ledger)  # key: 16+ bytes, kept outside the checkpoints
 wrap = airlock_wrap_tool_call(policy, approvals=approvals)
 ```

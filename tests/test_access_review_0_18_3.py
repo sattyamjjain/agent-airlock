@@ -23,12 +23,14 @@ from typing import Any
 import pytest
 
 from agent_airlock import Airlock, AirlockConfig, AirlockContext, SecurityPolicy
+from agent_airlock import access_review as access_review_module
 from agent_airlock.access_review import (
     REVIEW_TOOL,
     SCHEMA,
     SCOPE_NOTE,
     Review,
     build_access_review,
+    granted_by,
     record_review,
     render_markdown,
 )
@@ -39,6 +41,7 @@ from agent_airlock.cli.quarantine import main as quarantine_main
 from agent_airlock.conformance.art12 import export_evidence_bundle
 from agent_airlock.conformance.decision_log import DecisionLog
 from agent_airlock.oversight import OversightRequest, OversightResponse, OversightVerdict
+from agent_airlock.policy import PERMISSIVE_POLICY, READ_ONLY_POLICY, STRICT_POLICY
 from agent_airlock.policy_file import load_policy_file
 
 _POLICY = """\
@@ -177,11 +180,13 @@ class TestGrantedAgainstUsed:
         # The call ran under another policy than the one reviewed.
         audit = tmp_path / "audit.jsonl"
 
-        @Airlock(config=AirlockConfig(audit_log_path=audit), policy=SecurityPolicy())
+        @Airlock(
+            config=AirlockConfig(audit_log_path=audit), policy=SecurityPolicy(allowed_tools=["*"])
+        )
         def wire_money() -> str:
             return "wired"
 
-        with AirlockContext(agent_id="a"), pytest.warns(FutureWarning):
+        with AirlockContext(agent_id="a"):
             wire_money()
         reviewed = SecurityPolicy(allowed_tools=["read_invoice"], default_deny=True)
         (entry,) = build_access_review(audit, policy=reviewed)["agents"]
@@ -191,9 +196,20 @@ class TestGrantedAgainstUsed:
         self, setup: tuple[Path, Path]
     ) -> None:
         _, audit = setup
-        report = build_access_review(audit, policy=SecurityPolicy())
+        report = build_access_review(audit, policy=SecurityPolicy(default_deny=False))
         assert report["policy"]["granted"]["every_tool_allowed"] is True
         assert _agent(report, "billing-bot")["unused_grants"] is None
+
+    def test_an_empty_allowlist_grants_nothing_so_every_use_is_outside_it(
+        self, setup: tuple[Path, Path]
+    ) -> None:
+        """0.20.0: ``SecurityPolicy()`` refuses every tool, so nothing it reviews was granted."""
+        _, audit = setup
+        report = build_access_review(audit, policy=SecurityPolicy())
+        assert report["policy"]["granted"]["every_tool_allowed"] is False
+        billing = _agent(report, "billing-bot")
+        assert billing["unused_grants"] == []
+        assert billing["used_not_granted"] == sorted(billing["used"])
 
     def test_without_a_policy_use_is_still_reported(self, setup: tuple[Path, Path]) -> None:
         _, audit = setup
@@ -626,3 +642,29 @@ class TestReviewFindings:
         )
         assert build_access_review(audit)["malformed_lines"] == 1
         assert summarize_audit_log(audit)["malformed_lines"] == 1
+
+
+class TestTheCatchAllGrantsEveryTool:
+    """0.20.0: ``every_tool_allowed`` reads a bare ``"*"`` as delegation does. ``STRICT_POLICY``
+    and ``PERMISSIVE_POLICY`` say ``["*"]`` since 0.20.0, and until this fix the review
+    stopped saying they allow every tool (True became False) and listed ``*`` as a grant."""
+
+    @pytest.mark.parametrize(
+        "policy",
+        [STRICT_POLICY, PERMISSIVE_POLICY, SecurityPolicy(default_deny=False)],
+        ids=["strict", "permissive", "default-deny-off"],
+    )
+    def test_a_catch_all_allows_every_tool(self, policy: SecurityPolicy) -> None:
+        assert granted_by(policy)["every_tool_allowed"] is True
+
+    @pytest.mark.parametrize(
+        "policy",
+        [SecurityPolicy(), SecurityPolicy(allowed_tools=["read_*"]), READ_ONLY_POLICY],
+        ids=["empty-deny", "listed", "read-only"],
+    )
+    def test_a_named_or_empty_allowlist_does_not(self, policy: SecurityPolicy) -> None:
+        assert granted_by(policy)["every_tool_allowed"] is False
+
+    def test_the_markdown_says_every_tool(self) -> None:
+        text = "\n".join(access_review_module._granted_lines(granted_by(STRICT_POLICY)))
+        assert "every tool (allowed_tools is ['*'], or empty with default_deny off)" in text

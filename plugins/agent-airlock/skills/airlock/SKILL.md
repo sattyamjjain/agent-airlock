@@ -52,7 +52,8 @@ def read_file(path: str) -> str:
         return handle.read()
 ```
 
-- Set `default_deny=True`. Without it an empty `allowed_tools` allows every tool.
+- Name the tools in `allowed_tools`. Since 0.20.0 an empty one refuses every tool
+  (`default_deny=True` is the default); `["*"]` allows every tool not denied.
 - `escalate_tools` plus an `approver` asks a human before a matching tool runs; the
   approval covers that call's exact arguments only.
 - Value checks are opt-in policy fields: `shell_command_policy=ShellCommandPolicy(...)` for

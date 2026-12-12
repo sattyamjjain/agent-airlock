@@ -68,7 +68,9 @@ order itself is on [call path](call-path.md).
 ## What CI does and does not prove
 
 - The E2B leg never runs in CI: no job installs `[sandbox]` or holds an E2B key, so
-  `tests/test_sandbox_integration.py` skips. Modal is tested only against a mock.
+  `tests/test_sandbox_integration.py` skips. Modal is tested only against a mock. Both are
+  stated as known limits in `docs/security/limits.md`
+  ([why](../decisions/2026-12-12-unverified-hosts-and-e2b-are-known-limits.md)).
 - Docker runs for real in the required `docker-sandbox` job, against an image built from the
   root `Dockerfile`. That image exists only for this job: cloudpickle sends the test helpers
   by reference, so the image needs the package, `pytest` and the `tests` package baked in,
@@ -121,8 +123,9 @@ the site directories once per process, on the first guarded call with it on.
 - An allowlist entry pins a hook file's bytes, not the modules its `import` lines load.
   Allowlist a `.pth` only when you also trust what it imports.
 - **Still findings, by design:** coverage's `a1_coverage.pth` (every CI that uses
-  pytest-cov), legacy `*-nspkg.pth` and `coloredlogs.pth`. Recognizers for them were offered
-  on 18 Nov and not built (see open questions).
+  pytest-cov), legacy `*-nspkg.pth` and `coloredlogs.pth`. On 2026-12-12 Sattyam approved
+  recognizers; reviews of the first build showed the nspkg and coloredlogs ones could pass
+  another wheel's code as benign, so only the coverage recognizer is planned, for 0.20.1.
 - Cost, once per process: about 5 ms in a fresh venv; 86 ms warm and 255 ms cold in an
   Anaconda base with 1,072 packages. `airlock serve` runs the walk before it prints
   "listening" (`DecisionEngine.warm()`, 0.18.1), so no call pays it.

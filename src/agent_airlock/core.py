@@ -103,7 +103,18 @@ from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
 from ._sandbox_errors import SandboxUnavailableError as SandboxUnavailableError
 from .approvals import args_digest, unserializable_arguments
-from .audit import AuditLogger, _safe_repr, masked_for_log
+from .audit import (
+    AuditLogger,
+    _CallSecrets,
+    _safe_repr,
+    call_known_secrets,
+    current_call_secrets,
+    known_secrets_scope,
+    masked_exception,
+    masked_for_log,
+    masked_known_names,
+    reentered_known_secrets,
+)
 from .capabilities import (
     Capability,
     CapabilityDeniedError,
@@ -157,7 +168,6 @@ from .policy import (
 )
 from .roles import names_with, role_for, roles_of
 from .sanitizer import (
-    _config_known_secrets,
     _rebuild_like,
     sanitize_output,
     sanitize_structured_report,
@@ -1212,7 +1222,7 @@ def _sanitize_tool_output(
         "pii_locales": config.pii_locales or None,
         "strip_hidden_html": config.strip_hidden_html,
     }
-    known = _config_known_secrets(config)
+    known = call_known_secrets(config)
     if known is not None:
         options["known_secrets"] = known
     if isinstance(result, str):
@@ -1485,8 +1495,13 @@ class _ResultRefused(Exception):  # noqa: N818 - private control flow, not an er
 
 
 @contextlib.contextmanager
-def _call_scope(config: AirlockConfig, context: AirlockContext[Any] | None) -> Iterator[None]:
-    """The call's context and network airgap, which the tool's body runs inside.
+def _call_scope(
+    config: AirlockConfig,
+    context: AirlockContext[Any] | None,
+    secrets: _CallSecrets | None = None,
+) -> Iterator[None]:
+    """The call's context and network airgap, which the tool's body runs inside, and, for a
+    deferred result's step, the call's known secrets (``secrets``, 0.20.0).
 
     The airgap is entered whenever ``network_policy`` is set. Until 0.10.28 it was entered
     only when the policy disallowed egress, so a host or port allowlist, or ``block_dns``,
@@ -1494,11 +1509,12 @@ def _call_scope(config: AirlockConfig, context: AirlockContext[Any] | None) -> I
     """
     token = set_current_context(context) if context is not None else None
     try:
-        if config.network_policy is not None:
-            with network_airgap(config.network_policy):
+        with reentered_known_secrets(secrets):
+            if config.network_policy is not None:
+                with network_airgap(config.network_policy):
+                    yield
+            else:
                 yield
-        else:
-            yield
     finally:
         if token is not None:
             reset_context(token)
@@ -1541,14 +1557,20 @@ def _refusal_reason(error: BaseException) -> BlockReason | None:
     return None
 
 
-def _report_refusal(on_refusal: _RefusalReporter | None, error: Exception) -> None:
-    """Hand ``error`` to ``on_refusal``. Never raises, so the error itself propagates."""
+def _report_refusal(
+    on_refusal: _RefusalReporter | None,
+    error: Exception,
+    secrets: _CallSecrets | None = None,
+) -> None:
+    """Hand ``error`` to ``on_refusal``, with the call's known secrets re-entered (0.20.0).
+    Never raises, so the error itself propagates."""
     if on_refusal is None:
         return
     try:
-        on_refusal(error)
+        with reentered_known_secrets(secrets):
+            on_refusal(error)
     except Exception as e:  # the refusal still reaches the consumer
-        logger.error("deferred_refusal_audit_failed", error=str(e))
+        logger.error("deferred_refusal_audit_failed", error=masked_for_log(str(e)))
 
 
 def _is_resource_handle(value: Any) -> bool:
@@ -1578,18 +1600,21 @@ def _guard_deferred(
     iterator that is also a context manager, whose lifecycle stays the caller's, nor an
     asyncio Task or Future, which runs on the loop whether or not it is awaited.
     """
+    # 0.20.0: the call's known secrets, captured now, while the call's scope is open, and
+    # re-entered for every step, report and sanitized value of the deferred result.
+    secrets = current_call_secrets()
     if inspect.isgenerator(result):
-        return _guard_stream(result, config, func_name, context, on_refusal)
+        return _guard_stream(result, config, func_name, context, on_refusal, secrets)
     if inspect.isasyncgen(result):
-        return _guard_async_stream(result, config, func_name, context, on_refusal)
+        return _guard_async_stream(result, config, func_name, context, on_refusal, secrets)
     if inspect.iscoroutine(result):
-        return _guard_coroutine(result, config, func_name, context, on_refusal)
+        return _guard_coroutine(result, config, func_name, context, on_refusal, secrets)
     if _is_resource_handle(result):
         return None
     if isinstance(result, Iterator):
-        return _guard_iterator(result, config, func_name, context, on_refusal)
+        return _guard_iterator(result, config, func_name, context, on_refusal, secrets)
     if isinstance(result, AsyncIterator):
-        return _guard_async_iterator(result, config, func_name, context, on_refusal)
+        return _guard_async_iterator(result, config, func_name, context, on_refusal, secrets)
     return None
 
 
@@ -1780,21 +1805,24 @@ def _sanitize_stream_item(
     func_name: str,
     context: AirlockContext[Any] | None = None,
     on_refusal: _RefusalReporter | None = None,
+    secrets: _CallSecrets | None = None,
 ) -> Any:
-    """One value a deferred result produced, guarded and sanitized as a returned value.
+    """One value a deferred result produced, guarded and sanitized as a returned value,
+    with the call's known secrets re-entered (0.20.0).
 
     A value that cannot be read is refused: ``OutputUnreadableError`` reaches the consumer
     after ``on_refusal`` has audited it.
     """
     try:
-        value = _guard_result(item, config, func_name, context, on_refusal)[0]
+        with reentered_known_secrets(secrets):
+            value = _guard_result(item, config, func_name, context, on_refusal)[0]
         policy = config.output_policy
         problem = policy.problem(value, None) if policy is not None else None
         if problem is not None:  # 0.17.0: each streamed value meets the output policy
             raise OutputPolicyError(func_name, problem)
         return value
     except (OutputUnreadableError, ToolOutputTrustError, OutputPolicyError) as error:
-        _report_refusal(on_refusal, error)
+        _report_refusal(on_refusal, error, secrets)
         raise
 
 
@@ -1804,6 +1832,7 @@ def _guard_stream(
     func_name: str,
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
+    secrets: _CallSecrets | None = None,
 ) -> Generator[Any, Any, Any]:
     """Run a generator tool's body under the call's guards, one step at a time.
 
@@ -1821,17 +1850,19 @@ def _guard_stream(
         sent: Any = None
         while True:
             try:
-                with _call_scope(config, context):
+                with _call_scope(config, context, secrets):
                     try:
                         item = stream.send(sent)
                     except StopIteration as stop:
                         return stop.value
             except Exception as error:
-                _report_refusal(on_refusal, error)
+                _report_refusal(on_refusal, error, secrets)
                 raise
-            sent = yield _sanitize_stream_item(item, config, func_name, context, on_refusal)
+            sent = yield _sanitize_stream_item(
+                item, config, func_name, context, on_refusal, secrets
+            )
     finally:
-        with _call_scope(config, context):
+        with _call_scope(config, context, secrets):
             stream.close()
 
 
@@ -1841,23 +1872,26 @@ async def _guard_async_stream(
     func_name: str,
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
+    secrets: _CallSecrets | None = None,
 ) -> AsyncGenerator[Any, Any]:
     """The async-generator form of ``_guard_stream``."""
     try:
         sent: Any = None
         while True:
             try:
-                with _call_scope(config, context):
+                with _call_scope(config, context, secrets):
                     try:
                         item = await stream.asend(sent)
                     except StopAsyncIteration:
                         return
             except Exception as error:
-                _report_refusal(on_refusal, error)
+                _report_refusal(on_refusal, error, secrets)
                 raise
-            sent = yield _sanitize_stream_item(item, config, func_name, context, on_refusal)
+            sent = yield _sanitize_stream_item(
+                item, config, func_name, context, on_refusal, secrets
+            )
     finally:
-        with _call_scope(config, context):
+        with _call_scope(config, context, secrets):
             await stream.aclose()
 
 
@@ -1867,15 +1901,16 @@ async def _guard_coroutine(
     func_name: str,
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
+    secrets: _CallSecrets | None = None,
 ) -> Any:
     """Await a coroutine a tool returned under the call's guards, and sanitize its value."""
     try:
-        with _call_scope(config, context):
+        with _call_scope(config, context, secrets):
             value = await coroutine
     except Exception as error:
-        _report_refusal(on_refusal, error)
+        _report_refusal(on_refusal, error, secrets)
         raise
-    return _sanitize_stream_item(value, config, func_name, context, on_refusal)
+    return _sanitize_stream_item(value, config, func_name, context, on_refusal, secrets)
 
 
 def _guard_iterator(
@@ -1884,6 +1919,7 @@ def _guard_iterator(
     func_name: str,
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
+    secrets: _CallSecrets | None = None,
 ) -> Generator[Any, None, None]:
     """Step a lazy iterator a tool returned under the call's guards, one item at a time.
 
@@ -1892,19 +1928,19 @@ def _guard_iterator(
     try:
         while True:
             try:
-                with _call_scope(config, context):
+                with _call_scope(config, context, secrets):
                     try:
                         item = next(iterator)
                     except StopIteration:
                         return
             except Exception as error:
-                _report_refusal(on_refusal, error)
+                _report_refusal(on_refusal, error, secrets)
                 raise
-            yield _sanitize_stream_item(item, config, func_name, context, on_refusal)
+            yield _sanitize_stream_item(item, config, func_name, context, on_refusal, secrets)
     finally:
         close = getattr(iterator, "close", None)
         if callable(close):
-            with _call_scope(config, context):
+            with _call_scope(config, context, secrets):
                 close()
 
 
@@ -1914,24 +1950,25 @@ async def _guard_async_iterator(
     func_name: str,
     context: AirlockContext[Any] | None,
     on_refusal: _RefusalReporter | None = None,
+    secrets: _CallSecrets | None = None,
 ) -> AsyncGenerator[Any, None]:
     """The async form of ``_guard_iterator``; ``aclose`` is called when the guard closes."""
     try:
         while True:
             try:
-                with _call_scope(config, context):
+                with _call_scope(config, context, secrets):
                     try:
                         item = await iterator.__anext__()
                     except StopAsyncIteration:
                         return
             except Exception as error:
-                _report_refusal(on_refusal, error)
+                _report_refusal(on_refusal, error, secrets)
                 raise
-            yield _sanitize_stream_item(item, config, func_name, context, on_refusal)
+            yield _sanitize_stream_item(item, config, func_name, context, on_refusal, secrets)
     finally:
         aclose = getattr(iterator, "aclose", None)
         if callable(aclose):
-            with _call_scope(config, context):
+            with _call_scope(config, context, secrets):
                 closing = aclose()
                 if inspect.isawaitable(closing):
                     await closing
@@ -2578,7 +2615,7 @@ class Airlock:
                 "airlock_intercept",
                 function=func_name,
                 args_count=len(args),
-                kwargs_keys=_filter_sensitive_keys(list(kwargs.keys())),
+                kwargs_keys=masked_known_names(_filter_sensitive_keys(list(kwargs.keys()))),
                 is_async=is_async,
                 agent_id=context.agent_id,
                 session_id=context.session_id,
@@ -3088,15 +3125,20 @@ class Airlock:
                 )
                 return response
 
+            call_secrets = current_call_secrets()
+
             def _audit_deferred_refusal(error: Exception) -> None:
                 """Record a refusal a deferred result raised after the call returned.
 
                 It reaches the consumer as the exception, mid-stream; until 0.10.28 it left
-                no audit record of the block, only the call's own (not blocked) one.
+                no audit record of the block, only the call's own (not blocked) one. The
+                record masks the call's known secrets, re-entered: the call's own scope has
+                closed by then (0.20.0).
                 """
                 reason = _refusal_reason(error)
                 if reason is not None:
-                    _refuse_after_run(error, reason)
+                    with reentered_known_secrets(call_secrets):
+                        _refuse_after_run(error, reason)
 
             # A deferred result (a generator, a coroutine, a lazy iterator), or one held in
             # a returned container, runs after this call returns, so its values are guarded
@@ -3333,7 +3375,8 @@ class Airlock:
                 # The sandbox failed, not the tool: E2B was missing, no sandbox could be
                 # created, or no result came back. Until 0.10.17 this got the generic
                 # answer below, tagged validation_error.
-                logger.error("sandbox_failed", function=func_name, error=str(error))
+                # 0.20.0: masked; the sandbox's error can quote the tool's own message.
+                logger.error("sandbox_failed", function=func_name, **masked_exception(error))
                 response = AirlockResponse.blocked_response(
                     reason=BlockReason.SANDBOX_ERROR,
                     error=f"AIRLOCK_BLOCK: '{func_name}' could not run in its sandbox",
@@ -3344,7 +3387,9 @@ class Airlock:
                     ],
                 )
             else:
-                logger.exception("unexpected_error", function=func_name, error=str(error))
+                # 0.20.0: masked, without logger.exception, whose traceback a host's renderer
+                # may print with every frame's locals (this wrapper's kwargs included).
+                logger.error("unexpected_error", function=func_name, **masked_exception(error))
                 response = AirlockResponse.blocked_response(
                     reason=BlockReason.VALIDATION_ERROR,
                     error=f"AIRLOCK_BLOCK: Unexpected error in '{func_name}'",
@@ -3607,7 +3652,7 @@ class Airlock:
 
             @functools.wraps(func)
             async def async_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
-                with _identity_scope():
+                with _identity_scope(), known_secrets_scope(self.config):
                     if not traced:
                         if not _telemetry.active():
                             return await _async_call(*args, **kwargs)
@@ -3827,7 +3872,7 @@ class Airlock:
 
             @functools.wraps(func)
             def sync_wrapper(*args: P.args, **kwargs: P.kwargs) -> R | dict[str, Any]:
-                with _identity_scope():
+                with _identity_scope(), known_secrets_scope(self.config):
                     if not traced:
                         if not _telemetry.active():
                             return _sync_call(*args, **kwargs)
@@ -5098,7 +5143,7 @@ class Airlock:
                     logger.warning(
                         "path_validation_failed",
                         function=func_name,
-                        argument=item.path,
+                        argument=masked_for_log(item.path),
                         path=masked_for_log(e.path),
                         violation_type=e.violation_type,
                     )
@@ -5111,7 +5156,7 @@ class Airlock:
             logger.warning(
                 "path_validation_failed",
                 function=func_name,
-                argument=e.path,
+                argument=masked_for_log(e.path),
                 violation_type="uninspectable_argument",
             )
             return self._refuse_path(
@@ -6117,7 +6162,7 @@ class Airlock:
                     logger.warning(
                         "endpoint_policy_violation",
                         function=func_name,
-                        argument=item.path,
+                        argument=masked_for_log(item.path),
                         url=masked_for_log(url),
                         reason=reason,
                     )
@@ -6134,7 +6179,7 @@ class Airlock:
             logger.warning(
                 "endpoint_policy_violation",
                 function=func_name,
-                argument=e.path,
+                argument=masked_for_log(e.path),
                 reason="uninspectable_argument",
             )
             # Until 0.10.26 this went through ``handle_endpoint_violation`` with the
@@ -6464,7 +6509,7 @@ class Airlock:
         try:
             callback(*args, **kwargs)
         except Exception as e:
-            logger.warning("callback_error", callback=callback_name, error=str(e))
+            logger.warning("callback_error", callback=callback_name, **masked_exception(e))
 
     def _drive_held(self, steps: Generator[_ApprovalAsk, _ApproverOutcome, _T]) -> _T:
         """:func:`_drive` with the gates' ``on_blocked`` calls held until it ends."""
@@ -6577,7 +6622,8 @@ class Airlock:
             "airlock_blocked",
             function=func_name,
             reason=response.block_reason.value if response.block_reason else "unknown",
-            error=response.error,
+            # 0.20.0: a refusal can quote an argument (a refused path); masked like a preview.
+            error=masked_for_log(response.error, limit=1000) if response.error else response.error,
             elapsed_ms=round(elapsed * 1000, 2),
         )
 

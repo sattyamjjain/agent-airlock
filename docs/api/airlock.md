@@ -78,6 +78,7 @@ def my_tool(x: int) -> int:
 from agent_airlock import Airlock, SecurityPolicy
 
 policy = SecurityPolicy(
+    allowed_tools=["*"],
     rate_limits={"*": "100/hour"},
 )
 
@@ -94,8 +95,8 @@ from agent_airlock import Airlock, SecurityPolicy, AirlockContext
 def resolve_policy(ctx: AirlockContext) -> SecurityPolicy:
     """Resolve policy based on context."""
     if ctx.workspace_id == "enterprise":
-        return SecurityPolicy(rate_limits={"*": "10000/hour"})
-    return SecurityPolicy(rate_limits={"*": "100/hour"})
+        return SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "10000/hour"})
+    return SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "100/hour"})
 
 @Airlock(policy=resolve_policy)
 def my_tool(x: int) -> int:

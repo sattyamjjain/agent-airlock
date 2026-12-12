@@ -132,8 +132,8 @@ would accept this project. Recorded so the next read does not re-add them.
 1. ✅ Benchmark asset exists (`BENCHMARK.md`, reproducible).
 2. ⬜ **These list submissions** (evergreen; this file). Targets verified and entries
    written 2026-09-15; four PRs remain to be opened by hand.
-3. ⬜ Blog post on your domain + dev.to (the long version in `show-hn-tool-call-validation.md`).
-4. ⬜ Show HN + r/LocalLLaMA + r/Python (the spike; lead with the benchmark).
+3. ✗ Blog post on your domain + dev.to (dropped 2026-12-10; the draft was removed 2026-12-12).
+4. ✗ Show HN + r/LocalLLaMA + r/Python (dropped 2026-12-10).
 5. ⬜ Conference CFPs (BSides / PyCon / Arsenal), a credential you cite forever.
 
 Lead every one of these with the benchmark, not the tool.

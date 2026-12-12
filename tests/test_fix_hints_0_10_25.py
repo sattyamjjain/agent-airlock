@@ -327,7 +327,9 @@ class TestCapabilityDenied:
         assert result["metadata"]["missing_capabilities"] == ["NETWORK_ARBITRARY"]
 
     def test_a_policy_level_capability_policy_refuses_the_same_way(self) -> None:
-        policy = SecurityPolicy(capability_policy=CapabilityPolicy(denied=Capability.DATA_SECRETS))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.DATA_SECRETS)
+        )
 
         @Airlock(policy=policy)
         @requires(Capability.DATA_SECRETS)
@@ -564,7 +566,7 @@ class TestPolicyDenialHidesGlob:
         start = datetime.now() + timedelta(hours=12)
         window = f"{start:%H:%M}-{start + timedelta(minutes=1):%H:%M}"
 
-        @Airlock(policy=SecurityPolicy(time_restrictions={"dep*": window}))
+        @Airlock(policy=SecurityPolicy(allowed_tools=["*"], time_restrictions={"dep*": window}))
         def deploy(target: str) -> str:
             return "ran"
 
@@ -694,7 +696,7 @@ def _tool_not_allowed(env: _Env) -> Any:
 
 
 def _rate_limited(env: _Env) -> Any:
-    @Airlock(policy=SecurityPolicy(rate_limits={"tool": "1/hour"}))
+    @Airlock(policy=SecurityPolicy(allowed_tools=["*"], rate_limits={"tool": "1/hour"}))
     def tool() -> str:
         return "ran"
 
@@ -789,6 +791,7 @@ def _escalation(verdict: OversightVerdict | None) -> Callable[[_Env], Any]:
 
     def make(env: _Env) -> Any:
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             escalate_tools={"tool": "needs a human"},
             approver=approver if verdict is not None else None,
         )
@@ -808,7 +811,11 @@ def _escalation_unreadable(env: _Env) -> Any:
     def approver(request: OversightRequest) -> OversightResponse:
         return OversightResponse(request_id=request.request_id, verdict="grant")  # type: ignore[arg-type]
 
-    @Airlock(policy=SecurityPolicy(escalate_tools={"tool": "needs a human"}, approver=approver))
+    @Airlock(
+        policy=SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"tool": "needs a human"}, approver=approver
+        )
+    )
     def tool() -> str:
         return "ran"
 
@@ -820,7 +827,7 @@ def _effect_status_unknown(env: _Env) -> Any:
     from agent_airlock.context import AirlockContext
     from agent_airlock.effect_guard import EffectGuard
 
-    @Airlock(policy=SecurityPolicy(effect_guard=EffectGuard()))
+    @Airlock(policy=SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard()))
     def tool() -> str:
         raise TimeoutError("the response never came back")
 
@@ -833,7 +840,9 @@ def _argument_secret(env: _Env) -> Any:
     """A memory write whose argument carries a credential."""
     from agent_airlock.argument_secret_guard import ArgumentSecretGuard
 
-    @Airlock(policy=SecurityPolicy(argument_secret_guard=ArgumentSecretGuard()))
+    @Airlock(
+        policy=SecurityPolicy(allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard())
+    )
     def tool(fact: str) -> str:
         return "ran"
 
@@ -893,7 +902,11 @@ def _startup_hook(env: _Env) -> Any:
 
 
 def _tool_arg_sink(env: _Env) -> Any:
-    @Airlock(policy=SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"repo"})))
+    @Airlock(
+        policy=SecurityPolicy(
+            allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"repo"})
+        )
+    )
     def tool(repo: str) -> str:
         return "ran"
 
@@ -903,7 +916,7 @@ def _tool_arg_sink(env: _Env) -> Any:
 def _guard_denied(env: _Env) -> Any:
     from agent_airlock.mcp_spec.eval_rce_guard import EvalRCEGuard
 
-    @Airlock(policy=SecurityPolicy(guards=(EvalRCEGuard(),)))
+    @Airlock(policy=SecurityPolicy(allowed_tools=["*"], guards=(EvalRCEGuard(),)))
     def tool(code: str) -> str:
         return "ran"
 
@@ -911,7 +924,7 @@ def _guard_denied(env: _Env) -> Any:
 
 
 def _amplification_unconfigured(env: _Env) -> Any:
-    @Airlock(policy=SecurityPolicy(amplification_budget=AmplificationBudget()))
+    @Airlock(policy=SecurityPolicy(allowed_tools=["*"], amplification_budget=AmplificationBudget()))
     def tool() -> str:
         return "ran"
 

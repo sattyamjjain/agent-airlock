@@ -1,7 +1,7 @@
 """0.19.0: one resolver for the OpenAI Agents SDK, refusing openai-agents 1.x.
 
-openai-agents 1.0 moved the SDK from ``agents`` to ``openai_agents`` (the 0.x API under
-``openai_agents.classic``). Both adapters, ``openai_agents`` and ``openai_guardrails``,
+openai-agents 1.x (in alpha on GitHub, not on PyPI, as of 2026-12-12) moves the SDK from
+``agents`` to ``openai_agents`` (the 0.x API under ``openai_agents.classic``). Both adapters, ``openai_agents`` and ``openai_guardrails``,
 read the SDK through ``integrations/_agents_sdk.py``, which refuses an installed 1.x,
 pre-releases included, before it imports anything. The ``[openai-agents]`` extra pins
 ``>=0.24.0,<1.0``.

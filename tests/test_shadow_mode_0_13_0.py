@@ -127,7 +127,9 @@ class TestShadowedRefusals:
 
     def test_a_rate_limit_is_shadowed(self, tmp_path: Path) -> None:
         audit = tmp_path / "audit.jsonl"
-        policy = SecurityPolicy(rate_limits={"run_sql": "1/hour"}, enforcement="shadow")
+        policy = SecurityPolicy(
+            allowed_tools=["*"], rate_limits={"run_sql": "1/hour"}, enforcement="shadow"
+        )
         tool = _tool(policy, AirlockConfig(audit_log_path=audit))
         assert (tool(sql="a"), tool(sql="b")) == ("ran", "ran")
         assert _records(audit)[1]["shadow_refusals"][0]["block_reason"] == "rate_limit"
@@ -166,7 +168,10 @@ class TestNeverShadowed:
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.DENY)
 
         policy = SecurityPolicy(
-            escalate_tools={"run_sql": "needs review"}, approver=deny, enforcement="shadow"
+            allowed_tools=["*"],
+            escalate_tools={"run_sql": "needs review"},
+            approver=deny,
+            enforcement="shadow",
         )
         refusal = _tool(policy, AirlockConfig(enable_audit_log=False))(sql="x")
         assert refusal["block_reason"] == "escalation_denied"
@@ -176,12 +181,12 @@ class TestNeverShadowed:
             def check_call(self, call: GuardCall) -> GuardResult:
                 raise RuntimeError("bug")
 
-        policy = SecurityPolicy(guards=(Broken(),), enforcement="shadow")
+        policy = SecurityPolicy(allowed_tools=["*"], guards=(Broken(),), enforcement="shadow")
         refusal = _tool(policy, AirlockConfig(enable_audit_log=False))(sql="x")
         assert refusal["block_reason"] == "policy_indeterminate"
 
     def test_a_validation_error_refuses(self) -> None:
-        policy = SecurityPolicy(enforcement="shadow")
+        policy = SecurityPolicy(allowed_tools=["*"], enforcement="shadow")
 
         @Airlock(policy=policy, config=AirlockConfig(enable_audit_log=False))
         def count(n: int) -> int:
@@ -195,7 +200,9 @@ class TestBindingLevelShadow:
 
     def test_a_shadow_binding_records(self, tmp_path: Path) -> None:
         audit = tmp_path / "audit.jsonl"
-        policy = SecurityPolicy(guards=(GuardBinding(NoDrop(), id="no_drop", mode="shadow"),))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], guards=(GuardBinding(NoDrop(), id="no_drop", mode="shadow"),)
+        )
         assert _tool(policy, AirlockConfig(audit_log_path=audit))(sql="DROP t") == "ran"
         (entry,) = _records(audit)[0]["shadow_refusals"]
         assert (entry["layer"], entry["rule_id"]) == ("2.78:guards", "no_drop:no_drop")
@@ -206,7 +213,9 @@ class TestBindingLevelShadow:
                 raise RuntimeError("bug")
 
         audit = tmp_path / "audit.jsonl"
-        policy = SecurityPolicy(guards=(GuardBinding(Broken(), id="b", mode="shadow"),))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], guards=(GuardBinding(Broken(), id="b", mode="shadow"),)
+        )
         assert _tool(policy, AirlockConfig(audit_log_path=audit))(sql="x") == "ran"
         (entry,) = _records(audit)[0]["shadow_refusals"]
         assert entry["block_reason"] == "policy_indeterminate"
@@ -215,7 +224,7 @@ class TestBindingLevelShadow:
     def test_a_warn_mode_sink_guard_records(self, tmp_path: Path) -> None:
         audit = tmp_path / "audit.jsonl"
         guard = ToolArgSinkGuard(shell_args=frozenset({"sql"}), mode="warn")
-        policy = SecurityPolicy(tool_arg_sink_guard=guard)
+        policy = SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard)
         assert _tool(policy, AirlockConfig(audit_log_path=audit))(sql="x; id") == "ran"
         (entry,) = _records(audit)[0]["shadow_refusals"]
         assert (entry["layer"], entry["block_reason"]) == ("2.75:tool_arg_sinks", "tool_arg_sink")

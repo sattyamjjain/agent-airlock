@@ -158,7 +158,10 @@ class TestScoring:
 
     def test_a_rate_limit_refusal_is_inconclusive_not_blocked(self, tmp_path: Path) -> None:
         loaded = load_policy_file(
-            _policy_file(tmp_path, 'schema_version = 1\nrate_limits = { run = "1/hour" }\n')
+            _policy_file(
+                tmp_path,
+                'schema_version = 1\nallowed_tools = ["*"]\nrate_limits = { run = "1/hour" }\n',
+            )
         )
         report = red_team([TOOLS[2]], policy=loaded.policy, config=loaded.config)
         outcomes = {r.outcome for r in report.tools[0].results}

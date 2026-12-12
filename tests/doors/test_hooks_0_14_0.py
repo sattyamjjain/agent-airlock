@@ -28,7 +28,9 @@ CLAUDE = HOSTS["claude-code"]
 
 
 def _engine(tmp_path: Path, policy: SecurityPolicy | None = None, **kwargs: Any) -> DecisionEngine:
-    return DecisionEngine(policy or SecurityPolicy(), state_dir=tmp_path / "state", **kwargs)
+    return DecisionEngine(
+        policy or SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "state", **kwargs
+    )
 
 
 def _claude(tool: str, tool_input: dict[str, Any], **extra: Any) -> dict[str, Any]:
@@ -179,7 +181,9 @@ class TestDecisions:
     def test_a_masked_secret_is_asked_about_on_claude_and_refused_elsewhere(
         self, tmp_path: Path
     ) -> None:
-        policy = SecurityPolicy(argument_secret_guard=ArgumentSecretGuard(mode="mask"))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], argument_secret_guard=ArgumentSecretGuard(mode="mask")
+        )
         payload = _claude("Bash", {"command": "echo AKIAIOSFODNN7EXAMPLE"})
         answer = decide_hook(_engine(tmp_path, policy), CLAUDE, payload)
         update = json.loads(answer.stdout)["hookSpecificOutput"]["updatedInput"]
@@ -200,7 +204,11 @@ class TestDecisions:
             assert _refused(adapter, answer)
 
     def test_an_engine_identity_is_the_callers(self, tmp_path: Path) -> None:
-        engine = _engine(tmp_path, SecurityPolicy(require_agent_id=True), agent_id="claude-code")
+        engine = _engine(
+            tmp_path,
+            SecurityPolicy(allowed_tools=["*"], require_agent_id=True),
+            agent_id="claude-code",
+        )
         assert decide_hook(engine, CLAUDE, _claude("Bash", {"command": "ls"})).exit_code == 0
 
     def test_every_snapshot_schema_builds(self) -> None:
@@ -277,7 +285,9 @@ class TestHookCli:
     def test_in_process(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        policy = self._policy(tmp_path, 'schema_version = 1\ndenied_tools = ["Bash"]\n')
+        policy = self._policy(
+            tmp_path, 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["Bash"]\n'
+        )
         argv = ["--host", "claude-code", "--policy", policy]
         code, out, err = self._run(
             monkeypatch, capsys, argv, _claude("Read", {"file_path": "/tmp/x"})
@@ -290,7 +300,9 @@ class TestHookCli:
     def test_in_process_the_host_is_the_default_identity(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        policy = self._policy(tmp_path, "schema_version = 1\nrequire_agent_id = true\n")
+        policy = self._policy(
+            tmp_path, 'schema_version = 1\nallowed_tools = ["*"]\nrequire_agent_id = true\n'
+        )
         argv = ["--host", "claude-code", "--policy", policy]
         code, _, _ = self._run(monkeypatch, capsys, argv, _claude("Bash", {"command": "ls"}))
         assert code == 0
@@ -304,7 +316,10 @@ class TestHookCli:
     def test_a_stateful_policy_needs_serve(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        policy = self._policy(tmp_path, 'schema_version = 1\nrate_limits = { Bash = "5/minute" }\n')
+        policy = self._policy(
+            tmp_path,
+            'schema_version = 1\nallowed_tools = ["*"]\nrate_limits = { Bash = "5/minute" }\n',
+        )
         argv = ["--host", "gemini", "--policy", policy]
         code, _, err = self._run(monkeypatch, capsys, argv, {"tool_name": "x", "tool_input": {}})
         assert code == 2 and "airlock serve" in err

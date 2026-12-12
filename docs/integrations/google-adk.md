@@ -121,9 +121,11 @@ A full runnable script, which needs no API key and no network, is
 ## Run lifecycle plugin
 
 The adapter guards each tool call; `AirlockAdkPlugin` sees the run around them. Add it to
-the runner beside the wrapped agent:
+the app beside the wrapped agent (`Runner(plugins=[...])` also takes it, but google-adk 2.16.1
+deprecates that argument):
 
 ```python
+from google.adk.apps import App
 from google.adk.runners import Runner
 
 from agent_airlock.amplification import AmplificationBudget
@@ -131,14 +133,10 @@ from agent_airlock.integrations.google_adk import wrap_agent
 from agent_airlock.integrations.google_adk_plugin import AirlockAdkPlugin
 from agent_airlock.policy import SecurityPolicy
 
-policy = SecurityPolicy(amplification_budget=AmplificationBudget(max_calls_per_run=40))
+policy = SecurityPolicy(allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=40))
 wrap_agent(agent, policy=policy)
-runner = Runner(
-    app_name="support",
-    agent=agent,
-    session_service=session_service,
-    plugins=[AirlockAdkPlugin(policy)],
-)
+app = App(name="support", root_agent=agent, plugins=[AirlockAdkPlugin(policy)])
+runner = Runner(app=app, session_service=session_service)
 ```
 
 - **Each invocation is one Airlock run.** When nothing around the run names a
@@ -184,6 +182,14 @@ Two further boundaries worth naming:
 - The adapter guards the **tool-call argument boundary**. It does not
   intercept ADK's `before_tool_callback` / `after_tool_callback`, and it
   does not inspect model output.
+- **ADK drops a ghost argument first.** `FunctionTool` passes the callable
+  only the arguments it declares, so a key the model invented never reaches
+  Airlock: it is dropped, not refused, and no audit record names it, even with
+  `AIRLOCK_UNKNOWN_ARGS=block`. A wrong-typed value does reach Airlock (ADK's
+  own argument validation is an experimental flag, off by default) and is
+  refused as `validation_error`. The adapter builds `Airlock(policy=...)` with
+  the default configuration, so `AIRLOCK_UNKNOWN_ARGS` applies only when it is
+  set before the process imports `agent_airlock`.
 - ADK is not imported at module load, so `import agent_airlock` stays
   clean without the extra. Passing a stub agent (any object with a
   `tools` list) works with no ADK installed — that is the test seam.
@@ -208,6 +214,14 @@ The last one is the claim that matters to a user, and it is pinned by
 `TestAgainstRealAdk` in
 `tests/integrations/test_google_adk_adapter.py`, which runs wherever the
 extra is installed and skips where it is not.
+
+`tests/integrations/real_sdk/test_google_adk_plugin.py` runs the adapter and
+the plugin on ADK's own `Runner` (`App(plugins=[...])`, an in-memory session,
+a model that answers from a script): a valid call runs inside the
+invocation's run, a wrong-typed argument is refused, a ghost argument is
+dropped by ADK, and each invocation gets its own run budget. CI's
+`integrations` job runs both files against the newest `google-adk` the extra
+allows (2.16.1 on 2026-12-12) and fails on a skip.
 
 ## Primary sources
 

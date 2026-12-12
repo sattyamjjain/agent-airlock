@@ -9,7 +9,7 @@ coming back.
 ```python
 from agent_airlock import Airlock, AirlockContext, RunGuard, SecurityPolicy
 
-policy = SecurityPolicy(run_guard=RunGuard(irreversible_tools=("wire_*", "delete_*")))
+policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=("wire_*", "delete_*")))
 
 
 @Airlock(policy=policy)

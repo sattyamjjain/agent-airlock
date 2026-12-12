@@ -39,10 +39,11 @@ from typing import Final, Literal
 
 Status = Literal["stable", "provisional", "internal"]
 
-#: The release that deprecates the names below, and the earliest that may remove them:
-#: two minor releases later, as ``RELEASES.md`` requires.
+#: The release that deprecates the names below, and the earliest that may remove them.
+#: ``RELEASES.md`` requires two minor releases at least; the maintainer's plan removes them
+#: with 1.0.0 (moved from 0.20.0 on 2026-12-13, so 0.20.0's default change ships alone).
 DEPRECATED_IN: Final = "0.18.0"
-REMOVED_IN: Final = "0.20.0"
+REMOVED_IN: Final = "1.0.0"
 
 
 @dataclass(frozen=True)

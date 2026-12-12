@@ -18,7 +18,6 @@ import math
 import re
 import threading
 import time
-import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict as dc_asdict
 from dataclasses import dataclass, field, is_dataclass
@@ -116,8 +115,9 @@ class ViolationType(str, Enum):
     REAUTH_REQUIRED = "reauth_required"
     # V0.8.74 third verdict (issue #143). Not a denial — a decision deferred to a human.
     ESCALATION_REQUIRED = "escalation_required"
-    # V0.10.29: default_deny=True with nothing on the allowlist. Refused, and logged as
-    # policy_indeterminate: the policy names no tool, so it cannot have allowed this one.
+    # V0.10.29: an empty allowlist under default_deny (the default since 0.20.0). Refused,
+    # and logged as policy_indeterminate: the policy names no tool, so it cannot have
+    # allowed this one.
     EMPTY_ALLOWLIST = "empty_allowlist"
     # V0.10.29 source-to-sink gate (DataFlowPolicy): a sink called after an untrusted
     # source completed in its run, and a sink called outside any run, whose taint could not
@@ -410,7 +410,12 @@ class StdioGuardConfig:
         allow_shell_metachars: if True, ``metachars`` is ignored.
             Default False — keep False unless you deliberately want to
             spawn a shell from your MCP transport (you don't).
-        metachars: the shell metacharacter tokens that cause a reject.
+        metachars: the shell metacharacter tokens that cause a reject, each found as a
+            substring of any argv element. 0.20.0 added a lone ``&``, ``<(`` and ``>(``, so
+            ``validate_stdio_command`` refuses every token ``StdioCommandInjectionGuard``
+            does (``DEFAULT_SHELL_METACHARS``), and ``$`` besides, which that guard leaves
+            to ordinary text on purpose. ``&&`` is listed before ``&``, so ``a && b`` still
+            reports ``&&``.
     """
 
     allowed_binaries: frozenset[str] = field(default_factory=frozenset)
@@ -427,6 +432,10 @@ class StdioGuardConfig:
         "$",
         "\n",
         "\r",
+        # 0.20.0: the tokens StdioCommandInjectionGuard refused and this set did not.
+        "&",
+        "<(",
+        ">(",
     )
 
 
@@ -534,8 +543,9 @@ class SecurityPolicy:
         )
 
     Attributes:
-        allowed_tools: List of allowed tool patterns. If empty, all tools allowed
-                       (unless explicitly denied). Supports glob patterns.
+        allowed_tools: List of allowed tool patterns. Supports glob patterns. If empty, no
+                       tool is allowed (0.20.0; until then every tool was), unless
+                       ``default_deny=False``. ``["*"]`` allows every tool not denied.
         denied_tools: List of denied tool patterns. Takes precedence over allowed.
                       Supports glob patterns.
         time_restrictions: Dict mapping tool patterns to time windows.
@@ -573,12 +583,11 @@ class SecurityPolicy:
     # (arXiv:2605.22001).
     reauth_on_untrusted_reinvocation: bool = False
     untrusted_reinvocation_threshold: int = 1
-    # V0.8.6 deny-by-default allowlist. The classic SecurityPolicy
-    # semantic treats an empty ``allowed_tools`` as "allow all" — kept
-    # for backwards compatibility with PERMISSIVE_POLICY and existing
-    # users. When ``default_deny=True``, an empty allowlist becomes
-    # deny-all (camouflage-resistant posture).
-    default_deny: bool = False
+    # What an empty ``allowed_tools`` means. True (the default since 0.20.0) refuses every
+    # tool; False is the pre-0.20.0 reading, every tool not denied. V0.8.6 added the flag
+    # with False as the default, 0.10.29 warned that it would flip, 0.20.0 flipped it.
+    # ``allowed_tools=["*"]`` allows every tool whatever this says.
+    default_deny: bool = True
     # V0.5.7 STDIO subprocess execution mode. ``"allowlist"`` keeps the
     # v0.5.1 ``validate_stdio_command`` behaviour. ``"manifest_only"``
     # forces all spawns through ``launch_from_manifest`` (signed
@@ -740,8 +749,6 @@ class SecurityPolicy:
     _revoked_grants: set[str] = field(default_factory=set, repr=False)
     # V0.10.29: per-agent buckets under rate_limit_scope="agent", by (pattern, agent id).
     _agent_limiters: dict[tuple[str, str], RateLimit] = field(default_factory=dict, repr=False)
-    # V0.10.29: whether this instance has warned that its empty allowlist allows every tool.
-    _empty_allowlist_warned: bool = field(default=False, repr=False)
 
     def __post_init__(self) -> None:
         """Check the tool lists, the post-quantum flag and the escalation deadline, then
@@ -886,44 +893,30 @@ class SecurityPolicy:
                     details={"tool": tool_name, "pattern": pattern},
                 )
 
-        # Check allowed list. With default_deny=True (camouflage-resistant
-        # posture), an empty allowlist is deny-all. Without it, an empty
-        # allowlist preserves the legacy "allow all" semantic, and says so once.
-        if self.default_deny and not self.allowed_tools:
-            logger.warning("policy_indeterminate", source="empty_allowlist", tool=tool_name)
+        # Check allowed list. An empty allowlist names no tool, so it refuses every tool
+        # (0.20.0: default_deny is True unless the caller sets it False, the pre-0.20.0
+        # reading that allows every tool not denied).
+        if not self.allowed_tools:
+            if not self.default_deny:
+                return
+            logger.warning(
+                "policy_indeterminate",
+                source="empty_allowlist",
+                tool=tool_name,
+                fix="name the tools in allowed_tools; ['*'] allows every tool not denied",
+            )
             raise PolicyViolation(
-                f"Tool '{tool_name}' is refused: the policy's allowlist is empty and "
-                "default_deny is on, so no tool is allowed",
+                f"Tool '{tool_name}' is refused: the policy's allowlist is empty, so no "
+                "tool is allowed",
                 violation_type=ViolationType.EMPTY_ALLOWLIST.value,
                 details={"tool": tool_name, "allowed": []},
             )
-        if not self.allowed_tools and not self.default_deny:
-            self._warn_empty_allowlist()
-            return
-        if self.allowed_tools or self.default_deny:
-            allowed = any(
-                self._matches_pattern(tool_name, pattern) for pattern in self.allowed_tools
+        if not any(self._matches_pattern(tool_name, pattern) for pattern in self.allowed_tools):
+            raise PolicyViolation(
+                f"Tool '{tool_name}' is not in allowed tools list",
+                violation_type=ViolationType.TOOL_NOT_ALLOWED.value,
+                details={"tool": tool_name, "allowed": self.allowed_tools},
             )
-            if not allowed:
-                raise PolicyViolation(
-                    f"Tool '{tool_name}' is not in allowed tools list",
-                    violation_type=ViolationType.TOOL_NOT_ALLOWED.value,
-                    details={"tool": tool_name, "allowed": self.allowed_tools},
-                )
-
-    def _warn_empty_allowlist(self) -> None:
-        """Warn, once per policy, that an empty allowlist with ``default_deny=False`` allows
-        every tool (V0.10.29). ``allowed_tools=["*"]`` says so on purpose and stays quiet."""
-        if self._empty_allowlist_warned:
-            return
-        self._empty_allowlist_warned = True
-        warnings.warn(
-            "SecurityPolicy has an empty allowed_tools and default_deny=False, so every tool "
-            "is allowed. Pass allowed_tools=['*'] to keep that, or default_deny=True to deny "
-            "unlisted tools; the default changes in a future minor release.",
-            FutureWarning,
-            stacklevel=3,
-        )
 
     def check_time_restriction(self, tool_name: str, dt: datetime | None = None) -> None:
         """Check if a tool call is within allowed time window.
@@ -1592,8 +1585,8 @@ class SecurityPolicy:
 
 
 PERMISSIVE_POLICY = SecurityPolicy(allowed_tools=["*"])
-"""Allows all tools with no restrictions. Says so with ``allowed_tools=["*"]`` (V0.10.29),
-which allows every tool as an empty allowlist does, without the empty allowlist's warning."""
+"""Allows all tools with no restrictions, with ``allowed_tools=["*"]`` (V0.10.29). Since
+0.20.0 an empty allowlist refuses every tool, so ``["*"]`` is how a policy allows them all."""
 
 
 def _get_strict_capability_policy() -> CapabilityPolicy:
@@ -1639,12 +1632,17 @@ def _get_strict_trace_redaction() -> TraceRedactionPolicy:
 
 
 STRICT_POLICY = SecurityPolicy(
+    allowed_tools=["*"],
     require_agent_id=True,
     rate_limits={"*": "100/hour"},
     capability_policy=_get_strict_capability_policy(),
     trace_redaction=_get_strict_trace_redaction(),
 )
 """Requires agent identity, applies global rate limit, and enforces strict capabilities.
+
+It does not restrict tool names: ``allowed_tools=["*"]`` (0.20.0, when an empty allowlist
+began refusing every tool; the tools it admits are unchanged). Narrow it with
+``STRICT_POLICY.narrow(allowed_tools=[...])``.
 
 V0.4.0: Adds capability policy that:
 - Grants: FILESYSTEM_READ, NETWORK_HTTPS, DATABASE_READ
@@ -1665,13 +1663,15 @@ V0.4.0: Adds capability policy that denies write/delete capabilities.
 
 
 BUSINESS_HOURS_POLICY = SecurityPolicy(
+    allowed_tools=["*"],
     time_restrictions={
         "delete_*": "09:00-17:00",
         "drop_*": "09:00-17:00",
         "*_production": "09:00-17:00",
     },
 )
-"""Restricts dangerous operations to business hours."""
+"""Restricts dangerous operations to business hours. Every tool name is allowed
+(``allowed_tools=["*"]``, 0.20.0)."""
 
 
 def _get_camouflage_resistant_capability_policy() -> CapabilityPolicy:

@@ -75,7 +75,11 @@ class _Approver:
 
 def _pay(tmp_path: Path, approver: Any, **policy: Any) -> Any:
     @Airlock(
-        policy=SecurityPolicy(escalate_tools={"pay": "moves money"}, approver=approver, **policy),
+        policy=SecurityPolicy(
+            escalate_tools={"pay": "moves money"},
+            approver=approver,
+            **{"allowed_tools": ["*"], **policy},
+        ),
         config=_config(tmp_path),
         return_dict=True,
     )
@@ -178,6 +182,7 @@ class TestApproverAnswers:
 
         @Airlock(
             policy=SecurityPolicy(
+                allowed_tools=["*"],
                 argument_secret_guard=ArgumentSecretGuard(mode="mask"),
                 escalate_tools={"remember": "writes memory"},
                 approver=approver,
@@ -235,11 +240,15 @@ class TestOtherApprovalRoutes:
         approver answers, in that order."""
         outer = _Approver(OversightVerdict.GRANT, "lead")
         inner = _Approver(OversightVerdict.GRANT, "owner")
-        parent = SecurityPolicy(escalate_tools={"pay": "money"}, approver=outer)
+        parent = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "money"}, approver=outer
+        )
         root = AirlockContext(agent_id="planner")
 
         @Airlock(
-            policy=SecurityPolicy(escalate_tools={"pay": "own rule"}, approver=inner),
+            policy=SecurityPolicy(
+                allowed_tools=["*"], escalate_tools={"pay": "own rule"}, approver=inner
+            ),
             config=_config(tmp_path),
         )
         def pay(amount: int) -> str:
@@ -493,7 +502,9 @@ class TestTheDecisionRecord:
         parent = SecurityPolicy(allowed_tools=["*"])
 
         @Airlock(
-            policy=SecurityPolicy(escalate_tools={"pay": "money"}, approver=approver),
+            policy=SecurityPolicy(
+                allowed_tools=["*"], escalate_tools={"pay": "money"}, approver=approver
+            ),
             config=_config(tmp_path, decision_log=log),
         )
         def pay(amount: int) -> str:
@@ -515,7 +526,9 @@ class TestTheDecisionRecord:
     def test_a_denied_calls_decision_names_who_denied(self, tmp_path: Path) -> None:
         log = DecisionLog(tmp_path / "decisions.jsonl")
         _pay_with = SecurityPolicy(
-            escalate_tools={"pay": "money"}, approver=_Approver(OversightVerdict.DENY, "bob")
+            allowed_tools=["*"],
+            escalate_tools={"pay": "money"},
+            approver=_Approver(OversightVerdict.DENY, "bob"),
         )
 
         @Airlock(policy=_pay_with, config=_config(tmp_path, decision_log=log))

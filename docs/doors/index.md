@@ -23,6 +23,7 @@ All of them share one engine (`agent_airlock.doors.DecisionEngine`) and one wire
 $ pip install agent-airlock
 $ cat > ~/.config/airlock/policy.toml <<'TOML'
 schema_version = 1
+allowed_tools = ["*"]
 denied_tools = ["mcp__untrusted__*"]
 escalate_tools = { WebFetch = "network reads need a person" }
 rate_limits = { Bash = "120/minute" }

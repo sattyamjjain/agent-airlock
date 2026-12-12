@@ -35,9 +35,26 @@ What it does
   must be one statement, start with ``SELECT``, ``WITH``, ``VALUES``, ``SHOW``,
   ``DESCRIBE`` / ``DESC`` or ``EXPLAIN``, and contain no data-changing keyword
   (``EXPLAIN ANALYZE DELETE`` runs the ``DELETE``, so the whole text is read), no
-  ``SELECT ... INTO`` and no function from a short list that reads files, runs commands
-  or runs SQL held in a string. Since 0.10.37 that list holds DuckDB's file and URL
-  readers (``read_text``, ``read_csv_auto``, ``read_parquet``, ``glob`` ...) and
+  ``SELECT ... INTO`` and no function from a short list that reads or writes server files
+  or reads their metadata, runs commands, connects to another server or runs SQL held in a
+  string. Since 0.20.0 that includes PostgreSQL's ``pg_stat_file`` and
+  ``pg_current_logfile``, adminpack's ``pg_logdir_ls``, and any call whose name starts with
+  ``dblink_``, ``pg_ls_``, ``pg_file_``, ``crosstab``, ``run_command_on_`` or
+  ``pg_background_`` (the ``dblink`` extension, the server directory listers, adminpack's
+  file functions, tablefunc's ``crosstab`` family, Citus's ``run_command_on_*`` family and
+  pg_background's functions), so a later release's additions to those families are refused
+  too; a column so named, with no ``(`` after it, passes. The guard does not read inside
+  string literals, so every function of core PostgreSQL, dblink, tablefunc, xml2, Citus and
+  pg_background that runs SQL held in a string argument is on the list whatever that SQL
+  says: core's ``query_to_xml`` and its schema variants, ``ts_stat`` and ``ts_rewrite`` (its
+  three-``tsquery`` form too, since the name is refused); the ``dblink`` family; tablefunc's
+  ``crosstab`` family and ``connectby``; xml2's ``xpath_table``; Citus's
+  ``run_command_on_workers``, ``run_command_on_all_nodes``, ``run_command_on_shards`` and
+  ``run_command_on_colocated_placements``; pg_background's ``pg_background_launch``,
+  ``pg_background_submit``, ``pg_background_run`` and ``pg_background_run_query``. Since
+  0.10.37 that
+  list holds DuckDB's file and URL readers (``read_text``, ``read_csv_auto``,
+  ``read_parquet``, ``glob`` ...) and
   ClickHouse's ``url``, ``file``, ``s3``, ``hdfs``, ``remote`` and ``executable`` table
   functions, each refused only where ``(`` follows it, and a single-quoted string where a
   table stands (``FROM 'http://...'``), which DuckDB reads as a file or URL
@@ -121,8 +138,13 @@ What it does not cover
   PostgreSQL with ``standard_conforming_strings`` off: use ``generic`` for those, whose
   PostgreSQL and MySQL readings cover them.
 - Functions that write or leak outside the short list: user-defined functions,
-  ``nextval``, ``set_config``, ``pg_relation_size`` and the like. Run the server's role
+  ``nextval``, ``set_config`` (row-level security setups call it in read queries), the
+  large-object writers ``lo_put``, ``lo_from_bytea`` and ``lo_create`` (rows in the
+  database, not server files), ``pg_relation_size`` and the like. Run the server's role
   read-only too; the guard narrows what reaches the database, it does not replace that.
+- A function that runs SQL held in a string and comes from neither core PostgreSQL nor
+  dblink, tablefunc, xml2, Citus or pg_background (another extension's, or a user-defined
+  one): the guard does not read the string, and the function is not on the list.
 - The guard is a tokeniser, not a parser. It refuses on a keyword's presence, so a
   column named like a write keyword (``copy``, ``call``) must be quoted, and
   ``SELECT ... FOR UPDATE`` is refused (PostgreSQL refuses it in a read-only
@@ -314,22 +336,42 @@ _WRITE_KEYWORDS: frozenset[str] = frozenset(
 # dialect accepts a statement of that shape.
 _WRITE_KEYWORDS_ALSO_FUNCTIONS: frozenset[str] = frozenset({"INSERT", "REPLACE", "TRUNCATE"})
 
-# Functions that read server files, run commands, reach other servers or run SQL held in
-# a string literal the guard does not read, plus MySQL's ``INTO OUTFILE / DUMPFILE``.
-# Matched case-insensitively as a bare word or a quoted identifier.
+# Functions that read or write server files or read their metadata, run commands, connect to
+# other servers or run SQL held in a string literal the guard does not read, plus MySQL's
+# ``INTO OUTFILE / DUMPFILE``. Matched case-insensitively as a bare word or a quoted
+# identifier. The ``dblink``, ``pg_ls_``, ``pg_file_``, ``crosstab``, ``run_command_on_`` and
+# ``pg_background_`` families are refused by prefix as well (``_DANGEROUS_FUNCTION_PREFIXES``).
+# Literals are not read, so a function of core PostgreSQL, dblink, tablefunc, xml2, Citus or
+# pg_background that runs SQL held in a string argument is listed here by name or covered by a
+# prefix: ``query_to_xml`` and its variants, ``ts_stat``, ``ts_rewrite``, ``connectby`` and
+# ``xpath_table`` (``connectby`` and ``xpath_table`` splice their text arguments into a SELECT
+# they run).
 _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
     {
         "pg_read_file",
         "pg_read_binary_file",
         "pg_ls_dir",
+        "pg_stat_file",
+        "pg_current_logfile",
+        "pg_logdir_ls",
         "lo_import",
         "lo_export",
         "dblink",
+        "dblink_connect",
+        "dblink_connect_u",
         "dblink_exec",
+        "dblink_send_query",
+        "dblink_open",
+        "dblink_fetch",
+        "dblink_close",
+        "dblink_get_connections",
         "query_to_xml",
         "query_to_xmlschema",
         "query_to_xml_and_xmlschema",
         "ts_stat",
+        "ts_rewrite",
+        "connectby",
+        "xpath_table",
         "load_file",
         "sys_exec",
         "sys_eval",
@@ -340,6 +382,26 @@ _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
         "outfile",
         "dumpfile",
     }
+)
+
+# Function families refused by name prefix where ``(`` follows (0.20.0): every ``dblink``
+# extension function (each opens, uses or reports on a connection to another server), the
+# ``pg_ls_*`` server directory listers, adminpack's ``pg_file_*`` file functions, and
+# tablefunc's ``crosstab`` family (``crosstab``, ``crosstab2`` to ``crosstab4`` and the
+# ``crosstabN`` wrappers its documentation has users create), Citus's ``run_command_on_*``
+# family (``run_command_on_workers``, ``_all_nodes``, ``_shards``,
+# ``_colocated_placements``: each runs a command string on other nodes) and pg_background's
+# functions (``pg_background_launch``, ``_submit``, ``_run`` and ``_run_query`` run SQL text
+# in a background worker, outside the caller's transaction). A prefix covers the names a
+# later PostgreSQL or extension release adds; a column named with one of these prefixes, with
+# no ``(`` after it, is not a call and passes.
+_DANGEROUS_FUNCTION_PREFIXES: tuple[str, ...] = (
+    "dblink_",
+    "pg_ls_",
+    "pg_file_",
+    "crosstab",
+    "run_command_on_",
+    "pg_background_",
 )
 
 # Table functions that read a file or URL, or run SQL held in a string: DuckDB's readers
@@ -756,6 +818,11 @@ def _named(token: _Token, names: frozenset[str]) -> bool:
     return kind in ("word", "qident") and text.lower() in names
 
 
+def _prefixed(token: _Token, prefixes: tuple[str, ...]) -> bool:
+    kind, text = token
+    return kind in ("word", "qident") and text.lower().startswith(prefixes)
+
+
 def _reads_as_path(name: str) -> bool:
     """A quoted name DuckDB would read as a file, glob or URL (``_PATH_NAME_CHARS``)."""
     return any(ch in _PATH_NAME_CHARS for ch in name) or name.strip().lower().endswith(
@@ -772,6 +839,8 @@ def _dangerous_hit(code: list[_Token]) -> _Hit | None:
             return ReadOnlySQLVerdict.DENY_DANGEROUS_FUNCTION, token[1]
         called = code[idx + 1 : idx + 2] == [("punct", "(")]
         if called and _named(token, _FILE_TABLE_FUNCTIONS):
+            return ReadOnlySQLVerdict.DENY_DANGEROUS_FUNCTION, token[1]
+        if called and _prefixed(token, _DANGEROUS_FUNCTION_PREFIXES):
             return ReadOnlySQLVerdict.DENY_DANGEROUS_FUNCTION, token[1]
         kind, text = token
         if table_next and kind == "literal" and text in _STRING_OPENERS:

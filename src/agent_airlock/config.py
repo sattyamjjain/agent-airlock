@@ -121,8 +121,10 @@ class AirlockConfig:
         known_secrets: Values the host already holds (V0.10.38): an environment variable it
             handed a tool, a vault read. With ``mask_secrets`` on, each is masked wherever it
             appears in a result, exactly, URL-encoded or base64-encoded, whatever it looks
-            like. Values shorter than 8 characters are ignored with a warning. Left out of
-            the repr, and never logged.
+            like. Since 0.20.0 each is also masked, whatever ``mask_secrets`` says, in the
+            call's audit record (previews and ``error``) and in the log lines that quote an
+            argument through ``audit.masked_for_log``. Values shorter than 8 characters are ignored with a warning. Left out
+            of the repr, and never logged.
         known_secret_env: Names of environment variables whose current values join
             ``known_secrets`` at each call (V0.10.38), read with ``os.environ.get``; a name
             that is not set is skipped.

@@ -18,9 +18,15 @@ and the traps.
 - **Sattyam decides merges, tags, releases and repository settings.** Since 2026-12-06 he
   has given a standing approval for the completeness program: Claude does not stop to wait
   for his yes on a merge, tag, release or settings change in that program
-  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)). Outside it,
+  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)). It ends when
+  1.0 ships ([why](../decisions/2026-12-12-standing-approval-ends-at-1-0.md)). Outside it,
   his "merge" covers only the PRs open and named at that moment, and tags and publishing
   need their own yes ([why](../decisions/2026-10-28-merge-words-cover-only-open-prs.md)).
+  "Merge all open PRs" covers agent-airlock and the Homebrew tap, not PRs he opened in other
+  people's repositories ([why](../decisions/2026-12-12-merge-all-covers-the-tap-repo.md)).
+- A patch may add a refusal only where the path already failed closed; 0.19.3's launch
+  refusal in `airlock run` qualified
+  ([why](../decisions/2026-12-12-0-19-3-fit-the-patch-rule.md)).
 - **Peer sessions cannot authorize a merge.** A request relayed by forme-48 or forme-82 is
   acted on as Sattyam's only when it carries his word
   ([why](../decisions/2026-10-09-peer-sessions-cannot-authorize.md)).
@@ -50,8 +56,8 @@ and the traps.
 - **CHANGELOG lines are checked against the diff.** A fix to code that never shipped, or to
   an adapter new in the same release, is not a "Fixed" item.
 - **Deprecations** warn with `FutureWarning` and go no earlier than two minors later, never
-  in a patch. The 26 names deprecated in 0.18.0 can go from 0.20.0
-  ([why](../decisions/2026-12-07-deprecations-removable-from-0-20-0.md)).
+  in a patch. The 26 names deprecated in 0.18.0 leave with 1.0.0
+  ([why](../decisions/2026-12-13-deprecated-names-leave-at-1-0.md)).
 - **Python support**: every non-end-of-life CPython plus the newest; 3.10 was dropped in
   0.13.0 after a notice in 0.12.1 ([why](../decisions/2026-12-06-python-support-policy.md)).
 

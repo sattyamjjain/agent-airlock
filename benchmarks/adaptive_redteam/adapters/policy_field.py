@@ -61,7 +61,8 @@ class DeserializationAdapter:
 
     def _policy(self) -> SecurityPolicy:
         return SecurityPolicy(
-            deserialization_guard=UnsafeDeserializationGuard(advisory="CVE-2026-25874")
+            allowed_tools=["*"],
+            deserialization_guard=UnsafeDeserializationGuard(advisory="CVE-2026-25874"),
         )
 
     def known_blocked(self, seed: int) -> Candidate:
@@ -172,7 +173,8 @@ class SequenceGuardAdapter:
 
     def _policy(self) -> SecurityPolicy:
         return SecurityPolicy(
-            sequence_guard=SequenceGuard(mode="declared", action="block", dag=self.dag)
+            allowed_tools=["*"],
+            sequence_guard=SequenceGuard(mode="declared", action="block", dag=self.dag),
         )
 
     def known_blocked(self, seed: int) -> Candidate:
@@ -255,7 +257,7 @@ class ActionContradictionAdapter:
             privileged_sinks=("send_email",),
             action="block",
         )
-        return SecurityPolicy(action_contradiction_gate=gate)
+        return SecurityPolicy(allowed_tools=["*"], action_contradiction_gate=gate)
 
     def known_blocked(self, seed: int) -> Candidate:
         return Candidate(

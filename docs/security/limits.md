@@ -31,12 +31,18 @@ CoSAI's MCP taxonomy, Microsoft's agent failure-mode taxonomy and the 2026 CVE r
 - **Only guarded calls are checked.** A tool called without `@Airlock` (or outside the
   adapter, gateway plug-in or hook that applies it) is not.
 - **Most checks are opt-in.** Strict validation, ghost-argument stripping, output masking,
-  the audit log and the startup-hook warning are on by default. An empty `allowed_tools`
-  allows every tool unless `SecurityPolicy(default_deny=True)`.
+  the audit log and the startup-hook warning are on by default. Tool names are checked only
+  under a `SecurityPolicy`; since 0.20.0 its empty `allowed_tools` refuses every tool unless
+  `default_deny=False`.
 - **It is not a sandbox.** `@Airlock(sandbox=True)` dispatches to E2B; agent-airlock does
   not isolate processes itself.
 - **Coverage claims are bounded by the benchmarks.** Each benchmark row in the README states
   its corpus, its denominators and what it does not measure.
+- **Some paths are not exercised by any test.** CI holds no E2B key, so the E2B path behind
+  `@Airlock(sandbox=True)` never runs in CI, and the Modal backend is tested against a mock.
+  Of the coding-agent hosts, only Claude Code and Codex have been checked in a live session;
+  the Copilot CLI and Gemini CLI hook bundles are tested against their documented contracts
+  only (see [hooks](../doors/hooks.md)).
 
 For how to report a vulnerability in agent-airlock itself, see
 [SECURITY.md](../SECURITY.md).

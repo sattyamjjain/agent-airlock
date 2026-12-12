@@ -94,7 +94,7 @@ class TestARefusalReachesTheClientAsAnError:
         # never reaches Airlock through a server; a rate limit does.
         mcp = FastMCP("refusals")
 
-        @secure_tool(mcp, policy=SecurityPolicy(rate_limits={"*": "1/hour"}))
+        @secure_tool(mcp, policy=SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "1/hour"}))
         def hourly() -> int:
             return 1
 

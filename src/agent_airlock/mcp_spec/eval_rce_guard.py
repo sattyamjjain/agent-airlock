@@ -240,6 +240,14 @@ def _sink_fires(sink: str, pattern: re.Pattern[str], text: str) -> bool:
 _MAX_DEPTH = 32
 
 
+def _logged(value: str) -> str:
+    """The start of ``value`` for a log line, masked as an audit preview is (0.20.0: the
+    default detectors and the call's known secrets; until then it was logged as given)."""
+    from ..audit import masked_for_log
+
+    return masked_for_log(value, limit=64)
+
+
 class EvalRCEVerdict(str, enum.Enum):
     """Stable reason codes for :class:`EvalRCEDecision`."""
 
@@ -456,7 +464,7 @@ class EvalRCEGuard:
                 "eval_rce_sink_match",
                 sink=sink,
                 field=field,
-                snippet=value[:64],
+                snippet=_logged(value),
             )
             return EvalRCEDecision(
                 allowed=False,
@@ -478,7 +486,7 @@ class EvalRCEGuard:
                 "eval_rce_code_object",
                 route=route,
                 field=field,
-                snippet=value[:64],
+                snippet=_logged(value),
             )
             return EvalRCEDecision(
                 allowed=False,

@@ -61,7 +61,9 @@ def _config(tmp_path: Path, **kwargs: Any) -> AirlockConfig:
 
 
 def _guard(tmp_path: Path, policy: SecurityPolicy | None = None, **kwargs: Any) -> AirlockDSPyTools:
-    return AirlockDSPyTools(policy or SecurityPolicy(), config=_config(tmp_path, **kwargs))
+    return AirlockDSPyTools(
+        policy or SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path, **kwargs)
+    )
 
 
 def _turns(calls: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -128,7 +130,10 @@ class TestReAct:
         assert RAN == [] and result.is_error
 
     def test_an_escalation_with_no_approver_is_refused_and_audited(self, tmp_path: Path) -> None:
-        guard = _guard(tmp_path, SecurityPolicy(escalate_tools={"lookup": "customer data"}))
+        guard = _guard(
+            tmp_path,
+            SecurityPolicy(allowed_tools=["*"], escalate_tools={"lookup": "customer data"}),
+        )
         (result,) = _run(guard.wrap_tools([lookup]), [("lookup", {"city": "Pune"})])
         assert RAN == [] and "no approver" in result.value.lower()
         records = list(iter_audit_records(tmp_path / "audit.json"))
@@ -170,7 +175,9 @@ class TestTheTools:
 
     def test_tool_calls_execute_reaches_the_guarded_function(self, tmp_path: Path) -> None:
         """``ToolCalls.execute`` calls ``tool.func`` directly, so it is guarded too."""
-        guarded = _guard(tmp_path, SecurityPolicy(denied_tools=["read_file"])).wrap(read_file)
+        guarded = _guard(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], denied_tools=["read_file"])
+        ).wrap(read_file)
         call = dspy.ToolCalls.ToolCall(name="read_file", args={"path": "/etc/passwd"})
         with pytest.raises(RuntimeError, match="AIRLOCK_BLOCK"):
             call.execute(functions=[guarded])
@@ -227,7 +234,9 @@ class TestTheTools:
 
 class TestIdentity:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
-        tools = _guard(tmp_path, SecurityPolicy(require_agent_id=True)).wrap_tools([lookup])
+        tools = _guard(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
+        ).wrap_tools([lookup])
         (refused,) = _run(tools, [("lookup", {"city": "Pune"})])
         assert RAN == [] and refused.is_error
         with AirlockContext(agent_id="planner"):
@@ -239,4 +248,4 @@ class TestMissingSdk:
     def test_it_names_the_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(sys.modules, "dspy", None)
         with pytest.raises(DSPyMissingError, match=r"agent-airlock\[dspy\]"):
-            AirlockDSPyTools(SecurityPolicy())
+            AirlockDSPyTools(SecurityPolicy(allowed_tools=["*"]))

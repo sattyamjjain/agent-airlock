@@ -65,9 +65,42 @@ passes unmasked; that gap is why `known_secrets` exists.
 - An object the sanitiser cannot read is returned as is and reported as not masked,
   unless `withhold_unmaskable_output` is on. `strip_hidden_html` reads inline styles only.
 
-Known gap, documented in `docs/guide/sanitization.md`: audit previews use the default
-detectors only. A known secret passed as an argument, or returned with sanitising off, can
-reach the audit file. A follow-up was offered on 2026-11-29 and not built.
+- **Known secrets in the audit log and log lines** (0.20.0): `@Airlock` opens
+  `audit.known_secrets_scope(config)` around each call (a context variable, so threads and
+  tasks do not share it), and `audit._masked` and `masked_for_log` mask the call's known
+  secrets beside the default detectors, whatever `mask_secrets` says, as previews already
+  ignored it ([why](../decisions/2026-12-12-known-secrets-masked-in-audit-and-logs.md)). A
+  call inside another masks the outer call's values too. The result path takes its forms
+  from the scope (`call_known_secrets`), so a short value still warns once per call. Until
+  0.20.0 a known secret passed as an argument reached `args_preview` as given.
+- Trap: a refusal's text can quote an argument (a refused path), so the audit record's
+  `error` and the `airlock_blocked` log line are masked like a preview since 0.20.0. A new
+  log line that quotes an argument goes through `masked_for_log`; the guards' own log lines
+  were not all swept (the eval and stdio guards' `snippet` and the stdio `path` were).
+- What the 2026-12-13 fail-open review of that masking settled
+  ([why](../decisions/2026-12-13-known-secret-masking-review-rules.md)):
+  - Trap: a deferred result (generator, async generator, returned coroutine, lazy iterator)
+    runs and is audited after the call's scope closed. `_guard_deferred` captures the
+    call's secrets (`current_call_secrets`) and every step, report and streamed value
+    re-enters them (`reentered_known_secrets`, merged with the consumer's own).
+  - The forms cover how a preview shows a value: `repr`, `ascii`, a JSON string body,
+    `unicode_escape` and `repr` of its UTF-8 bytes, so a backslash, newline, tab, quote or
+    non-printable character no longer hides it. A value with surrounding whitespace (a
+    file-mounted secret ends in a newline) is masked bare too, when the bare value has 8
+    characters or more.
+  - Argument names are masked as values are: preview keys, `stripped_args`, the
+    `unknown_args_stripped` and `ghost_arguments_stripped` lines. `airlock_intercept`, on
+    every call, masks known secrets only (`masked_known_names`), to stay cheap.
+  - Preparing the forms never raises: a value POSIX could not decode is encoded with
+    `surrogateescape` (any other lone surrogate with `surrogatepass`). Until the fix it
+    raised `UnicodeEncodeError` from every guarded call.
+- An exception a tool raised is logged with `audit.masked_exception` (type, masked message,
+  traceback without frame locals) on `logger.error`, never `logger.exception`: a host's
+  renderer may print every frame's locals, the wrapper's `kwargs` included
+  ([why](../decisions/2026-12-13-tool-exceptions-logged-masked.md)). The same review masked
+  the airgap's `network_blocked` host (a secret as a subdomain is the DNS-exfiltration
+  shape), the SSRF guard's `host`, the subprocess guard's `command`, the capability-cap
+  `target`, `callback_error` and the argument path of a path or endpoint refusal.
 
 ## Checks on the result
 
@@ -103,9 +136,9 @@ reach the audit file. A follow-up was offered on 2026-11-29 and not built.
   `audit_backup_count`, `audit_retention_days`. Until 0.17.0 one failed rotation stopped
   every later write; now a failure is logged once and the write goes on. One process
   should own a rotated log; across processes use logrotate.
-- **Previews** are masked by the default detectors, and argument names in
-  `AUDIT_REDACT_PARAMS` are redacted by substring (so `file_handle` is too: the safe
-  direction).
+- **Previews** are masked by the default detectors and the call's known secrets, and
+  argument names in `AUDIT_REDACT_PARAMS` are redacted by substring (so `file_handle` is
+  too: the safe direction). The record's `error` is masked the same way since 0.20.0.
 - **Keep audit logs out of the checkout:** `AIRLOCK_AUDIT_LOG_PATH` or a temp cwd for any
   subprocess or snippet (`tests/CLAUDE.md`).
 
@@ -163,7 +196,8 @@ attributes (personal data), and the rule id is the join key.
 The agentest trace checker reads Airlock refusals as tool failures, because Airlock does
 not set `gen_ai.tool.call.result`. Five candidate fixes (`gen_ai.tool.type`,
 `gen_ai.agent.name`, refusal as an opt-in tool result, `gen_ai.tool.description`, masked
-arguments as opt-in) stay candidates until Sattyam says yes (2026-12-11).
+arguments as opt-in) are not built until the GenAI conventions settle names for guard
+decisions ([why](../decisions/2026-12-12-otel-attributes-wait-for-semconv.md)).
 
 ## SIEM export
 

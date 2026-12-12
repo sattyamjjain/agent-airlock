@@ -144,7 +144,7 @@ def _records(tmp_path: Path) -> list[dict[str, Any]]:
 
 class TestTheFilter:
     def test_register_adds_an_auto_function_invocation_filter(self, tmp_path: Path) -> None:
-        airlock = AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         kernel = _kernel(airlock)
         assert [f for _, f in kernel.auto_function_invocation_filters] == [airlock]
         assert kernel.function_invocation_filters == []
@@ -188,7 +188,10 @@ class TestTheFilter:
             ai_model_id="scripted",
             turns=[[("Files-lookup", json.dumps({"city": "Pune", "limit": "2"}))]],
         )
-        _run(service, AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path)))
+        _run(
+            service,
+            AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)),
+        )
         assert RAN == []
         assert service.text().startswith("AIRLOCK_BLOCK")
 
@@ -198,7 +201,10 @@ class TestTheFilter:
         service = ScriptedService(
             ai_model_id="scripted", turns=[[("Files-lookup", {"city": "Pune", "admin": True})]]
         )
-        _run(service, AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path)))
+        _run(
+            service,
+            AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)),
+        )
         assert RAN == []
         assert "unexpected argument" in service.text()
         assert not (tmp_path / "audit.json").exists()  # the filter never saw the call
@@ -208,7 +214,7 @@ class TestTheFilter:
             ai_model_id="scripted", turns=[[("Files-read_file", {"path": "/etc/passwd"})]]
         )
         config = _config(tmp_path, filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
-        _run(service, AirlockKernelFilter(SecurityPolicy(), config=config))
+        _run(service, AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=config))
         assert RAN == []
 
     @pytest.mark.parametrize("every_function", [False, True])
@@ -218,7 +224,7 @@ class TestTheFilter:
         monkeypatch.chdir(tmp_path)
         policy = FilesystemPolicy(allowed_roots=[tmp_path], bind_resolved_paths=True)
         airlock = AirlockKernelFilter(
-            SecurityPolicy(), config=_config(tmp_path, filesystem_policy=policy)
+            SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path, filesystem_policy=policy)
         )
         turn = [("Files-read_file", {"path": "notes.txt"})]
         service = ScriptedService(ai_model_id="scripted", turns=[turn])
@@ -235,7 +241,10 @@ class TestTheFilter:
         says; the contract leaves it out rather than check the model's placeholder."""
         turn = [("Files-plugins", {"prefix": "n=", "kernel": {}})]
         service = ScriptedService(ai_model_id="scripted", turns=[turn])
-        _run(service, AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path)))
+        _run(
+            service,
+            AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)),
+        )
         assert RAN == [{"tool": "plugins", "prefix": "n="}]
 
     def test_the_applications_variables_are_not_ghost_arguments(self, tmp_path: Path) -> None:
@@ -245,7 +254,7 @@ class TestTheFilter:
             ai_model_id="scripted", turns=[[("Files-lookup", {"city": "Pune"})]]
         )
         config = _config(tmp_path, unknown_args=UnknownArgsMode.BLOCK)
-        kernel = _kernel(AirlockKernelFilter(SecurityPolicy(), config=config))
+        kernel = _kernel(AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=config))
         kernel.add_service(service)
         settings = PromptExecutionSettings(function_choice_behavior=FunctionChoiceBehavior.Auto())
         asyncio.run(
@@ -257,7 +266,9 @@ class TestTheFilter:
         service = ScriptedService(
             ai_model_id="scripted", turns=[[("Files-lookup", {"city": "Pune"})]]
         )
-        policy = SecurityPolicy(escalate_tools={"Files-lookup": "looks up customer data"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"Files-lookup": "looks up customer data"}
+        )
         _run(service, AirlockKernelFilter(policy, config=_config(tmp_path)))
         assert RAN == []
         assert "no approver" in service.text().lower()
@@ -273,14 +284,16 @@ class TestTheFilter:
         service = ScriptedService(
             ai_model_id="scripted", turns=[[("Files-lookup", {"city": "Pune"})]]
         )
-        policy = SecurityPolicy(escalate_tools={"Files-lookup": "customer data"}, approver=approver)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"Files-lookup": "customer data"}, approver=approver
+        )
         _run(service, AirlockKernelFilter(policy, config=_config(tmp_path)))
         assert RAN and threads and threads[0] != threading.main_thread().name
 
 
 class TestFailClosed:
     def test_a_parameter_without_a_schema_refuses_the_call(self, tmp_path: Path) -> None:
-        airlock = AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         kernel = _kernel(airlock)
         (city, _limit) = kernel.get_function("Files", "lookup").metadata.parameters
         city.schema_data = None
@@ -298,7 +311,8 @@ class TestFailClosed:
                 return "owner bob@example.com"
 
         airlock = AirlockKernelFilter(
-            SecurityPolicy(), config=_config(tmp_path, withhold_unmaskable_output=True)
+            SecurityPolicy(allowed_tools=["*"]),
+            config=_config(tmp_path, withhold_unmaskable_output=True),
         )
         masked, refusal = airlock._masked_value(Report(), "t")
         assert masked is None and refusal is not None and "bob@example.com" not in refusal
@@ -308,7 +322,9 @@ class TestFailClosed:
 
 class TestEveryFunction:
     def _airlock(self, tmp_path: Path, policy: SecurityPolicy | None = None) -> AirlockKernelFilter:
-        return AirlockKernelFilter(policy or SecurityPolicy(), config=_config(tmp_path))
+        return AirlockKernelFilter(
+            policy or SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path)
+        )
 
     def test_a_direct_invocation_is_checked(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(allowed_tools=["Files-lookup"], default_deny=True)
@@ -351,7 +367,7 @@ class TestEveryFunction:
             kernel = Kernel()
             kernel.add_plugin(Files(), "Files")
             kernel.add_filter(FilterTypes.FUNCTION_INVOCATION, redirect)
-            AirlockKernelFilter(SecurityPolicy(), config=config).register(
+            AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=config).register(
                 kernel, every_function=every_function
             )
             turn = [("Files-read_file", {"path": str(tmp_path / "notes.txt")})]
@@ -384,7 +400,7 @@ class TestEveryFunction:
 
 class TestResults:
     def _airlock(self, tmp_path: Path) -> AirlockKernelFilter:
-        return AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path))
+        return AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
 
     def test_text_content_is_masked(self, tmp_path: Path) -> None:
         masked, refusal = self._airlock(tmp_path)._masked_value(
@@ -407,7 +423,7 @@ class TestResults:
 class TestIdentity:
     def test_the_context_around_the_run_names_the_agent(self, tmp_path: Path) -> None:
         airlock = AirlockKernelFilter(
-            SecurityPolicy(require_agent_id=True), config=_config(tmp_path)
+            SecurityPolicy(allowed_tools=["*"], require_agent_id=True), config=_config(tmp_path)
         )
         _run(
             ScriptedService(ai_model_id="scripted", turns=[[("Files-lookup", {"city": "Pune"})]]),
@@ -430,14 +446,14 @@ class TestMissingSemanticKernel:
     ) -> None:
         monkeypatch.setitem(sys.modules, "semantic_kernel.filters", None)
         with pytest.raises(SemanticKernelMissingError, match=r"agent-airlock\[semantic-kernel\]"):
-            AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path))
+            AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
 
 
 class TestHiddenParameters:
     def test_a_model_sending_a_parameter_it_is_not_shown_is_refused(self, tmp_path: Path) -> None:
         """0.18.0 review: a parameter with include_in_function_choices=False was left out of
         the contract, so a value the model sent for it reached the function unchecked."""
-        airlock = AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         kernel = _kernel(airlock)
         function = kernel.get_function("Files", "lookup")
         for parameter in function.metadata.parameters:
@@ -462,7 +478,7 @@ class TestNonTextContent:
         neither masked nor reported."""
         from semantic_kernel.contents import ImageContent
 
-        airlock = AirlockKernelFilter(SecurityPolicy(), config=_config(tmp_path))
+        airlock = AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
         secret = "AKIAIOSFODNN7EXAMPLQ"
         message = ChatMessageContent(
             role=AuthorRole.ASSISTANT, items=[], metadata={"note": f"key {secret}"}
@@ -470,7 +486,8 @@ class TestNonTextContent:
         masked, refusal = airlock._masked_value(message, "Files-lookup")
         assert refusal is None and secret not in str(masked.metadata)
         strict = AirlockKernelFilter(
-            SecurityPolicy(), config=_config(tmp_path, withhold_unmaskable_output=True)
+            SecurityPolicy(allowed_tools=["*"]),
+            config=_config(tmp_path, withhold_unmaskable_output=True),
         )
         image = ChatMessageContent(
             role=AuthorRole.ASSISTANT,

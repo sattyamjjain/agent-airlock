@@ -183,7 +183,8 @@ def _print_report(report: CoverageReport, module: str, policy: str) -> None:
         count = len(report.uncovered)
         noun = "tool is" if count == 1 else "tools are"
         print(
-            f"\n{count} {noun} admitted only because allowed_tools is empty: "
+            f"\n{count} {noun} admitted only by a catch-all (an empty allowed_tools, or "
+            f"allowed_tools ['*']): "
             f"{', '.join(report.uncovered)}\nName each in allowed_tools, deny it, or "
             "escalate it."
         )
@@ -285,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
     p_coverage = sub.add_parser(
         "coverage",
         help="classify every @Airlock tool of a module under a policy; exit 1 when one is "
-        "admitted only because allowed_tools is empty",
+        "admitted only by a catch-all (an empty allowed_tools, or allowed_tools ['*'])",
     )
     p_coverage.add_argument(
         "--module", required=True, help="module or package whose @Airlock tools to check"

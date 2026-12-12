@@ -9,7 +9,9 @@ runs out.
 ::
 
     store = QuarantineStore("/var/lib/airlock/quarantine.sqlite")
-    policy = SecurityPolicy(guards=quarantine_defaults(store_path=...).to_guards())
+    policy = SecurityPolicy(
+        allowed_tools=["*"], guards=quarantine_defaults(store_path=...).to_guards()
+    )
     store.quarantine("agent", "billing-bot", reason="anomaly: 40 refunds in 5 minutes")
 
 or from a shell: ``airlock quarantine add --store FILE --agent billing-bot --reason ...``.

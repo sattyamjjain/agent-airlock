@@ -208,15 +208,26 @@ def read_secret(path: str) -> str: ...
 ```
 
 Each value is matched exactly, URL-encoded (upper- or lower-case escapes) and base64-encoded
-(standard and URL-safe, with or without padding), and masked as a `password` (`[REDACTED]`
+(standard and URL-safe, with or without padding), and since 0.20.0 also as `repr`, `ascii`,
+a JSON string and `unicode_escape` show it (a backslash, newline, tab or quote is escaped
+there) and with surrounding whitespace stripped (a secret read from a file ends in a
+newline), when that leaves 8 characters or more. It is masked as a `password` (`[REDACTED]`
 by default) while `mask_secrets` is on. A base64 blob that encodes the value together with
 other text, such as a Basic auth header, is not matched. The detection carries the type and
 the span, never the value; the sanitizer never logs it, a HASH tag for it is not put in
 `reverse_map`, and `AirlockConfig` leaves `known_secrets` out of its repr. A value shorter
 than 8 characters would mask ordinary words, so it is ignored, with one warning per call.
-The audit log's argument and result previews go through the default detectors only, so a
-known value passed as an argument, or returned with `sanitize_output=False`, can reach the
-audit file.
+Since 0.20.0 the values are masked in the audit log too, whatever `mask_secrets` says: the
+argument and result previews, a stripped ghost argument's preview and the record's `error`
+(a refusal can quote an argument, such as a refused path), and in the log lines that
+quote an argument through `audit.masked_for_log`: `@Airlock`'s refusal line, a refused path
+or URL, and the eval and stdio guards' snippets. Until then those went through the default detectors only, so a known
+value passed as an argument, or returned with `sanitize_output=False`, reached the audit
+file. `@Airlock` masks them for the duration of each call, and in every step of a
+generator, coroutine or lazy iterator the tool returns; a call made inside another masks
+the outer call's values too. An argument's name is masked as its value is: a ghost
+argument or a `**kwargs` key named by a known secret does not reach the record or a log
+line.
 
 ## Hidden HTML
 

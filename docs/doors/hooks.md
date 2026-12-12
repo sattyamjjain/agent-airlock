@@ -32,7 +32,8 @@ as the [managed-settings](managed-settings.md) snippets do with `|| exit 2`. Log
 setting.
 
 `--self-test` (0.18.0) checks a setup without deciding a call: `airlock hook --host HOST
---self-test` checks that the policy loads and could be decided in-process, and with a
+--self-test` checks that the policy loads, has a non-empty allowlist (since 0.20.0 an
+empty one refuses every tool) and could be decided in-process, and with a
 serve URL (or `airlock-hook --host HOST --self-test`) that `airlock serve` answers
 `GET /v1/contract` with the token and serves the host's route. It pins nothing and writes
 no audit record, exits 0 with a line on stdout when ready and 2 with the reason on stderr
@@ -77,7 +78,10 @@ An allowed call goes on to the host's own permission rules where the host lets a
 nothing: Airlock never answers Claude Code's `allow`, which would skip them. Cursor needs a
 decision from a permission hook (an answer without one blocks), so an allowed call is
 answered `permission: "allow"`; Cursor's documentation does not say whether that also
-skips its own approval prompt.
+skips its own approval prompt, and it has not been checked in a live Cursor session. The
+Copilot CLI and Gemini CLI bundles have not been run under their real hosts either: they
+are tested against each host's documented hook contract. Claude Code (2026-12-06) and Codex
+(2026-12-08) were checked live.
 
 ## Which schema a call is checked against
 

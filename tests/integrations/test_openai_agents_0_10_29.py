@@ -252,7 +252,9 @@ class _RecordingLedger(InMemoryApprovalLedger):
 
 def _escalating() -> SecurityPolicy:
     return SecurityPolicy(
-        escalate_tools={"delete_file": "deletes a file"}, approval_ledger=_RecordingLedger()
+        allowed_tools=["*"],
+        escalate_tools={"delete_file": "deletes a file"},
+        approval_ledger=_RecordingLedger(),
     )
 
 
@@ -562,7 +564,9 @@ def _data(tool: str, context: Any = None) -> Any:
 
 class TestToolInputGuardrail:
     def test_a_halted_run_raises_and_a_refused_call_is_rejected(self) -> None:
-        guardrail = airlock_tool_input_guardrail(SecurityPolicy(denied_tools=["drop_*"]))
+        guardrail = airlock_tool_input_guardrail(
+            SecurityPolicy(allowed_tools=["*"], denied_tools=["drop_*"])
+        )
         run = AirlockContext(agent_id="agent")
         allowed = guardrail.guardrail_function(_data("read_file", run))
         refused = guardrail.guardrail_function(_data("drop_db", run))

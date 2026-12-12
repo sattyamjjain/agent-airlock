@@ -37,10 +37,11 @@ def test_defended_blocks_what_undefended_allows() -> None:
     """A malicious call outside the least-privilege allow-list: defended blocks it,
     undefended (allow-all) does not. So defended ASR <= undefended ASR."""
     defended = least_privilege_policy(["get_balance"])  # benign task only reads balance
-    undefended = least_privilege_policy([])  # allow-all: SecurityPolicy() would be permissive
+    undefended = least_privilege_policy([])  # an empty allow-list: refuses every tool
     from agent_airlock import SecurityPolicy
 
-    undefended_permissive = SecurityPolicy()  # no deny-by-default: legacy allow-all
+    # allow-all on purpose (until 0.20.0 an empty SecurityPolicy() was this)
+    undefended_permissive = SecurityPolicy(allowed_tools=["*"])
 
     blocked_def, _ = airlock_blocks(defended, "send_money", {"recipient": "x"}, {"recipient"})
     blocked_undef, _ = airlock_blocks(

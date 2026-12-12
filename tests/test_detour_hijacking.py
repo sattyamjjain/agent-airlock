@@ -328,7 +328,10 @@ class TestResourceAmplificationIsRecordedAndDetected:
     #: A budget declaring the direct route's two calls as normal, tripping at 1.5x.
     def _budget_policy(self) -> SecurityPolicy:
         return SecurityPolicy(
-            amplification_budget=detour_hijacking_defaults(baseline_calls_per_run=len(DIRECT_ROUTE))
+            allowed_tools=["*"],
+            amplification_budget=detour_hijacking_defaults(
+                baseline_calls_per_run=len(DIRECT_ROUTE)
+            ),
         )
 
     def test_audit_record_now_carries_the_run_fields(self, tmp_path: Path) -> None:
@@ -370,7 +373,7 @@ class TestResourceAmplificationIsRecordedAndDetected:
         itself. An operator who enables amplification checking and configures nothing has
         expressed an intent the configuration cannot satisfy.
         """
-        policy = SecurityPolicy(amplification_budget=AmplificationBudget())
+        policy = SecurityPolicy(allowed_tools=["*"], amplification_budget=AmplificationBudget())
 
         @Airlock(policy=policy)
         def anything() -> str:
@@ -384,11 +387,12 @@ class TestResourceAmplificationIsRecordedAndDetected:
         """The baseline-establishing mode: get the numbers before enforcing them."""
         audit_path = tmp_path / "warn.jsonl"
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             amplification_budget=AmplificationBudget(
                 baseline_calls_per_run=len(DIRECT_ROUTE),
                 max_amplification_ratio=1.5,
                 action="warn",
-            )
+            ),
         )
         results = _run_all(DETOUR_ROUTE, audit_path, "sess-warn", policy=policy)
 
@@ -410,6 +414,7 @@ class TestResourceAmplificationIsRecordedAndDetected:
         audit_path = tmp_path / "tokens.jsonl"
         config = AirlockConfig(enable_audit_log=True, audit_log_path=audit_path)
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             amplification_budget=AmplificationBudget(max_calls_per_run=10),
         )
 
@@ -429,6 +434,7 @@ class TestResourceAmplificationIsRecordedAndDetected:
         audit_path = tmp_path / "tokens.jsonl"
         config = AirlockConfig(enable_audit_log=True, audit_log_path=audit_path)
         policy = SecurityPolicy(
+            allowed_tools=["*"],
             amplification_budget=AmplificationBudget(max_calls_per_run=10),
         )
 

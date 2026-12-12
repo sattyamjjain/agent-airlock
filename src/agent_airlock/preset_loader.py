@@ -429,7 +429,9 @@ def compose_policy(
 
     Args:
         loaded: The parsed preset file.
-        policy: The policy to extend (default: an empty ``SecurityPolicy``); not changed.
+        policy: The policy to extend (default: ``SecurityPolicy(allowed_tools=["*"])``, which
+            names no tool limit; since 0.20.0 an empty allowlist would refuse every tool);
+            not changed.
         unattachable: ``"raise"`` refuses an entry whose preset checks another surface;
             ``"skip"`` logs it, and it still needs wiring where its ``use_instead`` says.
 
@@ -442,7 +444,8 @@ def compose_policy(
 
     composed = compose_preset_factories(loaded)
     built = [(entry["factory"], composed[entry["id"]]) for entry in _enabled(loaded)]
-    return attach_presets(policy or SecurityPolicy(), built, unattachable=unattachable)
+    base = policy if policy is not None else SecurityPolicy(allowed_tools=["*"])
+    return attach_presets(base, built, unattachable=unattachable)
 
 
 __all__ = [

@@ -125,9 +125,28 @@ class TestNarrow:
 
         assert _reason(read_notes()) == "empty_allowlist"
 
-    def test_a_parent_that_admits_every_tool_keeps_the_childs_list(self) -> None:
-        child = SecurityPolicy().narrow(allowed_tools=["read_*"])
+    @pytest.mark.parametrize(
+        "parent",
+        [SecurityPolicy(default_deny=False), SecurityPolicy(allowed_tools=["*"])],
+        ids=["default-deny-off", "wildcard"],
+    )
+    def test_a_parent_that_admits_every_tool_keeps_the_childs_list(
+        self, parent: SecurityPolicy
+    ) -> None:
+        child = parent.narrow(allowed_tools=["read_*"])
         assert child.allowed_tools == ["read_*"] and child.default_deny
+        assert child.is_subset_of(parent)
+
+    def test_a_parent_with_an_empty_allowlist_admits_no_child_tool(self) -> None:
+        """0.20.0: ``SecurityPolicy()`` refuses every tool, so its child does too."""
+        child = SecurityPolicy().narrow(allowed_tools=["read_*"])
+        assert child.allowed_tools == [] and child.default_deny
+        assert child.is_subset_of(SecurityPolicy())
+
+    def test_an_admit_every_tool_child_under_a_wildcard_parent_is_a_subset(self) -> None:
+        assert SecurityPolicy(default_deny=False).is_subset_of(SecurityPolicy(allowed_tools=["*"]))
+        assert SecurityPolicy(allowed_tools=["*"]).is_subset_of(SecurityPolicy(default_deny=False))
+        assert not SecurityPolicy(default_deny=False).is_subset_of(SecurityPolicy())
 
     def test_deny_patterns_are_added_to_the_parents(self) -> None:
         child = SecurityPolicy(denied_tools=["rm_*"]).narrow(denied_tools=["drop_*", "rm_*"])
@@ -181,7 +200,12 @@ class TestIsSubsetOf:
     @pytest.mark.parametrize(
         ("parent", "changes", "problem"),
         [
-            pytest.param(_parent(), {"allowed_tools": []}, "allowed_tools", id="admits-all"),
+            pytest.param(
+                _parent(),
+                {"allowed_tools": [], "default_deny": False},
+                "allowed_tools",
+                id="admits-all",
+            ),
             pytest.param(_parent(), {"allowed_tools": ["*"]}, "allowed_tools", id="wider-pattern"),
             pytest.param(
                 SecurityPolicy(denied_tools=["rm_*"]),
@@ -373,7 +397,7 @@ class TestDelegationLease:
         assert delete_db() == "deleted"  # outside the child run, the ceiling is gone
 
     def test_siblings_share_their_parents_rate_limit(self) -> None:
-        parent = SecurityPolicy(rate_limits={"read_file": "2/hour"})
+        parent = SecurityPolicy(allowed_tools=["*"], rate_limits={"read_file": "2/hour"})
         root = AirlockContext(agent_id="planner")
         first = root.delegate(parent.narrow(), parent_policy=parent, agent_id="a")
         second = root.delegate(parent.narrow(), parent_policy=parent, agent_id="b")
@@ -384,7 +408,9 @@ class TestDelegationLease:
             assert _reason(read_file(path="3")) == "rate_limit"
 
     def test_siblings_share_their_parents_call_budget(self) -> None:
-        parent = SecurityPolicy(amplification_budget=AmplificationBudget(max_calls_per_run=2))
+        parent = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=2)
+        )
         root = AirlockContext(agent_id="planner", session_id="tree")
         first = root.delegate(parent.narrow(), parent_policy=parent, agent_id="a")
         second = root.delegate(parent.narrow(), parent_policy=parent, agent_id="b")
@@ -480,11 +506,15 @@ class TestDelegationLease:
             assert _reason(read_file(path="x")) == "run_halted"
 
     def test_an_escalation_on_the_ceiling_goes_to_its_approver(self) -> None:
-        denying = SecurityPolicy(escalate_tools={"write_file": "writes"}, approver=_deny)
+        denying = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"write_file": "writes"}, approver=_deny
+        )
         with AirlockContext(agent_id="planner").delegate(denying.narrow(), parent_policy=denying):
             assert _reason(write_file(path="x")) == "escalation_denied"
         # The parent's approver grants; the child, with none, still asks and is refused.
-        granting = SecurityPolicy(escalate_tools={"write_file": "writes"}, approver=_grant)
+        granting = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"write_file": "writes"}, approver=_grant
+        )
         with AirlockContext(agent_id="planner").delegate(granting.narrow(), parent_policy=granting):
             assert write_file(path="x") == "wrote x"
         with AirlockContext(agent_id="planner").delegate(
@@ -493,7 +523,7 @@ class TestDelegationLease:
             assert _reason(write_file(path="x")) == "escalation_required"
 
     def test_the_childs_call_budget_counts_its_run(self) -> None:
-        parent = SecurityPolicy()
+        parent = SecurityPolicy(allowed_tools=["*"])
         child_policy = parent.narrow(amplification_budget=AmplificationBudget(max_calls_per_run=1))
         with AirlockContext(agent_id="planner", session_id="s1").delegate(
             child_policy, parent_policy=parent
@@ -629,7 +659,7 @@ class TestLeaseScoped:
     def test_a_child_gets_leases_within_its_parents_and_loses_them_after(self) -> None:
         engine = _engine()
         engine.grant_lease("planner", _write_lease("/repo/*", "repo"))
-        parent = SecurityPolicy()
+        parent = SecurityPolicy(allowed_tools=["*"])
         root = AirlockContext(agent_id="planner")
         save = _writer(engine)
         lease = root.delegate(

@@ -11,6 +11,149 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.20.0] - 2026-12-12
+
+A minor release, so it changes defaults:
+
+- an empty allowlist now refuses every tool, as 0.10.29's `FutureWarning` announced
+- the stdio launch check refuses the same shell tokens as the stdio guard
+- configured known secrets are masked in the audit log and log lines, not only in results
+
+It also widens `ReadOnlySQLGuard`'s function list, adds two CVE fixtures and a real-SDK test
+for the Google ADK plugin, and adds the project knowledge base (`kb/`). Two independent
+reviews of the release found gaps in the new masking before it shipped; their fixes are
+below.
+
+### Changed
+
+- **An empty allowlist refuses every tool.** `SecurityPolicy.default_deny` is `True` by
+  default, so a policy whose `allowed_tools` is empty refuses every tool as `empty_allowlist`
+  (logged as `policy_indeterminate`, with the fix named in the log line). 0.10.29 announced
+  this with a `FutureWarning`; the warning is gone. To allow every tool, say so with
+  `allowed_tools=["*"]`. To keep the old reading (every tool not denied), set
+  `default_deny=False`. A policy file with no `allowed_tools` and no `default_deny` refuses
+  every tool too. `@Airlock()` with no policy checks no tool name, as before.
+- The library's own policies that are not about tool names now say `allowed_tools=["*"]` and
+  admit the tools they admitted before: `STRICT_POLICY`, `BUSINESS_HOURS_POLICY`, the
+  `gtg_1002_defense_policy`, `owasp_mcp_top_10_2026_policy`, `eu_ai_act_article_15_policy`,
+  `strict_tier_budget_policy` and `lerobot_cve_2026_25874_defaults` presets, the `policy` in
+  the `tool_arg_sink_defaults`, `shell_command_defaults`, `argument_secret_defaults` and
+  `reflection_sink_defaults` bundles, and the default base of `compose_policy`,
+  `InstalledPack.attach`, `red_team` and `openclaw_cve_2026_41349_defaults`.
+- **Policy digests move.** Every policy that leaves `default_deny` unset gets a new digest (its
+  canonical form now says `true`), `PERMISSIVE_POLICY` and `READ_ONLY_POLICY` included, and so
+  does every policy above that gained `["*"]`. A policy that sets `default_deny` either way
+  and kept its allowlist keeps its digest. Re-pin any digest you recorded from `airlock policy
+  check`, a decision log or a verdict.
+- Delegation reads an allowlist holding `"*"` as admitting every tool, so a child that admits
+  every tool still fits under `STRICT_POLICY`.
+- `airlock hook --self-test` fails a policy file whose allowlist is empty, since it would
+  refuse every call. The Amp, OpenCode and Kilo Code plugins run it at load.
+- `airlock policy coverage`, `assert_policy_covers` and `airlock access-review` read a bare
+  `"*"` in `allowed_tools` as the catch-all, as delegation does: a tool only `"*"` admits is
+  `admitted_by_default` (uncovered), and the review reports `every_tool_allowed`. So
+  `STRICT_POLICY`, `PERMISSIVE_POLICY` and the other built-in `["*"]` policies report as
+  catch-alls, as they did when their allowlist was empty. The coverage messages now say
+  "admitted only by a catch-all".
+- The 26 package-root names deprecated in 0.18.0 keep resolving with their `FutureWarning`,
+  which now says they leave no earlier than 1.0.0 (it said 0.20.0), so this release's
+  default change ships without an API removal beside it (`docs/reference/public-api.md`).
+- `SUPPORTED_GOOGLE_ADK_VERSIONS` adds google-adk 2.16.1, verified by a real run.
+- The Google ADK guide says ADK's `FunctionTool` passes a tool only the arguments it
+  declares, so a ghost argument through ADK is dropped by ADK before Airlock sees it (never
+  refused or audited); the plugin example uses `App(plugins=[...])`.
+
+### Security
+
+- `validate_stdio_command` refuses a lone `&`, `<(` and `>(` in a launch argv. The default
+  `StdioGuardConfig.metachars` now holds every token `StdioCommandInjectionGuard` refuses,
+  so `["uvx", "mcp-foo", "x & calc"]` no longer passes the launch check; `&&` still reports
+  as `&&`. A launch argument with a query string (`?a=1&b=2`) is refused too: pass it
+  through the environment, or give a server launched without a shell a
+  `StdioGuardConfig(metachars=...)` that leaves `&` out. A differential of 300,000 generated
+  argv against 0.19.3 found no input refused before and admitted now.
+  `StdioCommandInjectionGuard` still passes a bare `$VAR`, on purpose.
+- `validate_stdio_command` refuses an argv that is not a sequence of strings, as rule
+  `argv_shape`: a bare command-line string was read one character at a time and passed
+  (`"node server.js --port 8080"`), and a generator or a dict raised `TypeError` or
+  `KeyError`.
+- `AirlockConfig.known_secrets` and `known_secret_env` values are masked in the audit log and
+  in log lines, not only in results: the argument, ghost-argument and result previews, the
+  record's `error`, the `airlock_blocked` log line and the log lines that quote an argument
+  through `audit.masked_for_log`. They are matched exactly, URL-encoded, base64-encoded, and
+  as `repr`, `ascii`, a JSON string body or `unicode_escape` would show them, whatever
+  `mask_secrets` says; a value with surrounding whitespace is masked bare too when the bare
+  value has 8 characters or more. Until now a known secret passed as an argument was written
+  to `args_preview` as given.
+- Known secrets are masked in a deferred result's refusal record and step log lines (a
+  generator, async generator, returned coroutine or lazy iterator refused mid-stream), and an
+  argument's name is masked as its value is (`stripped_args`, the preview keys, and the
+  `airlock_intercept`, `unknown_args_stripped` and `ghost_arguments_stripped` log lines).
+- Log lines that quoted a value from the call are masked like an audit preview: the airgap's
+  `network_blocked` host, the SSRF egress guard's `host`, the subprocess-argument guard's
+  `command`, the capability-cap engine's `target`, `callback_error`, and the argument path of
+  a path or endpoint refusal. A tool's exception, a sandbox failure and a callback's exception
+  are logged with the type, the masked message and a masked traceback without frame locals,
+  on `logger.error`; `logger.exception`'s traceback could print every frame's locals.
+- `ReadOnlySQLGuard` refuses every `dblink_*`, `pg_ls_*`, adminpack `pg_file_*`, tablefunc
+  `crosstab*`, Citus `run_command_on_*` and `pg_background_*` function by prefix;
+  `pg_stat_file`, `pg_current_logfile` and `pg_logdir_ls`; and every function of core
+  PostgreSQL, dblink, tablefunc, xml2, Citus and pg_background that runs SQL held in a string
+  (`ts_rewrite`, `connectby` and `xpath_table` join `query_to_xml` and `ts_stat`).
+
+### Added
+
+- `tests/integrations/real_sdk/test_google_adk_plugin.py`: `AirlockAdkPlugin` and the ADK
+  walker on google-adk's own `App` and `Runner` with ADK's `MockModel` (no API key, no
+  network), in the google-adk entry of CI's `integrations` job. Until now the plugin was
+  tested only against stand-ins.
+- Runnable Haystack and DSPy examples (`examples/haystack_integration.py`,
+  `examples/dspy_integration.py`), contributed by @ashishdhillon (#669, #672).
+
+### Fixed
+
+- The audit record's `error` and the `airlock_blocked` log line are masked like an audit
+  preview: a refusal that quotes the argument it refused (a refused path) wrote it as given.
+- The eval guard's and the stdio command-injection guard's log lines go through
+  `masked_for_log`: their `snippet` (and the stdio guard's `path`) quoted the argument as
+  given.
+- A `known_secret_env` value the OS could not decode as UTF-8 no longer makes every guarded
+  call raise `UnicodeEncodeError`; its forms are built from the bytes it holds.
+- The pydantic-ai install hint named the old 1.88.0 floor; it names 2.80.0.
+
+### CVE triage
+
+- **CVE-2026-77383** (HIGH 8.7, CWE-78, mcp-ssh-manager < 3.6.7, the `ssh_db_*` builders)
+  triaged by hand: the watcher reads only CVEs NVD published in the last 7 days and never
+  filed it. In scope, a second-defence fixture against `ToolArgSinkGuard`
+  (`test_cve_2026_77383_mcp_ssh_manager_db.py`, fit partial). The guard refuses every escape
+  GHSA-4jx9-2fwj-pg4j lists; a word-split client option carries no shell syntax, and the
+  module pins it as the boundary, refused by a declared name shape.
+- **CVE-2026-85620** (HIGH 8.6, CWE-863, Postgres MCP Pro 0.3.0, a file-reading function in a
+  `FROM` clause) re-triaged from out of scope to a second-defence fixture against
+  `ReadOnlySQLGuard` (`test_cve_2026_85620_postgres_mcp_from_clause.py`, fit partial). Its row
+  said blocking it needed a SQL parser the core forbids; the 0.10.34 tokenizer already refuses
+  `pg_read_file`, `pg_read_binary_file` and `pg_ls_dir` in every `FROM`-clause shape tried.
+- The CVE-2026-118378 (Tabularis) module no longer says agent-airlock has no SQL parser:
+  `ReadOnlySQLGuard` refuses every payload of its fixture on a bare `table_name: str`.
+- CVE regression suite: 84 modules (76 CVE-numbered), 82 distinct CVEs in the catalog.
+
+### Documentation
+
+- `kb/`: the project knowledge base (13 area pages, the dated decisions behind each gate, the
+  domain pages and the open questions), with `.claude/rules/areas/` path rules and an import
+  from `CLAUDE.md` (#675).
+- `docs/security/limits.md` and `docs/doors/hooks.md` state what no test exercises: the E2B
+  path behind `sandbox=True` in CI, Modal beyond a mock, Cursor's handling of a hook `allow`,
+  and the Copilot CLI and Gemini CLI bundles under their real hosts.
+- openai-agents 1.x is described as what it is on 2026-12-12: GitHub alpha pre-releases, not
+  on PyPI. No 1.x adapter or extra ships until 1.0 is on PyPI; `[openai-agents]` stays below
+  1.0.
+- The corpus docstring no longer claims a weekly CI job that does not exist; the OTel
+  guard-decision proposal page says it was posted on semantic-conventions-genai#239;
+  the Dockerfile header counts five docker tests; ROADMAP.md says the open-weights AgentDojo
+  arm is dropped; the September launch drafts in `docs/launch/` are removed.
+
 ## [0.19.3] - 2026-12-12
 
 Three changes in one release:

@@ -390,7 +390,9 @@ class TestBindResolved:
 
     @staticmethod
     def _policy(approver: Any) -> SecurityPolicy:
-        return SecurityPolicy(escalate_tools={"opened": "writes files"}, approver=approver)
+        return SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"opened": "writes files"}, approver=approver
+        )
 
     def test_a_granted_call_runs_with_the_rebound_path(self, root: Path) -> None:
         """The rebind is the policy's own change: it does not undo the approval."""

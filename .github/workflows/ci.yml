@@ -193,8 +193,9 @@ jobs:
             extras: ".[dev,claude-agent]"
             tests: tests/integrations/real_sdk/test_claude_agent_sdk.py
           - sdk: google-adk
+            # 0.20.0: the plugin and the walker on ADK's own Runner, under a scripted model.
             extras: ".[dev,google-adk]"
-            tests: tests/integrations/test_google_adk_adapter.py
+            tests: tests/integrations/test_google_adk_adapter.py tests/integrations/real_sdk/test_google_adk_plugin.py
           - sdk: crewai
             extras: ".[dev,crewai]"
             tests: tests/integrations/real_sdk/test_crewai.py tests/test_framework_integrations_extended.py::TestCrewAIIntegration

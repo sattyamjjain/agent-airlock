@@ -71,7 +71,7 @@ from agent_airlock import AirlockConfig, SecurityPolicy
 from agent_airlock.mcp import secure_tool
 
 config = AirlockConfig(mask_pii=True)
-policy = SecurityPolicy(rate_limits={"*": "100/hour"})
+policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"*": "100/hour"})
 
 @secure_tool(mcp, config=config, policy=policy)
 def protected_tool(query: str) -> list:
@@ -203,7 +203,7 @@ reads why the call failed and what to change, whatever the tool's return type:
 from agent_airlock import SecurityPolicy
 from agent_airlock.mcp import secure_tool
 
-@secure_tool(mcp, policy=SecurityPolicy(denied_tools=["delete_*"]))
+@secure_tool(mcp, policy=SecurityPolicy(allowed_tools=["*"], denied_tools=["delete_*"]))
 def delete_user(user_id: int) -> str:
     return f"deleted {user_id}"
 
@@ -249,7 +249,7 @@ def get_customer(customer_id: int) -> dict:
     }
 
 # Rate-limited tool
-rate_policy = SecurityPolicy(rate_limits={"search_customers": "50/minute"})
+rate_policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"search_customers": "50/minute"})
 
 @secure(policy=rate_policy)
 def search_customers(query: str, limit: int = 10) -> list:

@@ -720,7 +720,9 @@ class TestKillSwitchAndPolicy:
 
     def test_a_rate_limit(self) -> None:
         gate = ManagedAgentToolGate(
-            {"read"}, path_policy=WORKSPACE, policy=SecurityPolicy(rate_limits={"read": "1/hour"})
+            {"read"},
+            path_policy=WORKSPACE,
+            policy=SecurityPolicy(allowed_tools=["*"], rate_limits={"read": "1/hour"}),
         )
         assert gate.review(_event()).allowed
         second = gate.review(_event(event_id="sevt_02"))
@@ -731,7 +733,9 @@ class TestKillSwitchAndPolicy:
         gate = ManagedAgentToolGate(
             {"read"},
             path_policy=WORKSPACE,
-            policy=SecurityPolicy(escalate_tools={"read": "a human reads every file read"}),
+            policy=SecurityPolicy(
+                allowed_tools=["*"], escalate_tools={"read": "a human reads every file read"}
+            ),
         )
         assert not gate.review(_event()).allowed
 

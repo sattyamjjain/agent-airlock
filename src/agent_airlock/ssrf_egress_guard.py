@@ -81,6 +81,15 @@ from .safe_types import _CANONICAL_METADATA_IPS
 
 logger = structlog.get_logger("agent-airlock.ssrf_egress_guard")
 
+
+def _logged(value: object) -> str:
+    """``value`` for a log line, masked as an audit preview is (0.20.0: the default
+    detectors and the call's known secrets; until then it was logged as given)."""
+    from .audit import masked_for_log
+
+    return masked_for_log(value)
+
+
 # A resolver maps a hostname to a list of IP strings. Injected for testing /
 # to defeat-test DNS rebinding deterministically; defaults to the system
 # resolver via :func:`_default_resolver`.
@@ -547,7 +556,7 @@ class SSRFEgressGuard:
     def _deny_scheme(self, url: str, host: str, scheme: str) -> SSRFEgressDecision:
         admitted = ", ".join(sorted(self._allow_schemes)) or "none"
         logger.warning(
-            "ssrf_egress_scheme_blocked", scheme=scheme, host=host, advisory=self._advisory
+            "ssrf_egress_scheme_blocked", scheme=scheme, host=_logged(host), advisory=self._advisory
         )
         return SSRFEgressDecision(
             allowed=False,
@@ -601,7 +610,7 @@ class SSRFEgressGuard:
             if _is_metadata_ip(ip):
                 logger.warning(
                     "ssrf_egress_allowlisted_host_rebind_metadata",
-                    host=host,
+                    host=_logged(host),
                     resolved_ip=str(ip),
                     advisory=self._advisory,
                 )
@@ -646,7 +655,7 @@ class SSRFEgressGuard:
         logger.warning(
             "ssrf_egress_blocked",
             verdict=verdict.value,
-            host=host,
+            host=_logged(host),
             resolved_ip=str(ip),
             encoding=encoding,
             advisory=self._advisory,

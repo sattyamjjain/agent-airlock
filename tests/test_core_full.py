@@ -119,7 +119,9 @@ class TestAirlockCallbackErrors:
             raise Exception("Rate limit callback error")
 
         config = AirlockConfig(on_rate_limit=bad_callback)
-        policy = SecurityPolicy(rate_limits={"my_func": "0/minute"})  # Immediate limit
+        policy = SecurityPolicy(
+            allowed_tools=["*"], rate_limits={"my_func": "0/minute"}
+        )  # Immediate limit
 
         @Airlock(config=config, policy=policy)
         def my_func(x: int) -> int:

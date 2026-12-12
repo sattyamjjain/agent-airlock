@@ -94,7 +94,7 @@ class TestContract:
 
 class TestEngine:
     def test_an_allowed_call(self, tmp_path: Path) -> None:
-        verdict = _engine(SecurityPolicy(), tmp_path).check(
+        verdict = _engine(SecurityPolicy(allowed_tools=["*"]), tmp_path).check(
             _request("Write", {"file_path": "/tmp/a", "content": "x"}, WRITE)
         )
         assert verdict.decision == "allow" and verdict.updated_arguments is None
@@ -111,18 +111,18 @@ class TestEngine:
         assert verdict.reason and verdict.reason.startswith("AIRLOCK_BLOCK")
 
     def test_a_wrong_type_is_denied(self, tmp_path: Path) -> None:
-        verdict = _engine(SecurityPolicy(), tmp_path).check(
+        verdict = _engine(SecurityPolicy(allowed_tools=["*"]), tmp_path).check(
             _request("Write", {"file_path": "/tmp/a", "content": 5}, WRITE)
         )
         assert (verdict.decision, verdict.block_reason) == ("deny", "validation_error")
 
     def test_an_escalation_is_ask(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(escalate_tools={"Bash": "shell needs review"})
+        policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"Bash": "shell needs review"})
         verdict = _engine(policy, tmp_path).check(_request("Bash", {"command": "ls"}, BASH))
         assert verdict.decision == "ask"
 
     def test_ask_and_a_later_refusal_is_deny(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(escalate_tools={"Write": "writes need review"})
+        policy = SecurityPolicy(allowed_tools=["*"], escalate_tools={"Write": "writes need review"})
         config = AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[tmp_path]))
         verdict = _engine(policy, tmp_path, config=config).check(
             _request("Write", {"file_path": "/etc/passwd", "content": "x"}, WRITE)
@@ -133,13 +133,16 @@ class TestEngine:
         def deny(request: OversightRequest) -> OversightResponse:
             return OversightResponse(request_id=request.request_id, verdict=OversightVerdict.DENY)
 
-        policy = SecurityPolicy(escalate_tools={"Bash": "review"}, approver=deny)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"Bash": "review"}, approver=deny
+        )
         verdict = _engine(policy, tmp_path).check(_request("Bash", {"command": "ls"}, BASH))
         assert (verdict.decision, verdict.block_reason) == ("deny", "escalation_denied")
 
     def test_a_masked_secret_comes_back_as_updated_arguments(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(
-            argument_secret_guard=ArgumentSecretGuard(mode="mask", tools=("Write",))
+            allowed_tools=["*"],
+            argument_secret_guard=ArgumentSecretGuard(mode="mask", tools=("Write",)),
         )
         verdict = _engine(policy, tmp_path).check(
             _request("Write", {"file_path": "/tmp/a", "content": "AKIAIOSFODNN7EXAMPLE"}, WRITE)
@@ -149,7 +152,7 @@ class TestEngine:
         assert "AKIAIOSFODNN7EXAMPLE" not in json.dumps(verdict.updated_arguments)
 
     def test_the_identity_is_never_read_from_the_request(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(require_agent_id=True)
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
         request = _request("Bash", {"command": "ls"}, BASH, context={"metadata": {"agent_id": "x"}})
         assert _engine(policy, tmp_path).check(request).decision == "deny"
         assert _engine(policy, tmp_path, agent_id="cc").check(request).decision == "allow"
@@ -178,7 +181,7 @@ class TestEngine:
             "type": "object",
             "properties": {"-A": {"type": "integer"}, "p_A": {"type": "integer"}},
         }
-        engine = _engine(SecurityPolicy(), tmp_path)
+        engine = _engine(SecurityPolicy(allowed_tools=["*"]), tmp_path)
         assert engine.check(_request("Grep", {"-A": 3, "p_A": 4}, schema)).decision == "allow"
         wrong = engine.check(_request("Grep", {"-A": "three"}, schema))
         ghost = engine.check(_request("Grep", {"-A": 3, "-Z": 1}, schema))
@@ -189,14 +192,18 @@ class TestEngine:
         from agent_airlock.tool_arg_sink_guard import ToolArgSinkGuard
 
         schema = {"type": "object", "properties": {"target-org": {"type": "string"}}}
-        policy = SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"target-org"}))
+        policy = SecurityPolicy(
+            allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"target-org"})
+        )
         verdict = _engine(policy, tmp_path).check(
             _request("sf", {"target-org": "dev$(id)"}, schema)
         )
         assert (verdict.decision, verdict.block_reason) == ("deny", "tool_arg_sink")
 
     def test_contracts_are_cached_per_schema(self, tmp_path: Path) -> None:
-        engine = _engine(SecurityPolicy(rate_limits={"Bash": "1/hour"}), tmp_path)
+        engine = _engine(
+            SecurityPolicy(allowed_tools=["*"], rate_limits={"Bash": "1/hour"}), tmp_path
+        )
         assert engine.check(_request("Bash", {"command": "ls"}, BASH)).decision == "allow"
         assert engine.check(_request("Bash", {"command": "ls"}, BASH)).block_reason == "rate_limit"
 
@@ -265,7 +272,10 @@ class TestCheckCli:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.setenv("AIRLOCK_STATE_DIR", str(tmp_path))
-        policy = self._policy(tmp_path, 'schema_version = 1\nrate_limits = { Read = "1/hour" }\n')
+        policy = self._policy(
+            tmp_path,
+            'schema_version = 1\nallowed_tools = ["*"]\nrate_limits = { Read = "1/hour" }\n',
+        )
         code, _ = self._run(
             monkeypatch, capsys, ["--policy", policy], json.dumps(_request("Read", {}))
         )

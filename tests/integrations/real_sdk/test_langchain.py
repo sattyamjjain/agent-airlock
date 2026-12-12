@@ -32,7 +32,7 @@ from agent_airlock.integrations.langgraph import (  # noqa: E402
 from agent_airlock.policy import SecurityPolicy  # noqa: E402
 
 RAN: list[str] = []
-POLICY = SecurityPolicy(denied_tools=["drop_db"])
+POLICY = SecurityPolicy(allowed_tools=["*"], denied_tools=["drop_db"])
 
 
 def drop_db() -> str:

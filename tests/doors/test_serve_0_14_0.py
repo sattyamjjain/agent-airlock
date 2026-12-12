@@ -118,7 +118,7 @@ class TestAdmission:
         assert _post(make_door(), token=token)[0] == 401
 
     def test_the_tokens_principal_is_the_identity(self, make_door: Any) -> None:
-        door = make_door(SecurityPolicy(require_agent_id=True))
+        door = make_door(SecurityPolicy(allowed_tools=["*"], require_agent_id=True))
         assert _post(door)[1]["decision"] == "allow"
         door = make_door(SecurityPolicy(require_agent_id=True), tokens={TOKEN: None})
         assert _post(door)[1]["decision"] == "deny"
@@ -237,7 +237,7 @@ class TestBinding:
             path = base / "s" / "airlock.sock"
             door = _start(
                 DoorServer(
-                    DecisionEngine(SecurityPolicy(), state_dir=tmp_path),
+                    DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path),
                     ServeOptions(socket_path=path),
                 )
             )

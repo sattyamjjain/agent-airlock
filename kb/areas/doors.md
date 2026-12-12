@@ -118,7 +118,8 @@ sidecar" stays true of the decorator, not of the doors.
   ([why](../decisions/2026-12-06-only-claude-code-gets-ask.md)).
 - **Cursor** answers `{"permission": "allow"}`. Cursor's docs do not say whether `allow`
   also skips Cursor's own prompt, and an answer with no decision probably blocks, so the
-  docs say so plainly ([why](../decisions/2026-12-06-cursor-hook-answers-allow.md)).
+  docs say so plainly ([why](../decisions/2026-12-06-cursor-hook-answers-allow.md)). No live
+  Cursor session has checked it; that is a documented known limit.
 - **Relative paths.** A relative path with no working directory in the payload is refused.
   Relative paths in arguments are anchored to the hook's cwd only when the policy checks
   filesystem paths ([why](../decisions/2026-12-06-relative-paths-anchored-only-under-a-path-policy.md)).
@@ -132,7 +133,10 @@ sidecar" stays true of the decorator, not of the doors.
   call with no arguments field. The 0.14.0 hosts keep `object_argument`, where None reads
   as `{}`.
 - **`--self-test`** checks readiness without deciding a call. The OpenCode, Kilo and Amp
-  plugins run it at load and refuse every call after a failure. A payload on stdin is
+  plugins run it at load and refuse every call after a failure. In-process it also fails a
+  policy file with an empty allowlist, which since 0.20.0 refuses every call
+  ([why](../decisions/2026-12-12-empty-allowlist-denies-from-0-20-0.md)); a door's quick
+  start policy says `allowed_tools = ["*"]`. A payload on stdin is
   answered with a refusal, so a hook command that runs it by mistake blocks.
 - **Codex** reads the refusal reason from stderr, so a wrapper must send it there too.
   Codex hooks never see its hosted tools (web search). Codex runs a hook only if a person
@@ -144,7 +148,9 @@ sidecar" stays true of the decorator, not of the doors.
   `|| exit 2` or the launcher. Kiro is linted only in its V3 list shape.
 - **Live checks.** Claude Code (2026-12-06, a denied `Bash` exited 2, $0.12 on Haiku) and
   Codex (2026-12-08, codex-cli 0.154.0, recorded in `docs/doors/hooks.md`). No other host
-  has been checked live.
+  has been checked live; the Copilot CLI and Gemini CLI bundles are documented as tested
+  against their contracts only
+  ([why](../decisions/2026-12-12-unverified-hosts-and-e2b-are-known-limits.md)).
 
 ## Plugins and hook bundles
 

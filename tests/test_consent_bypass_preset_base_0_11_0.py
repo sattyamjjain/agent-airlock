@@ -84,4 +84,6 @@ class TestTheBaseSurvives:
     def test_no_base_is_the_canaries_alone(self) -> None:
         merged = openclaw_cve_2026_41349_defaults()
         assert set(merged.denied_tools) == CANARIES
-        assert merged.default_deny is False and merged.require_pq_key_exchange is False
+        # 0.20.0: the template names every tool (["*"]) rather than leaning on an empty
+        # allowlist, which now refuses every tool; the tools it admits are unchanged.
+        assert merged.allowed_tools == ["*"] and merged.require_pq_key_exchange is False

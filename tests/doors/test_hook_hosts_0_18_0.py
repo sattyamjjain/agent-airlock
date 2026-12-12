@@ -480,7 +480,12 @@ class TestTheSelfTest:
         [
             (None, [], "has no policy"),
             ("schema_version = [", [], "did not load"),
-            ('schema_version = 1\nrate_limits = { Bash = "5/minute" }\n', [], "airlock serve"),
+            (
+                'schema_version = 1\nallowed_tools = ["*"]\nrate_limits = { Bash = "5/minute" }\n',
+                [],
+                "airlock serve",
+            ),
+            ("schema_version = 1\n", [], "empty allowlist"),
             ('schema_version = 1\nallowed_tools = ["*"]\n', ["--cwd", "rel"], "--cwd"),
         ],
     )
@@ -498,10 +503,33 @@ class TestTheSelfTest:
         assert (code, out) == (2, "")
         assert err.startswith("AIRLOCK: the self-test failed") and reason in err
 
+    @pytest.mark.parametrize(
+        "policy_text",
+        [
+            'schema_version = 1\nallowed_tools = ["*"]\n',
+            "schema_version = 1\ndefault_deny = false\n",
+        ],
+        ids=["wildcard", "default-deny-off"],
+    )
+    def test_a_policy_that_admits_tools_passes(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        policy_text: str,
+    ) -> None:
+        """0.20.0: only an empty allowlist under the default fails; these admit tools."""
+        argv = ["--host", "amp", "--policy", self._policy(tmp_path, policy_text)]
+        code, out, err = self._run(monkeypatch, capsys, argv)
+        assert code == 0 and "in-process" in out and err == ""
+
     def test_stateless_ok_passes_a_counting_policy(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        policy = self._policy(tmp_path, 'schema_version = 1\nrate_limits = { Bash = "5/minute" }\n')
+        policy = self._policy(
+            tmp_path,
+            'schema_version = 1\nallowed_tools = ["*"]\nrate_limits = { Bash = "5/minute" }\n',
+        )
         argv = ["--host", "amp", "--policy", policy, "--stateless-ok"]
         assert self._run(monkeypatch, capsys, argv)[0] == 0
 

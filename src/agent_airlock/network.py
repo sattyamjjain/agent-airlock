@@ -801,7 +801,9 @@ def _blocked(
     logger.warning(
         "network_blocked",
         operation=operation,
-        host=host,
+        # 0.20.0: masked like an argument (a host name can carry a known secret: the DNS
+        # exfiltration shape, `<secret>.attacker.example`).
+        host=None if host is None else _logged(host if isinstance(host, str) else repr(host)),
         port=port,
         reason=details["reason"],
     )

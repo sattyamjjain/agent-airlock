@@ -49,7 +49,10 @@ def _denied(answer: dict[str, Any]) -> bool:
 
 class TestDecisions:
     def test_an_allowed_tool_runs_with_its_input(self) -> None:
-        assert _decide(SecurityPolicy()) == {"behavior": "allow", "updatedInput": COMMAND}
+        assert _decide(SecurityPolicy(allowed_tools=["*"])) == {
+            "behavior": "allow",
+            "updatedInput": COMMAND,
+        }
 
     def test_a_denied_tool_is_denied_and_the_run_goes_on(self) -> None:
         answer = _decide(SecurityPolicy(denied_tools=["Bash"]))
@@ -61,12 +64,12 @@ class TestDecisions:
         assert _decide(policy, "mcp__github__get_issue", {})["behavior"] == "allow"
 
     def test_each_prompt_spends_a_rate_limit_token(self) -> None:
-        policy = SecurityPolicy(rate_limits={"Bash": "1/hour"})
+        policy = SecurityPolicy(allowed_tools=["*"], rate_limits={"Bash": "1/hour"})
         assert _decide(policy)["behavior"] == "allow"
         assert _denied(_decide(policy))
 
     def test_an_identity_the_policy_requires_is_the_servers(self) -> None:
-        policy = SecurityPolicy(require_agent_id=True)
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
         assert _denied(_decide(policy))  # a request from Claude Code names no agent
         assert _decide(policy, agent=AgentIdentity(agent_id="ci"))["behavior"] == "allow"
 
@@ -90,8 +93,12 @@ class _Approver:
 
 
 def _escalating(approver: Any = None, **kw: Any) -> SecurityPolicy:
-    rules = {"escalate_tools": {"Bash": "runs shell commands"}, "approver": approver}
-    return SecurityPolicy(**rules, **kw)
+    rules = {
+        "allowed_tools": ["*"],
+        "escalate_tools": {"Bash": "runs shell commands"},
+        "approver": approver,
+    }
+    return SecurityPolicy(**{**rules, **kw})
 
 
 class TestEscalations:
@@ -277,7 +284,7 @@ class TestTheServer:
         assert "malformed" in json.loads(result.content[0].text)["message"]
 
     def test_the_servers_identity_reaches_the_policy(self, fastmcp: Any) -> None:
-        policy = SecurityPolicy(require_agent_id=True)
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
         server = permission_prompt_server(policy, agent=AgentIdentity(agent_id="ci"))
         result = _call(server, {"tool_name": "Read", "input": {}, "tool_use_id": "t"})
         assert json.loads(result.content[0].text)["behavior"] == "allow"
@@ -302,6 +309,6 @@ class TestWithoutTheExtra:
                 return lambda fn: registered.setdefault(name or fn.__name__, fn)
 
         monkeypatch.setitem(sys.modules, "fastmcp", types.SimpleNamespace(FastMCP=OldFastMCP))
-        permission_prompt_server(SecurityPolicy())
+        permission_prompt_server(SecurityPolicy(allowed_tools=["*"]))
         answer = asyncio.run(registered["permission_prompt"]("Read", {}, "t"))
         assert json.loads(answer)["behavior"] == "allow"

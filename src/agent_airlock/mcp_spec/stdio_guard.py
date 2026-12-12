@@ -46,6 +46,7 @@ import os
 import re
 import sys
 import unicodedata
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from .._log import structlog
@@ -182,7 +183,9 @@ def validate_stdio_command(
     Args:
         cmd: The argv list. Must be a non-empty list of strings (matches
             ``subprocess.Popen(args=[...], shell=False)`` semantics — we
-            deliberately refuse any shell-invocation form).
+            deliberately refuse any shell-invocation form). Since 0.20.0 anything but a
+            sequence of strings (a bare command-line string, a generator, a dict) is
+            refused as rule ``argv_shape``.
         config: ``StdioGuardConfig`` — typically
             ``stdio_guard_ox_defaults()`` from ``policy_presets``.
         policy: The policy whose ``stdio_mode`` applies (v0.10.36). ``"manifest_only"`` and
@@ -198,6 +201,16 @@ def validate_stdio_command(
             names the specific check that fired.
     """
     check_stdio_mode(policy, from_manifest=False)
+    # 0.20.0: only a sequence of strings is an argv. A bare string was read one character at
+    # a time ("node server.js --port 8080" passed as if each letter were an argument), and
+    # a generator or a dict raised TypeError or KeyError from the indexing below.
+    if not isinstance(cmd, Sequence) or isinstance(cmd, str | bytes | bytearray | memoryview):
+        raise StdioInjectionError(
+            f"argv must be a list or tuple of strings, not {type(cmd).__name__}; pass "
+            "[binary, arg, ...], never one command line",
+            rule="argv_shape",
+            details={"type": type(cmd).__name__},
+        )
     if not cmd:
         raise StdioInjectionError(
             "empty argv",

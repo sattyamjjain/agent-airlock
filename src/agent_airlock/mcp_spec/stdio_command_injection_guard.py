@@ -22,6 +22,16 @@ injection path. This guard fails-closed on:
    the command is a batch file or ``cmd``, or the guard evaluates for
    Windows (0.19.0, below).
 
+The other stdio check (0.20.0)
+------------------------------
+:func:`agent_airlock.mcp_spec.stdio_guard.validate_stdio_command` keeps its own copy of
+each rule. Since 0.20.0 its metacharacter set (``StdioGuardConfig.metachars``) holds every
+token in :data:`DEFAULT_SHELL_METACHARS`: it gained a lone ``&``, ``<(`` and ``>(``. It also
+refuses a lone ``$``, as it has since v0.5.1, and this guard does not, on purpose: this guard
+reads arguments a model wrote, where ``$`` is ordinary text, and the CVE-2026-108953 and
+CVE-2026-111451 fixtures pin that a bare ``$VAR`` passes (``SafeURL`` draws the same line).
+``validate_stdio_command`` reads a launch argv from configuration.
+
 Backslash before a quote (0.19.0, GHSA-m6qr-m48x-3xhh)
 ------------------------------------------------------
 On Windows a child process gets one command-line string, and the program
@@ -156,6 +166,14 @@ _BACKSLASH_END = re.compile(r"\\+\Z")
 #: Programs that read their arguments through ``cmd.exe``.
 _BATCH_SUFFIXES = (".cmd", ".bat")
 _BATCH_SHELLS = frozenset({"cmd", "cmd.exe"})
+
+
+def _logged(value: str, limit: int = 200) -> str:
+    """``value`` for a log line, masked as an audit preview is and cut to ``limit`` (0.20.0:
+    the default detectors and the call's known secrets; until then it was logged as given)."""
+    from ..audit import masked_for_log
+
+    return masked_for_log(value, limit=limit)
 
 
 class StdioCommandInjectionVerdict(str, enum.Enum):
@@ -368,7 +386,7 @@ class StdioCommandInjectionGuard:
                 logger.warning(
                     "stdio_command_injection_metachar",
                     metachar=metachar,
-                    snippet=value[:64],
+                    snippet=_logged(value, 64),
                 )
                 return StdioCommandInjectionDecision(
                     allowed=False,
@@ -433,7 +451,7 @@ class StdioCommandInjectionGuard:
                 if self._is_path_traversal(value):
                     logger.warning(
                         "stdio_command_injection_path_traversal",
-                        path=value,
+                        path=_logged(value),
                         cwd_allowlist=self._cwd_allowlist,
                     )
                     return StdioCommandInjectionDecision(

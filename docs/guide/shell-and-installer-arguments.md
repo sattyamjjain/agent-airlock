@@ -57,7 +57,7 @@ Name the arguments a server splices into a command line:
 ```python
 from agent_airlock import Airlock, SecurityPolicy, ToolArgSinkGuard
 
-policy = SecurityPolicy(tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"repo"}))
+policy = SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=ToolArgSinkGuard(shell_args={"repo"}))
 
 
 @Airlock(policy=policy)
@@ -102,7 +102,7 @@ from agent_airlock import Airlock, SecurityPolicy, ToolArgSinkGuard
 guard = ToolArgSinkGuard(screen_all_str_args=True, free_text_args={"body"})
 
 
-@Airlock(policy=SecurityPolicy(tool_arg_sink_guard=guard))
+@Airlock(policy=SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard))
 def comment_on_issue(repo: str, body: str) -> str:
     return f"commented on {repo}"
 
@@ -151,7 +151,7 @@ from agent_airlock import Airlock, SecurityPolicy, ToolArgSinkGuard
 guard = ToolArgSinkGuard(installer_args={"version"})
 
 
-@Airlock(policy=SecurityPolicy(tool_arg_sink_guard=guard))
+@Airlock(policy=SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard))
 def set_functype_version(version: str) -> str:
     return f"installing functype@{version}"
 
@@ -179,7 +179,7 @@ from agent_airlock import Airlock, SecurityPolicy, ToolArgSinkGuard
 guard = ToolArgSinkGuard(option_args={"base_branch"})
 
 
-@Airlock(policy=SecurityPolicy(tool_arg_sink_guard=guard))
+@Airlock(policy=SecurityPolicy(allowed_tools=["*"], tool_arg_sink_guard=guard))
 def detect_changes(base_branch: str) -> str:
     return f"diffing against {base_branch}"
 

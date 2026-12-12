@@ -114,7 +114,11 @@ class TestResolverAndApproverText:
         def approver(request: OversightRequest) -> OversightResponse:
             raise RuntimeError(f"POST {url} failed")
 
-        @Airlock(policy=SecurityPolicy(escalate_tools={"pay": "money"}, approver=approver))
+        @Airlock(
+            policy=SecurityPolicy(
+                allowed_tools=["*"], escalate_tools={"pay": "money"}, approver=approver
+            )
+        )
         def pay() -> str:
             return "paid"
 
@@ -198,7 +202,9 @@ class TestRuleIdIsTheOperators:
 
     def test_the_refusal_has_no_glob_and_the_audit_record_has_rule_id(self, tmp_path: Path) -> None:
         log = tmp_path / "audit.jsonl"
-        policy = SecurityPolicy(escalate_tools={"wire_*": "wires need a second pair of eyes"})
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"wire_*": "wires need a second pair of eyes"}
+        )
 
         @Airlock(policy=policy, config=AirlockConfig(enable_audit_log=True, audit_log_path=log))
         def wire_money() -> str:

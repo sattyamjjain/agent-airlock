@@ -131,8 +131,8 @@ own plan quota, not API credit. Ask him before starting one
 
 Runs through `benchmarks/_claude/` spend API credit: ask first, read the key per command
 (`benchmarks/CLAUDE.md`, Key Dependencies). AgentDojo's `--budget-usd` caps nothing for a
-non-Claude model. An open-weights AgentDojo family is optional; Sattyam set its budget aside
-on 2026-12-10.
+non-Claude model. The open-weights AgentDojo family is dropped, not deferred
+([why](../decisions/2026-12-12-open-weights-agentdojo-dropped.md)).
 
 ## Copies and pins
 

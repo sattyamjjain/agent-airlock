@@ -219,7 +219,8 @@ also runs `tests/integrations/test_langgraph_0_10_29.py` against the real packag
 `test_langchain.py`: `wrap_langchain_tool` and a `ToolNode` in a compiled `StateGraph`), and since 0.16.0 LiteLLM
 (`litellm[proxy]`) and IBM ContextForge's cpex (`contextforge`): each drives the adapter through the
 SDK's own call path, with a scripted model or chat client where a run needs one),
-`tests/integrations/test_google_adk_adapter.py`, and the SDK classes of
+`tests/integrations/test_google_adk_adapter.py` (since 0.20.0 with
+`real_sdk/test_google_adk_plugin.py`: the plugin on ADK's own `Runner`), and the SDK classes of
 `tests/test_framework_integrations_extended.py` and `TestTheOpenAIAgentsSDK` in
 `tests/test_call_path_0_10_28.py`, by node id. A new real-SDK test joins that matrix in the
 same PR. It is not a required check: an upstream release can turn an entry red with no

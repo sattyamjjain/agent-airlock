@@ -26,6 +26,15 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger("agent-airlock.capability_caps.engine")
 
+
+def _logged(value: object) -> str:
+    """``value`` for a log line, masked as an audit preview is (0.20.0: the default
+    detectors and the call's known secrets; until then it was logged as given)."""
+    from ..audit import masked_for_log
+
+    return masked_for_log(value)
+
+
 Window = Literal["minute", "hour", "day", "week"]
 """Same window taxonomy as ``agent_commerce_caps`` — kept identical for
 operator muscle memory and shared dashboards."""
@@ -381,7 +390,7 @@ class CapabilityCapEngine:
                 "capability_use",
                 agent_id=agent_id,
                 capability=capability.value,
-                target=target,
+                target=None if target is None else _logged(target),
                 amount=amount,
                 event_id=event_id,
             )
