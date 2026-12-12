@@ -7343,15 +7343,16 @@ Do <strong>not</strong> call it a "firewall" (crowded term; collides with an exi
 vendor and several other "airlock" projects, and it undersells the in-process,
 per-argument angle).</p>
 <p>Do not call the library default-deny either. Validation, output masking and the audit log
-are on by default; tool allowlists and the guards are opt-in, and only
-<code>SecurityPolicy(default_deny=True)</code> makes an empty allowlist refuse every tool. Seven
+are on by default; a <code>SecurityPolicy</code> and the guards are opt-in, so <code>@Airlock()</code> with no
+policy checks no tool name. Since 0.20.0 a policy's empty allowlist refuses every tool
+(until then only <code>SecurityPolicy(default_deny=True)</code> made it refuse). Seven
 listing lines submitted between June and October 2026 said otherwise; <code>submissions.md</code> has
 the correction for each.</p>
 <h2 id="the-entry-line-awesome-lists">The entry line (awesome-lists)<a class="headerlink" href="#the-entry-line-awesome-lists" title="Permanent link">&para;</a></h2>
 <p>One factual sentence, reused verbatim across every list that takes a free-form bullet:</p>
 <blockquote>
 <p><strong>agent-airlock</strong>: in-process least-privilege decorator for AI tool calls;
-strict argument validation, PII masking, per-CVE presets, 17,768 tests.</p>
+strict argument validation, PII masking, per-CVE presets, 19,288 tests.</p>
 </blockquote>
 <p>The longer form, for lists that take a sentence or two:</p>
 <blockquote>
@@ -7361,8 +7362,8 @@ fix hints the model can retry against. The same check also runs outside your pro
 coding-agent hook or in front of an MCP server. Apache-2.0.</p>
 <p>[!NOTE]
 <strong>Refresh the test count</strong> to the current README <strong>TEST-BADGE</strong> value at the
-moment you submit each PR (badge is regenerated every release). As of v0.19.3
-it is <strong>17,768</strong>.</p>
+moment you submit each PR (badge is regenerated every release). As of v0.20.0
+it is <strong>19,288</strong>.</p>
 </blockquote>
 <h2 id="pypi-description-already-on-message">PyPI description (already on-message)<a class="headerlink" href="#pypi-description-already-on-message" title="Permanent link">&para;</a></h2>
 <p>The <code>[project].description</code> in <code>pyproject.toml</code> already reflects this wedge:</p>
@@ -7378,8 +7379,8 @@ it is <strong>17,768</strong>.</p>
   front of an MCP server (<code>airlock run</code>, four gateway plug-ins); say "in-process" for the
   library and name the door when you mean one.</li>
 <li><strong>least-privilege</strong>: a <code>SecurityPolicy</code> allow-lists exactly the tools/args a
-  task needs; with <code>default_deny=True</code> everything else is refused. It is opt-in: an
-  empty allowlist without it allows every tool.</li>
+  task needs, and everything else is refused, an empty allowlist included (since 0.20.0;
+  <code>default_deny=False</code> restores the older allow-all reading). The policy itself is opt-in.</li>
 <li><strong>strict argument validation</strong>: Pydantic strict mode at the call boundary: a
   wrong-typed argument is refused with fix hints before the tool runs, and ghost
   arguments are stripped or refused.</li>

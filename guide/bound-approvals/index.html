@@ -7526,10 +7526,11 @@ example by a human approving in a dashboard, and lets exactly one call spend eac
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">ledger</span><span class="o">.</span><span class="n">grant</span><span class="p">(</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">args_digest</span><span class="p">({</span><span class="s2">"to"</span><span class="p">:</span> <span class="s2">"bob"</span><span class="p">,</span> <span class="s2">"amount"</span><span class="p">:</span> <span class="mi">10</span><span class="p">}),</span> <span class="n">expires_at</span><span class="o">=</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">+</span> <span class="mi">300</span><span class="p">)</span>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"pay"</span><span class="p">:</span> <span class="s2">"moves money"</span><span class="p">},</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">approver</span><span class="o">=</span><span class="n">approver</span><span class="p">,</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="n">approval_ledger</span><span class="o">=</span><span class="n">ledger</span><span class="p">,</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="p">)</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">allowed_tools</span><span class="o">=</span><span class="p">[</span><span class="s2">"*"</span><span class="p">],</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"pay"</span><span class="p">:</span> <span class="s2">"moves money"</span><span class="p">},</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="n">approver</span><span class="o">=</span><span class="n">approver</span><span class="p">,</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">approval_ledger</span><span class="o">=</span><span class="n">ledger</span><span class="p">,</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="p">)</span>
 </code></pre></div>
 <p>An escalated call claims a matching approval before asking the approver. The claim is
 atomic: <code>SQLiteApprovalLedger</code> runs it in a <code>BEGIN IMMEDIATE</code> transaction, so replicas
@@ -7543,10 +7544,11 @@ raises claims nothing, so the approver is asked.</p>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">payroll</span> <span class="o">=</span> <span class="n">StandingGrant</span><span class="p">(</span><span class="n">tool</span><span class="o">=</span><span class="s2">"pay"</span><span class="p">,</span> <span class="n">arguments</span><span class="o">=</span><span class="p">{</span><span class="s2">"to"</span><span class="p">:</span> <span class="s2">"payroll"</span><span class="p">})</span>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"pay"</span><span class="p">:</span> <span class="s2">"moves money"</span><span class="p">},</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    <span class="n">approver</span><span class="o">=</span><span class="n">approver</span><span class="p">,</span>
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    <span class="n">standing_grants</span><span class="o">=</span><span class="p">[</span><span class="n">payroll</span><span class="p">],</span>
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="p">)</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="n">allowed_tools</span><span class="o">=</span><span class="p">[</span><span class="s2">"*"</span><span class="p">],</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>    <span class="n">escalate_tools</span><span class="o">=</span><span class="p">{</span><span class="s2">"pay"</span><span class="p">:</span> <span class="s2">"moves money"</span><span class="p">},</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>    <span class="n">approver</span><span class="o">=</span><span class="n">approver</span><span class="p">,</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>    <span class="n">standing_grants</span><span class="o">=</span><span class="p">[</span><span class="n">payroll</span><span class="p">],</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="p">)</span>
 </code></pre></div>
 <ul>
 <li>The tool name is exact (a glob is refused) and at least one target argument is named.

@@ -7940,15 +7940,26 @@ it to the sanitizer and it is masked wherever it appears:</p>
 <a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">read_secret</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span> <span class="o">...</span>
 </code></pre></div>
 <p>Each value is matched exactly, URL-encoded (upper- or lower-case escapes) and base64-encoded
-(standard and URL-safe, with or without padding), and masked as a <code>password</code> (<code>[REDACTED]</code>
+(standard and URL-safe, with or without padding), and since 0.20.0 also as <code>repr</code>, <code>ascii</code>,
+a JSON string and <code>unicode_escape</code> show it (a backslash, newline, tab or quote is escaped
+there) and with surrounding whitespace stripped (a secret read from a file ends in a
+newline), when that leaves 8 characters or more. It is masked as a <code>password</code> (<code>[REDACTED]</code>
 by default) while <code>mask_secrets</code> is on. A base64 blob that encodes the value together with
 other text, such as a Basic auth header, is not matched. The detection carries the type and
 the span, never the value; the sanitizer never logs it, a HASH tag for it is not put in
 <code>reverse_map</code>, and <code>AirlockConfig</code> leaves <code>known_secrets</code> out of its repr. A value shorter
 than 8 characters would mask ordinary words, so it is ignored, with one warning per call.
-The audit log's argument and result previews go through the default detectors only, so a
-known value passed as an argument, or returned with <code>sanitize_output=False</code>, can reach the
-audit file.</p>
+Since 0.20.0 the values are masked in the audit log too, whatever <code>mask_secrets</code> says: the
+argument and result previews, a stripped ghost argument's preview and the record's <code>error</code>
+(a refusal can quote an argument, such as a refused path), and in the log lines that
+quote an argument through <code>audit.masked_for_log</code>: <code>@Airlock</code>'s refusal line, a refused path
+or URL, and the eval and stdio guards' snippets. Until then those went through the default detectors only, so a known
+value passed as an argument, or returned with <code>sanitize_output=False</code>, reached the audit
+file. <code>@Airlock</code> masks them for the duration of each call, and in every step of a
+generator, coroutine or lazy iterator the tool returns; a call made inside another masks
+the outer call's values too. An argument's name is masked as its value is: a ghost
+argument or a <code>**kwargs</code> key named by a known secret does not reach the record or a log
+line.</p>
 <h2 id="hidden-html">Hidden HTML<a class="headerlink" href="#hidden-html" title="Permanent link">&para;</a></h2>
 <p><code>AirlockConfig(strip_hidden_html=True)</code> (0.10.29) removes the parts of an HTML result a person
 cannot see before it is masked: elements an inline style hides (<code>display:none</code>,

@@ -7440,7 +7440,7 @@ that imports nothing from <code>agent_airlock</code>, which is what a host shoul
 </tr>
 <tr>
 <td><code>--self-test</code></td>
-<td>decide no call: check that the policy loads, or that airlock serve answers with the token and serves the host's route; exit 0 when ready, 2 with the reason on stderr when not; a payload on stdin gets the host's refusal</td>
+<td>decide no call: check that the policy loads and names a tool in <code>allowed_tools</code>, or that airlock serve answers with the token and serves the host's route; exit 0 when ready, 2 with the reason on stderr when not; a payload on stdin gets the host's refusal</td>
 </tr>
 <tr>
 <td><code>--cwd DIR</code></td>

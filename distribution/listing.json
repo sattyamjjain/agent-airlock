@@ -25,11 +25,11 @@
       "Zero-cost defaults. The core validator does not need an LLM judge model.",
       "Pydantic-only core. Everything else is an optional extra.",
       "Offline-capable. The policy presets and validators run air-gapped, and so does the CVE suite apart from a few allow-path tests that resolve real public hosts; offline, the SSRF guards refuse a host they cannot resolve rather than admit it.",
-      "Opt-in where it widens the check. Validation, output masking and the audit log are on by default; tool allowlists and the guards are opt-in, and SecurityPolicy(default_deny=True) makes an empty allowlist refuse every tool."
+      "Opt-in where it widens the check. Validation, output masking and the audit log are on by default; a SecurityPolicy and the guards are opt-in, and since 0.20.0 a policy's empty allowlist refuses every tool."
     ],
     "proof_points": [
-      "17,768 tests (CI-enforced coverage floor 82%)",
-      "82 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 74 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 8 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
+      "19,288 tests (CI-enforced coverage floor 82%)",
+      "84 CVE / advisory regression tests reproducing disclosed MCP-adjacent CVE / advisory patterns (2025-2026), of which 76 are CVE-numbered and listed in the generated catalog at docs/cves/index.md (the other 8 are advisory regressions with no CVE id of their own and umbrella modules that replay several CVEs at once; the catalog lists those CVEs too, in its umbrella section)",
       "92 policy presets (curated security defaults), enumerated at runtime by policy_presets.list_active()"
     ],
     "audience": [

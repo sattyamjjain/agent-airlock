@@ -7472,7 +7472,8 @@ as the <a href="../managed-settings/">managed-settings</a> snippets do with <cod
 <a href="../../cli/hook-lint/"><code>airlock hook-lint</code></a> checks a hook file for each host's fail-closed
 setting.</p>
 <p><code>--self-test</code> (0.18.0) checks a setup without deciding a call: <code>airlock hook --host HOST
---self-test</code> checks that the policy loads and could be decided in-process, and with a
+--self-test</code> checks that the policy loads, has a non-empty allowlist (since 0.20.0 an
+empty one refuses every tool) and could be decided in-process, and with a
 serve URL (or <code>airlock-hook --host HOST --self-test</code>) that <code>airlock serve</code> answers
 <code>GET /v1/contract</code> with the token and serves the host's route. It pins nothing and writes
 no audit record, exits 0 with a line on stdout when ready and 2 with the reason on stderr
@@ -7620,7 +7621,10 @@ review, and Codex runs no untrusted hook.</p>
 nothing: Airlock never answers Claude Code's <code>allow</code>, which would skip them. Cursor needs a
 decision from a permission hook (an answer without one blocks), so an allowed call is
 answered <code>permission: "allow"</code>; Cursor's documentation does not say whether that also
-skips its own approval prompt.</p>
+skips its own approval prompt, and it has not been checked in a live Cursor session. The
+Copilot CLI and Gemini CLI bundles have not been run under their real hosts either: they
+are tested against each host's documented hook contract. Claude Code (2026-12-06) and Codex
+(2026-12-08) were checked live.</p>
 <h2 id="which-schema-a-call-is-checked-against">Which schema a call is checked against<a class="headerlink" href="#which-schema-a-call-is-checked-against" title="Permanent link">&para;</a></h2>
 <p>A hook payload names the tool and its arguments but not its schema:</p>
 <ul>

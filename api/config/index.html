@@ -8232,8 +8232,10 @@ stop a hook that has already run.</p>
                 <p>Values the host already holds (V0.10.38): an environment variable it
 handed a tool, a vault read. With <code>mask_secrets</code> on, each is masked wherever it
 appears in a result, exactly, URL-encoded or base64-encoded, whatever it looks
-like. Values shorter than 8 characters are ignored with a warning. Left out of
-the repr, and never logged.</p>
+like. Since 0.20.0 each is also masked, whatever <code>mask_secrets</code> says, in the
+call's audit record (previews and <code>error</code>) and in the log lines that quote an
+argument through <code>audit.masked_for_log</code>. Values shorter than 8 characters are ignored with a warning. Left out
+of the repr, and never logged.</p>
               </div>
             </td>
           </tr>
@@ -8371,7 +8373,7 @@ needs the <code>[otel]</code> extra, and raises at decoration time without it).<
 <td><code>known_secrets</code></td>
 <td><code>tuple[str, ...]</code></td>
 <td><code>()</code></td>
-<td>Values you already hold, masked wherever they appear in a result, exactly, URL-encoded or base64-encoded, while <code>mask_secrets</code> is on. See <a href="../../guide/sanitization/#known-secret-values">Known secret values</a></td>
+<td>Values you already hold, masked wherever they appear in a result, exactly, URL-encoded or base64-encoded, while <code>mask_secrets</code> is on, and in the audit record and the log lines that quote an argument whatever it says (since 0.20.0). See <a href="../../guide/sanitization/#known-secret-values">Known secret values</a></td>
 </tr>
 <tr>
 <td><code>known_secret_env</code></td>

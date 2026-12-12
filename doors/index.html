@@ -7414,15 +7414,16 @@ limits, escalations) and answers allow, ask or deny.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span>agent-airlock
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">$ </span>cat<span class="w"> </span>&gt;<span class="w"> </span>~/.config/airlock/policy.toml<span class="w"> </span>&lt;&lt;<span class="s1">'TOML'</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="go">schema_version = 1</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">denied_tools = ["mcp__untrusted__*"]</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="go">escalate_tools = { WebFetch = "network reads need a person" }</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">rate_limits = { Bash = "120/minute" }</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="go">TOML</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="gp">$ </span>chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>~/.config/airlock/policy.toml
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="gp">$ </span>airlock<span class="w"> </span>serve<span class="w"> </span>--policy<span class="w"> </span>~/.config/airlock/policy.toml<span class="w"> </span><span class="p">&amp;</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="go">airlock serve: listening on 127.0.0.1:8765 (token file: ~/.local/state/agent-airlock/serve.token)</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="gp">$ </span>claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>add<span class="w"> </span>sattyamjjain/agent-airlock
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="gp">$ </span>claude<span class="w"> </span>plugin<span class="w"> </span>install<span class="w"> </span>agent-airlock@agent-airlock
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">allowed_tools = ["*"]</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="go">denied_tools = ["mcp__untrusted__*"]</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">escalate_tools = { WebFetch = "network reads need a person" }</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="go">rate_limits = { Bash = "120/minute" }</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="go">TOML</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="gp">$ </span>chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>~/.config/airlock/policy.toml
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="gp">$ </span>airlock<span class="w"> </span>serve<span class="w"> </span>--policy<span class="w"> </span>~/.config/airlock/policy.toml<span class="w"> </span><span class="p">&amp;</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="go">airlock serve: listening on 127.0.0.1:8765 (token file: ~/.local/state/agent-airlock/serve.token)</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="gp">$ </span>claude<span class="w"> </span>plugin<span class="w"> </span>marketplace<span class="w"> </span>add<span class="w"> </span>sattyamjjain/agent-airlock
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="gp">$ </span>claude<span class="w"> </span>plugin<span class="w"> </span>install<span class="w"> </span>agent-airlock@agent-airlock
 </code></pre></div>
 <p>Set the plugin's <code>serve_url</code> option to <code>http://127.0.0.1:8765</code> and every tool call Claude
 Code makes is checked before it runs. Without a serve URL the hook decides in its own

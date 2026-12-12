@@ -7439,19 +7439,23 @@
 
 
 <h1 id="airlock-policy-coverage-every-tool-named-by-a-rule"><code>airlock policy coverage</code> — every tool named by a rule<a class="headerlink" href="#airlock-policy-coverage-every-tool-named-by-a-rule" title="Permanent link">&para;</a></h1>
-<p>A <code>SecurityPolicy</code> with an empty <code>allowed_tools</code> and <code>default_deny=False</code> admits any tool it
-does not deny. A tool added to the codebase later is then admitted without anyone deciding
-to admit it. <code>airlock policy coverage</code> lists every <code>@Airlock</code> tool of a module and fails
+<p>A <code>SecurityPolicy</code> admits any tool it does not deny when its allowlist is a catch-all: an
+empty <code>allowed_tools</code> under <code>default_deny=False</code> (since 0.20.0 an empty allowlist refuses
+every tool unless that is set), or a bare <code>"*"</code> on it, as <code>STRICT_POLICY</code> and
+<code>PERMISSIVE_POLICY</code> have since 0.20.0. A tool added to the codebase later is then admitted
+without anyone deciding to admit it. <code>airlock policy coverage</code> lists every <code>@Airlock</code> tool of a module and fails
 when one is admitted only that way. Run it in CI the way you would fail on an unclassified
 route.</p>
+<p>Here <code>POLICY</code> is <code>SecurityPolicy(allowed_tools=["read_file", "*"], denied_tools=["delete_*"],
+escalate_tools={"wire_*": "moves money"})</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">$ </span>airlock<span class="w"> </span>policy<span class="w"> </span>coverage<span class="w"> </span>--module<span class="w"> </span>myapp.tools<span class="w"> </span>--policy<span class="w"> </span>myapp.policy:POLICY
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="go">policy coverage of myapp.tools under myapp.policy:POLICY (4 tools)</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="go">  denied               delete_all    denied_tools: delete_*</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">  allowed_by_name      read_file     allowed_tools: read_file</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="go">  admitted_by_default  send_email    no rule names it; allowed_tools is empty</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">  escalated            wire_money    escalate_tools: wire_*</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="go">  denied               delete_all  denied_tools: delete_*</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">  allowed_by_name      read_file   allowed_tools: read_file</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="go">  admitted_by_default  send_email  no rule names it; allowed_tools: * admits every tool</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">  escalated            wire_money  escalate_tools: wire_*</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="go">1 tool is admitted only because allowed_tools is empty: send_email</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="go">1 tool is admitted only by a catch-all (an empty allowed_tools, or allowed_tools ['*']): send_email</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="go">Name each in allowed_tools, deny it, or escalate it.</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="gp">$ </span><span class="nb">echo</span><span class="w"> </span><span class="nv">$?</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="go">1</span>
@@ -7493,7 +7497,7 @@ without being installed.</p>
 <tbody>
 <tr>
 <td><code>denied</code></td>
-<td>a <code>denied_tools</code> pattern matches it; or <code>allowed_tools</code> is not empty and nothing on it matches; or <code>default_deny=True</code> with an empty <code>allowed_tools</code></td>
+<td>a <code>denied_tools</code> pattern matches it; or <code>allowed_tools</code> is not empty and nothing on it matches; or <code>allowed_tools</code> is empty under <code>default_deny=True</code> (the default since 0.20.0)</td>
 </tr>
 <tr>
 <td><code>escalated</code></td>
@@ -7509,7 +7513,7 @@ without being installed.</p>
 </tr>
 <tr>
 <td><code>admitted_by_default</code></td>
-<td>none of the above, because <code>allowed_tools</code> is empty</td>
+<td>none of the above: only a catch-all admits it, an empty <code>allowed_tools</code> under <code>default_deny=False</code> or a bare <code>"*"</code> (a narrower pattern on the list wins over <code>"*"</code>)</td>
 </tr>
 </tbody>
 </table>

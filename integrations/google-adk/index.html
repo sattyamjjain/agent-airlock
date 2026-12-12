@@ -7611,22 +7611,20 @@ it can act on.</p>
 </ol>
 <h2 id="run-lifecycle-plugin">Run lifecycle plugin<a class="headerlink" href="#run-lifecycle-plugin" title="Permanent link">&para;</a></h2>
 <p>The adapter guards each tool call; <code>AirlockAdkPlugin</code> sees the run around them. Add it to
-the runner beside the wrapped agent:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">google.adk.runners</span><span class="w"> </span><span class="kn">import</span> <span class="n">Runner</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.amplification</span><span class="w"> </span><span class="kn">import</span> <span class="n">AmplificationBudget</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.google_adk</span><span class="w"> </span><span class="kn">import</span> <span class="n">wrap_agent</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.google_adk_plugin</span><span class="w"> </span><span class="kn">import</span> <span class="n">AirlockAdkPlugin</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.policy</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span><span class="n">amplification_budget</span><span class="o">=</span><span class="n">AmplificationBudget</span><span class="p">(</span><span class="n">max_calls_per_run</span><span class="o">=</span><span class="mi">40</span><span class="p">))</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">wrap_agent</span><span class="p">(</span><span class="n">agent</span><span class="p">,</span> <span class="n">policy</span><span class="o">=</span><span class="n">policy</span><span class="p">)</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">runner</span> <span class="o">=</span> <span class="n">Runner</span><span class="p">(</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>    <span class="n">app_name</span><span class="o">=</span><span class="s2">"support"</span><span class="p">,</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="n">agent</span><span class="o">=</span><span class="n">agent</span><span class="p">,</span>
-<a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>    <span class="n">session_service</span><span class="o">=</span><span class="n">session_service</span><span class="p">,</span>
-<a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a>    <span class="n">plugins</span><span class="o">=</span><span class="p">[</span><span class="n">AirlockAdkPlugin</span><span class="p">(</span><span class="n">policy</span><span class="p">)],</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="p">)</span>
+the app beside the wrapped agent (<code>Runner(plugins=[...])</code> also takes it, but google-adk 2.16.1
+deprecates that argument):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">google.adk.apps</span><span class="w"> </span><span class="kn">import</span> <span class="n">App</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">google.adk.runners</span><span class="w"> </span><span class="kn">import</span> <span class="n">Runner</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.amplification</span><span class="w"> </span><span class="kn">import</span> <span class="n">AmplificationBudget</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.google_adk</span><span class="w"> </span><span class="kn">import</span> <span class="n">wrap_agent</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.google_adk_plugin</span><span class="w"> </span><span class="kn">import</span> <span class="n">AirlockAdkPlugin</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.policy</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">SecurityPolicy</span><span class="p">(</span><span class="n">allowed_tools</span><span class="o">=</span><span class="p">[</span><span class="s2">"*"</span><span class="p">],</span> <span class="n">amplification_budget</span><span class="o">=</span><span class="n">AmplificationBudget</span><span class="p">(</span><span class="n">max_calls_per_run</span><span class="o">=</span><span class="mi">40</span><span class="p">))</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">wrap_agent</span><span class="p">(</span><span class="n">agent</span><span class="p">,</span> <span class="n">policy</span><span class="o">=</span><span class="n">policy</span><span class="p">)</span>
+<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="n">app</span> <span class="o">=</span> <span class="n">App</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"support"</span><span class="p">,</span> <span class="n">root_agent</span><span class="o">=</span><span class="n">agent</span><span class="p">,</span> <span class="n">plugins</span><span class="o">=</span><span class="p">[</span><span class="n">AirlockAdkPlugin</span><span class="p">(</span><span class="n">policy</span><span class="p">)])</span>
+<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="n">runner</span> <span class="o">=</span> <span class="n">Runner</span><span class="p">(</span><span class="n">app</span><span class="o">=</span><span class="n">app</span><span class="p">,</span> <span class="n">session_service</span><span class="o">=</span><span class="n">session_service</span><span class="p">)</span>
 </code></pre></div>
 <ul>
 <li><strong>Each invocation is one Airlock run.</strong> When nothing around the run names a
@@ -7696,6 +7694,14 @@ not is worse off than one who is told.</p>
 <li>The adapter guards the <strong>tool-call argument boundary</strong>. It does not
   intercept ADK's <code>before_tool_callback</code> / <code>after_tool_callback</code>, and it
   does not inspect model output.</li>
+<li><strong>ADK drops a ghost argument first.</strong> <code>FunctionTool</code> passes the callable
+  only the arguments it declares, so a key the model invented never reaches
+  Airlock: it is dropped, not refused, and no audit record names it, even with
+  <code>AIRLOCK_UNKNOWN_ARGS=block</code>. A wrong-typed value does reach Airlock (ADK's
+  own argument validation is an experimental flag, off by default) and is
+  refused as <code>validation_error</code>. The adapter builds <code>Airlock(policy=...)</code> with
+  the default configuration, so <code>AIRLOCK_UNKNOWN_ARGS</code> applies only when it is
+  set before the process imports <code>agent_airlock</code>.</li>
 <li>ADK is not imported at module load, so <code>import agent_airlock</code> stays
   clean without the extra. Passing a stub agent (any object with a
   <code>tools</code> list) works with no ADK installed — that is the test seam.
@@ -7719,6 +7725,13 @@ not is worse off than one who is told.</p>
 <code>TestAgainstRealAdk</code> in
 <code>tests/integrations/test_google_adk_adapter.py</code>, which runs wherever the
 extra is installed and skips where it is not.</p>
+<p><code>tests/integrations/real_sdk/test_google_adk_plugin.py</code> runs the adapter and
+the plugin on ADK's own <code>Runner</code> (<code>App(plugins=[...])</code>, an in-memory session,
+a model that answers from a script): a valid call runs inside the
+invocation's run, a wrong-typed argument is refused, a ghost argument is
+dropped by ADK, and each invocation gets its own run budget. CI's
+<code>integrations</code> job runs both files against the newest <code>google-adk</code> the extra
+allows (2.16.1 on 2026-12-12) and fails on a skip.</p>
 <h2 id="primary-sources">Primary sources<a class="headerlink" href="#primary-sources" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="https://google.github.io/adk-docs/">ADK documentation</a></li>

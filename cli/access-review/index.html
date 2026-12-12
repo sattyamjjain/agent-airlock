@@ -7524,8 +7524,10 @@ A call that names no agent counts under <code>(none)</code>.</p>
   older version of this one.</li>
 <li><strong>Last review</strong> is the latest review recorded for the agent, whatever the window.</li>
 </ul>
-<p>Both grant lists are <code>null</code> without <code>--policy</code>, and when the policy names no tool (an
-empty allowlist with <code>default_deny</code> off admits every tool, so there is no list to compare).</p>
+<p>Both grant lists are <code>null</code> without <code>--policy</code>, and when the policy admits every tool by a
+catch-all (<code>allowed_tools = ["*"]</code>, or an empty allowlist with <code>default_deny = false</code>), so
+there is no list to compare. An empty allowlist under the default <code>default_deny</code> grants nothing: every tool
+used is listed as used but not granted.</p>
 <p>Records that <code>airlock access-review record</code> and <code>airlock quarantine</code> write are an
 operator's records about an agent, not calls the agent made: they never count as use or
 refusal.</p>

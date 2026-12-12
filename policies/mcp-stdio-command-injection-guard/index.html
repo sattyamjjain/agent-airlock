@@ -7541,7 +7541,10 @@ the model's tool-call payload. A shell metachar in any element opens
 an injection path. The guard denies on:</p>
 <ol>
 <li><strong>Shell metachars in any element</strong> of <code>command</code> or <code>args</code>:
-   <code>;</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>|</code>, newline, carriage return, backtick, <code>$(</code>.</li>
+   <code>;</code>, <code>&amp;</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>|</code>, newline, carriage return, backtick, <code>$(</code>, <code>&lt;(</code>, <code>&gt;(</code>
+   (<code>DEFAULT_SHELL_METACHARS</code>). A bare <code>$VAR</code> passes: <code>$</code> is ordinary in the arguments a
+   model writes. <code>validate_stdio_command</code>, the launch-time check, refuses every one of these
+   (since 0.20.0, when it gained <code>&amp;</code>, <code>&lt;(</code> and <code>&gt;(</code>) and a lone <code>$</code> besides.</li>
 <li><strong>Path traversal</strong> (<code>../</code> resolving outside an operator-supplied
    <code>cwd_allowlist</code>). The traversal check is <strong>opt-in</strong> — empty
    allowlist disables it.</li>

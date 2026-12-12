@@ -7529,7 +7529,9 @@ without a restart.</p>
 </tr>
 </tbody>
 </table>
-<p>Fields left out keep <code>SecurityPolicy</code>'s defaults. A test holds every public
+<p>Fields left out keep <code>SecurityPolicy</code>'s defaults. Since 0.20.0 that includes
+<code>default_deny = true</code>: a file with no <code>allowed_tools</code> refuses every tool, so name the tools
+(<code>allowed_tools = ["*"]</code> allows every one) or set <code>default_deny = false</code>. A test holds every public
 <code>SecurityPolicy</code> field to a spelling, so a field added later cannot be missing here.</p>
 <h2 id="values">Values<a class="headerlink" href="#values" title="Permanent link">&para;</a></h2>
 <p>A table value is converted to exactly the type its parameter is annotated with:</p>

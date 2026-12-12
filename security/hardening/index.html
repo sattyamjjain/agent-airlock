@@ -7445,9 +7445,11 @@ adding Airlock to agents that already run, and switch to enforcing once the shad
 refusals are the ones you want.</p>
 <h2 id="the-policy">The policy<a class="headerlink" href="#the-policy" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Deny by default.</strong> <code>SecurityPolicy(default_deny=True, allowed_tools=[...])</code>: an empty
-  allowlist denies every tool instead of admitting it. <code>STRICT_POLICY</code> is a starting point
-  that also requires an agent identity and a global rate limit.</li>
+<li><strong>Deny by default.</strong> <code>SecurityPolicy(allowed_tools=[...])</code> names the tools a deployment
+  needs and refuses the rest; since 0.20.0 an empty allowlist denies every tool
+  (<code>default_deny=True</code> is the default), so leave <code>default_deny=False</code> unset. <code>STRICT_POLICY</code>
+  is a starting point that also requires an agent identity and a global rate limit; narrow
+  its <code>["*"]</code> allowlist with <code>STRICT_POLICY.narrow(allowed_tools=[...])</code>.</li>
 <li><strong>Require an identity.</strong> <code>require_agent_id=True</code>, with <code>allowed_roles</code> where roles
   differ, so a call with no caller is refused (<a href="../../guide/policy/">policy engine</a>).</li>
 <li><strong>Escalate what is irreversible.</strong> <code>escalate_tools</code> and an <code>approver</code> for deletes,

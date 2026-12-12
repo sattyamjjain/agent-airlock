@@ -8409,7 +8409,7 @@ Last verified: 2026-12-08</p>
 <td>PW.9.1</td>
 <td>Define a secure baseline for every security-relevant setting</td>
 <td>Partly</td>
-<td>Strict argument validation, output masking, the audit log and the startup-hook warning are on by default, and a setting that nothing applies warns when set. Tool allowlists and most other checks are opt-in: an empty allowlist allows every tool unless default_deny is set.</td>
+<td>Strict argument validation, output masking, the audit log and the startup-hook warning are on by default, and a setting that nothing applies warns when set. A SecurityPolicy and most other checks are opt-in, and since 0.20.0 a policy's empty allowlist refuses every tool unless default_deny is turned off.</td>
 <td><code>src/agent_airlock/config.py</code>, <code>docs/security/limits.md</code>, <code>docs/security/hardening.md</code></td>
 </tr>
 <tr>
