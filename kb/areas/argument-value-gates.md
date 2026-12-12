@@ -300,7 +300,8 @@ out: they reach internal addresses as routine work.
   shell policy's digest: list it as a behaviour change.
 - A new address range goes into all four predicates, never into the signed CVE range list.
 - A new refusal must not echo the argument's value or the deny rule.
-- The read check and the URL check are refusals no approver lifts. Adding an entry to the
+- The read check and the URL check (0.20.1) add refusals only, and every existing shell test
+  stays green unchanged. They are refusals no approver lifts. Adding an entry to the
   default `read_deny` must not refuse ordinary coding work (run the quantum, git-remote and
   write-target tests); a new entry also goes into a `SafePath` list, so the two agree.
 - `ShellCommandPolicy.canonical()` carries the 0.20.1 fields only when they leave their

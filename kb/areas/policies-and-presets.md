@@ -131,9 +131,12 @@ Every door loads the same file; no door has a `--preset` flag of its own
 - Some changes move digests anyway, and each was listed as a behaviour change: the shell
   policy's canonical form gained `redirect_deny` and `redirect_allow` (0.10.35), the default
   redirect deny list grew (0.10.36, 0.10.41), `shell_command_defaults()` gained
-  `git_remotes` (0.18.3), and it gained `allow_internal_hosts` (0.20.1). The shell policy's
-  0.20.1 fields (`read_deny`, `read_allow`, `internal_urls`, `allow_internal_hosts`) join
-  its canonical form only away from their defaults.
+  `git_remotes` (0.18.3), and 0.20.0 moved every policy that leaves `default_deny` unset
+  (its payload now says `true`) plus those that gained `allowed_tools=["*"]`. A policy that
+  sets `default_deny` either way and kept its allowlist kept its digest. In 0.20.1
+  `shell_command_defaults()` gained `allow_internal_hosts`, and the shell policy's 0.20.1
+  fields (`read_deny`, `read_allow`, `internal_urls`, `allow_internal_hosts`) join its
+  canonical form only away from their defaults.
 
 ## Runs, delegation and at-most-once
 
