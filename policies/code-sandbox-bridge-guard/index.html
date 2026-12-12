@@ -7490,8 +7490,9 @@ Python's octal <code>\104</code>, <code>\U</code> and <code>\N{...}</code>; up t
 runs a string), and with <code>/* */</code> and <code>//</code> comments removed; a refusal on any reading refuses
 the value. Comments next to a <code>Deno</code> are also skipped where the name sits, so a <code>//</code> or <code>/*</code>
 inside an earlier string cannot hide it. Every pattern reads a long value in linear time.</p>
-<p>Mapping keys are read as well as values, and so are a <code>UserString</code>, a deque, a mapping's
-values view, a pydantic model, a dataclass, a named tuple and a path. Input the guard cannot
+<p>Mapping keys, the argument names included, are read as well as values, and so are a
+<code>UserString</code>, a deque, a mapping's values view, a pydantic model, a dataclass, a named tuple
+and a path. Input the guard cannot
 fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
 object of any other type) is refused (<code>DENY_UNINSPECTABLE</code>), not skipped. Numbers, dates and
 <code>None</code> carry no source and pass.</p>

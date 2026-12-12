@@ -7864,7 +7864,9 @@ and the walker returned nothing for a <code>UserString</code>, a deque, a datacl
 values. Closed in the same release: comments beside <code>Deno</code> are skipped where the name sits,
 escapes decode in three rounds, <code>&gt;</code> before <code>Deno</code> counts as handing it on (<code>-&gt;</code> and markup
 aside), the Node rules read those call forms, and the walker reads every container and
-mapping key and refuses an object it cannot read. Regression tests:
+mapping key and refuses an object it cannot read. A smoke test of the release, before it was
+tagged, found the argument names themselves still unread (<code>{"Deno.run()": 1}</code> passed while a
+nested key was refused); they are read since the same release. Regression tests:
 <code>TestRedTeamSeed0Of20261212</code>, the classes after it, <code>TestReviewOf0191</code> and
 <code>TestFailOpenReviewOf0191</code> in <code>tests/mcp_spec/test_code_sandbox_bridge_guard.py</code>.</p>
 <h3 id="f20-readonly_sql_guard-left-18-sql-carrying-arguments-unread-high-fixed-in-0191">F20 — <code>readonly_sql_guard</code> left 18 SQL-carrying arguments unread (High, fixed in 0.19.1)<a class="headerlink" href="#f20-readonly_sql_guard-left-18-sql-carrying-arguments-unread-high-fixed-in-0191" title="Permanent link">&para;</a></h3>
