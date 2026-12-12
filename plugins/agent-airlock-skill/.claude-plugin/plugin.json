@@ -1,6 +1,6 @@
 {
   "name": "agent-airlock",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "The airlock skill: how to guard your own agent tools with the agent-airlock library, choose a policy and read an AIRLOCK_BLOCK refusal. The PreToolUse hook that enforces a policy on Claude Code's own tool calls installs from the repository's marketplace (see README).",
   "author": {
     "name": "Sattyam Jain",
