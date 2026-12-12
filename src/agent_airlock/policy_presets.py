@@ -3118,7 +3118,7 @@ def code_sandbox_bridge_defaults(
     name), the ``Deno`` namespace used as anything but a read-only member (since
     0.19.1 every other member is refused, not a list of them), and the Node bridges
     (``child_process`` and the other host-reaching built-ins, ``process.binding``,
-    ``process.dlopen``) — because legitimate code sent to a
+    ``process.dlopen``, the module loader by any other handle) — because legitimate code sent to a
     generative-UI tool is Python and Prefab components only: the sandbox ships
     the standard library plus the UI package and nothing reaches ``js``, so a
     ``js`` import in that argument is an escape, not a feature.

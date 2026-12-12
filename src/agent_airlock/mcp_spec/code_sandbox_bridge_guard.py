@@ -21,9 +21,9 @@ What it matches (any string argument, at any depth)
 ---------------------------------------------------
 - **Pyodide-to-JS bridge**: ``from js import``, ``import js``, ``pyodide.ffi``,
   ``pyodide.code``, ``from pyodide import ffi`` / ``code``, ``pyodide_js``, ``js.Deno``,
-  and those module names passed to ``__import__``, ``importlib.import_module``,
-  ``find_spec`` or ``sys.modules`` — the proxy a Pyodide program uses to reach the host
-  JS runtime.
+  ``import os, js``, and those module names passed to ``__import__``,
+  ``importlib.import_module``, ``find_spec`` or ``sys.modules`` — the proxy a Pyodide
+  program uses to reach the host JS runtime.
 - **Deno host API**: the ``Deno`` namespace used as anything but a read-only member.
   ``Deno.version``, ``Deno.build``, ``Deno.errors``, ``Deno.inspect`` and
   ``Deno.noColor`` pass; every other member is refused, ``Sync`` and ``Tls`` variants,
@@ -31,18 +31,23 @@ What it matches (any string argument, at any depth)
   a computed member (``Deno[name]``), the namespace passed on as a value
   (``const D = Deno``, ``f(Deno)``, ``{d: Deno}``, ``return Deno``,
   ``globalThis.Deno``) and the string ``"Deno"`` as an index or call argument
-  (``globalThis["Deno"]``). ``typeof Deno`` and the word in prose pass.
+  (``globalThis["Deno"]``), TypeScript's non-null ``Deno!.`` and ``Deno!["..."]``
+  included. ``typeof Deno`` and the word in prose pass.
 - **Node bridge**: ``process.binding(``, ``process._linkedBinding(``,
   ``process.dlopen(``, ``process.getBuiltinModule(`` and any Node built-in that reaches
   the host (``child_process``, ``fs``, ``net``, ``http``, ``vm``, ``worker_threads`` and
   the rest of ``_NODE_HOST_MODULES``, with or without ``node:``) named in ``require``,
   ``require.call`` / ``apply``, a dynamic ``import()``, a static ``import`` or
-  ``export ... from``, in any of JavaScript's three quote styles.
+  ``export ... from``, in any of JavaScript's three quote styles; the name
+  ``child_process`` in any quoted string; and the module loader reached another way
+  (``createRequire``, ``process.mainModule``, ``require.main``, ``Module._load``,
+  ``module.constructor``, ``require`` handed on as a value).
 - Operator-supplied ``extra_bridges`` (each matched as a literal substring).
 
 Each value is read as written, NFKC-folded (Python folds identifiers so), with
 JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` escapes decoded, and with ``/* */`` and ``//``
-comments removed; a refusal on any reading refuses the value.
+comments removed and backslash-newlines joined; a refusal on any reading refuses the
+value.
 
 Honest scope
 ------------
@@ -138,8 +143,10 @@ _EXPRESSION_KEYWORDS: frozenset[str] = frozenset(
 _VALUE_CONTEXT = frozenset("=([{,:?|&.")
 
 _DENO_WORD = re.compile(r"(?<![\w$])Deno(?![\w$])")
-_DENO_DOT = re.compile(r"\s*(?:\?\.|\.)(\s*)((?:[^\W\d]|\$)[\w$]*)")
-_DENO_INDEX = re.compile(r"\s*(?:\?\.\s*)?\[")
+# TypeScript's non-null assertion may sit between the name and the dot or bracket
+# (``Deno!.readTextFileSync``, ``Deno!["run"]``): ``!`` never starts ``!=`` there.
+_DENO_DOT = re.compile(r"\s*(?:!\s*){0,8}(?:\?\.|\.)(\s*)((?:[^\W\d]|\$)[\w$]*)")
+_DENO_INDEX = re.compile(r"\s*(?:!\s*){0,8}(?:\?\.\s*)?\[")
 # After a member reached across whitespace (``Deno.\n  readTextFile(...)``), a character
 # that shows code rather than a sentence ending in "Deno.".
 _CODE_AFTER_MEMBER = re.compile(r"\s*[(\[.`;)=?]")
@@ -209,8 +216,8 @@ def _quoted_name_reaches(text: str, quote: int, end: int) -> bool:
     if owner < 0:
         return False
     if text[opener] == "[":
-        return text[owner].isalnum() or text[owner] in "_$)].?"
-    return text[owner].isalnum() or text[owner] in "_$)]"
+        return text[owner].isalnum() or text[owner] in "_$)].?!"
+    return text[owner].isalnum() or text[owner] in "_$)]!"
 
 
 #: Words that keep ``Deno`` a value when they follow it: TypeScript's ``(Deno as any)``.
@@ -282,6 +289,16 @@ _REQUIRE = r"\brequire\s*(?:\.\s*(?:call|apply)\s*)?\(\s*(?:[\w$.]+\s*,\s*)?(?:\
 # ``import '...'``.
 _IMPORT = r"(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s*(?=['\"`]))"
 _PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide\.ffi|pyodide\.code)"
+# Node's module loader reached some other way than ``require("name")`` (0.19.1 review):
+# ``createRequire``, ``process.mainModule`` / ``require.main``, ``Module._load``,
+# ``module.constructor`` (the ``Module`` class in CommonJS) and ``require`` handed on as a
+# value (``const r = require``, ``f(require)``, ``() => require``), after which any call
+# loads a module. Last in the table, so a ``require("fs")`` keeps its own label.
+_NODE_LOADER = (
+    r"\bcreateRequire\b|\bmainModule\b|\brequire\s*\.\s*main\b"
+    r"|\b(?:Module|constructor)\s*\.\s*_load\b|(?<![\w$.])module\s*\.\s*constructor\b"
+    r"|(?:[=(,:\[?|&>]|\breturn)\s*require[ \t]*(?:[;,)\]}\n]|\Z)"
+)
 
 
 class _Matcher(Protocol):
@@ -296,7 +313,11 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
     return (
         ("js.Deno", BridgeGroup.PYODIDE_JS, re.compile(r"\bjs\s*\.\s*Deno\b")),
         ("from js import", BridgeGroup.PYODIDE_JS, re.compile(r"\bfrom\s+js\s+import\b")),
-        ("import js", BridgeGroup.PYODIDE_JS, re.compile(r"\bimport\s+js\b")),
+        (
+            "import js",
+            BridgeGroup.PYODIDE_JS,
+            re.compile(r"\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*){0,32}js\b"),
+        ),
         ("pyodide.ffi", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\s*\.\s*ffi\b")),
         ("pyodide.code", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\s*\.\s*code\b")),
         (
@@ -339,6 +360,11 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
         ),
         ("node:child_process", BridgeGroup.NODE_BRIDGE, re.compile(r"node:child_process")),
         (
+            "child_process named",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_quoted(r"(?:node:)?child_process")),
+        ),
+        (
             "require(node host module)",
             BridgeGroup.NODE_BRIDGE,
             re.compile(_REQUIRE + _quoted(_NODE_MODULE)),
@@ -348,17 +374,20 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
             BridgeGroup.NODE_BRIDGE,
             re.compile(_IMPORT + _quoted(_NODE_MODULE)),
         ),
+        ("node module loader", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_LOADER)),
     )
 
 
 # Other ways the same text reads (0.19.1). JavaScript decodes ``\u0044eno``,
 # ``\u{44}eno`` and ``\x44`` in names and strings, and a comment may sit between any two
 # tokens (``Deno/**/.readTextFile``, ``= // x`` newline ``Deno``), so each value is also
-# read with those escapes decoded and with comments removed. Each extra reading can only
-# add a refusal.
+# read with those escapes decoded and with comments removed; the comment-free reading also
+# joins a backslash-newline, a line continuation in Python code and in JavaScript strings
+# (``import os, \`` newline ``js``). Each extra reading can only add a refusal.
 _JS_ESCAPE = re.compile(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
 _BLOCK_COMMENT = re.compile(r"/\*[\s\S]*?(?:\*/|\Z)")
 _LINE_COMMENT = re.compile(r"//[^\n]*")
+_LINE_JOIN = re.compile(r"\\\r?\n")
 
 
 def _decode_escape(match: re.Match[str]) -> str:
@@ -367,12 +396,15 @@ def _decode_escape(match: re.Match[str]) -> str:
 
 
 def _readings(value: str) -> tuple[str, ...]:
-    """The text as written, NFKC-folded, escape-decoded and with comments removed."""
+    """The text as written, NFKC-folded, escape-decoded and with comments removed (and
+    backslash-newlines joined)."""
     texts: dict[str, None] = {}
     for base in (value, unicodedata.normalize("NFKC", value)):
         for text in (base, _JS_ESCAPE.sub(_decode_escape, base)):
             texts.setdefault(text, None)
-            texts.setdefault(_LINE_COMMENT.sub("", _BLOCK_COMMENT.sub(" ", text)), None)
+            bare = _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub(" ", text))
+            texts.setdefault(bare, None)
+            texts.setdefault(_LINE_JOIN.sub("", bare), None)
     return tuple(texts)
 
 

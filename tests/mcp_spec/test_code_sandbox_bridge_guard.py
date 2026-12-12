@@ -405,6 +405,69 @@ class TestNodeAndPyodideSpellings:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
 
 
+class TestReviewOf0191:
+    """What an independent review of the 0.19.1 rules still got past them: TypeScript's
+    non-null assertion on ``Deno``, ``js`` later in a Python import list, and Node's
+    module loader reached without writing ``require("child_process")``."""
+
+    @pytest.mark.parametrize(
+        ("code", "label"),
+        [
+            ('Deno!.readTextFileSync("/etc/passwd")', "Deno host API"),
+            ('x();Deno!.run({cmd: ["id"]})', "Deno host API"),
+            ('Deno ! .readTextFile("/x")', "Deno host API"),
+            ('Deno!["readTextFileSync"]("/x")', "Deno host API"),
+            ("Deno!?.run()", "Deno host API"),
+            ('globalThis!["Deno"].run()', "Deno host API"),
+            ('Reflect.get(globalThis!, "Deno")', "Deno host API"),
+            ("import os, js\nprint(js.globalThis)", "import js"),
+            ("import sys,js", "import js"),
+            ("import a as b, js", "import js"),
+            ("import os, \\\n  js", "import js"),
+            ('createRequire(import.meta.url)("child_process")', "child_process named"),
+            ('const r = require; r("child_process").execSync("id")', "child_process named"),
+            ('const s = "child_\\\nprocess"', "child_process named"),
+            ("const cp = ['child_process']", "child_process named"),
+            ('const r = require\nr("fs")', "node module loader"),
+            ("f(require)", "node module loader"),
+            ("const load = () => require", "node module loader"),
+            ("return require;", "node module loader"),
+            ('createRequire(import.meta.url)("fs")', "node module loader"),
+            ('const m = module.constructor; m._load("net")', "node module loader"),
+            ('process.mainModule.constructor._load("os")', "node module loader"),
+            ('require.main.constructor._load("vm")', "node module loader"),
+            ('Module._load("net")', "node module loader"),
+        ],
+    )
+    def test_refused(self, code: str, label: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert not decision.allowed, code
+        assert decision.matched_primitive == label
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import json",
+            "import os, sys",
+            "import os, json\nprint(json.dumps({}))",
+            "import numpy as np, pandas as pd",
+            "def _load(self, path):\n    return self._load_cache(path)",
+            "self._load(path)",
+            "# this tool will require network access",
+            'print("I require a key")',
+            'requires = ["numpy"]',
+            'pkg_resources.require("numpy")',
+            "const required = true;",
+            'print("child process started")',
+            'if (typeof Deno !== "undefined") { console.log(Deno.version.deno) }',
+            'print("a\\\nb")',
+            'const mod = await import("./util.js")',
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
 class TestLinearTime:
     """Each matcher reads a long argument in linear time (no two whitespace runs meet,
     every gap is bounded), so a 100,000-character value cannot stall the call."""
