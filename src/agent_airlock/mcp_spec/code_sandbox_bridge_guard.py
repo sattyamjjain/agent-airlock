@@ -913,24 +913,24 @@ class _JsReader:
             self.line_has_code = True
         self.pos = end
 
-    def _token(self, token: str) -> None:
-        if token in "\n\r  ":
+    def _token(self, mark: str) -> None:
+        if mark in "\n\r  ":
             self.line_has_code = False
             self._emit(self.pos + 1, significant=False)
-        elif token in _JS_STRING:
-            string = _JS_STRING[token].match(self.text, self.pos + 1)
+        elif mark in _JS_STRING:
+            string = _JS_STRING[mark].match(self.text, self.pos + 1)
             assert string is not None  # nosec B101 - the pattern matches the empty string
             self._emit(string.end())
-        elif token == "`":
+        elif mark == "`":
             self._template(self.pos + 1)
-        elif token in "{}()":
-            self._bracket(token)
-        elif token == "/":
+        elif mark in "{}()":
+            self._bracket(mark)
+        elif mark == "/":
             self._slash()
-        elif token == "<!--" or not self.line_has_code:
+        elif mark == "<!--" or not self.line_has_code:
             self._skip_line()  # ``<!--`` anywhere, ``-->`` first on its line
         else:
-            self._emit(self.pos + len(token))
+            self._emit(self.pos + len(mark))
 
     def _template(self, start: int) -> None:
         match = _JS_TEMPLATE.match(self.text, start)
@@ -939,18 +939,18 @@ class _JsReader:
             self.templates.append(0)
         self._emit(match.end())
 
-    def _bracket(self, token: str) -> None:
-        if token == "{" and self.templates:
+    def _bracket(self, mark: str) -> None:
+        if mark == "{" and self.templates:
             self.templates[-1] += 1
-        elif token == "}" and self.templates:
+        elif mark == "}" and self.templates:
             if self.templates[-1] == 0:
                 self.templates.pop()
                 self._template(self.pos + 1)
                 return
             self.templates[-1] -= 1
-        elif token == "(":
+        elif mark == "(":
             self.parens.append(self._word_before() in _JS_CONTROL_KEYWORDS)
-        elif token == ")":
+        elif mark == ")":
             closed_control = self.parens.pop() if self.parens else False
             self._emit(self.pos + 1)
             self.last_closed_control = closed_control
