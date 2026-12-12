@@ -22,7 +22,7 @@ import contextlib
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -233,6 +233,35 @@ def known_secrets_scope(config: Any) -> Iterator[None]:
         _CALL_SECRETS.reset(token)
 
 
+def current_call_secrets() -> _CallSecrets | None:
+    """The known secrets of the guarded call in progress, to carry into code that runs
+    after the call returned: a deferred result's steps (:func:`reentered_known_secrets`)."""
+    return _CALL_SECRETS.get()
+
+
+@contextlib.contextmanager
+def reentered_known_secrets(cell: _CallSecrets | None) -> Iterator[None]:
+    """Mask ``cell``'s known secrets again while code the call left behind runs (0.20.0).
+
+    A generator, coroutine or lazy iterator a tool returns runs after ``@Airlock`` returned
+    and :func:`known_secrets_scope` closed; a refusal it raises is audited then. Each step
+    re-enters the call's secrets, beside those of any guarded call the consumer is inside.
+    ``cell`` None (a call with no scope) changes nothing.
+    """
+    if cell is None:
+        yield
+        return
+    current = _CALL_SECRETS.get()
+    if current is not None and current is not cell and current.previews:
+        previews = _KnownSecretForms((*current.previews, *(cell.previews or ())))
+        cell = _CallSecrets(cell.config, cell.output, previews)
+    token = _CALL_SECRETS.set(cell)
+    try:
+        yield
+    finally:
+        _CALL_SECRETS.reset(token)
+
+
 def call_known_secrets(config: Any) -> _KnownSecretForms | None:
     """The known secret forms ``config`` masks in a result: the ones the call's
     :func:`known_secrets_scope` prepared, when it was opened for this config, else prepared
@@ -257,6 +286,30 @@ def _masked(text: str, *, whole: bool = False) -> str:
 LOG_VALUE_CHARS = 200
 
 
+def masked_name(name: str) -> str:
+    """An argument's name for an audit record or a log line, masked as its value is
+    (0.20.0): a known secret, or anything the default detectors find, can arrive as a
+    ghost argument's name or a ``**kwargs`` key, and until 0.20.0 names were written as
+    given."""
+    return _masked(name)
+
+
+def masked_names(names: Iterable[str]) -> list[str]:
+    """:func:`masked_name` of each name, in order."""
+    return [_masked(name) for name in names]
+
+
+def masked_known_names(names: Iterable[str]) -> list[str]:
+    """The call's known secrets masked in each name, and nothing else: the cheap form for a
+    line written on every call (``airlock_intercept``). Names unchanged when the call has
+    no known secrets."""
+    cell = _CALL_SECRETS.get()
+    pattern = cell.previews.pattern if cell is not None and cell.previews else None
+    if pattern is None:
+        return list(names)
+    return [pattern.sub("[REDACTED]", name) for name in names]
+
+
 def masked_for_log(value: Any, limit: int = LOG_VALUE_CHARS) -> str:
     """``value`` as text for a log line: masked like an audit preview, then cut to
     ``limit`` characters. A log line is read by more people than the call, so an argument
@@ -264,6 +317,17 @@ def masked_for_log(value: Any, limit: int = LOG_VALUE_CHARS) -> str:
     text = value if isinstance(value, str) else _safe_repr(value)
     masked = _masked(text)
     return masked if len(masked) <= limit else masked[:limit] + "..."
+
+
+def _unique_key(taken: Mapping[str, Any], key: str) -> str:
+    """``key``, or ``key #2`` and so on when two names mask to the same text, so neither
+    preview overwrites the other."""
+    if key not in taken:
+        return key
+    number = 2
+    while f"{key} #{number}" in taken:
+        number += 1
+    return f"{key} #{number}"
 
 
 def _safe_repr(value: Any) -> str:
@@ -460,7 +524,7 @@ class AuditLogger:
             # path), and until 0.20.0 it was written as given.
             error=_masked(error, whole=True) if error else error,
             standing_grant=standing_grant,
-            stripped_args=list(stripped_args) if stripped_args else None,
+            stripped_args=masked_names(stripped_args) if stripped_args else None,
             requested_args_preview=(
                 self._redact_args(requested_args)
                 if stripped_args and requested_args is not None
@@ -608,18 +672,19 @@ class AuditLogger:
         0.10.20 only the parameter name was checked, and ``send_email(to=...)`` wrote the
         address as given into a log that lands in the working directory by default.
         """
-        result = {}
+        result: dict[str, str] = {}
         for key, value in args.items():
             # Check if parameter name suggests sensitive data
             key_lower = key.lower()
             if any(sensitive in key_lower for sensitive in AUDIT_REDACT_PARAMS):
-                result[key] = "[REDACTED]"
+                preview = "[REDACTED]"
             elif isinstance(value, str) and len(value) > 100:
                 # Truncate long string arguments
-                result[key] = _masked(value)[:100] + "..."
+                preview = _masked(value)[:100] + "..."
             else:
                 # Convert to string representation
-                result[key] = _masked(_safe_repr(value))[:200]
+                preview = _masked(_safe_repr(value))[:200]
+            result[_unique_key(result, masked_name(str(key)))] = preview
 
         return result
 

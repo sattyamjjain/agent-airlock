@@ -77,6 +77,23 @@ passes unmasked; that gap is why `known_secrets` exists.
   `error` and the `airlock_blocked` log line are masked like a preview since 0.20.0. A new
   log line that quotes an argument goes through `masked_for_log`; the guards' own log lines
   were not all swept (the eval and stdio guards' `snippet` and the stdio `path` were).
+- What the 2026-12-13 fail-open review of that masking settled
+  ([why](../decisions/2026-12-13-known-secret-masking-review-rules.md)):
+  - Trap: a deferred result (generator, async generator, returned coroutine, lazy iterator)
+    runs and is audited after the call's scope closed. `_guard_deferred` captures the
+    call's secrets (`current_call_secrets`) and every step, report and streamed value
+    re-enters them (`reentered_known_secrets`, merged with the consumer's own).
+  - The forms cover how a preview shows a value: `repr`, `ascii`, a JSON string body,
+    `unicode_escape` and `repr` of its UTF-8 bytes, so a backslash, newline, tab, quote or
+    non-printable character no longer hides it. A value with surrounding whitespace (a
+    file-mounted secret ends in a newline) is masked bare too, when the bare value has 8
+    characters or more.
+  - Argument names are masked as values are: preview keys, `stripped_args`, the
+    `unknown_args_stripped` and `ghost_arguments_stripped` lines. `airlock_intercept`, on
+    every call, masks known secrets only (`masked_known_names`), to stay cheap.
+  - Preparing the forms never raises: a value POSIX could not decode is encoded with
+    `surrogateescape` (any other lone surrogate with `surrogatepass`). Until the fix it
+    raised `UnicodeEncodeError` from every guarded call.
 
 ## Checks on the result
 

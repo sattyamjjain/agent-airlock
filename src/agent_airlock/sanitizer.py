@@ -778,7 +778,9 @@ class _KnownSecretForms(tuple[str, ...]):
     """Every form of the host's known secret values that is masked, longest first (0.10.38).
 
     A tuple of the forms (each value as given, URL-encoded with upper- and lower-case
-    escapes, and base64 and URL-safe base64 with and without padding), so it can be passed
+    escapes, and base64 and URL-safe base64 with and without padding; since 0.20.0 also as
+    ``repr``, ``ascii``, a JSON string and ``unicode_escape`` show it, and with surrounding
+    whitespace stripped when that leaves 8 characters or more), so it can be passed
     on wherever ``known_secrets`` is taken without warning again. ``pattern`` matches any
     of them. Its repr shows how many forms it holds, never one of them.
     """
@@ -795,16 +797,44 @@ class _KnownSecretForms(tuple[str, ...]):
         return f"<{len(self)} known secret form(s)>"
 
 
+def _raw_bytes(value: str) -> bytes:
+    """``value`` as UTF-8, never raising (0.20.0). An environment value POSIX could not
+    decode holds lone surrogates (``surrogateescape``): they turn back into the bytes the
+    variable holds. Any other lone surrogate is written as ``surrogatepass`` writes it.
+    Until 0.20.0 such a value raised ``UnicodeEncodeError`` from every guarded call."""
+    try:
+        return value.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return value.encode("utf-8", "surrogatepass")
+
+
+def _escaped_forms(value: str, raw: bytes) -> set[str]:
+    """``value`` as a ``repr``, ``ascii``, JSON string body or ``unicode_escape`` shows it
+    (0.20.0): an audit preview and a log line show a value through ``repr``, which escapes
+    a backslash, a newline, a tab, a quote and a non-printable character, so the exact
+    value is not in the text they mask. The quotes are left off; ``bytes`` shows it as
+    ``repr`` of its UTF-8 bytes."""
+    return {
+        repr(value)[1:-1],
+        ascii(value)[1:-1],
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+        value.encode("unicode_escape", "backslashreplace").decode("ascii", "backslashreplace"),
+        repr(raw)[2:-1],
+    }
+
+
 def _encoded_forms(value: str) -> set[str]:
-    raw = value.encode("utf-8")
+    raw = _raw_bytes(value)
     forms = {value}
-    for encoded in (quote(value, safe=""), quote_plus(value, safe="")):
+    for encoded in (quote(raw, safe=""), quote_plus(raw, safe="")):
         forms.add(encoded)
         forms.add(_PERCENT_ESCAPE.sub(lambda m: m.group(0).lower(), encoded))
     for b64 in (base64.b64encode(raw), base64.urlsafe_b64encode(raw)):
         text = b64.decode("ascii")
         forms.add(text)
         forms.add(text.rstrip("="))
+    forms |= _escaped_forms(value, raw)
     return {form for form in forms if len(form) >= KNOWN_SECRET_MIN_CHARS}
 
 
@@ -832,6 +862,11 @@ def _known_secret_forms(values: Iterable[str] | None) -> _KnownSecretForms | Non
             short += 1
             continue
         forms |= _encoded_forms(value)
+        # 0.20.0: a value read from a file (a mounted secret, ``$(cat token)``) usually
+        # ends in a newline the secret itself does not have; mask the bare value too.
+        bare = value.strip()
+        if bare != value and len(bare) >= KNOWN_SECRET_MIN_CHARS:
+            forms |= _encoded_forms(bare)
     if short:
         warnings.warn(
             f"known_secrets: {short} value(s) shorter than {KNOWN_SECRET_MIN_CHARS} "

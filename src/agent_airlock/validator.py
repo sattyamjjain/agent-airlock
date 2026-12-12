@@ -113,10 +113,12 @@ def strip_ghost_arguments(
         raise GhostArgumentError(func.__name__, ghost_args)
 
     if log:
+        from .audit import masked_names
+
         logger.warning(
             "ghost_arguments_stripped",
             function=func.__name__,
-            stripped_args=sorted(ghost_args),
+            stripped_args=masked_names(sorted(ghost_args)),  # 0.20.0: a name can be a secret
         )
 
     # Return cleaned kwargs
