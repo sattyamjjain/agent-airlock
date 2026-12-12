@@ -37,6 +37,7 @@ from agent_airlock.shell_command_policy import (
     _SECRET_FILE_PATTERNS,
     ShellCommandPolicy,
 )
+from tests._coverage_state import coverage_active
 
 PRESET = shell_command_defaults()["shell_policy"]
 #: Admits every command, so only the read and URL checks refuse.
@@ -635,24 +636,29 @@ class TestTheOrder:
         assert _rule(ALLOW_ALL, "sh -c 'cat ~/.claude/settings.json'") == ("deny", "read")
 
 
+#: CI's coverage run on Python 3.11 and 3.12 traces every line, which slows these calls
+#: several-fold (tests/CLAUDE.md); absolute ceilings widen under it, the growth checks do not.
+_SLOWDOWN = 6.0 if coverage_active() else 1.0
+
+
 class TestLinearTime:
     def test_a_long_line_is_decided_quickly(self) -> None:
         line = "cat " + " ".join(f"src/file{n}.py" for n in range(20000))
         started = time.perf_counter()
         assert OPEN.decide(line).verdict == "allow"
-        assert time.perf_counter() - started < 3.0
+        assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
     def test_a_long_glob_is_decided_quickly(self) -> None:
         word = "*q" * 500 + "*"  # 1,001 characters: compared
         started = time.perf_counter()
         assert OPEN.decide(f"cat {word}").verdict == "allow"
-        assert time.perf_counter() - started < 5.0
+        assert time.perf_counter() - started < 5.0 * _SLOWDOWN
 
     def test_a_glob_longer_than_it_compares_is_held(self) -> None:
         started = time.perf_counter()
         decision = OPEN.decide("cat " + "*a" * 100_000)
         assert decision.rule == "read (undecided path)"
-        assert time.perf_counter() - started < 3.0
+        assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
     @pytest.mark.parametrize(
         "command",
@@ -667,13 +673,13 @@ class TestLinearTime:
     def test_adversarial_words_stay_linear(self, command: str) -> None:
         started = time.perf_counter()
         OPEN.decide(command)
-        assert time.perf_counter() - started < 3.0
+        assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
     def test_many_braces_stop_at_the_expansion_limit(self) -> None:
         started = time.perf_counter()
         decision = OPEN.decide("cat " + "{a,b}" * 200)
         assert decision.rule == "read (undecided path)"
-        assert time.perf_counter() - started < 3.0
+        assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
 
 #: Shapes the 0.21.0 fail-open and bypass reviews of this check ran, each of which a policy
@@ -1106,7 +1112,7 @@ class TestWhatTheThirdReviewFound:
     def test_the_work_stays_bounded(self, command: str) -> None:
         started = time.perf_counter()
         OPEN.decide(command)
-        assert time.perf_counter() - started < 5.0
+        assert time.perf_counter() - started < 5.0 * _SLOWDOWN
 
     @pytest.mark.parametrize(
         "command",
@@ -1275,4 +1281,4 @@ class TestTheWorkDoublesWithTheInput:
     def test_twice_the_input_is_about_twice_the_work(self, make: Any) -> None:
         small, large = _best(make(400)), _best(make(800))
         assert large < max(3.0 * small, 0.05), (small, large)
-        assert large < 1.0
+        assert large < 1.0 * _SLOWDOWN
