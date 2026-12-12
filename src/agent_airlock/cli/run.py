@@ -16,12 +16,15 @@ the :class:`~agent_airlock.mcp_spec.oidc_publish_window_guard.OIDCPublishWindowG
 policy file binds, or else the one ``npm_oidc_publish_window_guard_defaults`` builds for the
 launcher's registry: the malware lists, the OSV malware lookup for the version the spec
 resolves to, and the seven-day release age. That makes HTTPS requests to the registry and to
-api.osv.dev. Since 0.19.3 a command that fetches nothing is checked by the installed package
-it runs (``zotero-mcp serve``, MAL-2026-21771): the distribution that owns its console
-script, ``python -m`` module or ``node_modules`` file
-(:mod:`~agent_airlock.mcp_spec.installed_command`), against the same malware lists and
-lookup, with no release-age check; a plain script no package owns (``python3 server.py``)
-is not checked. ``--no-package-check`` skips both (an offline host, a local package path).
+api.osv.dev. Since 0.19.3 the same OSV answer's other advisories for that version are logged
+as ``run_package_check_note`` under the preset, and refuse the launch under a binding with
+``vulnerable_versions = "deny"`` (CVE-2026-95858). Since 0.19.3 too, a command that fetches
+nothing is checked by the installed packages it runs (``zotero-mcp serve``, MAL-2026-21771):
+every distribution that owns its program, ``python -m`` module, ``uv run`` command or
+``node_modules`` file (:mod:`~agent_airlock.mcp_spec.installed_command`), against the same
+malware lists and lookup, with no release-age check; a plain script no package owns
+(``python3 server.py``) is not checked. ``--no-package-check`` skips both (an offline host,
+a local package path).
 
 Exit status: the server's own, or 2 when Airlock cannot start it.
 """

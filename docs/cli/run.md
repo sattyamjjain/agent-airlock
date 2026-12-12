@@ -36,7 +36,9 @@ check is the
 [publish-window guard](../policies/npm-oidc-publish-window-guard.md): the malware lists, the
 OSV malware lookup for the version the spec resolves to, the seven-day release age, and (the
 preset's defaults) a package from a URL or git repository, or whose npm manifest names a
-dependency from one, refused.
+dependency from one, refused. Since 0.19.3 the same OSV answer's other advisories are noted
+(`run_package_check_note`), or refused under a binding with `vulnerable_versions = "deny"`
+([versions with a published advisory](../policies/npm-oidc-publish-window-guard.md#versions-with-a-published-advisory-0193)).
 
 ```text
 $ airlock run --policy policy.toml -- npx -y gate-local-mcp@1.19.2
@@ -82,9 +84,10 @@ $ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
 airlock run: the server command is refused (deny_known_malicious_version): zotero-mcp-server==0.18.1 (installed at /home/me/.local/share/pipx/venvs/zotero-mcp-server/bin/zotero-mcp) is listed as malware (MAL-2026-21771)
 ```
 
-- The version is checked against the same malware lists and OSV lookup as a fetched one, with
-  no release-age check: the install already happened, and a legitimate update a day old must
-  not stop a launch.
+- The version is checked against the same malware lists and OSV malware lookup as a fetched
+  one, with no release-age check: the install already happened, and a legitimate update a day
+  old must not stop a launch. The advisory check (`vulnerable_versions`) is not applied to an
+  installed command.
 - What it recognises but cannot read is an unknown status, never a clean one: a dist-info
   whose file list is missing or unreadable, a version that cannot be read, or an option
   `env`, `sudo`, `node`, `python` or `uv run` does not have before the command. The binding's
