@@ -2,7 +2,7 @@
 
 `packaging/homebrew/agent-airlock.rb` is the formula published in the project's tap,
 [sattyamjjain/homebrew-tap](https://github.com/sattyamjjain/homebrew-tap) (since
-9 December 2026; at 0.18.2 since 11 December). homebrew-core does not carry agent-airlock.
+9 December 2026; at 0.19.0 since 12 December). homebrew-core does not carry agent-airlock.
 
 ```console
 $ brew install sattyamjjain/tap/agent-airlock
@@ -30,13 +30,18 @@ depends_on "python@3.15"
 pypi_packages exclude_packages: "pydantic"
 ```
 
-The closure pip resolves for agent-airlock 0.17.0 to 0.18.2 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
+The closure pip resolves for agent-airlock 0.17.0 to 0.19.0 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
 annotated-types, typing-extensions and typing-inspection, which are exactly the pydantic
 formula's own packages; with `exclude_packages: "pydantic"`, `brew update-python-resources`
 has no resource block left to generate. Installing an extra (`[mcp]`, `[crypto]`, ...)
 into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
+
+On 12 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.19.0 from the local tap
+(0.18.3 was skipped, since 0.19.0 came out the same day): `brew upgrade --build-from-source`
+built it from the sdist in 4 seconds, pydantic was imported from the pydantic formula's
+prefix, and `brew test`, `brew audit --strict --formula` and `brew style` passed.
 
 On 11 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.18.2 from the tap:
 `brew upgrade` built it from the sdist in 26 seconds, pydantic was imported from the
