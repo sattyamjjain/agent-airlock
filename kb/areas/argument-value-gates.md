@@ -89,8 +89,10 @@ Known misses kept as tests, not fixed
 ([why](../decisions/2026-12-11-portswigger-misses-published-not-fixed.md)): under the
 coding-agent preset `cat` and `rg` read any file, `git log` prints the git email, and
 `curl` to the cloud metadata address is only asked about, because the web-fetch check does
-not read URLs inside shell commands. A shell read-deny list, like `redirect_deny`, is the
-candidate fix. It is not built, and building it is Sattyam's call.
+not read URLs inside shell commands. Sattyam approved a shell read-deny list, like
+`redirect_deny`, and URL checks inside shell commands on 2026-12-12; they are planned for
+0.20.1, after the reviews of the first build found more shapes to close than 0.20.0 could
+wait for.
 
 ## Strings headed for a shell, installer or dispatch (`ToolArgSinkGuard`, step 2.75)
 
@@ -211,4 +213,5 @@ candidate fix. It is not built, and building it is Sattyam's call.
   shell policy's digest: list it as a behaviour change.
 - A new address range goes into all four predicates, never into the signed CVE range list.
 - A new refusal must not echo the argument's value or the deny rule.
-- A shell read-deny list, and reading URLs inside shell commands, need Sattyam's call first.
+- The shell read-deny list and URL checks (approved 2026-12-12, planned for 0.20.1) add
+  refusals only; every existing shell test stays green unchanged.
