@@ -24,7 +24,7 @@ shipped, which told a reporter on a supported version that they were unsupported
 
 | Fixed in | Issue |
 | --- | --- |
-| v0.20.0 | [GHSA-TBD](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-TBD): `ReadOnlySQLGuard` (v0.10.34 to v0.19.3) admitted PostgreSQL functions inside its documented scope: most of the `dblink` family, the server directory listers, adminpack's file functions, and functions that run SQL held in a string, so SQL in a tool argument could read server files or run statements outside a read-only transaction. Medium |
+| v0.20.0 | [GHSA-4v4f-rrh9-85cq](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-4v4f-rrh9-85cq): `ReadOnlySQLGuard` (v0.10.34 to v0.19.3) admitted PostgreSQL functions inside its documented scope: most of the `dblink` family, the server directory listers, adminpack's file functions, and functions that run SQL held in a string, so SQL in a tool argument could read server files or run statements outside a read-only transaction. Medium |
 | v0.10.29 | [GHSA-52hc-jp32-qrr3](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-52hc-jp32-qrr3): `validate_path` documented atomic resolution but was not atomic, and its caller discarded the resolved path (TOCTOU, `allowed_roots` bypass). Medium |
 | v0.10.29 | [GHSA-frh2-wmph-r344](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-frh2-wmph-r344): `SafePathValidator(root_dir=...)` returned the unchecked relative path. Medium |
 | v0.10.29 | [GHSA-x5gw-p3qx-957x](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-x5gw-p3qx-957x): `EndpointPolicy` admitted loopback, private and metadata addresses written in alternate encodings. Medium |
