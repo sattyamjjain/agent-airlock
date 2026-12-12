@@ -221,13 +221,24 @@ preset, and
   (`_DenoReach`: judged from the characters around each `Deno` word; a word following it on
   the same line is prose, except TypeScript's `as` / `satisfies`). Primitives are
   `_Matcher`s (anything with `search`), so a rule that is not one regex fits the table.
-  Each value is read every way `_readings` gives (NFKC, backslash-newlines joined before
-  and after comment removal, escapes decoded by `_decoded` up to `_DECODE_ROUNDS`,
-  comments removed), and the union decides: a new reading may only add refusals. A global
-  comment strip is fooled by `//` or `/*` inside a string, so `_DenoReach` also skips
-  comments where the name sits (`_after_comments`, `_previous_visible`), each bounded by
-  `_COMMENT_SPAN` and failing closed past it, and `_comment_lead_ins` tries every `//` on
-  the line above a `Deno` that starts its line (the first may sit inside a string).
+  Each value is read every way `_readings` gives (NFKC, a backslash before any of the four
+  line terminators joined before and after comment removal, escapes decoded by `_decoded`
+  up to `_DECODE_ROUNDS`, comments removed by `_without_comments` in both regex orders and
+  by `_JsReader`), and the union decides: a new reading may only add refusals. A global
+  comment strip is fooled by `//` or `/*` inside a string, so `_JsReader` reads JavaScript's
+  strings, templates and regex literals (twice: a `/` after `)` read as regex and as
+  division; after a regex literal fails to parse, every later `/` on that line is division,
+  or the read goes quadratic), `_DenoReach` also skips comments where the name sits
+  (`_after_comments`, `_previous_visible`), each bounded by `_COMMENT_SPAN` and failing
+  closed past it, and `_comment_lead_ins` tries every `//` on the line above a `Deno` that
+  starts its line. Line ends are all four of LF, CR, U+2028 and U+2029 (`_LINE_END`): an
+  LF-only pattern was a bypass. But never replace a reading or a rule, add beside it:
+  0.19.1's LF-only join (`_LF_JOIN`), LF-only `//` (`_LF_LINE_COMMENT`) and LF-only
+  `_DenoReach` pass (`_LINE_RULES`) stay, and lists read through CR (`_STATEMENT_END`),
+  because a differential against 0.19.1 (`TestWhat0191RefusedStaysRefused`) found each
+  replacement admitting what 0.19.1 refused. A `Deno` member across a gap is refused
+  when code follows it (`_CODE_AFTER_MEMBER`) or it is lowercase with no word after it
+  (`_MEMBER_SUFFIX_WORDS` keeps `in` / `instanceof` from reading as prose).
   `evaluate` reads the argument names, and `_scan_value` mapping keys, `object_fields`
   shapes, `UserString`, sets, views and `PurePath`, and refuses any other object; numbers,
   dates and None pass. Log a field through `_loggable` (both guards): a lone-surrogate key
@@ -236,10 +247,16 @@ preset, and
   meet (`TestLinearTime`). A bound on a list or a run (`{0,32}` modules before `js`,
   `{0,8}` `!`, `{0,200}` characters of `from pyodide import`) is a bypass one past it
   (seed 1, 0.19.2): read to the end with delimiters that cannot overlap, or with a
-  statement scanner like `_FromPyodideImport` that resumes after each statement. The
-  `node -e` / REPL globals are refused only for the Node-only names in
-  `_NODE_ONLY_GLOBALS`; `fs`, `os` and the rest are Python names and stay with
-  `extra_bridges`. The red-team reference (`_has_sandbox_bridge`) moves with each rule.
+  scanner whose searches only move forward: `_FromPyodideImport` tries every opener (one
+  inside another's list too) and reads each list to the further of its `)` (`_paren_end`
+  skips a `)` in a `#` comment) and its line end, and `_PyodideReach` (`pyodide` aliased
+  on an import line, handed on as a value off one) reads each line's state once. The `node -e` /
+  REPL globals are refused by host member, quoted index or binding (`_NODE_GLOBAL_MEMBERS`,
+  `_NODE_GLOBAL_USE`), never as bare names: `worker_threads=4` and a `child_process` loop
+  variable are Python. `fs`, `os` and the rest stay with `extra_bridges`. The red-team
+  reference (`_has_sandbox_bridge`) moves with each rule, and
+  `tests/test_adaptive_redteam_references_0_19_2.py` fails when it and the guard disagree
+  on any input in `TestFailOpenReviewOfSeed1`.
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A
