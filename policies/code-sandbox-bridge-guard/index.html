@@ -7457,16 +7457,44 @@ reachable is exposed.</p>
 <h2 id="what-it-matches">What it matches<a class="headerlink" href="#what-it-matches" title="Permanent link">&para;</a></h2>
 <p>Any string argument, at any depth (mappings, lists, tuples, sets; <code>bytes</code> decoded strictly):</p>
 <ul>
-<li><strong>Pyodide-to-JS bridge</strong>: <code>from js import</code>, <code>import js</code>, <code>pyodide.ffi</code>, <code>pyodide.code</code>,
-  <code>js.Deno</code>.</li>
-<li><strong>Deno host API</strong>: <code>Deno.</code> followed by <code>writeTextFile</code>, <code>writeFile</code>, <code>readTextFile</code>,
-  <code>readFile</code>, <code>open</code>, <code>remove</code>, <code>mkdir</code>, <code>Command</code>, <code>run</code>, <code>env</code>, <code>connect</code>, <code>listen</code>.</li>
-<li><strong>Node bridge</strong>: <code>process.binding(</code>, <code>require("child_process")</code>, <code>import("child_process")</code>,
-  <code>node:child_process</code>.</li>
+<li><strong>Pyodide-to-JS bridge</strong>: <code>from js import</code>, <code>import js</code> (<code>import os, js</code> too),
+  <code>pyodide.ffi</code>, <code>pyodide.code</code>, <code>from pyodide import ffi</code> / <code>code</code>, <code>pyodide_js</code>, <code>js.Deno</code>,
+  and those module names passed to <code>__import__</code>, <code>importlib.import_module</code>, <code>find_spec</code> or
+  <code>sys.modules</code>.</li>
+<li><strong>Deno host API</strong> (refused by default since 0.19.1): the <code>Deno</code> namespace used as anything
+  but a read-only member. <code>Deno.version</code>, <code>Deno.build</code>, <code>Deno.errors</code>, <code>Deno.inspect</code> and
+  <code>Deno.noColor</code> pass; every other member is refused, <code>Sync</code> and <code>Tls</code> variants, <code>readDir</code>,
+  <code>dlopen</code>, <code>serve</code>, <code>kill</code> and members a later Deno adds included. So is a computed member
+  (<code>Deno[name]</code>), the namespace handed on as a value (<code>const D = Deno</code>, <code>f(Deno)</code>,
+  <code>{d: Deno}</code>, <code>return Deno</code>, <code>globalThis.Deno</code>, <code>(Deno as any)</code>) and the string <code>"Deno"</code>
+  as an index or an argument after an object (<code>globalThis["Deno"]</code>,
+  <code>Reflect.get(globalThis, "Deno")</code>), TypeScript's non-null <code>Deno!.run</code> and <code>Deno!["run"]</code>
+  and its cast <code>&lt;any&gt;Deno</code> included, with comments allowed beside the name
+  (<code>Deno/**/.run</code>, <code>const D = /* c */ Deno</code>). <code>typeof Deno</code>, the word followed by another word on its
+  line (<code>Node, Deno and Bun</code>) and a quoted name that is not an index (<code>print('Deno')</code>) pass.</li>
+<li><strong>Node bridge</strong>: <code>process.binding</code>, <code>process._linkedBinding</code>, <code>process.dlopen</code> and
+  <code>process.getBuiltinModule</code>, called or not, optional (<code>?.(</code>) or computed
+  (<code>process["getBuiltinModule"]</code>), and any Node built-in that reaches the host (<code>child_process</code>,
+  <code>fs</code>, <code>net</code>, <code>http</code>, <code>https</code>, <code>vm</code>, <code>worker_threads</code>, <code>os</code> and the rest, with or without
+  <code>node:</code>) named in <code>require(...)</code>, <code>require?.(...)</code>, <code>require.call</code> / <code>require.apply</code>, a dynamic <code>import()</code>, a
+  static <code>import</code> or <code>export ... from</code>, in any of JavaScript's three quote styles; the name
+  <code>child_process</code> in any quoted string; and the module loader reached another way
+  (<code>createRequire</code>, <code>process.mainModule</code>, <code>require.main</code>, <code>require.bind</code>, <code>require[...]</code>,
+  <code>Module._load</code>, <code>module.constructor</code>, or <code>require</code> handed on as a value:
+  <code>const r = require</code>, <code>f(require)</code>).</li>
 <li>Operator-supplied <code>extra_bridges</code> (each matched as a literal substring).</li>
 </ul>
-<p>Input the guard cannot fully read — nesting past 32 levels, a container holding itself,
-bytes that are not UTF-8 — is refused (<code>DENY_UNINSPECTABLE</code>), not skipped.</p>
+<p>Each value is read as written, NFKC-folded, with backslash-newline continuations joined,
+with escapes decoded (JavaScript's <code>\u</code>, <code>\u{}</code>, <code>\x</code> and identity escapes such as <code>\D</code>;
+Python's octal <code>\104</code>, <code>\U</code> and <code>\N{...}</code>; up to three rounds, for code that decodes and
+runs a string), and with <code>/* */</code> and <code>//</code> comments removed; a refusal on any reading refuses
+the value. Comments next to a <code>Deno</code> are also skipped where the name sits, so a <code>//</code> or <code>/*</code>
+inside an earlier string cannot hide it. Every pattern reads a long value in linear time.</p>
+<p>Mapping keys are read as well as values, and so are a <code>UserString</code>, a deque, a mapping's
+values view, a pydantic model, a dataclass, a named tuple and a path. Input the guard cannot
+fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
+object of any other type) is refused (<code>DENY_UNINSPECTABLE</code>), not skipped. Numbers, dates and
+<code>None</code> carry no source and pass.</p>
 <h2 id="quickstart">Quickstart<a class="headerlink" href="#quickstart" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodeSandboxBridgeGuard</span><span class="p">,</span> <span class="n">CodeSandboxBridgeVerdict</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
@@ -7486,8 +7514,15 @@ argument is an escape, not a feature. The preset's <code>recommended_config</cod
 <h2 id="honest-scope">Honest scope<a class="headerlink" href="#honest-scope" title="Permanent link">&para;</a></h2>
 <p>A syntax-shape screen, the second defence at the argument seam. It catches the disclosed
 class and the obvious spellings. It does <strong>not</strong> catch a bridge assembled at run time inside
-the sandbox (a name built from pieces, a blob decoded and executed): a string it cannot see
-through is a string it cannot screen. The real fix is to upgrade the sandbox runtime so the
+the sandbox (a name built from pieces, <code>globalThis["De" + "no"]</code>, a blob decoded and
+executed): a string it cannot see through is a string it cannot screen. Web APIs every
+JavaScript runtime has (<code>fetch</code>, <code>WebSocket</code>, <code>Worker</code>) and Pyodide's <code>pyfetch</code> are not
+bridges here; the sandbox's own network permission governs them. Because the <code>Deno</code> rule
+refuses by default, a comment or string in a code argument where the word ends a phrase after
+<code>(</code>, <code>,</code>, <code>:</code> or <code>=</code> (<code># runtimes: Node, Deno</code>) is refused too.</p>
+<p>The 2026-12-12 adaptive red-team seed found eleven spellings the member list missed
+(<code>*Sync</code>, <code>connectTls</code>, <code>readDir</code>, template-literal <code>child_process</code>); the namespace rule
+replaced the list (<a href="../../benchmarks/adaptive-redteam/">results</a>). The real fix is to upgrade the sandbox runtime so the
 host API is unreachable and its permissions are revoked before untrusted code runs — how
 CVE-2026-120338 was fixed upstream. Pair this guard with:</p>
 <ul>

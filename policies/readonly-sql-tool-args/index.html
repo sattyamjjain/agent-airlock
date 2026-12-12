@@ -7664,7 +7664,22 @@ text. The values are data a server binds as parameters and are not read, except 
 that is itself one of the configured statement or fragment fields, at any depth
 (<code>{"data": {"sql": "DROP TABLE users"}}</code> is refused): a tool may wrap its whole input in
 <code>data</code>. The alias rules do not apply inside a row, so a <code>stateFilter</code> column is data. A row
-field that holds text or a number is not a row and is not read.</p>
+field that holds a number is not a row and is not read.</p>
+<p>Text where a row belongs (since 0.19.1), directly or as an item of a list there, is either
+one bound value or SQL a server splices in after <code>VALUES</code>, bare or inside quotes it adds. It
+is read three ways, as written and after a <code>'</code> and a <code>"</code>, under every dialect. It is checked
+as a statement when it starts like one (<code>{"data": "DELETE FROM users"}</code> is refused,
+<code>{"data": "SELECT 1"}</code> passes) and refused when it puts a statement word after a <code>;</code>
+(<code>{"data": "1); DROP TABLE users; --"}</code>, <code>{"data": "x'); DROP TABLE users; --"}</code>). The words
+are every statement PostgreSQL, MySQL, SQLite or DuckDB starts with, <code>RENAME</code>, <code>SET</code>,
+<code>SHUTDOWN</code>, <code>KILL</code> and <code>LOCK</code> among them. Other text passes: <code>O'Brien</code>, <code>a; b</code>,
+<code>it's fine; thanks</code>, a JSON object. A string or quoted name left open at the end is tolerated
+once the text before it passes; anything else the guard cannot read (a NUL, a carriage return
+inside a <code>--</code> comment, a comment left open) is refused. Bytes that are not UTF-8 are read with
+the bad bytes replaced. The list errs wide: a value that starts with a word that is also a
+statement (<code>Update address</code>, <code>Delete my account</code>, <code>Set up a call</code>) is refused in a row field,
+so bind such values through a column, <code>{"data": {"note": "Update address"}}</code>, which is not
+read.</p>
 <h2 id="dialects">Dialects<a class="headerlink" href="#dialects" title="Permanent link">&para;</a></h2>
 <p>Pass the database the tool talks to:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">ReadOnlySQLGuard</span>
@@ -7719,10 +7734,22 @@ normalisation: lower case, every character but <code>a-z</code> and <code>0-9</c
   <code>where</code>, <code>clause</code>, <code>filter</code>, <code>condition</code>, <code>having</code> or <code>orderby</code> (<code>whereClause</code>,
   <code>stateFilter</code>, <code>filterCondition</code>, <code>orderBy</code>), or is <code>sort</code>, <code>sortby</code>, <code>orderby</code> or
   <code>groupby</code> (CVE-2026-77367's <code>sort</code>; <code>sort</code> is matched by equality, so <code>resort</code> is not).
-  <code>{"sort": "name ASC"}</code> passes; <code>{"sort": "name; DROP TABLE x--"}</code> does not.</li>
+  <code>{"sort": "name ASC"}</code> passes; <code>{"sort": "name; DROP TABLE x--"}</code> does not. Since 0.19.1
+  also a sort direction (<code>sortOrder</code>, <code>sortDirection</code>, <code>sortDir</code>, <code>orderDirection</code>,
+  <code>orderDir</code>), <code>predicate</code>, <code>criteria</code>, <code>restriction</code>, <code>sqlFragment</code>, <code>sqlExpr</code>, and one of
+  <code>where</code>, <code>filter</code>, <code>condition</code>, <code>having</code>, <code>orderby</code>, <code>sortby</code>, <code>groupby</code> or <code>sort</code> followed
+  by <code>sql</code>, <code>expr</code>, <code>fragment</code>, <code>predicate</code> or <code>raw</code> (<code>whereSql</code>, <code>havingSql</code>, <code>whereExpr</code>,
+  Laravel's <code>whereRaw</code>).</li>
 <li><strong>Statement</strong>: the normalised name equals a configured statement field's, or is
-  <code>sqlquery</code>, <code>sqlstatement</code>, <code>rawsql</code> or <code>querytext</code>. There is no suffix rule:
-  <code>searchQuery</code> ends with <code>query</code> and holds plain text, so it is not read.</li>
+  <code>sqlquery</code>, <code>sqlstatement</code>, <code>rawsql</code> or <code>querytext</code>, and since 0.19.1 <code>rawquery</code>
+  (Android's), <code>nativequery</code> (JPA's), <code>rawstatement</code>, <code>sqltext</code>, <code>sqlstring</code>, <code>sqlcode</code>,
+  <code>sqlscript</code>, <code>dml</code> or <code>ddl</code>, or ends with <code>sql</code> after a prefix (<code>customSql</code>, <code>tsql</code>) and
+  not with a product name (<code>mysql</code>, <code>postgresql</code>, <code>mssql</code>, <code>nosql</code>, <code>cloudsql</code>, <code>azuresql</code>).
+  <code>sql</code> alone is never an alias, so <code>statement_fields</code> still replaces it. There is no
+  <code>query</code> suffix rule: <code>searchQuery</code> ends with <code>query</code> and holds plain text, so it is not
+  read. Generic names (<code>expression</code>, <code>queryString</code>, <code>command</code>, <code>script</code>, <code>body</code>, <code>note</code>) are
+  not read either: configure <code>statement_fields</code> or <code>fragment_fields</code> for a server that splices
+  one.</li>
 <li><strong>Identifier and row</strong>: equality with a configured name only (<code>tableName</code>,
   <code>TABLE_NAME</code> and <code>table-name</code> are <code>table_name</code>; <code>columnName</code> is <code>column_name</code>).</li>
 </ul>
