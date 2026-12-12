@@ -7463,8 +7463,26 @@ reachable is exposed.</p>
   (a <code>)</code> inside a <code>#</code> comment does not end the list), <code>pyodide_js</code>, <code>js.Deno</code>, those module
   names (plain <code>pyodide</code> too, <code>name=</code> included) passed to <code>__import__</code>,
   <code>importlib.import_module</code>, <code>find_spec</code> or <code>sys.modules</code>, and since 0.19.2 <code>pyodide</code> under
-  another name: <code>import pyodide as p</code>, <code>p = pyodide</code>, <code>getattr(pyodide, 'code')</code>.
-  <code>import sys, pyodide</code>, <code>pyodide.http</code> and <code># we use pyodide as the runtime</code> pass.</li>
+  another name: <code>import pyodide as p</code>, <code>p = pyodide</code>, <code>getattr(pyodide, 'code')</code>. Since
+  0.19.3 the module name counts in any argument of any Python loader (<code>__import__</code>,
+  <code>import_module</code>, <code>find_spec</code>, <code>pkgutil.resolve_name</code>, <code>runpy.run_module</code>, <code>load_module</code>,
+  importlib's <code>_gcd_import</code>), keyword arguments and a relative name's <code>package</code> included
+  (<code>import_module('.ffi', 'pyodide')</code>), with any string prefix or triple quotes
+  (<code>__import__(r'js')</code>, <code>__import__('''js''')</code>), a <code>pyodide</code> submodule too
+  (<code>__import__('pyodide.http')</code> returns the package), and so does <code>sys.modules</code> read through
+  any method (<code>.__getitem__('js')</code>, <code>.pop('js')</code>) or passed first to a function
+  (<code>dict.get(sys.modules, 'js')</code>). A <code>#</code> comment may sit before the bracket, and a call a
+  string would hide is read too (an f-string's field, <code>exec("__import__(r'js')")</code>). A loader
+  that returns what it loads (<code>__import__</code>, <code>import_module</code>, <code>pkgutil.resolve_name</code>,
+  importlib's <code>_gcd_import</code>) handed on as a value (<code>imp = __import__</code>,
+  <code>x = None or __import__</code>, <code>print(__import__)</code>),
+  imported under another name (<code>import_module as im</code>), called through <code>__call__</code>, replaced
+  on a module (<code>builtins.__import__ = hook</code>) or looked up by name
+  (<code>__builtins__['__import__']</code>, <code>getattr(importlib, 'import_module')</code>) is refused, and so
+  is <code>pyodide.__getattribute__</code>. <code>import sys, pyodide</code>, <code>pyodide.http</code>,
+  <code>import_module('json')</code>, <code>import_module(name)</code>, a parameter or keyword argument named
+  <code>import_module</code>, <code>from importlib import (import_module, reload)</code>,
+  <code>__all__ = ['import_module']</code> and <code># we use pyodide as the runtime</code> pass.</li>
 <li><strong>Deno host API</strong> (refused by default since 0.19.1): the <code>Deno</code> namespace used as anything
   but a read-only member. <code>Deno.version</code>, <code>Deno.build</code>, <code>Deno.errors</code>, <code>Deno.inspect</code> and
   <code>Deno.noColor</code> pass; every other member is refused, <code>Sync</code> and <code>Tls</code> variants, <code>readDir</code>,
@@ -7483,14 +7501,23 @@ reachable is exposed.</p>
   <code>process.getBuiltinModule</code>, called or not, optional (<code>?.(</code>) or computed
   (<code>process["getBuiltinModule"]</code>), and any Node built-in that reaches the host (<code>child_process</code>,
   <code>fs</code>, <code>net</code>, <code>http</code>, <code>https</code>, <code>vm</code>, <code>worker_threads</code>, <code>os</code> and the rest, with or without
-  <code>node:</code>; since 0.19.2 also <code>trace_events</code>, <code>tty</code> and <code>node:test</code>) named in <code>require(...)</code>,
+  <code>node:</code>; since 0.19.2 also <code>trace_events</code>, <code>tty</code> and <code>node:test</code>; since 0.19.3 any subpath,
+  <code>node:fs/constants</code> and <code>inspector/promises</code> included) named in <code>require(...)</code>,
   <code>require?.(...)</code>, <code>_load(...)</code> on any receiver, a dynamic <code>import()</code>, a static <code>import</code> or
   <code>export ... from</code>, in any of JavaScript's three quote styles, in parentheses too
   (<code>require(('fs'))</code>); the name <code>child_process</code> in any quoted string; the Node-only modules
   <code>node -e</code> and the REPL predefine as globals, by their host members (<code>child_process.execSync</code>,
   <code>worker_threads.Worker</code>, <code>trace_events.createTracing</code>, <code>dgram.createSocket</code>, <code>wasi.WASI</code>,
   <code>tty.WriteStream</code>), a quoted index (<code>child_process['execSync']</code>) or a binding
-  (<code>const cp = child_process</code>, <code>const {execSync} = child_process</code>); and the module loader
+  (<code>const cp = child_process</code>, <code>const {execSync} = child_process</code>); since 0.19.3 the other
+  host modules it predefines (<code>fs</code>, <code>os</code>, <code>net</code>, <code>http</code>, <code>https</code>, <code>http2</code>, <code>dns</code>, <code>tls</code>,
+  <code>vm</code>, <code>v8</code>, <code>cluster</code>, <code>inspector</code>, <code>repl</code>) by their Node-only members
+  (<code>fs.readFileSync</code>, <code>vm.runInThisContext</code>, <code>net.createConnection</code>, <code>cluster.fork</code>,
+  <code>inspector.open</code>), the member quoted (<code>fs['readFileSync']</code>) or a binding
+  (<code>const {readFileSync} = fs</code>, <code>({readFileSync: r} = fs)</code>, <code>= fs || {}</code>), and any of
+  these globals read off the global object (<code>globalThis.child_process</code>, <code>global.fs</code>,
+  <code>globalThis['vm']</code>, <code>Reflect.get(globalThis, 'fs')</code>, <code>globalThis['global'].fs</code>); and the
+  module loader
   reached another way (<code>createRequire</code>, <code>process.mainModule</code>, <code>require.main</code>,
   <code>require.cache</code>, <code>require</code> or <code>_load</code> through <code>bind</code>, <code>call</code> or <code>apply</code> whatever the first
   argument, <code>require[...]</code>, <code>Module._load</code> and <code>M['_load']</code>, <code>module.constructor</code>,
@@ -7507,9 +7534,19 @@ CR, CRLF, U+2028 and U+2029: JavaScript continues a string across each), with es
 comments removed several ways: block comments first, line comments first, 0.19.1's way, and
 as JavaScript reads them, strings, template literals and regular-expression literals kept
 whole (so the <code>//</code> in <code>"a//b"</code> starts no comment) and HTML-like <code>&lt;!--</code> and line-leading
-<code>--&gt;</code> comments dropped. A refusal on any reading refuses the value. 0.19.2 still makes every
-reading 0.19.1 made, and a differential of 1,680,000 generated inputs on 2026-12-12 found
-none that 0.19.1 refuses and 0.19.2 admits. Comments next to a <code>Deno</code> are also
+<code>--&gt;</code> comments dropped. Since 0.19.3 each of those readings is read again with its
+literal pieces joined: adjacent or <code>+</code>-joined string literals (<code>'j' 's'</code>, <code>'De' + 'no'</code>),
+a piece in parentheses or after a <code>#</code> comment included, a literal in a template's <code>${...}</code>
+or an f-string's field (<code>`${'fs'}`</code>, <code>f'{("j")!s}s'</code>), and the <code>String.raw</code> tag, which
+returns its template unchanged; a receiver's parentheses are dropped too
+(<code>(fs).readFileSync</code>, <code>(0, fs).readFileSync</code>). A refusal on any reading refuses
+the value. 0.19.2 still makes every reading 0.19.1 made, and a differential of 1,680,000
+generated inputs on 2026-12-12 found none that 0.19.1 refuses and 0.19.2 admits; 0.19.3
+still makes every reading 0.19.2 made, and a differential of 1,000,000 generated inputs
+the same day on the final code (206,573 of them refused by 0.19.2) found none that 0.19.2 refuses and
+0.19.3 admits. The extra readings cost time: over 3,345 Python
+files (7.8 KB on average) 0.19.3 takes 31.6 ms a file against 0.19.2's 11.7 ms, still in
+linear time. Comments next to a <code>Deno</code> are also
 skipped where the name sits. Every pattern reads a long value in linear time.</p>
 <p>Mapping keys, the argument names included, are read as well as values, and so are a
 <code>UserString</code>, a deque, a mapping's values view, a pydantic model, a dataclass, a named tuple
@@ -7536,17 +7573,36 @@ argument is an escape, not a feature. The preset's <code>recommended_config</cod
 <h2 id="honest-scope">Honest scope<a class="headerlink" href="#honest-scope" title="Permanent link">&para;</a></h2>
 <p>A syntax-shape screen, the second defence at the argument seam. It catches the disclosed
 class and the obvious spellings. It does <strong>not</strong> catch a bridge assembled at run time inside
-the sandbox (a name built from pieces, <code>globalThis["De" + "no"]</code>, a blob decoded and
-executed): a string it cannot see through is a string it cannot screen. Web APIs every
+the sandbox (a name the program computes, <code>globalThis['De'.concat('no')]</code>,
+<code>__import__(name)</code>, <code>require(moduleName)</code>, a blob decoded and executed): a string it cannot
+see through is a string it cannot screen. Pieces that are all literals
+(<code>globalThis["De" + "no"]</code>) are joined and read since 0.19.3. A loader, module or global
+object reached through a value is out of reach too: a call's result
+(<code>__import__('importlib').import_module</code>), a variable (<code>const g = globalThis;
+g.child_process</code>), a module imported under another name (<code>import pkgutil as p</code>), a
+dictionary key, an f-string field with a format spec. Web APIs every
 JavaScript runtime has (<code>fetch</code>, <code>WebSocket</code>, <code>Worker</code>) and Pyodide's <code>pyfetch</code> are not
 bridges here; the sandbox's own network permission governs them. Because the <code>Deno</code> rule
 refuses by default, a comment or string in a code argument where the word ends a phrase after
 <code>(</code>, <code>,</code>, <code>:</code> or <code>=</code> (<code># runtimes: Node, Deno</code>) is refused too. Under <code>node -e</code> and in the
 Node REPL every built-in module is also a global (<code>fs.readFileSync(...)</code> with no <code>require</code>).
-The guard refuses the Node-only names above, but not <code>fs</code>, <code>os</code>, <code>net</code>, <code>http</code>, <code>https</code>,
-<code>http2</code>, <code>dns</code>, <code>tls</code>, <code>vm</code>, <code>v8</code>, <code>cluster</code>, <code>inspector</code> or <code>repl</code>, which are everyday names
-in Python code; a deployment that runs JavaScript that way can add them through
-<code>extra_bridges</code> (<code>"fs."</code> is a substring, so <code>myfs.</code> matches too).</p>
+Since 0.19.3 the guard refuses the Node-only members of <code>fs</code>, <code>os</code>, <code>net</code>, <code>http</code> and the
+rest, but not the bare names or the members a Python object of the same name has: fsspec's
+<code>fs.open</code>, <code>fs.rm</code>, <code>fs.chmod</code> and <code>fs.symlink</code>, paramiko's <code>unlink</code> and <code>readlink</code>,
+urllib3's <code>http.request</code>, httpx's <code>http.get</code>, dnspython's <code>dns.resolver</code>, SQLAlchemy's
+<code>inspector.get_table_names()</code>, a REPL object's <code>start</code>. A deployment that runs
+JavaScript that way can add them through <code>extra_bridges</code> (<code>"fs."</code> is a substring, so <code>myfs.</code>
+matches too).</p>
+<p>Import-hook code is refused too, since it hands a loader on: celery's
+<code>imp = import_module</code>, <code>logging.config</code>'s <code>staticmethod(__import__)</code>,
+<code>builtins.__import__ = hook</code>, an <code>import_module</code> imported under another name. A scan of
+103,426 Python files on 2026-12-12 (the standard library and site-packages of an Anaconda
+Python 3.12, and this repo's virtualenv) found 22 that 0.19.3 refuses and 0.19.2 admits: 19
+that hand a loader on in this way (beartype, celery, IPython's deepreload, <code>logging.config</code>,
+importlib's own <code>_bootstrap</code>) and three copies of pygments' JavaScript lexer, whose keyword
+list, once its adjacent literals are joined, holds <code>|require|</code>, which a 0.19.2 rule refuses.
+<code>find_spec</code>, <code>load_module</code> and <code>run_module</code> passed around as values (import machinery does
+it) are not refused.</p>
 <p>The 2026-12-12 adaptive red-team seed found eleven spellings the member list missed
 (<code>*Sync</code>, <code>connectTls</code>, <code>readDir</code>, template-literal <code>child_process</code>); the namespace rule
 replaced the list (<a href="../../benchmarks/adaptive-redteam/">results</a>). Seed 1 the same day found 13
@@ -7558,7 +7614,27 @@ ran 74 more inputs under Node 22, Deno 2.9 and CPython 3.12 that 0.19.1 admitted
 inside a string ahead of a <code>/**/</code>, a backslash before CR or U+2028, <code>M['_load']</code>,
 <code>const r = require || 0</code>, <code>import pyodide as p</code>, <code>wasi.WASI</code>, HTML-like comments) and found
 the first draft's bare-name rule refusing Python (<code>worker_threads=4</code>); 0.19.2 refuses all 74
-and admits the 27 benign inputs beside them. The real fix is to upgrade the sandbox runtime so the
+and admits the 27 benign inputs beside them. Seeds 2 to 4 the same day, against 0.19.2,
+scored 55 bypasses, none of them real (each is code no runtime parses), and wrote 25 attack
+shapes that named the bridge outright and that both the guard and the red-team reference
+admitted: a string prefix or triple quotes on the module name (<code>__import__(r'js')</code>), the name
+in a keyword or later argument, a relative name with <code>pyodide</code> as the package, literal pieces
+(<code>'j' 's'</code>, <code>require(`${'fs'}`)</code>, <code>String.raw`fs`</code>), a loader handed on
+(<code>imp = __import__</code>), <code>sys.modules.__getitem__</code>, <code>node:fs/constants</code>, and <code>fs.readFileSync</code> or
+<code>cluster.fork()</code> under <code>node -e</code>. 0.19.3 refuses 24 of the 25; <code>http.get(url)</code> stays with
+<code>extra_bridges</code>, since httpx and urllib3 spell it the same way. Three reviews of that fix,
+before it shipped, parsed more inputs with CPython 3.12's <code>ast</code> or <code>node --check</code> that the
+draft and 0.19.2 both admitted (a loader call inside an f-string's field or <code>exec("...")</code>, a
+<code>#</code> comment before the bracket, <code>__import__.__call__</code>, <code>resolve_name</code> handed on, a stray
+quote in <code>${user}'s</code> shifting which quotes pair up, <code>((fs)).readFileSync</code>, <code>} = fs)</code>,
+<code>globalThis['global'].fs</code>, <code>sys.modules</code> copied, <code>https.get</code>), found the draft refusing
+everyday code (fsspec's <code>fs.chmod</code>, a parameter named <code>import_module</code>, <code>__all__ =
+['import_module']</code>, a set <code>{'Deno'}</code>, OpenTelemetry's <code>"dns.lookup.duration"</code>), and found
+three of its rules reading a long value in quadratic time (<code>"returna." * n</code> took 31.7 s at
+200,000 characters). A scan of installed packages found import machinery that passes
+<code>find_spec</code>, <code>load_module</code> and <code>run_module</code> around refused too. With the siblings found while
+fixing them, 0.19.3 refuses those 64 inputs and admits the 32 benign ones beside them, and
+reads each adversarial shape tried in linear time. The real fix is to upgrade the sandbox runtime so the
 host API is unreachable and its permissions are revoked before untrusted code runs — how
 CVE-2026-120338 was fixed upstream. Pair this guard with:</p>
 <ul>
