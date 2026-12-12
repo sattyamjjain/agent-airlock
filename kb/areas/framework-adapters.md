@@ -1,0 +1,214 @@
+---
+owners: [Sattyam Jain]
+last_verified: 2026-12-12
+---
+# Framework adapters
+
+Adapters put Airlock's decision in front of the tools an agent framework runs: LangChain
+and LangGraph, PydanticAI, the OpenAI Agents SDK, the Anthropic Messages API and Claude
+Agent SDK, CrewAI, Google ADK, smolagents, Strands, Microsoft Agent Framework, Haystack,
+Semantic Kernel, agno, DSPy, LlamaIndex, the LiteLLM proxy, and FastMCP servers. This page
+holds the rulings, reasons and traps. How each adapter works, module by module, is in
+`src/agent_airlock/integrations/CLAUDE.md` ("Module Architecture"); read it before
+changing an adapter.
+
+## Two kinds of adapter
+
+- **Walkers** (PydanticAI, CrewAI, Google ADK, Claude Agent SDK, LangChain, and FastMCP's
+  decorator) replace the callable the framework really invokes with one guarded by
+  `@Airlock`. That callable is not always the obvious attribute: PydanticAI runs
+  `tool.function_schema.function`, a CrewAI `@tool` runs `func`. Until 0.10.9 the walkers
+  replaced an attribute the framework never called, so calls bypassed Airlock.
+- **Engine adapters** decide each call through the doors' `DecisionEngine`
+  (`_engine_hooks.ToolCallGate`, 0.15.0). Strands, Agent Framework, Haystack, Semantic
+  Kernel and agno use the framework's hook, filter or middleware and wrap no tool, so they
+  see MCP tools and built-ins too. DSPy and LlamaIndex hand back guarded tool copies. The
+  LiteLLM guardrail calls the engine on each MCP `tools/call`. For all of them the tool's
+  own JSON Schema is the contract: a key it does not name is a ghost argument.
+- **The rest** fit neither shape. LangGraph's ToolNode hooks and `create_agent` middleware
+  build an `@Airlock` from each tool's `tool_call_schema`. The OpenAI Agents adapter and
+  `google_adk_plugin` wrap no tool (approvals, run budgets, run naming). smolagents runs
+  caller-supplied guards and never builds an `Airlock`. The Managed Agents
+  `ManagedAgentToolGate` and the Model Armor scanner are called by the user.
+
+The doors themselves (`airlock serve`, hooks, gateways other than LiteLLM, the
+`permission-prompt` server in `mcp/permission_prompt.py`) are on the
+[doors page](doors.md).
+
+## What ships and how it is tested (2026-12-12, release 0.19.2)
+
+| Framework | Module | Extra, in `[all]`? | Real SDK in CI |
+|---|---|---|---|
+| FastMCP | `mcp/__init__.py` | `[mcp]`, yes | `test` job installs `[mcp]` |
+| LangChain, LangGraph | `langchain.py`, `langgraph.py`, `langgraph_toolnode_compat.py` | none | `langchain` entry |
+| PydanticAI | `pydantic_ai.py`, `pydantic_ai_approvals.py` | `[pydantic-ai]`, yes | yes |
+| OpenAI Agents SDK | `openai_agents.py`, `openai_guardrails.py` | `[openai-agents]`, yes | yes |
+| Anthropic Messages | `anthropic.py` | none | `anthropic` entry |
+| Claude Agent SDK | `anthropic_claude_agent_sdk.py` | `[claude-agent]`, yes | yes |
+| CrewAI | `crewai.py` | `[crewai]`, no | yes |
+| Google ADK | `google_adk.py`, `google_adk_plugin.py` | `[google-adk]`, yes | walker only |
+| smolagents | `smolagents_wrapper.py` | none | yes |
+| Strands | `strands_agents.py` | `[strands]`, no | yes |
+| Microsoft Agent Framework | `microsoft_agent_framework.py` | `[agent-framework]`, no | yes |
+| Haystack | `haystack.py` | `[haystack]`, no | yes |
+| Semantic Kernel | `semantic_kernel.py` | `[semantic-kernel]`, no | yes |
+| agno, DSPy, LlamaIndex | `agno.py`, `dspy.py`, `llamaindex.py` | own extras, no | yes |
+| LiteLLM proxy | `litellm_guardrail.py` | none (`litellm[proxy]`) | yes |
+
+No real-SDK test in CI: `google_adk_plugin` (a runner stand-in), the Gemini 3 and GPT-5.5
+payload shape adapters (no SDK), Model Armor, and the Managed Agents gate (only
+`tests/live/`, which spends API credit). The README's "Adapter-shipped (23) modules for 19
+frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
+`tests/test_readme_framework_claims.py`.
+
+## Real-SDK tests are the proof
+
+- Every adapter is tested against its real SDK in CI's `integrations` job, one entry per
+  SDK at the newest release its pin allows; the step fails on any skip
+  ([why](../decisions/2026-12-06-adapters-tested-against-real-sdks.md)). A new adapter's
+  real-SDK test joins the matrix in the same PR. Layout and the no-skip step are in
+  `tests/CLAUDE.md` ("Key Dependencies").
+- The job is not a required check
+  ([why](../decisions/2026-12-06-integrations-job-not-required.md)). A red entry after an
+  upstream release means: look at that SDK and fix the adapter. Do not skip the test and do
+  not make the job required.
+- Stub tests do not count as proof. LangChain and openai-agents got real entries in 0.18.3
+  because their stub suites never ran Airlock under the real SDKs. Introspection does not
+  count either: PydanticAI 2.43.0 looked fine by introspection, and only a real run showed
+  the replaced `tool.function` was never called.
+- A version goes into an adapter's `SUPPORTED_*_VERSIONS` tuple only after a real run.
+  Older entries stay when the extra stops installing them, because they record what was
+  verified. A version outside the tuple warns; it does not fail. Sattyam's standing rule
+  is "always the latest": supported versions move to the newest release.
+
+## Versions, floors and extras
+
+- `[pydantic-ai]` requires `pydantic-ai>=2.80.0` for CVE-2026-148142
+  ([why](../decisions/2026-12-11-pydantic-ai-floor-2-80.md)). Verified: 2.71.0, 2.80.0,
+  2.81.0 (2.81.0 needed no adapter change).
+- `[openai-agents]` is `openai-agents>=0.24.0,<1.0`; an installed 1.x raises an
+  `ImportError` that says what to install. Do not port to the v1 API
+  ([why](../decisions/2026-12-11-openai-agents-capped-below-1.md)). Every import of the
+  SDK goes through `integrations/_agents_sdk.py`.
+- `[mcp]` is `mcp>=1.30.0,!=2.0.*,!=2.1.*` and `fastmcp>=2.0,<5.0` (0.10.28,
+  CVE-2026-116684: the SDK's bearer auth accepted a token issued for another resource
+  server). FastMCP 2.x and 3.x resolve to mcp 1.30.0; CI resolves mcp 2.x with FastMCP 4.x.
+- `crewai` is out of `[all]` ([why](../decisions/2026-12-06-crewai-out-of-all-extra.md)).
+  `semantic-kernel` is out because it pins `pydantic<2.14` and `mcp<2.0` (still true on
+  1.48.0). Strands, Agent Framework, agno, DSPy, LlamaIndex and Haystack are out of `[all]`
+  too; no reason is recorded for them (see `kb/open-questions.md`).
+- Other floors are recorded in each extra's comment in `pyproject.toml`.
+
+## Rules every adapter keeps
+
+- **SDK imports are function-local.** A missing SDK raises an error naming the extra to
+  install; `bare-install` imports every module. The one exception is
+  `wrap_langchain_tool`, which returns the tool unwrapped with a warning when
+  `langchain_core` is missing (LangChain cannot run it then). Do not copy that pattern.
+- **Escalations.** An adapter that cannot ask a person refuses an escalation and audits it
+  as a refusal; an approval binds to the exact input shown; an unreadable schema refuses
+  ([why](../decisions/2026-12-06-adapter-without-approver-refuses-escalation.md)). The
+  adapter writes its own audit record for what the engine never saw: a refusal before the
+  engine ran, a result withheld after the tool ran, a person's answer.
+- **Mask everything the framework hands back.** The 0.15.0 and 0.18.0 reviews found raw
+  fields in Strands MCP `structuredContent` and `metadata`, Agent Framework non-text items
+  (a URI content item holding an email), and Semantic Kernel metadata. Haystack must
+  handle a message holding several results. What an adapter cannot read or mask is
+  withheld, not passed raw.
+- **PydanticAI 2.x final output** is masked through `Agent.output_validator`, keeping its
+  type; output that no longer validates after masking is withheld
+  ([why](../decisions/2026-12-06-pydantic-ai-output-withheld-if-unmaskable.md)).
+- **Airlock never adds arguments.** A test pins that `AirlockRunToolset.call_tool` hands
+  the wrapped toolset the same `tool_args` object, so Airlock never becomes "a
+  WrapperToolset that adds arguments", the shape CVE-2026-148142 was about.
+- **Order.** `@Airlock` sits closest to the function (the "Golden Rule" in
+  `docs/COMPATIBILITY.md`); smolagents stacks `@tool` on `@Airlock()`. A hook or
+  middleware adapter goes after (inside) anything that changes a call: Strands runs
+  before-tool hooks in registration order, Agent Framework runs middleware outside in.
+- **Idempotent wrapping.** A walker skips a tool already guarded with the same settings
+  and adds a layer, with a warning, for different ones. Since 0.10.28 the marker records
+  every setting, not only the policy. Detail in the integrations `CLAUDE.md`.
+
+## Framework-specific traps
+
+- **Agent Framework** converts arguments before any middleware sees them (`"2"` becomes
+  `2`, unknown keys dropped), so strict type checking there catches only values it cannot
+  convert. It also keeps an MCP tool's whole `CallToolResult` as an unmasked host payload.
+  Both are documented on `docs/integrations/microsoft-agent-framework.md`; the adapter
+  cannot fix them.
+- **Semantic Kernel:** a parameter hidden from the model used to reach the function if the
+  model sent it anyway; fixed in 0.18.0. SK 1.48.0 also refuses it itself, so the test
+  accepts either refusal as long as the tool did not run.
+- **LangChain `ToolSearchMiddleware`** (langchain 1.6.0): Airlock checks a searched tool
+  like any other, in bind and dispatch mode and in either middleware order. An allowlist
+  must name `tool_search`. A callable catalog that returns tools not registered on the
+  agent is refused, unless an outer middleware supplies `request.tool` with
+  `airlock_middleware` after it. LangChain's own docs say "Hiding a tool is not access
+  control", so never treat deferred loading as a control. Detail:
+  `docs/integrations/langgraph.md`.
+- **LangGraph gate cache** is keyed by tool name, async-ness and schema digest, never by
+  `id(tool)`. Dispatch mode hands each call a fresh `model_copy`, and an `id` key grew
+  without bound until 0.18.3.
+- **OpenAI Agents SDK:** `AirlockGuardrails.wrap_agent` adds only the PII
+  `OutputGuardrail`, no input guardrail. An SDK input guardrail runs once per run, before
+  any tool is chosen, so the policy applies per call through `secure_tool`. Do not "add" an
+  input guardrail.
+- **LiteLLM:** configuration errors must subclass `AirlockError`
+  (`GuardrailConfigError`). LiteLLM catches `ValueError` and `TypeError` from a
+  guardrail's constructor and starts the proxy without the guardrail. LiteLLM also ignores
+  an empty `modified_arguments`, so a call the checks would strip bare is refused.
+- **Claude Agent SDK:** from Python 3.11 the SDK advertises a `typing_extensions.TypedDict`
+  schema with no properties (upstream quirk, open as of 2026-11). The adapter builds the
+  signature from the tool's `input_schema` instead.
+- **Managed Agents:** the harness tool names match `agent_toolset_20260401` since 0.10.25.
+  Older notes saying they did not are stale.
+- **Haystack and Semantic Kernel** are deliberately absent from
+  `_arg_walk._FRAMEWORK_DISTRIBUTIONS`: listing them would stop the walk of Haystack
+  dataclasses such as `Document` passed to `@Airlock` tools. Every other new framework
+  needs an entry there.
+
+## FastMCP layer
+
+- A refused call raises FastMCP's `ToolError` (since 0.10.18), so the client gets an error
+  result whatever the tool's return type.
+- `create_secure_mcp_server(pin_guard=)` checks the server's own tools at startup and on
+  every `tools/list` and `tools/call`. On FastMCP 2.x it reads tools through `get_tools`;
+  until 0.10.33 it raised `AttributeError` there.
+- `MCPAirlock(tool_origin=)` and `secure_tool` set the audit record's tool origin
+  (`mcp:<server name>`); see the [output and audit page](output-audit-telemetry.md).
+- mcp 2.x has `next_cursor` and no `nextCursor`; FastMCP 4 adds a warning shim for the old
+  name. mcp 2.3.0 moved its protocol types into a separate `mcp-types` distribution, so
+  `_FRAMEWORK_DISTRIBUTIONS` lists `mcp_types`. A long-lived local environment (mcp
+  1.26.0) hid that break; only CI caught it.
+
+## Claims and examples
+
+- A framework is claimed only when a module handles its glue. The marketplace listing once
+  claimed AutoGen and LlamaIndex adapters that were only examples (contradiction 9 in the
+  2026-12-06 gap report). `_EXAMPLE_ONLY_FRAMEWORKS` is empty today. Claims rules are on
+  the [claims page](claims-docs-and-standards.md).
+- AutoGen has no example and no claim since 0.15.0
+  ([why](../decisions/2026-12-06-retire-autogen-example.md)).
+- As of 2026-12-12, `examples/` has no script for agno, DSPy, Haystack or Agent Framework.
+  Good-first issues #637 to #641 asked for five; the Strands (#642) and Semantic Kernel
+  (#645) examples came from the project's first outside contributors.
+- An outside example's own test may use a stand-in for the SDK. The real-SDK CI entry is
+  what covers the adapter. Auto mode blocks Claude from running fork code locally, so #642
+  was merged on green CI without a local run.
+
+## If you are changing this
+
+- A new adapter needs, in one PR: a real-SDK test under `tests/integrations/real_sdk/` and
+  its matrix entry; a `SUPPORTED_*_VERSIONS` tuple from a real run; an extra with a
+  function-local import; a row in `_ADAPTER_SHIPPED_MODULES` and the README count; the
+  docs page in the `mkdocs.yml` nav by hand; and a `_FRAMEWORK_DISTRIBUTIONS` entry
+  unless the Haystack reason applies. The checklist is in the integrations `CLAUDE.md`
+  ("A new framework adapter").
+- Locally, fastmcp 2.14.7 with mcp 1.26.0 failed `tests/test_result_masking_0_10_29.py`
+  and the tool-pin tests on unchanged main while CI was green (2026-11). Check
+  SDK-layout behaviour in a fresh venv before calling it a regression.
+- A new openai-agents adapter for 1.x, a README or marketplace framework claim, and any
+  change to what `[all]` installs need Sattyam's decision.
+- Prove interception through the SDK's real call path with a wrong-typed and a ghost
+  argument. Count layers by audit records or a one-call rate limit, never by walking
+  `__wrapped__` (`tests/CLAUDE.md`).

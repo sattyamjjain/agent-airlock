@@ -1,0 +1,239 @@
+---
+owners: [Sattyam Jain]
+last_verified: 2026-12-12
+---
+# Policies and presets
+
+A `SecurityPolicy` says which tools an agent may call, how often, after whose approval, and
+which guards read each call. Presets are named, ready-made pieces of policy. A policy file
+builds one policy that `@Airlock` and every door load. This page also covers the controls a
+policy carries across calls: delegation, the run guard, at-most-once dispatch, budgets,
+leases, quarantine and alert rules.
+
+The mechanics are in `src/agent_airlock/CLAUDE.md` ("Call flow" steps 2 to 6.5, "Preset
+surfaces", "Declarative presets", "No silent config no-ops, in detail") and in
+`docs/api/policy.md`, `docs/guide/policy-file.md` and `docs/guide/guards.md`. This page
+carries the rulings, the reasons and the traps. What each value gate does with an argument
+is on [argument value gates](argument-value-gates.md); the order of the steps, shadow mode
+and the guard protocol are on [call path](call-path.md).
+
+## What a policy does by default
+
+- An empty `allowed_tools` allows every tool that is not denied. `default_deny=True` makes
+  it deny every tool. The policy warns once (`FutureWarning`, since 0.10.29) that the
+  default will change.
+- The flip to deny was ruled for a minor release, planned for 0.11.0
+  ([why](../decisions/2026-11-01-empty-allowlist-flip-waits-for-a-minor.md)). It has not
+  happened: 0.19.2 still allows. Which release flips it is an open question for Sattyam.
+  Until it flips, never call the library deny-by-default except where `default_deny=True`
+  is named ([claims](claims-docs-and-standards.md)).
+- `PERMISSIVE_POLICY` is `allowed_tools=["*"]`: every tool, on purpose, with no warning.
+- `STRICT_POLICY` requires an agent identity and limits rates. It does not restrict tool
+  names.
+- Inside `SecurityPolicy.check`, escalation is checked last, so a denied tool is never
+  softened into "ask a human".
+- `escalate_tools` must map a tool pattern to the reason the approver sees. A list raises
+  at construction (0.15.0); before, it crashed on the first matching call.
+
+## Approvals
+
+- The operator supplies the approval channel (`approver`, `oversight.py`). Airlock ships no
+  Slack, PagerDuty or CLI approver. A request/response channel grafted onto the audit
+  emitter was proposed and rejected: it would have put a transport inside Airlock.
+- In process, a matched escalation with no approver refuses. The doors answer "ask"
+  instead ([doors](doors.md)).
+- An approval binds to the call it approves. The request carries `args_digest`, one-shot
+  grants are consumed under a lock, and a call whose arguments changed while the approver
+  decided is refused. Raised by agno#10600 (an approved call ran with other arguments) and
+  crewAI#6859 / adk-python#7148 (two replicas both ran one in-memory claim).
+  `SQLiteApprovalLedger` holds claims across processes.
+- Airlock cannot undo a call that ran, and says so in the README ("Irreversible actions",
+  "Limitations").
+
+## Policy files
+
+The rules are in [the policy-file decision](../decisions/2026-12-06-declarative-policy-file.md).
+Every door loads the same file; no door has a `--preset` flag of its own
+([why](../decisions/2026-12-06-doors-share-one-engine-and-policy-file.md)). The traps:
+
+- A scalar written as `null` is refused ("leave the key out to use the default"). Before
+  the fix it crashed the builder with an `AttributeError` that looked like an ordinary
+  refusal.
+- `{ env = "NAME" }` inside a preset's `args` is resolved, not taken literally. A rotated
+  secret rebuilds its guard. Both were fixed in the 0.13.0 review.
+- A file writable by group or others is refused: whoever can write it sets the policy.
+- A failed reload keeps the last good policy. Under `on_reload_error="deny"` a broken file
+  refuses every call, and the model is told "the policy resolver failed". An unexpected
+  error once bypassed `deny`; now every error goes through it.
+- A reload carries rate buckets, revoked grants and every guard whose settings did not
+  change: egress meters, AP2 spend, quarantines. A guard can define `settings_key()` for
+  that comparison (`QuarantineGuard` does). A reload that dropped state would reset meters
+  and revive revoked grants, which fails open.
+- `schemas/policy_v1.json` is generated from guard constructors (`airlock policy check
+  --schema`) and byte-diffed by a test. Regenerate it whenever a guard's constructor
+  changes; that is how it gained `store_path`.
+- `PolicyFile.policy` is a property, not a method.
+- `airlock.toml` (`AirlockConfig.from_toml`) has been strict too since 0.12.1. Before, a
+  typo like `allow_egres = false` was ignored and egress stayed allowed. That reader is on
+  [call path](call-path.md).
+
+## Presets
+
+- Every preset declares its surface, and only `call` presets attach
+  ([why](../decisions/2026-12-06-presets-declare-a-surface.md)). On 2026-12-12 there were
+  92 presets, 27 of them attachable. Counts rot; recount with
+  `python3 -W ignore -c "from agent_airlock import policy_presets as p; m=p.list_active(); print(len(m), sum(x.attaches for x in m))"`.
+- `build_preset` is the only route to a factory. The YAML loader (`presets/*.yaml`) and
+  packs (`packs/`) refuse what they used to skip silently: a factory missing a required
+  argument, `factory: SecurityPolicy` (a bare policy), duplicate entry ids, `args` nested
+  too deep, unknown keys in an entry or a pack manifest, and `allowlist_fallback`, a key
+  that nothing ever read.
+- The preset JSON schema ships in the wheel (`schemas/preset_v1.json`), and the hand
+  validator gives the schema's verdicts. Before 0.13.0 the docs cited a schema nothing read.
+- `attach()` returns a copy that keeps the policy's runtime state: revoked grants, rate
+  buckets, amplification ledgers. Before the fix a revoked standing grant came back to life
+  in the copy. It refuses to replace a field the policy already sets.
+- A new guard preset ships in `warn` mode (`tool_arg_sink_defaults`,
+  `reflection_sink_defaults`), so adopting it cannot break a host on day one. A preset
+  denies from the start only where legitimate use never trips it, as
+  `code_sandbox_bridge_defaults` does
+  ([why](../decisions/2026-11-02-bridge-preset-denies-every-group.md)).
+- `shell_command_defaults()` is the coding-agent preset: allow read-only commands, ask
+  before publishing, deny destruction, and since 0.18.3 deny every git remote but `origin`
+  ([why](../decisions/2026-12-10-coding-agent-preset-allows-only-origin.md)). Its rules are
+  on [argument value gates](argument-value-gates.md).
+- Trap: `shell_command_defaults()` and the install-call preset return a settings bundle (a
+  dict with `policy`, `shell_policy` and so on), not a guard object.
+- The install and publish-window presets live in `policy_presets.py`, but their rules belong
+  to [package install checks](package-install-checks.md).
+- `docs/presets/attach.md` is generated (`scripts/gen_preset_surfaces.py --write`).
+  `docs/distribution/listing.json` states the preset count, and a test holds it to
+  `list_active()`.
+
+## Frozen policies and the digest
+
+- `freeze()` records a SHA-256 of the policy's canonical fields; `verify_frozen()` fails
+  when any of them changed.
+- A new field joins the digest only when it is set, so existing frozen policies keep
+  verifying ([why](../decisions/2026-12-06-new-fields-join-the-digest-when-set.md)). How a
+  guard's own settings are digested is on [call path](call-path.md).
+- Some changes move digests anyway, and each was listed as a behaviour change: the shell
+  policy's canonical form gained `redirect_deny` and `redirect_allow` (0.10.35), the default
+  redirect deny list grew (0.10.36, 0.10.41), and `shell_command_defaults()` gained
+  `git_remotes` (0.18.3).
+
+## Runs, delegation and at-most-once
+
+The mechanics are steps 0.7, 2.1, 2.3, 2.4 and 6.5 in `src/agent_airlock/CLAUDE.md`. The rules
+that break easily:
+
+- Delegation: a child policy can only admit less. `subset_problems` sorts every public
+  `SecurityPolicy` field into compared (`_COMPARED`), carried as the parent's own object
+  (`_CARRIED`) or ignored (`_IGNORED`, one field that cannot widen a policy). A field in
+  none of them is refused, so a new field breaks delegation until it is sorted. A
+  shadow-mode child under an enforcing parent is refused.
+- The run guard halts a run on a refusal named in `halt_on`, or any refusal of an
+  irreversible tool, and refuses loops. A call under a run guard that belongs to no run is
+  refused.
+- A reauth policy refuses a call that belongs to no run
+  ([why](../decisions/2026-10-03-reauth-refuses-call-outside-run.md)).
+- At-most-once dispatch keys on the `tool_call_id` the host puts in context metadata, never
+  an argument. Until 0.17.0 the ledger lived in memory only. `SQLiteEffectStore` survives
+  restarts, and each claim takes `BEGIN IMMEDIATE` to close a race between processes.
+
+## Budgets
+
+- Cost budgets are per call: a `ModelTierBudget` checks one call's worst case against its
+  tier's cap. No cross-call spend ledger lives in Airlock
+  ([why](../decisions/2026-11-01-budgets-stay-single-call.md)).
+- The per-run limit is the amplification budget, and its unit is calls. Airlock does not
+  see tokens or model latency for every call, so it never estimates them; tokens count only
+  when the host tags them.
+- The tier, token count and model id come from host context metadata, never from tool
+  arguments ([why](../decisions/2026-09-26-budget-tags-from-host-metadata.md)).
+- An unlisted model is priced at the table's dearest row
+  ([why](../decisions/2026-10-10-unlisted-model-priced-at-dearest-row.md)).
+- Float budgets were silently unenforced until 0.10.19.
+- The pricing table is a dated snapshot, `data/anthropic_pricing_2026_10.json`, read from
+  the official pricing page on 2026-10-10. A refresh is a new dated file plus
+  `cost_tracking.DEFAULT_PRICING` ("Dated snapshots" in `src/agent_airlock/CLAUDE.md`).
+
+## Capabilities and leases
+
+- `require_sandbox_for` is enforced at step 4: a tool that needs a capability it names
+  (`Capability.DANGEROUS` by default) is refused unless decorated `sandbox=True`
+  ([why](../decisions/2026-11-10-require-sandbox-for-enforced.md)).
+- `@requires` and `@lease_scoped` count above or below `@Airlock`. A lease refusal names no
+  lease target.
+
+## Quarantine, alerts and suspension
+
+- A quarantine refuses one agent, session or tool until released or expired, across
+  processes when the store is a file. It is containment, not detection. OWASP ASI10 stayed
+  monitor-only when it shipped in 0.17.0 and moved to Partial at the 2026-12-08
+  re-verification ([claims](claims-docs-and-standards.md)).
+- A quarantine refusal is enforced under shadow mode
+  ([why](../decisions/2026-12-07-quarantine-enforced-under-shadow.md)).
+- The store must open read-only: agents read it while an operator writes it. An older
+  store gains its `set_by` column on open and tolerates a read-only file.
+- The store keeps its history ([why](../decisions/2026-12-11-quarantine-keeps-its-history.md)).
+  `airlock quarantine add` and `release` append their own audit record and change nothing
+  when the log cannot be written first
+  ([why](../decisions/2026-12-11-state-changing-commands-write-own-audit-record.md)). If the
+  write fails after the store changed, the command says so on stderr and exits 2.
+- The model reads only that it is quarantined. The operator's reason, name and start time
+  go to the audit record, the decision log and SIEM exports.
+- Alert rules (`alerts.py`, `AlertRouter`) sit on `on_blocked`: each rule counts matching
+  refusals in a sliding window and alerts once at its threshold. A rule may quarantine the
+  agent it fired on. A refusal with no agent id never quarantines, and neither does a
+  shadow refusal: shadow mode observes. A sink that raises never stops the call. Counters
+  are per process.
+- Per-agent alerts and auto-quarantine could not fire before 0.17.0, because refusals never
+  named the agent.
+- Quarantine and the kill switch already cover suspending an agent. The suspension drill
+  (#648) added tests and docs, no feature. Rerun it after any policy change: a policy that
+  drops the quarantine guard fails it. No kill-switch listener in the doors
+  ([why](../decisions/2026-12-11-no-kill-switch-listener-in-doors.md)); the kill switch is on
+  [sandbox and execution](sandbox-and-execution.md).
+- `airlock access-review` reads the grants of one policy file; agents under different
+  policies need one run each ([output, audit and telemetry](output-audit-telemetry.md)).
+
+## External policy engines
+
+- Cedar, Rego (OPA) and CEL decide over facts Airlock has checked, never raw argument
+  strings: paths resolved, hosts read with `_url_host`, schemes listed.
+- A value Airlock cannot normalise refuses the call. `paths.all(p, ...)` is true of an empty
+  list, so a dropped fact would be an allowed fact.
+- An evaluator that raises, answers anything but allow, or cannot reach its engine refuses.
+  So does a missing extra.
+- `[cel]` installs on Python 3.15 since 0.18.2
+  ([why](../decisions/2026-12-09-cel-extra-on-python-3-15.md); the earlier limit:
+  [why](../decisions/2026-12-07-cel-extra-below-python-3-15.md)).
+
+## Settings stored for someone else
+
+- No setting may be a silent no-op
+  ([why](../decisions/2026-09-27-unapplied-settings-removed-at-1-0.md)). `stdio_mode` and
+  `trace_redaction` are stored on the policy and applied by the functions that launch or
+  export ([why](../decisions/2026-11-25-stdio-mode-and-trace-redaction-carriers.md)).
+- The rule covers guard settings too. The #670 review flagged `advisory_lookup=` set on its
+  own, and vulnerability settings set while the lookup is off, as silent no-ops; both were
+  fixed before merge ([package install checks](package-install-checks.md)).
+- `airlock policy compile` is experimental
+  ([why](../decisions/2026-12-07-policy-compile-experimental.md)).
+
+## If you are changing this
+
+- A new `SecurityPolicy` field touches five places: the policy file or `_NOT_IN_FILE` with a
+  reason (`tests/test_policy_file_0_13_0.py`), delegation's three sets, the digest (only
+  when set), `airlock policy check --schema`, and, if `@Airlock` does not apply it, a named
+  consumer that does.
+- A new preset: `@preset(surface=..., attaches=True` or `use_instead=...)`, an entry in
+  `policy_presets.__all__`, a regenerated `docs/presets/attach.md`, and the count in
+  `docs/distribution/listing.json`.
+- A new stateful guard must survive a policy-file reload (`_with_guards_of`,
+  `settings_key()`), or a reload resets it.
+- A change that moves a policy digest, or turns a preset's ask into a deny, is a behaviour
+  change: list it under CHANGELOG "Changed" and check patch versus minor in `RELEASES.md`
+  ([releases](releases-and-distribution.md)).
+- Flipping the empty-allowlist default needs Sattyam's yes and a minor release.

@@ -88,6 +88,7 @@ Anything weaker (PERMISSIVE_POLICY, `sandbox_required=False`) needs a
 
 ## Primary references
 
+- `kb/INDEX.md` — the maintainer's rulings and why each gate is the way it is, by area
 - Anthropic Agent Skills — https://docs.claude.com/en/agents-and-tools/agent-skills
 - MCP specification — https://github.com/modelcontextprotocol/specification
 - OWASP Agentic Security Initiative — https://genai.owasp.org/initiatives/agentic-security-initiative/

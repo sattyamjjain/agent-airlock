@@ -857,6 +857,19 @@ budgets are operational controls.
 - New modules follow the layered structure: validation → policy → execution → sanitization.
   Keep security-relevant decisions observable via structured logging.
 
+- A change to a security control gets two independent reviews before commit: a bug and bypass
+  review, and a fail-open hunt. Each reviewer gets the diff and files, never the author's
+  conclusions, and must be able to run code. Check each finding against the code; fix it with a
+  regression test that fails on the pre-fix commit. Stop at three review rounds per PR; later
+  findings go to the next release.
+- `shell_command_defaults()` and the install-call preset return settings bundles (`PresetBundle`),
+  not guard objects; `PolicyFile.policy` is a property.
+- Fetch and record the primary spec text (Agent Skills, MCP Apps, AP2) before writing checks against
+  that surface; read the installed SDK's signature before coding against it (`cursor=` versus
+  `params=`).
+- `openssl genpkey` writes ML-DSA keys `cryptography` cannot load; add `-provparam
+  ml-dsa.output_formats=seed-only`.
+
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: dependencies -->

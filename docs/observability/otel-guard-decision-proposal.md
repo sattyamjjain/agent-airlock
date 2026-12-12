@@ -1,7 +1,9 @@
 # Proposal: guard decisions in the OpenTelemetry GenAI conventions
 
-A draft for the OpenTelemetry semantic-conventions GenAI working group (plan item P2-12). It
-is not filed yet; this page is the text the maintainer will open the issue from, and it
+A proposal for the OpenTelemetry semantic-conventions GenAI working group (plan item P2-12).
+It was posted on 2026-12-08 as a comment on
+[open-telemetry/semantic-conventions-genai#239](https://github.com/open-telemetry/semantic-conventions-genai/issues/239),
+an open proposal for the same thing, rather than as a new issue. This page keeps the text and
 records why Airlock emits `airlock.*` names today.
 
 ## The gap

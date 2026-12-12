@@ -137,7 +137,7 @@ as unwrapped. No adapter change was needed.
 """
 
 _INSTALL_HINT = (
-    "pydantic-ai>=1.88.0 is not installed. "
+    "pydantic-ai>=2.80.0 is not installed. "
     'Install the extra: pip install "agent-airlock[pydantic-ai]"'
 )
 

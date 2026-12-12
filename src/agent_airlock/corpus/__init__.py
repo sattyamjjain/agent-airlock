@@ -10,9 +10,10 @@ The first corpus, ``wild-2026-04``, curates the 10 indirect-prompt-
 injection payloads catalogued by [Help Net Security
 2026-04-24](https://www.helpnetsecurity.com/2026/04/24/indirect-prompt-injection-in-the-wild/).
 
-Drift policy: payload SHA-256s are pinned. A weekly CI job flags any
-upstream advisory that edits its PoC; the corpus does **not**
-auto-update.
+Drift policy: payload SHA-256s are pinned in ``MANIFEST.sha256``, and
+``tests/corpus/test_manifest.py`` fails on any local edit. Nothing watches
+the upstream advisories for edits to their PoCs, and the corpus does
+**not** auto-update.
 """
 
 from __future__ import annotations
