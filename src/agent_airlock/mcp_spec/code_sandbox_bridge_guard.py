@@ -21,7 +21,7 @@ What it matches (any string argument, at any depth)
 ---------------------------------------------------
 - **Pyodide-to-JS bridge**: ``from js import``, ``import js``, ``pyodide.ffi``,
   ``pyodide.code``, ``from pyodide import ffi`` / ``code``, ``pyodide_js``, ``js.Deno``,
-  ``import os, js``, and those module names passed to ``__import__``,
+  ``import os, js`` (however many modules come first), and those module names passed to ``__import__``,
   ``importlib.import_module``, ``find_spec`` or ``sys.modules`` — the proxy a Pyodide
   program uses to reach the host JS runtime.
 - **Deno host API**: the ``Deno`` namespace used as anything but a read-only member.
@@ -31,20 +31,24 @@ What it matches (any string argument, at any depth)
   a computed member (``Deno[name]``), the namespace passed on as a value
   (``const D = Deno``, ``f(Deno)``, ``{d: Deno}``, ``return Deno``,
   ``globalThis.Deno``) and the string ``"Deno"`` as an index or call argument
-  (``globalThis["Deno"]``), TypeScript's non-null ``Deno!.`` and ``Deno!["..."]`` and
-  its ``<any>Deno`` cast included, comments beside the name skipped where it sits.
-  ``typeof Deno`` and the word in prose pass.
+  (``globalThis["Deno"]``), TypeScript's non-null ``Deno!.`` and ``Deno!["..."]`` (any
+  number of ``!``) and its ``<any>Deno`` cast included, comments beside the name skipped
+  where it sits. A member reached across whitespace (``Deno. readTextFileSync``) is
+  refused unless a word follows it on its line, as in a sentence. ``typeof Deno`` and the
+  word in prose pass.
 - **Node bridge**: ``process.binding``, ``process._linkedBinding``, ``process.dlopen``
   and ``process.getBuiltinModule`` (called or not, ``?.`` or computed), and any Node
   built-in that reaches
   the host (``child_process``, ``fs``, ``net``, ``http``, ``vm``, ``worker_threads`` and
   the rest of ``_NODE_HOST_MODULES``, with or without ``node:``) named in ``require``,
-  ``require?.``, ``require.call`` / ``apply``, a dynamic ``import()``, a static ``import`` or
-  ``export ... from``, in any of JavaScript's three quote styles; the name
-  ``child_process`` in any quoted string; and the module loader reached another way
-  (``createRequire``, ``process.mainModule``, ``require.main``, ``require.bind``,
-  ``require[...]``, ``Module._load``, ``module.constructor``, ``require`` handed on as a
-  value).
+  ``require?.``, ``_load(...)`` on any receiver, a dynamic ``import()``, a static
+  ``import`` or ``export ... from``, in any of JavaScript's three quote styles; the name
+  ``child_process`` in any quoted string; the Node-only module names ``node -e`` and the
+  REPL predefine as globals (``child_process``, ``worker_threads``, ``trace_events``,
+  ``dgram``) anywhere; and the module loader reached another way (``createRequire``,
+  ``process.mainModule``, ``require.main``, ``require`` or ``_load`` through ``bind``,
+  ``call`` or ``apply``, ``require[...]``, ``Module._load``, ``module.constructor``,
+  ``require`` handed on as a value).
 - Operator-supplied ``extra_bridges`` (each matched as a literal substring).
 
 Each value is read as written, NFKC-folded (Python folds identifiers so), with
@@ -66,7 +70,12 @@ every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide'
 governs them. Because the ``Deno`` rule refuses by default, a comment or string in a code
 argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 (``# runtimes: Node, Deno``, ``"(Deno)"``) is refused too; the preset scopes the guard to
-code-execution tools, where that is rare. The
+code-execution tools, where that is rare. ``node -e`` and the Node REPL also predefine
+``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
+``cluster``, ``inspector`` and ``repl`` as globals (``fs.readFileSync(...)`` with no
+``require``), and the guard does not refuse those names: they are everyday names in Python
+code. A deployment that runs JavaScript that way can add them through ``extra_bridges``
+(``"fs."``, a substring, so ``myfs.`` matches too). The
 real fix is to upgrade the sandbox runtime so the host API is not reachable and its
 permissions are revoked before untrusted code runs (CVE-2026-120338 was fixed that way).
 Pair this guard with ``AirlockConfig(startup_hook_check="warn")`` (the default since
@@ -91,7 +100,7 @@ import enum
 import re
 import unicodedata
 from collections import UserString
-from collections.abc import Mapping, Sequence, Set, ValuesView
+from collections.abc import Iterator, Mapping, Sequence, Set, ValuesView
 from dataclasses import dataclass
 from datetime import date, time, timedelta
 from numbers import Number
@@ -154,12 +163,11 @@ _VALUE_CONTEXT = frozenset("=([{,:?|&.")
 
 _DENO_WORD = re.compile(r"(?<![\w$])Deno(?![\w$])")
 # TypeScript's non-null assertion may sit between the name and the dot or bracket
-# (``Deno!.readTextFileSync``, ``Deno!["run"]``): ``!`` never starts ``!=`` there.
-_DENO_DOT = re.compile(r"\s*(?:!\s*){0,8}(?:\?\.|\.)(\s*)((?:[^\W\d]|\$)[\w$]*)")
-_DENO_INDEX = re.compile(r"\s*(?:!\s*){0,8}(?:\?\.\s*)?\[")
-# After a member reached across whitespace (``Deno.\n  readTextFile(...)``), a character
-# that shows code rather than a sentence ending in "Deno.".
-_CODE_AFTER_MEMBER = re.compile(r"\s*[(\[.`;)=?]")
+# (``Deno!.readTextFileSync``, ``Deno!["run"]``), as many times as the writer likes
+# (``Deno!!!!!!!!!.run``, 2026-12-12 seed 1 review): ``!`` never starts ``!=`` there.
+# ``!`` and whitespace never overlap, so a long run is read in linear time.
+_DENO_DOT = re.compile(r"\s*(?:!\s*)*(?:\?\.|\.)(\s*)((?:[^\W\d]|\$)[\w$]*)")
+_DENO_INDEX = re.compile(r"\s*(?:!\s*)*(?:\?\.\s*)?\[")
 
 
 class _DenoReach:
@@ -197,15 +205,21 @@ class _DenoReach:
                 gap, member = dot.group(1), dot.group(2)
                 if member in _DENO_READ_ONLY_MEMBERS:
                     return False
-                if not gap or _CODE_AFTER_MEMBER.match(text, dot.end()):
+                # Across whitespace (``Deno. readTextFileSync``) the member is code unless
+                # a word follows it on its line, as in a sentence (``on Deno. It runs``):
+                # what follows code may be nothing at all, a newline, ``!(`` or ``<T>(``
+                # (2026-12-12 seed 1).
+                if not gap or not _prose_follows(text, dot.end()):
                     return True
             if _DENO_INDEX.match(text, at):
                 return True
         before = _previous_visible(text, start)
         if before >= 0 and _hands_on(text, before, end):
             return True
-        above = _before_line_comment(text, start, before)
-        return above >= 0 and _hands_on(text, above, end)
+        return any(
+            above >= 0 and _hands_on(text, above, end)
+            for above in _comment_lead_ins(text, start, before)
+        )
 
 
 def _hands_on(text: str, before: int, end: int) -> bool:
@@ -268,20 +282,20 @@ def _after_comments(text: str, index: int) -> int:
             return index
 
 
-def _before_line_comment(text: str, start: int, before: int) -> int:
-    """When the line above ``Deno`` holds ``//``, the last visible character before the
-    first ``//`` on it, or -1: ``const D = // why`` then ``Deno`` on the next line hands
-    the namespace on. The first ``//`` is taken, so a ``//`` inside a string on that line
-    can only add a refusal."""
+def _comment_lead_ins(text: str, start: int, before: int) -> Iterator[int]:
+    """When ``Deno`` starts its line, the last visible character before each ``//`` on the
+    line above (-1 where there is none): ``const D = // why`` then ``Deno`` on the next line
+    hands the namespace on. Every ``//`` is tried, since the first may sit inside a string
+    (``"a//b"; const D = // c``, 2026-12-12 seed 1 review: taking only the first let that
+    past), and the whole line is read. Each line is read for at most one ``Deno`` that
+    starts the next one, so the text is read in linear time."""
     if before < 0 or text.find("\n", before, start) < 0:
-        return -1
-    low = max(0, before - _COMMENT_SPAN)
-    newline = text.rfind("\n", low, before)
-    line_start = newline + 1 if newline >= 0 else low
+        return
+    line_start = text.rfind("\n", 0, before) + 1
     comment = text.find("//", line_start, before + 1)
-    if comment < 0:
-        return -1
-    return _previous_visible(text, comment)
+    while comment >= 0:
+        yield _previous_visible(text, comment)
+        comment = text.find("//", comment + 2, before + 1)
 
 
 def _quoted_name_reaches(text: str, quote: int, end: int) -> bool:
@@ -340,8 +354,10 @@ def _previous_visible(text: str, index: int) -> int:
 
 
 #: Node built-in modules that reach the host: processes, files, the network, native code,
-#: the module loader and the inspector. Pure-computation modules (``path``, ``util``,
-#: ``crypto``, ``events``) are not listed.
+#: the module loader and the inspector, tracing (``trace_events`` writes trace files) and
+#: terminals (``tty`` opens a file descriptor by number). Pure-computation modules
+#: (``path``, ``util``, ``crypto``, ``events``) are not listed. ``node:test`` (its runner
+#: starts processes) exists only with the prefix, so it is matched only so.
 _NODE_HOST_MODULES: tuple[str, ...] = (
     "child_process",
     "cluster",
@@ -359,12 +375,19 @@ _NODE_HOST_MODULES: tuple[str, ...] = (
     "repl",
     "sqlite",
     "tls",
+    "trace_events",
+    "tty",
     "v8",
     "vm",
     "wasi",
     "worker_threads",
 )
-_NODE_MODULE = r"(?:node:)?(?:" + "|".join(_NODE_HOST_MODULES) + r")(?:/promises)?"
+_NODE_MODULE = r"(?:(?:node:)?(?:" + "|".join(_NODE_HOST_MODULES) + r")(?:/promises)?|node:test)"
+#: Built-in modules that ``node -e`` and the REPL also predefine as globals, so they reach
+#: the host with no ``require`` (``child_process.execSync(...)``, 2026-12-12 seed 1), and
+#: that are not everyday names in Python code. ``fs``, ``os``, ``net``, ``http`` and the
+#: rest are left to ``extra_bridges`` (module docstring).
+_NODE_ONLY_GLOBALS = r"(?<![\w$])(?:child_process|worker_threads|trace_events|dgram)(?![\w$])"
 
 
 # One quote of any JavaScript string style, closed by the same quote (template literals
@@ -375,6 +398,10 @@ def _quoted(body: str) -> str:
 
 # ``require(``, ``require?.(``, ``require.call(null, `` and ``require.apply(null, [``. No
 # two whitespace runs meet, so a long run of spaces is read in linear time.
+# ``<anything>._load(`` with a host module named is the loader itself, however the
+# ``Module`` class was reached (``Object.getPrototypeOf(module).constructor``, 2026-12-12
+# seed 1); a name built at run time is outside the guard (module docstring).
+_LOAD_CALL = r"\b_load\s*(?:\?\.\s*)?\(\s*(?:\[\s*)?"
 _REQUIRE = (
     r"\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?(?:\[\s*)?"
 )
@@ -384,14 +411,15 @@ _IMPORT = r"(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s*(?=['\"`]))"
 _PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide\.ffi|pyodide\.code)"
 # Node's module loader reached some other way than ``require("name")`` (0.19.1 review):
 # ``createRequire``, ``process.mainModule`` / ``require.main``, ``Module._load``,
-# ``module.constructor`` (the ``Module`` class in CommonJS), ``require.bind``, a computed
-# member of ``require`` and ``require`` handed on as a
-# value (``const r = require``, ``f(require)``, ``() => require``), after which any call
-# loads a module. Last in the table, so a ``require("fs")`` keeps its own label.
+# ``module.constructor`` (the ``Module`` class in CommonJS), ``require`` or ``_load``
+# through ``bind``, ``call`` or ``apply`` (whatever the first argument: ``require.call({},
+# 'fs')``, 2026-12-12 seed 1 review), a computed member of either and ``require`` handed on
+# as a value (``const r = require``, ``f(require)``, ``() => require``), after which any
+# call loads a module. Late in the table, so a ``require("fs")`` keeps its own label.
 _NODE_LOADER = (
     r"\bcreateRequire\b|\bmainModule\b|\brequire\s*\.\s*main\b"
     r"|\b(?:Module|constructor)\s*\.\s*_load\b|(?<![\w$.])module\s*\.\s*constructor\b"
-    r"|\brequire\s*(?:\??\.\s*bind\b|(?:\?\.\s*)?\[)"
+    r"|\b(?:require|_load)\s*(?:\??\.\s*(?:bind|call|apply)\b|(?:\?\.\s*)?\[)"
     r"|(?:[=(,:\[?|&>]|\breturn)\s*require[ \t]*(?:[;,)\]}\n]|\Z)"
 )
 
@@ -416,6 +444,33 @@ class _Matcher(Protocol):
     def search(self, string: str, /) -> object: ...
 
 
+_FROM_PYODIDE = re.compile(r"\bfrom\s+pyodide\s+import\s*")
+_STATEMENT_END = re.compile(r"[\n;#]")
+_FFI_OR_CODE = re.compile(r"\b(?:ffi|code)\b")
+
+
+class _FromPyodideImport:
+    """``from pyodide import ...`` naming ``ffi`` or ``code``, however long the list
+    (2026-12-12 seed 1 review: a bound of 200 characters let a longer list past). Each
+    statement is read once, to its ``)`` or to the end of its line, and the next search
+    starts after it, so the text is read in linear time."""
+
+    def search(self, text: str, /) -> bool:
+        position = 0
+        while (start := _FROM_PYODIDE.search(text, position)) is not None:
+            body_start = start.end()
+            if text.startswith("(", body_start):
+                close = text.find(")", body_start)
+                body_end = close if close >= 0 else len(text)
+            else:
+                stop = _STATEMENT_END.search(text, body_start)
+                body_end = stop.start() if stop is not None else len(text)
+            if _FFI_OR_CODE.search(text, body_start, body_end):
+                return True
+            position = max(body_end, start.end())
+        return False
+
+
 #: Ordered (label, group, matcher). Priority runs top to bottom so the most
 #: specific primitive is the one reported: ``js.Deno`` before ``import js`` for
 #: a string that contains both, and the Pyodide-JS proxy before the bare
@@ -427,17 +482,13 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
         (
             "import js",
             BridgeGroup.PYODIDE_JS,
-            re.compile(r"\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*){0,32}js\b"),
+            # Any number of modules before ``js`` (2026-12-12 seed 1: the 33rd got past a
+            # bound of 32). Each item ends at a comma, so a long list is read once.
+            re.compile(r"\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*js\b"),
         ),
         ("pyodide.ffi", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\s*\.\s*ffi\b")),
         ("pyodide.code", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide\s*\.\s*code\b")),
-        (
-            "from pyodide import",
-            BridgeGroup.PYODIDE_JS,
-            re.compile(
-                r"\bfrom\s+pyodide\s+import\s+(?:\([^)]{0,200}?|[^\n;#]{0,200}?)\b(?:ffi|code)\b"
-            ),
-        ),
+        ("from pyodide import", BridgeGroup.PYODIDE_JS, _FromPyodideImport()),
         ("pyodide_js", BridgeGroup.PYODIDE_JS, re.compile(r"\bpyodide_js\b")),
         (
             "import by name",
@@ -486,6 +537,13 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
             re.compile(_IMPORT + _quoted(_NODE_MODULE)),
         ),
         ("node module loader", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_LOADER)),
+        # After the loader, so ``Module._load("net")`` keeps that label.
+        (
+            "_load(node host module)",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_LOAD_CALL + _quoted(_NODE_MODULE)),
+        ),
+        ("node global", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_ONLY_GLOBALS)),
     )
 
 

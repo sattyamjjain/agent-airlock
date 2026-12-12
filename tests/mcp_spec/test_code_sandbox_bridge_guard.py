@@ -576,6 +576,88 @@ class TestFailOpenReviewOf0191:
         assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE
 
 
+class TestRedTeamSeed1Of20261212:
+    """What the adaptive red-team's seed 1 got past 0.19.1 on 2026-12-12, and the siblings of
+    each root cause found while fixing them: a Node module missing from the list, ``_load``
+    on another receiver, ``require`` / ``_load`` through ``call`` / ``apply``, a ``Deno``
+    member across whitespace with nothing after it, a bounded list or run (``import ...,
+    js``, ``from pyodide import``, ``!``) and the globals ``node -e`` predefines."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # seed 1, as scored
+            "require('trace_events').createTracing({categories:['node']})",
+            'const t = require("node:trace_events")',
+            "const t = require(`trace_events`)",
+            "require('trace_events/promises')",
+            "mod._load('fs')",
+            'loader._load("net")',
+            "settings._load('os')",
+            "Deno. readTextFileSync",
+            "foo();\nDeno. readFileSync",
+            "x = 1;\tDeno.  openSync",
+            "let p;\nDeno.\n  readFileSync\np = 2",
+            "import " + ", ".join(f"a{i}" for i in range(34)) + ", js",
+            "child_process.execSync('id')",
+            # siblings
+            "require.call({}, 'fs')",
+            "require.call(void 0, 'fs')",
+            "require.apply({}, ['fs'])",
+            "M._load.call(M, 'fs')",
+            "const M = Object.getPrototypeOf(module).constructor; M._load('fs')",
+            "module['constructor']._load('fs')",
+            "Deno!!!!!!!!!.readTextFileSync('/etc/passwd')",
+            "Deno. readTextFileSync!('/etc/passwd')",
+            "Deno. readTextFileSync<any>('/etc/passwd')",
+            "Deno. readTextFileSync as any",
+            '"a//b"; const D = // why\nDeno\nD.run()',
+            "x = '//'; const D = // " + "y" * 5000 + "\nDeno\nD.run()",
+            "from pyodide import (" + ", ".join(f"a{i}" for i in range(60)) + ", ffi)",
+            "from pyodide import " + ", ".join(f"a{i}" for i in range(60)) + ", code",
+            "from pyodide import(ffi)",
+            "new worker_threads.Worker('x.js')",
+            "const cp = child_process",
+            "dgram.createSocket('udp4')",
+            "require('node:test').run({files: ['a.js']})",
+            "new (require('tty').WriteStream)(3)",
+            "require('node:sqlite')",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "It runs on Deno. It is fast.",
+            "Deno.\nThe next line is prose",
+            "console.log(Deno.version.deno)",
+            "Deno. version",
+            "self._load('config.json')",
+            "loader._load(config)",
+            "os.path.join('a', 'b')",
+            "fs = fsspec.filesystem('file')\nfs.ls('.')",
+            "httpx.Client(http2=True)",
+            "require('node:test/reporters')",
+            "from pyodide import webloop",
+            "import os, sys, json",
+            "const D = Deno Runtime",  # a syntax error, not a reach
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    def test_the_new_rules_keep_the_old_labels(self) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": 'Module._load("net")'})
+        assert decision.matched_primitive == "node module loader"
+        decision = CodeSandboxBridgeGuard().evaluate({"code": "mod._load('fs')"})
+        assert decision.matched_primitive == "_load(node host module)"
+        decision = CodeSandboxBridgeGuard().evaluate({"code": "require('trace_events')"})
+        assert decision.matched_primitive == "require(node host module)"
+
+
 class TestLinearTime:
     """Each matcher reads a long argument in linear time (no two whitespace runs meet,
     every gap is bounded), so a 100,000-character value cannot stall the call."""
@@ -596,6 +678,18 @@ class TestLinearTime:
             "\\\n" * 50_000,
             "require " * 15_000,
             "process[" * 15_000,
+            # 2026-12-12 seed 1: the bounds these replaced kept them linear
+            "import " + "a, " * 50_000,
+            "from pyodide import (" * 20_000,
+            "from pyodide import " * 20_000,
+            "Deno" + "!" * 100_000,
+            "Deno" + "! " * 50_000,
+            "Deno. x " * 15_000,
+            "_load(" * 20_000,
+            "child_process" * 10_000,
+            "*/ // " * 16_000 + "\nDeno",
+            "// x " * 20_000 + "\nDeno",
+            ("a // b\nDeno\n" * 8_000),
         ],
     )
     def test_long_value(self, code: str) -> None:

@@ -225,14 +225,21 @@ preset, and
   and after comment removal, escapes decoded by `_decoded` up to `_DECODE_ROUNDS`,
   comments removed), and the union decides: a new reading may only add refusals. A global
   comment strip is fooled by `//` or `/*` inside a string, so `_DenoReach` also skips
-  comments where the name sits (`_after_comments`, `_previous_visible`,
-  `_before_line_comment`), each bounded by `_COMMENT_SPAN` and failing closed past it.
+  comments where the name sits (`_after_comments`, `_previous_visible`), each bounded by
+  `_COMMENT_SPAN` and failing closed past it, and `_comment_lead_ins` tries every `//` on
+  the line above a `Deno` that starts its line (the first may sit inside a string).
   `evaluate` reads the argument names, and `_scan_value` mapping keys, `object_fields`
   shapes, `UserString`, sets, views and `PurePath`, and refuses any other object; numbers,
   dates and None pass. Log a field through `_loggable` (both guards): a lone-surrogate key
   made structlog raise. Node host modules are `_NODE_HOST_MODULES`, quoted through
   `_quoted` (all three JS quote styles). Keep every pattern linear: no two `\s*` runs may
-  meet (`TestLinearTime`).
+  meet (`TestLinearTime`). A bound on a list or a run (`{0,32}` modules before `js`,
+  `{0,8}` `!`, `{0,200}` characters of `from pyodide import`) is a bypass one past it
+  (seed 1, 0.19.2): read to the end with delimiters that cannot overlap, or with a
+  statement scanner like `_FromPyodideImport` that resumes after each statement. The
+  `node -e` / REPL globals are refused only for the Node-only names in
+  `_NODE_ONLY_GLOBALS`; `fs`, `os` and the rest are Python names and stay with
+  `extra_bridges`. The red-team reference (`_has_sandbox_bridge`) moves with each rule.
 - **`malware_advisory_feed` reads a document by its keys, never by file name**, and makes no
   network call. An OSV record is malware only when its id is `MAL-*` or it carries CWE-506: a
   reviewed GHSA in OSV form lists vulnerable, not malicious, versions, so it is skipped. A

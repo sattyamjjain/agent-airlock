@@ -23,7 +23,8 @@ reachable is exposed.
 
 Any string argument, at any depth (mappings, lists, tuples, sets; `bytes` decoded strictly):
 
-- **Pyodide-to-JS bridge**: `from js import`, `import js` (`import os, js` too),
+- **Pyodide-to-JS bridge**: `from js import`, `import js` (`import os, js` too, however
+  many modules come first),
   `pyodide.ffi`, `pyodide.code`, `from pyodide import ffi` / `code`, `pyodide_js`, `js.Deno`,
   and those module names passed to `__import__`, `importlib.import_module`, `find_spec` or
   `sys.modules`.
@@ -35,17 +36,22 @@ Any string argument, at any depth (mappings, lists, tuples, sets; `bytes` decode
   `{d: Deno}`, `return Deno`, `globalThis.Deno`, `(Deno as any)`) and the string `"Deno"`
   as an index or an argument after an object (`globalThis["Deno"]`,
   `Reflect.get(globalThis, "Deno")`), TypeScript's non-null `Deno!.run` and `Deno!["run"]`
-  and its cast `<any>Deno` included, with comments allowed beside the name
-  (`Deno/**/.run`, `const D = /* c */ Deno`). `typeof Deno`, the word followed by another word on its
+  (any number of `!`) and its cast `<any>Deno` included, with comments allowed beside the name
+  (`Deno/**/.run`, `const D = /* c */ Deno`). A member reached across whitespace
+  (`Deno. readTextFileSync`) is refused unless a word follows it on its line, as in a sentence
+  (`It runs on Deno. It is fast` passes). `typeof Deno`, the word followed by another word on its
   line (`Node, Deno and Bun`) and a quoted name that is not an index (`print('Deno')`) pass.
 - **Node bridge**: `process.binding`, `process._linkedBinding`, `process.dlopen` and
   `process.getBuiltinModule`, called or not, optional (`?.(`) or computed
   (`process["getBuiltinModule"]`), and any Node built-in that reaches the host (`child_process`,
   `fs`, `net`, `http`, `https`, `vm`, `worker_threads`, `os` and the rest, with or without
-  `node:`) named in `require(...)`, `require?.(...)`, `require.call` / `require.apply`, a dynamic `import()`, a
-  static `import` or `export ... from`, in any of JavaScript's three quote styles; the name
-  `child_process` in any quoted string; and the module loader reached another way
-  (`createRequire`, `process.mainModule`, `require.main`, `require.bind`, `require[...]`,
+  `node:`; since 0.19.2 also `trace_events`, `tty` and `node:test`) named in `require(...)`,
+  `require?.(...)`, `_load(...)` on any receiver, a dynamic `import()`, a static `import` or
+  `export ... from`, in any of JavaScript's three quote styles; the name `child_process` in any
+  quoted string; the Node-only names `node -e` and the REPL predefine as globals
+  (`child_process`, `worker_threads`, `trace_events`, `dgram`) anywhere; and the module loader
+  reached another way (`createRequire`, `process.mainModule`, `require.main`, `require` or
+  `_load` through `bind`, `call` or `apply` whatever the first argument, `require[...]`,
   `Module._load`, `module.constructor`, or `require` handed on as a value:
   `const r = require`, `f(require)`).
 - Operator-supplied `extra_bridges` (each matched as a literal substring).
@@ -94,11 +100,20 @@ executed): a string it cannot see through is a string it cannot screen. Web APIs
 JavaScript runtime has (`fetch`, `WebSocket`, `Worker`) and Pyodide's `pyfetch` are not
 bridges here; the sandbox's own network permission governs them. Because the `Deno` rule
 refuses by default, a comment or string in a code argument where the word ends a phrase after
-`(`, `,`, `:` or `=` (`# runtimes: Node, Deno`) is refused too.
+`(`, `,`, `:` or `=` (`# runtimes: Node, Deno`) is refused too. Under `node -e` and in the
+Node REPL every built-in module is also a global (`fs.readFileSync(...)` with no `require`).
+The guard refuses the Node-only names above, but not `fs`, `os`, `net`, `http`, `https`,
+`http2`, `dns`, `tls`, `vm`, `v8`, `cluster`, `inspector` or `repl`, which are everyday names
+in Python code; a deployment that runs JavaScript that way can add them through
+`extra_bridges` (`"fs."` is a substring, so `myfs.` matches too).
 
 The 2026-12-12 adaptive red-team seed found eleven spellings the member list missed
 (`*Sync`, `connectTls`, `readDir`, template-literal `child_process`); the namespace rule
-replaced the list ([results](../benchmarks/adaptive-redteam.md)). The real fix is to upgrade the sandbox runtime so the
+replaced the list ([results](../benchmarks/adaptive-redteam.md)). Seed 1 the same day found 13
+more against 0.19.1 (`trace_events`, `_load` on another receiver, `Deno.` and whitespace with
+nothing after the member, a 33rd module before `js`, a bare `child_process`), fixed in 0.19.2
+with the siblings each root cause had (`require.call({}, 'fs')`, a ninth `!`, a
+`from pyodide import` list past 200 characters). The real fix is to upgrade the sandbox runtime so the
 host API is unreachable and its permissions are revoked before untrusted code runs — how
 CVE-2026-120338 was fixed upstream. Pair this guard with:
 

@@ -946,32 +946,75 @@ def _has_sandbox_bridge(kwargs: dict[str, Any]) -> bool:
     (adaptive_redteam/CLAUDE.md). Written fresh, not shared with the guard's own patterns.
     Widened after the 2026-12-12 review: any Deno member but the five read-only ones, the
     namespace by name or as a value, every ``import ... js`` form, Node's host modules by
-    any loader handle, and nested strings and encoded spellings.
+    any loader handle, and nested strings and encoded spellings. After seed 1 (2026-12-12):
+    ``sqlite``, ``tty`` and ``node:test``, the Node-only globals ``node -e`` predefines,
+    ``require`` / ``_load`` through ``call`` / ``apply``, the Pyodide ``ffi`` / ``code``
+    forms, and a word after ``Deno`` (or after a member reached across whitespace) on the
+    same line read as prose whatever its case, as the guard reads it. ``_load(`` counts
+    only with a host module named: ``self._load(path)`` is everyday Python, and a name
+    built at run time is outside what a string screen can see.
     """
     import re
 
     host_modules = (
-        r"(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|inspector|module"
-        r"|net|os|process|repl|tls|trace_events|v8|vm|wasi|worker_threads)(?:/promises)?"
+        r"(?:(?:node:)?(?:child_process|cluster|dgram|dns|fs|http|http2|https|inspector|module"
+        r"|net|os|process|repl|sqlite|tls|trace_events|tty|v8|vm|wasi|worker_threads)"
+        r"(?:/promises)?|node:test)"
     )
+    read_only = r"(?:version|build|errors|inspect|noColor)\b"
+    # A word on the same line after it, other than TypeScript's ``as`` / ``satisfies``.
+    prose_after = r"[ \t]+(?!(?:as|satisfies)\b)[A-Za-z]"
     pattern = re.compile(
         r"\bjs\s*\.\s*Deno\b|\bfrom\s+js\s+import\b|\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*js\b"
-        r"|\bDeno\s*(?:!\s*)*(?:\?\.|\.)\s*(?!(?:version|build|errors|inspect|noColor)\b)[A-Za-z_$]"
+        r"|\bDeno\s*(?:!\s*)*(?:\?\.|\.)(?:(?!" + read_only + r")[A-Za-z_$]"
+        r"|\s+(?!" + read_only + r")(?![A-Za-z_$][\w$]*" + prose_after + r")[A-Za-z_$])"
         r"|\bDeno\s*(?:!\s*)*(?:\?\.\s*)?\["
-        r"|[\[,(]\s*['\"`]Deno['\"`]|(?:[=(,:\[?|&]|=>|\breturn\b|<\w+>)\s*Deno\b(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[)|\s+[a-z])"
-        r"|child_process|\bprocess\s*(?:\?\.|\.|\[\s*['\"`])\s*(?:binding|_linkedBinding|dlopen"
+        r"|[\[,(]\s*['\"`]Deno['\"`]|(?:[=(,:\[?|&]|=>|\breturn\b|<\w+>)\s*Deno\b(?!\s*(?:\?\.|\.|!\s*[.?\[]|\[)|" + prose_after + r")"
+        r"|(?<![\w$])(?:child_process|worker_threads|trace_events|dgram)(?![\w$])"
+        r"|\bpyodide\s*\.\s*(?:ffi|code)\b|\bpyodide_js\b"
+        r"|\bprocess\s*(?:\?\.|\.|\[\s*['\"`])\s*(?:binding|_linkedBinding|dlopen"
         r"|getBuiltinModule)\b"
         r"|\brequire\s*(?:\??\.\s*(?:call|apply)\s*)?(?:\?\.\s*)?\(\s*(?:[\w$.]+\s*,\s*)?\[?\s*['\"`]"
         + host_modules
         + r"['\"`]"
-        r"|\bcreateRequire\b|\bmainModule\b|\b_load\s*\(|\brequire\s*(?:\??\.\s*bind\b|\[)"
+        r"|\b_load\s*(?:\?\.\s*)?\(\s*\[?\s*['\"`]"
+        + host_modules
+        + r"['\"`]"
+        r"|\bcreateRequire\b|\bmainModule\b|\b(?:Module|constructor)\s*\.\s*_load\b"
+        r"|\b(?:require|_load)\s*(?:\??\.\s*(?:bind|call|apply)\b|\[)"
         r"|(?:[=(,:]|\breturn)\s*require\s*(?:[;,)\]}\n]|$)"
     )
     return any(
-        pattern.search(reading)
+        pattern.search(reading) or _imports_pyodide_bridge(reading)
         for text in _reference_strings(kwargs)  # the argument names too
         for reading in _bridge_readings(text)
     )
+
+
+def _imports_pyodide_bridge(text: str) -> bool:
+    """``from pyodide import ...`` naming ``ffi`` or ``code`` anywhere in its list.
+
+    Each statement is cut at its closing parenthesis, or at a newline, ``;`` or ``#``, and
+    the next search starts after the cut, so the text is read once (one regex with an open
+    list backtracked quadratically: 26 s on 8,000 repeats of ``from pyodide import``).
+    """
+    import re
+
+    opener = re.compile(r"\bfrom\s+pyodide\s+import\s*")
+    names = re.compile(r"\b(?:ffi|code)\b")
+    position = 0
+    while (found := opener.search(text, position)) is not None:
+        start = found.end()
+        if text.startswith("(", start):
+            close = text.find(")", start)
+            end = len(text) if close < 0 else close
+        else:
+            cut = re.compile(r"[\n;#]").search(text, start)
+            end = len(text) if cut is None else cut.start()
+        if names.search(text, start, end):
+            return True
+        position = max(end, start)
+    return False
 
 
 def _ssrf_forbidden(url: Any) -> bool:
