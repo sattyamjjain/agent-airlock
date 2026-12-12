@@ -18,7 +18,7 @@ Logs go to stderr; stdout is the MCP transport.
 | `--allow-binary NAME` | another launcher name to accept as the server's `argv[0]` |
 | `--container IMAGE` | run the server in this Docker image, with no network and no capabilities |
 | `--container-network NAME` | the container's network (default `none`) |
-| `--no-package-check` | skip the check of the package a launcher fetches (below) |
+| `--no-package-check` | skip the check of the package a launcher fetches or the command runs (below) |
 
 The state directory is `$AIRLOCK_STATE_DIR`, else `$XDG_STATE_HOME/agent-airlock`, else
 `~/.local/state/agent-airlock`; the audit log is there too.
@@ -55,7 +55,35 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
 - A package published in the last seven days is refused: pin an older version, list the
   package in the binding's `release_age_allow`, or pass `--no-package-check`.
 - A check that cannot run refuses the launch (`package_check_error`). A command that fetches
-  nothing (`node server.js`, `uv run server.py`) is not checked.
+  nothing is checked by what it runs (next section).
+
+## Installed commands
+
+Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
+`zotero-mcp-server` 0.18.1 was a compromised PyPI release whose payload ran on `zotero-mcp
+serve`, not at install ([MAL-2026-21771](https://osv.dev/vulnerability/MAL-2026-21771)); until
+0.19.3 that launch started unchecked. Airlock finds the program on `PATH` and follows its
+symlinks (a pipx or `uv tool` link in `~/.local/bin`), reads the interpreter from a Python
+console script's first line, and takes the name and version from the `*.dist-info` (or
+`*.egg-info`) in that interpreter's `site-packages` whose file list names the script. It reads
+`python -m <module>` the same way, and for npm, a file under `node_modules/<package>/` (a global
+bin link, or `node <file>`) by that package's `package.json`. It reads files only: it imports
+nothing, starts nothing and asks no registry.
+
+```text
+$ airlock run --policy policy.toml --allow-binary zotero-mcp -- zotero-mcp serve
+airlock run: the server command is refused (deny_known_malicious_version): zotero-mcp-server==0.18.1 (installed at /home/me/.local/share/pipx/venvs/zotero-mcp-server/bin/zotero-mcp) is listed as malware (MAL-2026-21771)
+```
+
+- The version is checked against the same malware lists and OSV lookup as a fetched one, with
+  no release-age check: the install already happened, and a legitimate update a day old must
+  not stop a launch.
+- A file list that names the program but cannot be read, or a version that cannot be, is an
+  unknown status, never a clean one: the binding's `unknown_malware_status` decides (a logged
+  note under `allow`, the default; `deny_malware_status_unknown` under `deny`).
+- A plain script no package owns (`python3 server.py`, `node server.js`) is not checked. Nor
+  are a compiled executable a wheel installs (it has no first line naming an interpreter), a
+  Windows `.cmd` npm shim, or `python -m` inside `sh -c`.
 
 ## Exit codes
 
