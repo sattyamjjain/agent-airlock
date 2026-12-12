@@ -39,11 +39,9 @@ from agent_airlock import Airlock, AirlockConfig
 from agent_airlock.runtime import StartupHookKind, check_startup_hooks
 from agent_airlock.runtime import startup_hooks as hooks_module
 from agent_airlock.runtime.startup_hooks import (
-    COLOREDLOGS_PTH_LINES,
     COVERAGE_PTH_LINES,
     KNOWN_INCIDENT_HOOKS,
     SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES,
-    SETUPTOOLS_NSPKG_TEMPLATES,
     StartupHookReport,
     normalize_allowlist,
     process_startup_hook_report,
@@ -539,7 +537,7 @@ AGENT_FRAMEWORK_ADVISORY = "GHSA-764m-3ppc-5m73"
 
 def _record(directory: Path, distribution: str, *listed: str, editable: bool = False) -> None:
     """Install ``distribution`` in ``directory`` as far as a RECORD says: it owns ``listed``.
-    Its METADATA states the name, as pip writes it (0.20.0 reads it)."""
+    Its METADATA states the name, as pip writes it (0.20.1 reads it)."""
     meta = directory / f"{distribution}.dist-info"
     meta.mkdir()
     (meta / "RECORD").write_text(
@@ -1033,10 +1031,9 @@ class TestAnUnreadableFileList:
         ]
 
 
-# --- 0.20.0: coverage's, coloredlogs' and a legacy namespace package's hooks ----------------
+# --- 0.20.1: coverage's hook; coloredlogs' and a namespace package's stay findings ---------
 
 COVERAGE_TODAY = "7.13.1-7.18.0"
-COLOREDLOGS_TODAY = "11.0-15.0.1"
 NSPKG = "placeholder_ns-1.0-py3.12-nspkg.pth"
 
 
@@ -1048,34 +1045,10 @@ def _coverage(tmp_path: Path, line: str | None = None) -> Path:
     return home
 
 
-def _coloredlogs(tmp_path: Path) -> Path:
-    """coloredlogs and the humanfriendly it imports, each in its own RECORD."""
-    home = _copy("coloredlogs", tmp_path)
-    _record(home, "coloredlogs-15.0.1", "coloredlogs.pth", "coloredlogs/__init__.py")
-    _record(home, "humanfriendly-10.0", "humanfriendly/__init__.py")
-    return home
-
-
-def _nspkg_line(package: str, versions: str = "69.1.0-84.2.1") -> str:
-    statements = dict(SETUPTOOLS_NSPKG_TEMPLATES)[versions]
-    parent, _, child = package.rpartition(".")
-    if parent:
-        statements = (*statements, "m and setattr(sys.modules[%(parent)r], %(child)r, m)")
-    return ";".join(statements) % {
-        "pkg": package,
-        "pth": tuple(package.split(".")),
-        "root": "sys._getframe(1).f_locals['sitedir']",
-        "parent": parent,
-        "child": child,
-    }
-
-
-def _nspkg(tmp_path: Path, *lines: str, owner: str | None = "placeholder_ns-1.0") -> Path:
-    home = _copy("nspkg", tmp_path)
-    if lines:
-        (home / NSPKG).write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
-    if owner is not None:
-        _record(home, owner, NSPKG)
+def _owned(name: str, tmp_path: Path, distribution: str, *listed: str) -> Path:
+    """A fixture directory with ``distribution``'s RECORD claiming ``listed``."""
+    home = _copy(name, tmp_path)
+    _record(home, distribution, *listed)
     return home
 
 
@@ -1201,263 +1174,52 @@ class TestCoverageHook:
         assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
 
 
-class TestColoredlogsHook:
-    def test_the_table_holds_the_line_coloredlogs_ships_today(self) -> None:
-        shipped = (FIXTURES / "coloredlogs" / "coloredlogs.pth").read_text("utf-8")
-        assert shipped.strip() == dict(COLOREDLOGS_PTH_LINES)[COLOREDLOGS_TODAY]
+class TestHooksThatStayFindings:
+    """coloredlogs' hook imports humanfriendly at start-up through coloredlogs, and a
+    namespace package's ``*-nspkg.pth`` puts a module in ``sys.modules`` that another
+    distribution's code may be loaded into: no content and ownership check rules either out,
+    so both stay findings, exactly as shipped and owned (0.20.1 narrowed the recognizers to
+    coverage's). ``startup_hook_allowlist`` (file name and SHA-256) accepts one of yours."""
 
     @pytest.mark.parametrize(
-        "line",
-        [line for _, line in COLOREDLOGS_PTH_LINES],
-        ids=[versions for versions, _ in COLOREDLOGS_PTH_LINES],
-    )
-    def test_every_line_coloredlogs_has_shipped_is_benign_when_it_installed_it(
-        self, walk: Callable[..., None], tmp_path: Path, line: str
-    ) -> None:
-        home = _coloredlogs(tmp_path)
-        (home / "coloredlogs.pth").write_text(line + "\n", encoding="utf-8")
-        walk(home)
-
-        report = check_startup_hooks()
-
-        assert report.clean
-        assert [h.recognized for h in report.benign] == ["coloredlogs"]
-
-    def test_a_hook_no_record_claims_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _copy("coloredlogs", tmp_path)
-        _record(home, "humanfriendly-10.0", "humanfriendly/__init__.py")
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == ["coloredlogs.pth"]
-
-    def test_a_look_alike_that_runs_more_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _coloredlogs(tmp_path)
-        line = dict(COLOREDLOGS_PTH_LINES)[COLOREDLOGS_TODAY]
-        (home / "coloredlogs.pth").write_text(
-            line.replace("auto_install()", "auto_install(); import airlock_placeholder_noop")
-            + "\n",
-            encoding="utf-8",
-        )
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == ["coloredlogs.pth"]
-
-    def test_the_humanfriendly_it_imports_must_be_humanfriendlys_own(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        # The bypass review's case: coloredlogs imports humanfriendly at auto_install time.
-        home = _coloredlogs(tmp_path)
-        _record(home, "placeholder_wheel-1.0", "humanfriendly/__init__.py")
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == ["coloredlogs.pth"]
-
-    def test_without_humanfriendly_beside_it_it_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _coloredlogs(tmp_path)
-        shutil.rmtree(home / "humanfriendly")
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == ["coloredlogs.pth"]
-
-    def test_a_hook_another_wheel_claims_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _copy("coloredlogs", tmp_path)
-        _record(home, "placeholder_wheel-1.0", "coloredlogs.pth", "coloredlogs/__init__.py")
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == ["coloredlogs.pth"]
-
-
-class TestNamespacePackageHook:
-    """A legacy ``namespace_packages`` distribution ships ``<name>-nspkg.pth`` in its wheel."""
-
-    def test_the_fixture_is_the_line_setuptools_writes_today(self) -> None:
-        shipped = (FIXTURES / "nspkg" / NSPKG).read_text("utf-8")
-        assert shipped == _nspkg_line("placeholder_ns") + "\n"
-
-    @pytest.mark.parametrize("versions", [versions for versions, _ in SETUPTOOLS_NSPKG_TEMPLATES])
-    @pytest.mark.parametrize("package", ["placeholder_ns", "placeholder_ns.cloud"])
-    def test_every_line_setuptools_has_written_is_benign(
-        self, walk: Callable[..., None], tmp_path: Path, versions: str, package: str
-    ) -> None:
-        lines = [_nspkg_line("placeholder_ns", versions)]
-        if "." in package:
-            lines.append(_nspkg_line(package, versions))
-        walk(_nspkg(tmp_path, *lines))
-
-        report = check_startup_hooks()
-
-        assert report.clean
-        assert [(h.name, h.recognized) for h in report.benign] == [(NSPKG, "namespace package")]
-
-    def test_a_line_repeated_as_setuptools_repeats_it_is_benign(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        # google-cloud-storage 2.10.0's file holds its 'google' line twice.
-        line = _nspkg_line("placeholder_ns", "34.3.0-69.0.3")
-        walk(_nspkg(tmp_path, line, line))
-
-        assert [h.recognized for h in check_startup_hooks().benign] == ["namespace package"]
-
-    @pytest.mark.parametrize(
-        "content",
+        ("fixture", "hook", "owner", "listed"),
         [
-            _nspkg_line("placeholder_ns") + ";import airlock_placeholder_noop",
-            _nspkg_line("placeholder_ns").replace("(p not in mp)", "(p in mp)"),
-            # the name swapped in one place only
-            _nspkg_line("placeholder_ns").replace(
-                "types.ModuleType('placeholder_ns')", "types.ModuleType('other_ns')"
+            (
+                "coloredlogs",
+                "coloredlogs.pth",
+                "coloredlogs-15.0.1",
+                ("coloredlogs.pth", "coloredlogs/__init__.py"),
             ),
+            ("nspkg", NSPKG, "placeholder_ns-1.0", (NSPKG,)),
         ],
-        ids=["statement-appended", "statement-changed", "names-disagree"],
+        ids=["coloredlogs", "nspkg"],
     )
-    def test_a_look_alike_line_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path, content: str
+    def test_the_shipped_hook_owned_by_its_distribution_is_a_finding(
+        self,
+        walk: Callable[..., None],
+        tmp_path: Path,
+        fixture: str,
+        hook: str,
+        owner: str,
+        listed: tuple[str, ...],
     ) -> None:
-        walk(_nspkg(tmp_path, content))
+        walk(_owned(fixture, tmp_path, owner, *listed))
+        report = check_startup_hooks()
 
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
+        assert [f.name for f in report.findings] == [hook]
+        assert report.benign == ()
 
-    @pytest.mark.parametrize(
-        "extra", ["import airlock_placeholder_noop", "/tmp/placeholder-dir", "# a comment"]
-    )
-    def test_any_other_line_beside_it_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path, extra: str
-    ) -> None:
-        walk(_nspkg(tmp_path, _nspkg_line("placeholder_ns"), extra))
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    def test_a_file_no_record_claims_is_a_finding(
+    def test_the_allowlist_accepts_one_by_name_and_digest(
         self, walk: Callable[..., None], tmp_path: Path
     ) -> None:
-        walk(_nspkg(tmp_path, owner=None))
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    def test_a_file_two_distributions_claim_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _nspkg(tmp_path)
-        _record(home, "placeholder_wheel-1.0", NSPKG)
+        home = _owned("nspkg", tmp_path, "placeholder_ns-1.0", NSPKG)
         walk(home)
+        digest = hashlib.sha256((home / NSPKG).read_bytes()).hexdigest()
 
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
+        report = check_startup_hooks(allowlist={NSPKG: digest})
 
-    def test_an_unreadable_record_leaves_it_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _nspkg(tmp_path, owner=None)
-        meta = home / "placeholder_ns-1.0.dist-info"
-        meta.mkdir()
-        (meta / "RECORD").write_bytes(f'"{NSPKG}\x00,sha256=PLACEHOLDER,1\n'.encode())
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    @pytest.mark.parametrize("separator", ["\x0c", "\x85", "\u2028"])
-    def test_lines_joined_by_a_break_site_does_not_split_at_are_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path, separator: str
-    ) -> None:
-        line = _nspkg_line("placeholder_ns")
-        walk(_nspkg(tmp_path, line + separator + line))
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    @pytest.mark.parametrize(
-        "name", ["json", "os", "sys", "distutils", "site", "sitecustomize", "__main__"]
-    )
-    def test_a_standard_library_name_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path, name: str
-    ) -> None:
-        # Its line would put this directory's module in sys.modules before the real one.
-        walk(_nspkg(tmp_path, _nspkg_line(name)))
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    def test_a_package_found_first_elsewhere_on_sys_path_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        home = _nspkg(tmp_path)
-        earlier = tmp_path / "earlier"
-        (earlier / "placeholder_ns").mkdir(parents=True)
-        (earlier / "placeholder_ns" / "__init__.py").write_text("pass\n", encoding="utf-8")
-        walk(earlier, home)
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    @pytest.mark.parametrize("versions", ["5.4-28.1.0", "69.1.0-84.2.1"])
-    def test_a_portion_another_directory_shares_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path, versions: str
-    ) -> None:
-        # The line sets the namespace from this directory alone, so it would hide the other
-        # directory's portion and hand its module names to this one (fail-open review, S5).
-        home = _nspkg(tmp_path, _nspkg_line("placeholder_ns", versions))
-        other = tmp_path / "other"
-        (other / "placeholder_ns").mkdir(parents=True)
-        (other / "placeholder_ns" / "other_module.py").write_text("pass\n", encoding="utf-8")
-        walk(other, home)
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    def test_a_package_another_distribution_owns_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        # The fail-open review's S4: the line would leave that package's __init__ unrun.
-        home = _nspkg(tmp_path)
-        (home / "placeholder_ns" / "__init__.py").write_text("pass\n", encoding="utf-8")
-        _record(home, "placeholder_other-1.0", "placeholder_ns/__init__.py")
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    def test_an_init_no_distribution_claims_is_accepted(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        # conda's zope package ships zope/__init__.py with no RECORD.
-        home = _nspkg(tmp_path)
-        (home / "placeholder_ns" / "__init__.py").write_text("pass\n", encoding="utf-8")
-        walk(home)
-
-        assert [h.recognized for h in check_startup_hooks().benign] == ["namespace package"]
-
-    def test_a_dotted_name_another_directory_provides_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
-    ) -> None:
-        # The fail-open review's S3: the line would register this directory's
-        # placeholder_ns.cloud before import found the other one.
-        home = _nspkg(tmp_path, _nspkg_line("placeholder_ns"), _nspkg_line("placeholder_ns.cloud"))
-        (home / "placeholder_ns" / "cloud").mkdir()
-        (home / "placeholder_ns" / "cloud" / "__init__.py").write_text("pass\n", "utf-8")
-        earlier = tmp_path / "earlier"
-        (earlier / "placeholder_ns" / "cloud").mkdir(parents=True)
-        (earlier / "placeholder_ns" / "cloud" / "__init__.py").write_text("pass\n", "utf-8")
-        walk(earlier, home)
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
-
-    @pytest.mark.parametrize("package", ["placeholder_ns", "placeholder_ns.cloud"])
-    def test_a_name_that_finds_an_extension_module_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path, package: str
-    ) -> None:
-        # module_from_spec runs an extension module's native initialiser.
-        home = _nspkg(tmp_path, *{_nspkg_line("placeholder_ns"), _nspkg_line(package)})
-        suffix = importlib.machinery.EXTENSION_SUFFIXES[0]
-        if "." in package:
-            (home / "placeholder_ns" / f"cloud{suffix}").write_bytes(b"PLACEHOLDER")
-        else:
-            shutil.rmtree(home / "placeholder_ns")
-            (home / f"placeholder_ns{suffix}").write_bytes(b"PLACEHOLDER")
-        walk(home)
-
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
+        assert report.findings == ()
+        assert [f.name for f in report.allowlisted] == [NSPKG]
 
 
 class TestWhoClaimsAFileWhateverTheSpelling:
@@ -1575,7 +1337,7 @@ class TestWhoADistributionIs:
 
 
 class TestWhatTheThirdReviewFound:
-    """The last 0.20.0 review round: file lists and metadata that are not regular files,
+    """The last 0.20.1 review round: file lists and metadata that are not regular files,
     a dist-info with no METADATA, and a sourceless package beside a namespace line."""
 
     @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs mkfifo")
@@ -1616,18 +1378,40 @@ class TestWhatTheThirdReviewFound:
 
         assert [f.name for f in check_startup_hooks().findings] == ["a1_coverage.pth"]
 
-    def test_a_sourceless_package_another_distribution_owns_is_a_finding(
-        self, walk: Callable[..., None], tmp_path: Path
+    @pytest.mark.parametrize("fixture", ["coverage", "setuptools"])
+    @pytest.mark.parametrize(
+        "extension", ["__init__.cpython-312-darwin.so", "__init__.abi3.so", "__INIT__.pyd"]
+    )
+    def test_an_extension_module_beside_the_package_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path, fixture: str, extension: str
     ) -> None:
-        home = _nspkg(tmp_path)
-        package = home / "placeholder_ns"
-        for child in package.iterdir():
-            child.unlink()
-        (package / "__init__.pyc").write_bytes(b"PLACEHOLDER: never loaded")
-        _record(home, "otherdist-2.0", "placeholder_ns/__init__.pyc")
+        # The import system loads an extension __init__ before __init__.py: native code
+        # in the place of the package the shipped line imports.
+        hook, package = {
+            "coverage": ("a1_coverage.pth", "coverage"),
+            "setuptools": ("distutils-precedence.pth", "_distutils_hack"),
+        }[fixture]
+        home = _copy(fixture, tmp_path)
+        (home / package / extension).write_bytes(b"PLACEHOLDER: never loaded")
+        _record(home, f"{fixture}-84.2.1", hook, f"{package}/__init__.py", f"{package}/{extension}")
         walk(home)
 
-        assert [f.name for f in check_startup_hooks().findings] == [NSPKG]
+        assert [f.name for f in check_startup_hooks().findings] == [hook]
+
+    @pytest.mark.parametrize(
+        "spelling", ["_Distutils_hack/__init__.py", "_distutils_hack/./__init__.py"]
+    )
+    def test_setuptools_hook_with_another_wheels_claim_in_another_spelling_is_a_finding(
+        self, walk: Callable[..., None], tmp_path: Path, spelling: str
+    ) -> None:
+        home = _copy("setuptools", tmp_path)
+        _record(
+            home, "setuptools-84.2.1", "distutils-precedence.pth", "_distutils_hack/__init__.py"
+        )
+        _record(home, "placeholder_wheel-1.0", spelling)
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["distutils-precedence.pth"]
 
     def test_two_files_that_differ_by_case_both_take_a_claim(self, tmp_path: Path) -> None:
         upper, lower = str(tmp_path / "X" / "a.py"), str(tmp_path / "x" / "a.py")
@@ -1642,14 +1426,13 @@ class TestWhatTheThirdReviewFound:
         assert [owner.name for owner in claims[lower]] == ["zzz"]
 
 
-class TestThe0200HooksOnTheCallPath:
-    def test_a_guarded_call_beside_them_warns_nothing_and_runs_under_w_error(
+class TestTheCoverageHookOnTheCallPath:
+    def test_a_guarded_call_beside_it_warns_nothing_and_runs_under_w_error(
         self, walk: Callable[..., None], tmp_path: Path, events: _Events
     ) -> None:
         coverage = _coverage(tmp_path / "a")
         _record(coverage, "coverage-7.18.0", "a1_coverage.pth", "coverage/__init__.py")
-        coloredlogs = _coloredlogs(tmp_path / "b")
-        walk(coverage, coloredlogs, _nspkg(tmp_path / "c"))
+        walk(coverage)
         ran: list[str] = []
 
         with warnings.catch_warnings():
@@ -1658,11 +1441,7 @@ class TestThe0200HooksOnTheCallPath:
 
         assert ran == ["ran"]
         assert events.named("airlock_startup_hook_found") == []
-        assert sorted(h.recognized for h in process_startup_hook_report().benign) == [
-            "coloredlogs",
-            "coverage",
-            "namespace package",
-        ]
+        assert [h.recognized for h in process_startup_hook_report().benign] == ["coverage"]
 
     def test_deny_admits_them(self, walk: Callable[..., None], tmp_path: Path) -> None:
         home = _coverage(tmp_path)

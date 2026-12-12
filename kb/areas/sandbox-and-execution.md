@@ -105,12 +105,15 @@ the site directories once per process, on the first guarded call with it on.
   still runs in the same process, so set it on every config whose tools must not run beside
   an unknown hook.
 - **Benign hooks are recognised by content and place, never by file name.** Sattyam's words:
-  anyone can name a file `distutils-precedence.pth`. Seven kinds pass: setuptools'
+  anyone can name a file `distutils-precedence.pth`. Five kinds pass: setuptools'
   `distutils-precedence.pth` holding a line setuptools shipped, virtualenv's
   `_virtualenv.pth`, a setuptools editable install's finder, a customize module in the
-  interpreter's own standard-library directory, and since 0.20.0 coverage's
-  `a1_coverage.pth`, coloredlogs' `coloredlogs.pth` and a legacy namespace package's
-  `*-nspkg.pth` ([why](../decisions/2026-12-12-startup-hook-recognizers-coverage-nspkg-coloredlogs.md)).
+  interpreter's own standard-library directory, and since 0.20.1 coverage's
+  `a1_coverage.pth` ([why](../decisions/2026-12-12-startup-hook-recognizer-coverage.md)).
+  coloredlogs' `coloredlogs.pth` and `*-nspkg.pth` files stay findings: a namespace line
+  puts a module in `sys.modules` that another wheel's code can be loaded into, and
+  coloredlogs imports humanfriendly at start-up; no content and ownership check rules that
+  out. A user accepts one with `startup_hook_allowlist` (file name and SHA-256).
   Benign hooks do not affect a clean verdict and log at debug level, once per process.
 - **The recognizer is stricter than ordered**
   ([why](../decisions/2026-11-18-startup-hook-recognizer-checks-ownership.md)): the module the
@@ -124,29 +127,19 @@ the site directories once per process, on the first guarded call with it on.
 - A file named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
 - An allowlist entry pins a hook file's bytes, not the modules its `import` lines load.
   Allowlist a `.pth` only when you also trust what it imports.
-- **The 0.20.0 kinds must also be claimed.** coverage's and coloredlogs' hooks must be
-  listed in that package's own `RECORD`, with the package beside the hook; a `*-nspkg.pth`
-  in exactly one distribution's. Each line must be exactly one the package (or setuptools)
-  shipped: the coverage and coloredlogs lines were read from every release wheel, the
-  five nspkg shapes from setuptools 5.4 to 84.2.1. A namespace line is also refused for a
-  standard-library name, a package another `sys.path` directory provides first, and a name
-  that finds an extension module, since `module_from_spec` loads one and each line puts
-  the package in `sys.modules` before any import. A look-alike with any extra code stays a
-  finding.
-- The review of these kinds tightened the shared reading: a `RECORD` names a file whatever
-  its case and with `./` resolved, and a missing or unopenable `RECORD` (mode 000, a dangling
-  link) now fails closed for every kind, as an unparsable one did. A namespace line is a
-  finding when another directory holds a portion of that package at any level, when another
-  distribution owns its `__init__.py` there, for `distutils`, `site` and the customize
-  names, and when a line break `site` does not split at (form feed, NEL) joins two lines.
-  coloredlogs is recognised only with the `humanfriendly` it imports owned by humanfriendly.
-  The second round: a `RECORD` is parsed whole as CSV (a quoted name holding a line break
+- **coverage's hook must also be claimed** (0.20.1): listed in coverage's own `RECORD`,
+  with the package beside the hook and no extension module (`__init__*.so`, `.pyd`) in its
+  place. Its line must be exactly one coverage shipped (read from every release wheel). A
+  look-alike with any extra code stays a finding.
+- The reviews tightened the shared reading, setuptools' hook included: a `RECORD` names a
+  file whatever its case (case-folded) and with `./` resolved, a missing or unopenable
+  `RECORD` (mode 000, a dangling link) fails closed for every kind, as an unparsable one
+  did, and an extension module beside a hook's module is a finding. The second round: a `RECORD` is parsed whole as CSV (a quoted name holding a line break
   hid the claim on the next row), and a `.dist-info` owns a file only when its name is
   `NAME-VERSION` exactly and its `METADATA` states that name (a wheel named `cov` could ship
   `coverage-9.9.dist-info`). The third: file lists and `METADATA` are read only as regular
   files opened without blocking (a FIFO `METADATA` hung the walk), a dist-info with no
-  `METADATA` owns nothing, every `__init__` suffix counts beside a namespace line (a
-  sourceless `.pyc`), and two files differing only by case both take a claim.
+  `METADATA` owns nothing, and two files differing only by case both take a claim.
   Trap: conda's `zope` package ships `zope/__init__.py` with no `RECORD`, so an unclaimed
   `__init__.py` must stay acceptable.
 - Cost, once per process: about 5 ms in a fresh venv; 86 ms warm and 255 ms cold in an
