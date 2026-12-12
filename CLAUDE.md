@@ -35,11 +35,12 @@ CI jobs, the release checklist. `benchmarks/` and, hand-written to extend it,
 pip install -e ".[dev]"            # editable install with dev deps
 # Optional extras — install only what you need. Full set:
 #   logging otel bench sandbox modal mcp claude-agent model-armor console
-#   redis crypto attested pydantic-ai crewai google-adk strands agent-framework grpc
-#   cedar cel
+#   redis crypto attested pydantic-ai openai-agents crewai google-adk strands
+#   agent-framework agno dspy llama-index haystack semantic-kernel grpc cedar cel
 #   all dev docs
 pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested, crewai,
-                                   # strands, agent-framework (and dev/docs)
+                                   # strands, agent-framework, agno, dspy, llama-index,
+                                   # haystack, semantic-kernel (and dev/docs)
 
 make test          # pytest tests/ -v --no-cov
 make lint          # ruff check + ruff format --check + mypy src/
@@ -223,6 +224,14 @@ and nothing gates them, so prefer the structural fact plus the command that reco
 <!-- END AUTO-MANAGED -->
 
 <!-- MANUAL -->
+## Knowledge base
+
+`kb/` holds the maintainer's rulings and the reasons behind the gates, one page per area plus
+dated decisions; `.claude/rules/areas/` loads an area's must-not-break rules when you touch its
+files. Keep it current as `kb/INDEX.md` says.
+
+@kb/INDEX.md
+
 ## Custom Notes
 
 Add project-specific notes here. This section is never auto-modified. The shipped-phase

@@ -69,7 +69,9 @@ sbom.json
 # OS
 .DS_Store
 Thumbs.db
-.claude/
+.claude/*
+!.claude/rules/
+CLAUDE.local.md
 
 # demo run artifact (generated fresh each run)
 demo/airlock_audit.jsonl

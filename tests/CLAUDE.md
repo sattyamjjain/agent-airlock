@@ -165,6 +165,29 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   since coverage inflates per-call cost several-fold in CI.
   `grep -rln batch_p99s tests --include='*.py'` lists the tests that do this; copy one.
 
+- Run the CLAUDE.md sync after the test suite and after every parallel workstream has finished: some
+  tests read these files, and an early sync records unfinished work.
+- A new top-level directory can shadow an import in tests: a `docker/` directory shadowed the
+  `docker` package, which is why the serve image lives in `deploy/serve/`.
+- A pytest run with an unknown flag, or `-n auto` without pytest-xdist, runs nothing; check the
+  summary line.
+- Before blaming a branch for local failures, run the same tests on a clean `origin/main` worktree.
+  A local full suite shows environment failures (path headers, missing cedar and cel extras, litellm
+  and mcp versions, no ML-DSA); CI is the real check.
+- In a worktree the editable install may still point at the main checkout's `src/`: set `PYTHONPATH`
+  to the worktree's `src` for tests and the badge script. `python -I` ignores `PYTHONPATH` and
+  imports whatever the editable install points at, which may be another checkout.
+- Timing tests fail under `-n 8` or high load; re-run serially before suspecting the code.
+- A job pending for hours while the rest finished: read its `started_at` with `gh api` before
+  calling it a stalled runner. #467's five-hour hang was the `_patch_lock` deadlock fixed in #536.
+  The `test` job has `timeout-minutes: 20` and `faulthandler_timeout` is 300.
+- `caplog` does not see Airlock's log messages; record the module logger. macOS `/var` and `/tmp`
+  are symlinks into `/private`: resolve temp paths in path tests. `filterwarnings` splits on `:`
+  (use `.` in the regex). Compare ISO times parsed, not as strings.
+- A test that passes whatever the outcome is replaced with one that asserts; a mutation check shows
+  a new test catches its regression. Some guard inputs parse only on 3.12+ (PEP 701), so parity
+  checks skip them below 3.12.
+
 <!-- END AUTO-MANAGED -->
 
 <!-- AUTO-MANAGED: dependencies -->
