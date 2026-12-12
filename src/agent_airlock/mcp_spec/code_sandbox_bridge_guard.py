@@ -23,10 +23,21 @@ What it matches (any string argument, at any depth)
   ``pyodide.code``, ``pyodide.__dict__``, ``from pyodide import ffi`` / ``code`` / ``*``,
   ``pyodide_js``, ``js.Deno``, ``from js.<name> import``, ``import os, js`` and
   ``import os . path, js`` (however many modules come first), those module names (plain
-  ``pyodide`` too) passed to ``__import__``, ``importlib.import_module``, ``find_spec`` or
-  ``sys.modules``, and ``pyodide`` under another name (``import pyodide as p``,
-  ``p = pyodide``, ``getattr(pyodide, 'code')``) — the proxy a Pyodide program uses to
-  reach the host JS runtime.
+  ``pyodide`` and any ``pyodide`` submodule too) in any argument of ``__import__``,
+  ``importlib.import_module``, ``find_spec``, ``resolve_name``, ``run_module`` and the
+  other loaders, keyword arguments and a relative name's ``package`` included, or of
+  ``sys.modules`` indexed, read through any method or passed first to a function
+  (``dict.get(sys.modules, 'js')``), with any Python string prefix or triple quotes and a
+  ``#`` comment allowed before the bracket (0.19.3), also where a string would hide the call
+  (an f-string's field, ``exec("...")``); one of the loaders that return what they load
+  (``__import__``, ``import_module``, ``pkgutil.resolve_name``, importlib's ``_gcd_import``
+  and ``_find_and_load``) handed on as a value (``imp = __import__``, ``x = None or
+  __import__``, ``print(__import__)``), imported under another name, called through
+  ``__call__``, replaced on a module (``builtins.__import__ = hook``) or looked up by name
+  (``__builtins__['__import__']``, ``getattr(importlib, 'import_module')``), but not a
+  parameter, keyword argument, import list or ``__all__`` entry of that name; and ``pyodide`` under another name (``import pyodide as p``, ``p =
+  pyodide``, ``getattr(pyodide, 'code')``, ``pyodide.__getattribute__``) — the proxy a
+  Pyodide program uses to reach the host JS runtime.
 - **Deno host API**: the ``Deno`` namespace used as anything but a read-only member.
   ``Deno.version``, ``Deno.build``, ``Deno.errors``, ``Deno.inspect`` and
   ``Deno.noColor`` pass; every other member is refused, ``Sync`` and ``Tls`` variants,
@@ -44,7 +55,8 @@ What it matches (any string argument, at any depth)
   and ``process.getBuiltinModule`` (called or not, ``?.`` or computed), and any Node
   built-in that reaches
   the host (``child_process``, ``fs``, ``net``, ``http``, ``vm``, ``worker_threads`` and
-  the rest of ``_NODE_HOST_MODULES``, with or without ``node:``) named in ``require``,
+  the rest of ``_NODE_HOST_MODULES``, with or without ``node:``, any subpath included)
+  named in ``require``,
   ``require?.``, ``_load(...)`` on any receiver, a dynamic ``import()``, a static
   ``import`` or ``export ... from``, in any of JavaScript's three quote styles, an
   argument in parentheses (``require(('fs'))``) included; the name ``child_process`` in
@@ -52,7 +64,13 @@ What it matches (any string argument, at any depth)
   by their host members (``child_process.execSync``, ``worker_threads.Worker``,
   ``trace_events.createTracing``, ``dgram.createSocket``, ``wasi.WASI``,
   ``tty.WriteStream``), a quoted index (``child_process['execSync']``) or a binding
-  (``const cp = child_process``, ``} = child_process``); and the module loader reached
+  (``const cp = child_process``, ``} = child_process``); the other host modules it
+  predefines (``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``,
+  ``vm``, ``v8``, ``cluster``, ``inspector``, ``repl``) by their Node-only members
+  (``fs.readFileSync``, ``vm.runInThisContext``, ``cluster.fork``), the member quoted, or
+  a binding ended by anything but a member (``} = fs)``, ``= fs || {}``) (0.19.3); any of
+  them read off ``globalThis`` or ``global``, through the global object itself first too
+  (``globalThis['global'].fs``); and the module loader reached
   another way (``createRequire``, ``process.mainModule``, ``require.main``,
   ``require.cache``, ``require`` or ``_load`` through ``bind``, ``call`` or ``apply``,
   ``require[...]``, ``Module._load`` and ``['_load']``, ``module.constructor``,
@@ -67,8 +85,12 @@ and ``\\N{...}``, up to three rounds) and comments removed several ways: block c
 first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
 that keeps strings, template literals and regular-expression literals whole (so a ``//``
 inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
-comments too; a refusal on any reading refuses the value, and every reading 0.19.1 made is
-still made. Mapping
+comments too, and (0.19.3) each of those readings again with its literal pieces joined:
+adjacent or ``+``-joined string literals (``'j' 's'``, ``'De' + 'no'``), a piece in
+parentheses or after a ``#`` comment included, a literal in a template's ``${...}`` or an
+f-string's field (``${'fs'}``, ``f'{("j")!s}s'``), the ``String.raw`` tag dropped, and a
+receiver's parentheses dropped (``(fs).readFileSync``, ``(0, fs).readFileSync``). A
+refusal on any reading refuses the value, and every reading 0.19.1 made is still made. Mapping
 keys, the argument names included, are read too, and an argument of a type the guard cannot
 read as source is refused.
 
@@ -77,8 +99,13 @@ Honest scope
 A **syntax-shape screen**, like :class:`EvalRCEGuard`. It catches the disclosed
 class and the obvious spellings. It does not catch a bridge assembled at run time
 *inside* the sandbox (``getattr(__import__(chr(106)+'s'), 'Deno')``,
-``globalThis['De' + 'no']``, a name built from pieces, a base64 blob decoded and
-exec'd): a string the guard cannot see through is not a string it can screen. Web APIs
+``globalThis['De'.concat('no')]``, ``__import__(name)``, ``require(moduleName)``, a base64
+blob decoded and exec'd): a string the guard cannot see through is not a string it can
+screen. Pieces that are all literals are joined and read (0.19.3); a piece the program
+computes is not, and neither is a loader, module or global object reached through a value:
+a call's result (``__import__('importlib').import_module``), a variable
+(``const g = globalThis; g.child_process``), a module imported under another name
+(``import pkgutil as p``), a dictionary key, an f-string field with a format spec. Web APIs
 every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide's
 ``pyfetch`` are not bridges by this definition; the sandbox's own network permission
 governs them. Because the ``Deno`` rule refuses by default, a comment or string in a code
@@ -87,13 +114,20 @@ argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 code-execution tools, where that is rare. ``node -e`` and the Node REPL also predefine
 ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
 ``cluster``, ``inspector`` and ``repl`` as globals (``fs.readFileSync(...)`` with no
-``require``), and the guard does not refuse those names: they are everyday names in Python
-code. A deployment that runs JavaScript that way can add them through ``extra_bridges``
-(``"fs."``, a substring, so ``myfs.`` matches too). The bare names ``child_process``,
+``require``). Since 0.19.3 their Node-only members are refused, but not the bare names or
+the members a Python object of the same name has: fsspec's ``fs.open``, ``fs.rm``,
+``fs.chmod`` and ``fs.symlink``, paramiko's ``unlink`` and ``readlink``, urllib3's
+``http.request``, httpx's ``http.get``, a REPL object's ``start``. A deployment that runs
+JavaScript that way can add those through ``extra_bridges`` (``"fs."``, a substring, so
+``myfs.`` matches too). The bare names ``child_process``,
 ``worker_threads``, ``trace_events``, ``dgram``, ``wasi`` and ``tty`` are Python names too
 (dramatiq's ``worker_threads=4``, a ``child_process`` loop variable), so only their host
 members and bindings are refused, and ``_load`` reached by a route no string shows
-(``module.children[0].constructor``, a name built at run time) is outside this screen. The
+(``module.children[0].constructor``, a name built at run time) is outside this screen.
+Import-hook code is refused, since it hands a loader on (celery's ``imp = import_module``,
+``logging.config``'s ``staticmethod(__import__)``, ``builtins.__import__ = hook``, an
+``import_module`` imported under another name); ``find_spec``, ``load_module`` and
+``run_module`` passed around as values are not. The
 real fix is to upgrade the sandbox runtime so the host API is not reachable and its
 permissions are revoked before untrusted code runs (CVE-2026-120338 was fixed that way).
 Pair this guard with ``AirlockConfig(startup_hook_check="warn")`` (the default since
@@ -427,14 +461,19 @@ _NODE_HOST_MODULES: tuple[str, ...] = (
     "wasi",
     "worker_threads",
 )
-_NODE_MODULE = r"(?:(?:node:)?(?:" + "|".join(_NODE_HOST_MODULES) + r")(?:/promises)?|node:test)"
+# Any subpath of a host module (``fs/promises``, ``inspector/promises``, ``node:fs/constants``,
+# 2026-12-12 seed 3 on 0.19.2): only ``/promises`` was read until 0.19.3.
+_NODE_MODULE = (
+    r"(?:(?:node:)?(?:" + "|".join(_NODE_HOST_MODULES) + r")(?:/[^'\"`\s\\]*)?|node:test)"
+)
 #: Built-in modules that ``node -e`` and the REPL also predefine as globals, so they reach
 #: the host with no ``require`` (``child_process.execSync(...)``, 2026-12-12 seed 1), each
 #: with the members that reach it. A Python program may name a variable ``child_process``,
 #: ``dgram`` or ``worker_threads`` (dramatiq's ``Worker(broker, worker_threads=4)``, seed 1
 #: review), so the name alone is not refused: a host member, a quoted index and the module
 #: handed on by a JavaScript declaration or destructuring are. ``fs``, ``os``, ``net``,
-#: ``http`` and the rest are left to ``extra_bridges`` (module docstring).
+#: ``http`` and the rest are read by their Node-only members since 0.19.3
+#: (``_NODE_GLOBAL_HOST_MEMBERS``).
 _NODE_GLOBAL_MEMBERS: dict[str, str] = {
     "child_process": "exec|execSync|execFile|execFileSync|spawn|spawnSync|fork"
     "|ChildProcess|_forkChild",
@@ -456,6 +495,81 @@ _NODE_GLOBAL_USE = (
     r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
     + _NODE_GLOBAL
     + r"[ \t]*(?:[;,\n\r\u2028\u2029]|\Z)"
+)
+
+
+#: The other host modules ``node -e`` and the REPL predefine as globals (0.19.3, 2026-12-12
+#: seed 3 on 0.19.2: ``fs.readFileSync``, ``vm.runInThisContext``, ``cluster.fork()``), each
+#: with its members that no common Python object of the same name has: fsspec's ``fs.open``,
+#: ``fs.rm``, ``fs.chmod`` and ``fs.symlink``, paramiko's ``chown``, ``unlink``,
+#: ``readlink`` and ``lstat``, pyfilesystem2's ``fs.opendir``, urllib3's ``http.request``,
+#: httpx's ``http.get``, dnspython's ``dns.resolver``, SQLAlchemy's ``inspector.get_*`` and
+#: a REPL object's ``start`` pass, and so do a quoted index other than a listed member
+#: (``fs['key']`` on an fsspec mapper) and the bare names, which a deployment running
+#: ``node -e`` adds through ``extra_bridges``.
+_NODE_GLOBAL_HOST_MEMBERS: dict[str, str] = {
+    "fs": r"[\w$]*Sync|createReadStream|createWriteStream|readFile|writeFile|appendFile"
+    r"|copyFile|readdir|lutimes|utimes|statfs|mkdtemp|promises|watchFile|unwatchFile"
+    r"|openAsBlob",
+    "os": "homedir|userInfo|networkInterfaces|tmpdir|hostname|cpus|totalmem|freemem"
+    "|setPriority|getPriority|machine|availableParallelism",
+    "net": "createConnection|createServer|connect|Socket|Server|BlockList|SocketAddress",
+    "http": "createServer|Agent|globalAgent|ClientRequest|Server",
+    "https": "createServer|Agent|globalAgent|Server|get|request",
+    "http2": "connect|createServer|createSecureServer|performServerHandshake",
+    "dns": "lookup|lookupService|resolve4|resolve6|resolveAny|resolveCaa|resolveCname"
+    "|resolveMx|resolveNaptr|resolveNs|resolvePtr|resolveSoa|resolveSrv|resolveTlsa|resolveTxt"
+    "|reverse|setServers|getServers|promises|Resolver|setDefaultResultOrder",
+    "tls": "connect|createServer|createSecureContext|TLSSocket|Server",
+    "vm": "runInThisContext|runInNewContext|runInContext|compileFunction|createContext|Script"
+    "|SourceTextModule|SyntheticModule",
+    "v8": "serialize|deserialize|setFlagsFromString|writeHeapSnapshot|getHeapSnapshot"
+    "|Serializer|Deserializer|DefaultSerializer|DefaultDeserializer|startupSnapshot"
+    "|setHeapSnapshotNearHeapLimit|takeCoverage|stopCoverage|queryObjects",
+    "cluster": "fork|setupPrimary|setupMaster",
+    "inspector": "open|Session|url|waitForDebugger",
+    "repl": "REPLServer",
+}
+_NODE_HOST_GLOBAL = r"(?:" + "|".join(_NODE_GLOBAL_HOST_MEMBERS) + r")"
+_ANY_NODE_GLOBAL = r"(?:" + "|".join([*_NODE_GLOBAL_MEMBERS, *_NODE_GLOBAL_HOST_MEMBERS]) + r")"
+# A member written to (``os.cpus = 4``) is not reached, so an assignment target passes, and
+# nor is a member followed by another one other than ``call`` / ``apply`` / ``bind``: that
+# is a dotted name such as OpenTelemetry's ``"dns.lookup.duration"`` metric. ``fs.promises``
+# is a namespace, so ``fs.promises.readFile`` counts.
+_NODE_HOST_GLOBAL_USE = (
+    r"(?<![\w$.])(?:"
+    + "|".join(
+        name
+        + r"\s*(?:(?:\?\.|\.)\s*(?:"
+        + members
+        + r")(?![\w$])(?!(?<!promises)\s*\??\.\s*(?!(?:call|apply|bind)(?![\w$]))[A-Za-z_$])"
+        + r"|(?:\?\.\s*)?\[\s*['\"`](?:"
+        + members
+        + r")['\"`])"
+        for name, members in _NODE_GLOBAL_HOST_MEMBERS.items()
+    )
+    + r")(?!\s*=(?!=))"
+    # A binding of any ``node -e`` global, ended by anything but a member or a call
+    # (``} = fs)``, ``= fs || {}``): JavaScript only, since Python has neither form.
+    r"|(?:\b(?:const|let|var)\s+[\w$]+|\})\s*=\s*"
+    + _ANY_NODE_GLOBAL
+    + r"(?![ \t]*(?:[.\[(\w$]|\?\.))"
+)
+# Any of those globals read off the global object (``globalThis.child_process``,
+# ``global.fs``, ``globalThis['vm']``, ``Reflect.get(globalThis, 'fs')``): the member rules
+# read only a bare name, so the prefix walked past them (0.19.3).
+# The global object may be read through itself first (``globalThis.global``,
+# ``globalThis['global']``).
+_GLOBAL_OBJECT_NODE = (
+    r"(?<![\w$.])(?:globalThis|global)(?:\s*(?:\?\.|\.)\s*(?:globalThis|global|self|window)(?![\w$])"
+    r"|\s*(?:\?\.\s*)?\[\s*(?:'(?:globalThis|global)'|\"(?:globalThis|global)\"|`(?:globalThis|global)`)"
+    r"\s*\])*\s*(?:(?:\?\.|\.)\s*"
+    + _ANY_NODE_GLOBAL
+    + r"(?![\w$])|(?:\?\.\s*)?\[\s*['\"`]"
+    + _ANY_NODE_GLOBAL
+    + r"['\"`]|,\s*['\"`]"
+    + _ANY_NODE_GLOBAL
+    + r"['\"`])"
 )
 
 
@@ -594,7 +708,9 @@ _PYODIDE_WORD = re.compile(r"(?<![\w.])pyodide(?!\w)")
 _PYODIDE_MEMBER = re.compile(r"\s*\.\s*(\w+)")
 _ALIAS = re.compile(r"\s+as\b")
 _IMPORT_STATEMENT = re.compile(r"[ \t]*(?:import|from)\b")
-_PYODIDE_BRIDGE_MEMBERS = frozenset({"ffi", "code", "__dict__"})
+# ``__getattribute__`` reads any member by name (``pyodide.__getattribute__('ffi')``, 2026-12-12
+# seed 3 on 0.19.2).
+_PYODIDE_BRIDGE_MEMBERS = frozenset({"ffi", "code", "__dict__", "__getattribute__"})
 
 
 class _PyodideReach:
@@ -646,6 +762,284 @@ class _PyodideReach:
         return False
 
 
+#: Python's module loaders, called on any receiver (0.19.3): ``__import__``,
+#: ``importlib.import_module``, ``importlib.util.find_spec``, ``pkgutil.resolve_name``,
+#: ``runpy.run_module``, a loader's ``load_module`` and importlib's private
+#: ``_gcd_import`` / ``_find_and_load``; and ``sys.modules`` indexed, read through any
+#: method (``.get``, ``.pop``, ``.__getitem__``) or passed first to a function
+#: (``dict.get(sys.modules, 'js')``).
+_PY_LOADER_WORDS = (
+    "__import__",
+    "import_module",
+    "find_spec",
+    "resolve_name",
+    "run_module",
+    "load_module",
+    "_gcd_import",
+    "_find_and_load",
+)
+_PY_LOADER_NAMES = r"(?:" + "|".join(_PY_LOADER_WORDS) + r")"
+# The loaders that hand back the module or object they load, the only ones a program needs to
+# reach the bridge through under another name. ``find_spec`` returns a spec, and
+# ``load_module`` and ``run_module`` need source: import machinery passes all three around
+# as values (pytest's ``PathFinder.find_spec``, virtualenv's ``self.load_module``, cProfile's
+# ``runpy.run_module``), so only a call with a bridge name counts for them. ``resolve_name``
+# counts only on ``pkgutil``: SQLAlchemy and others define their own.
+_PY_HANDED_WORDS = ("__import__", "import_module", "resolve_name", "_gcd_import", "_find_and_load")
+_PY_HANDED_NAMES = r"(?:" + "|".join(_PY_HANDED_WORDS) + r")"
+_PY_LOADER_HINT = re.compile(r"\b" + _PY_LOADER_NAMES + r"\b|\bmodules\b")
+# Whitespace and Python ``#`` comments, which may sit between a name and its bracket inside
+# brackets; a comment ends at its line end, so a run of ``#`` splits one way only.
+_PY_GAP = r"(?:\s|#[^\n\r]*[\n\r])*"
+_PY_LOADER_OPEN = (
+    r"(?P<loader>\b"
+    + _PY_LOADER_NAMES
+    + _PY_GAP
+    + r"\(|\bmodules"
+    + _PY_GAP
+    + r"(?:\[|\."
+    + _PY_GAP
+    + r"[\w$]+"
+    + _PY_GAP
+    + r"\()|\(\s*(?:[\w$]+\s*\.\s*)?modules\s*,)"
+)
+_PY_BRIDGE_NAME = r"(?:js|pyodide_js|pyodide)(?:[.:][\w.:]*)?"
+# One pass over the text: a loader call or ``modules[`` opens a bracket that counts, every
+# other bracket one that does not, and a string literal (any Python prefix, triple quotes
+# included; one left open runs to its line's end, or the text's for triple quotes) or a
+# ``#`` comment is one token, so a bracket inside either is not counted.
+_PY_LOADER_TOKENS = re.compile(
+    _PY_LOADER_OPEN + r"|(?P<open>[(\[{])|(?P<close>[)\]}])"
+    r"|(?P<literal>[rRuUbBfFtT]{0,2}(?:'''[\s\S]*?(?:'''|\Z)|\"\"\"[\s\S]*?(?:\"\"\"|\Z)"
+    r"|'(?:[^'\\\n\r]|\\[\s\S])*'?|\"(?:[^\"\\\n\r]|\\[\s\S])*\"?))"
+    r"|(?P<comment>#[^\n\r]*)"
+)
+# The same pass with no string or comment tokens: a loader call inside an f-string's
+# replacement field (``f"{__import__(r"js")}"``, PEP 701 quotes too) or in a string a
+# program runs (``exec("__import__(r'js')")``) is read as code. Only a bridge name in quotes
+# is a literal here.
+_PY_LOADER_LENIENT = re.compile(
+    _PY_LOADER_OPEN + r"|(?P<open>[(\[{])|(?P<close>[)\]}])"
+    r"|(?P<literal>[rRuUbBfFtT]{0,2}(?:'''"
+    + _PY_BRIDGE_NAME
+    + r"'''|\"\"\""
+    + _PY_BRIDGE_NAME
+    + r"\"\"\"|'"
+    + _PY_BRIDGE_NAME
+    + r"'|\""
+    + _PY_BRIDGE_NAME
+    + r"\"))"
+)
+# The module names that reach the JavaScript host, any submodule or ``:``-attribute of them
+# included: ``__import__('pyodide.http')`` returns the ``pyodide`` package itself, and
+# ``sys.modules['pyodide.http']`` holds the names it imported from ``pyodide.ffi``.
+_PY_BRIDGE_LITERAL = re.compile(r"[rRuUbBfFtT]{0,2}('''|\"\"\"|'|\")" + _PY_BRIDGE_NAME + r"\1")
+
+
+# ``sys.modules`` handed on or copied (``mods = sys.modules``, ``dict(sys.modules)``,
+# ``sys.modules.copy()``) and a bridge name indexed or fetched in the same text. Plain
+# ``pyodide`` is left out here: ``'pyodide' in sys.modules`` is how code asks whether it runs
+# under Pyodide, beside any dictionary lookup of that word.
+# ``sys.modules`` handed on (``= sys.modules``, ``f(sys.modules)``, ``x | sys.modules``),
+# copied or merged (``.copy()``, ``| {}``) or its lookup called through ``__call__``: a text
+# that only indexes it or asks ``in sys.modules`` (panel's ``resource_types['js']`` beside
+# one) does not count.
+_SYS_MODULES = re.compile(
+    r"(?:[=(,|]|\breturn)\s*sys\s*\.\s*modules\b(?!\s*(?:\[|\.))"
+    r"|\bsys\s*\.\s*modules\s*(?:\.\s*copy\s*\(|\|)"
+    r"|\bsys\s*\.\s*modules\s*\.\s*(?:get|pop|setdefault|__getitem__)\s*\.\s*__call__\b"
+)
+_SYS_MODULES_LOOKUP = re.compile(
+    r"(?:[\w$)\]]\s*\[\s*|\.\s*(?:get|pop|setdefault|__getitem__)(?:\s*\.\s*__call__)?\s*\(\s*)"
+    r"[rRuUbB]{0,2}(['\"])(?:(?:js|pyodide_js)(?:[.:][\w.:]*)?|pyodide[.:][\w.:]+)\1"
+)
+
+
+class _PyLoaderArgument:
+    """A bridge module named in any argument of a loader call (0.19.3, 2026-12-12 seed 3 on
+    0.19.2): ``__import__(r'js')``, ``__import__('''js''')``, ``import_module(package=None,
+    name='js')``, ``import_module('.ffi', 'pyodide')``, ``sys.modules.__getitem__('js')``.
+    Until 0.19.3 only a first argument written as a plain ``'...'`` or ``"..."`` was read.
+    Read twice, with strings and comments as single tokens and with string boundaries
+    ignored; either refuses. Brackets are counted in one forward pass each, so the text is
+    read in linear time; a loader left open reads to the end of the text."""
+
+    def search(self, text: str, /) -> bool:
+        if _PY_LOADER_HINT.search(text) is None:
+            return False
+        if _loader_names_bridge(text, _PY_LOADER_TOKENS):
+            return True
+        if _loader_names_bridge(text, _PY_LOADER_LENIENT):
+            return True
+        return (
+            _SYS_MODULES.search(text) is not None and _SYS_MODULES_LOOKUP.search(text) is not None
+        )
+
+
+_CLOSES = {")": "(", "]": "[", "}": "{"}
+
+
+def _loader_names_bridge(text: str, tokens: re.Pattern[str]) -> bool:
+    """Whether a bridge literal sits inside an open loader call, as ``tokens`` read it. A
+    closing bracket ends only an open bracket of its own kind, so a ``)`` a PEP 701 quote
+    left outside a string (``len(f"{")"*0}")``) cannot end the loader's ``(``."""
+    brackets: list[tuple[str, bool]] = []  # per open bracket: its kind, whether a loader
+    open_loaders = 0
+    for token in tokens.finditer(text):
+        kind, word = token.lastgroup, token.group()
+        if kind == "loader":
+            brackets.append(("[" if word.endswith("[") else "(", True))
+            open_loaders += 1
+        elif kind == "open":
+            brackets.append((word, False))
+        elif kind == "close":
+            if brackets and brackets[-1][0] == _CLOSES[word] and brackets.pop()[1]:
+                open_loaders -= 1
+        elif (
+            kind == "literal"
+            and open_loaders
+            and _PY_BRIDGE_LITERAL.fullmatch(token.group()) is not None
+        ):
+            return True
+    return False
+
+
+# A loader reached by name another way (0.19.3): imported under another name (``from pkgutil
+# import resolve_name as rn``), called through ``__call__``, replaced at the start of a
+# statement (``builtins.__import__ = hook``: every later ``import`` runs the hook), or looked
+# up by its name in quotes: an index after an expression (``__builtins__['__import__']``,
+# never a list literal such as ``__all__ = ['import_module']``), ``getattr`` / ``setattr`` /
+# ``getattr_static``, ``attrgetter`` or a mapping's ``.get`` / ``.pop``.
+_PY_LOADER_BY_NAME = re.compile(
+    r"\b" + _PY_HANDED_NAMES + r"\s+as\b"
+    r"|\b" + _PY_HANDED_NAMES + r"\s*\.\s*(?:__call__|__get__)\b"
+    r"|\.[ \t]*__import__[ \t]*(?:=(?!=)|,)|\bimportlib[ \t]*\.[ \t]*import_module[ \t]*=(?!=)"
+    r"|(?<![\w$.])for\s+(?:[\w$]+\s*\.\s*)+__import__\b"
+    r"|[\w$)\]][ \t]*\[\s*(['\"])" + _PY_HANDED_NAMES + r"\1\s*\]"
+    r"|\b(?:getattr|setattr|getattr_static)\s*\([^,()\n\r]*,\s*(['\"])" + _PY_HANDED_NAMES + r"\2"
+    r"|\battrgetter\s*\(\s*(['\"])" + _PY_HANDED_NAMES + r"\3"
+    r"|\.\s*(?:get|pop|setdefault|__getitem__|__getattribute__)\s*\(\s*(['\"])"
+    + _PY_HANDED_NAMES
+    + r"\4"
+)
+# The tokens the hand-on reader walks. Strings are skipped whole and comments ignored; ``=``
+# (not ``==``, ``!=``, ``<=`` or ``>=``), ``(``, ``[``, ``{``, ``,``, ``:`` and the keywords
+# that take an expression put the next name in a value's place.
+_PY_VALUE_TOKENS = re.compile(
+    r"(?P<string>[rRuUbBfFtT]{0,2}(?:'''[\s\S]*?(?:'''|\Z)|\"\"\"[\s\S]*?(?:\"\"\"|\Z)"
+    r"|'(?:[^'\\\n\r]|\\[\s\S])*'?|\"(?:[^\"\\\n\r]|\\[\s\S])*\"?))"
+    r"|(?P<comment>#[^\n\r]*)|(?P<space>\s+|\\\r?\n)"
+    r"|(?P<keyword>\b(?:return|yield|lambda|or|and|if|else|await)\b)"
+    r"|(?P<word>[A-Za-z_$][\w$]*)|(?P<dot>\.)"
+    r"|(?P<lead>(?<![=!<>])=(?!=)|[(\[{,:])|(?P<close>[)\]}])|(?P<other>[\s\S])"
+)
+# A bare ``import_module`` or ``resolve_name`` is the loader only where the text imports it
+# from ``importlib`` / ``pkgutil`` under that name; otherwise it is some other object of the
+# same name (a parameter, Cython's ``import_module = first_extensions[0]``).
+_FROM_IMPORTLIB = re.compile(
+    r"\bfrom\s+importlib\s+import\s*(?:\([^)]*?|[^\n\r;]*?)\bimport_module\b(?!\s+as\b)"
+)
+_FROM_PKGUTIL = re.compile(
+    r"\bfrom\s+pkgutil\s+import\s*(?:\([^)]*?|[^\n\r;]*?)\bresolve_name\b(?!\s+as\b)"
+)
+# After a loader in a value's place, what makes it something other than a hand-on: a call,
+# a keyword argument or default (``import_module=None``), an annotation (``import_module:
+# Callable``), or a member of the loader (``import_module.__doc__``).
+_PY_NOT_HANDED_ON = re.compile(r"[ \t]*(?:\(|=(?!=)|:|\.)")
+
+
+class _PyLoaderHandedOn:
+    """A Python loader handed on as a value, which any later call runs with whatever name it
+    is given (0.19.3, seed 3: ``imp = __import__`` then ``imp('js')``, ``(__import__)('js')``,
+    ``f = importlib.import_module``, ``x = None or __import__``), as ``require`` handed on is,
+    plus the by-name routes in ``_PY_LOADER_BY_NAME``. Read in one forward pass of tokens:
+    names in an ``import`` statement and in a ``def``'s parameter list are not values, and a
+    keyword argument, annotation or member of the loader is not a hand-on. A call
+    (``__import__('json')``) and ``from importlib import import_module`` pass."""
+
+    def search(self, text: str, /) -> bool:
+        if _PY_LOADER_HINT.search(text) is None:
+            return False
+        return _PY_LOADER_BY_NAME.search(text) is not None or _loader_handed_on(text)
+
+
+def _is_loader(word: str, receiver: str, bare_import_module: bool, bare_resolve: bool) -> bool:
+    """Whether ``word``, reached on ``receiver`` ("" for a bare name), is the loader itself."""
+    if word == "import_module":
+        return receiver == "importlib" or (not receiver and bare_import_module)
+    if word == "resolve_name":
+        return receiver == "pkgutil" or (not receiver and bare_resolve)
+    return word in ("__import__", "_gcd_import", "_find_and_load")
+
+
+def _loader_handed_on(text: str) -> bool:
+    """Whether a loader name sits in a value's place, read in one forward pass."""
+    bare_import_module = _FROM_IMPORTLIB.search(text) is not None
+    bare_resolve = _FROM_PKGUTIL.search(text) is not None
+    statement_start = True  # nothing but whitespace since a line end, ``;`` or ``:``
+    after_equals = False  # the value's place was opened by ``=`` (a default, not a parameter)
+    value = False  # the next name sits in a value's place
+    chain = False  # the last token was a name in a value's place, so a ``.`` continues it
+    receiver = ""  # the name before the ``.`` that put this one in a value's place
+    importing = 0  # 1 in an import statement, plus the brackets open in it
+    params = 0  # 1 after ``def``, 2 inside its parameter list, plus brackets open there
+    for token in _PY_VALUE_TOKENS.finditer(text):
+        kind, word = token.lastgroup, token.group()
+        if kind in ("space", "comment"):
+            if "\n" in word or "\r" in word:
+                importing = 0 if importing == 1 else importing
+                statement_start = True
+            continue
+        at_start, statement_start = statement_start, word in (";", ":")
+        # ``from`` opens an import only where a statement starts (not ``raise e from x`` or
+        # ``yield from x``), and ``import`` only there or inside a ``from`` statement.
+        if kind == "word" and word in ("import", "from") and (at_start or importing):
+            importing = importing or 1
+        elif kind == "word" and word == "def":
+            params = 1
+        if kind in ("lead", "close", "other") and word in "([{)]};":
+            opens = 1 if word in "([{" else -1 if word in ")]}" else 0
+            if importing:
+                importing = 0 if word == ";" else max(1, importing + opens)
+            if params:
+                params = 2 if params == 1 and word == "(" else params + opens * (params > 1)
+                params = 0 if params == 1 else params
+        if kind == "dot":
+            value, chain = chain, False
+            continue  # keeps ``receiver`` for the name after the dot
+        if kind == "word" and value and not importing:
+            if _is_loader(word, receiver, bare_import_module, bare_resolve):
+                after = _PY_NOT_HANDED_ON.match(text, token.end())
+                # ``:`` after a default (``lambda imp=__import__: ...``) ends the parameters;
+                # it is no annotation.
+                if after is None or (after_equals and after.group().endswith(":")):
+                    return True
+            value, chain, receiver = False, True, word
+            continue
+        in_parameters = params == 2 and word != "="
+        value = (kind == "keyword" or (kind == "lead" and not in_parameters)) and not importing
+        after_equals = value and (word == "=" or (after_equals and kind == "keyword"))
+        chain, receiver = False, ""
+    return False
+
+
+_DESTRUCTURED_GLOBAL_OBJECT = re.compile(
+    r"\{([^{}]*)\}\s*=\s*(?:globalThis|global)(?![\w$])(?!\s*(?:\?\.|\.|\[))"
+)
+_NODE_GLOBAL_KEY = re.compile(r"(?<![\w$.])" + _ANY_NODE_GLOBAL + r"(?![\w$])")
+
+
+class _GlobalObjectDestructured:
+    """A ``node -e`` global destructured off the global object (``const {child_process: cp} =
+    globalThis``): each brace pair is read once, then its keys."""
+
+    def search(self, text: str, /) -> bool:
+        return any(
+            _NODE_GLOBAL_KEY.search(found.group(1)) is not None
+            for found in _DESTRUCTURED_GLOBAL_OBJECT.finditer(text)
+        )
+
+
 #: Ordered (label, group, matcher). Priority runs top to bottom so the most
 #: specific primitive is the one reported: ``js.Deno`` before ``import js`` for
 #: a string that contains both, and the Pyodide-JS proxy before the bare
@@ -681,6 +1075,9 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
                 r"""(['"])""" + _PYODIDE_MODULES + r"\1"
             ),
         ),
+        # 0.19.3, after the 0.19.2 rule so its refusals keep that label.
+        ("bridge module in a loader call", BridgeGroup.PYODIDE_JS, _PyLoaderArgument()),
+        ("python loader handed on", BridgeGroup.PYODIDE_JS, _PyLoaderHandedOn()),
         ("Deno host API", BridgeGroup.DENO_API, _DenoReach()),
         (
             "process.binding",
@@ -726,6 +1123,13 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
             re.compile(_LOAD_CALL + _quoted(_NODE_MODULE)),
         ),
         ("node global", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_GLOBAL_USE)),
+        ("node global host member", BridgeGroup.NODE_BRIDGE, re.compile(_NODE_HOST_GLOBAL_USE)),
+        (
+            "node global off the global object",
+            BridgeGroup.NODE_BRIDGE,
+            re.compile(_GLOBAL_OBJECT_NODE),
+        ),
+        ("node global off the global object", BridgeGroup.NODE_BRIDGE, _GlobalObjectDestructured()),
     )
 
 
@@ -797,9 +1201,145 @@ def _decoded(text: str) -> list[str]:
     return rounds
 
 
+# Literal pieces a program joins without running anything of its own (0.19.3, 2026-12-12
+# seed 3 on 0.19.2): adjacent or ``+``-joined string literals (``'j' 's'``, ``'De' + 'no'``,
+# ``'j' r's'``, a piece in parentheses, a Python ``#`` comment between pieces), a literal in
+# a template's ``${...}`` or an f-string's ``{...}`` (``${'fs'}``, ``f"{'j'}s"``,
+# ``f'{("j")!s}s'``) and the ``String.raw`` tag, which returns its template unchanged. A name
+# built from anything else (``chr(106)``, a variable, ``'De'.concat('no')``) is still out of
+# reach (module docstring).
+_STRING_RAW_TAG = re.compile(r"\bString\s*\.\s*raw\s*(?=`)")
+# A one-line literal (a backslash pair may cross a line). A template is read only while it
+# holds no ``${``.
+_ONE_LITERAL = (
+    r"(?:'(?:[^'\\\n\r]|\\[\s\S])*'"
+    r"|\"(?:[^\"\\\n\r]|\\[\s\S])*\""
+    r"|`(?:[^`\\$\n\r]|\\[\s\S]|\$(?!\{))*`)"
+)
+# A chain's opening quote, with any Python prefix. No code puts a string right after a
+# word, a backslash, ``)``, ``]``, ``}``, ``/`` or another quote, so a quote there (``it's``,
+# ``${user}'s``, the ``'`` in ``/'/``) starts no chain.
+_LITERAL_START = r"(?:(?<![\w\\])[rRuUbBfFtT]{1,2}(?=['\"])|(?<![\w\\)\]}/'\"`]))"
+# Whitespace and Python ``#`` comments between pieces; a comment ends at its line end, so a
+# run of ``#`` splits one way only.
+_PIECE_GAP = r"(?:\s|#[^\n\r]*[\n\r])*"
+# Two or more pieces: each later one after the gap, an optional ``+`` and any number of
+# ``(``, each with any number of ``)`` after it. The search tries every quote in turn, so a
+# stray quote (``don't`` in a comment, ``'`` in a regex literal or a template) cannot shift
+# which quotes pair up.
+_LITERAL_CHAIN = re.compile(
+    _LITERAL_START
+    + _ONE_LITERAL
+    + r"(?:\s*\))*(?:"
+    + _PIECE_GAP
+    + r"(?:\+"
+    + _PIECE_GAP
+    + r")?(?:\(\s*)*[rRuUbBfFtT]{0,2}"
+    + _ONE_LITERAL
+    + r"(?:\s*\))*)+"
+)
+_CHAIN_PART = re.compile(
+    r"(?P<literal>[rRuUbBfFtT]{0,2}" + _ONE_LITERAL + r")|(?P<comment>#[^\n\r]*)|(?P<paren>[()])"
+)
+# A replacement field that holds only a literal, in parentheses or not.
+_FIELD_BODY = r"\s*(?:\(\s*)*(['\"`])([^'\"`\\{}\n\r]*)\1(?:\s*\))*\s*"
+_TEMPLATE_FIELD = re.compile(r"\$\{" + _FIELD_BODY + r"\}")
+_F_FIELD = re.compile(r"\{" + _FIELD_BODY + r"(?:!s\s*)?(?::s?\s*)?\}")
+# An f-string, its fields read as fields so the same quote may sit inside one (PEP 701).
+_F_FIELD_UNIT = r"\{\s*(?:\(\s*)*(?:'[^'\"\\{}\n\r]*'|\"[^'\"\\{}\n\r]*\")[^{}'\"\n\r]*\}"
+_F_STRING = re.compile(
+    r"(?<![\w\\])(?:[rR][fF]|[fF][rR]?)(?:'(?>"
+    + _F_FIELD_UNIT
+    + r"|[^'\\\n\r]|\\[\s\S])*'|\"(?>"
+    + _F_FIELD_UNIT
+    + r"|[^\"\\\n\r]|\\[\s\S])*\")"
+)
+# A receiver in parentheses, the last item of a comma list included (``(fs).readFileSync``,
+# ``(0, fs).readFileSync``, ``((fs))``), not a call's arguments: what a group must hold, once
+# the groups inside it have collapsed, to collapse to its last name.
+_PAREN = re.compile(r"[()]")
+_RECEIVER_FOLLOWS = re.compile(r"[ \t]*(?:\?\.|[.\[)])")
+_RECEIVER_CONTENT = re.compile(
+    r"(?:[^()\n\r]*,)?\s*([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*"
+)
+
+
+def _receivers_unwrapped(text: str) -> str:
+    """``text`` with each parenthesised receiver replaced by its name, read in one forward
+    pass over the parentheses: a group is checked once, when its ``)`` arrives, and a group
+    holding one that did not collapse is never joined, so the read is linear."""
+    pieces: list[str] = []
+    # per open group: where it starts in ``pieces``, whether it is no call's parenthesis
+    # and every group inside it collapsed
+    groups: list[list[Any]] = []
+    copied = 0
+    for paren in _PAREN.finditer(text):
+        at = paren.start()
+        pieces.append(text[copied:at])
+        copied = at + 1
+        if paren.group() == "(":
+            call = at > 0 and (text[at - 1].isalnum() or text[at - 1] in "_$)]")
+            pieces.append("(")
+            groups.append([len(pieces) - 1, not call])
+            continue
+        if not groups:
+            pieces.append(")")
+            continue
+        start, clean = groups.pop()
+        # Only a receiver: the group is followed by a member (``.``, ``?.``, ``[``) or by the
+        # ``)`` of a group around it, so ordinary Python (``isinstance(x, (str))``) stays as
+        # written and adds no reading.
+        follows = _RECEIVER_FOLLOWS.match(text, at + 1) is not None
+        found = (
+            _RECEIVER_CONTENT.fullmatch("".join(pieces[start + 1 :])) if clean and follows else None
+        )
+        if found is None:
+            pieces.append(")")
+            if groups:
+                groups[-1][1] = False
+            continue
+        del pieces[start:]
+        pieces.append(found.group(1))
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
+def _joined_chain(chain: re.Match[str]) -> str:
+    """One literal holding every piece's body, closed by the first piece's quote, then any
+    ``)`` the pieces closed beyond the ones they opened (a call's own parenthesis)."""
+    bodies: list[str] = []
+    first = ""
+    depth = 0
+    for part in _CHAIN_PART.finditer(chain.group()):
+        if part.lastgroup == "literal":
+            piece = part.group()
+            quote_at = len(piece) - len(piece.lstrip("rRuUbBfFtT"))
+            first = first or piece[: quote_at + 1]
+            bodies.append(piece[quote_at + 1 : -1])
+        elif part.lastgroup == "paren":
+            depth += 1 if part.group() == "(" else -1
+    return first + "".join(bodies) + first[-1] + ")" * max(0, -depth)
+
+
+def _f_fields(f_string: re.Match[str]) -> str:
+    return _F_FIELD.sub(r"\2", f_string.group())
+
+
+def _folded(text: str) -> str:
+    """``text`` with literal pieces joined into one literal (``'j' + "s"`` reads as
+    ``'js'``), before and after literal fields are inlined, and a receiver's parentheses
+    dropped; the text itself when nothing changes."""
+    if "'" in text or '"' in text or "`" in text:
+        text = _LITERAL_CHAIN.sub(_joined_chain, _STRING_RAW_TAG.sub("", text))
+        if "{" in text:
+            text = _F_STRING.sub(_f_fields, _TEMPLATE_FIELD.sub(r"\2", text))
+            text = _LITERAL_CHAIN.sub(_joined_chain, text)
+    return _receivers_unwrapped(text) if "(" in text else text
+
+
 def _readings(value: str) -> tuple[str, ...]:
     """The text as written, NFKC-folded, escape-decoded and with comments removed (and
-    backslash-newlines joined)."""
+    backslash-newlines joined), and each of those with its literal pieces joined."""
     texts: dict[str, None] = {}
     for base in (value, unicodedata.normalize("NFKC", value)):
         # A backslash-newline is joined both before comments are removed (a string that
@@ -810,6 +1350,9 @@ def _readings(value: str) -> tuple[str, ...]:
                     texts.setdefault(bare, None)
                     texts.setdefault(_LF_JOIN.sub("", bare), None)
                     texts.setdefault(_LINE_JOIN.sub("", bare), None)
+    # Each reading with its literal pieces joined (0.19.3), added beside it.
+    for text in list(texts):
+        texts.setdefault(_folded(text), None)
     return tuple(texts)
 
 
