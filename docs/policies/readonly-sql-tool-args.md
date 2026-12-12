@@ -89,7 +89,14 @@ text. The values are data a server binds as parameters and are not read, except 
 that is itself one of the configured statement or fragment fields, at any depth
 (`{"data": {"sql": "DROP TABLE users"}}` is refused): a tool may wrap its whole input in
 `data`. The alias rules do not apply inside a row, so a `stateFilter` column is data. A row
-field that holds text or a number is not a row and is not read.
+field that holds a number, or a list of values, is not a row and is not read.
+
+Text where a row belongs (since 0.19.1) is either one bound value or SQL a server splices in
+after `VALUES`. It is checked as a statement when it starts like one
+(`{"data": "DELETE FROM users"}` is refused, `{"data": "SELECT 1"}` passes) and refused when
+it stacks one after a `;` (`{"data": "1); DROP TABLE users; --"}`). Any other text is a value
+and passes, as every row-field string did before 0.19.1: `O'Brien`, `a; b`, a JSON object.
+Text that starts like a statement and cannot be read to its end is refused.
 
 ## Dialects
 
@@ -156,10 +163,22 @@ normalisation: lower case, every character but `a-z` and `0-9` dropped, so all t
   `where`, `clause`, `filter`, `condition`, `having` or `orderby` (`whereClause`,
   `stateFilter`, `filterCondition`, `orderBy`), or is `sort`, `sortby`, `orderby` or
   `groupby` (CVE-2026-77367's `sort`; `sort` is matched by equality, so `resort` is not).
-  `{"sort": "name ASC"}` passes; `{"sort": "name; DROP TABLE x--"}` does not.
+  `{"sort": "name ASC"}` passes; `{"sort": "name; DROP TABLE x--"}` does not. Since 0.19.1
+  also a sort direction (`sortOrder`, `sortDirection`, `sortDir`, `orderDirection`,
+  `orderDir`), `predicate`, `criteria`, `restriction`, `sqlFragment`, `sqlExpr`, and one of
+  `where`, `filter`, `condition`, `having`, `orderby`, `sortby`, `groupby` or `sort` followed
+  by `sql`, `expr`, `fragment`, `predicate` or `raw` (`whereSql`, `havingSql`, `whereExpr`,
+  Laravel's `whereRaw`).
 - **Statement**: the normalised name equals a configured statement field's, or is
-  `sqlquery`, `sqlstatement`, `rawsql` or `querytext`. There is no suffix rule:
-  `searchQuery` ends with `query` and holds plain text, so it is not read.
+  `sqlquery`, `sqlstatement`, `rawsql` or `querytext`, and since 0.19.1 `rawquery`
+  (Android's), `nativequery` (JPA's), `rawstatement`, `sqltext`, `sqlstring`, `sqlcode`,
+  `sqlscript`, `dml` or `ddl`, or ends with `sql` after a prefix (`customSql`, `tsql`) and
+  not with a product name (`mysql`, `postgresql`, `mssql`, `nosql`, `cloudsql`, `azuresql`).
+  `sql` alone is never an alias, so `statement_fields` still replaces it. There is no
+  `query` suffix rule: `searchQuery` ends with `query` and holds plain text, so it is not
+  read. Generic names (`expression`, `queryString`, `command`, `script`, `body`, `note`) are
+  not read either: configure `statement_fields` or `fragment_fields` for a server that splices
+  one.
 - **Identifier and row**: equality with a configured name only (`tableName`,
   `TABLE_NAME` and `table-name` are `table_name`; `columnName` is `column_name`).
 

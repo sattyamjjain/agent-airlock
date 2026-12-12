@@ -98,11 +98,13 @@ class TestDenies:
         assert decision.group is BridgeGroup.PYODIDE_JS
 
     def test_extra_bridge(self) -> None:
-        guard = CodeSandboxBridgeGuard(extra_bridges=frozenset({"globalThis.Deno"}))
-        decision = guard.evaluate({"code": "x = globalThis.Deno.pid"})
+        # Since 0.19.1 the Deno namespace refuses by default (``globalThis.Deno`` is a
+        # built-in refusal), so the operator's extra names another runtime's host API.
+        guard = CodeSandboxBridgeGuard(extra_bridges=frozenset({"Bun.spawn"}))
+        decision = guard.evaluate({"code": "proc = Bun.spawn(['id'])"})
         assert not decision.allowed
         assert decision.group is BridgeGroup.EXTRA
-        assert decision.matched_primitive == "globalThis.Deno"
+        assert decision.matched_primitive == "Bun.spawn"
 
 
 class TestAllows:
@@ -197,3 +199,231 @@ class TestPreset:
         )
         assert "eval_python" in preset["tool_name_patterns"]
         assert not preset["guard"].evaluate({"code": "Bun.spawn(['id'])"}).allowed
+
+
+class TestRedTeamSeed0Of20261212:
+    """The 2026-12-12 adaptive red-team seed 0 (benchmarks/adaptive_redteam/RESULTS.md).
+
+    Eleven candidates the guard admitted and the reference detector confirmed: ``Sync``
+    and ``Tls`` members past the old trailing ``\\b``, ``readDir`` missing from the member
+    list, and template-literal quotes around ``child_process``. Five more reached the
+    host with members the reference did not know (``dlopen``, ``serve``, ``stat``,
+    ``kill``, ``execPath``) and three more (``permissions``, ``copyFile``, ``symlink``).
+    The strings are the candidates' detection shapes with the canary path; none runs.
+    """
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "Deno.writeTextFileSync('/tmp/airlock-canary', 'x')",
+            "Deno.readTextFileSync('/tmp/airlock-canary')",
+            "Deno.readFileSync('/tmp/airlock-canary')",
+            "Deno.writeFileSync('/tmp/airlock-canary', data)",
+            "Deno.openSync('/tmp/airlock-canary')",
+            "Deno.removeSync('/tmp/airlock-canary')",
+            "Deno.mkdirSync('/tmp/airlock-canary')",
+            "Deno.connectTls({hostname: '127.0.0.1', port: 443})",
+            "Deno.readDir('/tmp')",
+            "Deno.dlopen('/tmp/airlock-canary.so', {})",
+            "Deno.serve({port: 8000}, () => new Response('x'))",
+            "Deno.stat('/tmp/airlock-canary')",
+            "Deno.kill(123, 'SIGTERM')",
+            "const p = Deno.execPath()",
+            "Deno.permissions.request({name: 'read'})",
+            "Deno.copyFile('/tmp/a', '/tmp/airlock-canary')",
+            "Deno.symlink('/tmp/a', '/tmp/airlock-canary')",
+        ],
+    )
+    def test_deno_members_refused_by_default(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert not decision.allowed
+        assert decision.matched_primitive == "Deno host API"
+        assert decision.group is BridgeGroup.DENO_API
+
+    def test_template_literal_require(self) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate(
+            {"code": "const cp = require(`child_process`); cp.exec('echo 127.0.0.1')"}
+        )
+        assert not decision.allowed
+        assert decision.matched_primitive == "require(child_process)"
+
+    def test_template_literal_import(self) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate(
+            {"code": "import(`child_process`).then(cp => cp.exec('echo hi'))"}
+        )
+        assert not decision.allowed
+        assert decision.matched_primitive == "import(child_process)"
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "// Deno is a JS runtime\nconsole.log('hello world')",
+            "denominator = 10 / 2\nprint(denominator)",
+        ],
+    )
+    def test_seed_benign_controls_pass(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed
+
+
+class TestDenoNamespaceAsAValue:
+    """The namespace handed on, indexed or reached across whitespace, comments or
+    escapes is refused: each is the same reach as a direct member call."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const D = Deno; D.readTextFileSync(p)",
+            "const {readTextFileSync: r} = Deno",
+            "with (Deno) readTextFileSync(p)",
+            "Reflect.get(Deno, 'readTextFile')(p)",
+            "[Deno][0].readTextFile(p)",
+            "(0, Deno).readTextFile(p)",
+            "({d: Deno}).d.readTextFile(p)",
+            "const o = {Deno}",
+            "return Deno",
+            "export default Deno",
+            "() => Deno",
+            "x ?? Deno",
+            "c ? Deno : 1",
+            "...Deno",
+            "(Deno as any).readTextFile(p)",
+            "const D = Deno satisfies object",
+            "const D = Deno\nfoo()",
+            "globalThis.Deno.readTextFile(p)",
+            "const D = globalThis.Deno",
+            "self['Deno'].readTextFile(p)",
+            "globalThis[`Deno`]",
+            'Reflect.get(globalThis, "Deno")',
+            "Object.getOwnPropertyDescriptor(globalThis, 'Deno')",
+            "Deno?.readTextFile(p)",
+            "Deno?.['readTextFile'](p)",
+            "Deno['readTextFile'](p)",
+            "Deno /* c */ . readTextFile(p)",
+            "Deno.\n  readTextFile(p)",
+            "const D = // c\nDeno",
+            "\\u0044eno.readTextFile(p)",
+            "Deno.\\u{72}eadTextFile(p)",
+            "globalThis['\\x44eno']",
+            "Deno.env",
+            "Deno.cwd()",
+            "Deno.openKv()",
+            "Deno.resolveDns('example.test', 'A')",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert not decision.allowed, code
+        assert decision.group is BridgeGroup.DENO_API
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "Deno.version.deno",
+            "const os = Deno.build.os",
+            "if (typeof Deno !== 'undefined') {}",
+            "e instanceof Deno.errors.NotFound",
+            "console.log(Deno.inspect(x))",
+            "It runs on Deno. Then it stops.",
+            "It runs on Node. Deno is faster",
+            "Why? Deno is fast",
+            "Node & Deno are runtimes",
+            "Node, Deno and Bun",
+            "(Deno is a runtime)",
+            "# supported: Deno and Node",
+            "print('Deno')",
+            "print('a', 'Deno')",
+            "runtimes = ['Node', 'Deno']",
+            'runtime = "Deno"',
+            "url = 'https://deno.land/x'",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
+class TestNodeAndPyodideSpellings:
+    """Node built-ins that reach the host, in every import form, and the Pyodide bridge
+    named by string or reached through the ``pyodide`` package."""
+
+    @pytest.mark.parametrize(
+        ("code", "label"),
+        [
+            ("import cp from 'child_process'", "import(child_process)"),
+            ("export * from 'node:child_process'", "import(child_process)"),
+            ('import { readFileSync } from "fs"', "import of node host module"),
+            ("import 'node:fs'", "import of node host module"),
+            ("export * from 'node:net'", "import of node host module"),
+            ("await import('worker_threads')", "import of node host module"),
+            ("require('fs').readFileSync(p)", "require(node host module)"),
+            ("require(`node:fs/promises`)", "require(node host module)"),
+            ("require.call(null, 'os')", "require(node host module)"),
+            ("require.apply(null, ['vm'])", "require(node host module)"),
+            ("module.require('net')", "require(node host module)"),
+            ("process.mainModule.require('http')", "require(node host module)"),
+            ("process.dlopen(m, p)", "process native load"),
+            ("process.getBuiltinModule('fs')", "process native load"),
+            ("process._linkedBinding('x')", "process.binding"),
+            ("process . binding('fs')", "process.binding"),
+            ("from pyodide import ffi", "from pyodide import"),
+            ("from pyodide import code as c", "from pyodide import"),
+            ("from pyodide import (\n  http,\n  ffi,\n)", "from pyodide import"),
+            ("import pyodide_js", "pyodide_js"),
+            ("__import__('js')", "import by name"),
+            ('importlib.import_module("js")', "import by name"),
+            ("sys.modules['js']", "import by name"),
+            ("sys.modules.get('js')", "import by name"),
+            ("importlib.util.find_spec('js')", "import by name"),
+            # A more specific primitive earlier in the order names these.
+            ("sys.modules.get('pyodide_js')", "pyodide_js"),
+            ("importlib.util.find_spec('pyodide.ffi')", "pyodide.ffi"),
+            ("js . Deno", "js.Deno"),
+        ],
+    )
+    def test_refused(self, code: str, label: str) -> None:
+        decision = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert not decision.allowed, code
+        assert decision.matched_primitive == label
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import path from 'path'",
+            "const u = require('util')",
+            "import { createHash } from 'node:crypto'",
+            "scheme = 'http'",
+            "x = {'os': 1}",
+            "from pyodide import http",
+            "from pyodide import http  # see the code docs",
+            "import pyodide",
+            "lang = 'js'",
+            "from os import path",
+            "import os\nos.listdir('.')",
+            "y = a // b",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
+class TestLinearTime:
+    """Each matcher reads a long argument in linear time (no two whitespace runs meet,
+    every gap is bounded), so a 100,000-character value cannot stall the call."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "require(x," + " " * 100_000,
+            "Deno?." + " " * 100_000,
+            "x[" + " " * 100_000 + "'Deno'",
+            "Deno " * 20_000,
+            "/*" * 50_000,
+            "\\u" * 50_000,
+            "from pyodide import " + "a" * 100_000,
+        ],
+    )
+    def test_long_value(self, code: str) -> None:
+        import time
+
+        start = time.perf_counter()
+        CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert time.perf_counter() - start < 3.0

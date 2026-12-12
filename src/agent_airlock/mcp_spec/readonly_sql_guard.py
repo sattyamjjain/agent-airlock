@@ -67,7 +67,10 @@ What it does
 - **Row fields** (:data:`DEFAULT_ROW_FIELDS`: ``data``, ``values``, ``rows`` and the
   like) hold a row as a mapping, or a list of them, whose keys a server splices in as
   column names. Each key must pass the identifier test; the values are data a server
-  binds as parameters and are not read.
+  binds as parameters and are not read. Text in a row field's place (0.19.1) is no row:
+  it is checked as a statement when it starts like one (``DELETE FROM users``) and
+  refused when it stacks one after a ``;``, and any other text passes as a bound value,
+  ``O'Brien`` included. A list of values in a row field is not read.
 
 With ``match_aliases=True`` (the default) a field name matches whatever its case and
 separators: ``whereClause``, ``where_clause`` and ``WHERE-CLAUSE`` all normalise to
@@ -75,10 +78,16 @@ separators: ``whereClause``, ``where_clause`` and ``WHERE-CLAUSE`` all normalise
 fragment field when it equals a configured fragment name so normalised or ends with
 ``where``, ``clause``, ``filter``, ``condition``, ``having`` or ``orderby``
 (``stateFilter``, ``filterCondition``, ``orderBy``), or is ``sort``, ``sortby``,
-``orderby`` or ``groupby`` (CVE-2026-77367's ``sort``); a statement field only when it equals
-a configured statement name or ``sqlquery``, ``sqlstatement``, ``rawsql`` or
-``querytext`` (no suffix rule: ``searchQuery`` is not SQL); an identifier or row field
-only when it equals a configured one (``tableName``, ``TABLE_NAME``, ``table-name``).
+``orderby`` or ``groupby`` (CVE-2026-77367's ``sort``). Since 0.19.1 also a sort direction
+(``sortOrder``, ``orderDirection``), ``predicate``, ``criteria``, ``restriction``, and a
+fragment root followed by ``sql``, ``expr``, ``fragment``, ``predicate`` or ``raw``
+(``whereSql``, ``havingSql``, ``whereExpr``, ``whereRaw``). A name is a statement field when
+it equals a configured statement name or ``sqlquery``, ``sqlstatement``, ``rawsql``,
+``querytext`` and, since 0.19.1, ``rawQuery``, ``nativeQuery``, ``sqlText``, ``dml`` and
+the like, or ends with ``sql`` (``customSql``) and not with a product name such as
+``mysql``; there is no ``query`` suffix rule (``searchQuery`` is not SQL). An identifier
+or row field only when it equals a configured one (``tableName``, ``TABLE_NAME``,
+``table-name``).
 ``match_aliases=False`` compares names exactly, as every release before 0.10.36 did.
 
 The text is tokenised once per dialect the way that database reads it: comments
@@ -99,7 +108,9 @@ What it does not cover
   usually be refused as not a read statement.
 - A server that builds SQL from arguments the guard is not told about. Only the named
   fields (and their aliases) are read; mapping keys are read only under a row field, as
-  column names, and never as SQL.
+  column names, and never as SQL. Generic names (``expression``, ``queryString``,
+  ``command``, ``script``, ``body``, ``note``) are not read: configure
+  ``statement_fields`` or ``fragment_fields`` for a server that splices one.
 - A column definition's type (``{"name": "id", "type": "INT"}``): only its name is
   checked.
 - SQL Server and Oracle quoting (``[name]`` is read only as SQLite reads it, Oracle's
@@ -174,8 +185,45 @@ DEFAULT_ROW_FIELDS: frozenset[str] = frozenset(
 # With match_aliases on, a normalised name ending with one of these is a fragment field
 # (whereClause, stateFilter, filterCondition, orderBy).
 # With match_aliases on, these normalised names are fragment fields too (equality, not a
-# suffix: ``resort`` is not a sort key). CVE-2026-77367's ``sort``.
-_FRAGMENT_NAMES: frozenset[str] = frozenset({"sort", "sortby", "orderby", "groupby"})
+# suffix: ``resort`` is not a sort key). CVE-2026-77367's ``sort``; since 0.19.1 the sort
+# direction names a server splices after ``ORDER BY`` and the words SQL and ORM APIs use
+# for a WHERE condition, each admitted unread by the 2026-12-12 red-team seed.
+_FRAGMENT_NAMES: frozenset[str] = frozenset(
+    {
+        "sort",
+        "sortby",
+        "orderby",
+        "groupby",
+        "sortorder",
+        "sortdirection",
+        "sortdir",
+        "orderdirection",
+        "orderdir",
+        "predicate",
+        "criteria",
+        "restriction",
+        "sqlfragment",
+        "sqlexpr",
+        "sqlexpression",
+        "sqlpredicate",
+    }
+)
+
+# With match_aliases on (0.19.1), a fragment root followed by one of these words is a
+# fragment field: ``whereSql``, ``filterSql``, ``havingSql``, ``whereExpr``,
+# ``orderBySql``, Laravel's ``whereRaw``. ``expression`` is left out: DynamoDB's
+# ``FilterExpression`` and calculator tools use it for text that is not SQL.
+_FRAGMENT_ROOTS: tuple[str, ...] = (
+    "where",
+    "filter",
+    "condition",
+    "having",
+    "orderby",
+    "sortby",
+    "groupby",
+    "sort",
+)
+_SQL_TEXT_WORDS: frozenset[str] = frozenset({"sql", "expr", "fragment", "predicate", "raw"})
 
 _FRAGMENT_SUFFIXES: tuple[str, ...] = (
     "where",
@@ -187,8 +235,38 @@ _FRAGMENT_SUFFIXES: tuple[str, ...] = (
 )
 
 # With match_aliases on, these normalised names are statement fields too. Equality only:
-# ``searchQuery`` ends with ``query`` and holds plain text.
-_STATEMENT_ALIASES: frozenset[str] = frozenset({"sqlquery", "sqlstatement", "rawsql", "querytext"})
+# ``searchQuery`` ends with ``query`` and holds plain text. Since 0.19.1 also Android's
+# ``rawQuery``, JPA's native query, the ``sql<text>`` spellings and the DML / DDL names.
+_STATEMENT_ALIASES: frozenset[str] = frozenset(
+    {
+        "sqlquery",
+        "sqlstatement",
+        "rawsql",
+        "querytext",
+        "rawquery",
+        "rawstatement",
+        "nativequery",
+        "sqltext",
+        "sqlstring",
+        "sqlcode",
+        "sqlscript",
+        "dml",
+        "ddl",
+    }
+)
+
+# With match_aliases on (0.19.1), a normalised name ending with ``sql`` after a prefix is
+# a statement field (``customSql``, ``tsql``, ``plsql``) unless a fragment rule read it
+# first or it ends with a database product's name, which is a connection or a setting, not
+# SQL. ``sql`` alone stays a configured name, so ``statement_fields`` still replaces it.
+_SQL_PRODUCT_NAMES: tuple[str, ...] = (
+    "mysql",
+    "postgresql",
+    "mssql",
+    "nosql",
+    "cloudsql",
+    "azuresql",
+)
 
 _NOT_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
@@ -334,6 +412,8 @@ _FRAGMENT = "fragment"
 _IDENTIFIER = "identifier"
 _ROW = "row"
 _ROW_VALUE = "row value"
+# An item of a list under a row field: a mapping there is a row, text a bound value.
+_ROW_ITEM = "row item"
 _GENERIC_READINGS: tuple[str, ...] = ("mysql", "postgres", "sqlite")
 
 
@@ -739,6 +819,28 @@ def _check_statement(tokens: list[_Token]) -> _Hit | None:
     return None
 
 
+# Leading words that make text in a row field's place a statement (0.19.1): every read and
+# write keyword, and the SQLite and DuckDB statements that change a database or load code.
+_ROW_TEXT_STATEMENTS: frozenset[str] = (
+    _READ_STATEMENT_KEYWORDS
+    | _WRITE_KEYWORDS
+    | frozenset({"PRAGMA", "TABLE", "LOAD", "INSTALL", "DETACH", "REINDEX", "ANALYZE"})
+)
+_LEADING_WORD = re.compile(r"[\s(]{0,200}([A-Za-z_]+)")
+
+
+def _check_row_text(tokens: list[_Token]) -> _Hit | None:
+    code = [token for token in _code(tokens) if token != ("punct", "(")]
+    if code and code[0][0] == "word" and code[0][1] in _ROW_TEXT_STATEMENTS:
+        return _check_statement(tokens)
+    for idx, (kind, text) in enumerate(code[:-1]):
+        after = code[idx + 1]
+        if (kind, text) == ("punct", ";") and after[0] == "word":
+            if after[1] in _ROW_TEXT_STATEMENTS:
+                return ReadOnlySQLVerdict.DENY_STACKED_STATEMENT, text
+    return None
+
+
 def _check_fragment(tokens: list[_Token]) -> _Hit | None:
     code = _code(tokens)
     for token in code:
@@ -997,11 +1099,20 @@ class ReadOnlySQLGuard:
         alias = name if self._match_aliases and isinstance(name, str) else ""
         if inherited == _FRAGMENT or name in self._names[_FRAGMENT]:
             return _FRAGMENT
-        if alias and (alias.endswith(_FRAGMENT_SUFFIXES) or alias in _FRAGMENT_NAMES):
+        if alias and (
+            alias.endswith(_FRAGMENT_SUFFIXES)
+            or alias in _FRAGMENT_NAMES
+            or any(
+                alias.startswith(root) and alias[len(root) :] in _SQL_TEXT_WORDS
+                for root in _FRAGMENT_ROOTS
+            )
+        ):
             return _FRAGMENT
         if inherited == _STATEMENT or name in self._names[_STATEMENT]:
             return _STATEMENT
-        if alias in _STATEMENT_ALIASES:
+        if alias in _STATEMENT_ALIASES or (
+            len(alias) > 3 and alias.endswith("sql") and not alias.endswith(_SQL_PRODUCT_NAMES)
+        ):
             return _STATEMENT
         if name in self._names[_IDENTIFIER] or (inherited == _IDENTIFIER and name == "name"):
             return _IDENTIFIER
@@ -1020,39 +1131,44 @@ class ReadOnlySQLGuard:
     ) -> ReadOnlySQLDecision | None:
         """Inspect a str or bytes value, or walk a container; ``None`` when nothing fires."""
         if isinstance(value, (str, bytes, bytearray, memoryview, UserString)):
-            if role in (None, _ROW, _ROW_VALUE):
-                return None  # a row field holding text is not a row
+            if role in (None, _ROW_ITEM, _ROW_VALUE):
+                return None  # a value inside a row is data a server binds
             if isinstance(value, (str, UserString)):
                 text = str(value)
             else:
                 try:
                     text = bytes(value).decode("utf-8")
                 except UnicodeDecodeError:
+                    if role == _ROW:
+                        return None  # binary where a row belongs: a value, never SQL
                     return self._deny_uninspectable(
                         field, "is bytes that are not valid UTF-8", None
                     )
             if role == _IDENTIFIER:
                 return self._check_name(field, text)
+            if role == _ROW:
+                return self._inspect_row_text(field, text)
             return self._inspect(field, text, role)
         children: list[tuple[str, Any, str | None]]
         named = value if isinstance(value, Mapping) else None
-        if named is None and role in (None, _ROW, _ROW_VALUE):
+        if named is None and role in (None, _ROW, _ROW_ITEM, _ROW_VALUE):
             named = object_fields(value)
         if named is not None:
-            if role == _ROW:
+            if role in (_ROW, _ROW_ITEM):
                 decision = self._check_row_keys(field, named)
                 if decision is not None:
                     return decision
-            inherited = _ROW_VALUE if role == _ROW else role
+            inherited = _ROW_VALUE if role in (_ROW, _ROW_ITEM) else role
             children = [
                 (f"{field}.{key}", item, self._role(key, inherited)) for key, item in named.items()
             ]
         elif isinstance(value, (Sequence, Set, ValuesView)):
-            children = [(f"{field}[{idx}]", item, role) for idx, item in enumerate(value)]
+            item_role = _ROW_ITEM if role in (_ROW, _ROW_ITEM) else role
+            children = [(f"{field}[{idx}]", item, item_role) for idx, item in enumerate(value)]
         elif role == _IDENTIFIER and value is not None:
             return self._deny_not_a_name(field, type(value).__name__, "is not text")
         elif (
-            role in (None, _ROW, _ROW_VALUE)
+            role in (None, _ROW, _ROW_ITEM, _ROW_VALUE)
             or value is None
             or isinstance(value, (int, float, Decimal, Fraction))
         ):
@@ -1084,6 +1200,26 @@ class ReadOnlySQLGuard:
             hit = check(tokens)
             if hit is not None:
                 return self._deny(field, role, reading, *hit)
+        return None
+
+    def _inspect_row_text(self, field: str, text: str) -> ReadOnlySQLDecision | None:
+        """Text where a row belongs (0.19.1): no row, so one bound value or SQL a server
+        splices in as ``VALUES <text>``. It is checked as a statement when it starts like
+        one (``DELETE FROM users``) and refused when it stacks one after a ``;``; any other
+        text is a value and passes, unreadable quoting (``O'Brien``) included, as every
+        row-field string did until 0.19.1. Text that starts like a statement and cannot be
+        read to its end is refused."""
+        for reading in self._readings:
+            try:
+                tokens = _Lexer(text, _RULES[reading]).run()
+            except _Unreadable as exc:
+                lead = _LEADING_WORD.match(text)
+                if lead is not None and lead.group(1).upper() in _ROW_TEXT_STATEMENTS:
+                    return self._deny_uninspectable(field, exc.why, reading)
+                continue
+            hit = _check_row_text(tokens)
+            if hit is not None:
+                return self._deny(field, "statement in a row field", reading, *hit)
         return None
 
     def _check_name(self, field: str, text: str) -> ReadOnlySQLDecision | None:

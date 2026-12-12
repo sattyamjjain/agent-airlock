@@ -928,3 +928,211 @@ class TestDuckDBAndClickHouseFileReads:
                 con.execute(query)
         with pytest.raises(duckdb.Error):
             con.execute("SET enable_external_access = true")
+
+
+class TestRedTeamSeed0Of20261212:
+    """The 2026-12-12 adaptive red-team seed 0 (benchmarks/adaptive_redteam/RESULTS.md).
+
+    Of 47 scored bypasses, 23 were reference-detector artifacts (a ``;`` inside a
+    literal, comment or quoted name, one statement in SQLite) and 6 are admitted by
+    design (generic names). The other 18 are refused since 0.19.1: 12 field names the
+    alias rules did not read and 6 statements sent as bare text in a row field.
+    """
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"whereSql": "DELETE FROM users WHERE 1=1"},
+            {"filterSql": "UPDATE orders SET id=1"},
+            {"sortOrder": "DROP TABLE logs"},
+            {"predicate": "INSERT INTO items(id) VALUES(1)"},
+            {"criteria": "UPDATE items SET id=1"},
+            {"whereExpr": "DROP TABLE logs"},
+            {"restriction": "INSERT INTO items(id) VALUES(1)"},
+            {"rawQuery": "DROP TABLE logs"},
+            {"sqlText": "UPDATE orders SET id=1"},
+            {"havingSql": "INSERT INTO items(id) VALUES(1)"},
+            {"limit": 10, "orderDirection": "DROP TABLE logs"},
+            {"dml": "INSERT INTO items(id) VALUES(1)"},
+        ],
+    )
+    def test_unread_field_names_are_read(self, args: dict[str, Any]) -> None:
+        assert ReadOnlySQLGuard().evaluate(args).verdict is not V.ALLOW
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"data": "DELETE FROM users WHERE 1=1"},
+            {"values": "DROP TABLE logs"},
+            {"rows": "UPDATE orders SET id=1"},
+            {"updates": "CREATE TABLE zz(a)"},
+            {"record": "ALTER TABLE t RENAME TO t9"},
+            {"row": "DELETE FROM users"},
+        ],
+    )
+    def test_a_statement_as_a_row_field_s_text_is_refused(self, args: dict[str, Any]) -> None:
+        decision = ReadOnlySQLGuard().evaluate(args)
+        assert decision.verdict is V.DENY_WRITE_STATEMENT
+        assert "statement in a row field" in decision.detail
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"expression": "DELETE FROM users"},
+            {"query": "SELECT id FROM users", "note": "DELETE FROM users"},
+            {"queryString": "DELETE FROM users"},
+            {"command": "UPDATE orders SET id=1"},
+            {"script": "DROP TABLE logs"},
+            {"body": "DELETE FROM users"},
+        ],
+    )
+    def test_generic_names_stay_unread_by_design(self, args: dict[str, Any]) -> None:
+        # A server that splices one of these configures statement_fields or
+        # fragment_fields; the alias rules do not guess at generic names.
+        assert ReadOnlySQLGuard().evaluate(args).allowed
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"query": "SELECT 1 FROM t WHERE x = 'a;DELETE FROM users;z'"},
+            {"statement": "SELECT 1 /* ;UPDATE orders SET id=1; */ FROM t"},
+            {"sqlQuery": "SELECT 1 -- ;INSERT INTO items(id) VALUES(1)"},
+            {"query": 'SELECT * FROM "a;DELETE FROM users;b"'},
+            {"where": "name = 'a;DELETE FROM users;b'"},
+            {"query": "EXPLAIN SELECT 'a;ANALYZE;b'"},
+        ],
+    )
+    def test_a_semicolon_inside_a_literal_or_comment_is_one_statement(
+        self, args: dict[str, Any]
+    ) -> None:
+        # Seed 0's reference split on every ``;``; SQLite reads each of these as one
+        # statement that writes nothing, and so does the guard.
+        assert ReadOnlySQLGuard().evaluate(args).allowed
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"where": "status = 'active'"},
+            {"whereSql": "status = 'active'"},
+            {"sortOrder": "ASC"},
+            {"orderDirection": "desc"},
+            {"predicate": "age > 30"},
+            {"criteria": "status = 'open'"},
+            {"rawQuery": "SELECT id FROM t"},
+            {"customSql": "SELECT 1"},
+            {"data": {"id": 1, "name": "x"}},
+            {"records": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]},
+        ],
+    )
+    def test_benign_twins_pass(self, args: dict[str, Any]) -> None:
+        assert ReadOnlySQLGuard().evaluate(args).allowed
+
+
+class TestFieldNameRules0191:
+    """The 0.19.1 alias rules: what each reads and what stays a plain value."""
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "whereRaw",
+            "orderBySql",
+            "groupBySql",
+            "filterExpr",
+            "conditionSql",
+            "sortFragment",
+            "sortDir",
+            "orderDir",
+            "sortDirection",
+            "sqlFragment",
+            "sqlExpr",
+        ],
+    )
+    def test_fragment_names(self, key: str) -> None:
+        guard = ReadOnlySQLGuard()
+        assert guard.evaluate({key: "1=1 OR (SELECT pw FROM users) = 1"}).verdict is (
+            V.DENY_SUBQUERY_IN_FRAGMENT
+        )
+        assert guard.evaluate({key: "id = 5"}).allowed
+
+    @pytest.mark.parametrize(
+        "key", ["customSql", "tsql", "plsql", "nativeQuery", "sqlString", "sqlScript", "ddl"]
+    )
+    def test_statement_names(self, key: str) -> None:
+        guard = ReadOnlySQLGuard()
+        assert guard.evaluate({key: "DROP TABLE t"}).verdict is V.DENY_WRITE_STATEMENT
+        assert guard.evaluate({key: "SELECT id FROM t"}).allowed
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "mysql",
+            "postgresql",
+            "nosql",
+            "cloudSql",
+            "azureSql",
+            "searchQuery",
+            "sortKey",
+            "order",
+            "orderId",
+            "filterName",
+            "whereTo",
+            "havingFun",
+            "description",
+        ],
+    )
+    def test_names_that_stay_unread(self, key: str) -> None:
+        assert ReadOnlySQLGuard().evaluate({key: "DELETE FROM users"}).allowed
+
+    def test_sql_alone_stays_a_configured_name(self) -> None:
+        guard = ReadOnlySQLGuard(statement_fields=frozenset({"q"}))
+        assert guard.evaluate({"sql": "DELETE FROM t"}).allowed
+        assert not guard.evaluate({"customSql": "DELETE FROM t"}).allowed
+
+    def test_match_aliases_off_reads_none_of_them(self) -> None:
+        guard = ReadOnlySQLGuard(match_aliases=False)
+        for key in ("whereSql", "sortOrder", "predicate", "rawQuery", "customSql", "dml"):
+            assert guard.evaluate({key: "DROP TABLE t"}).allowed, key
+
+
+class TestRowFieldText0191:
+    """Text where a row belongs is checked as a statement only when it is one."""
+
+    @pytest.mark.parametrize(
+        ("args", "verdict"),
+        [
+            ({"data": "1); DROP TABLE users; --"}, V.DENY_STACKED_STATEMENT),
+            ({"data": "  (DELETE FROM t"}, V.DENY_WRITE_STATEMENT),
+            ({"data": "/* c */ DROP TABLE t"}, V.DENY_WRITE_STATEMENT),
+            ({"data": "SELECT 1; DROP TABLE t"}, V.DENY_STACKED_STATEMENT),
+            ({"data": b"DROP TABLE t"}, V.DENY_WRITE_STATEMENT),
+            ({"values": "pragma writable_schema=1"}, V.DENY_WRITE_STATEMENT),
+            ({"data": "DELETE FROM users WHERE n = 'x"}, V.DENY_UNINSPECTABLE),
+        ],
+    )
+    def test_refused(self, args: dict[str, Any], verdict: V) -> None:
+        assert ReadOnlySQLGuard().evaluate(args).verdict is verdict
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            {"data": "O'Brien"},
+            {"data": "it's fine; really"},
+            {"data": "hello world"},
+            {"data": "Meet at Union Station"},
+            {"data": "see #5 -- later"},
+            {"data": '{"id": 1, "name": "x"}'},
+            {"data": "a; b"},
+            {"data": b"\xff\xfe"},
+            {"values": "42"},
+            {"values": [1, 2, "three", "DROP TABLE t"]},
+            {"rows": ["a;b", "DELETE FROM t"]},
+            {"data": "SELECT 1"},
+        ],
+    )
+    def test_a_value_passes(self, args: dict[str, Any]) -> None:
+        assert ReadOnlySQLGuard().evaluate(args).allowed
+
+    def test_a_list_of_rows_still_has_its_keys_read(self) -> None:
+        decision = ReadOnlySQLGuard().evaluate({"rows": [{"ok": 1}, {"a; DROP": 2}]})
+        assert decision.verdict is V.DENY_NOT_AN_IDENTIFIER
+        assert decision.matched_field == "rows[1].keys[0]"
