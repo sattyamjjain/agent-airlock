@@ -92,6 +92,7 @@ or for picking individual types.
 | `token_audience_mode` | `"off" \| "warn" \| "deny"` | `"warn"` | `warn` logs a wrong or missing audience and runs the call; `deny` refuses it |
 | `startup_hook_check` | `"off" \| "warn" \| "deny"` | `"warn"` (`"off"` before 0.10.36) | Walks the interpreter's executable `.pth` lines and `sitecustomize` / `usercustomize` once per process; hooks every install has (setuptools, virtualenv, an editable install, the interpreter's own) pass; `warn` logs each other hook and issues one `RuntimeWarning` per process, `deny` refuses every guarded call while one is not allowlisted |
 | `startup_hook_allowlist` | `dict[str, str]` | `{}` | `{file name: sha256}` of the startup hooks you know |
+| `startup_hook_import_owners` | `dict[str, str]` | `{}` | `{module: distribution}` over `EXPECTED_IMPORT_OWNERS` (1.1.0): the same walk reports an `anthropic`, `openai`, `mcp` or `agent_airlock` file another distribution's `RECORD` claims; name a fork to accept it, `""` to stop checking a module; another key raises `ValueError` |
 
 A mode outside `off` / `warn` / `deny`, an audience that is not a resource URI and an
 allowlist entry that is not a file name and a SHA-256 digest each raise `ValueError` when

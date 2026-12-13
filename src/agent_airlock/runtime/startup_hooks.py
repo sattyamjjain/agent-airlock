@@ -55,6 +55,22 @@ unknown hook. Scanning packages when they are installed is not this library's jo
 It reports a hook whether or not this interpreter's start-up ran it (``python -S``, a user
 site the interpreter does not load, a ``.pth`` file ``site`` skips because it is hidden):
 another interpreter on the same machine may run it. Allowlist what is yours.
+
+Since 1.1.0 the walk also reads who installed four imports an agent host trusts with its
+credentials (:data:`EXPECTED_IMPORT_OWNERS`: ``anthropic``, ``openai``, ``mcp`` and
+``agent_airlock``). A wheel can ship a directory with another project's import name:
+anthropic-utils 0.28.1 and 0.28.2 (MAL-2026-21797) put an ``anthropic`` package into
+site-packages, so ``import anthropic`` ran its code. Each module is located with
+:class:`importlib.machinery.PathFinder`, never imported, and every importable file of it is
+looked up in the walked directories' ``RECORD`` files. A file another distribution claims, or
+one a ``RECORD`` that cannot be read may claim, is a :attr:`StartupHookKind.SHADOWED_IMPORT`
+finding naming the owners; ``startup_hook_import_owners`` names a fork you accept or turns a
+module off. A file no ``RECORD`` names (an editable install, a file copied in by hand, a
+``.dist-info`` with no ``RECORD`` file, a file uv installed that the wheel's own ``RECORD``
+left out) has no owner and passes, and the packages the four import (httpx, pydantic) are not
+read. A module imported from a zip is a finding with an owner it cannot name. The file-name
+allowlist never drops one of these findings. Like the hooks, the imports are read once per
+process: a package installed after the first guarded call is not seen until a restart.
 """
 
 from __future__ import annotations
@@ -150,6 +166,22 @@ KNOWN_INCIDENT_HOOKS: Mapping[str, str] = MappingProxyType(
     }
 )
 
+#: The import names the walk reads ownership of (1.1.0), to the distribution expected to
+#: install them. ``AirlockConfig.startup_hook_import_owners`` overrides an entry per config:
+#: another distribution's name to accept a fork, ``""`` to stop checking it. No other name
+#: can be added: the walk is shared per process and reads only these.
+EXPECTED_IMPORT_OWNERS: Mapping[str, str] = MappingProxyType(
+    {
+        "anthropic": "anthropic",
+        "openai": "openai",
+        "mcp": "mcp",
+        "agent_airlock": "agent-airlock",
+    }
+)
+
+#: A distribution name as packaging's core metadata allows it, or ``""``.
+_DISTRIBUTION_NAME = re.compile(r"(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9._-]*[A-Za-z0-9])?")
+
 #: The executable line of a setuptools editable install's ``__editable__.*.pth``.
 _EDITABLE_LINE = re.compile(r"import (__editable___\w+_finder); \1\.install\(.*\)")
 
@@ -160,6 +192,9 @@ class StartupHookKind(str, Enum):
     PTH = "pth"
     SITECUSTOMIZE = "sitecustomize"
     USERCUSTOMIZE = "usercustomize"
+    #: An import in :data:`EXPECTED_IMPORT_OWNERS` whose files another distribution
+    #: installed (1.1.0). Not a hook ``site`` runs: the code runs when the program imports it.
+    SHADOWED_IMPORT = "shadowed_import"
 
 
 @dataclass(frozen=True)
@@ -170,12 +205,21 @@ class StartupHookFinding:
     found inside an archive); such a hook matches no allowlist entry. ``recognized`` names
     what a benign hook is (``"setuptools"``, ``"virtualenv"``, ``"editable install"``,
     ``"interpreter"``, and since 0.21.0 ``"coverage"``) and is empty for every other hook.
+
+    A :attr:`StartupHookKind.SHADOWED_IMPORT` record (1.1.0) names the ``module`` and, in
+    ``owners``, every distribution whose ``RECORD`` claims one of its files, sorted, ``""``
+    standing for a ``RECORD`` that could not be read; ``path`` is the file an import of it
+    loads first (the package's ``__init__.py``) and ``sha256`` that file's.
     """
 
     path: str
     kind: StartupHookKind
     sha256: str
     recognized: str = ""
+    owners: tuple[str, ...] = ()
+    module: str = ""
+    #: Why an owner is unknown (``""`` in ``owners``), for a shadowed import.
+    reason: str = ""
 
     @property
     def name(self) -> str:
@@ -183,17 +227,46 @@ class StartupHookFinding:
         return os.path.basename(self.path)
 
     @property
+    def label(self) -> str:
+        """How a warning or refusal names it: the file name, or for a shadowed import the
+        module and who installed it."""
+        if self.kind is not StartupHookKind.SHADOWED_IMPORT:
+            return self.name
+        named = ", ".join(owner for owner in self.owners if owner)
+        unknown = "" in self.owners
+        if named and unknown:
+            who = f"installed by {named} and an owner it cannot name: {self.reason}"
+        elif unknown:
+            who = f"its owner cannot be named: {self.reason}"
+        else:
+            who = f"installed by {named}"
+        return f"{self.module or self.name} ({who})"
+
+    @property
     def known_incident(self) -> str:
         """The advisory that documents a hook of this file name, or an empty string."""
+        if self.kind is StartupHookKind.SHADOWED_IMPORT:
+            return ""
         return KNOWN_INCIDENT_HOOKS.get(self.name, "")
 
-    def to_dict(self) -> dict[str, str]:
-        """The finding as JSON-ready fields; ``known_incident`` and ``recognized`` when set."""
-        fields = {"path": self.path, "kind": self.kind.value, "sha256": self.sha256}
+    def to_dict(self) -> dict[str, str | list[str]]:
+        """The finding as JSON-ready fields; ``known_incident``, ``recognized``, ``module``
+        and ``owners`` (a list) when set."""
+        fields: dict[str, str | list[str]] = {
+            "path": self.path,
+            "kind": self.kind.value,
+            "sha256": self.sha256,
+        }
         if self.known_incident:
             fields["known_incident"] = self.known_incident
         if self.recognized:
             fields["recognized"] = self.recognized
+        if self.module:
+            fields["module"] = self.module
+        if self.owners:
+            fields["owners"] = list(self.owners)
+        if self.reason:
+            fields["reason"] = self.reason
         return fields
 
 
@@ -204,7 +277,8 @@ class StartupHookReport:
     Attributes:
         findings: Hooks neither an allowlist entry covers nor the benign recogniser
             accepts: an unknown file name, or a known name whose content has another
-            SHA-256.
+            SHA-256; and since 1.1.0 each import another distribution installed
+            (:attr:`StartupHookKind.SHADOWED_IMPORT`).
         allowlisted: Hooks whose file name and SHA-256 both match an allowlist entry.
         scanned_dirs: The directories searched for ``.pth`` files, in walk order.
         benign: Hooks every Python install can have (setuptools, virtualenv, a setuptools
@@ -261,7 +335,56 @@ def normalize_allowlist(allowlist: Mapping[str, str] | None) -> dict[str, str]:
     return normalized
 
 
-def check_startup_hooks(allowlist: Mapping[str, str] | None = None) -> StartupHookReport:
+def normalize_import_owners(overrides: Mapping[str, str] | None) -> dict[str, str]:
+    """``overrides`` checked, as ``{module: distribution name or ""}`` (1.1.0).
+
+    Args:
+        overrides: Module name (a key of :data:`EXPECTED_IMPORT_OWNERS`) to the distribution
+            you accept as its owner, or ``""`` to stop checking that module.
+
+    Returns:
+        A new dict of the overrides alone; an empty one for ``None``. The check merges them
+        over :data:`EXPECTED_IMPORT_OWNERS`.
+
+    Raises:
+        ValueError: For a module the walk does not read, or a value that is not a
+            distribution name or ``""``: neither could ever apply.
+    """
+    if overrides is None:
+        return {}
+    if not isinstance(overrides, Mapping):
+        raise ValueError(
+            "startup_hook_import_owners maps module names to distribution names; "
+            f"got a {type(overrides).__name__}"
+        )
+    checked: dict[str, str] = {}
+    for module, owner in overrides.items():
+        if module not in EXPECTED_IMPORT_OWNERS:
+            raise ValueError(
+                f"startup_hook_import_owners key {module!r} is not a module the startup check "
+                f"reads; it reads {', '.join(sorted(EXPECTED_IMPORT_OWNERS))}"
+            )
+        # Exactly "" stops the check; anything else must be a name as written, so a stray
+        # space can never switch a module off.
+        if not isinstance(owner, str) or not _DISTRIBUTION_NAME.fullmatch(owner):
+            raise ValueError(
+                f"startup_hook_import_owners[{module!r}] must be a distribution name, or '' "
+                f"to stop checking it; got {owner!r}"
+            )
+        checked[module] = owner
+    return checked
+
+
+def _merged_owners(overrides: Mapping[str, str] | None) -> dict[str, str]:
+    """:data:`EXPECTED_IMPORT_OWNERS` with ``overrides`` (see
+    :func:`normalize_import_owners`) applied: the owner each module is judged against."""
+    return {**EXPECTED_IMPORT_OWNERS, **normalize_import_owners(overrides)}
+
+
+def check_startup_hooks(
+    allowlist: Mapping[str, str] | None = None,
+    import_owners: Mapping[str, str] | None = None,
+) -> StartupHookReport:
     """Walk the interpreter's site directories now and report its startup hooks.
 
     Every call walks again. ``@Airlock`` does not call this: it walks once per process,
@@ -270,17 +393,21 @@ def check_startup_hooks(allowlist: Mapping[str, str] | None = None) -> StartupHo
     Args:
         allowlist: ``{file name: sha256}`` of the hooks you know (see
             :func:`normalize_allowlist`).
+        import_owners: ``{module: distribution or ""}`` over
+            :data:`EXPECTED_IMPORT_OWNERS` (1.1.0, see :func:`normalize_import_owners`).
 
     Returns:
         A :class:`StartupHookReport`; ``report.clean`` is True when every hook found is
-        allowlisted or benign.
+        allowlisted or benign and no checked import has another owner.
 
     Raises:
-        ValueError: For an allowlist entry that could never match.
+        ValueError: For an allowlist entry that could never match, or an owner override
+            that could never apply.
     """
     allowed = normalize_allowlist(allowlist)
+    owners = _merged_owners(import_owners)
     hooks, scanned = _walk()
-    return _split(hooks, scanned, allowed)
+    return _split(hooks, scanned, allowed, owners)
 
 
 def _walk() -> tuple[tuple[StartupHookFinding, ...], tuple[str, ...]]:
@@ -296,7 +423,22 @@ def _walk() -> tuple[tuple[StartupHookFinding, ...], tuple[str, ...]]:
         hook = _customize_hook(name, kind)
         if hook is not None:
             hooks.append(hook)
-    return _recognize(tuple(hooks), directories), tuple(directories)
+    try:
+        imports = _import_targets()
+    except Exception as error:
+        # Where the checked imports go cannot be told: each may have any owner (1.1.0).
+        logger.warning("airlock_startup_import_unreadable", error=type(error).__name__)
+        imports = tuple(
+            _ImportTarget(
+                module,
+                module,
+                "",
+                frozenset(),
+                unread=f"where it is imported from could not be read ({type(error).__name__})",
+            )
+            for module in EXPECTED_IMPORT_OWNERS
+        )
+    return _recognize(tuple(hooks), directories, imports), tuple(directories)
 
 
 def _directories() -> list[str]:
@@ -415,16 +557,29 @@ class _Candidate:
 
 @dataclass(frozen=True)
 class _Distribution:
-    """An installed distribution, as far as recognising a hook needs it."""
+    """An installed distribution, as far as recognising a hook needs it.
+
+    ``listed`` is False only for a ``.dist-info`` with no ``RECORD`` file at all (1.1.0): it
+    may own anything, so no benign kind accepts it, but it names nothing, so an import's
+    owners leave it out.
+    """
 
     name: str
     editable: bool
+    listed: bool = True
+    #: Why the owner has no name (1.1.0): a file list that could not be read, or a
+    #: ``.dist-info`` whose name and ``METADATA`` disagree. Empty for a named owner.
+    why: str = ""
 
 
 def _recognize(
-    hooks: tuple[StartupHookFinding, ...], directories: list[str]
+    hooks: tuple[StartupHookFinding, ...],
+    directories: list[str],
+    imports: tuple[_ImportTarget, ...] = (),
 ) -> tuple[StartupHookFinding, ...]:
-    """``hooks`` with ``recognized`` set on each one the benign recogniser accepts."""
+    """``hooks`` with ``recognized`` set on each one the benign recogniser accepts, then
+    one :attr:`StartupHookKind.SHADOWED_IMPORT` record per import in ``imports`` (1.1.0).
+    One pass over the file lists serves both."""
     candidates: dict[str, _Candidate] = {}
     for hook in hooks:
         try:
@@ -434,16 +589,27 @@ def _recognize(
             candidate = None
         if candidate is not None:
             candidates[hook.path] = candidate
-    if not candidates:
-        return hooks
+    files = frozenset().union(*(candidate.files for candidate in candidates.values()))
+    named = frozenset().union(*(target.files for target in imports))
+    if not files and not named:
+        return hooks + tuple(_import_record(target, {}) for target in imports)
+    # The RECORD of a package sits in the directory that holds it, which the hook walk may
+    # not cover (the working directory, read as ``""``): read that directory too.
+    homes = [home for target in imports for home in target.homes]
+    extra = _with_homes(directories, homes)[len(directories) :]
     try:
         claims = _claimants(
-            frozenset().union(*(candidate.files for candidate in candidates.values())),
+            files,
             directories,
+            names=[target.module for target in imports if target.files],
+            named=named,
+            homes=extra,
         )
-    except Exception:
-        # Who installed them cannot be read, so none is recognised: all stay findings.
-        return hooks
+    except Exception as error:
+        # Who installed them cannot be read, so none is recognised: all stay findings, and
+        # every import may have any owner.
+        logger.warning("airlock_startup_file_lists_unreadable", error=type(error).__name__)
+        return hooks + tuple(_import_record(target, None) for target in imports)
     recognized: list[StartupHookFinding] = []
     for hook in hooks:
         candidate = candidates.get(hook.path)
@@ -455,12 +621,28 @@ def _recognize(
             ):
                 hook = dataclasses.replace(hook, recognized=candidate.label)
         recognized.append(hook)
+    recognized.extend(_import_record(target, claims) for target in imports)
     return tuple(recognized)
+
+
+def _with_homes(directories: list[str], homes: list[str]) -> list[str]:
+    """``directories`` then each of ``homes`` not already among them, once each."""
+    seen = {_key(directory) for directory in directories}
+    merged = list(directories)
+    for home in homes:
+        try:
+            key = _key(home)
+        except (OSError, ValueError):
+            continue
+        if home and key not in seen and os.path.isdir(home):
+            seen.add(key)
+            merged.append(home)
+    return merged
 
 
 def _candidate(hook: StartupHookFinding) -> _Candidate | None:
     """The benign kind ``hook`` matches by content and place, or None."""
-    if not hook.sha256:
+    if not hook.sha256 or hook.kind is StartupHookKind.SHADOWED_IMPORT:
         return None
     if hook.kind is StartupHookKind.PTH:
         return _pth_candidate(hook.path)
@@ -597,6 +779,84 @@ def _key(path: str) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+#: Links one key follows before handing the path to ``realpath`` (Linux's own limit).
+_LINK_HOPS = 40
+
+
+class _Keys:
+    """:func:`_key` for the files of the checked imports, each directory resolved once
+    (1.1.0).
+
+    ``realpath(head/tail)`` is ``realpath(head)/tail`` whenever ``realpath(head)/tail`` is
+    no symbolic link, so a file costs at most one ``lstat`` there, not a ``realpath``, and
+    a file link is followed through the same cache. A path that already is one of
+    ``known`` (``_key``s, compared exactly) needs no ``lstat``: a resolved path is no link.
+    A ``.`` or ``..`` part, a link it cannot read or too many links are handed to
+    ``realpath`` itself, and on Windows every path is (junctions and 8.3 names are aliases
+    ``islink`` does not report). Only the import check uses it: a file-list row that may
+    name a benign hook's file is keyed with :func:`_key`, as before 1.1.0.
+    """
+
+    def __init__(self, known: frozenset[str] = frozenset()) -> None:
+        self._directories: dict[str, str] = {}
+        self._known = known
+
+    def resolved(self, directory: str) -> str:
+        """``realpath(directory)``, built on its parent's. Iterative, so a row thousands of
+        components deep cannot exhaust the stack."""
+        if os.name == "nt":
+            return os.path.realpath(directory)
+        chain: list[tuple[str, str, str]] = []
+        current = directory
+        while current not in self._directories:
+            head, tail = os.path.split(current)
+            if not head or head == current:
+                self._directories[current] = os.path.realpath(current)
+                break
+            chain.append((current, head, tail))
+            current = head
+        for path, head, tail in reversed(chain):
+            if tail in ("", ".", ".."):
+                found = os.path.realpath(path)
+            else:
+                candidate = os.path.join(self._directories[head], tail)
+                found = os.path.realpath(candidate) if os.path.islink(candidate) else candidate
+            self._directories[path] = found
+        return self._directories[directory]
+
+    def __call__(self, path: str, *, link: bool | None = None) -> str:
+        """``path``'s key; ``link`` says whether it is a symbolic link when the caller
+        already knows (a directory entry), so no ``lstat`` is made.
+
+        Raises:
+            ValueError: ``path`` holds a NUL, as :func:`os.path.realpath` raises: a file
+                list naming one is unreadable, never a row that names nothing.
+        """
+        if "\x00" in path:
+            raise ValueError("embedded null byte in a listed path")
+        if os.name == "nt":
+            return _key(path)
+        original = path
+        for _ in range(_LINK_HOPS):
+            head, tail = os.path.split(path)
+            if not head or tail in ("", ".", ".."):
+                return _key(original)
+            candidate = os.path.join(self.resolved(head), tail)
+            key = os.path.normcase(candidate)
+            if key in self._known:
+                return key
+            if not (link if link is not None else os.path.islink(candidate)):
+                return key
+            # A file link (uv's --link-mode=symlink makes every file one): follow its
+            # target as realpath would, through the same directory cache.
+            try:
+                target = os.readlink(candidate)
+            except OSError:
+                return _key(original)
+            path, link = os.path.join(os.path.dirname(candidate), target), None
+        return _key(original)  # realpath settles a long chain or a loop its own way
+
+
 def _only(*names: str) -> Callable[[list[_Distribution]], bool]:
     def owners_ok(owners: list[_Distribution]) -> bool:
         return all(owner.name in names for owner in owners)
@@ -612,26 +872,63 @@ def _all_editable(owners: list[_Distribution]) -> bool:
     return all(owner.editable for owner in owners)
 
 
-def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, list[_Distribution]]:
-    """Each of ``files`` to the installed distributions whose file list names it.
+def _claimants(
+    files: frozenset[str],
+    directories: Iterable[str],
+    names: Iterable[str] = (),
+    named: frozenset[str] = frozenset(),
+    homes: Iterable[str] = (),
+) -> dict[str, list[_Distribution]]:
+    """Each of ``files`` and ``named`` to the installed distributions whose file list names
+    it.
 
     Reads every ``*.dist-info/RECORD`` and ``*.egg-info/installed-files.txt`` in the walked
     directories. A file pip installed is in its distribution's list; a file no list names
-    was written some other way (virtualenv, a system package, by hand).
+    was written some other way (virtualenv, a system package, by hand). A row is read when
+    it holds a token: the first part of a ``files`` path below its directory, or one of
+    ``names`` for the ``named`` files (1.1.0: an import's module name, since a file of a
+    package reached through links resolves outside every walked directory, and its
+    basename as a token made every row of every list a candidate). ``homes`` are the
+    directories an import sits in that the walk does not cover (the working directory):
+    their lists are read for the ``named`` files only, so a list there can never claim a
+    benign hook's file for the owner that hook needs.
     """
-    claims: dict[str, list[_Distribution]] = {path: [] for path in files}
+    every = files | named
+    claims: dict[str, list[_Distribution]] = {path: [] for path in every}
     # Matched whatever the case (0.21.0): macOS and Windows open `Coverage/__init__.py` as
     # `coverage/__init__.py`, and a RECORD may spell it either way. Two files that differ
     # only by case (a case-sensitive file system) both take the claim.
     folded: dict[str, list[str]] = {}
-    for path in files:
+    for path in every:
         folded.setdefault(path.casefold(), []).append(path)
     directories = list(directories)
-    tokens = _record_tokens(files, directories)
-    for directory in directories:
+    tokens = _Tokens(
+        _record_tokens(files, directories),
+        names,
+        {os.path.basename(path) for path in named},
+    )
+    key_of = _Keys(every)
+    # Owners that may claim any file (a list that cannot be read, a dist-info with no
+    # RECORD), each added to every file's owners once, at the end (1.1.0: appending one per
+    # list to thousands of import files was quadratic).
+    blanket: list[_Distribution] = []
+
+    def mark(owner: _Distribution) -> None:
+        if not any(owner is held for held in blanket):
+            blanket.append(owner)
+
+    walked = len(directories)
+    for index, directory in enumerate([*directories, *homes]):
+        home_only = index >= walked
         try:
             entries = os.listdir(directory)
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # gone since the walk began: no list in it
+        except OSError as error:
+            # 1.1.0: a directory that cannot be listed may hold a list naming any of these
+            # files, and the import system can still load from it.
+            _log_unreadable_list(directory, error)
+            mark(_UNREADABLE)
             continue
         for entry in entries:
             meta = os.path.join(directory, entry)
@@ -643,16 +940,24 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
                 continue
             try:
                 text = _read_regular(listing).decode("utf-8", "replace")
-            except OSError:
+            except OSError as error:
                 # A RECORD pip always writes, or a list that is there, that cannot be read
                 # (0.21.0: a mode-000 file, a dangling link) could claim any of these files.
-                # An egg-info with no file list is common and claims nothing.
-                if required or os.path.lexists(listing):
-                    for owners in claims.values():
-                        owners.append(_UNREADABLE)
+                # An egg-info with no file list is common and claims nothing. A dist-info
+                # with no RECORD at all (1.1.0) still keeps every hook unrecognised, but
+                # names no import's owner. Only "no such file" means absent (and a
+                # distutils .egg-info that is a file, not a directory, lists nothing): a
+                # directory that cannot be entered hides a list that may be there.
+                present = os.path.lexists(listing) or not isinstance(
+                    error, FileNotFoundError | NotADirectoryError
+                )
+                if present:
+                    _log_unreadable_list(listing, error)
+                    mark(_UNREADABLE)
+                elif required:
+                    mark(_NO_FILE_LIST)
                 continue
-            lowered = text.casefold()
-            if not any(token in lowered for token in tokens):
+            if not tokens or not tokens.in_text(text.casefold()):
                 continue
             try:
                 # The whole RECORD (0.21.0): a quoted file name that holds a line break
@@ -662,21 +967,94 @@ def _claimants(files: frozenset[str], directories: Iterable[str]) -> dict[str, l
                     if entry.endswith(".dist-info")
                     else text.splitlines()
                 )
-                paths = [p for p in listed_paths if any(t in p.casefold() for t in tokens)]
-                keys = [_key(os.path.join(base, listed.strip())) for listed in paths]
-            except (csv.Error, ValueError, OSError):
+                keys = []
+                for listed in listed_paths:
+                    line = listed.casefold()
+                    if not home_only and tokens.loose(line):
+                        # A row that may name a benign hook's file: keyed exactly as
+                        # before 1.1.0, so recognition never widens.
+                        keys.append(_key(os.path.join(base, listed.strip())))
+                    elif tokens.named(line):
+                        keys.append(key_of(os.path.join(base, listed.strip())))
+            except (csv.Error, ValueError, OSError) as error:
                 # A list that names one of these files but cannot be read (a NUL byte, an
                 # undecodable row) could claim any of them, so each gets an owner no benign
                 # kind accepts.
-                for owners in claims.values():
-                    owners.append(_UNREADABLE)
+                _log_unreadable_list(listing, error)
+                mark(_UNREADABLE)
                 continue
             owner: _Distribution | None = None
             for key in keys:
                 for claimed in folded.get(key.casefold(), ()):
                     owner = owner or _distribution(entry, meta)
                     claims[claimed].append(owner)
+    if blanket:
+        for owners in claims.values():
+            owners.extend(blanket)
     return claims
+
+
+class _Tokens:
+    """What a file list's text, then each of its lines, must hold to name a file (1.1.0).
+
+    ``tokens`` match anywhere, as they always have. ``names`` (an import's module names)
+    match only as a whole path part: after the start of a line, a separator, a quote or a
+    space, and before a separator, a ``.``, a quote, a space or the end. As a bare substring
+    ``mcp`` is in many a RECORD's base64 hashes, and each such list would be parsed row by
+    row. A whole list is first tested with plain substring searches (fast): a name followed
+    by a separator or a ``.``, which base64url never holds.
+    """
+
+    def __init__(
+        self, tokens: Iterable[str], names: Iterable[str], basenames: Iterable[str] = ()
+    ) -> None:
+        self._loose = tuple(sorted({token.casefold() for token in tokens}))
+        self._basenames = frozenset(name.casefold() for name in basenames)
+        whole = sorted({name.casefold() for name in names}, key=len, reverse=True)
+        self._hints = tuple(name + mark for name in whole for mark in ("/", "\\", "."))
+        self._whole = (
+            re.compile(
+                r"(?:^|[/\\\"\s])(?:" + "|".join(map(re.escape, whole)) + r")(?=[/\\.\"\s]|$)"
+            ).search
+            if whole
+            else None
+        )
+
+    def __bool__(self) -> bool:
+        return bool(self._loose or self._hints)
+
+    def in_text(self, text: str) -> bool:
+        """Whether a case-folded file list may name one of the files."""
+        return any(token in text for token in self._loose) or any(
+            hint in text for hint in self._hints
+        )
+
+    def in_line(self, line: str) -> bool:
+        """Whether one case-folded line of a file list may name one of the files."""
+        return self.loose(line) or self.named(line)
+
+    def loose(self, line: str) -> bool:
+        """Whether the line holds a benign hook's token (keyed with :func:`_key`)."""
+        return any(token in line for token in self._loose)
+
+    def named(self, line: str) -> bool:
+        """Whether the line may name an import's file: the module name as a whole path
+        part, and a file name one of the import's files has (no filesystem call, so a list
+        of crafted rows costs no ``lstat``; only a link could claim a file under another
+        name, and pip makes none)."""
+        if self._whole is None or self._whole(line) is None:
+            return False
+        if "\x00" in line:
+            return True  # keyed, so it raises: the list is unreadable, never silent
+        base = re.split(r"[/\\]", line.strip().strip('"'))[-1]
+        return base in self._basenames
+
+
+def _log_unreadable_list(path: str, error: BaseException) -> None:
+    """Name a file list (or a directory of them) that could not be read (1.1.0): it may
+    claim any checked file, so every one gets an owner that cannot be named, and the
+    finding's reason cannot say which list."""
+    logger.warning("airlock_startup_file_list_unreadable", path=path, error=type(error).__name__)
 
 
 def _record_tokens(files: frozenset[str], directories: list[str]) -> frozenset[str]:
@@ -692,12 +1070,317 @@ def _record_tokens(files: frozenset[str], directories: list[str]) -> frozenset[s
     tokens: set[str] = set()
     for path in files:
         home = next((root for root in walked if path.startswith(root + os.sep)), None)
-        relative = os.path.relpath(path, home) if home else os.path.basename(path)
+        # Both are _key()s, so the path below its home is the text after it (1.1.0: no
+        # relpath per file, now that an import adds thousands).
+        relative = path[len(home) + 1 :] if home else os.path.basename(path)
         tokens.add(relative.replace(os.sep, "/").split("/", 1)[0].casefold())
     return frozenset(tokens)
 
 
-_UNREADABLE = _Distribution(name="", editable=False)
+_UNREADABLE = _Distribution(
+    name="", editable=False, why="a file list that may name its files could not be read"
+)
+_UNNAMED = _Distribution(
+    name="", editable=False, why="a .dist-info whose name and METADATA disagree claims its files"
+)
+_NO_FILE_LIST = _Distribution(name="", editable=False, listed=False)
+
+
+# --- imports another distribution installed (1.1.0) --------------------------------------
+
+
+@dataclass(frozen=True)
+class _ImportTarget:
+    """Where an import in :data:`EXPECTED_IMPORT_OWNERS` resolves, found without running it.
+
+    ``files`` are every importable file of the package (or the module file), as
+    :func:`_key` keys them; ``unread`` says why where it resolves, or what it holds, could
+    not be read, so any distribution may own it.
+    """
+
+    module: str
+    path: str
+    sha256: str
+    files: frozenset[str]
+    #: Why some of it could not be read, so any owner may have put files there; empty
+    #: when it was read whole.
+    unread: str = ""
+    #: The directories that hold it, where its distributions' file lists sit.
+    homes: tuple[str, ...] = ()
+
+
+#: File endings the import system loads: source, bytecode and extension modules.
+_IMPORTABLE_ENDINGS = tuple(
+    dict.fromkeys(
+        suffix.casefold()
+        for suffix in (*importlib.machinery.all_suffixes(), ".py", ".pyc", ".so", ".pyd")
+    )
+)
+
+
+def _import_path() -> list[str]:
+    """The entries an ``import`` searches, as :class:`importlib.machinery.PathFinder` reads
+    them, ``""`` as the working directory it stands for. ``tests/conftest.py`` leaves out the
+    test interpreter's own directories."""
+    entries = [os.fspath(entry) for entry in sys.path if isinstance(entry, (str, os.PathLike))]
+    try:
+        here = os.getcwd()
+    except OSError:
+        return [entry for entry in entries if entry]
+    return [entry or here for entry in entries]
+
+
+def _import_targets() -> tuple[_ImportTarget, ...]:
+    """Each module of :data:`EXPECTED_IMPORT_OWNERS` where an ``import`` would get it, never
+    imported: the module already in ``sys.modules`` (what ``import`` returns), what the
+    import system's finders (``sys.meta_path``) resolve, and what :class:`PathFinder`
+    resolves on the import path, each distinct place once. A module none of them finds is
+    not installed here and is left out; one that exists only in memory (no file, no
+    package path) has no file a distribution could own and is left out too."""
+    entries = _import_path()
+    targets: list[_ImportTarget] = []
+    for module in EXPECTED_IMPORT_OWNERS:
+        found: dict[tuple[str, ...], _ImportTarget] = {}
+        asked: set[tuple[object, str]] = set()
+        for locate in (_loaded_spec, _finder_spec, _path_spec):
+            try:
+                spec = locate(module, entries)
+                if spec is not None:
+                    # Each place once: the same package found three ways is walked once.
+                    where = (spec.origin, repr(spec.submodule_search_locations))
+                    if where in asked:
+                        continue
+                    asked.add(where)
+                target = None if spec is None else _import_target(module, spec)
+            except Exception as error:
+                # A finder that raises cannot say where the import goes: any owner.
+                logger.warning(
+                    "airlock_startup_import_unreadable",
+                    module=module,
+                    error=type(error).__name__,
+                )
+                target = _ImportTarget(
+                    module,
+                    module,
+                    "",
+                    frozenset(),
+                    unread=f"finding it raised {type(error).__name__}",
+                )
+            if target is not None:
+                found.setdefault((target.path, *sorted(target.homes)), target)
+        targets.extend(found.values())
+    return tuple(targets)
+
+
+def _loaded_spec(module: str, _: list[str]) -> importlib.machinery.ModuleSpec | None:
+    """Where the module ``sys.modules`` already holds came from, or None."""
+    loaded = sys.modules.get(module)
+    if loaded is None:
+        return None  # not imported, or blocked (an import of it raises)
+    try:
+        # Read past any __getattribute__: importlib.util.LazyLoader runs the module's code
+        # on the first attribute read, and this walk never runs it.
+        attributes = object.__getattribute__(loaded, "__dict__")
+    except AttributeError:
+        return None  # an object with no attributes of its own: no file to own
+    spec = attributes.get("__spec__")
+    if isinstance(spec, importlib.machinery.ModuleSpec) and (
+        spec.origin or spec.submodule_search_locations
+    ):
+        return spec
+    origin = attributes.get("__file__")
+    path = attributes.get("__path__")
+    if origin is None and not path:
+        return None  # made in memory: no file to own
+    built = importlib.machinery.ModuleSpec(module, None)
+    built.origin = origin  # _import_target refuses a location that is not a path
+    if isinstance(path, str | bytes):
+        # Iterating it would walk from "/": refused, so the module is unread.
+        raise TypeError("a loaded module's __path__ is not a list of paths")
+    if path:
+        built.submodule_search_locations = list(path)
+    return built
+
+
+def _finder_spec(module: str, _: list[str]) -> importlib.machinery.ModuleSpec | None:
+    """What the import system's finders resolve when the module is not imported yet."""
+    if module in sys.modules:
+        return None  # the loaded module is what an import returns
+    return importlib.util.find_spec(module)
+
+
+def _path_spec(module: str, entries: list[str]) -> importlib.machinery.ModuleSpec | None:
+    return importlib.machinery.PathFinder.find_spec(module, entries)
+
+
+def _import_target(module: str, spec: importlib.machinery.ModuleSpec) -> _ImportTarget | None:
+    locations = spec.submodule_search_locations
+    if (spec.origin is not None and not isinstance(spec.origin, str)) or (
+        locations is not None
+        and (
+            isinstance(locations, str | bytes)  # iterating one would walk from "/"
+            or not all(isinstance(entry, str) for entry in locations)
+        )
+    ):
+        # A finder that answered with a location of another type: no file walk reads it.
+        return _ImportTarget(
+            module, module, "", frozenset(), unread="a finder gave a location that is not a path"
+        )
+    origin = spec.origin if spec.origin and os.path.isfile(spec.origin) else None
+    if spec.submodule_search_locations is None:
+        if origin is not None:
+            home = os.path.dirname(origin)
+            return _ImportTarget(
+                module,
+                origin,
+                _file_sha256(origin),
+                frozenset({_key(origin), *_module_bytecode(origin)}),
+                homes=(home,),
+            )
+        if spec.origin in (None, "built-in", "frozen"):
+            return None  # no file a distribution could install
+        # A module from somewhere no file walk reaches (a zip): any owner.
+        return _ImportTarget(
+            module,
+            spec.origin,
+            "",
+            frozenset(),
+            unread="it is imported from a zip or another place no file walk reads",
+        )
+    # A package: an ``__init__`` file, or a namespace package's directories.
+    roots = [os.path.dirname(origin)] if origin else list(spec.submodule_search_locations)
+    if not roots:
+        return None
+    files, unread = _importable_files(roots)
+    path = origin or roots[0]
+    homes = tuple(dict.fromkeys(os.path.dirname(os.path.abspath(root)) for root in roots))
+    return _ImportTarget(module, path, _file_sha256(path), frozenset(files), unread, homes)
+
+
+def _module_bytecode(origin: str) -> list[str]:
+    """The bytecode an import of the single-file module ``origin`` may load instead of it:
+    its ``__pycache__`` entries for any interpreter tag, and the cache path this interpreter
+    uses (under ``sys.pycache_prefix`` when that is set)."""
+    directory, name = os.path.split(origin)
+    stem = name.rsplit(".", 1)[0].casefold()
+    found: list[str] = []
+    try:
+        cached = importlib.util.cache_from_source(origin)
+    except (NotImplementedError, ValueError):
+        cached = None
+    if cached and os.path.lexists(cached):
+        found.append(_key(cached))
+    try:
+        with os.scandir(os.path.join(directory, "__pycache__")) as entries:
+            found.extend(
+                _key(entry.path)
+                for entry in entries
+                if entry.name.casefold().startswith(stem + ".")
+                and entry.name.casefold().endswith(_IMPORTABLE_ENDINGS)
+            )
+    except OSError:
+        pass  # no __pycache__ beside it
+    return found
+
+
+def _importable_files(roots: list[str]) -> tuple[set[str], str]:
+    """Every file under ``roots`` the import system could load, as :func:`_key` keys
+    them, and why some of it could not be read (empty when all of it was).
+
+    ``__pycache__`` is walked too: an unchecked-hash ``.pyc`` there (PEP 552) is loaded
+    without its source being compared, so a distribution that ships one in another's
+    package runs its own code. A link to a directory inside the package is followed, each
+    real directory once, since an import follows it too; a link out of it is not walked and
+    makes the package unread.
+    """
+    files: set[str] = set()
+    unread = ""
+    key_of = _Keys()
+    seen: set[str] = set()
+    prefixed = bool(getattr(sys, "pycache_prefix", None))
+    try:
+        homes = [_key(root) for root in roots]
+    except (OSError, ValueError):
+        return files, "a directory in it could not be resolved"
+    pending = list(roots)
+    while pending:
+        directory = pending.pop()
+        try:
+            real = os.path.normcase(key_of.resolved(directory))
+            if real in seen:
+                continue
+            seen.add(real)
+            with os.scandir(directory) as entries:
+                listed = list(entries)
+        except (OSError, ValueError):
+            unread = "a directory in it could not be listed"  # it may hold anything
+            continue
+        for entry in listed:
+            try:
+                if entry.is_dir():  # an import follows a link, so the walk does too
+                    if entry.is_symlink() and not _inside(
+                        os.path.normcase(key_of.resolved(entry.path)), homes
+                    ):
+                        # A link out of the package (pip never makes one): not walked,
+                        # since it may reach anywhere, so any owner.
+                        unread = "a link in it leads out of the package"
+                    elif entry.is_symlink():
+                        pending.append(key_of.resolved(entry.path))  # not a chain of aliases
+                    else:
+                        pending.append(entry.path)
+                elif entry.name.casefold().endswith(_IMPORTABLE_ENDINGS):
+                    files.add(key_of(entry.path, link=entry.is_symlink()))
+                    if prefixed and entry.name.casefold().endswith(".py"):
+                        # Bytecode under sys.pycache_prefix, which an import loads instead.
+                        cached = importlib.util.cache_from_source(entry.path)
+                        if os.path.lexists(cached):
+                            files.add(_key(cached))
+            except (OSError, ValueError):
+                unread = "an entry in it could not be read"
+    return files, unread
+
+
+def _inside(path: str, homes: list[str]) -> bool:
+    return any(path == home or path.startswith(home.rstrip(os.sep) + os.sep) for home in homes)
+
+
+def _file_sha256(path: str) -> str:
+    """A file's SHA-256, or ``""`` for a directory or a file that cannot be read."""
+    try:
+        return hashlib.sha256(_read_regular(path)).hexdigest()
+    except OSError:
+        return ""
+
+
+def _import_record(
+    target: _ImportTarget, claims: Mapping[str, list[_Distribution]] | None
+) -> StartupHookFinding:
+    """The :attr:`StartupHookKind.SHADOWED_IMPORT` record of ``target``: every distribution
+    whose file list claims one of its files, ``""`` for a list that could not be read.
+    ``claims`` is None when no file list could be read."""
+    owners: set[str] = set()
+    why: list[str] = []
+    if claims is None:
+        owners.add("")
+        why.append("the installed distributions' file lists could not be read")
+    else:
+        for path in target.files:
+            for owner in claims.get(path, ()):
+                if owner.listed:
+                    owners.add(owner.name)
+                    if owner.why:
+                        why.append(owner.why)
+    if target.unread:
+        owners.add("")
+        why.append(target.unread)
+    return StartupHookFinding(
+        path=target.path,
+        kind=StartupHookKind.SHADOWED_IMPORT,
+        sha256=target.sha256,
+        owners=tuple(sorted(owners)),
+        module=target.module,
+        reason="; ".join(dict.fromkeys(why)),
+    )
 
 
 def _read_regular(path: str, limit: int = -1) -> bytes:
@@ -748,11 +1431,12 @@ def _distribution(entry: str, meta: str) -> _Distribution:
     if entry.endswith(".dist-info"):
         stated = _metadata_name(os.path.join(meta, "METADATA"))
         if stem.count("-") != 1 or stated != name:
-            return _UNREADABLE
+            return _UNNAMED
     editable = False
     try:
-        with open(os.path.join(meta, "direct_url.json"), encoding="utf-8") as handle:
-            direct = json.load(handle)
+        # Read like every other metadata file (1.1.0): a FIFO here once blocked the walk,
+        # which now reads the four SDKs' own dist-infos on every walk.
+        direct = json.loads(_read_regular(os.path.join(meta, "direct_url.json"), 65536))
         editable = (
             isinstance(direct, dict)
             and isinstance(direct.get("dir_info"), dict)
@@ -767,11 +1451,17 @@ def _split(
     hooks: tuple[StartupHookFinding, ...],
     scanned: tuple[str, ...],
     allowed: Mapping[str, str],
+    owners_expected: Mapping[str, str] = EXPECTED_IMPORT_OWNERS,
 ) -> StartupHookReport:
     findings: list[StartupHookFinding] = []
     allowlisted: list[StartupHookFinding] = []
     benign: list[StartupHookFinding] = []
     for hook in hooks:
+        if hook.kind is StartupHookKind.SHADOWED_IMPORT:
+            # Judged by owner alone (1.1.0): no file-name allowlist entry drops one.
+            if _shadowed(hook, owners_expected.get(hook.module, "")):
+                findings.append(hook)
+            continue
         if hook.sha256 and allowed.get(hook.name) == hook.sha256:
             allowlisted.append(hook)
         elif hook.recognized:
@@ -786,6 +1476,16 @@ def _split(
     )
 
 
+def _shadowed(record: StartupHookFinding, expected: str) -> bool:
+    """Whether an import record is a finding: a distribution other than ``expected`` claims
+    one of its files, or a file list that could not be read may. ``expected == ""`` means
+    the module is not checked; a record with no owner at all is no finding."""
+    if not expected:
+        return False
+    wanted = _normalized_name(expected)
+    return any(not owner or _normalized_name(owner) != wanted for owner in record.owners)
+
+
 # The walk @Airlock reads, done once per process on the first call admitted with the check
 # on, the hooks already logged, so each is logged once and not on every call, and whether
 # this process has issued its one RuntimeWarning.
@@ -795,14 +1495,18 @@ _announced: set[tuple[str, str]] = set()
 _warned = False
 
 
-def process_startup_hook_report(allowlist: Mapping[str, str] | None = None) -> StartupHookReport:
+def process_startup_hook_report(
+    allowlist: Mapping[str, str] | None = None,
+    import_owners: Mapping[str, str] | None = None,
+) -> StartupHookReport:
     """This process's report: the walk runs the first time it is asked for, then never again.
 
-    Each caller's allowlist is applied to the one walk, so two configs with different
-    allowlists share it.
+    Each caller's allowlist and import owners (1.1.0) are applied to the one walk, so two
+    configs with different settings share it.
     """
     global _process_walk
     allowed = normalize_allowlist(allowlist)
+    owners = _merged_owners(import_owners)
     walked = False
     with _process_lock:
         if _process_walk is None:
@@ -818,7 +1522,11 @@ def process_startup_hook_report(allowlist: Mapping[str, str] | None = None) -> S
                     kind=hook.kind.value,
                     recognized=hook.recognized,
                 )
-    return _split(hooks, scanned, allowed)
+            elif hook.kind is StartupHookKind.SHADOWED_IMPORT and not hook.owners:
+                # No file list names its files (an editable install, a file copied in by
+                # hand, a .dist-info with no RECORD): the owner check has nothing to read.
+                logger.debug("airlock_startup_import_unowned", module=hook.module, path=hook.path)
+    return _split(hooks, scanned, allowed, owners)
 
 
 def announce_startup_hook_findings(report: StartupHookReport, *, mode: str) -> None:
@@ -841,13 +1549,26 @@ def announce_startup_hook_findings(report: StartupHookReport, *, mode: str) -> N
         if warn:
             _warned = True
     for finding in fresh:
-        fields: dict[str, str] = {
+        fields: dict[str, str | list[str]] = {
             "path": finding.path,
             "kind": finding.kind.value,
             "sha256": finding.sha256,
             "mode": mode,
             "hint": "remove the hook, or add its file name and sha256 to startup_hook_allowlist",
         }
+        if finding.kind is StartupHookKind.SHADOWED_IMPORT:
+            fields["module"] = finding.module
+            fields["owners"] = list(finding.owners)
+            if finding.reason:
+                fields["reason"] = finding.reason
+            fields["hint"] = (
+                "find what the reason names: an owner that cannot be named is never accepted "
+                "by startup_hook_import_owners, and mapping the module to '' stops checking it"
+                if "" in finding.owners
+                else "uninstall the distribution that installed files into this package and "
+                "reinstall the expected one, or name the owner you accept in "
+                "startup_hook_import_owners"
+            )
         if finding.known_incident:
             fields["known_incident"] = finding.known_incident
             logger.error("airlock_startup_hook_found", **fields)
@@ -858,18 +1579,40 @@ def announce_startup_hook_findings(report: StartupHookReport, *, mode: str) -> N
 
 
 def _warning_text(findings: list[StartupHookFinding]) -> str:
-    names = ", ".join(
-        f"{finding.name} (known malicious: {finding.known_incident})"
-        if finding.known_incident
-        else finding.name
-        for finding in findings
-    )
-    return (
-        f"agent-airlock: this Python interpreter ran startup hooks no allowlist covers before "
-        f"your program started: {names}. They already ran; Airlock cannot undo them. Remove "
-        "them, or add each file name and sha256 to AirlockConfig.startup_hook_allowlist "
-        "(startup_hook_check='off' turns the check off)."
-    )
+    hooks = [f for f in findings if f.kind is not StartupHookKind.SHADOWED_IMPORT]
+    imports = [f for f in findings if f.kind is StartupHookKind.SHADOWED_IMPORT]
+    parts: list[str] = []
+    if hooks:
+        names = ", ".join(
+            f"{finding.name} (known malicious: {finding.known_incident})"
+            if finding.known_incident
+            else finding.name
+            for finding in hooks
+        )
+        parts.append(
+            f"agent-airlock: this Python interpreter ran startup hooks no allowlist covers "
+            f"before your program started: {names}. They already ran; Airlock cannot undo "
+            "them. Remove them, or add each file name and sha256 to "
+            "AirlockConfig.startup_hook_allowlist (startup_hook_check='off' turns the check "
+            "off)."
+        )
+    if imports:
+        names = ", ".join(finding.label for finding in imports)
+        lead = "agent-airlock: this" if not hooks else "This"
+        remedy = (
+            "An owner it cannot name is never accepted by "
+            "AirlockConfig.startup_hook_import_owners: fix what the reason names (the "
+            "airlock_startup_file_list_unreadable log names an unreadable file list), or map "
+            "the module to '' to stop checking it."
+            if any("" in finding.owners for finding in imports)
+            else "Uninstall the other distribution and reinstall the expected one, or name "
+            "the owner you accept in AirlockConfig.startup_hook_import_owners."
+        )
+        parts.append(
+            f"{lead} Python interpreter imports packages another distribution installed: "
+            f"{names}. Code it loaded may already have run. {remedy}"
+        )
+    return " ".join(parts)
 
 
 def _reset_process_state() -> None:
@@ -883,6 +1626,7 @@ def _reset_process_state() -> None:
 
 __all__ = [
     "COVERAGE_PTH_LINES",
+    "EXPECTED_IMPORT_OWNERS",
     "KNOWN_INCIDENT_HOOKS",
     "SETUPTOOLS_DISTUTILS_PRECEDENCE_LINES",
     "StartupHookFinding",
@@ -891,5 +1635,6 @@ __all__ = [
     "announce_startup_hook_findings",
     "check_startup_hooks",
     "normalize_allowlist",
+    "normalize_import_owners",
     "process_startup_hook_report",
 ]

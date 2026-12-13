@@ -348,6 +348,22 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `.dist-info` named `NAME-VERSION` whose `METADATA` agrees (`_distribution`), its
      `RECORD` read whole and case-folded;
      a finding named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
+     Since 1.1.0 the same walk locates `EXPECTED_IMPORT_OWNERS` (`anthropic`, `openai`,
+     `mcp`, `agent_airlock`) with `PathFinder` (`_import_targets`, never importing them),
+     keys every importable file and reads its claimants in the one `_claimants` pass; a
+     claimant other than the expected owner (`startup_hook_import_owners` overrides, `""`
+     stops a module; another key raises) or an unreadable list is a `SHADOWED_IMPORT`
+     finding (MAL-2026-21797), judged in `_split` by owner only, never dropped by the
+     allowlist. A `.dist-info` with no `RECORD` (`_NO_FILE_LIST`) names no owner there but
+     still keeps a hook unrecognised. `_Keys` resolves each directory once (one `lstat` per
+     file, a file link followed through the same cache, iteratively) and must raise on a
+     NUL, as `realpath` does, or an unreadable list claims nothing; its known-path shortcut
+     is exact, never case-folded. An import's files are matched by module name as a whole
+     path part (`_Tokens`: a bare `mcp` is in base64 hashes), not by their resolved
+     basenames, and its home directory's `RECORD`s are read (`_with_homes`). `__pycache__`
+     is walked; a directory link out of the package makes it unread. uv copies only a
+     wheel's own `RECORD` rows, so an unlisted file is not seen (documented).
+     `tests/conftest.py` replaces `_import_path` too.
      Both modes log each finding once and issue one `RuntimeWarning` per process, raised from
      the first guarded call under `-W error` (under `deny` that call raises instead of
      returning its refusal); `deny` refuses every call guarded by a config that sets it while

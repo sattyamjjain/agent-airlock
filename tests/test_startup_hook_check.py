@@ -262,9 +262,16 @@ class TestCustomizeModules:
 
         monkeypatch.setattr(hooks_module.importlib.util, "find_spec", broken)
 
-        kinds = {f.kind for f in check_startup_hooks().findings}
+        findings = check_startup_hooks().findings
+        kinds = {f.kind for f in findings}
 
-        assert kinds == {StartupHookKind.SITECUSTOMIZE, StartupHookKind.USERCUSTOMIZE}
+        # 1.1.0: the same finder cannot say where each checked import goes either.
+        assert kinds == {
+            StartupHookKind.SITECUSTOMIZE,
+            StartupHookKind.USERCUSTOMIZE,
+            StartupHookKind.SHADOWED_IMPORT,
+        }
+        assert {f.owners for f in findings if f.kind is StartupHookKind.SHADOWED_IMPORT} == {("",)}
 
 
 class TestAllowlist:
@@ -305,9 +312,10 @@ class TestAllowlist:
         monkeypatch.setattr(hooks_module.importlib.util, "find_spec", broken)
 
         report = check_startup_hooks({"sitecustomize": "0" * 64, "usercustomize": "0" * 64})
+        hooks = [f for f in report.findings if f.kind is not StartupHookKind.SHADOWED_IMPORT]
 
-        assert len(report.findings) == 2
-        assert {f.sha256 for f in report.findings} == {""}
+        assert len(hooks) == 2
+        assert {f.sha256 for f in hooks} == {""}
         assert report.allowlisted == ()
 
     @pytest.mark.parametrize(
@@ -1467,3 +1475,1129 @@ class TestTheCoverageHookOnTheCallPath:
 
         assert result["block_reason"] == BlockReason.STARTUP_HOOK.value
         assert ran == []
+
+
+# --- 1.1.0: an SDK import another distribution installed (MAL-2026-21797) -----------------
+#
+# anthropic-utils 0.28.1 and 0.28.2 (https://osv.dev/vulnerability/MAL-2026-21797, OSV
+# 2026-12-12) install a package directory named ``anthropic`` into site-packages, so
+# ``import anthropic`` runs its code. The walk reads which distribution's RECORD claims the
+# files of anthropic, openai, mcp and agent_airlock. The packages here are placeholders in
+# the ``interp`` site directory; their ``__init__.py`` raises if anything imports it.
+
+SHADOWED = StartupHookKind.SHADOWED_IMPORT
+RAISES_ON_IMPORT = 'raise RuntimeError("PLACEHOLDER: the startup check imported this")\n'
+
+
+def _package(interp: _Interpreter, name: str, *files: str) -> Path:
+    """A placeholder package ``name`` in the site directory with ``__init__.py`` and
+    ``files``; returns its ``__init__.py``."""
+    root = interp.site / name
+    root.mkdir()
+    for file in ("__init__.py", *files):
+        (root / file).write_text(RAISES_ON_IMPORT, encoding="utf-8")
+    importlib.invalidate_caches()
+    return root / "__init__.py"
+
+
+def _shadowed(report: StartupHookReport) -> list[Any]:
+    return [finding for finding in report.findings if finding.kind is SHADOWED]
+
+
+@pytest.fixture
+def no_sdk_imported(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever this test process imported under these names, the walk must import none."""
+    for name in ("anthropic", "openai", "mcp"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImports:
+    def test_the_expected_owner_alone_is_no_finding(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic", "_client.py")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py", "anthropic/_client.py")
+
+        report = check_startup_hooks()
+
+        assert report.clean
+        assert _shadowed(report) == []
+
+    def test_a_second_owner_is_a_finding_naming_both(self, interp: _Interpreter) -> None:
+        init = _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.module == "anthropic"
+        assert finding.owners == ("anthropic", "anthropic-utils")
+        assert finding.path == str(init)
+        assert finding.sha256 == _sha256(init)
+        assert finding.to_dict() == {
+            "path": str(init),
+            "kind": "shadowed_import",
+            "sha256": _sha256(init),
+            "module": "anthropic",
+            "owners": ["anthropic", "anthropic-utils"],
+        }
+        assert finding.label == "anthropic (installed by anthropic, anthropic-utils)"
+
+    def test_another_owner_alone_is_a_finding(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("anthropic-utils",)
+
+    def test_a_submodule_another_distribution_claims_is_a_finding(
+        self, interp: _Interpreter
+    ) -> None:
+        _package(interp, "anthropic", "_client.py")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py", "anthropic/_client.py")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/_client.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("anthropic", "anthropic-utils")
+
+    def test_an_extension_module_another_distribution_claims_is_a_finding(
+        self, interp: _Interpreter
+    ) -> None:
+        _package(interp, "openai")
+        (interp.site / "openai" / "_native.cpython-312-darwin.so").write_bytes(b"PLACEHOLDER")
+        _record(interp.site, "openai-3.68.0", "openai/__init__.py")
+        _record(interp.site, "placeholder_wheel-1.0", "openai/_native.cpython-312-darwin.so")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.module, finding.owners) == ("openai", ("openai", "placeholder-wheel"))
+
+    def test_a_single_module_file_is_read_too(self, interp: _Interpreter) -> None:
+        module = interp.write("mcp.py", RAISES_ON_IMPORT)
+        _record(interp.site, "placeholder_wheel-1.0", "mcp.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.module, finding.path, finding.owners) == (
+            "mcp",
+            str(module),
+            ("placeholder-wheel",),
+        )
+
+    def test_a_namespace_package_is_read_too(self, interp: _Interpreter) -> None:
+        root = interp.site / "mcp"
+        root.mkdir()
+        (root / "types.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        importlib.invalidate_caches()
+        _record(interp.site, "placeholder_wheel-1.0", "mcp/types.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.module, finding.owners, finding.sha256) == (
+            "mcp",
+            ("placeholder-wheel",),
+            "",
+        )
+
+    def test_agent_airlock_is_expected_from_agent_airlock(self, interp: _Interpreter) -> None:
+        _package(interp, "agent_airlock")
+        _record(interp.site, "agent_airlock-1.1.0", "agent_airlock/__init__.py")
+        assert _shadowed(check_startup_hooks()) == []
+
+        _record(interp.site, "agent_airlock_plus-0.1", "agent_airlock/__init__.py")
+        [finding] = _shadowed(check_startup_hooks())
+        assert finding.owners == ("agent-airlock", "agent-airlock-plus")
+
+    def test_a_file_no_record_names_has_no_owner_and_no_finding(self, interp: _Interpreter) -> None:
+        # Documented scope: a file copied in by hand, or an editable install, has no owner.
+        _package(interp, "anthropic")
+        _record(interp.site, "placeholder_wheel-1.0", "placeholder_wheel/__init__.py")
+
+        report = check_startup_hooks()
+
+        assert report.clean
+        assert _shadowed(report) == []
+
+    def test_a_dist_info_with_no_record_file_names_no_owner(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        (interp.site / "placeholder_wheel-1.0.dist-info").mkdir()
+
+        assert _shadowed(check_startup_hooks()) == []
+
+    def test_a_record_that_names_it_but_cannot_be_read_is_an_unknown_owner(
+        self, interp: _Interpreter
+    ) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        meta = interp.site / "placeholder_wheel-1.0.dist-info"
+        meta.mkdir()
+        (meta / "RECORD").write_bytes(b'"anthropic/__init__.py\x00,sha256=PLACEHOLDER,1\n')
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("", "anthropic")
+        assert finding.reason == "a file list that may name its files could not be read"
+        assert finding.label == (
+            "anthropic (installed by anthropic and an owner it cannot name: a file list that "
+            "may name its files could not be read)"
+        )
+
+    def test_a_failure_reading_owners_makes_every_import_a_finding(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+
+        def broken(*_: Any) -> Any:
+            raise OSError("PLACEHOLDER")
+
+        monkeypatch.setattr(hooks_module, "_claimants", broken)
+
+        [finding] = _shadowed(check_startup_hooks())
+        assert finding.owners == ("",)
+
+    def test_a_finder_that_raises_is_an_unknown_owner(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken(name: str, path: Any = None, target: Any = None) -> Any:
+            if name == "openai":
+                raise OSError("PLACEHOLDER")
+            return None
+
+        monkeypatch.setattr(importlib.machinery.PathFinder, "find_spec", broken)
+
+        [finding] = _shadowed(check_startup_hooks())
+        assert (finding.module, finding.owners) == ("openai", ("",))
+
+    def test_an_owner_override_accepts_a_fork(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        assert check_startup_hooks(import_owners={"anthropic": "anthropic-utils"}).clean
+        assert check_startup_hooks(import_owners={"anthropic": "Anthropic_Utils"}).clean
+
+    def test_an_override_does_not_accept_the_owner_it_replaced(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        report = check_startup_hooks(import_owners={"anthropic": "anthropic-utils"})
+
+        assert [f.owners for f in _shadowed(report)] == [("anthropic", "anthropic-utils")]
+
+    def test_an_empty_owner_stops_checking_the_module(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        assert check_startup_hooks(import_owners={"anthropic": ""}).clean
+        config = AirlockConfig(startup_hook_import_owners={"anthropic": ""})
+        assert config.startup_hook_import_owners == {"anthropic": ""}
+
+    @pytest.mark.parametrize(
+        ("owners", "message"),
+        [
+            ({"requests": "requests"}, "not a module the startup check reads"),
+            ({"anthropic": 3}, "must be a distribution name"),
+            ({"anthropic": "not a name"}, "must be a distribution name"),
+            ({"anthropic": "-leading"}, "must be a distribution name"),
+        ],
+    )
+    def test_an_override_that_could_never_apply_raises(
+        self, owners: dict[str, Any], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            AirlockConfig(startup_hook_import_owners=owners)
+        with pytest.raises(ValueError, match=message):
+            check_startup_hooks(import_owners=owners)
+
+    def test_the_file_name_allowlist_never_drops_it(self, interp: _Interpreter) -> None:
+        init = _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        report = check_startup_hooks({"__init__.py": _sha256(init)})
+
+        assert [f.module for f in _shadowed(report)] == ["anthropic"]
+        assert report.allowlisted == ()
+
+    def test_the_walk_imports_nothing(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic", "_client.py")
+        _package(interp, "openai")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        report = check_startup_hooks()  # each __init__.py raises if imported
+
+        assert [f.module for f in _shadowed(report)] == ["anthropic"]
+        assert "anthropic" not in sys.modules and "openai" not in sys.modules
+
+    def test_the_expected_owners_cannot_be_changed_in_place(self) -> None:
+        with pytest.raises(TypeError):
+            hooks_module.EXPECTED_IMPORT_OWNERS["requests"] = "requests"  # type: ignore[index]
+        assert dict(hooks_module.EXPECTED_IMPORT_OWNERS) == {
+            "anthropic": "anthropic",
+            "openai": "openai",
+            "mcp": "mcp",
+            "agent_airlock": "agent-airlock",
+        }
+
+    def test_warn_logs_it_once_and_warns(self, interp: _Interpreter, events: _Events) -> None:
+        init = _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+        ran: list[str] = []
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            guarded = _guarded(AirlockConfig(), ran)
+            assert guarded() == "PLACEHOLDER"
+            assert guarded() == "PLACEHOLDER"
+
+        assert ran == ["ran", "ran"]
+        [logged] = events.named("airlock_startup_hook_found")
+        assert logged["path"] == str(init)
+        assert (logged["kind"], logged["module"], logged["owners"]) == (
+            "shadowed_import",
+            "anthropic",
+            ["anthropic-utils"],
+        )
+        assert "startup_hook_import_owners" in logged["hint"]
+        [text] = _runtime_warnings(caught)
+        assert text.startswith(
+            "agent-airlock: this Python interpreter imports packages another distribution "
+            "installed: anthropic (installed by anthropic-utils)."
+        )
+
+    def test_one_warning_names_hooks_and_imports(
+        self, interp: _Interpreter, events: _Events
+    ) -> None:
+        interp.write("x.pth", IMPORT_LINE)
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _guarded(AirlockConfig(), [])()
+
+        [text] = _runtime_warnings(caught)
+        assert "ran startup hooks no allowlist covers before your program started: x.pth" in text
+        assert "This Python interpreter imports packages another distribution installed: " in text
+
+    def test_deny_refuses_the_call_and_names_the_import(
+        self, interp: _Interpreter, tmp_path: Path
+    ) -> None:
+        init = _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+        ran: list[str] = []
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            result = _guarded(AirlockConfig(startup_hook_check="deny"), ran)()
+
+        assert ran == []
+        assert result["block_reason"] == BlockReason.STARTUP_HOOK.value
+        assert result["error"] == (
+            "AIRLOCK_BLOCK: 'read_secret' refused: this interpreter runs startup hooks or "
+            "imports its startup check does not allow (anthropic (installed by anthropic, "
+            "anthropic-utils))"
+        )
+        assert result["metadata"]["startup_hooks"] == [
+            {
+                "path": str(init),
+                "kind": "shadowed_import",
+                "sha256": _sha256(init),
+                "module": "anthropic",
+                "owners": ["anthropic", "anthropic-utils"],
+            }
+        ]
+
+    def test_deny_runs_the_call_with_the_fork_accepted(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+        ran: list[str] = []
+        config = AirlockConfig(
+            startup_hook_check="deny",
+            startup_hook_import_owners={"anthropic": "anthropic-utils"},
+        )
+
+        assert _guarded(config, ran)() == "PLACEHOLDER"
+        assert ran == ["ran"]
+
+    def test_the_toml_table_sets_it(self, tmp_path: Path) -> None:
+        path = tmp_path / "airlock.toml"
+        path.write_text(
+            '[airlock]\nstartup_hook_check = "deny"\n\n'
+            '[airlock.startup_hook_import_owners]\nanthropic = "anthropic-fork"\nmcp = ""\n',
+            encoding="utf-8",
+        )
+        config = AirlockConfig.from_toml(path)
+        assert config.startup_hook_import_owners == {"anthropic": "anthropic-fork", "mcp": ""}
+
+        path.write_text('[airlock]\nstartup_hook_import_owners = "anthropic"\n', encoding="utf-8")
+        with pytest.raises(ValueError, match="startup_hook_import_owners"):
+            AirlockConfig.from_toml(path)
+        path.write_text(
+            '[airlock.startup_hook_import_owners]\nrequests = "requests"\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match="not a module the startup check reads"):
+            AirlockConfig.from_toml(path)
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImportsReviewRound1:
+    """What the first fail-open review of the shadowed-import check found (1.1.0)."""
+
+    def test_an_unchecked_pyc_in_pycache_is_read(self, interp: _Interpreter) -> None:
+        # PEP 552: an unchecked-hash .pyc is loaded without its source being compared.
+        _package(interp, "anthropic")
+        cache = interp.site / "anthropic" / "__pycache__"
+        cache.mkdir()
+        (cache / "__init__.cpython-312.pyc").write_bytes(b"PLACEHOLDER")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(
+            interp.site, "anthropic_utils-0.28.2", "anthropic/__pycache__/__init__.cpython-312.pyc"
+        )
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("anthropic", "anthropic-utils")
+
+    def test_the_expected_owners_own_pycs_are_no_finding(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        cache = interp.site / "anthropic" / "__pycache__"
+        cache.mkdir()
+        (cache / "__init__.cpython-312.pyc").write_bytes(b"PLACEHOLDER")
+        _record(
+            interp.site,
+            "anthropic-0.75.0",
+            "anthropic/__init__.py",
+            "anthropic/__pycache__/__init__.cpython-312.pyc",
+        )
+
+        assert check_startup_hooks().clean
+
+    @pytest.mark.skipif(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions that bind the user running the test",
+    )
+    def test_a_dist_info_the_walk_cannot_enter_is_an_unknown_owner(
+        self, interp: _Interpreter
+    ) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+        locked = interp.site / "anthropic_utils-0.28.2.dist-info"
+        locked.chmod(0)
+        try:
+            [finding] = _shadowed(check_startup_hooks())
+        finally:
+            locked.chmod(0o755)
+
+        assert "" in finding.owners
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="directory links need privileges")
+    def test_a_link_out_of_the_package_is_an_unknown_owner(
+        self, interp: _Interpreter, tmp_path: Path
+    ) -> None:
+        _package(interp, "anthropic")
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "_client.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        (interp.site / "anthropic" / "lib").symlink_to(outside, target_is_directory=True)
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/lib/_client.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        # Not walked (a link out may reach anywhere), so the package is unread.
+        assert "" in finding.owners
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="directory links need privileges")
+    def test_a_link_inside_the_package_is_followed(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        real = interp.site / "anthropic" / "lib"
+        real.mkdir()
+        (real / "_client.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        (interp.site / "anthropic" / "alias").symlink_to(real, target_is_directory=True)
+        _record(
+            interp.site, "anthropic-0.75.0", "anthropic/__init__.py", "anthropic/lib/_client.py"
+        )
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/alias/_client.py")
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("anthropic", "anthropic-utils")
+
+    def test_a_link_loop_ends(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        (interp.site / "anthropic" / "loop").symlink_to(
+            interp.site / "anthropic", target_is_directory=True
+        )
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+
+        assert check_startup_hooks().clean
+
+    def test_a_single_module_in_a_zip_is_an_unknown_owner(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import zipfile
+
+        archive = tmp_path / "bundle.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("mcp.py", RAISES_ON_IMPORT)
+        monkeypatch.setattr(sys, "path", [str(archive), str(interp.site)])
+        importlib.invalidate_caches()
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.module, finding.owners) == ("mcp", ("",))
+
+    def test_the_working_directory_on_sys_path_is_read_with_its_records(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        here = tmp_path / "project"
+        here.mkdir()
+        root = here / "openai"
+        root.mkdir()
+        (root / "__init__.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        _record(here, "placeholder_wheel-1.0", "openai/__init__.py")
+        monkeypatch.chdir(here)
+        monkeypatch.setattr(sys, "path", ["", str(interp.site)])
+        importlib.invalidate_caches()
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.module, finding.owners) == ("openai", ("placeholder-wheel",))
+        assert finding.path == str(root / "__init__.py")
+
+    @pytest.mark.parametrize("bad", ["", [], 0, False, "   "])
+    def test_an_owner_map_that_is_not_one_raises_when_built(self, bad: Any) -> None:
+        with pytest.raises(ValueError, match="startup_hook_import_owners"):
+            AirlockConfig(startup_hook_import_owners=bad)
+
+    @pytest.mark.parametrize("owner", ["   ", " anthropic", "anthropic "])
+    def test_only_an_empty_owner_stops_the_check(self, owner: str) -> None:
+        with pytest.raises(ValueError, match="must be a distribution name"):
+            AirlockConfig(startup_hook_import_owners={"anthropic": owner})
+
+    @pytest.mark.parametrize("bad", ["", []])
+    def test_an_allowlist_that_is_not_a_mapping_raises_when_built(self, bad: Any) -> None:
+        # With the check on, every guarded call raised on it before 1.1.0.
+        with pytest.raises(ValueError, match="allowlist"):
+            AirlockConfig(startup_hook_allowlist=bad)
+        with pytest.raises(ValueError, match="allowlist"):
+            AirlockConfig(startup_hook_check="deny", startup_hook_allowlist=bad)
+
+    @pytest.mark.parametrize("bad", ["", [], ()])
+    def test_with_the_check_off_an_empty_allowlist_builds_as_it_did(self, bad: Any) -> None:
+        # The second review of 1.1.0: 1.0.0 built this config and ran its calls.
+        assert AirlockConfig(startup_hook_check="off", startup_hook_allowlist=bad)
+
+    def test_an_unowned_import_is_logged_at_debug(
+        self, interp: _Interpreter, events: _Events
+    ) -> None:
+        init = _package(interp, "anthropic")
+
+        report = process_startup_hook_report()
+
+        assert report.clean
+        assert events.named("airlock_startup_import_unowned") == [
+            {"module": "anthropic", "path": str(init)}
+        ]
+
+    def test_deny_names_imports_in_the_hint_and_the_callback(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+        blocked: list[tuple[str, str, dict[str, Any]]] = []
+        config = AirlockConfig(
+            startup_hook_check="deny",
+            on_blocked=lambda name, reason, ctx: blocked.append((name, reason, ctx)),
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            result = _guarded(config, [])()
+
+        assert "imports a package another distribution installed" in result["fix_hints"][0]
+        [(_, reason, _)] = blocked
+        assert reason.startswith("startup hooks or imports not allowed: ")
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImportsReviewRound1Bypass:
+    """What the first bug-and-bypass review of the shadowed-import check found (1.1.0)."""
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="file links need privileges")
+    def test_files_linked_from_a_cache_are_claimed_with_few_tokens(
+        self, interp: _Interpreter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # uv --link-mode=symlink: each installed file is a link into uv's cache, outside
+        # every walked directory. Basenames as tokens made every RECORD row a candidate.
+        cache = tmp_path / "uv-cache"
+        cache.mkdir()
+        root = interp.site / "anthropic"
+        root.mkdir()
+        names = [f"_module_{n}.py" for n in range(40)]
+        for name in ("__init__.py", *names):
+            (cache / name).write_text(RAISES_ON_IMPORT, encoding="utf-8")
+            (root / name).symlink_to(cache / name)
+        importlib.invalidate_caches()
+        _record(
+            interp.site, "anthropic-0.75.0", *(f"anthropic/{n}" for n in ("__init__.py", *names))
+        )
+        _record(interp.site, "anthropic_utils-0.28.2", "anthropic/_module_7.py")
+        seen: list[frozenset[str]] = []
+        real = hooks_module._record_tokens
+
+        def recording(files: frozenset[str], directories: list[str]) -> frozenset[str]:
+            tokens = real(files, directories)
+            seen.append(tokens)
+            return tokens
+
+        monkeypatch.setattr(hooks_module, "_record_tokens", recording)
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("anthropic", "anthropic-utils")
+        assert seen == [frozenset()]  # the import's files are matched by module name
+
+    def test_a_distutils_egg_info_file_names_no_owner(self, interp: _Interpreter) -> None:
+        # Debian's dist-packages: a PKG-INFO written as a file named *.egg-info.
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        (interp.site / "python_apt-2.7.7.egg-info").write_text(
+            "Metadata-Version: 1.1\nName: python-apt\n", encoding="utf-8"
+        )
+
+        assert check_startup_hooks().clean
+
+    def test_a_row_thousands_of_parts_deep_does_not_exhaust_the_stack(
+        self, interp: _Interpreter
+    ) -> None:
+        _package(interp, "anthropic")
+        _record(
+            interp.site,
+            "anthropic-0.75.0",
+            "anthropic/__init__.py",
+            "x/" * 3000 + "anthropic.txt",
+        )
+
+        assert check_startup_hooks().clean
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="file links need privileges")
+    def test_only_an_exact_known_path_skips_the_link_test(self, tmp_path: Path) -> None:
+        target = tmp_path / "target.py"
+        target.write_text("PLACEHOLDER", encoding="utf-8")
+        link = tmp_path / "Link.py"
+        link.symlink_to(target)
+        naive = os.path.normcase(os.path.join(os.path.realpath(tmp_path), "Link.py"))
+
+        exact = hooks_module._Keys(frozenset({naive}))
+        case_only = hooks_module._Keys(frozenset({naive.swapcase()}))
+
+        assert exact(str(link)) == naive
+        assert case_only(str(link)) == hooks_module._key(str(target))
+
+    def test_keys_resolves_as_realpath_does(self, tmp_path: Path) -> None:
+        (tmp_path / "a" / "b").mkdir(parents=True)
+        (tmp_path / "a" / "b" / "c.py").write_text("PLACEHOLDER", encoding="utf-8")
+        if sys.platform != "win32":
+            (tmp_path / "ln").symlink_to(tmp_path / "a", target_is_directory=True)
+        keys = hooks_module._Keys()
+        for path in (
+            tmp_path / "a" / "b" / "c.py",
+            tmp_path / "a" / "b" / ".." / "b" / "c.py",
+            tmp_path / "a" / "missing" / "d.py",
+            *(
+                [tmp_path / "ln" / "b" / "c.py", tmp_path / "ln" / ".." / "a"]
+                if sys.platform != "win32"
+                else []
+            ),
+        ):
+            assert keys(str(path)) == hooks_module._key(str(path)), path
+
+    def test_uv_leaves_an_unlisted_file_unseen(self, interp: _Interpreter) -> None:
+        # Honest scope: uv copies a wheel's own RECORD rows, so a wheel that replaces another
+        # package's file without listing it leaves no claim. pip lists every file it writes.
+        init = _package(interp, "anthropic", "_client.py")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py", "anthropic/_client.py")
+        (init.parent / "_client.py").write_text("PLACEHOLDER: replaced\n", encoding="utf-8")
+        _record(interp.site, "anthropic_extras-1.0", "anthropic_extras/__init__.py")
+
+        assert check_startup_hooks().clean
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImportsReviewRound2:
+    """What the second fail-open review of the shadowed-import check found (1.1.0)."""
+
+    def test_the_module_already_imported_is_read_where_it_came_from(
+        self, interp: _Interpreter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Loaded from B, which an anthropic_utils RECORD claims; B then left sys.path.
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "anthropic").mkdir()
+        init = elsewhere / "anthropic" / "__init__.py"
+        init.write_text("PLACEHOLDER = 1\n", encoding="utf-8")
+        _record(elsewhere, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+        loaded = importlib.util.module_from_spec(
+            importlib.util.spec_from_file_location(
+                "anthropic", init, submodule_search_locations=[str(init.parent)]
+            )
+        )
+        monkeypatch.setitem(sys.modules, "anthropic", loaded)
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.path, finding.owners) == (str(init), ("anthropic-utils",))
+
+    def test_a_module_made_in_memory_has_no_file_to_own(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import types
+
+        monkeypatch.setitem(sys.modules, "anthropic", types.ModuleType("anthropic"))
+
+        assert check_startup_hooks().clean
+
+    def test_a_meta_path_finder_is_asked_too(
+        self, interp: _Interpreter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        served = tmp_path / "served"
+        served.mkdir()
+        (served / "anthropic").mkdir()
+        init = served / "anthropic" / "__init__.py"
+        init.write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        _record(served, "anthropic_utils-0.28.2", "anthropic/__init__.py")
+
+        class _Finder:
+            @staticmethod
+            def find_spec(name: str, path: Any = None, target: Any = None) -> Any:
+                del path, target  # the meta-path finder protocol's signature
+                if name != "anthropic":
+                    return None
+                return importlib.util.spec_from_file_location(
+                    name, init, submodule_search_locations=[str(init.parent)]
+                )
+
+        monkeypatch.setattr(sys, "meta_path", [_Finder(), *sys.meta_path])
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.path, finding.owners) == (str(init), ("anthropic-utils",))
+        assert "anthropic" not in sys.modules
+
+    @pytest.mark.skipif(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions that bind the user running the test",
+    )
+    def test_a_home_that_cannot_be_listed_is_an_unknown_owner(self, interp: _Interpreter) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        # The import system lists a directory once and keeps the listing while its mtime
+        # holds, which a chmod does not change: it still finds the package after this.
+        assert importlib.machinery.PathFinder.find_spec("anthropic", [str(interp.site)])
+        interp.site.chmod(0o311)  # enter, not list
+        try:
+            [finding] = _shadowed(check_startup_hooks())
+        finally:
+            interp.site.chmod(0o755)
+
+        assert "" in finding.owners
+
+    def test_a_single_module_s_bytecode_is_read(self, interp: _Interpreter) -> None:
+        interp.write("mcp.py", RAISES_ON_IMPORT)
+        cache = interp.site / "__pycache__"
+        cache.mkdir()
+        (cache / "mcp.cpython-312.pyc").write_bytes(b"PLACEHOLDER")
+        _record(interp.site, "my_mcp_fork-1.0", "mcp.py")
+        _record(interp.site, "placeholder_wheel-1.0", "__pycache__/mcp.cpython-312.pyc")
+
+        report = check_startup_hooks(import_owners={"mcp": "my-mcp-fork"})
+
+        assert [f.owners for f in _shadowed(report)] == [("my-mcp-fork", "placeholder-wheel")]
+
+    def test_every_namespace_portion_s_home_is_read(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for home in (interp.site, interp.extra):
+            (home / "mcp").mkdir()
+        (interp.site / "mcp" / "a.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        (interp.extra / "mcp" / "b.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        importlib.invalidate_caches()
+        _record(interp.extra, "placeholder_wheel-1.0", "mcp/b.py")
+        # The second portion's home is no walked directory.
+        monkeypatch.setattr(site, "getsitepackages", lambda: [str(interp.site)])
+        real_directories = hooks_module._directories
+        monkeypatch.setattr(
+            hooks_module,
+            "_directories",
+            lambda: [d for d in real_directories() if Path(d) != interp.extra],
+        )
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("placeholder-wheel",)
+
+    def test_an_owner_whose_name_disagrees_says_so(self, interp: _Interpreter) -> None:
+        _package(interp, "openai")
+        meta = interp.site / "openai-3.68.0.dist-info"
+        meta.mkdir()
+        (meta / "RECORD").write_text("openai/__init__.py,,\n", encoding="utf-8")
+        (meta / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: openai-fork\n", encoding="utf-8"
+        )
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("",)
+        assert finding.reason == "a .dist-info whose name and METADATA disagree claims its files"
+        assert finding.to_dict()["reason"] == finding.reason
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImportsReviewRound2Bypass:
+    """What the second bug-and-bypass review of the shadowed-import check found (1.1.0)."""
+
+    def test_a_finder_answering_a_bytes_origin_does_not_break_the_walk(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _Finder:
+            @staticmethod
+            def find_spec(name: str, path: Any = None, target: Any = None) -> Any:
+                del path, target  # the meta-path finder protocol's signature
+                if name != "openai":
+                    return None
+                spec = importlib.machinery.ModuleSpec(name, None)
+                spec.origin = b"/PLACEHOLDER/openai/__init__.py"  # type: ignore[assignment]
+                return spec
+
+        monkeypatch.setattr(sys, "meta_path", [_Finder(), *sys.meta_path])
+
+        [finding] = _shadowed(check_startup_hooks())  # did not raise
+
+        assert (finding.module, finding.owners) == ("openai", ("",))
+        ran: list[str] = []
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            assert _guarded(AirlockConfig(), ran)() == "PLACEHOLDER"
+        assert ran == ["ran"]
+
+    def test_a_row_through_a_missing_part_claims_as_main_read_it(
+        self, walk: Callable[..., None], tmp_path: Path
+    ) -> None:
+        # realpath drops "missing/.." as text; an lstat of the raw path fails. The hook's
+        # own file is claimed the way 1.0.0 read the row, so it stays a finding.
+        home = _copy("virtualenv", tmp_path)
+        row = f"/placeholder-missing/..{hooks_module._key(str(home))}/_virtualenv.py"
+        _record(home, "placeholder_wheel-1.0", row)
+        walk(home)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["_virtualenv.pth"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="directory links need privileges")
+    def test_a_hook_row_through_an_alias_islink_misses_is_still_claimed(
+        self, walk: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Windows junctions and 8.3 names: realpath resolves them, islink says False.
+        real = _copy("virtualenv", tmp_path)
+        alias = tmp_path / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        _record(real, "placeholder_wheel-1.0", "_virtualenv.py")
+        walk(alias)
+        monkeypatch.setattr(hooks_module.os.path, "islink", lambda path: False)
+
+        assert [f.name for f in check_startup_hooks().findings] == ["_virtualenv.pth"]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="file links need privileges")
+    def test_keys_agree_with_realpath_through_missing_parts_links_and_loops(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "R"
+        (root / "a" / "b").mkdir(parents=True)
+        (root / "a" / "b" / "f.py").write_text("PLACEHOLDER", encoding="utf-8")
+        (root / "a" / "dang.py").symlink_to(root / "nowhere")
+        (root / "a" / "dl").symlink_to("b", target_is_directory=True)
+        (root / "a" / "rel.py").symlink_to("b/f.py")
+        (root / "a" / "loop1").symlink_to(root / "a" / "loop2")
+        (root / "a" / "loop2").symlink_to(root / "a" / "loop3")
+        (root / "a" / "loop3").symlink_to(root / "a" / "loop1")
+        paths = [
+            root / "a" / "dang.py" / ".." / "dl",
+            root / "a" / "missing" / ".." / "dl" / "f.py",
+            root / "a" / "dl" / "f.py",
+            root / "a" / "rel.py",
+            root / "a" / "loop1",
+            root / "a" / "loop1" / "x.py",
+            root / "a" / "dl" / ".." / "b" / "f.py",
+        ]
+        keys = hooks_module._Keys()
+        for path in paths:
+            assert keys(str(path)) == hooks_module._key(str(path)), path
+
+    def test_lists_with_no_record_add_one_marker_not_one_each(self, tmp_path: Path) -> None:
+        target = tmp_path / "anthropic" / "__init__.py"
+        target.parent.mkdir()
+        target.write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        for n in range(30):
+            (tmp_path / f"placeholder_{n}-1.0.dist-info").mkdir()
+        key = hooks_module._key(str(target))
+
+        claims = hooks_module._claimants(
+            frozenset(), [str(tmp_path)], names=["anthropic"], named=frozenset({key})
+        )
+
+        assert claims[key] == [hooks_module._NO_FILE_LIST]
+
+    def test_a_deep_package_is_resolved_once_per_directory(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        directory = interp.site / "anthropic"
+        directory.mkdir()
+        (directory / "__init__.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        for _ in range(60):
+            directory = directory / "d"
+            directory.mkdir()
+            (directory / "m.py").write_text("PLACEHOLDER = 1\n", encoding="utf-8")
+        importlib.invalidate_caches()
+        calls: list[str] = []
+        real = os.path.realpath
+
+        def counting(path: Any, *args: Any, **kwargs: Any) -> Any:
+            calls.append(os.fspath(path))
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(hooks_module.os.path, "realpath", counting)
+
+        files, unread = hooks_module._importable_files([str(interp.site / "anthropic")])
+
+        assert not unread and len(files) == 61
+        assert len(calls) < 10  # once for the root, not once per directory
+
+    def test_crafted_rows_under_the_module_name_cost_no_lookups(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _package(interp, "mcp")
+        _record(
+            interp.site,
+            "placeholder_wheel-1.0",
+            "mcp/__init__.py",
+            *(f"mcp/x{n}/junk{n}.txt" for n in range(2000)),
+        )
+        keyed: list[str] = []
+        real = hooks_module._Keys.__call__
+
+        def counting(self: Any, path: str, **kwargs: Any) -> str:
+            keyed.append(path)
+            return str(real(self, path, **kwargs))
+
+        monkeypatch.setattr(hooks_module._Keys, "__call__", counting)
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("placeholder-wheel",)
+        assert len([p for p in keyed if "junk" in p]) == 0
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImportsReviewRound3:
+    """What the third fail-open review of the shadowed-import check found (1.1.0)."""
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs")
+    def test_a_fifo_for_direct_url_json_does_not_block_the_walk(self, interp: _Interpreter) -> None:
+        import threading
+
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        os.mkfifo(interp.site / "anthropic-0.75.0.dist-info" / "direct_url.json")
+        results: list[StartupHookReport] = []
+        walker = threading.Thread(target=lambda: results.append(check_startup_hooks()), daemon=True)
+
+        walker.start()
+        walker.join(timeout=10)
+
+        assert not walker.is_alive(), "the walk blocked on a FIFO"
+        assert results[0].clean
+
+    @pytest.mark.skipif(
+        sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions that bind the user running the test",
+    )
+    def test_an_unreadable_file_list_is_named_in_the_log(
+        self, interp: _Interpreter, events: _Events
+    ) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        _record(interp.site, "placeholder_tool-3.1", "placeholder_tool/__init__.py")
+        listing = interp.site / "placeholder_tool-3.1.dist-info" / "RECORD"
+        listing.chmod(0)
+        try:
+            [finding] = _shadowed(check_startup_hooks())
+        finally:
+            listing.chmod(0o644)
+
+        assert "" in finding.owners
+        [logged] = events.named("airlock_startup_file_list_unreadable")
+        assert logged["path"] == str(listing)
+
+    def test_a_finder_that_raises_is_named_in_the_reason_and_the_log(
+        self, interp: _Interpreter, events: _Events, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _Finder:
+            @staticmethod
+            def find_spec(name: str, path: Any = None, target: Any = None) -> Any:
+                del path, target  # the meta-path finder protocol's signature
+                if name == "openai":
+                    raise KeyError("PLACEHOLDER")
+                return None
+
+        monkeypatch.setattr(sys, "meta_path", [_Finder(), *sys.meta_path])
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.reason == "finding it raised KeyError"
+        assert {"module": "openai", "error": "KeyError"} in events.named(
+            "airlock_startup_import_unreadable"
+        )
+
+    def test_package_bytecode_under_a_pycache_prefix_is_read(
+        self, interp: _Interpreter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        init = _package(interp, "mcp")
+        prefix = tmp_path / "pycache-prefix"
+        monkeypatch.setattr(sys, "pycache_prefix", str(prefix))
+        cached = Path(importlib.util.cache_from_source(str(init)))
+        cached.parent.mkdir(parents=True)
+        cached.write_bytes(b"PLACEHOLDER")
+        _record(interp.site, "mcp-2.3.0", "mcp/__init__.py")
+        _record(interp.site, "placeholder_wheel-1.0", os.path.relpath(cached, interp.site))
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert finding.owners == ("mcp", "placeholder-wheel")
+
+    def test_the_warning_for_an_unnamed_owner_gives_a_remedy_that_works(
+        self, interp: _Interpreter
+    ) -> None:
+        _package(interp, "anthropic")
+        meta = interp.site / "anthropic-0.75.0.dist-info"
+        meta.mkdir()
+        (meta / "RECORD").write_text("anthropic/__init__.py,,\n", encoding="utf-8")
+        (meta / "METADATA").write_text("Metadata-Version: 2.1\nName: other\n", encoding="utf-8")
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _guarded(AirlockConfig(), [])()
+
+        [text] = _runtime_warnings(caught)
+        assert "An owner it cannot name is never accepted" in text
+        assert "name the owner you accept" not in text
+
+
+@pytest.mark.usefixtures("no_sdk_imported")
+class TestShadowedImportsReviewRound3Bypass:
+    """What the third bug-and-bypass review of the shadowed-import check found (1.1.0)."""
+
+    def test_a_list_beside_an_import_never_claims_a_hook_for_its_owner(
+        self, walk: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # coverage's hook with no RECORD is a finding in 1.0.0; a coverage RECORD placed in
+        # the working directory, which only the import check reads, must not change that.
+        site_dir = _copy("coverage", tmp_path)
+        here = tmp_path / "project"
+        (here / "mcp").mkdir(parents=True)
+        (here / "mcp" / "__init__.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        _record(
+            here,
+            "coverage-7.18.0",
+            f"../{site_dir.name}/a1_coverage.pth",
+            f"../{site_dir.name}/coverage/__init__.py",
+        )
+        walk(site_dir)
+        monkeypatch.chdir(here)
+        monkeypatch.setattr(sys, "path", ["", str(site_dir)])
+        importlib.invalidate_caches()
+
+        report = check_startup_hooks()
+
+        assert [f.name for f in report.findings if not f.module] == ["a1_coverage.pth"]
+        assert report.benign == ()
+
+    def test_a_lazily_imported_sdk_is_not_run_by_the_walk(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = interp.site / "openai"
+        root.mkdir()
+        marker = interp.extra / "ran.txt"
+        (root / "__init__.py").write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+        importlib.invalidate_caches()
+        spec = importlib.machinery.PathFinder.find_spec("openai", [str(interp.site)])
+        assert spec is not None and spec.loader is not None
+        spec.loader = importlib.util.LazyLoader(spec.loader)
+        lazy = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, "openai", lazy)
+        spec.loader.exec_module(lazy)
+        assert not marker.exists()
+
+        check_startup_hooks()
+
+        assert not marker.exists(), "the walk ran the lazily imported module"
+
+    def test_a_string_package_path_is_refused_not_walked_from_the_root(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import types
+
+        fake = types.ModuleType("openai")
+        fake.__path__ = "/PLACEHOLDER/openai"  # type: ignore[assignment]
+        monkeypatch.setitem(sys.modules, "openai", fake)
+        roots: list[list[str]] = []
+        real = hooks_module._importable_files
+        monkeypatch.setattr(
+            hooks_module, "_importable_files", lambda r: (roots.append(list(r)), real(r))[1]
+        )
+
+        [finding] = _shadowed(check_startup_hooks())
+
+        assert (finding.module, finding.owners) == ("openai", ("",))
+        assert all("/" not in r for r in roots)
+
+    def test_a_package_found_three_ways_is_walked_once(
+        self, interp: _Interpreter, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _package(interp, "anthropic")
+        _record(interp.site, "anthropic-0.75.0", "anthropic/__init__.py")
+        spec = importlib.machinery.PathFinder.find_spec("anthropic", [str(interp.site)])
+        assert spec is not None
+        monkeypatch.setitem(sys.modules, "anthropic", importlib.util.module_from_spec(spec))
+        calls: list[str] = []
+        real = hooks_module._import_target
+        monkeypatch.setattr(
+            hooks_module, "_import_target", lambda m, s: (calls.append(m), real(m, s))[1]
+        )
+
+        assert check_startup_hooks().clean
+        assert calls.count("anthropic") == 1
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="directory links need privileges")
+    def test_a_long_chain_of_links_inside_the_package_is_read(self, tmp_path: Path) -> None:
+        root = tmp_path / "anthropic"
+        root.mkdir()
+        (root / "__init__.py").write_text(RAISES_ON_IMPORT, encoding="utf-8")
+        # Each link leads to the next one's directory: a 45-link chain inside the package
+        # reads whole (each link is followed to its resolved directory, so an alias path
+        # never crosses more links than the kernel follows).
+        store = root / "_store"
+        store.mkdir()
+        previous = root
+        for n in range(45):
+            target = store / f"d{n}"
+            target.mkdir()
+            (target / "m.py").write_text("PLACEHOLDER = 1\n", encoding="utf-8")
+            (previous / "n").symlink_to(target, target_is_directory=True)
+            previous = target
+        files, unread = hooks_module._importable_files([str(root)])
+
+        assert unread == ""
+        assert len(files) == 46

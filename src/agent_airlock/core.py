@@ -4025,7 +4025,9 @@ class Airlock:
         process, on the first call admitted with the check on; hooks every install has are
         recognised and pass, each other hook is logged once and the process gets one
         ``RuntimeWarning``; each config judges that one walk against its own
-        ``startup_hook_allowlist``. ``deny`` then refuses every call to a tool guarded by
+        ``startup_hook_allowlist`` and, since 1.1.0, ``startup_hook_import_owners`` (an
+        ``anthropic``, ``openai``, ``mcp`` or ``agent_airlock`` import another distribution
+        installed is a finding too). ``deny`` then refuses every call to a tool guarded by
         this config, naming the files. A tool guarded by a config that does not set
         ``deny`` still runs in the same process. The
         hooks ran before this did; the check reports them and keeps the tools this config
@@ -4046,24 +4048,32 @@ class Airlock:
             process_startup_hook_report,
         )
 
-        report = process_startup_hook_report(self.config.startup_hook_allowlist)
+        report = process_startup_hook_report(
+            self.config.startup_hook_allowlist, self.config.startup_hook_import_owners
+        )
         if report.clean:
             return None
         announce_startup_hook_findings(report, mode=mode)
         if mode == "warn":
             return None
 
-        names = list(dict.fromkeys(finding.name for finding in report.findings))
+        names = list(dict.fromkeys(finding.label for finding in report.findings))
         hooks = [finding.to_dict() for finding in report.findings]
+        what = (
+            "startup hooks or imports its startup check does not allow"
+            if any(finding.module for finding in report.findings)
+            else "startup hooks no allowlist covers"
+        )
         response = AirlockResponse.blocked_response(
             reason=BlockReason.STARTUP_HOOK,
             error=(
-                f"AIRLOCK_BLOCK: '{func_name}' refused: this interpreter runs startup hooks "
-                f"no allowlist covers ({', '.join(names)})"
+                f"AIRLOCK_BLOCK: '{func_name}' refused: this interpreter runs {what} "
+                f"({', '.join(names)})"
             ),
             fix_hints=[
                 "The process this tool runs in started with code its allowlist does not "
-                "cover, so this tool, and every tool guarded the same way, does not run in it",
+                "cover, or imports a package another distribution installed, so this tool, "
+                "and every tool guarded the same way, does not run in it",
                 "This is not a per-call denial: retrying or changing arguments will not "
                 "help; tell the user the tool host needs attention",
             ],
@@ -4073,7 +4083,11 @@ class Airlock:
             self.config.on_blocked,
             "on_blocked",
             func_name,
-            "startup hooks not allowlisted: "
+            (
+                "startup hooks or imports not allowed: "
+                if any(finding.module for finding in report.findings)
+                else "startup hooks not allowlisted: "
+            )
             + ", ".join(finding.path for finding in report.findings),
             {"violation_type": "startup_hook", "startup_hooks": hooks},
         )
