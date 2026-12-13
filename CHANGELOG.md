@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.21.1] - 2026-12-13
+
+A patch release for `CodeSandboxBridgeGuard`: three spellings of a Node host-module import
+it now reads.
+
+### Fixed
+
+- A dynamic `import()` argument is read the way `require()`'s is: inside any mix of
+  parentheses and brackets, in any of JavaScript's three quote styles, so `import(('fs'))`
+  and `import(['node:fs'])` are refused like `import('fs')`. JavaScript reads a
+  parenthesised string as the string and turns a one-element array into its string, so each
+  names the module. Real dynamic imports whose argument is an expression
+  (`import((0, url.pathToFileURL)(p).href)`) and modules outside the host list still pass.
+- Code a program holds in a string and runs is also read with its escaped quotes and
+  backslashes decoded, one level a round for up to three, as its `\u` and `\x` escapes
+  already were, so the module named in `eval('require(\'fs\')')` or
+  `new Function('return import(\'net\')')` is read, a quote spelled as an escape (`\x27`)
+  included. This is a reading added beside the old ones, so it only adds refusals;
+  `print('it\'s')` and Windows paths still pass.
+- U+FEFF, which JavaScript reads as white space and Python's `\s` does not, is read as a
+  space in an added reading, one an escape spells included, so `require(\ufeff'fs')` is
+  refused like `require('fs')`.
+- A `\N{...}` escape naming a lone surrogate no longer raises out of `evaluate()`; the
+  escape is read as written.
+- The module docstring lists an operator in a loader's argument (`import((0, 'fs'))`,
+  `import([...['fs']])`) with the names a program computes, which this screen does not
+  follow, and a test pins that boundary.
+
 ## [0.21.0] - 2026-12-12
 
 A minor release, because it changes what two defaults refuse:

@@ -59,7 +59,8 @@ What it matches (any string argument, at any depth)
   named in ``require``,
   ``require?.``, ``_load(...)`` on any receiver, a dynamic ``import()``, a static
   ``import`` or ``export ... from``, in any of JavaScript's three quote styles, an
-  argument in parentheses (``require(('fs'))``) included; the name ``child_process`` in
+  argument in parentheses or brackets (``require(('fs'))``, ``import(['fs'])``)
+  included; the name ``child_process`` in
   any quoted string; the Node-only modules ``node -e`` and the REPL predefine as globals,
   by their host members (``child_process.execSync``, ``worker_threads.Worker``,
   ``trace_events.createTracing``, ``dgram.createSocket``, ``wasi.WASI``,
@@ -78,10 +79,14 @@ What it matches (any string argument, at any depth)
   ``require`` handed on as a value before any operator or the line's end).
 - Operator-supplied ``extra_bridges`` (each matched as a literal substring).
 
-Each value is read as written, NFKC-folded (Python folds identifiers so), with a
+Each value is read as written, NFKC-folded (Python folds identifiers so), with U+FEFF
+read as the white space JavaScript takes it for (0.21.1), with a
 backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decoded
 (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
-and ``\\N{...}``, up to three rounds) and comments removed several ways: block comments
+and ``\\N{...}``, up to three rounds, and in a reading of its own (0.21.1) escaped quotes
+and backslashes too, one level of string quoting a round for up to three
+(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)) and comments removed
+several ways: block comments
 first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
 that keeps strings, template literals and regular-expression literals whole (so a ``//``
 inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
@@ -102,8 +107,10 @@ class and the obvious spellings. It does not catch a bridge assembled at run tim
 ``globalThis['De'.concat('no')]``, ``__import__(name)``, ``require(moduleName)``, a base64
 blob decoded and exec'd): a string the guard cannot see through is not a string it can
 screen. Pieces that are all literals are joined and read (0.19.3); a piece the program
-computes is not, and neither is a loader, module or global object reached through a value:
-a call's result (``__import__('importlib').import_module``), a variable
+computes is not (an operator in a loader's argument, too: ``import((0, 'fs'))``,
+``require(('', 'fs'))``, ``import([...['fs']])``), and neither is a loader, module or
+global object reached through a value: a call's result
+(``__import__('importlib').import_module``), a variable
 (``const g = globalThis; g.child_process``), a module imported under another name
 (``import pkgutil as p``), a dictionary key, an f-string field with a format spec. Web APIs
 every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide's
@@ -111,10 +118,13 @@ every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide'
 governs them. Because the ``Deno`` rule refuses by default, a comment or string in a code
 argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 (``# runtimes: Node, Deno``, ``"(Deno)"``) is refused too; the preset scopes the guard to
-code-execution tools, where that is rare. ``node -e`` and the Node REPL also predefine
-``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
-``cluster``, ``inspector`` and ``repl`` as globals (``fs.readFileSync(...)`` with no
-``require``). Since 0.19.3 their Node-only members are refused, but not the bare names or
+code-execution tools, where that is rare. So is a host module's name quoted after ``import``
+or ``from`` in prose or SQL held in a string (``"Could not import 'os'"``,
+``"select id from \\"process\\""``): it reads as an import. ``node -e`` and the Node
+REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
+``tls``, ``vm``, ``v8``, ``cluster``, ``inspector`` and ``repl`` as globals
+(``fs.readFileSync(...)`` with no ``require``). Since 0.19.3 their Node-only members are
+refused, but not the bare names or
 the members a Python object of the same name has: fsspec's ``fs.open``, ``fs.rm``,
 ``fs.chmod`` and ``fs.symlink``, paramiko's ``unlink`` and ``readlink``, urllib3's
 ``http.request``, httpx's ``http.get``, a REPL object's ``start``. A deployment that runs
@@ -584,7 +594,7 @@ def _quoted(body: str) -> str:
 # ``<anything>._load(`` with a host module named is the loader itself, however the
 # ``Module`` class was reached (``Object.getPrototypeOf(module).constructor``, 2026-12-12
 # seed 1); a name built at run time is outside the guard (module docstring).
-# An argument may sit in any number of parentheses or one array (``require(('fs'))``,
+# An argument may sit in any mix of parentheses and brackets (``require(('fs'))``,
 # ``_load(['fs'])``, seed 1 review).
 _LOAD_CALL = r"\b_load\s*(?:\?\.\s*)?\(\s*(?:[(\[]\s*)*"
 _REQUIRE = (
@@ -592,8 +602,10 @@ _REQUIRE = (
     r"(?:[(\[]\s*)*"
 )
 # Dynamic ``import(``, static ``import ... from`` / ``export ... from`` and a bare
-# ``import '...'``.
-_IMPORT = r"(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s*(?=['\"`]))"
+# ``import '...'``. A dynamic import's argument may sit in any mix of parentheses and
+# brackets, as ``require``'s may (``import(('fs'))``, ``import(['node:fs'])``: JavaScript
+# turns a one-element array into its string), 0.21.1.
+_IMPORT = r"(?:\bimport\s*\(\s*(?:[(\[]\s*)*|\bfrom\s*|\bimport\s*(?=['\"`]))"
 # ``pyodide`` itself by name too: ``__import__('pyodide').code`` (seed 1 review).
 _PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide(?:\.ffi|\.code)?)"
 # Node's module loader reached some other way than ``require("name")`` (0.19.1 review):
@@ -1145,6 +1157,14 @@ _ESCAPE = re.compile(
     r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})"
     r"|\\N\{([^{}\n]{1,100})\}|\\([0-7]{1,3})|\\([A-Za-z_$])"
 )
+# The same escapes plus a quote's and a backslash's (``\'``, ``\"``, ``\```, ``\\\\``),
+# JavaScript's and Python's own, as a reading of its own beside the one above (0.21.1):
+# code held in a string a program runs (``eval('require(\'fs\')')``, ``new Function('return
+# import(\'net\')')``) names its module in escaped quotes, and a quote may itself be spelled
+# as an escape (``\\x27``, ``\x5c'``). Each round decodes one level of quotes and
+# backslashes, so a module named three strings deep is reached by the last round. It runs on
+# any value with a backslash, since an escape can decode to a quote or a backslash.
+_ESCAPE_AND_QUOTES = re.compile(_ESCAPE.pattern + r"|\\(['\"`\\])")
 #: Escape letters left as they are: control characters, and the escapes above when their
 #: digits are missing.
 _KEPT_ESCAPES = frozenset("bfnrtvuxUN")
@@ -1181,19 +1201,23 @@ def _decode_escape(match: re.Match[str]) -> str:
     if match.group(5) is not None:
         try:
             return unicodedata.lookup(match.group(5))
-        except KeyError:
+        except (KeyError, UnicodeError):
+            # No such name, or one Python cannot encode (a lone surrogate, 0.21.1 review):
+            # the escape stays as written.
             return match.group(0)
     if match.group(6) is not None:
         return chr(int(match.group(6), 8))
     letter = match.group(7)
+    if letter is None:
+        return match.group(8)
     return match.group(0) if letter in _KEPT_ESCAPES else letter
 
 
-def _decoded(text: str) -> list[str]:
+def _decoded(text: str, escape: re.Pattern[str] = _ESCAPE) -> list[str]:
     """``text`` after each round of escape decoding, until a round changes nothing."""
     rounds = []
     for _ in range(_DECODE_ROUNDS):
-        decoded = _ESCAPE.sub(_decode_escape, text)
+        decoded = escape.sub(_decode_escape, text)
         if decoded == text:
             break
         rounds.append(decoded)
@@ -1341,11 +1365,19 @@ def _readings(value: str) -> tuple[str, ...]:
     """The text as written, NFKC-folded, escape-decoded and with comments removed (and
     backslash-newlines joined), and each of those with its literal pieces joined."""
     texts: dict[str, None] = {}
-    for base in (value, unicodedata.normalize("NFKC", value)):
+    bases = [value, unicodedata.normalize("NFKC", value)]
+    if "\ufeff" in value:
+        # JavaScript reads U+FEFF as white space; Python's ``\s`` does not (0.21.1).
+        bases += [base.replace("\ufeff", " ") for base in bases]
+    for base in dict.fromkeys(bases):
         # A backslash-newline is joined both before comments are removed (a string that
         # holds ``//`` earlier on the line) and after (a comment that hides the join).
         for joined in dict.fromkeys((base, _LF_JOIN.sub("", base), _LINE_JOIN.sub("", base))):
-            for text in (joined, *_decoded(joined)):
+            quoted = _decoded(joined, _ESCAPE_AND_QUOTES) if "\\" in joined else []
+            decoded = [joined, *_decoded(joined), *quoted]
+            # A U+FEFF an escape spelled (``\\ufeff`` in code held in a string) too.
+            decoded += [text.replace("\ufeff", " ") for text in decoded if "\ufeff" in text]
+            for text in dict.fromkeys(decoded):
                 for bare in _without_comments(text):
                     texts.setdefault(bare, None)
                     texts.setdefault(_LF_JOIN.sub("", bare), None)
