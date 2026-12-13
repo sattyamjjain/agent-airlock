@@ -25,8 +25,6 @@ from agent_airlock.integrations.anthropic import (
     process_message_tools,
 )
 from agent_airlock.integrations.anthropic_claude_agent_sdk import AnthropicClaudeAgentSDKAdapter
-from agent_airlock.integrations.claude_auto_memory import AutoMemoryAccessPolicy
-from agent_airlock.integrations.claude_managed_agents import ManagedAgentsAuditConfig
 from agent_airlock.self_heal import AirlockResponse, BlockReason
 
 RAN: list[str] = []
@@ -487,18 +485,19 @@ class TestRegistration:
         assert registry.get_tool_definitions()[0]["name"] == "n"
 
 
-class TestAutoProcessToolsIsDeprecated:
-    @pytest.mark.parametrize("value", [True, False])
-    def test_passing_it_warns(self, value: bool) -> None:
-        with pytest.warns(FutureWarning, match="removed in v1.0.0"):
-            client = SecureAnthropicClient(object(), ToolRegistry(), auto_process_tools=value)
-        assert client.auto_process_tools is value
+class TestAutoProcessToolsIsGone:
+    """Nothing ever applied ``auto_process_tools``; deprecated in 0.10.25, removed in 1.0.0."""
 
-    def test_leaving_it_out_does_not_warn(self) -> None:
+    @pytest.mark.parametrize("value", [True, False])
+    def test_passing_it_is_a_type_error(self, value: bool) -> None:
+        with pytest.raises(TypeError, match="auto_process_tools"):
+            SecureAnthropicClient(object(), ToolRegistry(), auto_process_tools=value)  # type: ignore[call-arg]
+
+    def test_the_client_has_no_such_attribute(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             client = SecureAnthropicClient(object(), ToolRegistry())
-        assert client.auto_process_tools is True
+        assert not hasattr(client, "auto_process_tools")
 
     def test_create_still_adds_the_tool_definitions(self) -> None:
         seen: dict[str, Any] = {}
@@ -515,17 +514,16 @@ class TestAutoProcessToolsIsDeprecated:
 
 
 class TestAgentSdkAdapterFieldsNothingReads:
-    """B4: ``managed_audit`` and ``auto_memory_policy`` were stored and never read."""
+    """B4: ``managed_audit`` and ``auto_memory_policy`` were stored and never read.
 
-    def test_managed_audit_warns_and_points_to_the_gate(self) -> None:
-        with pytest.warns(FutureWarning, match="ManagedAgentToolGate") as record:
-            AnthropicClaudeAgentSDKAdapter(managed_audit=ManagedAgentsAuditConfig())
-        assert "removed in v1.0.0" in str(record[0].message)
-        assert record[0].filename == __file__  # attributed to the caller
+    They warned from 0.10.25 and 1.0.0 removed them.
+    """
 
-    def test_auto_memory_policy_warns(self) -> None:
-        with pytest.warns(FutureWarning, match="guarded_read"):
-            AnthropicClaudeAgentSDKAdapter(auto_memory_policy=AutoMemoryAccessPolicy("t1"))
+    @pytest.mark.parametrize("name", ["managed_audit", "auto_memory_policy"])
+    def test_each_is_gone(self, name: str) -> None:
+        assert name not in AnthropicClaudeAgentSDKAdapter.__dataclass_fields__
+        with pytest.raises(TypeError, match=name):
+            AnthropicClaudeAgentSDKAdapter(**{name: object()})
 
     def test_the_defaults_do_not_warn(self) -> None:
         with warnings.catch_warnings():

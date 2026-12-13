@@ -217,11 +217,13 @@ vaccination in `../vaccine.py`; neither imports from here.
   mutable. `consolidate_memory` also refuses a path outside the tenant's root. Memory paths
   are read percent-decoded too (up to `_MAX_DECODE_ROUNDS`), and an encoded `/` or `\` is
   refused.
-- **A setting nothing reads warns.** The SDK adapter's `managed_audit` / `auto_memory_policy`
-  (its `_NOT_APPLIED`), `SecureAnthropicClient(auto_process_tools=...)` and
-  `audit_managed_agent_invocation` each emit a `FutureWarning` (removal in v1.0.0) and
-  still behave as before; the rule is `config._NOT_APPLIED`'s: a setting that quietly does
-  nothing reads as protection. Add a new field to the matching map, or apply it.
+- **A setting nothing reads warns, then goes.** The SDK adapter's `managed_audit` /
+  `auto_memory_policy`, `SecureAnthropicClient(auto_process_tools=...)` and
+  `audit_managed_agent_invocation` (with `ManagedAgentsAuditConfig` and
+  `ManagedAgentSession`) each warned with a `FutureWarning` and were removed in 1.0.0; the
+  three exceptions that function raised still import, and nothing raises them. The rule is
+  `config._NOT_APPLIED`'s: a setting that quietly does nothing reads as protection. Apply a
+  new field, or warn when it is set and deprecate it.
 - **Typing and lint.** mypy runs with no SDK installed, so each imported SDK needs an
   `ignore_missing_imports` entry in `pyproject.toml`; the `disallow_untyped_calls = false`
   override for `integrations.langchain` is load-bearing. The ruff `ARG001`/`ARG002` ignore

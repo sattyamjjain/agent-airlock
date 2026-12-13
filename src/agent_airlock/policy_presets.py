@@ -1893,11 +1893,7 @@ def gpt_5_5_spud_agent_defaults(
     surface="transport",
     use_instead="evaluate each OAuth callback with OAuthStateEntropyGuard built from these settings",
 )
-def oauth_state_injection_guard(
-    *,
-    max_state_bytes: int = 2048,
-    entropy_skip_threshold: float = 3.0,
-) -> dict[str, Any]:
+def oauth_state_injection_guard(*, max_state_bytes: int = 2048) -> dict[str, Any]:
     """Defence against OAuth ``state`` prompt-injection (BlackHat Asia 2026).
 
     Injects prompt strings into the OAuth ``state`` parameter and the
@@ -1906,7 +1902,8 @@ def oauth_state_injection_guard(
     defaults. Every ``state`` is scanned: as written, read leniently, in each decoded
     form (every segment of a JWT-shaped state, and the whole state decoded at once), and
     as plain text that reads as prose; a state outside RFC 6749's syntax (printable
-    ASCII) is refused.
+    ASCII) is refused. Its ``entropy_skip_threshold`` setting, which never changed a
+    verdict, went in 1.0.0 with the guard's.
 
     Primary source:
       https://www.blackhat.com/asia-26/briefings/schedule/#oauth-state-injection
@@ -1919,7 +1916,6 @@ def oauth_state_injection_guard(
             "https://www.blackhat.com/asia-26/briefings/schedule/#oauth-state-injection"
         ),
         "max_state_bytes": max_state_bytes,
-        "entropy_skip_threshold": entropy_skip_threshold,
     }
 
 
@@ -2477,11 +2473,11 @@ def claude_managed_agents_safe_defaults() -> dict[str, Any]:
         - ``agent_toolset``: every tool listed, disabled, under ``always_ask``.
         - ``toolset_tools`` (and ``harness_tools``, kept for compatibility): the eight
           tool names.
-        - ``audit_config``: the deprecated :class:`ManagedAgentsAuditConfig`, empty.
         - ``beta_header``, ``toolset_version`` and the primary ``source``.
 
-    Until 0.10.25 this preset returned only the audit config, built around tool names
-    (``read_file``, ``web_browse``, ``code_execute``) the API does not have.
+    Until 0.10.25 this preset returned only an audit config, built around tool names
+    (``read_file``, ``web_browse``, ``code_execute``) the API does not have. Its
+    ``audit_config`` key went in 1.0.0 with ``ManagedAgentsAuditConfig``.
 
     Primary source: https://platform.claude.com/docs/en/managed-agents/tools
     """
@@ -2489,7 +2485,6 @@ def claude_managed_agents_safe_defaults() -> dict[str, Any]:
         AGENT_TOOLSET_TOOLS,
         AGENT_TOOLSET_VERSION,
         MANAGED_AGENTS_BETA_HEADER,
-        ManagedAgentsAuditConfig,
         ManagedAgentToolGate,
         build_agent_toolset,
     )
@@ -2499,12 +2494,6 @@ def claude_managed_agents_safe_defaults() -> dict[str, Any]:
         "agent_toolset": build_agent_toolset(()),
         "toolset_tools": AGENT_TOOLSET_TOOLS,
         "harness_tools": AGENT_TOOLSET_TOOLS,
-        "audit_config": ManagedAgentsAuditConfig(
-            allowed_tools=(),
-            require_beta_header=True,
-            toolset_version=AGENT_TOOLSET_VERSION,
-            redact_sse_payloads=True,
-        ),
         "beta_header": MANAGED_AGENTS_BETA_HEADER,
         "toolset_version": AGENT_TOOLSET_VERSION,
         "source": "https://platform.claude.com/docs/en/managed-agents/tools",

@@ -41,8 +41,6 @@ from agent_airlock.integrations.claude_managed_agents import (
     DENY_MESSAGE_MAX_CHARS,
     MANAGED_AGENTS_BETA_HEADER,
     ManagedAgentBetaHeaderMissingError,
-    ManagedAgentsAuditConfig,
-    ManagedAgentSession,
     ManagedAgentToolBlocked,
     ManagedAgentToolGate,
     ManagedAgentToolsetError,
@@ -50,7 +48,6 @@ from agent_airlock.integrations.claude_managed_agents import (
     ToolUseDecision,
     UnknownToolsetVersionError,
     UnreviewableEventError,
-    audit_managed_agent_invocation,
     build_agent_toolset,
     check_agent_toolset,
     redact_sse_event,
@@ -760,49 +757,32 @@ class TestDecision:
         assert decision.deny_message == "AIRLOCK_BLOCK: no"
 
 
-class TestLegacyAudit:
-    """``audit_managed_agent_invocation`` still works, and says it never gated a real call."""
+class TestLegacyAuditIsGone:
+    """``audit_managed_agent_invocation`` checked a request shape the API does not have.
 
-    def _request(self, tool: str = "read") -> dict[str, Any]:
-        return {
-            "tool": tool,
-            "betas": [MANAGED_AGENTS_BETA_HEADER],
-            "toolset_version": AGENT_TOOLSET_VERSION,
-        }
+    It warned from 0.10.25 and 1.0.0 removed it with its config and session classes. The
+    exceptions it raised stay importable for code that catches them.
+    """
 
-    def test_it_warns(self) -> None:
-        with pytest.warns(FutureWarning, match="ManagedAgentToolGate"):
-            audit_managed_agent_invocation(self._request(), ManagedAgentsAuditConfig(("read",)))
+    @pytest.mark.parametrize(
+        "name",
+        ["audit_managed_agent_invocation", "ManagedAgentsAuditConfig", "ManagedAgentSession"],
+    )
+    def test_it_is_gone(self, name: str) -> None:
+        import agent_airlock.integrations.claude_managed_agents as module
 
-    def test_it_still_blocks(self) -> None:
-        with pytest.warns(FutureWarning), pytest.raises(ManagedAgentToolBlocked):
-            audit_managed_agent_invocation(
-                self._request("bash"), ManagedAgentsAuditConfig(("read",))
-            )
-        request = self._request()
-        request["betas"] = []
-        with pytest.warns(FutureWarning), pytest.raises(ManagedAgentBetaHeaderMissingError):
-            audit_managed_agent_invocation(request, ManagedAgentsAuditConfig(("read",)))
-        request = self._request()
-        request["toolset_version"] = "agent_toolset_99999999"
-        with pytest.warns(FutureWarning), pytest.raises(UnknownToolsetVersionError):
-            audit_managed_agent_invocation(request, ManagedAgentsAuditConfig(("read",)))
+        assert not hasattr(module, name)
+        assert name not in module.__all__
 
-    def test_the_session_counter(self) -> None:
-        session = ManagedAgentSession(session_id="s-1")
-        with pytest.warns(FutureWarning):
-            audit_managed_agent_invocation(
-                self._request(), ManagedAgentsAuditConfig(("read",)), session=session
-            )
-        assert session.invocations == 1
+    @pytest.mark.parametrize(
+        "error",
+        [ManagedAgentBetaHeaderMissingError, ManagedAgentToolBlocked, UnknownToolsetVersionError],
+    )
+    def test_its_exceptions_still_import(self, error: type[Exception]) -> None:
+        assert issubclass(error, AirlockError)
 
-    def test_building_the_config_does_not_warn(self) -> None:
-        import warnings
 
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            ManagedAgentsAuditConfig()
-
+class TestSseRedaction:
     def test_sse_redaction(self) -> None:
         frame = 'data: {"output": "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature"}'
         assert "eyJhbGciOiJIUzI1NiJ9.payload.signature" not in redact_sse_event(frame)
@@ -828,7 +808,7 @@ class TestPreset:
         assert cfg["beta_header"] == MANAGED_AGENTS_BETA_HEADER
         assert cfg["toolset_version"] == AGENT_TOOLSET_VERSION
         assert cfg["source"] == "https://platform.claude.com/docs/en/managed-agents/tools"
-        assert cfg["audit_config"].allowed_tools == ()
+        assert "audit_config" not in cfg  # 1.0.0, with ManagedAgentsAuditConfig
 
     def test_each_call_is_independent(self) -> None:
         first = claude_managed_agents_safe_defaults()
