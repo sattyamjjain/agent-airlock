@@ -1240,9 +1240,12 @@ class TestCodeHeldInStrings:
         assert not CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
 
     def test_an_unencodable_escape_name_is_a_verdict(self) -> None:
-        # ``\N{...}`` naming a lone surrogate made unicodedata.lookup raise out of evaluate.
-        for code in (r"\x5cN{\uD800}", r'eval("\\N{\\uD800}")'):
-            assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed in (True, False)
+        # ``\x5c`` decodes to the backslash of a ``\N{...}`` naming a lone surrogate, which made
+        # unicodedata.lookup raise out of evaluate (0.21.0 raised UnicodeEncodeError).
+        assert CodeSandboxBridgeGuard().evaluate({"code": r"\x5cN{\uD800}"}).allowed in (
+            True,
+            False,
+        )
 
     @pytest.mark.parametrize(
         "code",

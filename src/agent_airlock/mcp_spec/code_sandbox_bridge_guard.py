@@ -84,9 +84,8 @@ read as the white space JavaScript takes it for (0.21.1), with a
 backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decoded
 (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
 and ``\\N{...}``, up to three rounds, and in a reading of its own (0.21.1) escaped quotes
-and backslashes too, one level of string quoting a round, so code held in a string a program
-runs is read up to three strings deep: ``eval('require(\\'fs\\')')``, a quote spelled
-``\\x27`` included) and comments removed several ways: block comments
+and backslashes too, one level of string quoting a round for up to three
+(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)) and comments removed several ways: block comments
 first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
 that keeps strings, template literals and regular-expression literals whole (so a ``//``
 inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
@@ -117,8 +116,10 @@ every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide'
 governs them. Because the ``Deno`` rule refuses by default, a comment or string in a code
 argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 (``# runtimes: Node, Deno``, ``"(Deno)"``) is refused too; the preset scopes the guard to
-code-execution tools, where that is rare. ``node -e`` and the Node REPL also predefine
-``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
+code-execution tools, where that is rare. So is a host module's name quoted after ``import``
+or ``from`` in prose or SQL held in a string (``"Could not import 'os'"``,
+``"select id from \\"process\\""``): it reads as an import. ``node -e`` and the Node
+REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
 ``cluster``, ``inspector`` and ``repl`` as globals (``fs.readFileSync(...)`` with no
 ``require``). Since 0.19.3 their Node-only members are refused, but not the bare names or
 the members a Python object of the same name has: fsspec's ``fs.open``, ``fs.rm``,
@@ -1157,8 +1158,8 @@ _ESCAPE = re.compile(
 # JavaScript's and Python's own, as a reading of its own beside the one above (0.21.1):
 # code held in a string a program runs (``eval('require(\'fs\')')``, ``new Function('return
 # import(\'net\')')``) names its module in escaped quotes, and a quote may itself be spelled
-# as an escape (``\\x27``, ``\x5c'``). Each round decodes one level of string quoting, as
-# a string literal is read, so code three strings deep is read by the last round. It runs on
+# as an escape (``\\x27``, ``\x5c'``). Each round decodes one level of quotes and
+# backslashes, so a module named three strings deep is reached by the last round. It runs on
 # any value with a backslash, since an escape can decode to a quote or a backslash.
 _ESCAPE_AND_QUOTES = re.compile(_ESCAPE.pattern + r"|\\(['\"`\\])")
 #: Escape letters left as they are: control characters, and the escapes above when their
