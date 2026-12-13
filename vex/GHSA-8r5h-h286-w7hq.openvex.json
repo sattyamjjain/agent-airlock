@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-8r5h-h286-w7hq.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-13T06:26:38Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-8r5h-h286-w7hq",
+        "name": "GHSA-8r5h-h286-w7hq",
+        "description": "CodeSandboxBridgeGuard (v0.10.31 to v0.21.0) admitted three spellings of a Node host-module import: a dynamic import() argument in parentheses or brackets, escaped quotes in code held in a string, and U+FEFF before the module name, so code in a tool argument could load a host module the guard lists."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@0.21.1",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@0.21.1"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-8r5h-h286-w7hq (severity medium) as fixed in v0.21.1. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

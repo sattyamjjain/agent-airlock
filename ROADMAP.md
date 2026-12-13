@@ -27,7 +27,7 @@ Dates are targets for a project with one maintainer, not commitments.
 | 4. MCP, gateways and TypeScript | 0.16.0 | `airlock run` to wrap any stdio MCP server; a TypeScript client and adapters; plug-ins for existing MCP gateways; OpenID AuthZEN and OWASP Agent Control Standard endpoints | Shipped |
 | 5. New threat surfaces | 0.17.0 | A red-team command over your own tools; Agent Skills scanning; agent-payment mandates, computer-use, memory-write, egress-volume and MCP Apps controls; at-most-once dispatch across restarts; DNS pinning; quarantine; Cedar, Rego and CEL policies; publishable receipt keys; the deferred AIUC-1 items | Shipped |
 | 6. Ecosystem breadth | 0.18.0 | MITRE ATLAS, Five Eyes and CSA AICM maps; more Python adapters; thin .NET, Go, Java and Rust clients; a GitHub Action, pre-commit hooks, Homebrew and conda-forge | Shipped |
-| 7. Community and 1.0 | 1.0.0 | A second maintainer, a reviewed public API and a semantic-versioning promise | In progress: public API review, deprecations and the semver promise shipped in 0.18.0; a second maintainer and adopters remain |
+| 7. Community and 1.0 | 1.0.0 | A reviewed public API, a semantic-versioning promise and the deprecated names removed; then a second maintainer and adopters | In progress: public API review, deprecations and the semver promise shipped in 0.18.0; 1.0.0 removes the deprecated names after 0.21.2; a second maintainer and adopters are the goal after 1.0 |
 
 What agent-airlock will not do, and why, is on the [limits page](docs/security/limits.md).
 
