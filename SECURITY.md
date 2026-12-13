@@ -24,6 +24,7 @@ shipped, which told a reporter on a supported version that they were unsupported
 
 | Fixed in | Issue |
 | --- | --- |
+| v0.21.1 | [GHSA-8r5h-h286-w7hq](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-8r5h-h286-w7hq): `CodeSandboxBridgeGuard` (v0.10.31 to v0.21.0) admitted three spellings of a Node host-module import: a dynamic `import()` argument in parentheses or brackets, escaped quotes in code held in a string, and U+FEFF before the module name, so code in a tool argument could load a host module the guard lists. Medium |
 | v0.20.0 | [GHSA-4v4f-rrh9-85cq](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-4v4f-rrh9-85cq): `ReadOnlySQLGuard` (v0.10.34 to v0.19.3) admitted PostgreSQL functions inside its documented scope: most of the `dblink` family, the server directory listers, adminpack's file functions, and functions that run SQL held in a string, so SQL in a tool argument could read server files or run statements outside a read-only transaction. Medium |
 | v0.10.29 | [GHSA-52hc-jp32-qrr3](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-52hc-jp32-qrr3): `validate_path` documented atomic resolution but was not atomic, and its caller discarded the resolved path (TOCTOU, `allowed_roots` bypass). Medium |
 | v0.10.29 | [GHSA-frh2-wmph-r344](https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-frh2-wmph-r344): `SafePathValidator(root_dir=...)` returned the unchecked relative path. Medium |
