@@ -60,6 +60,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | File | Description |
 |------|-------------|
 | [`fastmcp_integration.py`](fastmcp_integration.py) | FastMCP server with all security features |
+| [`airlock_run/`](airlock_run/) | `airlock run` in front of a FastMCP stdio server: a policy file, a client, one call refused |
 
 ### Framework Integrations
 
