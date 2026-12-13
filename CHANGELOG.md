@@ -11,6 +11,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [0.21.2] - 2026-12-13
+
+A patch release for `CodeSandboxBridgeGuard`: code a program holds in a string and runs is
+read as the language reads the string.
+
+### Fixed
+
+- Code held in a string literal and run (`eval(...)`, `exec(...)`, `new Function(...)`) is
+  also read with the literal's body decoded as the language decodes it, up to three strings
+  deep: control escapes as white space and line ends (`eval("require(\t'fs')")`,
+  `exec("from\tjs import eval")`), JavaScript's escape of punctuation as the character
+  (`eval("require\('fs')")`), Python's triple-quoted strings across lines and a backslash
+  before CRLF included. Literal pieces inside it are joined among themselves
+  (`eval('require(\'f\' + \'s\')')`, pieces of two quote kinds included) and with the
+  string's own pieces (`eval("require(\t" + "'fs')")`, an f-string's or a template's literal
+  field), and the decoded text is NFKC-folded as Python folds an identifier
+  (`exec("__ｉmport__('js')")`). These are readings added beside the old ones, so they
+  only add refusals. A Python raw literal (`r''`) decodes nothing and is not read this way.
+- Source whose first or second line names a coding other than UTF-8 (PEP 263), as a value or
+  as the bytes a literal holds, is also read decoded with that coding, as Python decodes
+  source bytes (`exec(b"# coding: utf-7\n...")`).
+- A `\u{...}` escape with leading zeros is decoded, and a template field's literal may hold
+  the other kinds of quote (`${"'fs'"}`).
+- A value whose string literals hold more than eight times its own length in code is refused
+  as unreadable (`deny_uninspectable`), so a value nested strings deep in every quote style
+  cannot keep the guard reading for minutes. Real code is far below that (about five times at
+  most in 18,564 files read on 2026-12-13); numpy's 148 KB `crackfortran.py`, read whole, is
+  refused.
+- `SECURITY.md` and `vex/` list GHSA-8r5h-h286-w7hq, the `CodeSandboxBridgeGuard` import
+  spellings fixed in 0.21.1.
+
 ## [0.21.1] - 2026-12-13
 
 A patch release for `CodeSandboxBridgeGuard`: three spellings of a Node host-module import
