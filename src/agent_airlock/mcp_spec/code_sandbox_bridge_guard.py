@@ -79,25 +79,37 @@ What it matches (any string argument, at any depth)
   ``require`` handed on as a value before any operator or the line's end).
 - Operator-supplied ``extra_bridges`` (each matched as a literal substring).
 
-Each value is read as written, NFKC-folded (Python folds identifiers so), with U+FEFF
-read as the white space JavaScript takes it for (0.21.1), with a
-backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decoded
-(JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
-and ``\\N{...}``, up to three rounds, and in a reading of its own (0.21.1) escaped quotes
-and backslashes too, one level of string quoting a round for up to three
-(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)) and comments removed
-several ways: block comments
-first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
-that keeps strings, template literals and regular-expression literals whole (so a ``//``
-inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
-comments too, and (0.19.3) each of those readings again with its literal pieces joined:
-adjacent or ``+``-joined string literals (``'j' 's'``, ``'De' + 'no'``), a piece in
-parentheses or after a ``#`` comment included, a literal in a template's ``${...}`` or an
-f-string's field (``${'fs'}``, ``f'{("j")!s}s'``), the ``String.raw`` tag dropped, and a
-receiver's parentheses dropped (``(fs).readFileSync``, ``(0, fs).readFileSync``). A
-refusal on any reading refuses the value, and every reading 0.19.1 made is still made. Mapping
-keys, the argument names included, are read too, and an argument of a type the guard cannot
-read as source is refused.
+Each value is read as written, NFKC-folded (Python folds identifiers so), with U+FEFF read
+as the white space JavaScript takes it for (0.21.1), with a backslash before a line end
+joined (LF, CR, CRLF, U+2028, U+2029), escapes decoded (JavaScript's ``\\u`` / ``\\u{}`` /
+``\\x`` and identity escapes, Python's octal, ``\\U`` and ``\\N{...}``, up to three rounds,
+and in a reading of its own (0.21.1) escaped quotes and backslashes too, one level of string
+quoting a round for up to three (``eval('require(\\'fs\\')')``, a quote spelled ``\\x27``
+included)), and (0.21.2) the code an escaped string literal holds, read as the language
+reads the string: its body decoded one level a round for up to three, control escapes as
+their characters (``eval("require(\\t'fs')")``) and JavaScript's escape of punctuation as
+the character (``eval("require\\('fs')")``), so that literal pieces inside it pair with each
+other (``eval('require(\\'f\\' + \\'s\\')')``), each level also read with its own pieces
+joined first (``eval("require(\\t" + "'fs')")``), Python's triple-quoted strings across
+lines included, and NFKC-folded after that decoding (``exec("__\\uff49mport__('js')")``); a
+Python raw literal (``r''``) decodes nothing and is not read that way, and a value whose
+string literals hold more code than eight times its own length is refused as one the guard
+cannot read. A ``\\u{...}`` escape may have leading zeros, a template field's literal may
+hold the other kinds of quote (``${"'fs'"}``), an f-string's literal field is read as its
+value (``f"import{'\\t'}js"``), and source whose first or second line names a coding other
+than UTF-8 (``# coding: utf-7``), as a value or as the bytes a literal holds, is also read
+decoded with that coding, as Python reads source bytes (PEP 263). Comments are removed
+several ways: block comments first, line comments first, 0.19.1's way (``//`` to LF only),
+and by a JavaScript reader that keeps strings, template literals and regular-expression
+literals whole (so a ``//`` inside ``"a//b"`` starts no comment) and drops HTML-like
+``<!--`` and line-leading ``-->`` comments too, and (0.19.3) each of those readings again
+with its literal pieces joined: adjacent or ``+``-joined string literals (``'j' 's'``,
+``'De' + 'no'``), a piece in parentheses or after a ``#`` comment included, a literal in a
+template's ``${...}`` or an f-string's field (``${'fs'}``, ``f'{("j")!s}s'``), the
+``String.raw`` tag dropped, and a receiver's parentheses dropped (``(fs).readFileSync``,
+``(0, fs).readFileSync``). A refusal on any reading refuses the value, and every reading
+0.19.1 made is still made. Mapping keys, the argument names included, are read too, and an
+argument of a type the guard cannot read as source is refused.
 
 Honest scope
 ------------
@@ -120,8 +132,13 @@ argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 (``# runtimes: Node, Deno``, ``"(Deno)"``) is refused too; the preset scopes the guard to
 code-execution tools, where that is rare. So is a host module's name quoted after ``import``
 or ``from`` in prose or SQL held in a string (``"Could not import 'os'"``,
-``"select id from \\"process\\""``): it reads as an import. ``node -e`` and the Node
-REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
+``"select id from \\"process\\""``): it reads as an import. Text an escaped string holds
+is read as code too, so a string that, decoded, names a module or loader the way code does is
+refused, and code four strings deep is not read. A value whose string literals hold more
+code than eight times its own length is refused as unreadable: real code is far below that
+(about five times at most in 18,564 files read on 2026-12-13), but a large file whose comments
+hold stray backticks or triple quotes can reach it (numpy's 148 KB ``crackfortran.py``, read
+whole). ``node -e`` and the Node REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
 ``tls``, ``vm``, ``v8``, ``cluster``, ``inspector`` and ``repl`` as globals
 (``fs.readFileSync(...)`` with no ``require``). Since 0.19.3 their Node-only members are
 refused, but not the bare names or
@@ -158,6 +175,7 @@ https://github.com/PrefectHQ/prefab/security/advisories/GHSA-595q-jv4r-q7j9
 
 from __future__ import annotations
 
+import codecs
 import enum
 import re
 import unicodedata
@@ -1154,7 +1172,7 @@ def _build_primitives() -> tuple[tuple[str, BridgeGroup, _Matcher], ...]:
 # joins a backslash-newline, a line continuation in Python code and in JavaScript strings
 # (``import os, \`` newline ``js``). Each extra reading can only add a refusal.
 _ESCAPE = re.compile(
-    r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})"
+    r"\\u\{0*([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})"
     r"|\\N\{([^{}\n]{1,100})\}|\\([0-7]{1,3})|\\([A-Za-z_$])"
 )
 # The same escapes plus a quote's and a backslash's (``\'``, ``\"``, ``\```, ``\\\\``),
@@ -1225,6 +1243,257 @@ def _decoded(text: str, escape: re.Pattern[str] = _ESCAPE) -> list[str]:
     return rounds
 
 
+# Code a program holds in a string and runs, read as the language reads the string
+# (0.21.2): each string literal that holds a backslash, its body decoded one level with
+# control escapes as their characters (``eval("require(\t'fs')")``, ``exec("from\tjs import
+# eval")``: a tab or line end where the code allows white space), quotes and backslashes
+# decoded, so literal pieces inside it pair with each other and not with the quotes around
+# them (``eval('require(\'f\' + \'s\')')``), and JavaScript's escape of any other punctuation
+# as the character (``eval("require\('fs')")``). Python's triple-quoted literals span lines,
+# and a backslash before CRLF continues a literal. Each level is read as written and with its
+# literal pieces joined (``eval("require(\t" + "'fs')")``, ``exec(f"from\t{'js'} import
+# eval")``), the bodies of one level joined by line ends and read again for the literals
+# inside them, up to ``_DECODE_ROUNDS`` levels. Every quote no backslash precedes is tried as
+# an opening one, so a stray quote (``it's``) cannot shift which quotes pair up; a try ends at
+# the next quote of its kind no backslash precedes, at the latest, so the tries of one kind
+# cover the text once, and each body is read possessively, so a try that finds no closing
+# quote gives nothing back.
+_STRING_BODIES = {
+    "'": re.compile(r"'((?:[^'\\\n\r]|\\(?:\r\n|[\s\S]))*+)'"),
+    '"': re.compile(r'"((?:[^"\\\n\r]|\\(?:\r\n|[\s\S]))*+)"'),
+    "`": re.compile(r"`((?:[^`\\]|\\(?:\r\n|[\s\S]))*+)`"),
+}
+_TRIPLE_BODIES = {
+    "'": re.compile(r"'''((?:[^'\\]|\\(?:\r\n|[\s\S])|'(?!''))*+)'''"),
+    '"': re.compile(r'"""((?:[^"\\]|\\(?:\r\n|[\s\S])|"(?!""))*+)"""'),
+}
+_OPENING_QUOTE = re.compile(r"(?<!\\)['\"`]")
+# Python's raw literal decodes nothing (``r''``, ``rb''``, ``fr''``), so it holds no escaped
+# code: griffe's ``r"__import__\(..."``, a regular expression, read as code named a loader
+# handed on. A backtick is never skipped: a tagged template's tag (``r`...```, even a
+# reassigned ``String.raw``) can return the decoded string.
+_RAW_PREFIX = re.compile(r"(?<![\w$])(?:[rR][bBfFtT]?|[bBfFtT][rR])\Z")
+_CONTROL_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+# The escapes above, plus JavaScript's escape of any other character but a digit or a line
+# end, which a string decodes to the character (Python keeps the backslash, which can only
+# leave code that does not run).
+_STRING_ESCAPE = re.compile(_ESCAPE_AND_QUOTES.pattern + r"|\\([^0-9A-Za-z\n\r\u2028\u2029])")
+# The levels' text, at most this many times the value's length (plus a margin): the tries
+# overlap, so a crafted value could otherwise multiply it each level. A value past it is
+# refused as one the guard cannot read, never read in part.
+_STRING_CODE_GROWTH = 8
+_STRING_CODE_MARGIN = 4096
+
+
+class _StringCodeTooLarge(Exception):
+    """The code a value's string literals hold is more than the guard reads."""
+
+
+# Where code can open a string: not right after a word (but a keyword or a string prefix), a
+# backslash, a closing bracket, ``/`` or a quote. The tries above also start at every closing
+# quote, whose body is the code between two literals; only a literal opened where code can
+# open one is read again for the literals inside it, so that code is read once and not again
+# at each level (2026-12-13 scan: re-reading it took regex-heavy files to thirty times their
+# length by the third level). A backtick may follow a word: a tagged template.
+_NOT_AN_OPENING = frozenset("\\)]}/'\"`")
+_WORD_BEFORE = re.compile(r"[A-Za-z_$][\w$]*\Z")
+_KEYWORDS_BEFORE_A_VALUE = frozenset(
+    {
+        "return",
+        "yield",
+        "await",
+        "in",
+        "of",
+        "case",
+        "else",
+        "typeof",
+        "void",
+        "delete",
+        "new",
+        "throw",
+        "do",
+        "not",
+        "and",
+        "or",
+        "is",
+        "if",
+        "elif",
+        "while",
+        "assert",
+        "lambda",
+        "print",
+        "exec",
+    }
+)
+_STRING_PREFIXES = frozenset({"b", "u", "f", "t", "B", "U", "F", "T"})
+
+
+def _opens_a_literal(text: str, at: int, kind: str) -> bool:
+    """Whether code can open a string literal at ``text[at]``."""
+    if kind == "`" or at == 0:
+        return True
+    before = text[at - 1]
+    if before in _NOT_AN_OPENING:
+        return False
+    if not (before.isalnum() or before in "_$"):
+        return True
+    word = _WORD_BEFORE.search(text, max(0, at - 16), at)
+    if word is None:
+        return False
+    return word.group() in _KEYWORDS_BEFORE_A_VALUE or word.group() in _STRING_PREFIXES
+
+
+def _decode_in_string(match: re.Match[str]) -> str:
+    """One escape as a string literal decodes it: ``_decode_escape``, with the control
+    escapes as their characters and other punctuation as itself."""
+    if match.group(9) is not None:
+        return match.group(9)
+    letter = match.group(7)
+    if letter is not None and letter in _CONTROL_ESCAPES:
+        return _CONTROL_ESCAPES[letter]
+    return _decode_escape(match)
+
+
+# Python's tokens that can hide a triple quote: a ``#`` comment, and a one-line string.
+_PY_STRING_OR_COMMENT = re.compile(r"#|(?<!\\)(?:'''|\"\"\"|'|\")")
+
+
+def _python_triple_starts(text: str) -> list[int]:
+    """Where Python opens a triple-quoted string, read from the left: a ``#`` comment and a
+    one-line string are passed over whole, so a triple quote inside either opens nothing."""
+    starts = []
+    at = 0
+    while (token := _PY_STRING_OR_COMMENT.search(text, at)) is not None:
+        mark, at = token.group(), token.start()
+        if mark == "#":
+            line_end = _LINE_END.search(text, at)
+            at = line_end.end() if line_end is not None else len(text)
+            continue
+        if len(mark) == 3:
+            literal = _TRIPLE_BODIES[mark[0]].match(text, at)
+            if literal is None:
+                break
+            starts.append(at)
+        else:
+            literal = _STRING_BODIES[mark].match(text, at)
+            if literal is None:
+                at += 1
+                continue
+        at = literal.end()
+    return starts
+
+
+def _paired_starts(text: str) -> set[tuple[int, re.Pattern[str]]]:
+    """Where the multi-line literals open as the languages read ``text``: triple quotes by a
+    Python reading, templates by both JavaScript readings (a ``/`` as a regular expression
+    and as division), so a quote inside a comment, a string or a regular expression does
+    not shift which quotes pair up. Each reading moves forward only."""
+    starts: set[tuple[int, re.Pattern[str]]] = set()
+    if '"""' in text or "'''" in text:
+        for at in _python_triple_starts(text):
+            starts.add((at, _TRIPLE_BODIES[text[at]]))
+    if "`" in text:
+        for regex_literals in (True, False):
+            reader = _JsReader(text, regex_literals=regex_literals)
+            reader.code()
+            starts.update((at, _STRING_BODIES["`"]) for at in reader.template_starts)
+    return starts
+
+
+# An f-string's literal field (``f"import{'\t'}js"``) holds a value, not code: after the body
+# is decoded, the field is read as its literal's body.
+_F_PREFIX = re.compile(r"(?<![\w$])[fF]\Z")
+_F_LITERAL_FIELD = re.compile(r"\{\s*(['\"])((?:(?!\1)[^\\\n\r{}])*)\1\s*\}")
+# Python decodes source bytes with the coding its first or second line names (PEP 263), so
+# ``exec(b"# coding: utf-7\nimport +AGo-s")`` runs ``import js``: such text, and code a
+# bytes literal holds, is also read decoded with that codec, and NFKC-folded (HZ spells
+# fullwidth letters). A codec Python cannot decode it with runs nothing.
+_CODING_LINE = re.compile(r"[ \t\f]*#[^\n]*?coding[:=][ \t]*([-\w.]+)")
+
+
+def _recoded(text: str) -> list[str]:
+    """``text`` as Python reads it as source bytes, when its first or second line names a
+    coding other than UTF-8; empty otherwise."""
+    for line in text.split("\n", 2)[:2]:
+        cookie = _CODING_LINE.match(line)
+        if cookie is not None:
+            break
+    else:
+        return []
+    try:
+        codec = codecs.lookup(cookie.group(1))
+    except LookupError:
+        return []
+    if not getattr(codec, "_is_text_encoding", True) or codec.name == "utf-8":
+        return []
+    readings = []
+    for source in ("latin-1", "utf-8"):
+        try:
+            decoded = text.encode(source).decode(codec.name)
+        except (UnicodeError, ValueError):
+            continue
+        readings += [decoded, unicodedata.normalize("NFKC", decoded)]
+    return list(dict.fromkeys(readings))
+
+
+def _escaped_bodies(text: str) -> list[tuple[str, bool]]:
+    """The decoded body of each literal in ``text`` that holds a backslash, and whether it is
+    read again for the literals inside it: a one-line literal opened where code can open one,
+    and a multi-line literal (a backtick or triple quotes) paired from the left, since a try
+    from a closing one runs over the code to the next."""
+    paired = _paired_starts(text)
+    bodies = []
+    for quote in _OPENING_QUOTE.finditer(text):
+        at, kind = quote.start(), quote.group()
+        if kind != "`" and _RAW_PREFIX.search(text, max(0, at - 2), at):
+            continue
+        patterns = [_STRING_BODIES[kind]]
+        if kind in _TRIPLE_BODIES and text.startswith(kind * 3, at):
+            patterns.append(_TRIPLE_BODIES[kind])
+        for pattern in patterns:
+            literal = pattern.match(text, at)
+            if literal is not None and "\\" in literal.group(1):
+                body = _STRING_ESCAPE.sub(_decode_in_string, literal.group(1))
+                if kind != "`" and _F_PREFIX.search(text, max(0, at - 2), at):
+                    body = _F_LITERAL_FIELD.sub(r"\2", body)
+                if pattern is _STRING_BODIES["`"] or pattern in _TRIPLE_BODIES.values():
+                    deeper = (at, pattern) in paired
+                else:
+                    deeper = _opens_a_literal(text, at, kind)
+                bodies += [(text, deeper) for text in (body, *_recoded(body))]
+    return bodies
+
+
+def _string_code(text: str) -> list[str]:
+    """The code ``text``'s escaped string literals hold, one entry a level of quoting.
+
+    Raises:
+        _StringCodeTooLarge: the levels hold more than ``_STRING_CODE_GROWTH`` times the
+            text's length (plus ``_STRING_CODE_MARGIN``).
+    """
+    room = _STRING_CODE_GROWTH * len(text) + _STRING_CODE_MARGIN
+    levels: list[str] = []
+    for _ in range(_DECODE_ROUNDS):
+        if "\\" not in text:
+            break
+        read: dict[str, None] = {}
+        deeper: dict[str, None] = {}
+        for source in dict.fromkeys((text, _folded(text), _quote_safe_folded(text))):
+            for body, opened in _escaped_bodies(source):
+                read.setdefault(body, None)
+                if opened:
+                    deeper.setdefault(body, None)
+        if not read:
+            break
+        level = "\n".join(read)
+        room -= len(level)
+        if room < 0:
+            raise _StringCodeTooLarge
+        levels.append(level)
+        text = "\n".join(deeper)
+    return levels
+
+
 # Literal pieces a program joins without running anything of its own (0.19.3, 2026-12-12
 # seed 3 on 0.19.2): adjacent or ``+``-joined string literals (``'j' 's'``, ``'De' + 'no'``,
 # ``'j' r's'``, a piece in parentheses, a Python ``#`` comment between pieces), a literal in
@@ -1267,7 +1536,11 @@ _CHAIN_PART = re.compile(
 )
 # A replacement field that holds only a literal, in parentheses or not.
 _FIELD_BODY = r"\s*(?:\(\s*)*(['\"`])([^'\"`\\{}\n\r]*)\1(?:\s*\))*\s*"
-_TEMPLATE_FIELD = re.compile(r"\$\{" + _FIELD_BODY + r"\}")
+# A template field's literal may hold the other kinds of quote (``${"'fs'"}``, 0.21.2).
+_TEMPLATE_FIELD = re.compile(
+    r"\$\{\s*(?:\(\s*)*(?:'(?P<s>[^'\\{}\n\r]*)'|\"(?P<d>[^\"\\{}\n\r]*)\"|`(?P<b>[^`\\{}\n\r]*)`)"
+    r"(?:\s*\))*\s*\}"
+)
 _F_FIELD = re.compile(r"\{" + _FIELD_BODY + r"(?:!s\s*)?(?::s?\s*)?\}")
 # An f-string, its fields read as fields so the same quote may sit inside one (PEP 701).
 _F_FIELD_UNIT = r"\{\s*(?:\(\s*)*(?:'[^'\"\\{}\n\r]*'|\"[^'\"\\{}\n\r]*\")[^{}'\"\n\r]*\}"
@@ -1345,6 +1618,45 @@ def _joined_chain(chain: re.Match[str]) -> str:
     return first + "".join(bodies) + first[-1] + ")" * max(0, -depth)
 
 
+# The same join with the first piece's quote escaped where a later piece of another kind
+# holds it bare (``'require(' + "\t'fs')"`` joins as ``'require(\t\'fs\')'``), so the string-code
+# reading reads the joined literal whole (0.21.2). The join above, which leaves it bare, is
+# kept for every other reading.
+_BARE_QUOTE = {quote: re.compile(r"(?<!\\)" + re.escape(quote)) for quote in "'\"`"}
+
+
+def _joined_chain_quoted(chain: re.Match[str]) -> str:
+    """``_joined_chain``, with the first piece's quote escaped inside the later pieces."""
+    bodies: list[str] = []
+    first = ""
+    depth = 0
+    for part in _CHAIN_PART.finditer(chain.group()):
+        if part.lastgroup == "literal":
+            piece = part.group()
+            quote_at = len(piece) - len(piece.lstrip("rRuUbBfFtT"))
+            first = first or piece[: quote_at + 1]
+            body = piece[quote_at + 1 : -1]
+            if piece[quote_at] != first[-1]:
+                body = _BARE_QUOTE[first[-1]].sub("\\\\" + first[-1], body)
+            bodies.append(body)
+        elif part.lastgroup == "paren":
+            depth += 1 if part.group() == "(" else -1
+    return first + "".join(bodies) + first[-1] + ")" * max(0, -depth)
+
+
+def _quote_safe_folded(text: str) -> str:
+    """``text`` with its literal pieces joined by ``_joined_chain_quoted``."""
+    if "'" in text or '"' in text or "`" in text:
+        return _LITERAL_CHAIN.sub(_joined_chain_quoted, _STRING_RAW_TAG.sub("", text))
+    return text
+
+
+def _template_field(field: re.Match[str]) -> str:
+    """The field's literal, its backticks escaped so the template around it stays whole."""
+    body = next(body for body in field.group("s", "d", "b") if body is not None)
+    return body.replace("`", "\\`")
+
+
 def _f_fields(f_string: re.Match[str]) -> str:
     return _F_FIELD.sub(r"\2", f_string.group())
 
@@ -1356,16 +1668,17 @@ def _folded(text: str) -> str:
     if "'" in text or '"' in text or "`" in text:
         text = _LITERAL_CHAIN.sub(_joined_chain, _STRING_RAW_TAG.sub("", text))
         if "{" in text:
-            text = _F_STRING.sub(_f_fields, _TEMPLATE_FIELD.sub(r"\2", text))
+            text = _F_STRING.sub(_f_fields, _TEMPLATE_FIELD.sub(_template_field, text))
             text = _LITERAL_CHAIN.sub(_joined_chain, text)
     return _receivers_unwrapped(text) if "(" in text else text
 
 
 def _readings(value: str) -> tuple[str, ...]:
     """The text as written, NFKC-folded, escape-decoded and with comments removed (and
-    backslash-newlines joined), and each of those with its literal pieces joined."""
+    backslash-newlines joined), the code its escaped string literals hold (0.21.2), and each
+    of those with its literal pieces joined."""
     texts: dict[str, None] = {}
-    bases = [value, unicodedata.normalize("NFKC", value)]
+    bases = [value, unicodedata.normalize("NFKC", value), *_recoded(value)]
     if "\ufeff" in value:
         # JavaScript reads U+FEFF as white space; Python's ``\s`` does not (0.21.1).
         bases += [base.replace("\ufeff", " ") for base in bases]
@@ -1378,14 +1691,29 @@ def _readings(value: str) -> tuple[str, ...]:
             # A U+FEFF an escape spelled (``\\ufeff`` in code held in a string) too.
             decoded += [text.replace("\ufeff", " ") for text in decoded if "\ufeff" in text]
             for text in dict.fromkeys(decoded):
-                for bare in _without_comments(text):
-                    texts.setdefault(bare, None)
-                    texts.setdefault(_LF_JOIN.sub("", bare), None)
-                    texts.setdefault(_LINE_JOIN.sub("", bare), None)
+                _add_without_comments(texts, text)
+    # The code escaped string literals hold (0.21.2), also NFKC-folded after that decoding,
+    # as Python folds an identifier in code it runs from a string, and with its own escapes
+    # decoded once, as JavaScript decodes an identifier's.
+    codes = [code for source in (value, *_recoded(value)) for code in _string_code(source)]
+    for code in dict.fromkeys(codes):
+        variants = [code, unicodedata.normalize("NFKC", code), _ESCAPE.sub(_decode_escape, code)]
+        variants += [text.replace("\ufeff", " ") for text in variants if "\ufeff" in text]
+        for text in dict.fromkeys(variants):
+            _add_without_comments(texts, text)
     # Each reading with its literal pieces joined (0.19.3), added beside it.
     for text in list(texts):
         texts.setdefault(_folded(text), None)
     return tuple(texts)
+
+
+def _add_without_comments(texts: dict[str, None], text: str) -> None:
+    """Add ``text`` with its comments removed each way, each with backslash-newlines joined
+    both ways."""
+    for bare in _without_comments(text):
+        texts.setdefault(bare, None)
+        texts.setdefault(_LF_JOIN.sub("", bare), None)
+        texts.setdefault(_LINE_JOIN.sub("", bare), None)
 
 
 def _without_comments(text: str) -> tuple[str, ...]:
@@ -1462,6 +1790,7 @@ class _JsReader:
         self.templates: list[int] = []  # brace depth inside each open ``${``
         self.parens: list[bool] = []  # whether each open ``(`` is a control condition
         self.no_regex_before = 0  # where a failed regular expression's line ends
+        self.template_starts: list[int] = []  # where each template literal opens (0.21.2)
 
     def code(self) -> str:
         text = self.text
@@ -1499,6 +1828,7 @@ class _JsReader:
             assert string is not None  # nosec B101 - the pattern matches the empty string
             self._emit(string.end())
         elif mark == "`":
+            self.template_starts.append(self.pos)
             self._template(self.pos + 1)
         elif mark in "{}()":
             self._bracket(mark)
@@ -1725,7 +2055,13 @@ class CodeSandboxBridgeGuard:
         keywords themselves still have to be ASCII to run. Since 0.19.1 the text is also
         read with JavaScript escapes decoded and with comments removed.
         """
-        for text in _readings(value):
+        try:
+            readings = _readings(value)
+        except _StringCodeTooLarge:
+            return self._deny_uninspectable(
+                field, "holds more code in nested string literals than the guard reads"
+            )
+        for text in readings:
             for label, group, pattern in self._primitives:
                 if pattern.search(text):
                     return self._deny_bridge(field, label, group)

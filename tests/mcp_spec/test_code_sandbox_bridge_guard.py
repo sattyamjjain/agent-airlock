@@ -1276,6 +1276,166 @@ class TestWhatTheImportReadingLeavesOutOfReach:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
 
 
+class TestStringLiteralsReadAsTheLanguageReadsThem:
+    """The code an escaped string literal holds is read as the language reads the string
+    (0.21.2): control escapes as their characters, so a tab or line end spelled as an escape
+    is white space; quotes decoded, so literal pieces inside pair with each other and not with
+    the quotes around them; and NFKC-folded after decoding, as Python folds an identifier. A
+    reading beside the old ones: it only adds refusals."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # a control escape where the code allows white space or a line end
+            r"""eval("require(\t'fs')")""",
+            r"""eval("import(\n'fs')")""",
+            r"""eval('require(\t\'fs\')')""",
+            r"""eval('import\t(\'fs\')')""",
+            r"""eval("require(\v'fs')")""",
+            r"""eval("require(\f'fs')")""",
+            r"""eval("require(\r'fs')")""",
+            r"""eval("Deno\t.run({cmd:['id']})")""",
+            r"""eval('const d =\tDeno; d.run()')""",
+            r"""eval("process.\tbinding('fs')")""",
+            r"""exec("import\tjs")""",
+            r"""exec("from\tjs import eval")""",
+            r"""exec("__import__(\n'js')")""",
+            r"""exec('__import__(\t\'js\')')""",
+            r"""eval('require(//x\n\'fs\')')""",
+            r"""eval('require(\'f\\\ns\')')""",
+            r"""new Function(`return require(\t'net')`)()""",
+            # literal pieces inside the string
+            r"""eval('require(\'f\' + \'s\')')""",
+            r"""eval("require(\"f\" + \"s\")")""",
+            r"""eval(`require(\`f\` + \`s\`)`)""",
+            r"""new Function('return import(\'f\'+\'s\')')()""",
+            r"""eval('require(\'t\' + \'ls\')')""",
+            r"""eval('require(\'\' + \'fs\')')""",
+            r"""eval('import(\'node:\' + \'fs\')')""",
+            r"""eval('require(\x27f\x27 + \x27s\x27)')""",
+            r"""exec('__import__(\x27j\x27 \x27s\x27)')""",
+            r"""eval('eval(\'require(\\\'f\\\' + \\\'s\\\')\')')""",
+            # a fullwidth letter spelled as an escape, folded after decoding
+            r"""exec("__\uff49mport__('js')")""",
+            r"""exec('__\uff49mport__(\'js\')')""",
+            r"""exec("from \uff4a\uff53 import eval")""",
+            # a stray quote earlier on the line does not shift which quotes pair up
+            r"""x = "it's"; eval("require(\t'fs')")""",
+            r"""y = 1  # it's here: eval("require(\t'fs')")""",
+            r"""s = 'a\'b'; t = "don't"; eval("import(\n'net')")""",
+            # a template's tag can return the decoded string, so no backtick is skipped
+            r"""eval(r`require(\t'fs')`)""",
+            r"""eval(String.raw`require(\t'fs')`)""",
+            r"""x = br"\x00"; eval("require(\t'fs')")""",
+            # the first review of 0.21.2: a triple-quoted string, a backslash before CRLF,
+            # pieces of the outer string joined, JavaScript's escape of punctuation, a
+            # ``\u{...}`` with leading zeros, quotes in a template field
+            'exec("""\nfrom\\tjs import eval\n""")',
+            "exec('''\nfrom\\tjs import eval\n''')",
+            "eval(\"require(\\t'fs')\\\r\n\")",
+            "eval(\"\\\r\nrequire(\\t'fs')\")",
+            'exec("from\\tjs import eval\\\r\n")',
+            'eval("require(\\t" + "\'fs\')")',
+            'exec("from\\t" "js import eval")',
+            'exec("from" + "\\tjs import eval")',
+            'exec("import\\t" "js")',
+            'exec("import os,\\t" "js")',
+            'exec("__\\uff49mp" "ort__(\'js\')")',
+            "exec(f\"from\\t{'js'} import eval\")",
+            'exec(f"from\\t{"js"} import eval")',
+            "eval(`require(\\t${``}'fs')`)",
+            'eval("eval(\\"require(\\\\t\\" + \\"\'fs\')\\")")',
+            "eval(\"require\\('fs')\")",
+            "eval(\"require(\\ 'fs')\")",
+            "eval(\"import\\('fs')\")",
+            "eval(\"process\\.getBuiltinModule('fs')\")",
+            "eval(\"Deno\\.readTextFileSync('/etc/passwd')\")",
+            "eval(\"require('\\u{0000066}s')\")",
+            "eval(\"require(\\u{00000009}'fs')\")",
+            "eval(\"De\\u{00000006e}o.readTextFileSync('/etc/passwd')\")",
+            '\\u{000000044}eno.readTextFileSync("/etc/passwd")',
+            "eval(`require(${\"'fs'\"})`)",
+            "eval(`require(${`'fs'`})`)",
+            # the second review of 0.21.2: an f-string's literal field holding an escape,
+            # and source bytes decoded with the coding their first or second line names
+            "exec(f\"import{'\\t'}js\")",
+            'exec(b"# coding: utf-7\\nimport +AGo-s")',
+            'exec(b"# coding: u7\\nfrom +AGo-s import eval")',
+            'exec(b"# coding: hz\\nimport ~{#j#s~}")',
+            'exec(b"#!/usr/bin/env python\\n# vim: set fileencoding=utf-7 :\\nimport +AGo-s")',
+            "# coding: utf-7\nimport +AGo-s",
+            "eval(String.raw`require(` + \"\\t'fs')\")",
+            "eval('eval(\"require(\" + \"\\\\t\\'fs\\')\")')",
+            "exec('import\\\r\n\\tjs')",
+            # the second round: pieces of two quote kinds, backticks in a template field's
+            # literal, a coding line after a CR, and a coding-declared value's string code
+            "eval('require(' + \"\\t'fs')\")",
+            "eval(`require(\\t${'`fs`'})`)",
+            'exec(b"#\\r# coding: utf-7\\rimport +AGo-s\\n")',
+            '# coding: utf-7\nexec("from+AFw-tjs import eval")',
+            "eval(`require(\\t${\"'fs'\"})`)",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        assert not CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            r"""print("a\tb\nc")""",
+            r"""print('it\'s fine')""",
+            r"""log.info("Loaded\tconfig from\tdisk")""",
+            r"""path = "C:\\Users\\fs\\notes.txt" """,
+            r"""sql = "SELECT a,\n  b FROM t WHERE c = 'x'" """,
+            r"""eval("require(\t'lodash')")""",
+            r"""exec("import\tmath")""",
+            r"""exec("from\tos import path")""",
+            r"""const s = 'line1\nline2'; console.log(s)""",
+            r"""eval('[\'f\' + \'s\'].join()')""",
+            r"""print("\uff49s")""",
+            # a Python raw string decodes nothing (griffe's _re_pkgutil, 0.21.2 scan)
+            r"""_re_pkgutil = re.compile(r"(?:__path__ = __import__\([\"']pkgutil[\"']\))")""",
+            r"""exec(r"import\tjs")""",
+            "# -*- coding: utf-8 -*-\nimport math",
+            'exec(b"# coding: latin-1\\nx = 1")',
+            'exec(b"# coding: utf-7\\nprint(1 +2)")',
+            "x = 'a' + \"it's\"",
+            "s = `a${'`b`'}c`",
+            "#\r# coding: latin-1\rx = 1\n",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    def test_more_string_code_than_it_reads_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The levels' text is bounded so a crafted value cannot multiply it; past the bound
+        # the value is refused as unreadable, never read in part.
+        from agent_airlock.mcp_spec import code_sandbox_bridge_guard as guard_module
+
+        monkeypatch.setattr(guard_module, "_STRING_CODE_GROWTH", 0)
+        monkeypatch.setattr(guard_module, "_STRING_CODE_MARGIN", 0)
+        decision = CodeSandboxBridgeGuard().evaluate({"code": r"""print("a\tb")"""})
+        assert not decision.allowed
+        assert decision.verdict.value == "deny_uninspectable"
+
+
+class TestWhatTheStringReadingLeavesOutOfReach:
+    """Code four strings deep (``_DECODE_ROUNDS`` is three), and a piece the program computes
+    inside a string. A change that closes one moves it to a refused list and the docstring."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            r"""eval('eval(\'eval(\\\'eval(\\\\\\\'require(\\\\\\\\\\\\\\\'fs\\\\\\\\\\\\\\\')\\\\\\\')\\\')\')')""",
+            r"""eval("require(x + '\ts')")""",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
 class TestLinearTime:
     """Each matcher reads a long argument in linear time (no two whitespace runs meet, no
     list or run is bounded, and each scanner moves forward), so a 100,000-character value
@@ -1384,6 +1544,34 @@ class TestLinearTime:
             "{" + "fs," * 30_000 + "}",
             "(" * 50_000 + "fs" + ")" * 50_000,
             "raise e from (" * 10_000,
+            # 0.21.2: the string-literal reading tries every opening quote
+            "'\\t" * 30_000,
+            "\"\\t'" * 25_000,
+            "`\\t" * 30_000,
+            "'" + "\\t" * 50_000,
+            "`" + "\\`" * 50_000 + "\\t",
+            "'a\\t'" * 20_000,
+            '"\\\\\\"\\t' * 15_000,
+            "eval('" + "\\'" * 40_000 + "\\t')",
+            "'\\'\\t'\"" * 15_000,
+            "'\\n'" + " +" * 40_000,
+            # the first review of 0.21.2: triple quotes, CRLF, leading zeros, field quotes
+            "'''" + "\\\r\n" * 30_000,
+            '"""' + "'" * 100_000,
+            "'''" * 30_000 + "\\t",
+            "'" + "\\\r" * 50_000,
+            "\\u{" + "0" * 100_000 + "x",
+            "\\u{0" * 25_000,
+            "${\"'" * 30_000,
+            "'\\(" * 30_000,
+            '"\\t" "' * 20_000,
+            # the multi-line pairing: a Python reading for triple quotes, JavaScript's for
+            # templates
+            '"""' + "#" * 100_000,
+            "`'" * 50_000,
+            "'\\'" * 33_000 + '"""',
+            '"""a"""' * 15_000 + "\\t",
+            "`${`" * 25_000,
         ],
     )
     def test_long_value(self, code: str) -> None:
