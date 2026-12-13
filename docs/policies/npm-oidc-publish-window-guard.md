@@ -209,6 +209,12 @@ Return None when the registry does not have that release and raise when you cann
 (`ReleaseTimeUnavailableError`, or any exception); the shipped lookup returns None only for a
 404 or a version missing from the package's document.
 
+A full npm packument carries every version's metadata. vite's was 39,064,262 bytes on
+2026-12-13, over the 32 MiB the lookup read before 1.1.0, so every vite version was an
+unknown publish time and the preset refused it. The lookup now reads up to 128 MiB, and a
+larger answer is refused with the limit in the reason (`registry document over 134217728
+bytes`). Reading one that large holds a few hundred MB while it is parsed.
+
 - **What is looked up.** Each registry spec the lists did not refuse, in the registry its
   syntax names, else the one `installs_from` names, else both (the younger release is
   judged). A registry tarball URL's package and version are looked up too. A git spec, a
@@ -220,7 +226,12 @@ Return None when the registry does not have that release and raise when you cann
   verdict): `@fdcasj_dfew/md-doc-mcp@1.0.0` is a pair hit, not an age refusal.
 - **Unknown age.** A version no registry asked has is `DENY_RELEASE_AGE_UNKNOWN`, and so is
   one a registry could not be read for (a timeout, a 5xx, an unreadable answer), even when the
-  other registry answered with an old release. A release that is too new on one of them is
+  other registry answered with an old release. Since 1.1.0 the refusal, and the
+  `dependency check unavailable` note, say why the answer could not be read (an exception's
+  class name such as `URLError`, or that the answer was over 128 MiB; a custom lookup's own
+  reason only when it is shaped like an exception's class name, else that error's class
+  name). A release that is
+  too new on one of them is
   `DENY_RELEASE_TOO_NEW` either way. Pass `unknown_release_age="allow"` to let the unknown
   ones through instead.
 - **Your own new package.** A package you published today is refused like any other: put
@@ -577,6 +588,9 @@ without `malware_snapshot_as_of` says nothing: it cannot tell the date.
   or the package's own security notes: a vulnerability OSV does not list for that version
   is not reported, and the fixed version is the lowest `fixed` event above it that OSV
   gives.
+- The Vite advisory for CVE-2026-140097 (on CISA KEV since 2026-12-11) was a repository
+  advisory with no OSV record when this was written, so vite 8.3.6 got no note. A CVE that
+  reaches neither OSV nor the GitHub Advisory Database is not seen.
 - The wider Mini Shai-Hulud wave (Mistral, UiPath and other npm scopes, per
   Aikido) is not in the list. Pass those pairs as a caller-supplied
   `blast_list` from their own advisories.

@@ -321,7 +321,11 @@ preset, and
   no answer at all or one that could not be read is an unknown age (`unknown_release_age`,
   `deny` by default). Only exact-version answers are cached: a cached `latest` would go stale.
   Tests pass a stub `opener`; `urlopen` carries `# nosec B310` because only the two fixed
-  registry bases reach it.
+  registry bases reach it. Every opener's body is held to `_MAX_BODY_BYTES` (128 MiB since
+  1.1.0: vite's packument was 39 MB) in `RegistryLookup._read`, and an answer over it is
+  `ReleaseTimeUnavailableError` with reason `DOCUMENT_TOO_LARGE`; the guard carries a
+  lookup's reason into the unknown-age detail and the notes (`_unread_reason`, cut to
+  `_REASON_CHARS`).
 - **The malware lookup runs between the lists and the age check** (0.19.0, MAL-2026-21078).
   `evaluate` collects `_AgeQuery`s, then `_malware_decision` judges the version each resolves
   to (an unpinned spec through `RegistryLookup.release()`, the same `_Answers` entry the age

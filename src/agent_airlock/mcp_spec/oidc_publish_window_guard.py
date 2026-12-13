@@ -187,7 +187,12 @@ from .malware_lookup import (
     MalwareLookup,
     severity_level,
 )
-from .release_age import RegistryRelease, ReleaseTimeLookup, ReleaseTimeUnavailableError
+from .release_age import (
+    DOCUMENT_TOO_LARGE,
+    RegistryRelease,
+    ReleaseTimeLookup,
+    ReleaseTimeUnavailableError,
+)
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.oidc_publish_window_guard")
 
@@ -732,6 +737,37 @@ def _listed_triples(value: object) -> tuple[tuple[str, str, str], ...] | None:
         ):
             return None
     return value
+
+
+#: How much of a lookup's reason a refusal or note shows: a custom lookup writes its own.
+_REASON_CHARS = 120
+
+
+#: A reason a refusal or note may quote besides the shipped phrases: an exception's class
+#: name (``URLError``, ``TimeoutError``), never free text a custom lookup wrote.
+_CLASS_NAME_REASON = re.compile(r"[A-Z][A-Za-z0-9]{0,60}(?:Error|Exception|Timeout)")
+
+
+def _unread_reason(error: ReleaseTimeUnavailableError) -> str:
+    """Why a registry answer could not be read, as a refusal, note or log shows it (1.1.0):
+    ``release_age.DOCUMENT_TOO_LARGE``, the shipped ``"not a datetime"``, or an exception's
+    class name. Any other reason a custom lookup wrote (a URL, a token, a server's text) is
+    replaced by the error's own class name."""
+    reason = getattr(error, "reason", None)
+    if reason in (DOCUMENT_TOO_LARGE, "not a datetime") or (
+        isinstance(reason, str) and _CLASS_NAME_REASON.fullmatch(reason)
+    ):
+        return str(reason)[:_REASON_CHARS]
+    return type(error).__name__
+
+
+def _reasons_shown(reasons: dict[str, str]) -> str:
+    """`` (reason)`` for one registry, `` (npm: reason; pypi: reason)`` for two."""
+    if not reasons:
+        return ""
+    if len(reasons) == 1:
+        return f" ({next(iter(reasons.values()))})"
+    return " (" + "; ".join(f"{kind}: {why}" for kind, why in sorted(reasons.items())) + ")"
 
 
 def _unread_note(unread: list[str]) -> str | None:
@@ -1879,14 +1915,19 @@ class OIDCPublishWindowGuard:
                 release(kind, name, version) if callable(release) else lookup(kind, name, version)
             )
         except Exception as error:  # noqa: BLE001 - a lookup that fails is an unknown age
+            reason = (
+                _unread_reason(error)
+                if isinstance(error, ReleaseTimeUnavailableError)
+                else type(error).__name__
+            )
             logger.warning(
                 "oidc_publish_window_release_lookup_failed",
                 ecosystem=kind,
                 package=name,
                 version=version,
-                error=type(error).__name__,
+                error=reason,
             )
-            raise ReleaseTimeUnavailableError(kind, name, version, type(error).__name__) from error
+            raise ReleaseTimeUnavailableError(kind, name, version, reason) from error
         if found is None:
             return None
         resolved: object = version
@@ -1927,11 +1968,13 @@ class OIDCPublishWindowGuard:
             return None
         found: list[tuple[datetime, str, str, str | None]] = []
         unread: list[str] = []
+        reasons: dict[str, str] = {}
         for kind, name, version in asked:
             try:
                 answer = self._resolve(kind, name, version, answers)
-            except ReleaseTimeUnavailableError:
+            except ReleaseTimeUnavailableError as error:
                 unread.append(kind)
+                reasons.setdefault(kind, _unread_reason(error))
                 continue
             if answer is not None:
                 found.append((answer.published, kind, name, version))
@@ -1943,7 +1986,9 @@ class OIDCPublishWindowGuard:
         if now is None or youngest is None or (unread and now - youngest[0] >= minimum):
             if self._unknown_release_age == "allow":
                 return None
-            return self._deny_age_unknown(query, required, unread, clock_failed=now is None)
+            return self._deny_age_unknown(
+                query, required, unread, reasons, clock_failed=now is None
+            )
         published, kind, name, version = youngest
         age = now - published
         if age >= minimum:
@@ -2183,8 +2228,8 @@ class OIDCPublishWindowGuard:
         else:
             try:
                 answer = self._resolve(kind, name, None, answers)
-            except ReleaseTimeUnavailableError:
-                why = "the registry did not say which version it installs"
+            except ReleaseTimeUnavailableError as error:
+                why = f"the registry did not say which version it installs: {_unread_reason(error)}"
             else:
                 if answer is None:
                     missing.append(kind)  # this registry does not list it
@@ -2380,13 +2425,20 @@ class OIDCPublishWindowGuard:
         )
 
     def _deny_age_unknown(
-        self, query: _AgeQuery, required: str, unread: list[str], *, clock_failed: bool
+        self,
+        query: _AgeQuery,
+        required: str,
+        unread: list[str],
+        reasons: dict[str, str],
+        *,
+        clock_failed: bool,
     ) -> OIDCPublishWindowDecision:
         kinds = " or ".join(sorted(set(unread) or {kind for kind, _, _ in query.lookups}))
         why = (
             "the guard's clock did not return a datetime"
             if clock_failed
             else f"its publish time could not be read from the {kinds} registry"
+            + _reasons_shown(reasons)
         )
         logger.warning(
             "oidc_publish_window_release_age_unknown",
@@ -2463,8 +2515,11 @@ class OIDCPublishWindowGuard:
                 label = _age_label(kind, name, version)
                 try:
                     answer = self._resolve(kind, name, version, answers)
-                except ReleaseTimeUnavailableError:
-                    unread.append(f"{label}: the registry's answer could not be read")
+                except ReleaseTimeUnavailableError as error:
+                    unread.append(
+                        f"{label}: the registry's answer could not be read "
+                        f"({_unread_reason(error)})"
+                    )
                     continue
                 if answer is None:
                     continue  # the registry does not list it: nothing would install
