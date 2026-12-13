@@ -59,7 +59,7 @@ What it matches (any string argument, at any depth)
   named in ``require``,
   ``require?.``, ``_load(...)`` on any receiver, a dynamic ``import()``, a static
   ``import`` or ``export ... from``, in any of JavaScript's three quote styles, an
-  argument in parentheses (``require(('fs'))``) included; the name ``child_process`` in
+  argument in parentheses or an array (``require(('fs'))``, ``import(['fs'])``) included; the name ``child_process`` in
   any quoted string; the Node-only modules ``node -e`` and the REPL predefine as globals,
   by their host members (``child_process.execSync``, ``worker_threads.Worker``,
   ``trace_events.createTracing``, ``dgram.createSocket``, ``wasi.WASI``,
@@ -592,8 +592,10 @@ _REQUIRE = (
     r"(?:[(\[]\s*)*"
 )
 # Dynamic ``import(``, static ``import ... from`` / ``export ... from`` and a bare
-# ``import '...'``.
-_IMPORT = r"(?:\bimport\s*\(\s*|\bfrom\s*|\bimport\s*(?=['\"`]))"
+# ``import '...'``. A dynamic import's argument may sit in any number of parentheses or one
+# array, as ``require``'s may (``import(('fs'))``, ``import(['node:fs'])``: JavaScript turns
+# a one-element array into its string).
+_IMPORT = r"(?:\bimport\s*\(\s*(?:[(\[]\s*)*|\bfrom\s*|\bimport\s*(?=['\"`]))"
 # ``pyodide`` itself by name too: ``__import__('pyodide').code`` (seed 1 review).
 _PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide(?:\.ffi|\.code)?)"
 # Node's module loader reached some other way than ``require("name")`` (0.19.1 review):

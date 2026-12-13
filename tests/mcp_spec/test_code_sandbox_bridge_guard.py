@@ -1153,6 +1153,50 @@ class TestWhatTheSeed3FixLeavesOutOfReach:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
 
 
+class TestDynamicImportArgumentShapes:
+    """A dynamic ``import()`` reads its argument the way ``require`` does: inside any number
+    of parentheses or one array (JavaScript turns a one-element array into its string), in
+    any quote style, a ``node:`` prefix or subpath included. A local module or a package
+    that is not a host module still passes."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import(('fs'))",
+            "import(['fs'])",
+            "import( ('net') )",
+            "import((('os')))",
+            "import(('node:fs'))",
+            "import(('fs/promises'))",
+            "import(('process'))",
+            "const m = import([ 'dns' ])",
+            "import((`vm`))",
+            "import(\n  ['http']\n)",
+            'await import ( [ "node:child_process" ] )',
+            "import(['worker_threads']).then((m) => m.Worker)",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        verdict = CodeSandboxBridgeGuard().evaluate({"code": code})
+        assert not verdict.allowed, code
+        assert verdict.group is BridgeGroup.NODE_BRIDGE
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import(('lodash'))",
+            "import(['./local.js'])",
+            "const p = import(('path'))",
+            "import((`./mod-${n}.js`))",
+            "from x import (a, b)",
+            "print('import((\\'fs\\'))')",
+            "importScripts(('fs'))",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
 class TestLinearTime:
     """Each matcher reads a long argument in linear time (no two whitespace runs meet, no
     list or run is bounded, and each scanner moves forward), so a 100,000-character value
@@ -1173,6 +1217,9 @@ class TestLinearTime:
             "x//\nDeno " * 10_000,
             "\\\n" * 50_000,
             "require " * 15_000,
+            "import(" + "(" * 100_000,
+            "import(" + " (" * 50_000,
+            "import(((" * 10_000,
             "process[" * 15_000,
             # 2026-12-12 seed 1: the bounds these replaced kept them linear
             "import " + "a, " * 50_000,
