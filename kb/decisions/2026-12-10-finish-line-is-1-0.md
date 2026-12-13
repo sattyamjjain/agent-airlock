@@ -3,7 +3,7 @@ date: 2026-12-10
 decided_by: Claude session, from the plan Sattyam Jain approved on 2026-12-06
 recorded_by: Sattyam Jain
 area: domain
-status: accepted
+status: superseded-by 2026-12-13-1-0-ships-after-0-21-2.md
 source: session 2026-12-10 (completeness score explained); GOVERNANCE.md; discussions #635 and #636
 ---
 The completeness score (an average of 15 judged rows) is not the finish line; several rows

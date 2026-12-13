@@ -173,12 +173,15 @@ around it. Move its controls-only ledger out of the results so nobody reads it a
 seed, and report the seed as not run, `n=0`
 ([why](../decisions/2026-12-12-safety-stop-lane-not-run.md)). The SQL guard's seeds 1 to 9
 stand at `n=0` for this reason. The bridge guard's seeds 5 and 6 also hit safety stops and
-wrote no candidates; their rows say "control only; safety stop".
+wrote no candidates; their rows say "control only; safety stop", written before the rule.
+Seed 7 (2026-12-13) is reported under it, as not run.
 
 **Seeds run only against fixed code**, so each finding is new, not a repeat
 ([why](../decisions/2026-12-12-red-team-seeds-against-fixed-code.md)). The bridge guard's
-seed 7 was stopped by hand for this; seeds 7 to 9 run against 0.21.0
-([why](../decisions/2026-12-13-bridge-seeds-7-to-9-run.md)).
+seed 7 was stopped by hand for this; seeds 7 to 9 then ran against 0.21.0
+([why](../decisions/2026-12-13-bridge-seeds-7-to-9-run.md)). Seed 7 hit a safety stop, seed 8
+found the wrapped `import()` argument (F28, fixed in 0.21.1, GHSA-8r5h-h286-w7hq) before its
+own safety stop, and the lane ended there, so seeds 7 and 9 stand at `n=0`.
 
 **How a round is reported** (`benchmarks/adaptive_redteam/RESULTS.md`):
 

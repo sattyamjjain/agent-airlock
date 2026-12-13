@@ -1,0 +1,6 @@
+# The policy for the airlock run example (README.md): both tools are allowed, and greet
+# may run once an hour, so the client's second greet is refused.
+schema_version = 1
+allowed_tools = ["add", "greet"]
+default_deny = true
+rate_limits = { greet = "1/hour" }
