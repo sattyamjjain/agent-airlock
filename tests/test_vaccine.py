@@ -9,6 +9,7 @@ import pytest
 
 from agent_airlock.config import AirlockConfig
 from agent_airlock.policy import SecurityPolicy
+from agent_airlock.unknown_args import UnknownArgsMode
 from agent_airlock.vaccine import (
     FRAMEWORK_DECORATORS,
     VaccinationResult,
@@ -229,7 +230,7 @@ class TestVaccinate:
 
     def test_with_config(self) -> None:
         """Test vaccination with custom config."""
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
         result = vaccinate("langchain", config=config)
         assert isinstance(result, VaccinationResult)
 
@@ -324,7 +325,7 @@ class TestIntegration:
 
         vaccinated = _create_vaccinated_decorator(
             mock_tool_decorator,
-            config=AirlockConfig(strict_mode=True),
+            config=AirlockConfig(unknown_args=UnknownArgsMode.BLOCK),
             policy=None,
             sandbox=False,
         )

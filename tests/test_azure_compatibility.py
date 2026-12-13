@@ -15,6 +15,7 @@ import json
 from typing import Any, Literal, get_type_hints
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestAzureOpenAIFunctionSchema:
@@ -243,7 +244,7 @@ class TestAzureSpecificPatterns:
     def test_azure_style_error_handling(self) -> None:
         """Airlock error responses are structured like Azure errors."""
 
-        @Airlock(config=AirlockConfig(strict_mode=True))
+        @Airlock(config=AirlockConfig(unknown_args=UnknownArgsMode.BLOCK))
         def strict_function(x: int) -> int:
             """A strict function."""
             return x

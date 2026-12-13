@@ -198,7 +198,11 @@ def _removed_section(status: ModuleType) -> list[str]:
     for name in sorted(status.REMOVED, key=str.lower):
         entry = status.REMOVED[name]
         instead = entry.import_line(name)
-        where = f"`{instead}`" if instead else f"nowhere: {entry.removed_in} removed it"
+        where = (
+            f"`{instead}`"
+            if instead
+            else f"nowhere: {entry.removed_in} removed it from the package"
+        )
         lines.append(
             f"| `{name}` | {entry.why} | {where} | {entry.deprecated_in} | {entry.removed_in} |"
         )

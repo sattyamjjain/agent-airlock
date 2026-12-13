@@ -6,7 +6,8 @@
 - ``from_toml`` passed ``[airlock.credentials]`` to the constructor under a name it does
   not take, so any file with that section failed to load.
 - Six settings were stored and never applied without a word, ``require_done_receipt``
-  among them, whose comment said it switched on a fail-closed guard.
+  among them, whose comment said it switched on a fail-closed guard. They warned from
+  0.10.20 and 1.0.0 removed them; the warning mechanism stays for the next such setting.
 - Bare ``@Airlock`` failed with "takes 1 positional argument but 2 were given" while
   ``__call__``'s docstring said it worked.
 - ``get_recommended_mode``'s docstring example gave the wrong mode for "development".
@@ -91,24 +92,28 @@ class TestSettingsThatAreNotAppliedSaySo:
             ("audit_otel_enabled", True),
             ("audit_otel_endpoint", "http://collector:4317"),
             ("audit_include_args_hash", False),
+            ("anomaly_config", object()),
             ("require_done_receipt", True),
         ],
     )
-    def test_setting_one_warns(self, name: str, value: Any) -> None:
-        # A FutureWarning since 0.10.20, when these were deprecated for removal in v1.0.0.
-        with pytest.warns(FutureWarning, match=f"AirlockConfig.{name} is deprecated"):
+    def test_the_six_are_gone(self, name: str, value: Any) -> None:
+        # FutureWarnings from 0.10.20; 1.0.0 removed them, so the constructor refuses them.
+        assert name not in AirlockConfig.__dataclass_fields__
+        with pytest.raises(TypeError, match=name):
             AirlockConfig(**{name: value})
 
-    def test_the_anomaly_config_warns(self) -> None:
-        from agent_airlock.anomaly import AnomalyDetectorConfig
+    def test_a_listed_setting_still_warns(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from agent_airlock import config as config_module
 
-        with pytest.warns(FutureWarning, match="anomaly_config is deprecated"):
-            AirlockConfig(anomaly_config=AnomalyDetectorConfig())
+        assert config_module._NOT_APPLIED == {}
+        monkeypatch.setitem(config_module._NOT_APPLIED, "sandbox_pool_size", "a stand-in")
+        with pytest.warns(FutureWarning, match=r"AirlockConfig.sandbox_pool_size is deprecated"):
+            AirlockConfig(sandbox_pool_size=4)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            AirlockConfig()
 
-    def test_the_defaults_do_not(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("AIRLOCK_MAX_OUTPUT_TOKENS", raising=False)
-        monkeypatch.delenv("AIRLOCK_STRICT_MODE", raising=False)
-
+    def test_the_defaults_do_not(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             AirlockConfig()

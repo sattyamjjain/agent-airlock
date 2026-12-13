@@ -12,6 +12,7 @@ from pathlib import Path
 from agent_airlock import Airlock
 from agent_airlock.config import AirlockConfig
 from agent_airlock.policy import STRICT_POLICY
+from agent_airlock.unknown_args import UnknownArgsMode
 
 #: Where every tool here writes its audit records: ``AIRLOCK_AUDIT_LOG_PATH`` when set, else
 #: a temp file. The default ``airlock_audit.json`` is relative to the working directory, the
@@ -29,8 +30,10 @@ def simple_function(x: int, y: int) -> int:
 
 
 # Airlocked versions
-config_minimal = AirlockConfig(strict_mode=False, audit_log_path=_AUDIT_LOG)
-config_strict = AirlockConfig(strict_mode=True, audit_log_path=_AUDIT_LOG)
+config_minimal = AirlockConfig(
+    unknown_args=UnknownArgsMode.STRIP_AND_LOG, audit_log_path=_AUDIT_LOG
+)
+config_strict = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, audit_log_path=_AUDIT_LOG)
 
 
 @Airlock(config=config_minimal)

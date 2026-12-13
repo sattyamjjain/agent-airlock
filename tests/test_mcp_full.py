@@ -10,6 +10,7 @@ import pytest
 
 from agent_airlock.config import AirlockConfig
 from agent_airlock.policy import SecurityPolicy
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestMCPAvailability:
@@ -50,7 +51,7 @@ class TestMCPAirlock:
         """Test MCPAirlock initialization."""
         from agent_airlock.mcp import MCPAirlock
 
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
         policy = SecurityPolicy(allowed_tools=["*"])
 
         decorator = MCPAirlock(sandbox=True, config=config, policy=policy, report_progress=True)
@@ -130,7 +131,7 @@ class TestMCPAirlock:
         """Test MCPAirlock formats error responses for MCP."""
         from agent_airlock.mcp import MCPAirlock
 
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
         decorator = MCPAirlock(config=config)
 
         @decorator
@@ -177,7 +178,7 @@ class TestSecureTool:
         mock_mcp.tool = MagicMock(side_effect=lambda **kwargs: lambda f: f)
 
         policy = SecurityPolicy(rate_limits={"*": "100/hour"})
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @secure_tool(
             mock_mcp,
@@ -220,7 +221,7 @@ class TestCreateSecureMCPServer:
             with patch.dict(sys.modules, {"fastmcp": MagicMock(FastMCP=mock_fastmcp_class)}):
                 mcp, secure = create_secure_mcp_server(
                     "Test Server",
-                    config=AirlockConfig(strict_mode=True),
+                    config=AirlockConfig(unknown_args=UnknownArgsMode.BLOCK),
                     default_policy=SecurityPolicy(allowed_tools=["*"]),
                 )
 

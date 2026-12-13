@@ -9,6 +9,8 @@ from __future__ import annotations
 import threading
 import time
 
+import pytest
+
 from agent_airlock.anomaly import (
     AnomalyDetector,
     AnomalyDetectorConfig,
@@ -294,21 +296,14 @@ class TestSessionStats:
 class TestConfigParsing:
     """Tests for TOML config parsing."""
 
-    def test_parse_anomaly_config(self) -> None:
-        """Test parsing anomaly config from dict."""
-        from agent_airlock.config import _parse_anomaly_config
+    def test_the_anomaly_table_is_refused(self) -> None:
+        """``[airlock.anomaly]`` fed ``anomaly_config``, which nothing applied; 1.0.0 removed it."""
+        from agent_airlock.config import AirlockConfig
 
-        data = {
-            "enabled": True,
-            "window_seconds": 30,
-            "max_calls_per_window": 25,
-            "max_error_rate": 0.3,
-        }
-        config = _parse_anomaly_config(data)
-        assert config.enabled is True
-        assert config.window_seconds == 30.0
-        assert config.max_calls_per_window == 25
-        assert config.max_error_rate == 0.3
+        data = {"anomaly": {"enabled": True, "window_seconds": 30}}
+        with pytest.raises(ValueError, match="anomaly was removed in 1.0.0") as caught:
+            AirlockConfig._parse_config(data)
+        assert "AnomalyDetector" in str(caught.value)
 
 
 class TestAnomalyEvent:

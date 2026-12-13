@@ -350,9 +350,12 @@ class TestTomlTyposAreRefused:
         with pytest.raises(ValueError, match="AIRLOCK_UNKNOWN_ARGS"):
             AirlockConfig()
 
-    def test_a_non_finite_number_is_refused(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="max_error_rate"):
-            self._load(tmp_path, "[airlock.anomaly]\nmax_error_rate = nan\n")
+    @pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+    def test_a_non_finite_number_is_refused(self, tmp_path: Path, value: str) -> None:
+        # Until 1.0.0 this held [airlock.anomaly] max_error_rate; that table is gone, and
+        # audit_retention_days is the one number left that is not an integer.
+        with pytest.raises(ValueError, match="audit_retention_days"):
+            self._load(tmp_path, f"audit_retention_days = {value}\n")
 
 
 class TestTheEncodeCheckIsExact:

@@ -25,6 +25,7 @@ from agent_airlock import (
     Airlock,
     AirlockConfig,
     SecurityPolicy,
+    UnknownArgsMode,
 )
 
 # Check if LangGraph is available
@@ -56,7 +57,7 @@ except ImportError:
 
 # Configuration
 config = AirlockConfig(
-    strict_mode=True,
+    unknown_args=UnknownArgsMode.BLOCK,
     mask_pii=True,
     mask_secrets=True,
 )

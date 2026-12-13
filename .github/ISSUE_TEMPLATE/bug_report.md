@@ -42,7 +42,7 @@ What actually happened instead.
 
 ```python
 config = AirlockConfig(
-    strict_mode=True,
+    unknown_args=UnknownArgsMode.BLOCK,
     # ...
 )
 ```

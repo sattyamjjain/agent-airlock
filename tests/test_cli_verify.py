@@ -92,8 +92,8 @@ def my_tool(x: int) -> int:
             assert result.protected_count == 1
             assert result.seal_status == "protected"
 
-    def test_scan_protected_tool_with_strict_mode(self) -> None:
-        """Test scanner identifies protected tools with strict_mode=True."""
+    def test_strict_mode_no_longer_counts_as_protected(self) -> None:
+        """``strict_mode=True`` went in 1.0.0: a tool that still passes it is not protected."""
         with tempfile.TemporaryDirectory() as tmpdir:
             code = """
 from some_lib import tool
@@ -109,7 +109,8 @@ def my_tool(x: int) -> int:
             scanner = VerificationScanner(Path(tmpdir))
             result = scanner.scan()
 
-            assert result.protected_count == 1
+            assert result.protected_count == 0
+            assert result.lite_count == 1
 
     def test_scan_protected_tool_with_unknown_args_block(self) -> None:
         """Test scanner identifies protected tools with unknown_args=BLOCK."""

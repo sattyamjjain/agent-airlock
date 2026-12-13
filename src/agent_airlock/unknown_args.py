@@ -16,7 +16,6 @@ Recommendation:
 
 from __future__ import annotations
 
-import warnings
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -31,7 +30,8 @@ logger = structlog.get_logger("agent-airlock.unknown_args")
 class UnknownArgsMode(str, Enum):
     """How to handle unknown/hallucinated arguments.
 
-    This replaces the boolean `strict_mode` with explicit, auditable policies.
+    It replaced the boolean ``strict_mode`` (removed in 1.0.0) with explicit, auditable
+    policies: ``strict_mode=True`` is BLOCK, ``strict_mode=False`` is STRIP_AND_LOG.
 
     Examples:
         # Production (recommended)
@@ -72,40 +72,6 @@ class UnknownArgsMode(str, Enum):
     - No warning and no audit trail of what was stripped
     - Only use in isolated dev environments
     """
-
-
-def mode_from_strict_bool(strict_mode: bool) -> UnknownArgsMode:
-    """Convert legacy strict_mode boolean to UnknownArgsMode.
-
-    This provides backward compatibility during migration.
-
-    Args:
-        strict_mode: Legacy boolean flag (True = reject, False = strip)
-
-    Returns:
-        Equivalent UnknownArgsMode value.
-
-    Examples:
-        >>> mode_from_strict_bool(True)
-        <UnknownArgsMode.BLOCK: 'block'>
-        >>> mode_from_strict_bool(False)
-        <UnknownArgsMode.STRIP_AND_LOG: 'strip_and_log'>
-    """
-    if strict_mode:
-        return UnknownArgsMode.BLOCK
-    # Default to STRIP_AND_LOG for migration (not STRIP_SILENT)
-    # This ensures existing users get audit trail even if they had strict_mode=False
-    return UnknownArgsMode.STRIP_AND_LOG
-
-
-def emit_deprecation_warning_for_strict_mode() -> None:
-    """Emit deprecation warning when strict_mode is used."""
-    warnings.warn(
-        "strict_mode is deprecated. Use unknown_args=UnknownArgsMode.BLOCK instead. "
-        "See migration guide: https://github.com/anthropics/agent-airlock/blob/main/MIGRATION.md",
-        DeprecationWarning,
-        stacklevel=4,  # Caller's caller's caller
-    )
 
 
 def handle_unknown_args(

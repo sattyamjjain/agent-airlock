@@ -23,6 +23,7 @@ from agent_airlock import (
     Airlock,
     AirlockConfig,
     SecurityPolicy,
+    UnknownArgsMode,
 )
 
 # Check if CrewAI is available
@@ -53,7 +54,7 @@ except ImportError:
 
 # Configuration
 config = AirlockConfig(
-    strict_mode=True,  # Reject ghost arguments
+    unknown_args=UnknownArgsMode.BLOCK,  # Reject ghost arguments
     mask_pii=True,  # Mask PII in outputs
     sanitize_output=True,
 )
@@ -338,7 +339,7 @@ def demo_crewai_security():
 
     # Test 2: Ghost argument stripped (in non-strict mode)
     print("\n2. Ghost argument handling (strict mode):")
-    non_strict = AirlockConfig(strict_mode=False)
+    non_strict = AirlockConfig(unknown_args=UnknownArgsMode.STRIP_AND_LOG)
 
     @tool("Test Tool")
     @Airlock(config=non_strict)

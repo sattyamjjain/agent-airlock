@@ -11,7 +11,6 @@ from agent_airlock.unknown_args import (
     UnknownArgsMode,
     get_recommended_mode,
     handle_unknown_args,
-    mode_from_strict_bool,
 )
 
 
@@ -30,18 +29,14 @@ class TestUnknownArgsMode:
         assert len(modes) == 3
 
 
-class TestModeFromStrictBool:
-    """Test backward compatibility function."""
+class TestTheStrictModeShimIsGone:
+    """``strict_mode`` and its converter went in 1.0.0; ``unknown_args`` is the setting."""
 
-    def test_strict_true_returns_block(self) -> None:
-        """Test that strict_mode=True maps to BLOCK."""
-        result = mode_from_strict_bool(strict_mode=True)
-        assert result == UnknownArgsMode.BLOCK
+    def test_the_converter_is_gone(self) -> None:
+        import agent_airlock.unknown_args as module
 
-    def test_strict_false_returns_strip_and_log(self) -> None:
-        """Test that strict_mode=False maps to STRIP_AND_LOG."""
-        result = mode_from_strict_bool(strict_mode=False)
-        assert result == UnknownArgsMode.STRIP_AND_LOG
+        assert not hasattr(module, "mode_from_strict_bool")
+        assert not hasattr(module, "emit_deprecation_warning_for_strict_mode")
 
 
 class TestGetRecommendedMode:

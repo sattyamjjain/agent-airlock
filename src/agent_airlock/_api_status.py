@@ -804,7 +804,7 @@ REMOVED: Final[dict[str, Removal]] = {
     "is_async_generator_function": Removal("streaming", _STREAM_PROBE),
     "is_generator_function": Removal("streaming", _STREAM_PROBE),
     "is_path_within_roots": Removal("filesystem", "a path check `validate_path` runs"),
-    "mode_from_strict_bool": Removal("unknown_args", "converts the deprecated `strict_mode` flag"),
+    "mode_from_strict_bool": Removal("", "converted the `strict_mode` flag, which 1.0.0 removed"),
     "reset_all": Removal("testing", _TEST_HELPER),
     "reset_audit_logger": Removal("testing", _TEST_HELPER),
     "reset_circuit_breakers": Removal("testing", _TEST_HELPER),

@@ -38,7 +38,7 @@ Reading one of these from the root raises `AttributeError` (`ImportError` for `f
 | `is_async_generator_function` | a probe the streaming wrapper uses to pick a wrapper | `from agent_airlock.streaming import is_async_generator_function` | 0.18.0 | 1.0.0 |
 | `is_generator_function` | a probe the streaming wrapper uses to pick a wrapper | `from agent_airlock.streaming import is_generator_function` | 0.18.0 | 1.0.0 |
 | `is_path_within_roots` | a path check `validate_path` runs | `from agent_airlock.filesystem import is_path_within_roots` | 0.18.0 | 1.0.0 |
-| `mode_from_strict_bool` | converts the deprecated `strict_mode` flag | `from agent_airlock.unknown_args import mode_from_strict_bool` | 0.18.0 | 1.0.0 |
+| `mode_from_strict_bool` | converted the `strict_mode` flag, which 1.0.0 removed | nowhere: 1.0.0 removed it from the package | 0.18.0 | 1.0.0 |
 | `reset_all` | a test-isolation helper | `from agent_airlock.testing import reset_all` | 0.18.0 | 1.0.0 |
 | `reset_audit_logger` | a test-isolation helper | `from agent_airlock.testing import reset_audit_logger` | 0.18.0 | 1.0.0 |
 | `reset_circuit_breakers` | a test-isolation helper | `from agent_airlock.testing import reset_circuit_breakers` | 0.18.0 | 1.0.0 |

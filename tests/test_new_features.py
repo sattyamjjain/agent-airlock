@@ -1225,13 +1225,6 @@ class TestUnknownArgsMode:
         assert UnknownArgsMode.STRIP_AND_LOG is not None
         assert UnknownArgsMode.STRIP_SILENT is not None
 
-    def test_mode_from_strict_bool(self) -> None:
-        """Test converting strict_mode bool to UnknownArgsMode."""
-        from agent_airlock.unknown_args import UnknownArgsMode, mode_from_strict_bool
-
-        assert mode_from_strict_bool(True) == UnknownArgsMode.BLOCK
-        assert mode_from_strict_bool(False) == UnknownArgsMode.STRIP_AND_LOG
-
     def test_predefined_modes(self) -> None:
         """Test predefined mode configurations."""
         from agent_airlock.unknown_args import (

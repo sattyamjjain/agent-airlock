@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy, UnknownArgsMode
 
 
 # Basic async tool
@@ -50,7 +50,7 @@ async def search_products(query: str, limit: int = 10) -> list[dict[str, Any]]:
 
 
 # Async tool with strict validation
-config = AirlockConfig(strict_mode=True, sanitize_output=True, mask_pii=True)
+config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, sanitize_output=True, mask_pii=True)
 
 
 @Airlock(config=config)

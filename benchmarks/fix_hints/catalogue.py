@@ -816,8 +816,8 @@ def build_config(spec: Mapping[str, Any]) -> AirlockConfig:
     config = AirlockConfig(**kwargs)
     if config.unknown_args is not UnknownArgsMode.BLOCK:
         raise RuntimeError(
-            "AIRLOCK_UNKNOWN_ARGS or AIRLOCK_STRICT_MODE in the environment overrides "
-            "unknown_args=BLOCK; unset it, or the ghost-argument scenarios do not refuse"
+            "AIRLOCK_UNKNOWN_ARGS in the environment overrides unknown_args=BLOCK; unset "
+            "it, or the ghost-argument scenarios do not refuse"
         )
     return config
 

@@ -10,6 +10,7 @@ import pytest
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
 from agent_airlock.core import airlock
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestAsyncDetection:
@@ -144,7 +145,7 @@ class TestAsyncValidation:
     @pytest.mark.asyncio
     async def test_async_ghost_argument_handling(self) -> None:
         """Test ghost argument handling in async functions."""
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @Airlock(config=config)
         async def strict_func(x: int) -> int:
@@ -164,7 +165,7 @@ class TestAsyncValidation:
     @pytest.mark.asyncio
     async def test_async_permissive_mode(self) -> None:
         """Test permissive mode with async functions."""
-        config = AirlockConfig(strict_mode=False)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.STRIP_AND_LOG)
 
         @Airlock(config=config)
         async def permissive_func(x: int) -> int:
@@ -271,7 +272,7 @@ class TestMixedSyncAsync:
 
     def test_sync_and_async_same_config(self) -> None:
         """Test that same config works for both sync and async."""
-        config = AirlockConfig(strict_mode=True, mask_pii=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, mask_pii=True)
 
         @Airlock(config=config)
         def sync_func(x: int) -> int:
@@ -331,7 +332,7 @@ class TestAirlockFunctionDecorator:
     @pytest.mark.asyncio
     async def test_airlock_func_with_options(self) -> None:
         """Test airlock() with options for async."""
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @airlock(config=config)
         async def strict_async(x: int) -> int:

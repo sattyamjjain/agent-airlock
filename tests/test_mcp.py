@@ -7,6 +7,7 @@ import pytest
 
 from agent_airlock import AirlockConfig, SecurityPolicy
 from agent_airlock.mcp import MCPAirlock, _check_fastmcp_available
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 def _refusal(call: Callable[[], object]) -> str:
@@ -47,7 +48,7 @@ class TestMCPAirlock:
         assert result == 10
 
     def test_with_config(self) -> None:
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @MCPAirlock(config=config)
         def strict_tool(name: str) -> str:
@@ -76,7 +77,7 @@ class TestMCPAirlock:
         assert result == 5
 
     def test_strict_mode_returns_error_string(self) -> None:
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @MCPAirlock(config=config)
         def strict_tool(x: int) -> int:

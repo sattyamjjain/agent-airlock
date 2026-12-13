@@ -6,6 +6,7 @@ from tempfile import NamedTemporaryFile
 import pytest
 
 from agent_airlock.config import DEFAULT_CONFIG, AirlockConfig
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestAirlockConfig:
@@ -14,8 +15,8 @@ class TestAirlockConfig:
     def test_default_values(self) -> None:
         config = AirlockConfig()
 
-        assert config.strict_mode is False
-        assert config.max_output_tokens == 5000
+        assert config.unknown_args is UnknownArgsMode.STRIP_AND_LOG
+        assert config.max_output_chars == 20000
         assert config.mask_pii is True
         assert config.mask_secrets is True
         assert config.enable_audit_log is True
@@ -23,17 +24,15 @@ class TestAirlockConfig:
         assert config.sandbox_pool_size == 2
 
     def test_custom_values(self) -> None:
-        # max_output_tokens was never applied; deprecated since 0.10.20, and says so.
-        with pytest.warns(FutureWarning, match="max_output_tokens is deprecated"):
-            config = AirlockConfig(
-                strict_mode=True,
-                max_output_tokens=1000,
-                mask_pii=False,
-                sandbox_timeout=120,
-            )
+        config = AirlockConfig(
+            unknown_args=UnknownArgsMode.BLOCK,
+            max_output_chars=1000,
+            mask_pii=False,
+            sandbox_timeout=120,
+        )
 
-        assert config.strict_mode is True
-        assert config.max_output_tokens == 1000
+        assert config.unknown_args is UnknownArgsMode.BLOCK
+        assert config.max_output_chars == 1000
         assert config.mask_pii is False
         assert config.sandbox_timeout == 120
 
@@ -56,20 +55,18 @@ class TestAirlockConfig:
         assert config.e2b_api_key == "constructor-key"
 
     def test_env_var_overrides(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("AIRLOCK_STRICT_MODE", "true")
-        monkeypatch.setenv("AIRLOCK_MAX_OUTPUT_TOKENS", "2000")
+        monkeypatch.setenv("AIRLOCK_UNKNOWN_ARGS", "block")
 
         config = AirlockConfig()
 
-        assert config.strict_mode is True
-        assert config.max_output_tokens == 2000
+        assert config.unknown_args is UnknownArgsMode.BLOCK
 
-    def test_env_var_false_values(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("AIRLOCK_STRICT_MODE", "false")
+    def test_env_var_overrides_the_constructor(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("AIRLOCK_UNKNOWN_ARGS", "strip_and_log")
 
-        config = AirlockConfig(strict_mode=True)  # Explicit True
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)  # Explicit BLOCK
 
-        assert config.strict_mode is False  # Env var overrides
+        assert config.unknown_args is UnknownArgsMode.STRIP_AND_LOG  # Env var overrides
 
 
 class TestConfigFromToml:
@@ -78,8 +75,8 @@ class TestConfigFromToml:
     def test_from_toml(self) -> None:
         toml_content = """
 [airlock]
-strict_mode = true
-max_output_tokens = 3000
+unknown_args = "block"
+max_output_chars = 3000
 mask_pii = false
 sandbox_timeout = 90
 """
@@ -89,8 +86,8 @@ sandbox_timeout = 90
 
             config = AirlockConfig.from_toml(f.name)
 
-            assert config.strict_mode is True
-            assert config.max_output_tokens == 3000
+            assert config.unknown_args is UnknownArgsMode.BLOCK
+            assert config.max_output_chars == 3000
             assert config.mask_pii is False
             assert config.sandbox_timeout == 90
 
@@ -104,7 +101,7 @@ sandbox_timeout = 90
     def test_from_toml_if_exists_with_file(self) -> None:
         toml_content = """
 [airlock]
-strict_mode = true
+unknown_args = "block"
 """
         with NamedTemporaryFile(mode="w", suffix=".toml", delete=False) as f:
             f.write(toml_content)
@@ -112,7 +109,7 @@ strict_mode = true
 
             config = AirlockConfig.from_toml_if_exists(f.name)
 
-            assert config.strict_mode is True
+            assert config.unknown_args is UnknownArgsMode.BLOCK
 
             Path(f.name).unlink()
 
@@ -120,8 +117,8 @@ strict_mode = true
         config = AirlockConfig.from_toml_if_exists("nonexistent.toml")
 
         # Should return default config
-        assert config.strict_mode is False
-        assert config.max_output_tokens == 5000
+        assert config.unknown_args is UnknownArgsMode.STRIP_AND_LOG
+        assert config.max_output_chars == 20000
 
 
 class TestDefaultConfig:
@@ -132,5 +129,5 @@ class TestDefaultConfig:
         assert isinstance(DEFAULT_CONFIG, AirlockConfig)
 
     def test_default_config_values(self) -> None:
-        assert DEFAULT_CONFIG.strict_mode is False
-        assert DEFAULT_CONFIG.max_output_tokens == 5000
+        assert DEFAULT_CONFIG.unknown_args is UnknownArgsMode.STRIP_AND_LOG
+        assert DEFAULT_CONFIG.max_output_chars == 20000

@@ -23,7 +23,8 @@ Example:
         return "executed"
 
 V0.4.0 "Enterprise" Features:
-    - UnknownArgsMode: Explicit BLOCK/STRIP_AND_LOG/STRIP_SILENT modes (replaces strict_mode)
+    - UnknownArgsMode: Explicit BLOCK/STRIP_AND_LOG/STRIP_SILENT modes (replaced strict_mode,
+      which 1.0.0 removed)
     - SafePath/SafeURL: Built-in safe types with automatic validation
     - Capability Gating: Per-tool capabilities (filesystem.read, network.http, etc.)
     - Pluggable Sandbox Backends: E2B, Docker, or Local (UNSAFE)
