@@ -54,8 +54,8 @@ This release removes what earlier releases deprecated for 1.0.0.
 - `RELEASES.md` states the 1.0 rules: semantic versioning for the covered surface, a stable
   name removed only in a major release after a minor release deprecated it, and a
   provisional one after the two-minor deprecation period.
-- `SECURITY.md`: the current line is `1.0.x`; `0.21.x` gets critical and high-severity
-  security fixes until 2027-03-13.
+- `SECURITY.md`: the current line is `1.0.x`; the previous minor line gets critical and
+  high-severity security fixes until 2027-03-13.
 - The PyPI classifier is `Development Status :: 5 - Production/Stable`.
 - `airlock verify` no longer counts `strict_mode=True` as protection; its JSON key
   `strict_mode_tools` keeps its name.

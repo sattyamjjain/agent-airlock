@@ -6,8 +6,8 @@ Support is stated as a rule rather than a list: **every fix lands on the current
 line**, as a new patch on that line, and **critical and high-severity security fixes are
 also backported to the previous minor line for 90 days after the next minor ships**
 ([RELEASES.md](RELEASES.md)). Upgrade to the newest patch of the current line. The current
-line is `1.0.x`; the previous one (`0.21.x`) gets critical and high-severity security fixes
-until 2027-03-13.
+line is `1.0.x`; the previous one gets critical and high-severity security fixes until
+2027-03-13.
 
 | Version | Supported |
 | ------- | ------------------ |
