@@ -85,7 +85,8 @@ backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decod
 (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
 and ``\\N{...}``, up to three rounds, and in a reading of its own (0.21.1) escaped quotes
 and backslashes too, one level of string quoting a round for up to three
-(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)) and comments removed several ways: block comments
+(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)) and comments removed
+several ways: block comments
 first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
 that keeps strings, template literals and regular-expression literals whole (so a ``//``
 inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
@@ -107,8 +108,9 @@ class and the obvious spellings. It does not catch a bridge assembled at run tim
 blob decoded and exec'd): a string the guard cannot see through is not a string it can
 screen. Pieces that are all literals are joined and read (0.19.3); a piece the program
 computes is not (an operator in a loader's argument, too: ``import((0, 'fs'))``,
-``require(('', 'fs'))``, ``import([...['fs']])``), and neither is a loader, module or global object reached through a value:
-a call's result (``__import__('importlib').import_module``), a variable
+``require(('', 'fs'))``, ``import([...['fs']])``), and neither is a loader, module or
+global object reached through a value: a call's result
+(``__import__('importlib').import_module``), a variable
 (``const g = globalThis; g.child_process``), a module imported under another name
 (``import pkgutil as p``), a dictionary key, an f-string field with a format spec. Web APIs
 every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide's
@@ -119,9 +121,10 @@ argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 code-execution tools, where that is rare. So is a host module's name quoted after ``import``
 or ``from`` in prose or SQL held in a string (``"Could not import 'os'"``,
 ``"select id from \\"process\\""``): it reads as an import. ``node -e`` and the Node
-REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``, ``tls``, ``vm``, ``v8``,
-``cluster``, ``inspector`` and ``repl`` as globals (``fs.readFileSync(...)`` with no
-``require``). Since 0.19.3 their Node-only members are refused, but not the bare names or
+REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
+``tls``, ``vm``, ``v8``, ``cluster``, ``inspector`` and ``repl`` as globals
+(``fs.readFileSync(...)`` with no ``require``). Since 0.19.3 their Node-only members are
+refused, but not the bare names or
 the members a Python object of the same name has: fsspec's ``fs.open``, ``fs.rm``,
 ``fs.chmod`` and ``fs.symlink``, paramiko's ``unlink`` and ``readlink``, urllib3's
 ``http.request``, httpx's ``http.get``, a REPL object's ``start``. A deployment that runs
