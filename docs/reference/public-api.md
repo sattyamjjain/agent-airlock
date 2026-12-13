@@ -12,20 +12,20 @@ listing them, the first release that defined them). The statuses decide what the
 |---|---|
 | stable | The decorator and what configures it (`AirlockConfig`, `SecurityPolicy` and the policy types their fields take, the policy file loader, call guards, argument roles), the types tool arguments are annotated with, what a call returns or raises, the context API, output masking and the audit record. From 1.0.0 it changes only in a major release, after a deprecation. |
 | provisional | Public, but its shape may still change in a minor release, after the deprecation period (a `FutureWarning` for at least two minor releases). Guards and presets tied to one CVE, advisory or dated specification, framework adapters, helpers outside the call path, and newer surfaces. |
-| internal | An implementation detail that leaked into the root. It is out of `__all__`. Reading it from the root still works but raises a `FutureWarning` naming the import path to use, and it leaves the root no earlier than the release shown below. |
+| internal | An implementation detail that leaked into the root. It is out of `__all__`. Reading it from the root still works but raises a `FutureWarning` naming the import path to use, until the release that removes it. None is listed now: 1.0.0 removed the names 0.18.0 deprecated (see [Removed from the root](#removed-from-the-root)). |
 
 A field of a stable class whose type is provisional (`SecurityPolicy.trace_redaction`,
 `AirlockConfig.credential_scopes`) is provisional with its type. Names with a leading
 underscore carry no promise, and neither does a submodule's name unless the
 [Submodules](#submodules) table lists it.
 
-516 names: 132 stable, 358 provisional, 26 internal. 486 of them are in `__all__`.
+490 names: 132 stable, 358 provisional, 0 internal. 486 of them are in `__all__`.
 
-## Deprecated at the root
+## Removed from the root
 
-Each still resolves from the root through the package's `__getattr__`, with a `FutureWarning`. Import it from the path shown instead.
+Reading one of these from the root raises `AttributeError` (`ImportError` for `from agent_airlock import ...`). Import it from the path shown instead.
 
-| Name | What it is | Import it from | Deprecated | Leaves the root |
+| Name | What it is | Import it from | Deprecated | Removed from the root |
 |---|---|---|---|---|
 | `bind_ledger` | context-variable plumbing behind `handle_run()` | `from agent_airlock.handles import bind_ledger` | 0.18.0 | 1.0.0 |
 | `capabilities_to_list` | formats capability flags for a refusal message | `from agent_airlock.capabilities import capabilities_to_list` | 0.18.0 | 1.0.0 |
@@ -126,11 +126,9 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 
 | Name | Kind | Status | Since |
 |---|---|---|---|
-| `capabilities_to_list` | function | internal | 0.4.0 |
 | `Capability` | enum | stable | 0.4.0 |
 | `CapabilityDeniedError` | exception | stable | 0.4.0 |
 | `CapabilityPolicy` | class | stable | 0.4.0 |
-| `get_required_capabilities` | function | internal | 0.4.0 |
 | `ModelCapabilityTier` | enum | provisional | 0.5.5 |
 | `NO_NETWORK_CAPABILITY_POLICY` | constant | stable | 0.4.0 |
 | `PERMISSIVE_CAPABILITY_POLICY` | constant | stable | 0.4.0 |
@@ -174,11 +172,7 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 | Name | Kind | Status | Since |
 |---|---|---|---|
 | `AirlockContext` | class | stable | 0.1.5 |
-| `ContextExtractor` | class | internal | 0.1.5 |
-| `create_context_from_args` | function | internal | 0.1.5 |
 | `get_current_context` | function | stable | 0.1.5 |
-| `reset_context` | function | internal | 0.1.5 |
-| `set_current_context` | function | internal | 0.1.5 |
 
 ### `agent_airlock.conversation`
 
@@ -188,7 +182,6 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 | `ConversationState` | class | provisional | 0.1.5 |
 | `ConversationTracker` | class | provisional | 0.1.5 |
 | `get_conversation_tracker` | function | provisional | 0.1.5 |
-| `reset_conversation_tracker` | function | internal | 0.1.5 |
 | `ToolCall` | class | provisional | 0.1.5 |
 
 ### `agent_airlock.core`
@@ -252,7 +245,6 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 | Name | Kind | Status | Since |
 |---|---|---|---|
 | `FilesystemPolicy` | class | stable | 0.4.0 |
-| `is_path_within_roots` | function | internal | 0.4.0 |
 | `open_contained` | function | stable | 0.10.29 |
 | `open_contained_file` | function | stable | 0.10.29 |
 | `PathValidationError` | exception | stable | 0.4.0 |
@@ -276,7 +268,6 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 | Name | Kind | Status | Since |
 |---|---|---|---|
 | `assert_handles_declared` | function | provisional | 0.8.77 |
-| `bind_ledger` | function | internal | 0.8.77 |
 | `current_ledger` | function | provisional | 0.8.77 |
 | `handle_run` | function | provisional | 0.8.77 |
 | `HandleField` | function | provisional | 0.8.77 |
@@ -285,21 +276,16 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 | `HandleRejectionReason` | enum | provisional | 0.8.77 |
 | `issue_handle` | function | provisional | 0.8.77 |
 | `IssuedHandle` | class | provisional | 0.8.77 |
-| `reset_ledger` | function | internal | 0.8.77 |
 
 ### `agent_airlock.honeypot`
 
 | Name | Kind | Status | Since |
 |---|---|---|---|
 | `BlockStrategy` | enum | stable | 0.4.0 |
-| `create_honeypot_response` | function | internal | 0.4.0 |
-| `create_honeypot_response_async` | function | internal | 0.4.0 |
 | `DefaultHoneypotGenerator` | class | provisional | 0.4.0 |
 | `HoneypotConfig` | class | stable | 0.4.0 |
 | `HoneypotDataGenerator` | protocol | stable | 0.4.0 |
 | `MONITORING_CONFIG` | constant | stable | 0.4.0 |
-| `should_soft_block` | function | internal | 0.4.0 |
-| `should_use_honeypot` | function | internal | 0.4.0 |
 | `STRICT_HONEYPOT_CONFIG` | constant | stable | 0.4.0 |
 | `TRANSPARENT_CONFIG` | constant | stable | 0.4.0 |
 
@@ -962,22 +948,7 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 | Name | Kind | Status | Since |
 |---|---|---|---|
 | `create_streaming_wrapper` | function | stable | 0.1.5 |
-| `is_async_generator_function` | function | internal | 0.1.5 |
-| `is_generator_function` | function | internal | 0.1.5 |
 | `StreamingAirlock` | class | stable | 0.1.5 |
-| `StreamingState` | class | internal | 0.1.5 |
-
-### `agent_airlock.testing`
-
-| Name | Kind | Status | Since |
-|---|---|---|---|
-| `reset_all` | function | internal | 0.4.0 |
-| `reset_audit_logger` | function | internal | 0.4.0 |
-| `reset_circuit_breakers` | function | internal | 0.4.0 |
-| `reset_cost_tracker` | function | internal | 0.4.0 |
-| `reset_network_interceptors` | function | internal | 0.4.0 |
-| `reset_observability` | function | internal | 0.4.0 |
-| `reset_sandbox_pool` | function | internal | 0.4.0 |
 
 ### `agent_airlock.tool_arg_sink_guard`
 
@@ -1014,7 +985,6 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 |---|---|---|---|
 | `DEVELOPMENT_MODE` | constant | stable | 0.4.0 |
 | `get_recommended_mode` | function | stable | 0.4.0 |
-| `mode_from_strict_bool` | function | internal | 0.4.0 |
 | `PRODUCTION_MODE` | constant | stable | 0.4.0 |
 | `STAGING_MODE` | constant | stable | 0.4.0 |
 | `UnknownArgsMode` | enum | stable | 0.4.0 |
@@ -1023,7 +993,6 @@ Each still resolves from the root through the package's `__getattr__`, with a `F
 
 | Name | Kind | Status | Since |
 |---|---|---|---|
-| `FRAMEWORK_DECORATORS` | constant | internal | 0.4.0 |
 | `get_supported_frameworks` | function | provisional | 0.4.0 |
 | `get_vaccinated_tools` | function | provisional | 0.4.0 |
 | `is_vaccinated` | function | provisional | 0.4.0 |

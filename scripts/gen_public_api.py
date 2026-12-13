@@ -6,7 +6,7 @@ the first release that exported it. This page lists them all, so it is generated
 than hand-kept: ``tests/test_public_api_status_0_18_0.py`` byte-diffs it and runs
 ``problems()``, which also fails when README, ``docs/`` or ``examples/`` import from a
 submodule the data does not classify, import a stable module's name its promise does not
-cover, or import a deprecated name from the package root.
+cover, or import a deprecated or removed name from the package root.
 
     python3 scripts/gen_public_api.py           # print the page
     python3 scripts/gen_public_api.py --write   # rewrite docs/reference/public-api.md
@@ -35,7 +35,7 @@ _DOC_GLOBS = (("docs", "*.md"), ("examples", "*.py"), ("examples", "*.md"))
 #: Not documentation of imports: the generated page itself, and the changelog pointer.
 _DOC_SKIP = {"docs/reference/public-api.md", "docs/changelog.md"}
 
-#: The test that reads deprecated root names on purpose, to check they still resolve.
+#: The test that reads removed root names on purpose, to check they no longer resolve.
 READS_DEPRECATED_ON_PURPOSE = frozenset({"tests/test_public_api_status_0_18_0.py"})
 
 _FROM_IMPORT = re.compile(r"from (agent_airlock(?:\.\w+)+) import (\([^)]*\)|[^\n]+)")
@@ -57,7 +57,7 @@ listing them, the first release that defined them). The statuses decide what the
 |---|---|
 | stable | The decorator and what configures it (`AirlockConfig`, `SecurityPolicy` and the policy types their fields take, the policy file loader, call guards, argument roles), the types tool arguments are annotated with, what a call returns or raises, the context API, output masking and the audit record. From 1.0.0 it changes only in a major release, after a deprecation. |
 | provisional | Public, but its shape may still change in a minor release, after the deprecation period (a `FutureWarning` for at least two minor releases). Guards and presets tied to one CVE, advisory or dated specification, framework adapters, helpers outside the call path, and newer surfaces. |
-| internal | An implementation detail that leaked into the root. It is out of `__all__`. Reading it from the root still works but raises a `FutureWarning` naming the import path to use, and it leaves the root no earlier than the release shown below. |
+| internal | An implementation detail that leaked into the root. It is out of `__all__`. Reading it from the root still works but raises a `FutureWarning` naming the import path to use, until the release that removes it. None is listed now: 1.0.0 removed the names 0.18.0 deprecated (see [Removed from the root](#removed-from-the-root)). |
 
 A field of a stable class whose type is provisional (`SecurityPolicy.trace_redaction`,
 `AirlockConfig.credential_scopes`) is provisional with its type. Names with a leading
@@ -117,22 +117,9 @@ def render() -> str:
         f"provisional, {tally['internal']} internal. {len(in_all)} of them are in "
         f"`__all__`.",
         "",
-        "## Deprecated at the root",
-        "",
-        "Each still resolves from the root through the package's `__getattr__`, with a "
-        "`FutureWarning`. Import it from the path shown instead.",
-        "",
-        "| Name | What it is | Import it from | Deprecated | Leaves the root |",
-        "|---|---|---|---|---|",
     ]
-    for name in sorted(status.DEPRECATED, key=str.lower):
-        entry = status.DEPRECATED[name]
-        module, _, attribute = status.ROOT[name].path(name).rpartition(".")
-        lines.append(
-            f"| `{name}` | {entry.why} | `from {module} import {attribute}` | "
-            f"{entry.deprecated_in} | {entry.removed_in} |"
-        )
-    lines += ["", "## Package root, by defining module", ""]
+    lines += _deprecated_section(status) + _removed_section(status)
+    lines += ["## Package root, by defining module", ""]
     by_module: dict[str, list[str]] = {}
     for name, row in status.ROOT.items():
         by_module.setdefault(row.module, []).append(name)
@@ -170,6 +157,52 @@ def render() -> str:
         names = ", ".join(f"`{n}`" for n in covered_names(status, module))
         lines.append(f"| `{module}` | {entry.status} | {entry.note} | {names} |")
     return "\n".join(lines) + "\n"
+
+
+def _deprecated_section(status: ModuleType) -> list[str]:
+    """The names the root still resolves with a ``FutureWarning``; none, no section."""
+    if not status.DEPRECATED:
+        return []
+    lines = [
+        "## Deprecated at the root",
+        "",
+        "Each still resolves from the root through the package's `__getattr__`, with a "
+        "`FutureWarning`. Import it from the path shown instead.",
+        "",
+        "| Name | What it is | Import it from | Deprecated | Leaves the root |",
+        "|---|---|---|---|---|",
+    ]
+    for name in sorted(status.DEPRECATED, key=str.lower):
+        entry = status.DEPRECATED[name]
+        module, _, attribute = status.ROOT[name].path(name).rpartition(".")
+        lines.append(
+            f"| `{name}` | {entry.why} | `from {module} import {attribute}` | "
+            f"{entry.deprecated_in} | {entry.removed_in} |"
+        )
+    return [*lines, ""]
+
+
+def _removed_section(status: ModuleType) -> list[str]:
+    """The names the root no longer resolves, and the import to use for each."""
+    if not status.REMOVED:
+        return []
+    lines = [
+        "## Removed from the root",
+        "",
+        "Reading one of these from the root raises `AttributeError` (`ImportError` for "
+        "`from agent_airlock import ...`). Import it from the path shown instead.",
+        "",
+        "| Name | What it is | Import it from | Deprecated | Removed from the root |",
+        "|---|---|---|---|---|",
+    ]
+    for name in sorted(status.REMOVED, key=str.lower):
+        entry = status.REMOVED[name]
+        instead = entry.import_line(name)
+        where = f"`{instead}`" if instead else f"nowhere: {entry.removed_in} removed it"
+        lines.append(
+            f"| `{name}` | {entry.why} | {where} | {entry.deprecated_in} | {entry.removed_in} |"
+        )
+    return [*lines, ""]
 
 
 def covered_names(status: ModuleType, module: str) -> list[str]:
@@ -238,16 +271,17 @@ def _python_root_reads(text: str) -> set[str]:
 def deprecated_root_reads(
     exclude: frozenset[str] = READS_DEPRECATED_ON_PURPOSE,
 ) -> dict[str, set[str]]:
-    """``file -> deprecated names`` it reads from the package root.
+    """``file -> deprecated or removed names`` it reads from the package root.
 
     Covers README, ``docs/`` and ``examples/`` (by text) and every Python file under
     ``src/``, ``tests/``, ``scripts/``, ``benchmarks/`` and ``examples/`` (by syntax tree).
+    A removed name no longer resolves from the root, so such a read fails when it runs.
 
     Args:
         exclude: Repository-relative paths to skip.
     """
     _, status = _load()
-    deprecated = set(status.DEPRECATED)
+    deprecated = set(status.DEPRECATED) | set(status.REMOVED)
     skip = exclude
     hits: dict[str, set[str]] = {}
     for source, text in _documentation():
@@ -283,7 +317,7 @@ def problems(exclude: frozenset[str] = READS_DEPRECATED_ON_PURPOSE) -> list[str]
             files = ", ".join(sorted(names[name]))
             found.append(f"{module}.{name}: a stable module's name the docs import ({files})")
     for source, read in sorted(deprecated_root_reads(exclude).items()):
-        found.append(f"{source}: reads deprecated root name(s) {sorted(read)}")
+        found.append(f"{source}: reads deprecated or removed root name(s) {sorted(read)}")
     return found
 
 

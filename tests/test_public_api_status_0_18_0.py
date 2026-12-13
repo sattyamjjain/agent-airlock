@@ -1,13 +1,14 @@
-"""Every package-root name has a stability status; the internal ones are deprecated (0.18.0).
+"""Every package-root name has a stability status; the internal ones are gone (0.18.0, 1.0.0).
 
 Until 0.18.0 the package root exported over 500 names with nothing saying which would
 last: test helpers and the decorator's own plumbing sat in ``__all__`` beside the call path
-users configure. ``agent_airlock._api_status`` now gives each root name a status (stable,
-provisional or internal) and the first release that exported it,
-``docs/reference/public-api.md`` is rendered from it, and the internal names leave
-``__all__``. The root still resolves each of them, with a ``FutureWarning`` that names the
-import path to use and the earliest release that may remove it (RELEASES.md: two minor
-releases after the deprecation).
+users configure. ``agent_airlock._api_status`` gives each root name a status (stable,
+provisional or internal) and the first release that exported it, and
+``docs/reference/public-api.md`` is rendered from it. 0.18.0 took the internal names out of
+``__all__`` and resolved each from the root with a ``FutureWarning`` naming the import path
+to use; 1.0.0 removed them from the root (``_api_status.REMOVED``). The deprecation path
+stays for the next name deprecated at the root: ``DEPRECATED`` is empty, and a test below
+drives the path with a stand-in entry.
 """
 
 from __future__ import annotations
@@ -113,8 +114,22 @@ class TestEveryRootNameHasAStatus:
             assert status.ROOT[name].status == "stable", name
 
 
-class TestInternalNamesAreDeprecated:
-    """An internal name resolves from the root with a FutureWarning naming its new path."""
+class TestTheDeprecationPath:
+    """A name deprecated at the root resolves with a FutureWarning naming its new path.
+
+    None is deprecated since 1.0.0; the path is kept for the next one, so these tests put a
+    stand-in entry in ``DEPRECATED`` and ``ROOT`` for the length of the test.
+    """
+
+    @pytest.fixture
+    def deprecated_reset_all(self, monkeypatch: pytest.MonkeyPatch) -> str:
+        monkeypatch.setitem(status.ROOT, "reset_all", status.Row("testing", "internal", "0.4.0"))
+        monkeypatch.setitem(
+            status.DEPRECATED,
+            "reset_all",
+            status.Deprecation("a test-isolation helper", "1.1.0", "1.3.0"),
+        )
+        return "reset_all"
 
     def test_the_internal_rows_are_the_deprecations(self) -> None:
         internal = {name for name, row in status.ROOT.items() if row.status == "internal"}
@@ -126,8 +141,8 @@ class TestInternalNamesAreDeprecated:
             # In the namespace, the module __getattr__ would never run and never warn.
             assert name not in vars(agent_airlock), name
 
-    @pytest.mark.parametrize("name", sorted(status.DEPRECATED))
-    def test_reading_it_warns_and_returns_the_same_object(self, name: str) -> None:
+    def test_reading_it_warns_and_returns_the_same_object(self, deprecated_reset_all: str) -> None:
+        name = deprecated_reset_all
         row = status.ROOT[name]
         expected = getattr(_defining_module(name), row.attribute or name)
         with pytest.warns(FutureWarning) as caught:
@@ -138,7 +153,8 @@ class TestInternalNamesAreDeprecated:
         assert f"no earlier than {status.DEPRECATED[name].removed_in}" in message
         assert caught[0].filename == __file__, "the warning should point at the reader"
 
-    def test_a_from_import_warns_at_the_importing_line(self) -> None:
+    def test_a_from_import_warns_at_the_importing_line(self, deprecated_reset_all: str) -> None:
+        assert deprecated_reset_all == "reset_all"
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             from agent_airlock import reset_all  # the deprecated path, on purpose
@@ -146,15 +162,9 @@ class TestInternalNamesAreDeprecated:
         assert caught
         assert all(w.category is FutureWarning and w.filename == __file__ for w in caught)
 
-    def test_the_new_path_does_not_warn(self) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            from agent_airlock.context import set_current_context
-            from agent_airlock.testing import reset_all
-        assert callable(reset_all) and callable(set_current_context)
-
     def test_removal_follows_the_deprecation_policy(self) -> None:
-        for name, entry in status.DEPRECATED.items():
+        entries = [*status.DEPRECATED.items(), *status.REMOVED.items()]
+        for name, entry in entries:
             deprecated, removed = _version(entry.deprecated_in), _version(entry.removed_in)
             same_major_later = removed[0] == deprecated[0] and removed[1] >= deprecated[1] + 2
             assert removed[0] > deprecated[0] or same_major_later, name
@@ -170,11 +180,11 @@ class TestInternalNamesAreDeprecated:
         assert not due, f"{due} may now leave the root: remove them, or move removed_in"
 
     def test_an_unknown_name_still_raises_attribute_error(self) -> None:
-        with pytest.raises(AttributeError, match="has no attribute 'no_such_name'"):
+        with pytest.raises(AttributeError, match="has no attribute 'no_such_name'$"):
             _ = agent_airlock.no_such_name  # type: ignore[attr-defined]
         assert not hasattr(agent_airlock, "__no_such_dunder__")
 
-    def test_type_checkers_still_see_every_deprecated_name(self) -> None:
+    def test_type_checkers_see_every_deprecated_name_and_no_removed_one(self) -> None:
         tree = ast.parse((ROOT / "src" / "agent_airlock" / "__init__.py").read_text())
         reexported: set[str] = set()
         for node in tree.body:
@@ -185,6 +195,7 @@ class TestInternalNamesAreDeprecated:
                             alias.name for alias in statement.names if alias.asname == alias.name
                         )
         assert set(status.DEPRECATED) <= reexported
+        assert not set(status.REMOVED) & reexported
 
     @pytest.mark.parametrize(
         ("code", "expected"),
@@ -213,6 +224,73 @@ class TestInternalNamesAreDeprecated:
         assert result.stdout.strip() == expected
 
 
+class TestTheNamesRemovedInOneZero:
+    """1.0.0 removed the 26 internal names 0.18.0 deprecated: the root no longer has them."""
+
+    def test_the_twenty_six_are_recorded(self) -> None:
+        assert len(status.REMOVED) == 26
+        assert all(entry.removed_in == "1.0.0" for entry in status.REMOVED.values())
+        assert all(entry.deprecated_in == "0.18.0" for entry in status.REMOVED.values())
+
+    def test_a_removed_name_has_no_row_and_no_deprecation(self) -> None:
+        assert not set(status.REMOVED) & set(status.ROOT)
+        assert not set(status.REMOVED) & set(status.DEPRECATED)
+
+    @pytest.mark.parametrize("name", sorted(status.REMOVED))
+    def test_the_root_does_not_resolve_it(self, name: str) -> None:
+        assert name not in agent_airlock.__all__
+        assert name not in vars(agent_airlock)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(AttributeError, match=f"has no attribute '{name}'") as caught:
+                getattr(agent_airlock, name)
+        message = str(caught.value)
+        assert "1.0.0 removed it from the package root" in message
+        instead = status.REMOVED[name].import_line(name)
+        if instead:
+            assert f"`{instead}`" in message
+        assert not hasattr(agent_airlock, name)
+
+    @pytest.mark.parametrize(
+        "name", sorted(name for name, entry in status.REMOVED.items() if entry.module)
+    )
+    def test_its_module_still_has_it(self, name: str) -> None:
+        entry = status.REMOVED[name]
+        module = importlib.import_module(f"agent_airlock.{entry.module}")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            assert getattr(module, name) is not None
+
+    def test_a_from_import_fails_in_a_fresh_interpreter(self, tmp_path: Path) -> None:
+        # The child imports the package this process imported, not an editable install
+        # that may point at another checkout.
+        package_root = str(Path(agent_airlock.__file__).resolve().parents[1])
+        env = {
+            **os.environ,
+            "AIRLOCK_AUDIT_LOG_PATH": str(tmp_path / "audit.json"),
+            "PYTHONPATH": package_root,
+        }
+        refused = "".join(
+            f"try:\n    from agent_airlock import {name}\n"
+            f"except ImportError:\n    print({name!r})\n"
+            for name in sorted(status.REMOVED)
+        )
+        code = (
+            refused + "from agent_airlock.testing import reset_all\nprint(reset_all.__module__)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-W", "error", "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+            env=env,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == [*sorted(status.REMOVED), "agent_airlock.testing"]
+
+
 class TestTheReferencePage:
     """docs/reference/public-api.md is the data, rendered; the data covers the docs."""
 
@@ -224,7 +302,7 @@ class TestTheReferencePage:
 
     def test_the_data_accounts_for_every_documented_import(self) -> None:
         script = _script()
-        # This file reads deprecated root names on purpose, and the scan knows it.
+        # This file reads removed root names on purpose, and the scan knows it.
         assert "tests/test_public_api_status_0_18_0.py" in script.READS_DEPRECATED_ON_PURPOSE
         assert script.problems() == []
 

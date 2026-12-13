@@ -284,8 +284,9 @@ src/agent_airlock/
 │                that tests byte-diff; edit the YAML, never the page
 ├── _api_status.py (0.18.0) the status of every root export (stable / provisional /
 │                internal), `DEPRECATED` (names the root still resolves through
-│                `__getattr__` with a `FutureWarning`, removal no earlier than 0.20.0) and
-│                `SUBMODULES`. A new root export needs a row there and
+│                `__getattr__` with a `FutureWarning`; empty since 1.0.0), `REMOVED` (the
+│                26 names 1.0.0 took out of the root; the `AttributeError` names each one's
+│                import path) and `SUBMODULES`. A new root export needs a row there and
 │                `python3 scripts/gen_public_api.py --write`; a name leaves the root only by
 │                `DEPRECATED` (`tests/test_public_api_status_0_18_0.py`). `RELEASES.md`
 │                holds the semantic-versioning promise that takes effect at 1.0.0
