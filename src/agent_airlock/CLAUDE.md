@@ -289,7 +289,7 @@ src/agent_airlock/
 │                import path) and `SUBMODULES`. A new root export needs a row there and
 │                `python3 scripts/gen_public_api.py --write`; a name leaves the root only by
 │                `DEPRECATED` (`tests/test_public_api_status_0_18_0.py`). `RELEASES.md`
-│                holds the semantic-versioning promise that takes effect at 1.0.0
+│                holds the semantic-versioning promise, which applies from 1.0.0
 ├── graph/, studio/  (0.18.0) local servers: `GraphServer` applies the `McpOriginHostGuard` /
 │                `WebSocketOriginGuard` Host and Origin checks and `_check_bind` (never
 │                `0.0.0.0` / `::`; a non-loopback bind only with `--allow-remote`);

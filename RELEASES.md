@@ -6,19 +6,22 @@ one changes, this file and `CHANGELOG.md` say so in the same release.
 
 ## Versioning
 
-agent-airlock is pre-1.0. Until 1.0:
+agent-airlock follows [Semantic Versioning](https://semver.org/) from 1.0.0. A version is
+`MAJOR.MINOR.PATCH`:
 
-- A **minor** release (`0.X.0`) may change or remove public API, after the deprecation
-  period below.
-- A **patch** release (`0.X.Y`) fixes bugs and security issues, and may add a check that is
+- A **major** release (`2.0.0`) may change or remove the covered surface, after a minor
+  release deprecated what it changes (see Semantic versioning from 1.0.0 below).
+- A **minor** release (`1.X.0`) adds features and may deprecate. It may change or remove a
+  provisional name after the deprecation period below, never a stable one.
+- A **patch** release (`1.X.Y`) fixes bugs and security issues, and may add a check that is
   off by default or refuses more input than before on a path that already failed closed.
 - Every release is tagged `vX.Y.Z`, published to PyPI through Trusted Publishing with
   PEP 740 attestations, and described in `CHANGELOG.md` under its dated heading.
 - Each GitHub release carries a CycloneDX SBOM, `SHA256SUMS` of the built files and, since
   0.18.2, a Sigstore bundle (`<file>.sigstore.json`) for the wheel and for the sdist.
 
-At 1.0.0 the project adopts [Semantic Versioning](https://semver.org/); the next section
-says what that will cover.
+Before 1.0.0 a minor release (`0.X.0`) could change or remove public API after the
+deprecation period, and 1.0.0 removed what the 0.x releases had deprecated for it.
 
 ## Verifying a release
 
@@ -44,7 +47,7 @@ file, and the `airlock serve` image is signed with cosign
 
 ## Semantic versioning from 1.0.0
 
-This promise takes effect at 1.0.0. Until then the pre-1.0 rules above apply.
+This promise applies from 1.0.0 to every later release.
 
 From 1.0.0, a change that breaks the covered surface ships only in a major release
 (`2.0.0`, `3.0.0`), and only after a minor release has deprecated it.
@@ -83,7 +86,8 @@ How a breaking change happens:
 
 - A stable name or behaviour that will change is deprecated first, in a minor release:
   a `FutureWarning` at the point of use names the replacement, and `CHANGELOG.md` and the
-  public API page say so. It changes or goes in the next major release, no earlier.
+  public API page say so. It changes or goes in a major release after that minor, no
+  earlier.
 - A provisional name may change or go in a minor release, after the deprecation period
   below.
 - Which lines get fixes stays as stated under Which versions get fixes: the current minor,
@@ -107,13 +111,18 @@ high-severity issues within 30 days.
 - A feature to be removed is deprecated first. Deprecation means a `FutureWarning` at the
   point of use (`FutureWarning`, not `DeprecationWarning`, because Python hides the latter
   outside `__main__`), a note in `CHANGELOG.md`, and the replacement named in both.
-- It is removed no earlier than **two minor releases** after the release that deprecated
-  it, and never in a patch release.
-- A setting that stores a value nothing applies is listed in `config._NOT_APPLIED`, warns
-  when set, and is removed at 1.0.
+- A stable name or behaviour is removed only in a major release, after a minor release
+  deprecated it. A provisional one may change or go in a minor release no earlier than
+  **two minor releases** after the release that deprecated it. Nothing is removed in a
+  patch release.
+- A setting that stores a value nothing applies is listed in `config._NOT_APPLIED` and
+  warns when set, so it never reads as protection; it is then removed like any other
+  deprecated setting. 1.0.0 removed the six the list held, and an `airlock.toml` key or
+  environment variable that still names one is refused rather than ignored.
 - A name the package root stops exporting still resolves from the root through the
   package's `__getattr__`, with a `FutureWarning` that names the import path to use and the
-  earliest release that removes it. The public API page lists each one (0.18.0).
+  earliest release that removes it. The public API page lists each one (0.18.0), and the
+  names 1.0.0 removed from the root with the import to use instead.
 
 ## Python support
 

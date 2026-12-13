@@ -6,7 +6,7 @@ edit by hand: change the data, then run `python3 scripts/gen_public_api.py --wri
 Every name the `agent_airlock` package root exports, with its status and the first
 release whose `agent_airlock.__all__` listed it (for the few the root defines without
 listing them, the first release that defined them). The statuses decide what the
-[semantic-versioning promise](https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md) covers once it takes effect at 1.0.0:
+[semantic-versioning promise](https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md) covers; it applies from 1.0.0:
 
 | Status | What it means |
 |---|---|
