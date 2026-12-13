@@ -20,7 +20,7 @@ SECURITY WARNING:
 
 import os
 
-from agent_airlock import Airlock, AirlockConfig, SandboxUnavailableError
+from agent_airlock import Airlock, AirlockConfig, SandboxUnavailableError, UnknownArgsMode
 
 
 # Check if E2B is configured
@@ -115,7 +115,7 @@ def fetch_url_info(url: str) -> dict:
 sandbox_config = AirlockConfig(
     sandbox_timeout=120,  # 2 minutes timeout
     sandbox_pool_size=3,  # Keep 3 warm sandboxes
-    strict_mode=True,  # Reject ghost arguments
+    unknown_args=UnknownArgsMode.BLOCK,  # Reject ghost arguments
 )
 
 

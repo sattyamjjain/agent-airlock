@@ -23,7 +23,8 @@ Example:
         return "executed"
 
 V0.4.0 "Enterprise" Features:
-    - UnknownArgsMode: Explicit BLOCK/STRIP_AND_LOG/STRIP_SILENT modes (replaces strict_mode)
+    - UnknownArgsMode: Explicit BLOCK/STRIP_AND_LOG/STRIP_SILENT modes (replaced strict_mode,
+      which 1.0.0 removed)
     - SafePath/SafeURL: Built-in safe types with automatic validation
     - Capability Gating: Per-tool capabilities (filesystem.read, network.http, etc.)
     - Pluggable Sandbox Backends: E2B, Docker, or Local (UNSAFE)
@@ -43,10 +44,11 @@ V0.3.0 "Vaccine" Features:
     - Framework vaccination (automatic security for LangChain, OpenAI SDK, etc.)
 
 Stability (0.18.0): every name below has a status in ``_api_status.ROOT`` (stable,
-provisional or internal), rendered to ``docs/reference/public-api.md``. Internal names are
-out of ``__all__``; ``__getattr__`` still resolves them from the root with a
-``FutureWarning`` naming the import path to use, until the release in
-``_api_status.DEPRECATED``. A name added to ``__all__`` needs a row there too
+provisional or internal), rendered to ``docs/reference/public-api.md``. A name deprecated at
+the root leaves ``__all__`` and is listed in ``_api_status.DEPRECATED``; ``__getattr__``
+resolves it with a ``FutureWarning`` naming the import path to use, until the release that
+removes it. 1.0.0 removed the 26 internal names 0.18.0 deprecated
+(``_api_status.REMOVED``). A name added to ``__all__`` needs a row in ``ROOT`` too
 (``tests/test_public_api_status_0_18_0.py``).
 """
 
@@ -792,7 +794,7 @@ from .vaccine import (
 )
 from .validator import GhostArgumentError
 
-__version__ = "0.21.2"
+__version__ = "1.0.0"
 
 __all__ = [
     # Core
@@ -1433,45 +1435,18 @@ def create_secure_mcp_server(
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    # 0.18.0: the internal names the root no longer exports (`_api_status.DEPRECATED`).
-    # At run time `__getattr__` resolves each with a FutureWarning; a type checker sees
-    # them here with their real types until they leave the root.
-    from .capabilities import capabilities_to_list as capabilities_to_list
-    from .capabilities import get_required_capabilities as get_required_capabilities
-    from .context import ContextExtractor as ContextExtractor
-    from .context import create_context_from_args as create_context_from_args
-    from .context import reset_context as reset_context
-    from .context import set_current_context as set_current_context
-    from .conversation import reset_conversation_tracker as reset_conversation_tracker
-    from .filesystem import is_path_within_roots as is_path_within_roots
-    from .handles import bind_ledger as bind_ledger
-    from .handles import reset_ledger as reset_ledger
-    from .honeypot import create_honeypot_response as create_honeypot_response
-    from .honeypot import create_honeypot_response_async as create_honeypot_response_async
-    from .honeypot import should_soft_block as should_soft_block
-    from .honeypot import should_use_honeypot as should_use_honeypot
     from .mcp_spec.tool_definition_pin_guard import ToolDefinitionPinGuard
     from .sandbox import SandboxPool
-    from .streaming import StreamingState as StreamingState
-    from .streaming import is_async_generator_function as is_async_generator_function
-    from .streaming import is_generator_function as is_generator_function
-    from .testing import reset_all as reset_all
-    from .testing import reset_audit_logger as reset_audit_logger
-    from .testing import reset_circuit_breakers as reset_circuit_breakers
-    from .testing import reset_cost_tracker as reset_cost_tracker
-    from .testing import reset_network_interceptors as reset_network_interceptors
-    from .testing import reset_observability as reset_observability
-    from .testing import reset_sandbox_pool as reset_sandbox_pool
-    from .unknown_args import mode_from_strict_bool as mode_from_strict_bool
-    from .vaccine import FRAMEWORK_DECORATORS as FRAMEWORK_DECORATORS
 else:
 
     def __getattr__(name: str) -> object:
         """Resolve an internal name the root no longer exports, with a FutureWarning.
 
-        Only names in ``_api_status.DEPRECATED`` resolve; any other missing name raises
-        ``AttributeError``, so ``from agent_airlock import <submodule>`` still imports it.
-        Hidden from type checkers, which would otherwise accept any name from the root.
+        Only names in ``_api_status.DEPRECATED`` resolve (none since 1.0.0). Any other
+        missing name raises ``AttributeError``, so ``from agent_airlock import <submodule>``
+        still imports the submodule; for a name 1.0.0 removed, the message names the import
+        to use. Hidden from type checkers, which would otherwise accept any name from the
+        root.
         """
         if name.startswith("__"):
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

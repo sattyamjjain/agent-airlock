@@ -297,7 +297,7 @@ os.close(fd)
 
 ## Unknown Arguments Mode (V0.4.0)
 
-The `UnknownArgsMode` enum replaces the boolean `strict_mode`:
+The `UnknownArgsMode` enum replaced the boolean `strict_mode`, which 1.0.0 removed:
 
 | Mode | Behavior | Use Case |
 |------|----------|----------|

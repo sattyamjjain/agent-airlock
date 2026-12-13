@@ -185,19 +185,18 @@ class TestStructure:
         assert preset["advisory_url"] == "https://arxiv.org/abs/2606.11688"
         assert isinstance(preset["guard"], DoneReceiptGuard)
 
-    def test_config_flag_default_off(self) -> None:
-        assert AirlockConfig().require_done_receipt is False
+    def test_the_config_flag_is_gone(self) -> None:
+        # Stored but never read; deprecated in 0.10.20 and removed in 1.0.0.
+        assert "require_done_receipt" not in AirlockConfig.__dataclass_fields__
+        with pytest.raises(TypeError, match="require_done_receipt"):
+            AirlockConfig(require_done_receipt=True)  # type: ignore[call-arg]
 
-    def test_config_flag_constructor_on(self) -> None:
-        # Stored, but nothing reads it: deprecated since 0.10.20, and it says so.
-        with pytest.warns(FutureWarning, match="require_done_receipt is deprecated"):
-            assert AirlockConfig(require_done_receipt=True).require_done_receipt is True
-
-    def test_config_flag_from_toml(self, tmp_path) -> None:
+    def test_a_toml_file_naming_the_flag_fails_and_says_what_to_use(self, tmp_path) -> None:
         toml = tmp_path / "airlock.toml"
         toml.write_text("[airlock]\nrequire_done_receipt = true\n")
-        with pytest.warns(FutureWarning, match="require_done_receipt is deprecated"):
-            assert AirlockConfig.from_toml(toml).require_done_receipt is True
+        with pytest.raises(ValueError, match="require_done_receipt") as caught:
+            AirlockConfig.from_toml(toml)
+        assert "DoneReceiptGuard" in str(caught.value)
 
     def test_public_exports_present(self) -> None:
         import agent_airlock as a

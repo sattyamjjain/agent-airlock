@@ -62,7 +62,6 @@ from __future__ import annotations
 
 import fnmatch
 import posixpath
-import warnings
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -144,13 +143,19 @@ _GATE = "ManagedAgentToolGate"
 
 
 class ManagedAgentBetaHeaderMissingError(AirlockError):
-    """Raised by the deprecated :func:`audit_managed_agent_invocation` when a request
-    dict's ``betas`` lacks :data:`MANAGED_AGENTS_BETA_HEADER`."""
+    """Raised by ``audit_managed_agent_invocation`` when a request dict's ``betas`` lacked
+    :data:`MANAGED_AGENTS_BETA_HEADER`.
+
+    1.0.0 removed that function, so nothing in agent-airlock raises this now; the class
+    stays importable for code that catches it."""
 
 
 class ManagedAgentToolBlocked(AirlockError):
-    """Raised by the deprecated :func:`audit_managed_agent_invocation` for a tool name
-    outside ``ManagedAgentsAuditConfig.allowed_tools``.
+    """Raised by ``audit_managed_agent_invocation`` for a tool name outside its config's
+    ``allowed_tools``.
+
+    1.0.0 removed that function, so nothing in agent-airlock raises this now; the class
+    stays importable for code that catches it.
 
     Attributes:
         tool_name: The tool the request asked for.
@@ -167,8 +172,11 @@ class ManagedAgentToolBlocked(AirlockError):
 
 
 class UnknownToolsetVersionError(AirlockError):
-    """Raised by the deprecated :func:`audit_managed_agent_invocation` when a request
-    dict's ``toolset_version`` is not :data:`AGENT_TOOLSET_VERSION`."""
+    """Raised by ``audit_managed_agent_invocation`` when a request dict's
+    ``toolset_version`` was not :data:`AGENT_TOOLSET_VERSION`.
+
+    1.0.0 removed that function, so nothing in agent-airlock raises this now; the class
+    stays importable for code that catches it."""
 
 
 class ManagedAgentToolsetError(AirlockError):
@@ -969,124 +977,6 @@ def _log_decision(decision: ToolUseDecision, session_id: str | None) -> None:
         logger.info("managed_agent_tool_reviewed", **fields)
 
 
-@dataclass
-class ManagedAgentsAuditConfig:
-    """Configuration for the deprecated :func:`audit_managed_agent_invocation`.
-
-    Deprecated, removal in v1.0.0: the function it configures checks a request shape
-    the Managed Agents API does not have. Use :class:`ManagedAgentToolGate`.
-
-    Attributes:
-        allowed_tools: Tool names :func:`audit_managed_agent_invocation` accepts.
-        require_beta_header: If True (default), refuse a request dict whose ``betas``
-            lacks the pinned beta marker.
-        toolset_version: The ``toolset_version`` a request dict must carry, or None to
-            skip the check.
-        redact_sse_payloads: Stored only. Nothing reads it; call
-            :func:`redact_sse_event` on each frame you log.
-    """
-
-    allowed_tools: tuple[str, ...] = ()
-    require_beta_header: bool = True
-    toolset_version: str | None = AGENT_TOOLSET_VERSION
-    redact_sse_payloads: bool = True
-
-
-@dataclass
-class ManagedAgentSession:
-    """Per-session counter bumped by :func:`audit_managed_agent_invocation`."""
-
-    session_id: str
-    invocations: int = field(default=0)
-
-
-def _emit_otel_span(
-    *,
-    session_id: str,
-    tool_name: str,
-    allowed: Iterable[str],
-) -> None:
-    """Best-effort emit of the ``airlock.managed_agents.invoke`` span.
-
-    Falls through silently if the OTel provider isn't configured — spans are
-    observability, not load-bearing for security.
-    """
-    try:
-        from ..observability import end_span, start_span
-    except Exception:  # pragma: no cover
-        return
-    allowed_count = len(list(allowed))
-    import contextlib
-
-    with contextlib.suppress(Exception):  # pragma: no cover
-        ctx = start_span("airlock.managed_agents.invoke", tool_name)
-        ctx.set_attribute("airlock.managed_agents.session_id", session_id)
-        ctx.set_attribute("airlock.managed_agents.allowed_count", allowed_count)
-        end_span(ctx)
-
-
-def audit_managed_agent_invocation(
-    request: dict[str, Any],
-    cfg: ManagedAgentsAuditConfig,
-    *,
-    session: ManagedAgentSession | None = None,
-) -> None:
-    """Deprecated, removal in v1.0.0: check a request dict's tool name and markers.
-
-    It reads ``"tool"``, ``"toolset_version"`` and ``"betas"`` keys that no Managed
-    Agents request carries, and was written for tool names (``read_file``,
-    ``web_browse``, ``code_execute``) the API does not use, so it never gated a real
-    call. Review each ``agent.tool_use`` event with :class:`ManagedAgentToolGate`.
-
-    Args:
-        request: A dict with ``"tool"`` and, as ``cfg`` requires, ``"toolset_version"``
-            and ``"betas"``.
-        cfg: The active :class:`ManagedAgentsAuditConfig`.
-        session: Optional counter bumped on a clean audit.
-
-    Raises:
-        ManagedAgentBetaHeaderMissingError: ``request["betas"]`` lacks the marker.
-        UnknownToolsetVersionError: ``request["toolset_version"]`` differs.
-        ManagedAgentToolBlocked: ``request["tool"]`` is not in ``cfg.allowed_tools``.
-    """
-    warnings.warn(
-        "audit_managed_agent_invocation is deprecated and will be removed in v1.0.0. It "
-        "checks a request shape and tool names the Managed Agents API does not have, so it "
-        "never gated a real call; review each agent.tool_use event with ManagedAgentToolGate.",
-        FutureWarning,
-        stacklevel=2,
-    )
-    if cfg.require_beta_header:
-        betas = request.get("betas") or []
-        if MANAGED_AGENTS_BETA_HEADER not in betas:
-            raise ManagedAgentBetaHeaderMissingError(
-                f"managed-agents request missing beta header {MANAGED_AGENTS_BETA_HEADER!r}"
-            )
-
-    if cfg.toolset_version is not None:
-        version = request.get("toolset_version")
-        if version != cfg.toolset_version:
-            raise UnknownToolsetVersionError(
-                f"managed-agents request toolset_version={version!r} does "
-                f"not match pinned {cfg.toolset_version!r}"
-            )
-
-    tool_name = request.get("tool")
-    if tool_name is None:
-        raise ManagedAgentToolBlocked(tool_name="<missing>", allowed=cfg.allowed_tools)
-    if tool_name not in cfg.allowed_tools:
-        raise ManagedAgentToolBlocked(tool_name=str(tool_name), allowed=cfg.allowed_tools)
-
-    if session is not None:
-        session.invocations += 1
-
-    _emit_otel_span(
-        session_id=session.session_id if session else "<no-session>",
-        tool_name=str(tool_name),
-        allowed=cfg.allowed_tools,
-    )
-
-
 def redact_sse_event(event_data: str) -> str:
     """Run an SSE frame (or any text) through the v0.5.3 log-redaction filter.
 
@@ -1116,16 +1006,13 @@ __all__ = [
     "DENY_MESSAGE_MAX_CHARS",
     "MANAGED_AGENTS_BETA_HEADER",
     "ManagedAgentBetaHeaderMissingError",
-    "ManagedAgentSession",
     "ManagedAgentToolBlocked",
     "ManagedAgentToolGate",
     "ManagedAgentToolsetError",
-    "ManagedAgentsAuditConfig",
     "RemotePathPolicy",
     "ToolUseDecision",
     "UnknownToolsetVersionError",
     "UnreviewableEventError",
-    "audit_managed_agent_invocation",
     "build_agent_toolset",
     "check_agent_toolset",
     "redact_sse_event",

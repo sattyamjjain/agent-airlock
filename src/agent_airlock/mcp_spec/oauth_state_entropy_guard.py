@@ -73,7 +73,6 @@ import json
 import math
 import re
 import time
-import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
@@ -282,38 +281,24 @@ def _plain_variants(state: str) -> list[str]:
     return variants
 
 
-#: The constructor default; any other value warns (see ``OAuthStateEntropyGuard``).
-_DEFAULT_ENTROPY_SKIP_THRESHOLD = 3.0
+#: Bits per byte at or above which an ``allow`` detail calls a state a high-entropy nonce.
+#: Wording only: every state is scanned whatever its entropy. Until 1.0.0 the constructor
+#: took it as ``entropy_skip_threshold``, a name that read like a security knob.
+_HIGH_ENTROPY_BITS_PER_BYTE = 3.0
 
 
 class OAuthStateEntropyGuard:
     """Detect prompt-injection payloads smuggled via OAuth ``state``."""
 
-    def __init__(
-        self,
-        *,
-        max_state_bytes: int = 2048,
-        entropy_skip_threshold: float = 3.0,
-    ) -> None:
+    def __init__(self, *, max_state_bytes: int = 2048) -> None:
         """Configure the guard.
+
+        ``entropy_skip_threshold``, which never changed a verdict, was removed in 1.0.0.
 
         Args:
             max_state_bytes: A longer ``state`` is blocked before any decoding.
-            entropy_skip_threshold: Deprecated; removal in v1.0.0. It never changed a
-                verdict: every ``state`` is scanned whatever its entropy, and the value
-                only picks the wording of an ``allow`` detail. Setting it away from its
-                default emits a ``FutureWarning`` so it is not read as a security knob.
         """
-        if entropy_skip_threshold != _DEFAULT_ENTROPY_SKIP_THRESHOLD:
-            warnings.warn(
-                "OAuthStateEntropyGuard(entropy_skip_threshold=...) has no effect on any "
-                "verdict: every state is scanned whatever its entropy. Deprecated; it "
-                "will be removed in v1.0.0.",
-                FutureWarning,
-                stacklevel=2,
-            )
         self.max_state_bytes = max_state_bytes
-        self.entropy_skip_threshold = entropy_skip_threshold
 
     # ------------------------------------------------------------------
     # Public API
@@ -421,7 +406,7 @@ class OAuthStateEntropyGuard:
                     "allow", f"decoded via {decoder}; no injection trigger", decoder, decoded[:160]
                 )
         entropy_bps = self._shannon_entropy(state)
-        if entropy_bps >= self.entropy_skip_threshold:
+        if entropy_bps >= _HIGH_ENTROPY_BITS_PER_BYTE:
             return _Finding("allow", f"high-entropy nonce ({entropy_bps:.2f} bits/byte)")
         return _Finding("allow", "no decoder produced printable ASCII")
 

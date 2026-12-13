@@ -1,6 +1,7 @@
 """Tests for the core Airlock decorator."""
 
 from agent_airlock import Airlock, AirlockConfig, airlock
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestAirlockDecorator:
@@ -24,7 +25,7 @@ class TestAirlockDecorator:
         assert result == "Hello, Alice!"
 
     def test_strict_mode_rejects_ghost_arguments(self) -> None:
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @Airlock(config=config)
         def greet(name: str) -> str:
@@ -119,7 +120,7 @@ class TestAirlockFunctionalInterface:
             assert "error" in result or "success" in result
 
     def test_with_config(self) -> None:
-        config = AirlockConfig(strict_mode=True)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
         @airlock(config=config)
         def process(x: int) -> int:

@@ -189,9 +189,10 @@ so warn-mode findings and shadow-mode refusals land in one place.
 - Arguments the tool does not declare are stripped and logged by default
   (`unknown_args="strip_and_log"`); the audit record names them (`stripped_args`).
   `unknown_args="block"` refuses them.
-- `AIRLOCK_UNKNOWN_ARGS` wins over the deprecated `AIRLOCK_STRICT_MODE`. Until 0.10.16
-  `AIRLOCK_STRICT_MODE=false` silently turned `AIRLOCK_UNKNOWN_ARGS=block` into stripping.
-  `strict_mode` goes in v1.0.0.
+- 1.0.0 removed `strict_mode` and `AIRLOCK_STRICT_MODE`: the variable still set fails
+  building an `AirlockConfig`, since read as unset `true` would turn blocking into stripping.
+  (Until 0.10.16 `AIRLOCK_STRICT_MODE=false` silently turned `AIRLOCK_UNKNOWN_ARGS=block` into
+  stripping.)
 - Validation is Pydantic strict with no coercion, and reaches into model, dataclass and
   TypedDict arguments passed as dicts. Under `sandbox=True` the arguments are validated in the
   parent before dispatch, so both paths fail the same way.
@@ -203,8 +204,9 @@ so warn-mode findings and shadow-mode refusals land in one place.
   its empty allowlist refuses every tool since 0.20.0
   ([policies and presets](policies-and-presets.md)).
 - **No silent no-ops.** A stored setting nothing applies is listed in `config._NOT_APPLIED`
-  and warns (`FutureWarning`) when set. The six there are removed in v1.0.0, not earlier
-  ([why](../decisions/2026-09-27-unapplied-settings-removed-at-1-0.md)).
+  and warns (`FutureWarning`) when set. The six it listed were removed in 1.0.0
+  ([why](../decisions/2026-09-27-unapplied-settings-removed-at-1-0.md)); the map is empty,
+  and a removed `airlock.toml` key fails to load with its replacement named.
 - **A new setting goes where `core.py` reads it**, on `AirlockConfig`. Nothing in `src/` reads
   `SanitizationConfig`, so a field added there does nothing. Found on 29 Nov when a work
   order put the known-secret settings there

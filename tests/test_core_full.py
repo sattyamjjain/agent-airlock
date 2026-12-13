@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy, airlock
 from agent_airlock.core import _filter_sensitive_keys
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestFilterSensitiveKeys:
@@ -101,7 +102,7 @@ class TestAirlockCallbackErrors:
         def bad_callback(tool: str, reason: str, ctx: dict) -> None:
             raise Exception("Callback error")
 
-        config = AirlockConfig(strict_mode=True, on_blocked=bad_callback)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, on_blocked=bad_callback)
 
         @Airlock(config=config)
         def my_func(x: int) -> int:

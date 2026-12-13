@@ -2359,7 +2359,7 @@ class Airlock:
             exec(code)
             return "executed"
 
-        @Airlock(config=AirlockConfig(strict_mode=True))
+        @Airlock(config=AirlockConfig(unknown_args=UnknownArgsMode.BLOCK))
         def delete_record(id: int) -> bool:
             ...
     """

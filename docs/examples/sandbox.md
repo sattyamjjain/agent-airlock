@@ -156,10 +156,10 @@ print(result)
 ## Combining Sandbox with Other Features
 
 ```python
-from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy, UnknownArgsMode
 
 config = AirlockConfig(
-    strict_mode=True,
+    unknown_args=UnknownArgsMode.BLOCK,
     sanitize_output=True,
     mask_secrets=True,
     sandbox_timeout=30,

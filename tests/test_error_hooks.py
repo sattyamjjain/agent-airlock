@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock.unknown_args import UnknownArgsMode
 
 
 class TestOnValidationErrorHook:
@@ -91,7 +92,7 @@ class TestOnBlockedHook:
     def test_callback_invoked_on_ghost_args_rejection(self) -> None:
         """Callback is invoked when ghost arguments are rejected in strict mode."""
         callback = MagicMock()
-        config = AirlockConfig(strict_mode=True, on_blocked=callback)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, on_blocked=callback)
 
         @Airlock(config=config)
         def strict_tool(x: int) -> int:
@@ -130,7 +131,7 @@ class TestOnBlockedHook:
         def capture_callback(tool_name: str, reason: str, context: dict[str, Any]) -> None:
             captured_context.update(context)
 
-        config = AirlockConfig(strict_mode=True, on_blocked=capture_callback)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, on_blocked=capture_callback)
 
         @Airlock(config=config)
         def context_tool(x: int) -> int:
@@ -147,7 +148,7 @@ class TestOnBlockedHook:
         def failing_callback(tool_name: str, reason: str, context: dict[str, Any]) -> None:
             raise RuntimeError("Callback crashed!")
 
-        config = AirlockConfig(strict_mode=True, on_blocked=failing_callback)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, on_blocked=failing_callback)
 
         @Airlock(config=config)
         def robust_tool(x: int) -> int:
@@ -279,7 +280,7 @@ class TestMultipleCallbacks:
             rate_limit_calls.append(tool_name)
 
         config = AirlockConfig(
-            strict_mode=True,
+            unknown_args=UnknownArgsMode.BLOCK,
             on_validation_error=track_validation,
             on_blocked=track_blocked,
             on_rate_limit=track_rate_limit,
@@ -318,7 +319,7 @@ class TestAsyncCallbacks:
     async def test_callback_invoked_for_async_blocked(self) -> None:
         """Callback is invoked for async function policy blocks."""
         callback = MagicMock()
-        config = AirlockConfig(strict_mode=True, on_blocked=callback)
+        config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, on_blocked=callback)
 
         @Airlock(config=config)
         async def async_blocked(x: int) -> int:

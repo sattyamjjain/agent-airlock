@@ -53,15 +53,8 @@ from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
 from ._claude_sdk_tools import guard_sdk_tool, is_sdk_mcp_tool
 from ._tool_proxy import already_guarded, mark_guarded, named_tool_proxy
-from .claude_auto_memory import (
-    AutoMemoryAccessPolicy,
-    guarded_read,
-    guarded_write,
-)
-from .claude_managed_agents import (
-    DEFAULT_HARNESS_TOOLS,
-    ManagedAgentsAuditConfig,
-)
+from .claude_auto_memory import guarded_read, guarded_write
+from .claude_managed_agents import DEFAULT_HARNESS_TOOLS
 from .claude_task_budget import build_output_config, build_task_budget_headers
 
 logger = structlog.get_logger("agent-airlock.integrations.anthropic_claude_agent_sdk")
@@ -111,21 +104,6 @@ class ClaudeAgentSDKMissingError(AirlockError):
     """
 
 
-#: Adapter fields that nothing reads, and what to use instead. Setting one away from
-#: ``None`` emits a ``FutureWarning`` (removal in v1.0.0), the same rule as
-#: ``config._NOT_APPLIED``: a setting that quietly does nothing reads as protection.
-_NOT_APPLIED: dict[str, str] = {
-    "managed_audit": (
-        "the adapter audits no Managed Agents request; review each agent.tool_use "
-        "event with ManagedAgentToolGate (agent_airlock.integrations.claude_managed_agents)"
-    ),
-    "auto_memory_policy": (
-        "the adapter wraps no memory reads or writes; call guarded_read / guarded_write "
-        "with the policy yourself"
-    ),
-}
-
-
 @dataclass
 class AnthropicClaudeAgentSDKAdapter:
     """Guards Claude Agent SDK tools with Airlock and builds task-budget fragments.
@@ -133,32 +111,17 @@ class AnthropicClaudeAgentSDKAdapter:
     ``wrap_agent`` routes an object's tools through ``@Airlock``;
     ``task_budget_request_kit`` returns the Messages API task-budget fragments.
 
+    1.0.0 removed ``managed_audit`` and ``auto_memory_policy``, which nothing ever read:
+    review a Managed Agents session's tool calls with
+    :class:`~agent_airlock.integrations.claude_managed_agents.ManagedAgentToolGate`, and
+    call :func:`guarded_read` / :func:`guarded_write` with an auto-memory policy yourself.
+
     Attributes:
-        managed_audit: Deprecated, removal in v1.0.0. Nothing has ever read it: no
-            Managed Agents request passes through this adapter. Setting it emits a
-            ``FutureWarning``; use
-            :class:`~agent_airlock.integrations.claude_managed_agents.ManagedAgentToolGate`.
-        auto_memory_policy: Deprecated, removal in v1.0.0. Nothing has ever read it:
-            the adapter wraps no memory access. Setting it emits a ``FutureWarning``;
-            call :func:`guarded_read` / :func:`guarded_write` with the policy instead.
         task_budget_total: Optional total token budget for
             :meth:`task_budget_request_kit`. ``None`` (default) makes the kit empty.
     """
 
-    managed_audit: ManagedAgentsAuditConfig | None = None
-    auto_memory_policy: AutoMemoryAccessPolicy | None = None
     task_budget_total: int | None = None
-
-    def __post_init__(self) -> None:
-        """Warn about each field that is set but that nothing applies."""
-        for name, instead in _NOT_APPLIED.items():
-            if getattr(self, name) is not None:
-                warnings.warn(
-                    f"AnthropicClaudeAgentSDKAdapter.{name} is deprecated and will be "
-                    f"removed in v1.0.0. Nothing has ever applied it: {instead}.",
-                    FutureWarning,
-                    stacklevel=3,
-                )
 
     def wrap_agent(self, agent: Any, *, policy: SecurityPolicy | None = None) -> Any:
         """Route every entry of ``agent.tools`` through Airlock, in place.

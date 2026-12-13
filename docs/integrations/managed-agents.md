@@ -26,8 +26,11 @@ tool call, and `ManagedAgentToolGate` puts Airlock's checks there.
 Until 0.10.25 this module audited a request dict with a `"tool"` key for
 tools named `read_file`, `web_browse` and `code_execute`. No Managed
 Agents request has that shape and the API has none of those tools, so it
-never gated a real call. `audit_managed_agent_invocation` still runs and
-now emits a `FutureWarning`; it goes in v1.0.0.
+never gated a real call. `audit_managed_agent_invocation` warned from
+0.10.25, and 1.0.0 removed it with `ManagedAgentsAuditConfig` and
+`ManagedAgentSession`. The exceptions it raised
+(`ManagedAgentToolBlocked`, `ManagedAgentBetaHeaderMissingError`,
+`UnknownToolsetVersionError`) still import, though nothing raises them.
 
 ## Quick start
 
@@ -192,8 +195,8 @@ cfg["agent_toolset"]   # all eight tools listed, disabled, always_ask
 cfg["toolset_tools"]   # the eight names (also under "harness_tools")
 ```
 
-It also carries `beta_header`, `toolset_version`, `source` and the
-deprecated `audit_config`.
+It also carries `beta_header`, `toolset_version` and `source`. Its
+`audit_config` key went in 1.0.0.
 
 ## Logging
 

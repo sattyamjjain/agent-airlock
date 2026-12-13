@@ -27,9 +27,9 @@ result = calculate(x="five", y=3)
 ## Strict Mode
 
 ```python
-from agent_airlock import Airlock, AirlockConfig
+from agent_airlock import Airlock, AirlockConfig, UnknownArgsMode
 
-config = AirlockConfig(strict_mode=True)
+config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
 @Airlock(config=config)
 def delete_file(path: str) -> dict:
@@ -122,10 +122,10 @@ else:
 ## Combining Features
 
 ```python
-from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy, UnknownArgsMode
 
 config = AirlockConfig(
-    strict_mode=True,
+    unknown_args=UnknownArgsMode.BLOCK,
     sanitize_output=True,
     mask_pii=True,
 )

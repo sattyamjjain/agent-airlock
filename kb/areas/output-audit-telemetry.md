@@ -20,8 +20,8 @@ in `src/agent_airlock/CLAUDE.md`; this page holds the rulings, reasons and traps
   `output_trust_guard`, `strip_hidden_html`, `withhold_unmaskable_output`, `known_secrets`,
   audit rotation and retention, and the India-locale types (`pii_locales=["in"]`).
 - `audit_otel_enabled`, `audit_otel_endpoint` and `audit_include_args_hash` were never
-  applied; they are in `config._NOT_APPLIED` and warn when set. To export audit records
-  over OTel, build an `OTelAuditExporter` yourself.
+  applied and were removed in 1.0.0. To export audit records over OTel, build an
+  `OTelAuditExporter` yourself.
 
 ## Output masking
 
@@ -114,7 +114,7 @@ passes unmasked; that gap is why `known_secrets` exists.
   ([why](../decisions/2026-11-30-tool-poisoning-cues-read-folded-text.md)). The 0.10.38
   cue fix was kept unmentioned in public until it shipped, at the reporter's request.
 - `done_receipt_guard` is a helper the host calls; `@Airlock` never runs it
-  (`require_done_receipt` is in `_NOT_APPLIED`).
+  (`require_done_receipt`, which nothing applied, was removed in 1.0.0).
 
 ## Audit log
 

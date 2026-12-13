@@ -51,9 +51,10 @@ life ([releases and support](https://github.com/sattyamjjain/agent-airlock/blob/
 ## How are releases supported?
 
 The current minor line gets every fix; the previous one gets critical and high-severity
-security fixes for 90 days after the next minor ships. agent-airlock is pre-1.0: a minor
-release may change public API after a deprecation (a `FutureWarning` for at least two
-minor releases). Semantic versioning starts at 1.0.
+security fixes for 90 days after the next minor ships. agent-airlock follows semantic
+versioning from 1.0.0: a stable name changes only in a major release, after a minor
+release deprecated it (a `FutureWarning`), and a provisional one may change in a minor
+release after a deprecation of at least two minor releases.
 
 ## How do I report a vulnerability, and how fast is the answer?
 

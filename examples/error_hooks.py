@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy, UnknownArgsMode
 
 
 # Simulated external services
@@ -135,7 +135,7 @@ def on_rate_limit(tool_name: str, retry_after: int) -> None:
 
 # Create config with hooks
 config_with_hooks = AirlockConfig(
-    strict_mode=True,
+    unknown_args=UnknownArgsMode.BLOCK,
     on_validation_error=on_validation_error,
     on_blocked=on_blocked,
     on_rate_limit=on_rate_limit,

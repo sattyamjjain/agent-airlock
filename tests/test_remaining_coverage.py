@@ -179,7 +179,7 @@ class TestAirlockConfigEdgeCases:
     def test_config_from_env_all_vars(self) -> None:
         """Test config from all environment variables."""
         env_vars = {
-            "AIRLOCK_STRICT_MODE": "true",
+            "AIRLOCK_UNKNOWN_ARGS": "block",
             "AIRLOCK_SANITIZE_OUTPUT": "true",
             "AIRLOCK_MASK_PII": "true",
             "AIRLOCK_MASK_SECRETS": "true",
@@ -192,6 +192,7 @@ class TestAirlockConfigEdgeCases:
             config = AirlockConfig()
             # Env vars should be reflected
             assert config.e2b_api_key == "test-key"
+            assert config.unknown_args.value == "block"
 
     def test_config_toml_section_missing(self) -> None:
         """Test loading TOML with missing section."""
@@ -202,14 +203,14 @@ class TestAirlockConfigEdgeCases:
             config = AirlockConfig.from_toml_if_exists(toml_path)
             assert config is not None
 
-    def test_config_bool_from_env_various_values(self) -> None:
-        """Test boolean parsing from env vars."""
-        # Test various false values
-        for false_val in ["false", "0", "no", "off"]:
-            with patch.dict(os.environ, {"AIRLOCK_STRICT_MODE": false_val}):
-                config = AirlockConfig()
-                # Should be False for these values
-                assert isinstance(config.strict_mode, bool)
+    def test_the_removed_strict_mode_variable_is_refused_whatever_its_value(self) -> None:
+        """AIRLOCK_STRICT_MODE went in 1.0.0; ignoring it would silently strip, not block."""
+        for value in ["true", "false", "0", "no", "off"]:
+            with (
+                patch.dict(os.environ, {"AIRLOCK_STRICT_MODE": value}),
+                pytest.raises(ValueError, match="AIRLOCK_UNKNOWN_ARGS=block"),
+            ):
+                AirlockConfig()
 
 
 class TestContextExtractorEdgeCases:
@@ -535,7 +536,7 @@ class TestConfigEdgeCases:
             toml_path = Path(tmpdir) / "airlock.toml"
             toml_content = """
 [airlock]
-strict_mode = true
+unknown_args = "block"
 sanitize_output = true
 mask_pii = true
 mask_secrets = true
@@ -546,7 +547,7 @@ sandbox_timeout = 120
             toml_path.write_text(toml_content)
 
             config = AirlockConfig.from_toml(toml_path)
-            assert config.strict_mode is True
+            assert config.unknown_args.value == "block"
             assert config.max_output_chars == 5000
 
     def test_config_with_invalid_env_var(self) -> None:
@@ -562,7 +563,7 @@ sandbox_timeout = 120
             toml_path = Path(tmpdir) / "airlock.toml"
             toml_content = """
 [airlock]
-strict_mode = true
+unknown_args = "block"
 unknown_key = "test"
 another_bad_key = 123
 """

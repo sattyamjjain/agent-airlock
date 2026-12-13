@@ -8,6 +8,7 @@
 - Card numbers matched only as contiguous digits; "4111-1111-1111-1111" was not masked.
 - ``AIRLOCK_STRICT_MODE`` (deprecated) was applied after ``AIRLOCK_UNKNOWN_ARGS``, so
   ``AIRLOCK_STRICT_MODE=false`` turned ``AIRLOCK_UNKNOWN_ARGS=block`` into stripping.
+  1.0.0 removed the variable, and one still set is refused rather than ignored.
 - An identity set with ``with AirlockContext(...)`` was checked by the policy but never
   written to the audit record.
 
@@ -115,31 +116,28 @@ class TestSeparatedCardNumbers:
 
 
 class TestTheLegacyStrictModeVariableCannotDowngrade:
-    def test_unknown_args_block_survives_strict_mode_false(
+    def test_unknown_args_block_cannot_be_downgraded_by_it(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("AIRLOCK_UNKNOWN_ARGS", "block")
         monkeypatch.setenv("AIRLOCK_STRICT_MODE", "false")
 
-        with pytest.warns(DeprecationWarning):
-            config = AirlockConfig()
+        with pytest.raises(ValueError, match="AIRLOCK_STRICT_MODE was removed in 1.0.0"):
+            AirlockConfig()
 
-        assert config.unknown_args is UnknownArgsMode.BLOCK
+        monkeypatch.delenv("AIRLOCK_STRICT_MODE")
+        assert AirlockConfig().unknown_args is UnknownArgsMode.BLOCK
 
-    @pytest.mark.parametrize(
-        ("value", "mode"),
-        [("true", UnknownArgsMode.BLOCK), ("false", UnknownArgsMode.STRIP_AND_LOG)],
-    )
-    def test_alone_it_still_works(
-        self, monkeypatch: pytest.MonkeyPatch, value: str, mode: UnknownArgsMode
+    @pytest.mark.parametrize("value", ["true", "false"])
+    def test_alone_it_is_refused_not_ignored(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
     ) -> None:
+        # Ignored, "true" (refuse ghost arguments) would read as the default, which strips.
         monkeypatch.delenv("AIRLOCK_UNKNOWN_ARGS", raising=False)
         monkeypatch.setenv("AIRLOCK_STRICT_MODE", value)
 
-        with pytest.warns(DeprecationWarning):
-            config = AirlockConfig()
-
-        assert config.unknown_args is mode
+        with pytest.raises(ValueError, match="AIRLOCK_UNKNOWN_ARGS=block"):
+            AirlockConfig()
 
 
 def _records(path: Path) -> list[dict[str, Any]]:

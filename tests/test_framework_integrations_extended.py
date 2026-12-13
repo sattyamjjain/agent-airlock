@@ -18,16 +18,17 @@ from typing import Any, get_type_hints
 import pytest
 
 from agent_airlock import READ_ONLY_POLICY, Airlock, AirlockConfig
+from agent_airlock.unknown_args import UnknownArgsMode
 
 # Common config for tests
 test_config = AirlockConfig(
-    strict_mode=True,
+    unknown_args=UnknownArgsMode.BLOCK,
     mask_pii=True,
     sanitize_output=True,
 )
 
 non_strict_config = AirlockConfig(
-    strict_mode=False,
+    unknown_args=UnknownArgsMode.STRIP_AND_LOG,
     mask_pii=True,
 )
 

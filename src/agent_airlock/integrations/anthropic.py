@@ -33,7 +33,6 @@ import functools
 import inspect
 import json
 import re
-import warnings
 from collections.abc import Callable, Mapping
 from pathlib import PurePath
 from typing import Any, NotRequired, TypeVar, overload
@@ -575,32 +574,17 @@ class SecureAnthropicClient:
     :func:`process_message_tools` (or :func:`aprocess_message_tools`).
     """
 
-    def __init__(
-        self,
-        client: Any,
-        registry: ToolRegistry,
-        auto_process_tools: bool | None = None,
-    ) -> None:
+    def __init__(self, client: Any, registry: ToolRegistry) -> None:
         """Initialize secure client wrapper.
+
+        ``auto_process_tools``, which nothing ever applied, was removed in 1.0.0.
 
         Args:
             client: Anthropic client instance.
             registry: Tool registry.
-            auto_process_tools: Deprecated, removal in v1.0.0. Nothing has ever applied
-                it; passing it emits a ``FutureWarning``.
         """
-        if auto_process_tools is not None:
-            warnings.warn(
-                "SecureAnthropicClient(auto_process_tools=...) is deprecated and will be "
-                "removed in v1.0.0. Nothing has ever applied it: tool calls in a response "
-                "are not run automatically; pass each response to process_message_tools "
-                "(or aprocess_message_tools).",
-                FutureWarning,
-                stacklevel=2,
-            )
         self._client = client
         self.registry = registry
-        self.auto_process_tools = True if auto_process_tools is None else auto_process_tools
 
     @property
     def messages(self) -> SecureMessages:

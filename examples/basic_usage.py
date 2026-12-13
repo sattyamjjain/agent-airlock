@@ -9,7 +9,7 @@ This file demonstrates the core features of Agent-Airlock:
 
 from pydantic import BaseModel, Field
 
-from agent_airlock import Airlock, AirlockConfig
+from agent_airlock import Airlock, AirlockConfig, UnknownArgsMode
 
 
 # Example 1: Basic validation
@@ -41,7 +41,7 @@ def deploy_service(args: DeployArgs) -> dict:
 
 
 # Example 3: Strict mode - rejects ghost arguments instead of stripping
-strict_config = AirlockConfig(strict_mode=True)
+strict_config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
 
 @Airlock(config=strict_config)

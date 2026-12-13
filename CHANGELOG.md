@@ -11,6 +11,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.0.0] - 2026-12-13
+
+The first stable release. The semantic-versioning promise in `RELEASES.md` applies from this
+release: a change that breaks the covered surface (the names marked stable on the public API
+page, the `policy_v1` and `door/v1` schemas, the `airlock` command line and the audit
+record's fields) ships only in a major release, after a minor release has deprecated it.
+This release removes what earlier releases deprecated for 1.0.0.
+
+### Removed
+
+- The 26 internal names deprecated in 0.18.0 no longer resolve from the package root:
+  `ContextExtractor`, `FRAMEWORK_DECORATORS`, `StreamingState`, `bind_ledger`,
+  `capabilities_to_list`, `create_context_from_args`, `create_honeypot_response`,
+  `create_honeypot_response_async`, `get_required_capabilities`,
+  `is_async_generator_function`, `is_generator_function`, `is_path_within_roots`,
+  `mode_from_strict_bool`, `reset_all`, `reset_audit_logger`, `reset_circuit_breakers`,
+  `reset_context`, `reset_conversation_tracker`, `reset_cost_tracker`, `reset_ledger`,
+  `reset_network_interceptors`, `reset_observability`, `reset_sandbox_pool`,
+  `set_current_context`, `should_soft_block` and `should_use_honeypot`. The `AttributeError`
+  names the import to use, and the public API page lists each under "Removed from the root".
+- `AirlockConfig.strict_mode` (use `unknown_args`) and the six settings nothing ever applied:
+  `max_output_tokens`, `audit_otel_enabled`, `audit_otel_endpoint`,
+  `audit_include_args_hash`, `anomaly_config` with its `[airlock.anomaly]` table, and
+  `require_done_receipt`. An `airlock.toml` or a policy file's `[airlock]` table that names
+  one fails to load, with an error naming the key and what to use instead.
+  `AIRLOCK_STRICT_MODE` still set makes building an `AirlockConfig` raise `ValueError`, and so
+  importing `agent_airlock`: read as unset, `true` would turn refusing ghost arguments into
+  stripping them. `AIRLOCK_MAX_OUTPUT_TOKENS`, which never changed anything, is ignored with a
+  warning.
+- `SecureAnthropicClient(auto_process_tools=)`; `AnthropicClaudeAgentSDKAdapter`'s
+  `managed_audit` and `auto_memory_policy`; `audit_managed_agent_invocation`,
+  `ManagedAgentsAuditConfig`, `ManagedAgentSession` and the `audit_config` key of
+  `claude_managed_agents_safe_defaults()`.
+- `OAuthStateEntropyGuard(entropy_skip_threshold=)` and the same setting on the
+  `oauth_state_injection_guard` preset, deprecated in 0.10.28 (it never changed a decision);
+  the preset's remaining argument, `max_state_bytes`, is keyword-only.
+- `unknown_args.mode_from_strict_bool` and `emit_deprecation_warning_for_strict_mode`.
+
+### Changed
+
+- `RELEASES.md` states the 1.0 rules: semantic versioning for the covered surface, a stable
+  name removed only in a major release after a minor release deprecated it, and a
+  provisional one after the two-minor deprecation period.
+- `SECURITY.md`: the current line is `1.0.x`; the previous minor line gets critical and
+  high-severity security fixes until 2027-03-13.
+- The PyPI classifier is `Development Status :: 5 - Production/Stable`.
+- `airlock verify` no longer counts `strict_mode=True` as protection; its JSON key
+  `strict_mode_tools` keeps its name.
+
+### Fixed
+
+- An `audit_retention_days` of NaN or infinity in `airlock.toml` is refused; NaN passed the
+  positive-number check.
+- `SECURITY.md` and `vex/` list GHSA-rqr7-c9mm-mjmq, the `CodeSandboxBridgeGuard`
+  string-code spellings fixed in 0.21.2.
+
 ## [0.21.2] - 2026-12-13
 
 A patch release for `CodeSandboxBridgeGuard`: code a program holds in a string and runs is

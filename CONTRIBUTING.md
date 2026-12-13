@@ -159,7 +159,7 @@ agent-airlock/
 def test_ghost_arguments_stripped_in_permissive_mode():
     """Ghost arguments should be stripped, not rejected, in permissive mode."""
     # Arrange
-    @Airlock(config=AirlockConfig(strict_mode=False))
+    @Airlock(config=AirlockConfig(unknown_args=UnknownArgsMode.STRIP_AND_LOG))
     def my_func(x: int) -> int:
         return x * 2
 

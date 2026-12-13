@@ -48,6 +48,7 @@ from agent_airlock import (
     Airlock,
     AirlockConfig,
     SecurityPolicy,
+    UnknownArgsMode,
 )
 from agent_airlock.mcp import MCPAirlock, secure_tool
 
@@ -56,7 +57,7 @@ mcp = FastMCP("Secure File Server")
 
 # Configuration for this server
 config = AirlockConfig(
-    strict_mode=True,  # Reject unknown arguments
+    unknown_args=UnknownArgsMode.BLOCK,  # Reject unknown arguments
     mask_pii=True,  # Mask PII in outputs
     mask_secrets=True,  # Mask secrets in outputs
     max_output_chars=10000,  # Limit output size

@@ -85,9 +85,9 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 ### 1. Basic Validation
 
 ```python
-from agent_airlock import Airlock, AirlockConfig
+from agent_airlock import Airlock, AirlockConfig, UnknownArgsMode
 
-config = AirlockConfig(strict_mode=True)
+config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
 @Airlock(config=config)
 def my_tool(x: int, y: str) -> str:

@@ -344,9 +344,8 @@ config = AirlockConfig(
 )
 ```
 
-`max_output_chars` is the only limit applied. `AirlockConfig` also has a
-`max_output_tokens` field, deprecated because nothing has ever truncated on it; setting it
-warns.
+`max_output_chars` is the only limit applied. `AirlockConfig` had a `max_output_tokens`
+field that nothing ever truncated on; 1.0.0 removed it.
 
 When truncated, a notice is appended, inside the limit:
 ```

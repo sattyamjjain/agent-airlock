@@ -46,9 +46,9 @@ LangChain's `@tool` decorator reads function signatures to build schemas for the
 
 ```python
 from langchain.tools import tool
-from agent_airlock import Airlock, AirlockConfig
+from agent_airlock import Airlock, AirlockConfig, UnknownArgsMode
 
-config = AirlockConfig(strict_mode=True)
+config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
 @tool
 @Airlock(config=config)
@@ -192,9 +192,9 @@ OpenAI's Agents SDK is a lightweight framework for multi-agent workflows.
 
 ```python
 from agents import Agent, Runner, function_tool
-from agent_airlock import Airlock, AirlockConfig
+from agent_airlock import Airlock, AirlockConfig, UnknownArgsMode
 
-config = AirlockConfig(strict_mode=True, mask_pii=True)
+config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK, mask_pii=True)
 
 @function_tool
 @Airlock(config=config)
@@ -498,7 +498,7 @@ def execute_code(python_code: str) -> str:
 
 **Cause:** LLM is hallucinating parameters that don't exist.
 
-**Solution:** This is expected behavior! Airlock strips them by default. Use `strict_mode=True` to reject instead.
+**Solution:** This is expected behavior! Airlock strips them by default. Use `unknown_args=UnknownArgsMode.BLOCK` to reject instead.
 
 ### Problem: Rate limit errors
 

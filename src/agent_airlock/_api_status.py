@@ -23,6 +23,9 @@ The three statuses:
   the package's ``__getattr__``) and names the import path to use, which is where it is
   defined. It leaves the root no earlier than ``Deprecation.removed_in``.
 
+1.0.0 removed the 26 internal names 0.18.0 deprecated (:data:`REMOVED`): none resolves from
+the root now, and :data:`DEPRECATED` is empty until another name is deprecated there.
+
 A field of a stable class whose type is provisional (``SecurityPolicy.trace_redaction``,
 ``AirlockConfig.credential_scopes``) is provisional with its type.
 
@@ -39,9 +42,9 @@ from typing import Final, Literal
 
 Status = Literal["stable", "provisional", "internal"]
 
-#: The release that deprecates the names below, and the earliest that may remove them.
-#: ``RELEASES.md`` requires two minor releases at least; the maintainer's plan removes them
-#: with 1.0.0 (moved from 0.20.0 on 2026-12-13, so 0.20.0's default change ships alone).
+#: The release that deprecated the internal root names in :data:`REMOVED`, and the one
+#: that removed them (moved from 0.20.0 on 2026-12-13, so 0.20.0's default change shipped
+#: alone).
 DEPRECATED_IN: Final = "0.18.0"
 REMOVED_IN: Final = "1.0.0"
 
@@ -80,8 +83,30 @@ class Deprecation:
     """
 
     why: str
+    deprecated_in: str
+    removed_in: str
+
+
+@dataclass(frozen=True)
+class Removal:
+    """A name the package root no longer resolves, and where it lives now.
+
+    Attributes:
+        module: The module to import it from, relative to ``agent_airlock``, or ``""``
+            when the release removed the name from the package altogether.
+        why: What the name is, in a few words.
+        deprecated_in: The release whose root stopped exporting it.
+        removed_in: The release whose root stopped resolving it.
+    """
+
+    module: str
+    why: str
     deprecated_in: str = DEPRECATED_IN
     removed_in: str = REMOVED_IN
+
+    def import_line(self, name: str) -> str:
+        """The import to use instead, or ``""`` when the name is gone from the package."""
+        return f"from agent_airlock.{self.module} import {name}" if self.module else ""
 
 
 @dataclass(frozen=True)
@@ -142,11 +167,9 @@ ROOT: Final[dict[str, Row]] = {
     "build_camouflage_resistant_policy": Row("camouflage_resistant", "provisional", "0.8.6"),
     "CamouflageResistantBundle": Row("camouflage_resistant", "provisional", "0.8.6"),
     # agent_airlock.capabilities
-    "capabilities_to_list": Row("capabilities", "internal", "0.4.0"),
     "Capability": Row("capabilities", "stable", "0.4.0"),
     "CapabilityDeniedError": Row("capabilities", "stable", "0.4.0"),
     "CapabilityPolicy": Row("capabilities", "stable", "0.4.0"),
-    "get_required_capabilities": Row("capabilities", "internal", "0.4.0"),
     "ModelCapabilityTier": Row("capabilities", "provisional", "0.5.5"),
     "NO_NETWORK_CAPABILITY_POLICY": Row("capabilities", "stable", "0.4.0"),
     "PERMISSIVE_CAPABILITY_POLICY": Row("capabilities", "stable", "0.4.0"),
@@ -174,17 +197,12 @@ ROOT: Final[dict[str, Row]] = {
     "DEFAULT_CONFIG": Row("config", "stable", "0.1.0"),
     # agent_airlock.context
     "AirlockContext": Row("context", "stable", "0.1.5"),
-    "ContextExtractor": Row("context", "internal", "0.1.5"),
-    "create_context_from_args": Row("context", "internal", "0.1.5"),
     "get_current_context": Row("context", "stable", "0.1.5"),
-    "reset_context": Row("context", "internal", "0.1.5"),
-    "set_current_context": Row("context", "internal", "0.1.5"),
     # agent_airlock.conversation
     "ConversationConstraints": Row("conversation", "provisional", "0.1.5"),
     "ConversationState": Row("conversation", "provisional", "0.1.5"),
     "ConversationTracker": Row("conversation", "provisional", "0.1.5"),
     "get_conversation_tracker": Row("conversation", "provisional", "0.1.5"),
-    "reset_conversation_tracker": Row("conversation", "internal", "0.1.5"),
     "ToolCall": Row("conversation", "provisional", "0.1.5"),
     # agent_airlock.core
     "Airlock": Row("core", "stable", "0.1.0"),
@@ -224,7 +242,6 @@ ROOT: Final[dict[str, Row]] = {
     "NoFalseSuccessStall": Row("done_receipt_guard", "provisional", "0.8.25"),
     # agent_airlock.filesystem
     "FilesystemPolicy": Row("filesystem", "stable", "0.4.0"),
-    "is_path_within_roots": Row("filesystem", "internal", "0.4.0"),
     "open_contained": Row("filesystem", "stable", "0.10.29"),
     "open_contained_file": Row("filesystem", "stable", "0.10.29"),
     "PathValidationError": Row("filesystem", "stable", "0.4.0"),
@@ -240,7 +257,6 @@ ROOT: Final[dict[str, Row]] = {
     "register_guard_adapter": Row("guards", "stable", "0.13.0"),
     # agent_airlock.handles
     "assert_handles_declared": Row("handles", "provisional", "0.8.77"),
-    "bind_ledger": Row("handles", "internal", "0.8.77"),
     "current_ledger": Row("handles", "provisional", "0.8.77"),
     "handle_run": Row("handles", "provisional", "0.8.77"),
     "HandleField": Row("handles", "provisional", "0.8.77"),
@@ -249,17 +265,12 @@ ROOT: Final[dict[str, Row]] = {
     "HandleRejectionReason": Row("handles", "provisional", "0.8.77"),
     "issue_handle": Row("handles", "provisional", "0.8.77"),
     "IssuedHandle": Row("handles", "provisional", "0.8.77"),
-    "reset_ledger": Row("handles", "internal", "0.8.77"),
     # agent_airlock.honeypot
     "BlockStrategy": Row("honeypot", "stable", "0.4.0"),
-    "create_honeypot_response": Row("honeypot", "internal", "0.4.0"),
-    "create_honeypot_response_async": Row("honeypot", "internal", "0.4.0"),
     "DefaultHoneypotGenerator": Row("honeypot", "provisional", "0.4.0"),
     "HoneypotConfig": Row("honeypot", "stable", "0.4.0"),
     "HoneypotDataGenerator": Row("honeypot", "stable", "0.4.0"),
     "MONITORING_CONFIG": Row("honeypot", "stable", "0.4.0"),
-    "should_soft_block": Row("honeypot", "internal", "0.4.0"),
-    "should_use_honeypot": Row("honeypot", "internal", "0.4.0"),
     "STRICT_HONEYPOT_CONFIG": Row("honeypot", "stable", "0.4.0"),
     "TRANSPARENT_CONFIG": Row("honeypot", "stable", "0.4.0"),
     # agent_airlock.identity
@@ -720,18 +731,8 @@ ROOT: Final[dict[str, Row]] = {
     "SSRFEgressVerdict": Row("ssrf_egress_guard", "provisional", "0.8.29"),
     # agent_airlock.streaming
     "create_streaming_wrapper": Row("streaming", "stable", "0.1.5"),
-    "is_async_generator_function": Row("streaming", "internal", "0.1.5"),
-    "is_generator_function": Row("streaming", "internal", "0.1.5"),
     "StreamingAirlock": Row("streaming", "stable", "0.1.5"),
-    "StreamingState": Row("streaming", "internal", "0.1.5"),
     # agent_airlock.testing
-    "reset_all": Row("testing", "internal", "0.4.0"),
-    "reset_audit_logger": Row("testing", "internal", "0.4.0"),
-    "reset_circuit_breakers": Row("testing", "internal", "0.4.0"),
-    "reset_cost_tracker": Row("testing", "internal", "0.4.0"),
-    "reset_network_interceptors": Row("testing", "internal", "0.4.0"),
-    "reset_observability": Row("testing", "internal", "0.4.0"),
-    "reset_sandbox_pool": Row("testing", "internal", "0.4.0"),
     # agent_airlock.tool_arg_sink_guard
     "ToolArgSinkDecision": Row("tool_arg_sink_guard", "stable", "0.10.28"),
     "ToolArgSinkGuard": Row("tool_arg_sink_guard", "stable", "0.10.28"),
@@ -752,12 +753,10 @@ ROOT: Final[dict[str, Row]] = {
     # agent_airlock.unknown_args
     "DEVELOPMENT_MODE": Row("unknown_args", "stable", "0.4.0"),
     "get_recommended_mode": Row("unknown_args", "stable", "0.4.0"),
-    "mode_from_strict_bool": Row("unknown_args", "internal", "0.4.0"),
     "PRODUCTION_MODE": Row("unknown_args", "stable", "0.4.0"),
     "STAGING_MODE": Row("unknown_args", "stable", "0.4.0"),
     "UnknownArgsMode": Row("unknown_args", "stable", "0.4.0"),
     # agent_airlock.vaccine
-    "FRAMEWORK_DECORATORS": Row("vaccine", "internal", "0.4.0"),
     "get_supported_frameworks": Row("vaccine", "provisional", "0.4.0"),
     "get_vaccinated_tools": Row("vaccine", "provisional", "0.4.0"),
     "is_vaccinated": Row("vaccine", "provisional", "0.4.0"),
@@ -780,34 +779,45 @@ _HONEYPOT_STEP = "how the decorator answers a refused call when a honeypot is co
 _STREAM_PROBE = "a probe the streaming wrapper uses to pick a wrapper"
 _LEDGER_PLUMBING = "context-variable plumbing behind `handle_run()`"
 
-#: Every ``internal`` root name: still readable from the root, with a ``FutureWarning``.
-DEPRECATED: Final[dict[str, Deprecation]] = {
-    "ContextExtractor": Deprecation("how the decorator reads the context a host passed"),
-    "FRAMEWORK_DECORATORS": Deprecation("the table of decorators `vaccinate()` patches"),
-    "StreamingState": Deprecation("the streaming wrapper's per-stream state"),
-    "bind_ledger": Deprecation(_LEDGER_PLUMBING),
-    "capabilities_to_list": Deprecation("formats capability flags for a refusal message"),
-    "create_context_from_args": Deprecation("builds a context from a call's arguments"),
-    "create_honeypot_response": Deprecation(_HONEYPOT_STEP),
-    "create_honeypot_response_async": Deprecation(_HONEYPOT_STEP),
-    "get_required_capabilities": Deprecation("reads what `@requires` recorded on a tool"),
-    "is_async_generator_function": Deprecation(_STREAM_PROBE),
-    "is_generator_function": Deprecation(_STREAM_PROBE),
-    "is_path_within_roots": Deprecation("a path check `validate_path` runs"),
-    "mode_from_strict_bool": Deprecation("converts the deprecated `strict_mode` flag"),
-    "reset_all": Deprecation(_TEST_HELPER),
-    "reset_audit_logger": Deprecation(_TEST_HELPER),
-    "reset_circuit_breakers": Deprecation(_TEST_HELPER),
-    "reset_context": Deprecation(_CONTEXT_PLUMBING),
-    "reset_conversation_tracker": Deprecation(_TEST_HELPER),
-    "reset_cost_tracker": Deprecation(_TEST_HELPER),
-    "reset_ledger": Deprecation(_LEDGER_PLUMBING),
-    "reset_network_interceptors": Deprecation(_TEST_HELPER),
-    "reset_observability": Deprecation(_TEST_HELPER),
-    "reset_sandbox_pool": Deprecation(_TEST_HELPER),
-    "set_current_context": Deprecation(_CONTEXT_PLUMBING),
-    "should_soft_block": Deprecation(_HONEYPOT_STEP),
-    "should_use_honeypot": Deprecation(_HONEYPOT_STEP),
+#: Every ``internal`` root name the root still resolves, with a ``FutureWarning``. Empty
+#: since 1.0.0 removed the names 0.18.0 deprecated; a name deprecated at the root later
+#: gets a row here and in :data:`ROOT` (status ``internal``).
+DEPRECATED: Final[dict[str, Deprecation]] = {}
+
+#: The names the root stopped resolving, and where to import each from now. The package's
+#: ``__getattr__`` names that path in its ``AttributeError``, and the public API page
+#: lists them.
+REMOVED: Final[dict[str, Removal]] = {
+    "ContextExtractor": Removal("context", "how the decorator reads the context a host passed"),
+    "FRAMEWORK_DECORATORS": Removal("vaccine", "the table of decorators `vaccinate()` patches"),
+    "StreamingState": Removal("streaming", "the streaming wrapper's per-stream state"),
+    "bind_ledger": Removal("handles", _LEDGER_PLUMBING),
+    "capabilities_to_list": Removal(
+        "capabilities", "formats capability flags for a refusal message"
+    ),
+    "create_context_from_args": Removal("context", "builds a context from a call's arguments"),
+    "create_honeypot_response": Removal("honeypot", _HONEYPOT_STEP),
+    "create_honeypot_response_async": Removal("honeypot", _HONEYPOT_STEP),
+    "get_required_capabilities": Removal(
+        "capabilities", "reads what `@requires` recorded on a tool"
+    ),
+    "is_async_generator_function": Removal("streaming", _STREAM_PROBE),
+    "is_generator_function": Removal("streaming", _STREAM_PROBE),
+    "is_path_within_roots": Removal("filesystem", "a path check `validate_path` runs"),
+    "mode_from_strict_bool": Removal("", "converted the `strict_mode` flag, which 1.0.0 removed"),
+    "reset_all": Removal("testing", _TEST_HELPER),
+    "reset_audit_logger": Removal("testing", _TEST_HELPER),
+    "reset_circuit_breakers": Removal("testing", _TEST_HELPER),
+    "reset_context": Removal("context", _CONTEXT_PLUMBING),
+    "reset_conversation_tracker": Removal("conversation", _TEST_HELPER),
+    "reset_cost_tracker": Removal("testing", _TEST_HELPER),
+    "reset_ledger": Removal("handles", _LEDGER_PLUMBING),
+    "reset_network_interceptors": Removal("testing", _TEST_HELPER),
+    "reset_observability": Removal("testing", _TEST_HELPER),
+    "reset_sandbox_pool": Removal("testing", _TEST_HELPER),
+    "set_current_context": Removal("context", _CONTEXT_PLUMBING),
+    "should_soft_block": Removal("honeypot", _HONEYPOT_STEP),
+    "should_use_honeypot": Removal("honeypot", _HONEYPOT_STEP),
 }
 
 _ADAPTER = "a framework adapter; it follows the framework's own API"
@@ -979,11 +989,24 @@ def resolve_deprecated(name: str) -> object:
         The object, imported from the module that defines it.
 
     Raises:
-        AttributeError: If ``name`` is not an internal root name.
+        AttributeError: If ``name`` is not an internal root name. For a name in
+            :data:`REMOVED` the message names the release that removed it and the import
+            to use instead.
     """
     if name not in DEPRECATED:
-        raise AttributeError(f"module 'agent_airlock' has no attribute {name!r}")
+        raise AttributeError(_missing_message(name))
     row = ROOT[name]
     module = importlib.import_module(f"agent_airlock.{row.module}")
     warnings.warn(deprecation_message(name), FutureWarning, stacklevel=3)
     return getattr(module, row.attribute or name)
+
+
+def _missing_message(name: str) -> str:
+    """The ``AttributeError`` text for a name the package root does not have."""
+    message = f"module 'agent_airlock' has no attribute {name!r}"
+    removal = REMOVED.get(name)
+    if removal is None:
+        return message
+    instead = removal.import_line(name)
+    where = f"; import it with `{instead}`" if instead else ""
+    return f"{message}: {removal.removed_in} removed it from the package root{where}"

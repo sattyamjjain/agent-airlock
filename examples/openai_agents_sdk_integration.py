@@ -23,6 +23,7 @@ from agent_airlock import (
     Airlock,
     AirlockConfig,
     SecurityPolicy,
+    UnknownArgsMode,
 )
 
 # Check if OpenAI Agents SDK is available
@@ -55,7 +56,7 @@ except ImportError:
 
 # Configuration
 config = AirlockConfig(
-    strict_mode=True,  # Reject hallucinated arguments
+    unknown_args=UnknownArgsMode.BLOCK,  # Reject hallucinated arguments
     mask_pii=True,  # Mask PII in outputs
     mask_secrets=True,  # Mask API keys, passwords
 )

@@ -26,7 +26,9 @@ Generated from the source at build time, so it cannot drift from the code.
 | Attribute | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `unknown_args` | `UnknownArgsMode` | `STRIP_AND_LOG` | Arguments the function does not declare: `BLOCK` rejects the call, `STRIP_AND_LOG` drops them and logs a warning, `STRIP_SILENT` drops them without one |
-| `strict_mode` | `bool` | `False` | Deprecated; emits a `DeprecationWarning`. `True` maps to `unknown_args=BLOCK` |
+
+1.0.0 removed `strict_mode`: use `unknown_args=UnknownArgsMode.BLOCK` where you had
+`strict_mode=True`, and the default (`STRIP_AND_LOG`) where you had `strict_mode=False`.
 
 #### Output Sanitization
 
@@ -41,7 +43,6 @@ Generated from the source at build time, so it cannot drift from the code.
 | `known_secrets` | `tuple[str, ...]` | `()` | Values you already hold, masked wherever they appear in a result, exactly, URL-encoded or base64-encoded, while `mask_secrets` is on, and in the audit record and the log lines that quote an argument whatever it says (since 0.20.0). See [Known secret values](../guide/sanitization.md#known-secret-values) |
 | `known_secret_env` | `tuple[str, ...]` | `()` | Environment variables whose current values join `known_secrets` at each call; a name that is not set is skipped |
 | `max_output_chars` | `int` | `20000` | Truncate string results at this many characters; `0` means no limit |
-| `max_output_tokens` | `int` | `5000` | Deprecated, removal in v1.0.0: nothing has ever truncated on it (it is read from `AIRLOCK_MAX_OUTPUT_TOKENS` too); any other value warns |
 
 Each detected type is masked with its default strategy (see
 [MaskingStrategy](#maskingstrategy)). `AirlockConfig` has no field for choosing a strategy
@@ -96,14 +97,25 @@ A mode outside `off` / `warn` / `deny`, an audience that is not a resource URI a
 allowlist entry that is not a file name and a SHA-256 digest each raise `ValueError` when
 the config is built. See [Token audience and startup hooks](../guide/token-audience-and-startup-hooks.md).
 
-`audit_otel_enabled`, `audit_otel_endpoint`, `audit_include_args_hash`, `anomaly_config` and
-`require_done_receipt` are accepted and stored, but nothing has ever read them. They are
-deprecated for removal in v1.0.0, and setting one to anything but its default emits a
-`FutureWarning`, shown by default, naming what to use instead: `OTelAuditExporter` for the
-audit settings, an `AnomalyDetector` for `anomaly_config`, and `DoneReceiptGuard` (or the
-`no_false_success_defaults` preset) for `require_done_receipt`. Until 0.10.19 they were
-stored without a word, although `require_done_receipt`'s comment said it switched on a
-fail-closed guard.
+#### Removed in 1.0.0
+
+`max_output_tokens`, `audit_otel_enabled`, `audit_otel_endpoint`, `audit_include_args_hash`,
+`anomaly_config` and `require_done_receipt` were stored, but nothing ever read them. They
+warned from 0.10.20 and 1.0.0 removed them, with `strict_mode`. The constructor rejects
+each like any unknown argument (`TypeError`), and an `airlock.toml` that still names one
+(or an `[airlock.anomaly]` table) fails to load with a `ValueError` naming the key and
+what to use instead:
+
+| Removed | Use instead |
+|---|---|
+| `strict_mode` | `unknown_args` (`"block"` for `true`, `"strip_and_log"` for `false`) |
+| `max_output_tokens` | `max_output_chars` |
+| `audit_otel_enabled`, `audit_otel_endpoint`, `audit_include_args_hash` | an `OTelAuditExporter` you hand each record (`agent_airlock.audit_otel`) |
+| `anomaly_config`, `[airlock.anomaly]` | an `AnomalyDetector` you build yourself (`agent_airlock.anomaly`) |
+| `require_done_receipt` | `DoneReceiptGuard`, or the `no_false_success_defaults` preset, where the agent claims it is done |
+
+A setting that stops being applied is listed in `config._NOT_APPLIED` and warns with a
+`FutureWarning` when set; none is listed now.
 
 ### Example
 
@@ -197,18 +209,23 @@ Masked when `mask_secrets=True`.
 
 ## Environment Variables
 
-Only these are read. They are read when an `AirlockConfig` is built, and the first three
-override the constructor and the TOML file. `@Airlock()` with no `config` uses
-`DEFAULT_CONFIG`, which is built when `agent_airlock` is imported, so set them before the
-import.
+Only these are read. They are read when an `AirlockConfig` is built, and
+`AIRLOCK_UNKNOWN_ARGS` overrides the constructor and the TOML file. `@Airlock()` with no
+`config` uses `DEFAULT_CONFIG`, which is built when `agent_airlock` is imported, so set them
+before the import.
 
 | Variable | Config Attribute |
 |----------|------------------|
 | `AIRLOCK_UNKNOWN_ARGS` | `unknown_args` (`block`, `strip_and_log` or `strip_silent`) |
-| `AIRLOCK_MAX_OUTPUT_TOKENS` | `max_output_tokens` (deprecated, never applied) |
-| `AIRLOCK_STRICT_MODE` | `strict_mode` (deprecated; `true` maps to `block`, any other value to `strip_and_log`) |
 | `E2B_API_KEY` | `e2b_api_key`, when it is not set in code or TOML |
 | `AIRLOCK_AUDIT_LOG_PATH` | `audit_log_path`, when it is not set in code or TOML |
+
+1.0.0 removed `AIRLOCK_STRICT_MODE` and `AIRLOCK_MAX_OUTPUT_TOKENS`. `AIRLOCK_STRICT_MODE`
+still set makes building an `AirlockConfig` raise `ValueError` (and so importing
+`agent_airlock`, which builds `DEFAULT_CONFIG`): read as unset, `AIRLOCK_STRICT_MODE=true`
+would have turned refusing ghost arguments into stripping them without a word. Unset it, and
+set `AIRLOCK_UNKNOWN_ARGS=block` where it was `true`. `AIRLOCK_MAX_OUTPUT_TOKENS` never
+changed anything, so one still set is ignored with a `UserWarning`.
 
 ## Configuration File
 

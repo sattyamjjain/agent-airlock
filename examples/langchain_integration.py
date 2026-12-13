@@ -24,6 +24,7 @@ from agent_airlock import (
     Airlock,
     AirlockConfig,
     SecurityPolicy,
+    UnknownArgsMode,
 )
 
 # Check if LangChain is available
@@ -80,7 +81,7 @@ def search_database(query: str, limit: int = 10) -> str:
 # Example 2: Strict mode - rejects hallucinated arguments
 # =============================================================================
 
-strict_config = AirlockConfig(strict_mode=True)
+strict_config = AirlockConfig(unknown_args=UnknownArgsMode.BLOCK)
 
 
 @tool

@@ -137,7 +137,7 @@ class VerificationScanner:
         """Check protection level at decorator position.
 
         Returns:
-            "protected" - STRICT_POLICY or strict_mode + sandbox
+            "protected" - STRICT_POLICY or unknown_args=BLOCK
             "sandbox" - sandbox=True
             "basic" - @Airlock() with defaults
             "none" - no Airlock decorator
@@ -149,8 +149,9 @@ class VerificationScanner:
         if not re.search(r"@Airlock|@MCPAirlock", context):
             return "none"
 
-        # Check for STRICT_POLICY or strict_mode=True
-        if re.search(r"STRICT_POLICY|strict_mode\s*=\s*True|unknown_args\s*=.*BLOCK", context):
+        # Check for STRICT_POLICY or unknown_args=BLOCK. strict_mode=True no longer counts:
+        # 1.0.0 removed it, and a config that passes it fails to build.
+        if re.search(r"STRICT_POLICY|unknown_args\s*=.*BLOCK", context):
             return "protected"
 
         # Check for sandbox=True

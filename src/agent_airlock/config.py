@@ -1,8 +1,7 @@
 """Configuration management for Agent-Airlock.
 
 Supports configuration from:
-1. Environment variables: ``AIRLOCK_UNKNOWN_ARGS``, the deprecated ``AIRLOCK_STRICT_MODE``
-   and the deprecated ``AIRLOCK_MAX_OUTPUT_TOKENS`` override the constructor;
+1. Environment variables: ``AIRLOCK_UNKNOWN_ARGS`` overrides the constructor;
    ``E2B_API_KEY`` and ``AIRLOCK_AUDIT_LOG_PATH`` are used only when no value is given
 2. Constructor arguments
 3. TOML config files, read only by ``AirlockConfig.from_toml()``
@@ -10,6 +9,15 @@ Supports configuration from:
 A security setting given a value it cannot apply (a check mode that is not ``off`` /
 ``warn`` / ``deny``, an audience that is not a URI, an allowlist digest that is not a
 SHA-256) raises ``ValueError`` at construction; it is never read as its default.
+
+1.0.0 removed ``strict_mode`` (and ``AIRLOCK_STRICT_MODE``) and the six settings nothing
+ever applied (``max_output_tokens`` and ``AIRLOCK_MAX_OUTPUT_TOKENS``,
+``audit_otel_enabled``, ``audit_otel_endpoint``, ``audit_include_args_hash``,
+``anomaly_config`` and its ``[airlock.anomaly]`` table, ``require_done_receipt``). The
+constructor rejects them like any unknown argument; a TOML file naming one fails to load, and
+``AIRLOCK_STRICT_MODE`` still set fails construction, with a ``ValueError`` that names it and
+what to use instead. ``AIRLOCK_MAX_OUTPUT_TOKENS``, which never changed anything, is ignored
+with a ``UserWarning``.
 """
 
 from __future__ import annotations
@@ -27,7 +35,6 @@ from ._log import structlog
 if TYPE_CHECKING:
     from pydantic import ValidationError
 
-    from .anomaly import AnomalyDetectorConfig
     from .capabilities import CapabilityPolicy
     from .conformance.decision_log import DecisionLog
     from .filesystem import FilesystemPolicy
@@ -39,7 +46,7 @@ if TYPE_CHECKING:
 
 import tomllib
 
-from .unknown_args import UnknownArgsMode, mode_from_strict_bool
+from .unknown_args import UnknownArgsMode
 
 logger = structlog.get_logger("agent-airlock.config")
 
@@ -64,10 +71,6 @@ class AirlockConfig:
             - BLOCK: Reject the call with an error (production recommended)
             - STRIP_AND_LOG: Strip unknown args and emit audit event
             - STRIP_SILENT: Strip silently (dangerous, dev only)
-        strict_mode: DEPRECATED (will be removed in v1.0.0). Use unknown_args instead.
-            If True, maps to BLOCK. If False, maps to STRIP_AND_LOG.
-        max_output_tokens: Deprecated, removal in v1.0.0: never applied, since nothing
-            counts tokens in tool output, and setting it warns. Use max_output_chars.
         max_output_chars: Maximum characters in a string result before truncation. A dict,
             list, tuple or set result is masked but not truncated. 0 = unlimited.
         mask_pii: Auto-detect and mask PII (SSN, credit cards, emails) in output.
@@ -76,11 +79,6 @@ class AirlockConfig:
         enable_audit_log: Write all tool calls to audit log file.
         audit_log_path: Path to audit log file. Defaults to ``airlock_audit.json`` in the
             working directory, or to ``AIRLOCK_AUDIT_LOG_PATH`` when that is set.
-        audit_otel_enabled: Deprecated, removal in v1.0.0: never applied, since nothing
-            exports audit events from it, and setting it warns. Build an
-            ``OTelAuditExporter`` (``audit_otel``) instead.
-        audit_otel_endpoint: Deprecated, like audit_otel_enabled.
-        audit_include_args_hash: Deprecated, like audit_otel_enabled.
         e2b_api_key: API key for E2B sandbox. Falls back to E2B_API_KEY env var.
         sandbox_timeout: Timeout in seconds for sandbox execution.
         sandbox_pool_size: Number of warm sandboxes to keep ready.
@@ -137,20 +135,12 @@ class AirlockConfig:
     # V0.4.0: New explicit unknown args handling
     unknown_args: UnknownArgsMode = UnknownArgsMode.STRIP_AND_LOG
 
-    # DEPRECATED: Use unknown_args instead. Will be removed in v1.0.0
-    strict_mode: bool = False
-    _strict_mode_explicitly_set: bool = field(default=False, repr=False)
-
-    max_output_tokens: int = 5000
     max_output_chars: int = 20000
     mask_pii: bool = True
     mask_secrets: bool = True
     sanitize_output: bool = True
     enable_audit_log: bool = True
     audit_log_path: Path = field(default_factory=lambda: _DEFAULT_AUDIT_LOG_PATH)
-    audit_otel_enabled: bool = False
-    audit_otel_endpoint: str | None = None
-    audit_include_args_hash: bool = True
     e2b_api_key: str | None = None
     sandbox_timeout: int = 60
     sandbox_pool_size: int = 2
@@ -170,11 +160,6 @@ class AirlockConfig:
 
     # V0.4.1 Per-tool endpoint policies
     endpoint_policies: dict[str, EndpointPolicy] = field(default_factory=dict)
-
-    # V0.4.1 Anomaly detection. Deprecated, removal in v1.0.0: never applied, since
-    # @Airlock runs no anomaly detection, and setting it warns. Pass it to an
-    # AnomalyDetector (anomaly.py) yourself.
-    anomaly_config: AnomalyDetectorConfig | None = None
 
     # V0.8.9 — opt-in locale tags for region-specific PII detection.
     # An empty list (default) keeps the historical PII surface unchanged
@@ -212,14 +197,6 @@ class AirlockConfig:
     # instructions hidden in a fetched page do not reach the model. Applied with
     # sanitize_output. See :mod:`agent_airlock.hidden_html`.
     strip_hidden_html: bool = False
-
-    # V0.8.25: meant to switch on the fail-closed terminal-claim guard (Goal-Autopilot,
-    # arXiv:2606.11688), but nothing reads it: @Airlock checks no terminal claims.
-    # Deprecated, removal in v1.0.0, and setting it warns. Until 0.10.19 this comment said
-    # setting it made the guard admit a "done" claim only after its check passed. Use
-    # DoneReceiptGuard, or the ``no_false_success_defaults`` preset, where the agent makes
-    # its terminal claim.
-    require_done_receipt: bool = False
 
     # V0.10.29: with sanitize_output on, refuse (as ``output_unreadable``) a result in
     # which a secret or PII is detected that cannot be masked in place: an object other
@@ -261,20 +238,20 @@ class AirlockConfig:
         if self.e2b_api_key is None:
             self.e2b_api_key = os.environ.get("E2B_API_KEY")
 
-        # V0.4.0: Handle strict_mode deprecation
-        # If strict_mode was explicitly set (not default), emit warning and convert
-        if self._strict_mode_explicitly_set or self.strict_mode:
-            warnings.warn(
-                "strict_mode is deprecated and will be removed in v1.0.0. "
-                "Use unknown_args=UnknownArgsMode.BLOCK instead. "
-                "Migration: strict_mode=True -> unknown_args=UnknownArgsMode.BLOCK, "
-                "strict_mode=False -> unknown_args=UnknownArgsMode.STRIP_AND_LOG",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            # Convert to new mode if still at default
-            if self.unknown_args == UnknownArgsMode.STRIP_AND_LOG:
-                self.unknown_args = mode_from_strict_bool(self.strict_mode)
+        # 1.0.0 removed these variables. Read as unset, AIRLOCK_STRICT_MODE=true (refuse
+        # ghost arguments) would turn into stripping them without a word, so it is refused,
+        # as a removed airlock.toml key is. AIRLOCK_MAX_OUTPUT_TOKENS never changed anything,
+        # so it is ignored with a warning rather than failing the import.
+        for variable, instead in _REMOVED_ENV.items():
+            if os.environ.get(variable):
+                raise ValueError(f"{variable} was removed in 1.0.0: {instead}")
+        for variable, instead in _IGNORED_ENV.items():
+            if os.environ.get(variable):
+                warnings.warn(
+                    f"{variable} was removed in 1.0.0 and is ignored: {instead}",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         # Allow env var overrides for common settings
         if os.environ.get("AIRLOCK_UNKNOWN_ARGS"):
@@ -288,33 +265,6 @@ class AirlockConfig:
                     f"AIRLOCK_UNKNOWN_ARGS={env_mode!r} is not one of "
                     f"{[m.value for m in UnknownArgsMode]}"
                 ) from None
-
-        # Legacy: AIRLOCK_STRICT_MODE still works but is deprecated. AIRLOCK_UNKNOWN_ARGS wins
-        # when both are set: until 0.10.16 the legacy variable was applied second, so
-        # AIRLOCK_STRICT_MODE=false silently turned AIRLOCK_UNKNOWN_ARGS=block into stripping.
-        if os.environ.get("AIRLOCK_STRICT_MODE"):
-            warnings.warn(
-                "AIRLOCK_STRICT_MODE environment variable is deprecated and will be removed "
-                "in v1.0.0. Use AIRLOCK_UNKNOWN_ARGS=block instead.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            if os.environ.get("AIRLOCK_UNKNOWN_ARGS"):
-                logger.warning(
-                    "strict_mode_env_ignored",
-                    reason="AIRLOCK_UNKNOWN_ARGS is set and takes precedence",
-                    unknown_args=self.unknown_args.value,
-                )
-            else:
-                self.strict_mode = os.environ["AIRLOCK_STRICT_MODE"].lower() in (
-                    "true",
-                    "1",
-                    "yes",
-                )
-                self.unknown_args = mode_from_strict_bool(self.strict_mode)
-
-        if os.environ.get("AIRLOCK_MAX_OUTPUT_TOKENS"):
-            self.max_output_tokens = int(os.environ["AIRLOCK_MAX_OUTPUT_TOKENS"])
 
         # Moves the default audit log without a code change; a path given in code or TOML
         # wins, as a key given to the constructor wins over E2B_API_KEY.
@@ -387,19 +337,19 @@ class AirlockConfig:
             self.startup_hook_allowlist = normalize_allowlist(self.startup_hook_allowlist)
 
     def _warn_on_settings_not_applied(self) -> None:
-        """Warn about each deprecated setting that nothing has ever applied.
+        """Warn about each setting in ``_NOT_APPLIED`` that is set away from its default.
 
-        Setting ``require_done_receipt=True`` used to switch nothing on without a word;
-        a deployment could believe a guard was active that never ran. FutureWarning, not
+        ``require_done_receipt=True`` once switched nothing on without a word, and a
+        deployment could believe a guard was active that never ran. FutureWarning, not
         DeprecationWarning: Python hides DeprecationWarning outside ``__main__`` by
-        default, and whoever set one of these needs to see that it does nothing.
+        default, and whoever set such a setting needs to see that it does nothing.
         """
         defaults = {name: f.default for name, f in self.__dataclass_fields__.items()}
         for name, instead in _NOT_APPLIED.items():
             if getattr(self, name) != defaults[name]:
                 warnings.warn(
-                    f"AirlockConfig.{name} is deprecated and will be removed in v1.0.0. "
-                    f"Nothing has ever applied it: {instead}.",
+                    f"AirlockConfig.{name} is deprecated: nothing applies it ({instead}). "
+                    "It is removed in a later major release.",
                     FutureWarning,
                     stacklevel=4,
                 )
@@ -449,21 +399,16 @@ class AirlockConfig:
 
         # Known configuration keys
         known_keys = {
-            "strict_mode",  # DEPRECATED
             "unknown_args",  # V0.4.0
             "mask_pii",
             "mask_secrets",
             "sanitize_output",
             "enable_audit_log",
-            "max_output_tokens",
             "max_output_chars",
             "sandbox_timeout",
             "sandbox_pool_size",
             "e2b_api_key",
             "audit_log_path",
-            "audit_otel_enabled",  # V0.4.0
-            "audit_otel_endpoint",  # V0.4.0
-            "audit_include_args_hash",  # V0.4.0
             # V0.3.0 nested config sections
             "filesystem",
             "output_policy",  # 0.17.0
@@ -476,14 +421,11 @@ class AirlockConfig:
             "capabilities",
             # V0.4.1 nested config sections
             "endpoints",
-            "anomaly",
             "credentials",
             # V0.8.9 opt-in locale tags for region-specific PII
             "pii_locales",
             # V0.10.29 hidden HTML in string results
             "strip_hidden_html",
-            # V0.8.25 opt-in fail-closed terminal-claim guard
-            "require_done_receipt",
             # V0.10.27 token audience and startup-hook checks
             "expected_token_audience",
             "token_audience_mode",
@@ -497,19 +439,16 @@ class AirlockConfig:
 
         # An unknown key is refused (0.12.1): it is a typo or a setting this version does not
         # have, and until then it was logged and ignored, so ``mask_secret = true`` or a
-        # setting from a newer release read as protection that did not exist.
-        _reject_unknown_keys("[airlock]", data, known_keys)
+        # setting from a newer release read as protection that did not exist. A setting
+        # 1.0.0 removed is named with what to use instead.
+        _reject_unknown_keys("[airlock]", data, known_keys, _REMOVED_KEYS)
 
         # Boolean fields
         for key in (
-            "strict_mode",  # DEPRECATED
             "mask_pii",
             "mask_secrets",
             "sanitize_output",
             "enable_audit_log",
-            "audit_otel_enabled",  # V0.4.0
-            "audit_include_args_hash",  # V0.4.0
-            "require_done_receipt",  # V0.8.25
             "strip_hidden_html",  # V0.10.29
             "withhold_unmaskable_output",  # V0.10.29
         ):
@@ -532,7 +471,6 @@ class AirlockConfig:
 
         # Integer fields
         for key in (
-            "max_output_tokens",
             "max_output_chars",
             "sandbox_timeout",
             "sandbox_pool_size",
@@ -543,15 +481,22 @@ class AirlockConfig:
                 result[key] = _toml_int(key, data[key])
         if "audit_retention_days" in data:
             days = data["audit_retention_days"]
-            if isinstance(days, bool) or not isinstance(days, int | float) or days <= 0:
-                raise ValueError("airlock.toml: audit_retention_days must be a positive number")
+            # TOML allows nan and inf, and ``nan <= 0`` is False: the finite check is the
+            # one the [airlock.anomaly] floats had until 1.0.0 removed that table.
+            if (
+                isinstance(days, bool)
+                or not isinstance(days, int | float)
+                or not math.isfinite(days)
+                or days <= 0
+            ):
+                raise ValueError(
+                    "airlock.toml: audit_retention_days must be a positive, finite number"
+                )
             result["audit_retention_days"] = float(days)
 
         # String fields
         if "e2b_api_key" in data:
             result["e2b_api_key"] = str(data["e2b_api_key"])
-        if "audit_otel_endpoint" in data:
-            result["audit_otel_endpoint"] = str(data["audit_otel_endpoint"])
 
         # Path fields
         if "audit_log_path" in data:
@@ -614,10 +559,6 @@ class AirlockConfig:
         if "endpoints" in data:
             result["endpoint_policies"] = _parse_endpoint_policies(data["endpoints"])
 
-        # V0.4.1 Anomaly detection
-        if "anomaly" in data:
-            result["anomaly_config"] = _parse_anomaly_config(data["anomaly"])
-
         # V0.4.1 Per-tool credential scopes, for MCPProxyConfig(tool_scopes=...)
         if "credentials" in data:
             result["credential_scopes"] = _parse_credential_scopes(data["credentials"])
@@ -625,17 +566,32 @@ class AirlockConfig:
         return result
 
 
-def _reject_unknown_keys(section: str, data: Mapping[str, Any], known: set[str]) -> None:
+def _reject_unknown_keys(
+    section: str,
+    data: Mapping[str, Any],
+    known: set[str],
+    removed: Mapping[str, str] | None = None,
+) -> None:
     """Refuse keys a section does not define (0.12.1).
 
     Until then a typo in a nested table was ignored without a word:
     ``[airlock.network] allow_egres = false`` left egress allowed.
+
+    Args:
+        section: The table, as the message names it.
+        data: The table's keys and values.
+        known: The keys the table defines.
+        removed: Keys a release removed, each with what to use instead; the message
+            adds that for each one it names.
     """
     if not isinstance(data, Mapping):
         raise ValueError(f"airlock.toml: {section} must be a table, not {type(data).__name__}")
     unknown = sorted(set(data) - known)
     if unknown:
-        raise ValueError(f"airlock.toml: unknown key(s) in {section}: {unknown}")
+        gone = removed or {}
+        notes = [f"{key} was removed in 1.0.0: {gone[key]}" for key in unknown if key in gone]
+        detail = "".join(f"; {note}" for note in notes)
+        raise ValueError(f"airlock.toml: unknown key(s) in {section}: {unknown}{detail}")
 
 
 def _toml_bool(key: str, value: Any) -> bool:
@@ -662,13 +618,6 @@ def _toml_int(key: str, value: Any) -> int:
     raise ValueError(f"airlock.toml: {key} must be an integer, not {value!r}")
 
 
-def _toml_float(key: str, value: Any) -> float:
-    """A finite TOML number, or a ValueError naming the key (TOML allows nan and inf)."""
-    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
-        return float(value)
-    raise ValueError(f"airlock.toml: {key} must be a number, not {type(value).__name__}")
-
-
 def _toml_list(key: str, value: Any, item: type = str) -> list[Any]:
     """A TOML array of ``item`` values, or a ValueError naming the key.
 
@@ -686,9 +635,6 @@ def _toml_list(key: str, value: Any, item: type = str) -> list[Any]:
     return out
 
 
-# Settings AirlockConfig stores but that nothing has ever applied, and what to use instead.
-# Deprecated for removal in v1.0.0; each warns when set to anything but its default (see
-# _warn_on_settings_not_applied).
 def _str_tuple(name: str, value: object) -> tuple[str, ...]:
     """``value`` as a tuple of str, or a TypeError naming the field (never a value)."""
     if isinstance(value, str | bytes) or not isinstance(value, list | tuple | frozenset | set):
@@ -702,14 +648,39 @@ def _str_tuple(name: str, value: object) -> tuple[str, ...]:
     return items
 
 
-_NOT_APPLIED: dict[str, str] = {
-    "max_output_tokens": "nothing counts tokens in tool output; use max_output_chars",
-    "audit_otel_enabled": "nothing exports audit events from it; build an OTelAuditExporter",
-    "audit_otel_endpoint": "nothing exports audit events from it; build an OTelAuditExporter",
-    "audit_include_args_hash": "nothing exports audit events from it; build an OTelAuditExporter",
-    "anomaly_config": "@Airlock runs no anomaly detection; pass it to an AnomalyDetector",
+#: Settings AirlockConfig stores but that nothing applies, each with what to use instead;
+#: setting one away from its default warns (``_warn_on_settings_not_applied``). Empty since
+#: 1.0.0 removed the six it listed (``_REMOVED_KEYS``); a setting that stops being applied
+#: joins it rather than being stored without a word.
+_NOT_APPLIED: dict[str, str] = {}
+
+_OTEL_EXPORTER = "nothing exported audit events from it; build an OTelAuditExporter"
+
+#: The environment variables 1.0.0 removed, and what to do instead. ``__post_init__``
+#: refuses one of ``_REMOVED_ENV`` that is still set, and warns about one of
+#: ``_IGNORED_ENV``, which never changed anything.
+_REMOVED_ENV: dict[str, str] = {
+    "AIRLOCK_STRICT_MODE": (
+        "unset it and set AIRLOCK_UNKNOWN_ARGS=block (for true) or strip_and_log (for false)"
+    ),
+}
+_IGNORED_ENV: dict[str, str] = {
+    "AIRLOCK_MAX_OUTPUT_TOKENS": (
+        "nothing ever applied it; unset it (max_output_chars caps a string result)"
+    ),
+}
+
+#: The ``[airlock]`` keys 1.0.0 removed, and what to use instead. A file that still names
+#: one fails to load, and the error says this.
+_REMOVED_KEYS: dict[str, str] = {
+    "strict_mode": 'use unknown_args = "block" (true) or "strip_and_log" (false)',
+    "max_output_tokens": "nothing counted tokens in tool output; use max_output_chars",
+    "audit_otel_enabled": _OTEL_EXPORTER,
+    "audit_otel_endpoint": _OTEL_EXPORTER,
+    "audit_include_args_hash": _OTEL_EXPORTER,
+    "anomaly": "@Airlock ran no anomaly detection; build an AnomalyDetector yourself",
     "require_done_receipt": (
-        "@Airlock checks no terminal claims; use DoneReceiptGuard, or the "
+        "@Airlock checked no terminal claims; use DoneReceiptGuard, or the "
         "no_false_success_defaults preset, where the agent claims it is done"
     ),
 }
@@ -923,44 +894,6 @@ def _parse_endpoint_policies(data: dict[str, Any]) -> dict[str, EndpointPolicy]:
                 allowed_schemes=_toml_schemes(tool_data.get("allowed_schemes")),
             )
     return policies
-
-
-def _parse_anomaly_config(data: dict[str, Any]) -> AnomalyDetectorConfig:
-    """Parse anomaly detection config from TOML data (V0.4.1)."""
-    from .anomaly import AnomalyDetectorConfig
-
-    _reject_unknown_keys(
-        "[airlock.anomaly]",
-        data,
-        {
-            "window_seconds",
-            "max_calls_per_window",
-            "max_unique_endpoints_per_window",
-            "max_error_rate",
-            "max_consecutive_blocked",
-            "auto_block_duration_seconds",
-            "enabled",
-        },
-    )
-
-    return AnomalyDetectorConfig(
-        window_seconds=_toml_float("anomaly.window_seconds", data.get("window_seconds", 60.0)),
-        max_calls_per_window=_toml_int(
-            "anomaly.max_calls_per_window", data.get("max_calls_per_window", 50)
-        ),
-        max_unique_endpoints_per_window=_toml_int(
-            "anomaly.max_unique_endpoints_per_window",
-            data.get("max_unique_endpoints_per_window", 10),
-        ),
-        max_error_rate=_toml_float("anomaly.max_error_rate", data.get("max_error_rate", 0.5)),
-        max_consecutive_blocked=_toml_int(
-            "anomaly.max_consecutive_blocked", data.get("max_consecutive_blocked", 5)
-        ),
-        auto_block_duration_seconds=_toml_float(
-            "anomaly.auto_block_duration_seconds", data.get("auto_block_duration_seconds", 300.0)
-        ),
-        enabled=_toml_bool("anomaly.enabled", data.get("enabled", True)),
-    )
 
 
 def _parse_credential_scopes(data: dict[str, Any]) -> dict[str, CredentialScope]:

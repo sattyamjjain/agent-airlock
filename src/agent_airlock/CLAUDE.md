@@ -284,11 +284,12 @@ src/agent_airlock/
 │                that tests byte-diff; edit the YAML, never the page
 ├── _api_status.py (0.18.0) the status of every root export (stable / provisional /
 │                internal), `DEPRECATED` (names the root still resolves through
-│                `__getattr__` with a `FutureWarning`, removal no earlier than 0.20.0) and
-│                `SUBMODULES`. A new root export needs a row there and
+│                `__getattr__` with a `FutureWarning`; empty since 1.0.0), `REMOVED` (the
+│                26 names 1.0.0 took out of the root; the `AttributeError` names each one's
+│                import path) and `SUBMODULES`. A new root export needs a row there and
 │                `python3 scripts/gen_public_api.py --write`; a name leaves the root only by
 │                `DEPRECATED` (`tests/test_public_api_status_0_18_0.py`). `RELEASES.md`
-│                holds the semantic-versioning promise that takes effect at 1.0.0
+│                holds the semantic-versioning promise, which applies from 1.0.0
 ├── graph/, studio/  (0.18.0) local servers: `GraphServer` applies the `McpOriginHostGuard` /
 │                `WebSocketOriginGuard` Host and Origin checks and `_check_bind` (never
 │                `0.0.0.0` / `::`; a non-loopback bind only with `--allow-remote`);
@@ -817,9 +818,13 @@ budgets are operational controls.
   must be listed in `config._NOT_APPLIED` (field name → what to use instead), or documented
   in its field comment as a carrier for a named consumer (`credential_scopes` →
   `MCPProxyConfig(tool_scopes=...)` is the one such field), so
-  `_warn_on_settings_not_applied` emits a `FutureWarning` (deprecated, removal in v1.0.0)
-  when it's set away from its default. `FutureWarning`, because Python hides
-  `DeprecationWarning` outside `__main__`. Two `SecurityPolicy` fields are carriers too:
+  `_warn_on_settings_not_applied` emits a `FutureWarning` when it's set away from its
+  default. `FutureWarning`, because Python hides `DeprecationWarning` outside `__main__`.
+  The map is empty since 1.0.0 removed the six it listed and `strict_mode`; a removed
+  `[airlock]` key is named, with its replacement, in `config._REMOVED_KEYS` (the TOML
+  error) a removed variable in `_REMOVED_ENV` (refused while set) or `_IGNORED_ENV` (warned about, it
+  never changed anything). Two `SecurityPolicy`
+  fields are carriers too:
   `stdio_mode`, applied by `validate_stdio_command` / `launch_from_manifest` /
   `MCPProxyGuard.validate_stdio_spawn` given `policy=`, and `trace_redaction`, by
   `OTelAuditExporter(policy=)`. Nothing read either before 0.10.36.

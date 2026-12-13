@@ -141,7 +141,6 @@ def my_secure_tool(args: MyArgs) -> dict:
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `AIRLOCK_UNKNOWN_ARGS` | `block` rejects unknown arguments; also `strip_and_log`, `strip_silent` | `strip_and_log` |
-| `AIRLOCK_STRICT_MODE` | Deprecated; `true` maps to `block`, any other value to `strip_and_log` (and wins over `AIRLOCK_UNKNOWN_ARGS`) | unset |
 | `E2B_API_KEY` | E2B sandbox API key, used when none is set in code | None |
 
 PII and secret masking have no environment variable. Both are on by default
@@ -149,8 +148,9 @@ PII and secret masking have no environment variable. Both are on by default
 
 ### Unknown-Argument Modes
 
-Set with `AirlockConfig(unknown_args=...)`. `strict_mode=True` is the deprecated spelling
-of `BLOCK`.
+Set with `AirlockConfig(unknown_args=...)`. 1.0.0 removed `strict_mode` and
+`AIRLOCK_STRICT_MODE`; use `BLOCK` where they were true, and building a config while
+`AIRLOCK_STRICT_MODE` is still set raises `ValueError`.
 
 | Mode | Behavior | Use Case |
 |------|----------|----------|

@@ -10,7 +10,7 @@
   default config broke any import from an unwritable working directory.
 - ``get_default_backend()`` fell back to running code in-process with no isolation.
 - Six settings that were never applied are deprecated (their tests live with the 0.10.19
-  ones in ``test_config_correctness_0_10_19.py``).
+  ones in ``test_config_correctness_0_10_19.py``); 1.0.0 removed them.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ import os
 import random
 import socket
 import string
-import warnings
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -218,12 +217,13 @@ class TestAirlockAuditLogPath:
         assert AirlockConfig.from_toml(toml).audit_log_path == Path("from-toml.jsonl")
 
 
-class TestTheDeprecationSaysWhen:
-    def test_the_warning_names_the_removal(self) -> None:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            AirlockConfig(require_done_receipt=True)
+class TestTheRemovalSaysWhatToUse:
+    def test_the_toml_error_names_the_release_and_the_replacement(self, tmp_path: Path) -> None:
+        toml = tmp_path / "airlock.toml"
+        toml.write_text("[airlock]\nrequire_done_receipt = true\n", encoding="utf-8")
 
-        (warning,) = [w for w in caught if w.category is FutureWarning]
-        assert "will be removed in v1.0.0" in str(warning.message)
-        assert "DoneReceiptGuard" in str(warning.message)
+        with pytest.raises(ValueError) as caught:
+            AirlockConfig.from_toml(toml)
+
+        assert "require_done_receipt was removed in 1.0.0" in str(caught.value)
+        assert "DoneReceiptGuard" in str(caught.value)

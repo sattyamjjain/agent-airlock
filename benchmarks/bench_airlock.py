@@ -18,6 +18,7 @@ from agent_airlock import (
     Airlock,
     AirlockConfig,
     SecurityPolicy,
+    UnknownArgsMode,
 )
 
 #: Where every tool here writes its audit records: ``AIRLOCK_AUDIT_LOG_PATH`` when set, else
@@ -135,7 +136,7 @@ class TestGhostArgumentOverhead:
 
     def test_with_ghost_args_permissive(self, benchmark: BenchmarkFixture) -> None:
         """Ghost arguments stripped - permissive mode."""
-        config = _config(strict_mode=False)
+        config = _config(unknown_args=UnknownArgsMode.STRIP_AND_LOG)
 
         @Airlock(config=config)
         def ghost_tool(a: int) -> int:
@@ -296,7 +297,7 @@ class TestEndToEnd:
     def test_realistic_tool_call(self, benchmark: BenchmarkFixture) -> None:
         """Realistic tool call with all features enabled."""
         config = _config(
-            strict_mode=False,
+            unknown_args=UnknownArgsMode.STRIP_AND_LOG,
             sanitize_output=True,
             mask_pii=True,
             mask_secrets=True,
