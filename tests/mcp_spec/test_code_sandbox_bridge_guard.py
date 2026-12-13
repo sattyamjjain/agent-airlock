@@ -1154,10 +1154,10 @@ class TestWhatTheSeed3FixLeavesOutOfReach:
 
 
 class TestDynamicImportArgumentShapes:
-    """A dynamic ``import()`` reads its argument the way ``require`` does: inside any number
-    of parentheses or one array (JavaScript turns a one-element array into its string), in
-    any quote style, a ``node:`` prefix or subpath included. A local module or a package
-    that is not a host module still passes."""
+    """A dynamic ``import()`` reads its argument the way ``require`` does: inside any mix of
+    parentheses and brackets (JavaScript turns a one-element array into its string), in any
+    quote style, a ``node:`` prefix or subpath included. A local module, a package that is
+    not a host module, and an argument the program computes still pass."""
 
     @pytest.mark.parametrize(
         "code",
@@ -1174,6 +1174,8 @@ class TestDynamicImportArgumentShapes:
             "import(\n  ['http']\n)",
             'await import ( [ "node:child_process" ] )',
             "import(['worker_threads']).then((m) => m.Worker)",
+            "import([['fs']])",
+            "import([('fs')])",
         ],
     )
     def test_refused(self, code: str) -> None:
@@ -1189,9 +1191,63 @@ class TestDynamicImportArgumentShapes:
             "const p = import(('path'))",
             "import((`./mod-${n}.js`))",
             "from x import (a, b)",
-            "print('import((\\'fs\\'))')",
             "importScripts(('fs'))",
+            # @oclif/core's module loader and @vercel/remix-builder, as installed
+            "const m = isESM ? await import((0, node_url_1.pathToFileURL)(filePath).href)"
+            " : require(filePath);",
+            "const { readConfig } = await import("
+            '(0, import_path.join)(remixRunDevPath, "dist/config.js"));',
         ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
+class TestCodeHeldInStrings:
+    """Code a program holds in a string and runs (``eval``, ``new Function``) is read with its
+    escaped quotes decoded, as its ``\\u`` escapes already were, a string inside a string a
+    round later; and U+FEFF, white space to JavaScript but not to Python's ``\\s``, is read as
+    a space. Both are readings beside the old ones, so they only add refusals."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "eval('import((\\'fs\\'))')",
+            "eval('require(\\'fs\\')')",
+            "new Function('return import(\\'net\\')')()",
+            "eval('require(\\`fs\\`)')",
+            'eval("require(\\"node:fs\\")")',
+            "eval(\"eval('require(\\\\\\'fs\\\\\\')')\")",
+            "import(﻿['fs'])",
+            "import(﻿'fs')",
+            "require(﻿'fs')",
+        ],
+    )
+    def test_refused(self, code: str) -> None:
+        assert not CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "print('it\\'s fine')",
+            'say = "she said \\"hi\\""',
+            "msg = 'require(\\'lodash\\')'",
+            "﻿import math\nprint(math.pi)",
+            "print('import((\\'lodash\\'))')",
+        ],
+    )
+    def test_admitted(self, code: str) -> None:
+        assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+
+class TestWhatTheImportReadingLeavesOutOfReach:
+    """An operator in a loader's argument builds the name at run time (the comma operator,
+    spread): the module docstring's "piece the program computes". A change that closes one
+    moves it to a refused list and the docstring."""
+
+    @pytest.mark.parametrize(
+        "code",
+        ["import((0, 'fs'))", "require(('', 'fs'))", "import([...['fs']])"],
     )
     def test_admitted(self, code: str) -> None:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
@@ -1220,6 +1276,10 @@ class TestLinearTime:
             "import(" + "(" * 100_000,
             "import(" + " (" * 50_000,
             "import(((" * 10_000,
+            "\\'" * 50_000,
+            "eval('" + "\\\\" * 30_000 + "'",
+            "\ufeff" * 100_000,
+            "require(\ufeff" * 15_000,
             "process[" * 15_000,
             # 2026-12-12 seed 1: the bounds these replaced kept them linear
             "import " + "a, " * 50_000,
