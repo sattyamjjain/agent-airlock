@@ -822,7 +822,8 @@ budgets are operational controls.
   default. `FutureWarning`, because Python hides `DeprecationWarning` outside `__main__`.
   The map is empty since 1.0.0 removed the six it listed and `strict_mode`; a removed
   `[airlock]` key is named, with its replacement, in `config._REMOVED_KEYS` (the TOML
-  error) and a removed variable in `_REMOVED_ENV` (refused while set). Two `SecurityPolicy`
+  error) a removed variable in `_REMOVED_ENV` (refused while set) or `_IGNORED_ENV` (warned about, it
+  never changed anything). Two `SecurityPolicy`
   fields are carriers too:
   `stdio_mode`, applied by `validate_stdio_command` / `launch_from_manifest` /
   `MCPProxyGuard.validate_stdio_spawn` given `policy=`, and `trace_redaction`, by

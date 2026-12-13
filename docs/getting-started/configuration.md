@@ -99,9 +99,10 @@ export E2B_API_KEY=your-key-here
 export AIRLOCK_AUDIT_LOG_PATH=/var/log/agent-airlock/audit.jsonl
 ```
 
-1.0.0 removed `AIRLOCK_STRICT_MODE` and `AIRLOCK_MAX_OUTPUT_TOKENS`: either one still set
-makes building an `AirlockConfig` raise `ValueError`. Unset it, and use
-`AIRLOCK_UNKNOWN_ARGS=block` where `AIRLOCK_STRICT_MODE` was `true`.
+1.0.0 removed `AIRLOCK_STRICT_MODE` and `AIRLOCK_MAX_OUTPUT_TOKENS`. `AIRLOCK_STRICT_MODE`
+still set makes building an `AirlockConfig` raise `ValueError`: unset it, and use
+`AIRLOCK_UNKNOWN_ARGS=block` where it was `true`. `AIRLOCK_MAX_OUTPUT_TOKENS`, which never
+changed anything, is ignored with a warning.
 
 ## Configuration File
 

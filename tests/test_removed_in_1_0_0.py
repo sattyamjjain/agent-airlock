@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_airlock import AirlockConfig, load_policy_file
-from agent_airlock.config import _REMOVED_ENV, _REMOVED_KEYS
+from agent_airlock.config import _IGNORED_ENV, _REMOVED_ENV, _REMOVED_KEYS
 from agent_airlock.policy_file import PolicyFileError
 
 #: Each removed ``[airlock]`` key, a TOML line naming it, and a word its hint must carry.
@@ -100,18 +100,29 @@ class TestTheTomlFile:
 
 class TestTheEnvironment:
     def test_the_removed_variables(self) -> None:
-        assert set(_REMOVED_ENV) == {"AIRLOCK_STRICT_MODE", "AIRLOCK_MAX_OUTPUT_TOKENS"}
+        assert set(_REMOVED_ENV) == {"AIRLOCK_STRICT_MODE"}
+        assert set(_IGNORED_ENV) == {"AIRLOCK_MAX_OUTPUT_TOKENS"}
 
-    @pytest.mark.parametrize("variable", sorted(_REMOVED_ENV))
-    @pytest.mark.parametrize("value", ["true", "false", "2000"])
-    def test_one_still_set_fails_construction(
-        self, monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+    @pytest.mark.parametrize("value", ["true", "false", "1"])
+    def test_strict_mode_still_set_fails_construction(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        # Read as unset, AIRLOCK_STRICT_MODE=true would turn blocking into stripping.
+        monkeypatch.delenv("AIRLOCK_UNKNOWN_ARGS", raising=False)
+        monkeypatch.setenv("AIRLOCK_STRICT_MODE", value)
+
+        with pytest.raises(ValueError, match="AIRLOCK_STRICT_MODE was removed in 1.0.0"):
+            AirlockConfig()
+
+    def test_max_output_tokens_still_set_warns_and_is_ignored(
+        self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("AIRLOCK_UNKNOWN_ARGS", raising=False)
-        monkeypatch.setenv(variable, value)
+        monkeypatch.setenv("AIRLOCK_MAX_OUTPUT_TOKENS", "2000")
 
-        with pytest.raises(ValueError, match=f"{variable} was removed in 1.0.0"):
-            AirlockConfig()
+        with pytest.warns(UserWarning, match="AIRLOCK_MAX_OUTPUT_TOKENS was removed in 1.0.0"):
+            config = AirlockConfig()
+        assert config.unknown_args.value == "strip_and_log"
 
     def test_an_empty_value_counts_as_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("AIRLOCK_STRICT_MODE", "")

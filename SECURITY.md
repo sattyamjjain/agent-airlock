@@ -2,16 +2,16 @@
 
 ## Supported Versions
 
-Agent-Airlock is pre-1.0, so support is stated as a rule rather than a list: **every fix
-lands on the current minor line**, as a new patch on that line, and **critical and
-high-severity security fixes are also backported to the previous minor line for 90 days
-after the next minor ships** ([RELEASES.md](RELEASES.md)). Upgrade to the newest patch of
-the current line. The current line is `0.21.x`; the previous one gets critical and
-high-severity security fixes until 2027-03-12.
+Support is stated as a rule rather than a list: **every fix lands on the current minor
+line**, as a new patch on that line, and **critical and high-severity security fixes are
+also backported to the previous minor line for 90 days after the next minor ships**
+([RELEASES.md](RELEASES.md)). Upgrade to the newest patch of the current line. The current
+line is `1.0.x`; the previous one (`0.21.x`) gets critical and high-severity security fixes
+until 2027-03-13.
 
 | Version | Supported |
 | ------- | ------------------ |
-| Current minor line (`0.21.x`) | :white_check_mark: |
+| Current minor line (`1.0.x`) | :white_check_mark: |
 | Previous minor line, for 90 days after the next minor ships | Critical and high-severity security fixes only |
 | Any earlier minor line | :x: |
 
@@ -328,11 +328,11 @@ Audit logs contain tool call metadata.
 ### Production Hardening Checklist
 
 ```python
-from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy, UnknownArgsMode
 
-# 1. Enable strict mode to reject unknown arguments
+# 1. Reject unknown (ghost) arguments
 config = AirlockConfig(
-    strict_mode=True,           # Reject ghost arguments
+    unknown_args=UnknownArgsMode.BLOCK,  # Reject ghost arguments
     sanitize_output=True,       # Enable output sanitization
     mask_pii=True,              # Mask PII in output
     mask_secrets=True,          # Mask secrets in output
@@ -365,8 +365,8 @@ def execute_code(code: str) -> str:
 | `E2B_API_KEY` | E2B sandbox authentication, when no key is set in code | None |
 | `AIRLOCK_UNKNOWN_ARGS` | Unknown-argument mode (`block`, `strip_and_log`, `strip_silent`) | `strip_and_log` |
 | `AIRLOCK_AUDIT_LOG_PATH` | Audit log file, when no `audit_log_path` is set in code or TOML | `airlock_audit.json` |
-| `AIRLOCK_STRICT_MODE` | Deprecated; `true` maps to `AIRLOCK_UNKNOWN_ARGS=block` | unset |
-| `AIRLOCK_MAX_OUTPUT_TOKENS` | Deprecated; nothing has ever applied it | 5000 |
+| `AIRLOCK_STRICT_MODE` | Removed in 1.0.0: set it and building `AirlockConfig` raises; use `AIRLOCK_UNKNOWN_ARGS=block` | unset |
+| `AIRLOCK_MAX_OUTPUT_TOKENS` | Removed in 1.0.0: ignored with a warning; nothing ever applied it | unset |
 
 ---
 

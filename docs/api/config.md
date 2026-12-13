@@ -220,11 +220,12 @@ before the import.
 | `E2B_API_KEY` | `e2b_api_key`, when it is not set in code or TOML |
 | `AIRLOCK_AUDIT_LOG_PATH` | `audit_log_path`, when it is not set in code or TOML |
 
-1.0.0 removed `AIRLOCK_STRICT_MODE` and `AIRLOCK_MAX_OUTPUT_TOKENS`. Either one still set
-makes building an `AirlockConfig` raise `ValueError` (and so importing `agent_airlock`,
-which builds `DEFAULT_CONFIG`): read as unset, `AIRLOCK_STRICT_MODE=true` would have turned
-refusing ghost arguments into stripping them without a word. Unset it, and set
-`AIRLOCK_UNKNOWN_ARGS=block` where it was `true`.
+1.0.0 removed `AIRLOCK_STRICT_MODE` and `AIRLOCK_MAX_OUTPUT_TOKENS`. `AIRLOCK_STRICT_MODE`
+still set makes building an `AirlockConfig` raise `ValueError` (and so importing
+`agent_airlock`, which builds `DEFAULT_CONFIG`): read as unset, `AIRLOCK_STRICT_MODE=true`
+would have turned refusing ghost arguments into stripping them without a word. Unset it, and
+set `AIRLOCK_UNKNOWN_ARGS=block` where it was `true`. `AIRLOCK_MAX_OUTPUT_TOKENS` never
+changed anything, so one still set is ignored with a `UserWarning`.
 
 ## Configuration File
 

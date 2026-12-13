@@ -15,8 +15,9 @@ ever applied (``max_output_tokens`` and ``AIRLOCK_MAX_OUTPUT_TOKENS``,
 ``audit_otel_enabled``, ``audit_otel_endpoint``, ``audit_include_args_hash``,
 ``anomaly_config`` and its ``[airlock.anomaly]`` table, ``require_done_receipt``). The
 constructor rejects them like any unknown argument; a TOML file naming one fails to load, and
-either variable still set fails construction, with a ``ValueError`` that names it and what
-to use instead.
+``AIRLOCK_STRICT_MODE`` still set fails construction, with a ``ValueError`` that names it and
+what to use instead. ``AIRLOCK_MAX_OUTPUT_TOKENS``, which never changed anything, is ignored
+with a ``UserWarning``.
 """
 
 from __future__ import annotations
@@ -238,11 +239,19 @@ class AirlockConfig:
             self.e2b_api_key = os.environ.get("E2B_API_KEY")
 
         # 1.0.0 removed these variables. Read as unset, AIRLOCK_STRICT_MODE=true (refuse
-        # ghost arguments) would turn into stripping them without a word, so one still set
-        # is refused, as a removed airlock.toml key is.
+        # ghost arguments) would turn into stripping them without a word, so it is refused,
+        # as a removed airlock.toml key is. AIRLOCK_MAX_OUTPUT_TOKENS never changed anything,
+        # so it is ignored with a warning rather than failing the import.
         for variable, instead in _REMOVED_ENV.items():
             if os.environ.get(variable):
                 raise ValueError(f"{variable} was removed in 1.0.0: {instead}")
+        for variable, instead in _IGNORED_ENV.items():
+            if os.environ.get(variable):
+                warnings.warn(
+                    f"{variable} was removed in 1.0.0 and is ignored: {instead}",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         # Allow env var overrides for common settings
         if os.environ.get("AIRLOCK_UNKNOWN_ARGS"):
@@ -648,11 +657,14 @@ _NOT_APPLIED: dict[str, str] = {}
 _OTEL_EXPORTER = "nothing exported audit events from it; build an OTelAuditExporter"
 
 #: The environment variables 1.0.0 removed, and what to do instead. ``__post_init__``
-#: refuses one that is still set.
+#: refuses one of ``_REMOVED_ENV`` that is still set, and warns about one of
+#: ``_IGNORED_ENV``, which never changed anything.
 _REMOVED_ENV: dict[str, str] = {
     "AIRLOCK_STRICT_MODE": (
         "unset it and set AIRLOCK_UNKNOWN_ARGS=block (for true) or strip_and_log (for false)"
     ),
+}
+_IGNORED_ENV: dict[str, str] = {
     "AIRLOCK_MAX_OUTPUT_TOKENS": (
         "nothing ever applied it; unset it (max_output_chars caps a string result)"
     ),

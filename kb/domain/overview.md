@@ -64,8 +64,8 @@ and new branches in a guard keep that direction (unknown input fails closed).
   that: anything paid needs that page changed first
   ([why](../decisions/2026-12-10-no-paid-offer-while-cra-page-stands.md)).
 - **One maintainer, said openly.** `GOVERNANCE.md` states it and sets the path for a second
-  maintainer. Version 1.0 ships after 0.21.2 without waiting for that maintainer or three
-  public adopters, who are the goal after it
+  maintainer. Version 1.0.0 shipped on 2026-12-13 without waiting for that maintainer or
+  three public adopters, who are the goal after it
   ([why](../decisions/2026-12-13-1-0-ships-after-0-21-2.md)).
 - **Every public claim is backed by code and a test, or it is not made.** Benchmark numbers
   report the run that happened, nulls included. Competitor numbers are never invented.
@@ -120,9 +120,9 @@ approval UI, no fleet dashboard, no SOC 2 or ISO 27001 for the project
   nuget.org and Maven Central; there is a Homebrew tap, a conda-forge recipe in review, a
   Claude Code plugin (and a skill-only edition submitted to the Claude plugin directory),
   and a signed `airlock serve` image.
-- The completeness program's code side was done on 2026-12-10. What remains for 1.0 is
-  0.21.2 and then the removal of the names deprecated in 0.18.0 (with 1.0.0); a second
-  maintainer and three public adopters come after 1.0.
+- The completeness program's code side was done on 2026-12-10, and 1.0.0 shipped on
+  2026-12-13 with the deprecated names removed and the semantic-versioning promise in force.
+  A second maintainer and three public adopters are the goal after 1.0.
 - `ADOPTERS.md` lists nobody yet. The first outside pull requests (runnable framework
   examples) arrived in December 2026.
 
