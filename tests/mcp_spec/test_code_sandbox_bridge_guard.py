@@ -1327,6 +1327,36 @@ class TestStringLiteralsReadAsTheLanguageReadsThem:
             r"""eval(r`require(\t'fs')`)""",
             r"""eval(String.raw`require(\t'fs')`)""",
             r"""x = br"\x00"; eval("require(\t'fs')")""",
+            # the first review of 0.21.2: a triple-quoted string, a backslash before CRLF,
+            # pieces of the outer string joined, JavaScript's escape of punctuation, a
+            # ``\u{...}`` with leading zeros, quotes in a template field
+            'exec("""\nfrom\\tjs import eval\n""")',
+            "exec('''\nfrom\\tjs import eval\n''')",
+            "eval(\"require(\\t'fs')\\\r\n\")",
+            "eval(\"\\\r\nrequire(\\t'fs')\")",
+            'exec("from\\tjs import eval\\\r\n")',
+            'eval("require(\\t" + "\'fs\')")',
+            'exec("from\\t" "js import eval")',
+            'exec("from" + "\\tjs import eval")',
+            'exec("import\\t" "js")',
+            'exec("import os,\\t" "js")',
+            'exec("__\\uff49mp" "ort__(\'js\')")',
+            "exec(f\"from\\t{'js'} import eval\")",
+            'exec(f"from\\t{"js"} import eval")',
+            "eval(`require(\\t${``}'fs')`)",
+            'eval("eval(\\"require(\\\\t\\" + \\"\'fs\')\\")")',
+            "eval(\"require\\('fs')\")",
+            "eval(\"require(\\ 'fs')\")",
+            "eval(\"import\\('fs')\")",
+            "eval(\"process\\.getBuiltinModule('fs')\")",
+            "eval(\"Deno\\.readTextFileSync('/etc/passwd')\")",
+            "eval(\"require('\\u{0000066}s')\")",
+            "eval(\"require(\\u{00000009}'fs')\")",
+            "eval(\"De\\u{00000006e}o.readTextFileSync('/etc/passwd')\")",
+            '\\u{000000044}eno.readTextFileSync("/etc/passwd")',
+            "eval(`require(${\"'fs'\"})`)",
+            "eval(`require(${`'fs'`})`)",
+            "eval(`require(\\t${\"'fs'\"})`)",
         ],
     )
     def test_refused(self, code: str) -> None:
@@ -1353,6 +1383,19 @@ class TestStringLiteralsReadAsTheLanguageReadsThem:
     )
     def test_admitted(self, code: str) -> None:
         assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    def test_more_string_code_than_it_reads_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The levels' text is bounded so a crafted value cannot multiply it; past the bound
+        # the value is refused as unreadable, never read in part.
+        from agent_airlock.mcp_spec import code_sandbox_bridge_guard as guard_module
+
+        monkeypatch.setattr(guard_module, "_STRING_CODE_GROWTH", 0)
+        monkeypatch.setattr(guard_module, "_STRING_CODE_MARGIN", 0)
+        decision = CodeSandboxBridgeGuard().evaluate({"code": r"""print("a\tb")"""})
+        assert not decision.allowed
+        assert decision.verdict.value == "deny_uninspectable"
 
 
 class TestWhatTheStringReadingLeavesOutOfReach:
@@ -1489,6 +1532,23 @@ class TestLinearTime:
             "eval('" + "\\'" * 40_000 + "\\t')",
             "'\\'\\t'\"" * 15_000,
             "'\\n'" + " +" * 40_000,
+            # the first review of 0.21.2: triple quotes, CRLF, leading zeros, field quotes
+            "'''" + "\\\r\n" * 30_000,
+            '"""' + "'" * 100_000,
+            "'''" * 30_000 + "\\t",
+            "'" + "\\\r" * 50_000,
+            "\\u{" + "0" * 100_000 + "x",
+            "\\u{0" * 25_000,
+            "${\"'" * 30_000,
+            "'\\(" * 30_000,
+            '"\\t" "' * 20_000,
+            # the multi-line pairing: a Python reading for triple quotes, JavaScript's for
+            # templates
+            '"""' + "#" * 100_000,
+            "`'" * 50_000,
+            "'\\'" * 33_000 + '"""',
+            '"""a"""' * 15_000 + "\\t",
+            "`${`" * 25_000,
         ],
     )
     def test_long_value(self, code: str) -> None:
