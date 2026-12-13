@@ -1205,9 +1205,10 @@ class TestDynamicImportArgumentShapes:
 
 class TestCodeHeldInStrings:
     """Code a program holds in a string and runs (``eval``, ``new Function``) is read with its
-    escaped quotes decoded, as its ``\\u`` escapes already were, a string inside a string a
-    round later; and U+FEFF, white space to JavaScript but not to Python's ``\\s``, is read as
-    a space. Both are readings beside the old ones, so they only add refusals."""
+    escaped quotes and backslashes decoded, one level of string quoting a round (a quote may
+    itself be spelled as an escape, ``\\x27``), as its ``\\u`` escapes already were; and U+FEFF,
+    white space to JavaScript but not to Python's ``\\s``, is read as a space, one an escape
+    spells included. Each is a reading beside the old ones, so it only adds refusals."""
 
     @pytest.mark.parametrize(
         "code",
@@ -1218,13 +1219,30 @@ class TestCodeHeldInStrings:
             "eval('require(\\`fs\\`)')",
             'eval("require(\\"node:fs\\")")',
             "eval(\"eval('require(\\\\\\'fs\\\\\\')')\")",
-            "import(﻿['fs'])",
-            "import(﻿'fs')",
-            "require(﻿'fs')",
+            "import(\ufeff['fs'])",
+            "import(\ufeff'fs')",
+            "require(\ufeff'fs')",
+            # a quote spelled as an escape, one string deep (0.21.1 review)
+            r"""eval("eval('require(\\x27fs\\x27)')")""",
+            r"""eval("eval('require(\\u0027fs\\u0027)')")""",
+            r"""eval("eval('require(\x5c'fs\x5c')')")""",
+            r"""new Function("return eval('import(\\x27net\\x27)')")()""",
+            r"""exec("exec('__import__(\\47js\\47)')")""",
+            # three strings deep
+            r"""eval('eval(\'eval(\\\'require(\\\\\\\'fs\\\\\\\')\\\')\')')""",
+            # U+FEFF spelled as an escape in code held in a string
+            r"""eval("require\ufeff('fs')")""",
+            r"""eval("require\u{feff}('fs')")""",
+            r"""eval("import(\ufeff'net')")""",
         ],
     )
     def test_refused(self, code: str) -> None:
         assert not CodeSandboxBridgeGuard().evaluate({"code": code}).allowed, code
+
+    def test_an_unencodable_escape_name_is_a_verdict(self) -> None:
+        # ``\N{...}`` naming a lone surrogate made unicodedata.lookup raise out of evaluate.
+        for code in (r"\x5cN{\uD800}", r'eval("\\N{\\uD800}")'):
+            assert CodeSandboxBridgeGuard().evaluate({"code": code}).allowed in (True, False)
 
     @pytest.mark.parametrize(
         "code",
@@ -1232,8 +1250,10 @@ class TestCodeHeldInStrings:
             "print('it\\'s fine')",
             'say = "she said \\"hi\\""',
             "msg = 'require(\\'lodash\\')'",
-            "﻿import math\nprint(math.pi)",
+            "\ufeffimport math\nprint(math.pi)",
             "print('import((\\'lodash\\'))')",
+            r"""path = "C:\\Users\\bob\\file.txt"; print('x\'y')""",
+            r"""pattern = re.compile(r'\\d+\'')""",
         ],
     )
     def test_admitted(self, code: str) -> None:
@@ -1280,6 +1300,8 @@ class TestLinearTime:
             "eval('" + "\\\\" * 30_000 + "'",
             "\ufeff" * 100_000,
             "require(\ufeff" * 15_000,
+            "\\" * 100_000 + "'",
+            "\\\\x27" * 20_000,
             "process[" * 15_000,
             # 2026-12-12 seed 1: the bounds these replaced kept them linear
             "import " + "a, " * 50_000,

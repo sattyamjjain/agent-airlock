@@ -84,7 +84,9 @@ read as the white space JavaScript takes it for (0.21.1), with a
 backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decoded
 (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
 and ``\\N{...}``, up to three rounds, and in a reading of its own (0.21.1) escaped quotes
-too, so code held in a string a program runs is read: ``eval('require(\\'fs\\')')``) and comments removed several ways: block comments
+and backslashes too, one level of string quoting a round, so code held in a string a program
+runs is read up to three strings deep: ``eval('require(\\'fs\\')')``, a quote spelled
+``\\x27`` included) and comments removed several ways: block comments
 first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
 that keeps strings, template literals and regular-expression literals whole (so a ``//``
 inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
@@ -1151,13 +1153,14 @@ _ESCAPE = re.compile(
     r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})"
     r"|\\N\{([^{}\n]{1,100})\}|\\([0-7]{1,3})|\\([A-Za-z_$])"
 )
-# The same escapes and a quote's (``\'``, ``\"``, ``\```), JavaScript's and Python's own, as a
-# reading of its own beside the one above (0.21.1): code held in a string a program runs
-# (``eval('require(\'fs\')')``, ``new Function('return import(\'net\')')``) names its module
-# in escaped quotes. Each round decodes the last backslash of a run, so a string inside a
-# string (``\\'``) is read a round later, as ``\\u0044`` is.
-_ESCAPE_AND_QUOTES = re.compile(_ESCAPE.pattern + r"|\\(['\"`])")
-_QUOTE_ESCAPE = re.compile(r"\\['\"`]")
+# The same escapes plus a quote's and a backslash's (``\'``, ``\"``, ``\```, ``\\\\``),
+# JavaScript's and Python's own, as a reading of its own beside the one above (0.21.1):
+# code held in a string a program runs (``eval('require(\'fs\')')``, ``new Function('return
+# import(\'net\')')``) names its module in escaped quotes, and a quote may itself be spelled
+# as an escape (``\\x27``, ``\x5c'``). Each round decodes one level of string quoting, as
+# a string literal is read, so code three strings deep is read by the last round. It runs on
+# any value with a backslash, since an escape can decode to a quote or a backslash.
+_ESCAPE_AND_QUOTES = re.compile(_ESCAPE.pattern + r"|\\(['\"`\\])")
 #: Escape letters left as they are: control characters, and the escapes above when their
 #: digits are missing.
 _KEPT_ESCAPES = frozenset("bfnrtvuxUN")
@@ -1194,7 +1197,9 @@ def _decode_escape(match: re.Match[str]) -> str:
     if match.group(5) is not None:
         try:
             return unicodedata.lookup(match.group(5))
-        except KeyError:
+        except (KeyError, UnicodeError):
+            # No such name, or one Python cannot encode (a lone surrogate, 0.21.1 review):
+            # the escape stays as written.
             return match.group(0)
     if match.group(6) is not None:
         return chr(int(match.group(6), 8))
@@ -1364,8 +1369,11 @@ def _readings(value: str) -> tuple[str, ...]:
         # A backslash-newline is joined both before comments are removed (a string that
         # holds ``//`` earlier on the line) and after (a comment that hides the join).
         for joined in dict.fromkeys((base, _LF_JOIN.sub("", base), _LINE_JOIN.sub("", base))):
-            quoted = _decoded(joined, _ESCAPE_AND_QUOTES) if _QUOTE_ESCAPE.search(joined) else []
-            for text in dict.fromkeys((joined, *_decoded(joined), *quoted)):
+            quoted = _decoded(joined, _ESCAPE_AND_QUOTES) if "\\" in joined else []
+            decoded = [joined, *_decoded(joined), *quoted]
+            # A U+FEFF an escape spelled (``\\ufeff`` in code held in a string) too.
+            decoded += [text.replace("\ufeff", " ") for text in decoded if "\ufeff" in text]
+            for text in dict.fromkeys(decoded):
                 for bare in _without_comments(text):
                     texts.setdefault(bare, None)
                     texts.setdefault(_LF_JOIN.sub("", bare), None)
