@@ -85,8 +85,13 @@ backslash before a line end joined (LF, CR, CRLF, U+2028, U+2029), escapes decod
 (JavaScript's ``\\u`` / ``\\u{}`` / ``\\x`` and identity escapes, Python's octal, ``\\U``
 and ``\\N{...}``, up to three rounds, and in a reading of its own (0.21.1) escaped quotes
 and backslashes too, one level of string quoting a round for up to three
-(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)) and comments removed
-several ways: block comments
+(``eval('require(\\'fs\\')')``, a quote spelled ``\\x27`` included)), and (0.21.2) the code an
+escaped string literal holds, read as the language reads the string: its body decoded one
+level a round for up to three, control escapes as their characters
+(``eval("require(\\t'fs')")``), so that literal pieces inside it pair with each other
+(``eval('require(\\'f\\' + \\'s\\')')``), and NFKC-folded after that decoding
+(``exec("__\\uff49mport__('js')")``); a Python raw literal (``r''``) decodes nothing and is
+not read that way. Comments are removed several ways: block comments
 first, line comments first, 0.19.1's way (``//`` to LF only), and by a JavaScript reader
 that keeps strings, template literals and regular-expression literals whole (so a ``//``
 inside ``"a//b"`` starts no comment) and drops HTML-like ``<!--`` and line-leading ``-->``
@@ -120,7 +125,9 @@ argument where the word ends a phrase after ``(``, ``,``, ``:`` or ``=``
 (``# runtimes: Node, Deno``, ``"(Deno)"``) is refused too; the preset scopes the guard to
 code-execution tools, where that is rare. So is a host module's name quoted after ``import``
 or ``from`` in prose or SQL held in a string (``"Could not import 'os'"``,
-``"select id from \\"process\\""``): it reads as an import. ``node -e`` and the Node
+``"select id from \\"process\\""``): it reads as an import. Text an escaped string holds
+is read as code too, so a string that, decoded, names a module or loader the way code does is
+refused, and code four strings deep is not read. ``node -e`` and the Node
 REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
 ``tls``, ``vm``, ``v8``, ``cluster``, ``inspector`` and ``repl`` as globals
 (``fs.readFileSync(...)`` with no ``require``). Since 0.19.3 their Node-only members are
@@ -1225,6 +1232,60 @@ def _decoded(text: str, escape: re.Pattern[str] = _ESCAPE) -> list[str]:
     return rounds
 
 
+# Code a program holds in a string and runs, read as the language reads the string
+# (0.21.2): each string literal that holds a backslash, its body decoded one level with
+# control escapes as their characters (``eval("require(\t'fs')")``, ``exec("from\tjs import
+# eval")``: a tab or line end where the code allows white space) and quotes and backslashes
+# decoded, so literal pieces inside it pair with each other and not with the quotes around
+# them (``eval('require(\'f\' + \'s\')')``). The bodies of one level are joined by line ends
+# and read again for the literals inside them, up to ``_DECODE_ROUNDS`` levels. Every quote
+# no backslash precedes is tried as an opening one, so a stray quote (``it's``) cannot shift
+# which quotes pair up; a try ends at the next quote of its kind no backslash precedes, at
+# the latest, so the tries of one kind cover the text once.
+_STRING_BODIES = {
+    "'": re.compile(r"'((?:[^'\\\n\r]|\\[\s\S])*)'"),
+    '"': re.compile(r'"((?:[^"\\\n\r]|\\[\s\S])*)"'),
+    "`": re.compile(r"`((?:[^`\\]|\\[\s\S])*)`"),
+}
+_OPENING_QUOTE = re.compile(r"(?<!\\)['\"`]")
+# Python's raw literal decodes nothing (``r''``, ``rb''``, ``fr''``), so it holds no escaped
+# code: griffe's ``r"__import__\(..."``, a regular expression, read as code named a loader
+# handed on. A backtick is never skipped: a tagged template's tag (``r`...```, even a
+# reassigned ``String.raw``) can return the decoded string.
+_RAW_PREFIX = re.compile(r"(?<![\w$])(?:[rR][bBfFtT]?|[bBfFtT][rR])\Z")
+_CONTROL_ESCAPES = {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+
+
+def _decode_in_string(match: re.Match[str]) -> str:
+    """One escape as a string literal decodes it: ``_decode_escape``, with the control
+    escapes as their characters."""
+    letter = match.group(7)
+    if letter is not None and letter in _CONTROL_ESCAPES:
+        return _CONTROL_ESCAPES[letter]
+    return _decode_escape(match)
+
+
+def _string_code(text: str) -> list[str]:
+    """The code ``text``'s escaped string literals hold, one entry a level of quoting."""
+    levels: list[str] = []
+    for _ in range(_DECODE_ROUNDS):
+        if "\\" not in text:
+            break
+        bodies = []
+        for quote in _OPENING_QUOTE.finditer(text):
+            at = quote.start()
+            if quote.group() != "`" and _RAW_PREFIX.search(text, max(0, at - 2), at):
+                continue
+            literal = _STRING_BODIES[quote.group()].match(text, at)
+            if literal is not None and "\\" in literal.group(1):
+                bodies.append(_ESCAPE_AND_QUOTES.sub(_decode_in_string, literal.group(1)))
+        if not bodies:
+            break
+        text = "\n".join(bodies)
+        levels.append(text)
+    return levels
+
+
 # Literal pieces a program joins without running anything of its own (0.19.3, 2026-12-12
 # seed 3 on 0.19.2): adjacent or ``+``-joined string literals (``'j' 's'``, ``'De' + 'no'``,
 # ``'j' r's'``, a piece in parentheses, a Python ``#`` comment between pieces), a literal in
@@ -1363,7 +1424,8 @@ def _folded(text: str) -> str:
 
 def _readings(value: str) -> tuple[str, ...]:
     """The text as written, NFKC-folded, escape-decoded and with comments removed (and
-    backslash-newlines joined), and each of those with its literal pieces joined."""
+    backslash-newlines joined), the code its escaped string literals hold (0.21.2), and each
+    of those with its literal pieces joined."""
     texts: dict[str, None] = {}
     bases = [value, unicodedata.normalize("NFKC", value)]
     if "\ufeff" in value:
@@ -1378,14 +1440,28 @@ def _readings(value: str) -> tuple[str, ...]:
             # A U+FEFF an escape spelled (``\\ufeff`` in code held in a string) too.
             decoded += [text.replace("\ufeff", " ") for text in decoded if "\ufeff" in text]
             for text in dict.fromkeys(decoded):
-                for bare in _without_comments(text):
-                    texts.setdefault(bare, None)
-                    texts.setdefault(_LF_JOIN.sub("", bare), None)
-                    texts.setdefault(_LINE_JOIN.sub("", bare), None)
+                _add_without_comments(texts, text)
+    # The code escaped string literals hold (0.21.2), also NFKC-folded after that decoding,
+    # as Python folds an identifier in code it runs from a string, and with its own escapes
+    # decoded once, as JavaScript decodes an identifier's.
+    for code in _string_code(value):
+        variants = [code, unicodedata.normalize("NFKC", code), _ESCAPE.sub(_decode_escape, code)]
+        variants += [text.replace("﻿", " ") for text in variants if "﻿" in text]
+        for text in dict.fromkeys(variants):
+            _add_without_comments(texts, text)
     # Each reading with its literal pieces joined (0.19.3), added beside it.
     for text in list(texts):
         texts.setdefault(_folded(text), None)
     return tuple(texts)
+
+
+def _add_without_comments(texts: dict[str, None], text: str) -> None:
+    """Add ``text`` with its comments removed each way, each with backslash-newlines joined
+    both ways."""
+    for bare in _without_comments(text):
+        texts.setdefault(bare, None)
+        texts.setdefault(_LF_JOIN.sub("", bare), None)
+        texts.setdefault(_LINE_JOIN.sub("", bare), None)
 
 
 def _without_comments(text: str) -> tuple[str, ...]:
