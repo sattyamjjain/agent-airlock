@@ -55,6 +55,7 @@ config = AirlockConfig(
     token_audience_mode="warn",    # off / warn / deny, once an audience is set
     startup_hook_check="warn",     # off / warn / deny: .pth import lines, *customize modules
     startup_hook_allowlist={},     # {file name: sha256} of the startup hooks you know
+    startup_hook_import_owners={}, # {module: distribution}: accept a fork, "" stops a check
 
     # Error Hooks
     on_validation_error=None, # Callback for validation errors
@@ -171,6 +172,10 @@ fake_delay_ms = 100
 # V0.10.27 startup hooks you know, by file name
 [airlock.startup_hook_allowlist]
 "distutils-precedence.pth" = "<the file's sha256, 64 hex characters>"
+
+# 1.1.0 who may install anthropic, openai, mcp and agent_airlock ("" stops the check)
+[airlock.startup_hook_import_owners]
+anthropic = "anthropic"
 ```
 
 The token-audience and startup-hook keys are described in

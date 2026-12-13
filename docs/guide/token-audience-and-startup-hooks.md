@@ -10,6 +10,7 @@ an audience; the startup-hook check is on by default as `"warn"` since 0.10.36:
 | `token_audience_mode` | `"warn"` | what a wrong or missing audience does once an audience is set |
 | `startup_hook_check` | `"warn"` (`"off"` before 0.10.36) | executable `.pth` lines and `sitecustomize` / `usercustomize` in the running interpreter |
 | `startup_hook_allowlist` | `{}` | `{file name: sha256}` of the startup hooks you know |
+| `startup_hook_import_owners` | `{}` | `{module: distribution}` over who may install `anthropic`, `openai`, `mcp` and `agent_airlock` (1.1.0) |
 
 A mode is `"off"`, `"warn"` or `"deny"`; anything else raises `ValueError` when the config
 is built, so a typo never reads as the default.
@@ -220,6 +221,65 @@ event is logged at error level. The table is `KNOWN_INCIDENT_HOOKS`:
 
 A renamed copy is still a finding, just without the advisory id.
 
+### SDK imports another package installed (1.1.0)
+
+A wheel can ship a directory with another project's import name. anthropic-utils 0.28.1
+and 0.28.2 ([MAL-2026-21797](https://osv.dev/vulnerability/MAL-2026-21797), listed by OSV
+on 2026-12-12) put an `anthropic` package into site-packages, so `import anthropic` loaded
+its code and sent SSH keys, cloud credentials and the API key to its own host on the first
+`messages.create` call.
+
+The startup check reads which installed distribution's `RECORD` claims the files of
+`anthropic`, `openai`, `mcp` and `agent_airlock` (`EXPECTED_IMPORT_OWNERS`). Each module is
+located where an `import` would get it, without importing it: the module already imported
+(from `sys.modules`), what the import system's finders resolve, and what the import path
+holds. Every source, bytecode and extension file in it is looked up. A claim by any other
+distribution, or one it cannot name, is a finding of kind `shadowed_import` that names the
+owners:
+
+```python
+{"path": ".../site-packages/anthropic/__init__.py", "kind": "shadowed_import",
+ "sha256": "<that file's sha256>", "module": "anthropic",
+ "owners": ["anthropic", "anthropic-utils"]}
+```
+
+An owner it cannot name shows as `""`, with a `reason`: a file list that may name the
+files could not be read (the `airlock_startup_file_list_unreadable` warning names it), a
+`.dist-info` whose name and `METADATA` disagree claims them, some of the module's files could
+not be read (inside a zip, behind a link out of the package), or finding the module raised.
+
+Like the hooks, the imports are read once, at the first guarded call: a package installed
+after that is not seen until the process restarts. `check_startup_hooks()` walks again each
+time it is called.
+
+Use `startup_hook_import_owners` to accept a fork (`{"anthropic": "your-fork"}`) or to stop
+checking a module (`{"anthropic": ""}`). It never accepts an owner it cannot name. Another key
+raises `ValueError`. The file-name allowlist never drops one of these findings.
+
+It reads `RECORD` files, so a file no `RECORD` names has no owner and passes: a file copied
+in by hand, an editable install (its `RECORD` lists its finder, not the package's files), a
+`.dist-info` with no `RECORD` file, and a file uv installed that the wheel's own `RECORD` left
+out (uv copies the wheel's rows, so a wheel that replaces another package's file without
+listing it is not seen; pip lists every file it writes). Each module no `RECORD` names is
+logged at debug level as `airlock_startup_import_unowned`. Bytecode in `__pycache__`, and
+under `sys.pycache_prefix` when that is set, is read with the sources. A link to a directory
+inside the package is followed; one out of it makes the package unread, so a finding with an
+unknown owner, and so does a module imported from a zip (a zipapp, a PEX): map the module to
+`""` if that is how you ship it. Only the four packages' own files are read: a package they
+import (httpx, pydantic, anyio, and mcp 2.x's `mcp_types`) that another distribution replaced
+is not seen. Like the hook
+check, it runs after those imports, so it can refuse the tools a deny config guards, and it
+cannot undo what the code already did. The install call refuses the two listed versions
+through the OSV malware lookup the preset builds (`malware_lookup="osv"`, its default; the
+bundled snapshot predates the record).
+
+Reading the four packages, and every `RECORD` in the walked directories, is what this costs,
+once per process. On 13 December 2026 (macOS, Apple Silicon) the walk took a median of 106 ms
+in a virtual environment holding anthropic 2.20.0, openai 3.68.0, mcp 2.3.0 and fastmcp 4.2.9
+(6 ms for 1.0.0's walk in the same run), 187 ms with the same packages installed by
+`uv --link-mode=symlink` (4 ms), and 383 ms in a conda environment of 1,062 distributions
+(106 ms).
+
 It reports a hook whether or not this interpreter's start-up ran it: `python -S`, a user
 site the interpreter does not load, a `.pth` file `site` skips because it is hidden.
 Another interpreter on the same machine may run it.
@@ -252,7 +312,7 @@ def read_secret() -> str:
 | `startup_hook_check` | A hook that is neither benign nor allowlisted |
 |---|---|
 | `"warn"` (default since 0.10.36) | one structured `airlock_startup_hook_found` event per hook and one `RuntimeWarning` per process, then every call runs |
-| `"deny"` | the same, and every call guarded by a config with `"deny"` is refused, naming the files |
+| `"deny"` | the same, and every call guarded by a config with `"deny"` is refused, naming the files (and, since 1.1.0, each shadowed import with its owners) |
 | `"off"` (the default before 0.10.36) | nothing is walked |
 
 The walk runs once per process, the first time a guarded call is admitted with the check
@@ -282,10 +342,14 @@ startup_hook_check = "warn"
 
 [airlock.startup_hook_allowlist]
 "distutils-precedence.pth" = "<the file's sha256, 64 hex characters>"
+
+[airlock.startup_hook_import_owners]
+anthropic = "your-fork"
 ```
 
-A mode is read case-insensitively. An unknown mode, a non-string audience or an
-allowlist that is not a table raises `ValueError` when the file is loaded.
+A mode is read case-insensitively. An unknown mode, a non-string audience, an allowlist or
+import-owner map that is not a table, or an import owner for another module raises
+`ValueError` when the file is loaded.
 
 See also: [Configuration](../getting-started/configuration.md),
 [the `AirlockConfig` reference](../api/config.md).

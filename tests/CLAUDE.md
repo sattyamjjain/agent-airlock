@@ -75,7 +75,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   `testing.reset_startup_hook_check()`), so `conftest.py`'s `pytest_configure` replaces
   `startup_hooks._directories` and `_customize_hook` for the whole run with versions that
   ignore the directories the interpreter started with (`_HOST_DIRECTORIES`,
-  e.g. coverage's `a1_coverage.pth` in CI). Hooks planted in tmp or
+  e.g. coverage's `a1_coverage.pth` in CI), and since 1.1.0 `_import_path`, so the
+  shadowed-import check never resolves the host's own `anthropic` / `openai` / `mcp`. Hooks planted in tmp or
   `tests/fixtures/startup_hooks/` dirs on `sys.path` are still walked; that directory's
   `README.md` says what each case is. A guarded call in a subprocess still walks the host and
   issues the `RuntimeWarning`.

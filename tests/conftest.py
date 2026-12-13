@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -90,6 +91,7 @@ def _resolved(path: str) -> str:
 _HOST_DIRECTORIES = frozenset(_resolved(path) for path in startup_hooks._directories())
 _real_directories = startup_hooks._directories
 _real_customize_hook = startup_hooks._customize_hook
+_real_import_path = startup_hooks._import_path
 
 
 def _planted_directories() -> list[str]:
@@ -109,9 +111,39 @@ def _planted_customize_hook(
     return None if _resolved(home) in _HOST_DIRECTORIES else hook
 
 
+_HOST_IMPORT_DIRECTORIES = _HOST_DIRECTORIES | {_resolved(os.getcwd())}
+
+
+def _planted_import_path() -> list[str]:
+    # 1.1.0: the imports the walk reads owners of (anthropic, openai, mcp, agent_airlock)
+    # resolve only in what a test plants, never in this interpreter's own site-packages or
+    # the directory the run started in (``""`` on sys.path reads as it).
+    return [path for path in _real_import_path() if _resolved(path) not in _HOST_IMPORT_DIRECTORIES]
+
+
+_real_import_targets = startup_hooks._import_targets
+
+
+def _planted_import_targets() -> tuple[Any, ...]:
+    # The imports the walk finds through sys.modules or the import system's finders may be
+    # this interpreter's own (a test that imported the real SDK): left out like its hooks.
+    def planted(path: str) -> bool:
+        if not os.path.isabs(path):
+            return True  # a finder that raised reports the bare module name: a test's
+        resolved = _resolved(path)
+        return not any(
+            resolved == home or resolved.startswith(home.rstrip(os.sep) + os.sep)
+            for home in _HOST_IMPORT_DIRECTORIES
+        )
+
+    return tuple(target for target in _real_import_targets() if planted(target.path))
+
+
 def _hide_host_startup_hooks() -> None:
     # For the whole run, before collection: a function-scoped fixture left a guarded call in a
     # module- or session-scoped fixture to walk the host, and keep what it found for the rest
     # of the run (`_process_walk`).
     startup_hooks._directories = _planted_directories
     startup_hooks._customize_hook = _planted_customize_hook
+    startup_hooks._import_path = _planted_import_path
+    startup_hooks._import_targets = _planted_import_targets

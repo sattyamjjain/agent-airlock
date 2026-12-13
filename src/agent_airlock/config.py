@@ -116,6 +116,12 @@ class AirlockConfig:
             stop a hook that has already run.
         startup_hook_allowlist: ``{file name: sha256}`` of the startup hooks you know. A
             ``.pth`` file's digest covers that file only, not the modules it imports.
+        startup_hook_import_owners: ``{module: distribution}`` over the owners the same walk
+            expects for ``anthropic``, ``openai``, ``mcp`` and ``agent_airlock`` (1.1.0,
+            ``runtime.startup_hooks.EXPECTED_IMPORT_OWNERS``). The check reports a module
+            whose files another installed distribution's ``RECORD`` claims; name a fork here
+            to accept it, or map a module to ``""`` to stop checking it. Another key raises
+            ``ValueError``.
         known_secrets: Values the host already holds (V0.10.38): an environment variable it
             handed a tool, a vault read. With ``mask_secrets`` on, each is masked wherever it
             appears in a result, exactly, URL-encoded or base64-encoded, whatever it looks
@@ -219,6 +225,8 @@ class AirlockConfig:
     # since V0.10.36 (off before).
     startup_hook_check: CheckMode = "warn"
     startup_hook_allowlist: dict[str, str] = field(default_factory=dict)
+    # 1.1.0 who may install the imports the startup check reads (EXPECTED_IMPORT_OWNERS)
+    startup_hook_import_owners: dict[str, str] = field(default_factory=dict)
 
     # V0.10.38 values the host already holds, masked in every result wherever they appear
     # (exactly, URL-encoded or base64-encoded), and environment variables whose values join
@@ -331,10 +339,14 @@ class AirlockConfig:
                 raise ValueError(
                     f"AirlockConfig.expected_token_audience is not a resource URI: {exc}"
                 ) from exc
-        if self.startup_hook_allowlist:
-            from .runtime.startup_hooks import normalize_allowlist
+        from .runtime.startup_hooks import normalize_allowlist, normalize_import_owners
 
+        # An allowlist is checked when the config is built if the check is on (1.1.0): an
+        # empty list or string once passed here and then raised on every guarded call. With
+        # the check off it is left as 1.0.0 left it.
+        if self.startup_hook_allowlist or self.startup_hook_check != "off":
             self.startup_hook_allowlist = normalize_allowlist(self.startup_hook_allowlist)
+        self.startup_hook_import_owners = normalize_import_owners(self.startup_hook_import_owners)
 
     def _warn_on_settings_not_applied(self) -> None:
         """Warn about each setting in ``_NOT_APPLIED`` that is set away from its default.
@@ -431,6 +443,8 @@ class AirlockConfig:
             "token_audience_mode",
             "startup_hook_check",
             "startup_hook_allowlist",
+            # 1.1.0
+            "startup_hook_import_owners",
             # V0.10.29
             "withhold_unmaskable_output",
             # 0.15.0
@@ -537,6 +551,14 @@ class AirlockConfig:
                     '"file name" = "sha256" entries'
                 )
             result["startup_hook_allowlist"] = dict(allowlist)
+        if "startup_hook_import_owners" in data:
+            owners = data["startup_hook_import_owners"]
+            if not isinstance(owners, dict):
+                raise ValueError(
+                    "[airlock.startup_hook_import_owners] must be a table of "
+                    '"module" = "distribution" entries ("" stops checking a module)'
+                )
+            result["startup_hook_import_owners"] = dict(owners)
 
         # V0.3.0 nested config sections
         if "filesystem" in data:

@@ -79,7 +79,7 @@ class TestWarm:
     def test_a_walk_that_fails_is_logged_and_left_to_the_first_call(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        def broken(allowlist: Any = None) -> Any:
+        def broken(allowlist: Any = None, import_owners: Any = None) -> Any:
             raise OSError("site directory unreadable")
 
         logged: list[tuple[str, dict[str, Any]]] = []
