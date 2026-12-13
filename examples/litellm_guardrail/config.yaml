@@ -1,0 +1,9 @@
+model_list: []
+
+guardrails:
+  - guardrail_name: airlock
+    litellm_params:
+      guardrail: agent_airlock.integrations.litellm_guardrail.AirlockGuardrail
+      mode: pre_mcp_call
+      default_on: true
+      airlock_policy_file: policy.toml

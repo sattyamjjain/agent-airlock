@@ -1,0 +1,6 @@
+schema_version = 1
+allowed_tools = ["lookup"]
+default_deny = true
+
+[airlock]
+audit_log_path = "audit.jsonl"
