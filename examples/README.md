@@ -79,6 +79,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`haystack_integration.py`](haystack_integration.py) | Haystack | `AirlockToolHooks`, `MockChatGenerator` (no API key), refused call |
 | [`dspy_integration.py`](dspy_integration.py) | DSPy | `AirlockDSPyTools`, `DummyLM` (no API key), refused call |
 | [`agno_integration.py`](agno_integration.py) | Agno | `AirlockAgnoHook`, `ScriptedModel` (no API key), refused call |
+| [`microsoft_agent_framework_integration.py`](microsoft_agent_framework_integration.py) | Microsoft Agent Framework | `AirlockFunctionMiddleware`, scripted client (no API key), refused call |
 
 ## Common Patterns
 
