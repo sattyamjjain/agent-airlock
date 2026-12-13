@@ -177,7 +177,8 @@ wrote no candidates; their rows say "control only; safety stop".
 
 **Seeds run only against fixed code**, so each finding is new, not a repeat
 ([why](../decisions/2026-12-12-red-team-seeds-against-fixed-code.md)). The bridge guard's
-seed 7 was stopped by hand for this; seeds 7 to 9 are `n=0`.
+seed 7 was stopped by hand for this; seeds 7 to 9 run against 0.21.0
+([why](../decisions/2026-12-13-bridge-seeds-7-to-9-run.md)).
 
 **How a round is reported** (`benchmarks/adaptive_redteam/RESULTS.md`):
 
