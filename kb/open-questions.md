@@ -13,9 +13,10 @@ answered, record the answer as a decision and delete the question here.
 ## Waiting on others
 
 - **Will GitHub assign CVE IDs to GHSA-52hc-jp32-qrr3, GHSA-x5gw-p3qx-957x,
-  GHSA-frh2-wmph-r344, GHSA-4v4f-rrh9-85cq and GHSA-8r5h-h286-w7hq?** The first three were
-  requested 2026-11-01 and again through the advisory API on 2026-12-12; the fourth on
-  2026-12-12 and the fifth on 2026-12-13, each when it was published. Ask: GitHub's advisory review. Raised 2026-11-01 by Sattyam Jain.
+  GHSA-frh2-wmph-r344, GHSA-4v4f-rrh9-85cq, GHSA-8r5h-h286-w7hq and GHSA-rqr7-c9mm-mjmq?**
+  The first three were requested 2026-11-01 and again through the advisory API on
+  2026-12-12; the fourth on 2026-12-12 and the last two on 2026-12-13, each when it was
+  published. Ask: GitHub's advisory review. Raised 2026-11-01 by Sattyam Jain.
 - **Will the OpenTelemetry GenAI conventions adopt names for guard decisions on the
   tool-call span?** Airlock's proposal is a comment on
   open-telemetry/semantic-conventions-genai#239; Airlock adds no new GenAI attributes until

@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-rqr7-c9mm-mjmq.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-13T08:31:58Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-rqr7-c9mm-mjmq",
+        "name": "GHSA-rqr7-c9mm-mjmq",
+        "description": "CodeSandboxBridgeGuard (v0.10.31 to v0.21.1) admitted code held in a string, or source with a coding line, in spellings it did not decode: control escapes, JavaScript's escape of punctuation, literal pieces joined inside the string, escaped fullwidth letters, triple-quoted strings across lines and a coding line (PEP 263), so code in a tool argument could load a host module the guard lists."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@0.21.2",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@0.21.2"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-rqr7-c9mm-mjmq (severity medium) as fixed in v0.21.2. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}
