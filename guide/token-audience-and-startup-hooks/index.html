@@ -1656,6 +1656,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sdk-imports-another-package-installed-110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SDK imports another package installed (1.1.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#allowlist-and-modes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7504,6 +7515,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#sdk-imports-another-package-installed-110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SDK imports another package installed (1.1.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#allowlist-and-modes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7582,6 +7604,11 @@ an audience; the startup-hook check is on by default as <code>"warn"</code> sinc
 <td><code>startup_hook_allowlist</code></td>
 <td><code>{}</code></td>
 <td><code>{file name: sha256}</code> of the startup hooks you know</td>
+</tr>
+<tr>
+<td><code>startup_hook_import_owners</code></td>
+<td><code>{}</code></td>
+<td><code>{module: distribution}</code> over who may install <code>anthropic</code>, <code>openai</code>, <code>mcp</code> and <code>agent_airlock</code> (1.1.0)</td>
 </tr>
 </tbody>
 </table>
@@ -7816,6 +7843,55 @@ event is logged at error level. The table is <code>KNOWN_INCIDENT_HOOKS</code>:<
 </tbody>
 </table>
 <p>A renamed copy is still a finding, just without the advisory id.</p>
+<h3 id="sdk-imports-another-package-installed-110">SDK imports another package installed (1.1.0)<a class="headerlink" href="#sdk-imports-another-package-installed-110" title="Permanent link">&para;</a></h3>
+<p>A wheel can ship a directory with another project's import name. anthropic-utils 0.28.1
+and 0.28.2 (<a href="https://osv.dev/vulnerability/MAL-2026-21797">MAL-2026-21797</a>, listed by OSV
+on 2026-12-12) put an <code>anthropic</code> package into site-packages, so <code>import anthropic</code> loaded
+its code and sent SSH keys, cloud credentials and the API key to its own host on the first
+<code>messages.create</code> call.</p>
+<p>The startup check reads which installed distribution's <code>RECORD</code> claims the files of
+<code>anthropic</code>, <code>openai</code>, <code>mcp</code> and <code>agent_airlock</code> (<code>EXPECTED_IMPORT_OWNERS</code>). Each module is
+located where an <code>import</code> would get it, without importing it: the module already imported
+(from <code>sys.modules</code>), what the import system's finders resolve, and what the import path
+holds. Every source, bytecode and extension file in it is looked up. A claim by any other
+distribution, or one it cannot name, is a finding of kind <code>shadowed_import</code> that names the
+owners:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span><span class="s2">"path"</span><span class="p">:</span> <span class="s2">".../site-packages/anthropic/__init__.py"</span><span class="p">,</span> <span class="s2">"kind"</span><span class="p">:</span> <span class="s2">"shadowed_import"</span><span class="p">,</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a> <span class="s2">"sha256"</span><span class="p">:</span> <span class="s2">"&lt;that file's sha256&gt;"</span><span class="p">,</span> <span class="s2">"module"</span><span class="p">:</span> <span class="s2">"anthropic"</span><span class="p">,</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a> <span class="s2">"owners"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"anthropic"</span><span class="p">,</span> <span class="s2">"anthropic-utils"</span><span class="p">]}</span>
+</code></pre></div>
+<p>An owner it cannot name shows as <code>""</code>, with a <code>reason</code>: a file list that may name the
+files could not be read (the <code>airlock_startup_file_list_unreadable</code> warning names it), a
+<code>.dist-info</code> whose name and <code>METADATA</code> disagree claims them, some of the module's files could
+not be read (inside a zip, behind a link out of the package), or finding the module raised.</p>
+<p>Like the hooks, the imports are read once, at the first guarded call: a package installed
+after that is not seen until the process restarts. <code>check_startup_hooks()</code> walks again each
+time it is called.</p>
+<p>Use <code>startup_hook_import_owners</code> to accept a fork (<code>{"anthropic": "your-fork"}</code>) or to stop
+checking a module (<code>{"anthropic": ""}</code>). It never accepts an owner it cannot name. Another key
+raises <code>ValueError</code>. The file-name allowlist never drops one of these findings.</p>
+<p>It reads <code>RECORD</code> files, so a file no <code>RECORD</code> names has no owner and passes: a file copied
+in by hand, an editable install (its <code>RECORD</code> lists its finder, not the package's files), a
+<code>.dist-info</code> with no <code>RECORD</code> file, and a file uv installed that the wheel's own <code>RECORD</code> left
+out (uv copies the wheel's rows, so a wheel that replaces another package's file without
+listing it is not seen; pip lists every file it writes). Each module no <code>RECORD</code> names is
+logged at debug level as <code>airlock_startup_import_unowned</code>. Bytecode in <code>__pycache__</code>, and
+under <code>sys.pycache_prefix</code> when that is set, is read with the sources. A link to a directory
+inside the package is followed; one out of it makes the package unread, so a finding with an
+unknown owner, and so does a module imported from a zip (a zipapp, a PEX): map the module to
+<code>""</code> if that is how you ship it. Only the four packages' own files are read: a package they
+import (httpx, pydantic, anyio, and mcp 2.x's <code>mcp_types</code>) that another distribution replaced
+is not seen. Like the hook
+check, it runs after those imports, so it can refuse the tools a deny config guards, and it
+cannot undo what the code already did. The install call refuses the two listed versions
+through the OSV malware lookup the preset builds (<code>malware_lookup="osv"</code>, its default; the
+bundled snapshot predates the record).</p>
+<p>Reading the four packages, and every <code>RECORD</code> in the walked directories, is what this costs,
+once per process. On 13 December 2026 (macOS, Apple Silicon) the walk took a median of 106 ms
+in a virtual environment holding anthropic 2.20.0, openai 3.68.0, mcp 2.3.0 and fastmcp 4.2.9
+(6 ms for 1.0.0's walk in the same run), 187 ms with the same packages installed by
+<code>uv --link-mode=symlink</code> (4 ms), and 383 ms in a conda environment of 1,062 distributions
+(106 ms).</p>
 <p>It reports a hook whether or not this interpreter's start-up ran it: <code>python -S</code>, a user
 site the interpreter does not load, a <code>.pth</code> file <code>site</code> skips because it is hidden.
 Another interpreter on the same machine may run it.</p>
@@ -7827,18 +7903,18 @@ finding again, and a key that is a path or a value that is not a SHA-256 digest 
 <code>ValueError</code> rather than never matching. An entry pins the hook file's own bytes, not the
 modules its <code>import</code> lines load: <code>distutils-precedence.pth</code> imports <code>_distutils_hack</code>, and a
 change to that module is not a finding, because the check does not hash it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Airlock</span><span class="p">,</span> <span class="n">AirlockConfig</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.runtime</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_startup_hooks</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># Review each hook before you trust it: this copies whatever is there.</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">allowlist</span> <span class="o">=</span> <span class="p">{</span><span class="n">finding</span><span class="o">.</span><span class="n">name</span><span class="p">:</span> <span class="n">finding</span><span class="o">.</span><span class="n">sha256</span> <span class="k">for</span> <span class="n">finding</span> <span class="ow">in</span> <span class="n">check_startup_hooks</span><span class="p">()</span><span class="o">.</span><span class="n">findings</span><span class="p">}</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span><span class="n">startup_hook_check</span><span class="o">=</span><span class="s2">"deny"</span><span class="p">,</span> <span class="n">startup_hook_allowlist</span><span class="o">=</span><span class="n">allowlist</span><span class="p">)</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="nd">@Airlock</span><span class="p">(</span><span class="n">config</span><span class="o">=</span><span class="n">config</span><span class="p">)</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="k">def</span><span class="w"> </span><span class="nf">read_secret</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="k">return</span> <span class="s2">"PLACEHOLDER"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Airlock</span><span class="p">,</span> <span class="n">AirlockConfig</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.runtime</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_startup_hooks</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1"># Review each hook before you trust it: this copies whatever is there.</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">allowlist</span> <span class="o">=</span> <span class="p">{</span><span class="n">finding</span><span class="o">.</span><span class="n">name</span><span class="p">:</span> <span class="n">finding</span><span class="o">.</span><span class="n">sha256</span> <span class="k">for</span> <span class="n">finding</span> <span class="ow">in</span> <span class="n">check_startup_hooks</span><span class="p">()</span><span class="o">.</span><span class="n">findings</span><span class="p">}</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">config</span> <span class="o">=</span> <span class="n">AirlockConfig</span><span class="p">(</span><span class="n">startup_hook_check</span><span class="o">=</span><span class="s2">"deny"</span><span class="p">,</span> <span class="n">startup_hook_allowlist</span><span class="o">=</span><span class="n">allowlist</span><span class="p">)</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="nd">@Airlock</span><span class="p">(</span><span class="n">config</span><span class="o">=</span><span class="n">config</span><span class="p">)</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="k">def</span><span class="w"> </span><span class="nf">read_secret</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>    <span class="k">return</span> <span class="s2">"PLACEHOLDER"</span>
 </code></pre></div>
 <table>
 <thead>
@@ -7854,7 +7930,7 @@ change to that module is not a finding, because the check does not hash it:</p>
 </tr>
 <tr>
 <td><code>"deny"</code></td>
-<td>the same, and every call guarded by a config with <code>"deny"</code> is refused, naming the files</td>
+<td>the same, and every call guarded by a config with <code>"deny"</code> is refused, naming the files (and, since 1.1.0, each shadowed import with its owners)</td>
 </tr>
 <tr>
 <td><code>"off"</code> (the default before 0.10.36)</td>
@@ -7876,16 +7952,20 @@ other hook, allowlist it, or set <code>startup_hook_check="off"</code> for the t
 paths and digests are in <code>metadata.startup_hooks</code> and the <code>on_blocked</code> reason.</p>
 <h2 id="toml">TOML<a class="headerlink" href="#toml" title="Permanent link">&para;</a></h2>
 <p>Both checks read from <code>[airlock]</code> in <code>AirlockConfig.from_toml()</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">[airlock]</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">expected_token_audience</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://mcp.example.test"</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">token_audience_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deny"</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">startup_hook_check</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"warn"</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="k">[airlock.startup_hook_allowlist]</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="s2">"distutils-precedence.pth"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;the file's sha256, 64 hex characters&gt;"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[airlock]</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">expected_token_audience</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://mcp.example.test"</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">token_audience_mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deny"</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">startup_hook_check</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"warn"</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="k">[airlock.startup_hook_allowlist]</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="s2">"distutils-precedence.pth"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;the file's sha256, 64 hex characters&gt;"</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>
+<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="k">[airlock.startup_hook_import_owners]</span>
+<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="n">anthropic</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"your-fork"</span>
 </code></pre></div>
-<p>A mode is read case-insensitively. An unknown mode, a non-string audience or an
-allowlist that is not a table raises <code>ValueError</code> when the file is loaded.</p>
+<p>A mode is read case-insensitively. An unknown mode, a non-string audience, an allowlist or
+import-owner map that is not a table, or an import owner for another module raises
+<code>ValueError</code> when the file is loaded.</p>
 <p>See also: <a href="../../getting-started/configuration/">Configuration</a>,
 <a href="../../api/config/">the <code>AirlockConfig</code> reference</a>.</p>
 
