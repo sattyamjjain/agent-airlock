@@ -1367,6 +1367,12 @@ class TestStringLiteralsReadAsTheLanguageReadsThem:
             "eval(String.raw`require(` + \"\\t'fs')\")",
             "eval('eval(\"require(\" + \"\\\\t\\'fs\\')\")')",
             "exec('import\\\r\n\\tjs')",
+            # the second round: pieces of two quote kinds, backticks in a template field's
+            # literal, a coding line after a CR, and a coding-declared value's string code
+            "eval('require(' + \"\\t'fs')\")",
+            "eval(`require(\\t${'`fs`'})`)",
+            'exec(b"#\\r# coding: utf-7\\rimport +AGo-s\\n")',
+            '# coding: utf-7\nexec("from+AFw-tjs import eval")',
             "eval(`require(\\t${\"'fs'\"})`)",
         ],
     )
@@ -1393,6 +1399,9 @@ class TestStringLiteralsReadAsTheLanguageReadsThem:
             "# -*- coding: utf-8 -*-\nimport math",
             'exec(b"# coding: latin-1\\nx = 1")',
             'exec(b"# coding: utf-7\\nprint(1 +2)")',
+            "x = 'a' + \"it's\"",
+            "s = `a${'`b`'}c`",
+            "#\r# coding: latin-1\rx = 1\n",
         ],
     )
     def test_admitted(self, code: str) -> None:

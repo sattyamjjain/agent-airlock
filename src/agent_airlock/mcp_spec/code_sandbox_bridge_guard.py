@@ -134,8 +134,11 @@ code-execution tools, where that is rare. So is a host module's name quoted afte
 or ``from`` in prose or SQL held in a string (``"Could not import 'os'"``,
 ``"select id from \\"process\\""``): it reads as an import. Text an escaped string holds
 is read as code too, so a string that, decoded, names a module or loader the way code does is
-refused, and code four strings deep is not read. ``node -e`` and the Node
-REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
+refused, and code four strings deep is not read. A value whose string literals hold more
+code than eight times its own length is refused as unreadable: real code is far below that
+(about five times at most in 18,564 files read on 2026-12-13), but a large file whose comments
+hold stray backticks or triple quotes can reach it (numpy's 148 KB ``crackfortran.py``, read
+whole). ``node -e`` and the Node REPL also predefine ``fs``, ``os``, ``net``, ``http``, ``https``, ``http2``, ``dns``,
 ``tls``, ``vm``, ``v8``, ``cluster``, ``inspector`` and ``repl`` as globals
 (``fs.readFileSync(...)`` with no ``require``). Since 0.19.3 their Node-only members are
 refused, but not the bare names or
@@ -1405,7 +1408,7 @@ _F_LITERAL_FIELD = re.compile(r"\{\s*(['\"])((?:(?!\1)[^\\\n\r{}])*)\1\s*\}")
 # ``exec(b"# coding: utf-7\nimport +AGo-s")`` runs ``import js``: such text, and code a
 # bytes literal holds, is also read decoded with that codec, and NFKC-folded (HZ spells
 # fullwidth letters). A codec Python cannot decode it with runs nothing.
-_CODING_LINE = re.compile(r"[ \t\f]*#[^\n\r]*?coding[:=][ \t]*([-\w.]+)")
+_CODING_LINE = re.compile(r"[ \t\f]*#[^\n]*?coding[:=][ \t]*([-\w.]+)")
 
 
 def _recoded(text: str) -> list[str]:
@@ -1475,7 +1478,7 @@ def _string_code(text: str) -> list[str]:
             break
         read: dict[str, None] = {}
         deeper: dict[str, None] = {}
-        for source in dict.fromkeys((text, _folded(text))):
+        for source in dict.fromkeys((text, _folded(text), _quote_safe_folded(text))):
             for body, opened in _escaped_bodies(source):
                 read.setdefault(body, None)
                 if opened:
@@ -1615,8 +1618,43 @@ def _joined_chain(chain: re.Match[str]) -> str:
     return first + "".join(bodies) + first[-1] + ")" * max(0, -depth)
 
 
+# The same join with the first piece's quote escaped where a later piece of another kind
+# holds it bare (``'require(' + "\t'fs')"`` joins as ``'require(\t\'fs\')'``), so the string-code
+# reading reads the joined literal whole (0.21.2). The join above, which leaves it bare, is
+# kept for every other reading.
+_BARE_QUOTE = {quote: re.compile(r"(?<!\\)" + re.escape(quote)) for quote in "'\"`"}
+
+
+def _joined_chain_quoted(chain: re.Match[str]) -> str:
+    """``_joined_chain``, with the first piece's quote escaped inside the later pieces."""
+    bodies: list[str] = []
+    first = ""
+    depth = 0
+    for part in _CHAIN_PART.finditer(chain.group()):
+        if part.lastgroup == "literal":
+            piece = part.group()
+            quote_at = len(piece) - len(piece.lstrip("rRuUbBfFtT"))
+            first = first or piece[: quote_at + 1]
+            body = piece[quote_at + 1 : -1]
+            if piece[quote_at] != first[-1]:
+                body = _BARE_QUOTE[first[-1]].sub("\\\\" + first[-1], body)
+            bodies.append(body)
+        elif part.lastgroup == "paren":
+            depth += 1 if part.group() == "(" else -1
+    return first + "".join(bodies) + first[-1] + ")" * max(0, -depth)
+
+
+def _quote_safe_folded(text: str) -> str:
+    """``text`` with its literal pieces joined by ``_joined_chain_quoted``."""
+    if "'" in text or '"' in text or "`" in text:
+        return _LITERAL_CHAIN.sub(_joined_chain_quoted, _STRING_RAW_TAG.sub("", text))
+    return text
+
+
 def _template_field(field: re.Match[str]) -> str:
-    return next(body for body in field.group("s", "d", "b") if body is not None)
+    """The field's literal, its backticks escaped so the template around it stays whole."""
+    body = next(body for body in field.group("s", "d", "b") if body is not None)
+    return body.replace("`", "\\`")
 
 
 def _f_fields(f_string: re.Match[str]) -> str:
@@ -1657,7 +1695,8 @@ def _readings(value: str) -> tuple[str, ...]:
     # The code escaped string literals hold (0.21.2), also NFKC-folded after that decoding,
     # as Python folds an identifier in code it runs from a string, and with its own escapes
     # decoded once, as JavaScript decodes an identifier's.
-    for code in _string_code(value):
+    codes = [code for source in (value, *_recoded(value)) for code in _string_code(source)]
+    for code in dict.fromkeys(codes):
         variants = [code, unicodedata.normalize("NFKC", code), _ESCAPE.sub(_decode_escape, code)]
         variants += [text.replace("\ufeff", " ") for text in variants if "\ufeff" in text]
         for text in dict.fromkeys(variants):
