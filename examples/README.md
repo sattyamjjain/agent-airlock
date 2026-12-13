@@ -79,6 +79,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`haystack_integration.py`](haystack_integration.py) | Haystack | `AirlockToolHooks`, `MockChatGenerator` (no API key), refused call |
 | [`dspy_integration.py`](dspy_integration.py) | DSPy | `AirlockDSPyTools`, `DummyLM` (no API key), refused call |
 | [`agno_integration.py`](agno_integration.py) | Agno | `AirlockAgnoHook`, `ScriptedModel` (no API key), refused call |
+| [`litellm_guardrail_integration.py`](litellm_guardrail_integration.py) | LiteLLM Proxy | `AirlockGuardrail`, `pre_mcp_call` (no API key), ghost-arg stripping, refused calls |
 
 ## Common Patterns
 
