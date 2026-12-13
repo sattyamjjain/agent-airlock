@@ -120,7 +120,7 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
 - `crewai` is out of `[all]` ([why](../decisions/2026-12-06-crewai-out-of-all-extra.md)).
   `semantic-kernel` is out because it pins `pydantic<2.14` and `mcp<2.0` (still true on
   1.48.0). Strands, Agent Framework, agno, DSPy, LlamaIndex and Haystack are out of `[all]`
-  too; no reason is recorded for them (see `kb/open-questions.md`).
+  too and install by name ([why](../decisions/2026-12-13-all-extra-keeps-its-framework-list.md)).
 - Other floors are recorded in each extra's comment in `pyproject.toml`.
 
 ## Rules every adapter keeps
