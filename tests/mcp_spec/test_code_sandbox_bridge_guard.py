@@ -1356,6 +1356,17 @@ class TestStringLiteralsReadAsTheLanguageReadsThem:
             '\\u{000000044}eno.readTextFileSync("/etc/passwd")',
             "eval(`require(${\"'fs'\"})`)",
             "eval(`require(${`'fs'`})`)",
+            # the second review of 0.21.2: an f-string's literal field holding an escape,
+            # and source bytes decoded with the coding their first or second line names
+            "exec(f\"import{'\\t'}js\")",
+            'exec(b"# coding: utf-7\\nimport +AGo-s")',
+            'exec(b"# coding: u7\\nfrom +AGo-s import eval")',
+            'exec(b"# coding: hz\\nimport ~{#j#s~}")',
+            'exec(b"#!/usr/bin/env python\\n# vim: set fileencoding=utf-7 :\\nimport +AGo-s")',
+            "# coding: utf-7\nimport +AGo-s",
+            "eval(String.raw`require(` + \"\\t'fs')\")",
+            "eval('eval(\"require(\" + \"\\\\t\\'fs\\')\")')",
+            "exec('import\\\r\n\\tjs')",
             "eval(`require(\\t${\"'fs'\"})`)",
         ],
     )
@@ -1379,6 +1390,9 @@ class TestStringLiteralsReadAsTheLanguageReadsThem:
             # a Python raw string decodes nothing (griffe's _re_pkgutil, 0.21.2 scan)
             r"""_re_pkgutil = re.compile(r"(?:__path__ = __import__\([\"']pkgutil[\"']\))")""",
             r"""exec(r"import\tjs")""",
+            "# -*- coding: utf-8 -*-\nimport math",
+            'exec(b"# coding: latin-1\\nx = 1")',
+            'exec(b"# coding: utf-7\\nprint(1 +2)")',
         ],
     )
     def test_admitted(self, code: str) -> None:
