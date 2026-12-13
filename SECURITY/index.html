@@ -8285,11 +8285,6 @@
 <td><code>strip_and_log</code></td>
 </tr>
 <tr>
-<td><code>AIRLOCK_STRICT_MODE</code></td>
-<td>Deprecated; <code>true</code> maps to <code>block</code>, any other value to <code>strip_and_log</code> (and wins over <code>AIRLOCK_UNKNOWN_ARGS</code>)</td>
-<td>unset</td>
-</tr>
-<tr>
 <td><code>E2B_API_KEY</code></td>
 <td>E2B sandbox API key, used when none is set in code</td>
 <td>None</td>
@@ -8299,8 +8294,9 @@
 <p>PII and secret masking have no environment variable. Both are on by default
 (<code>mask_pii=True</code>, <code>mask_secrets=True</code>); turn them off in code.</p>
 <h3 id="unknown-argument-modes">Unknown-Argument Modes<a class="headerlink" href="#unknown-argument-modes" title="Permanent link">&para;</a></h3>
-<p>Set with <code>AirlockConfig(unknown_args=...)</code>. <code>strict_mode=True</code> is the deprecated spelling
-of <code>BLOCK</code>.</p>
+<p>Set with <code>AirlockConfig(unknown_args=...)</code>. 1.0.0 removed <code>strict_mode</code> and
+<code>AIRLOCK_STRICT_MODE</code>; use <code>BLOCK</code> where they were true, and building a config while
+<code>AIRLOCK_STRICT_MODE</code> is still set raises <code>ValueError</code>.</p>
 <table>
 <thead>
 <tr>

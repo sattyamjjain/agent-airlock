@@ -7548,8 +7548,11 @@ tool call, and <code>ManagedAgentToolGate</code> puts Airlock's checks there.</p
 <p>Until 0.10.25 this module audited a request dict with a <code>"tool"</code> key for
 tools named <code>read_file</code>, <code>web_browse</code> and <code>code_execute</code>. No Managed
 Agents request has that shape and the API has none of those tools, so it
-never gated a real call. <code>audit_managed_agent_invocation</code> still runs and
-now emits a <code>FutureWarning</code>; it goes in v1.0.0.</p>
+never gated a real call. <code>audit_managed_agent_invocation</code> warned from
+0.10.25, and 1.0.0 removed it with <code>ManagedAgentsAuditConfig</code> and
+<code>ManagedAgentSession</code>. The exceptions it raised
+(<code>ManagedAgentToolBlocked</code>, <code>ManagedAgentBetaHeaderMissingError</code>,
+<code>UnknownToolsetVersionError</code>) still import, though nothing raises them.</p>
 <h2 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">ManagedAgentToolGate</span><span class="p">,</span> <span class="n">RemotePathPolicy</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock.integrations.claude_managed_agents</span><span class="w"> </span><span class="kn">import</span> <span class="n">check_agent_toolset</span>
@@ -7694,8 +7697,8 @@ token-denominated, for one agentic loop you drive through
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">cfg</span><span class="p">[</span><span class="s2">"agent_toolset"</span><span class="p">]</span>   <span class="c1"># all eight tools listed, disabled, always_ask</span>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">cfg</span><span class="p">[</span><span class="s2">"toolset_tools"</span><span class="p">]</span>   <span class="c1"># the eight names (also under "harness_tools")</span>
 </code></pre></div>
-<p>It also carries <code>beta_header</code>, <code>toolset_version</code>, <code>source</code> and the
-deprecated <code>audit_config</code>.</p>
+<p>It also carries <code>beta_header</code>, <code>toolset_version</code> and <code>source</code>. Its
+<code>audit_config</code> key went in 1.0.0.</p>
 <h2 id="logging">Logging<a class="headerlink" href="#logging" title="Permanent link">&para;</a></h2>
 <p>Every review logs <code>managed_agent_tool_reviewed</code> with the tool, event id,
 session id, the server's permission, the verdict and the last check, and

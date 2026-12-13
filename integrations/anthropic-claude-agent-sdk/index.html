@@ -7518,11 +7518,12 @@ as they were. On every call:</p>
    the adapter was checked against. Wrapping an SDK object on any other
    version emits a <code>UserWarning</code> but still wraps.</li>
 </ol>
-<p><code>AnthropicClaudeAgentSDKAdapter(managed_audit=..., auto_memory_policy=...)</code>
-accepted two settings that nothing ever read: no Managed Agents request
-passes through this adapter, and it wraps no memory access. Setting either
-now emits a <code>FutureWarning</code>; both go in v1.0.0. For Claude Managed Agents
-sessions, see <a href="../managed-agents/">the Managed Agents approval gate</a>.</p>
+<p><code>AnthropicClaudeAgentSDKAdapter</code> took two settings, <code>managed_audit</code> and
+<code>auto_memory_policy</code>, that nothing ever read: no Managed Agents request
+passes through this adapter, and it wraps no memory access. They warned
+from 0.10.25, and 1.0.0 removed them; passing either is now a <code>TypeError</code>.
+For Claude Managed Agents sessions, see
+<a href="../managed-agents/">the Managed Agents approval gate</a>.</p>
 <h2 id="honest-scope">Honest scope<a class="headerlink" href="#honest-scope" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Each argument is checked against the type the SDK advertises and hands

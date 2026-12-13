@@ -8164,7 +8164,7 @@ def read_file(filename: str) -&gt; str:
 def run_code(code: str) -&gt; str:
     exec(code)
     return "executed"</p>
-<p>@Airlock(config=AirlockConfig(strict_mode=True))
+<p>@Airlock(config=AirlockConfig(unknown_args=UnknownArgsMode.BLOCK))
 def delete_record(id: int) -&gt; bool:
     ...</p>
 </details>

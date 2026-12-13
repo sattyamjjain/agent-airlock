@@ -4067,10 +4067,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#deprecated-at-the-root" class="md-nav__link">
+  <a href="#removed-from-the-root" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Deprecated at the root
+        Removed from the root
       
     </span>
   </a>
@@ -5029,17 +5029,6 @@
     <span class="md-ellipsis">
       
         agent_airlock.streaming
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#agent_airlocktesting" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        agent_airlock.testing
       
     </span>
   </a>
@@ -8371,10 +8360,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#deprecated-at-the-root" class="md-nav__link">
+  <a href="#removed-from-the-root" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Deprecated at the root
+        Removed from the root
       
     </span>
   </a>
@@ -9340,17 +9329,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#agent_airlocktesting" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        agent_airlock.testing
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#agent_airlocktool_arg_sink_guard" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9459,7 +9437,7 @@ edit by hand: change the data, then run `python3 scripts/gen_public_api.py --wri
 <p>Every name the <code>agent_airlock</code> package root exports, with its status and the first
 release whose <code>agent_airlock.__all__</code> listed it (for the few the root defines without
 listing them, the first release that defined them). The statuses decide what the
-<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md">semantic-versioning promise</a> covers once it takes effect at 1.0.0:</p>
+<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md">semantic-versioning promise</a> covers; it applies from 1.0.0:</p>
 <table>
 <thead>
 <tr>
@@ -9478,7 +9456,7 @@ listing them, the first release that defined them). The statuses decide what the
 </tr>
 <tr>
 <td>internal</td>
-<td>An implementation detail that leaked into the root. It is out of <code>__all__</code>. Reading it from the root still works but raises a <code>FutureWarning</code> naming the import path to use, and it leaves the root no earlier than the release shown below.</td>
+<td>An implementation detail that leaked into the root. It is out of <code>__all__</code>. Reading it from the root still works but raises a <code>FutureWarning</code> naming the import path to use, until the release that removes it. None is listed now: 1.0.0 removed the names 0.18.0 deprecated (see <a href="#removed-from-the-root">Removed from the root</a>).</td>
 </tr>
 </tbody>
 </table>
@@ -9486,9 +9464,9 @@ listing them, the first release that defined them). The statuses decide what the
 <code>AirlockConfig.credential_scopes</code>) is provisional with its type. Names with a leading
 underscore carry no promise, and neither does a submodule's name unless the
 <a href="#submodules">Submodules</a> table lists it.</p>
-<p>516 names: 132 stable, 358 provisional, 26 internal. 486 of them are in <code>__all__</code>.</p>
-<h2 id="deprecated-at-the-root">Deprecated at the root<a class="headerlink" href="#deprecated-at-the-root" title="Permanent link">&para;</a></h2>
-<p>Each still resolves from the root through the package's <code>__getattr__</code>, with a <code>FutureWarning</code>. Import it from the path shown instead.</p>
+<p>490 names: 132 stable, 358 provisional, 0 internal. 486 of them are in <code>__all__</code>.</p>
+<h2 id="removed-from-the-root">Removed from the root<a class="headerlink" href="#removed-from-the-root" title="Permanent link">&para;</a></h2>
+<p>Reading one of these from the root raises <code>AttributeError</code> (<code>ImportError</code> for <code>from agent_airlock import ...</code>). Import it from the path shown instead.</p>
 <table>
 <thead>
 <tr>
@@ -9496,7 +9474,7 @@ underscore carry no promise, and neither does a submodule's name unless the
 <th>What it is</th>
 <th>Import it from</th>
 <th>Deprecated</th>
-<th>Leaves the root</th>
+<th>Removed from the root</th>
 </tr>
 </thead>
 <tbody>
@@ -9579,8 +9557,8 @@ underscore carry no promise, and neither does a submodule's name unless the
 </tr>
 <tr>
 <td><code>mode_from_strict_bool</code></td>
-<td>converts the deprecated <code>strict_mode</code> flag</td>
-<td><code>from agent_airlock.unknown_args import mode_from_strict_bool</code></td>
+<td>converted the <code>strict_mode</code> flag, which 1.0.0 removed</td>
+<td>nowhere: 1.0.0 removed it from the package</td>
 <td>0.18.0</td>
 <td>1.0.0</td>
 </tr>
@@ -9974,12 +9952,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 </thead>
 <tbody>
 <tr>
-<td><code>capabilities_to_list</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
 <td><code>Capability</code></td>
 <td>enum</td>
 <td>stable</td>
@@ -9995,12 +9967,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td><code>CapabilityPolicy</code></td>
 <td>class</td>
 <td>stable</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>get_required_capabilities</code></td>
-<td>function</td>
-<td>internal</td>
 <td>0.4.0</td>
 </tr>
 <tr>
@@ -10194,33 +10160,9 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td>0.1.5</td>
 </tr>
 <tr>
-<td><code>ContextExtractor</code></td>
-<td>class</td>
-<td>internal</td>
-<td>0.1.5</td>
-</tr>
-<tr>
-<td><code>create_context_from_args</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.1.5</td>
-</tr>
-<tr>
 <td><code>get_current_context</code></td>
 <td>function</td>
 <td>stable</td>
-<td>0.1.5</td>
-</tr>
-<tr>
-<td><code>reset_context</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.1.5</td>
-</tr>
-<tr>
-<td><code>set_current_context</code></td>
-<td>function</td>
-<td>internal</td>
 <td>0.1.5</td>
 </tr>
 </tbody>
@@ -10258,12 +10200,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td><code>get_conversation_tracker</code></td>
 <td>function</td>
 <td>provisional</td>
-<td>0.1.5</td>
-</tr>
-<tr>
-<td><code>reset_conversation_tracker</code></td>
-<td>function</td>
-<td>internal</td>
 <td>0.1.5</td>
 </tr>
 <tr>
@@ -10543,12 +10479,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td>0.4.0</td>
 </tr>
 <tr>
-<td><code>is_path_within_roots</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
 <td><code>open_contained</code></td>
 <td>function</td>
 <td>stable</td>
@@ -10653,12 +10583,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td>0.8.77</td>
 </tr>
 <tr>
-<td><code>bind_ledger</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.8.77</td>
-</tr>
-<tr>
 <td><code>current_ledger</code></td>
 <td>function</td>
 <td>provisional</td>
@@ -10706,12 +10630,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td>provisional</td>
 <td>0.8.77</td>
 </tr>
-<tr>
-<td><code>reset_ledger</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.8.77</td>
-</tr>
 </tbody>
 </table>
 <h3 id="agent_airlockhoneypot"><code>agent_airlock.honeypot</code><a class="headerlink" href="#agent_airlockhoneypot" title="Permanent link">&para;</a></h3>
@@ -10729,18 +10647,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td><code>BlockStrategy</code></td>
 <td>enum</td>
 <td>stable</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>create_honeypot_response</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>create_honeypot_response_async</code></td>
-<td>function</td>
-<td>internal</td>
 <td>0.4.0</td>
 </tr>
 <tr>
@@ -10765,18 +10671,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td><code>MONITORING_CONFIG</code></td>
 <td>constant</td>
 <td>stable</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>should_soft_block</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>should_use_honeypot</code></td>
-<td>function</td>
-<td>internal</td>
 <td>0.4.0</td>
 </tr>
 <tr>
@@ -13664,83 +13558,10 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td>0.1.5</td>
 </tr>
 <tr>
-<td><code>is_async_generator_function</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.1.5</td>
-</tr>
-<tr>
-<td><code>is_generator_function</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.1.5</td>
-</tr>
-<tr>
 <td><code>StreamingAirlock</code></td>
 <td>class</td>
 <td>stable</td>
 <td>0.1.5</td>
-</tr>
-<tr>
-<td><code>StreamingState</code></td>
-<td>class</td>
-<td>internal</td>
-<td>0.1.5</td>
-</tr>
-</tbody>
-</table>
-<h3 id="agent_airlocktesting"><code>agent_airlock.testing</code><a class="headerlink" href="#agent_airlocktesting" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Name</th>
-<th>Kind</th>
-<th>Status</th>
-<th>Since</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>reset_all</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>reset_audit_logger</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>reset_circuit_breakers</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>reset_cost_tracker</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>reset_network_interceptors</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>reset_observability</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
-<td><code>reset_sandbox_pool</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
 </tr>
 </tbody>
 </table>
@@ -13891,12 +13712,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 <td>0.4.0</td>
 </tr>
 <tr>
-<td><code>mode_from_strict_bool</code></td>
-<td>function</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
-<tr>
 <td><code>PRODUCTION_MODE</code></td>
 <td>constant</td>
 <td>stable</td>
@@ -13927,12 +13742,6 @@ underscore carry no promise, and neither does a submodule's name unless the
 </tr>
 </thead>
 <tbody>
-<tr>
-<td><code>FRAMEWORK_DECORATORS</code></td>
-<td>constant</td>
-<td>internal</td>
-<td>0.4.0</td>
-</tr>
 <tr>
 <td><code>get_supported_frameworks</code></td>
 <td>function</td>

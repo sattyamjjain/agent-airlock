@@ -4055,6 +4055,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#removed-in-100" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed in 1.0.0
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -7704,6 +7715,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#removed-in-100" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removed in 1.0.0
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -7884,7 +7906,7 @@
   </span>
 
 <a href="#agent_airlock.config.AirlockConfig" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">AirlockConfig</span><span class="p">(</span><span class="n">unknown_args</span><span class="p">:</span> <span class="n">UnknownArgsMode</span> <span class="o">=</span> <span class="n">UnknownArgsMode</span><span class="o">.</span><span class="n">STRIP_AND_LOG</span><span class="p">,</span> <span class="n">strict_mode</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">_strict_mode_explicitly_set</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">max_output_tokens</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">5000</span><span class="p">,</span> <span class="n">max_output_chars</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">20000</span><span class="p">,</span> <span class="n">mask_pii</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">mask_secrets</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">sanitize_output</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">enable_audit_log</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">audit_log_path</span><span class="p">:</span> <span class="n">Path</span> <span class="o">=</span> <span class="p">(</span><span class="k">lambda</span><span class="p">:</span> <span class="n">_DEFAULT_AUDIT_LOG_PATH</span><span class="p">)(),</span> <span class="n">audit_otel_enabled</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">audit_otel_endpoint</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">audit_include_args_hash</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">e2b_api_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">sandbox_timeout</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">60</span><span class="p">,</span> <span class="n">sandbox_pool_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span> <span class="n">on_validation_error</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="n">ValidationError</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">on_blocked</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">on_rate_limit</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">filesystem_policy</span><span class="p">:</span> <span class="n">FilesystemPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">network_policy</span><span class="p">:</span> <span class="n">NetworkPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">honeypot_config</span><span class="p">:</span> <span class="n">HoneypotConfig</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">capability_policy</span><span class="p">:</span> <span class="n">CapabilityPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">endpoint_policies</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">EndpointPolicy</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">anomaly_config</span><span class="p">:</span> <span class="n">AnomalyDetectorConfig</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">pii_locales</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(),</span> <span class="n">decision_log</span><span class="p">:</span> <span class="n">DecisionLog</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">output_trust_guard</span><span class="p">:</span> <span class="n">ToolOutputTrustGuard</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">output_policy</span><span class="p">:</span> <span class="n">OutputPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">audit_max_bytes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">audit_backup_count</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">5</span><span class="p">,</span> <span class="n">audit_retention_days</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">strip_hidden_html</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">require_done_receipt</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">withhold_unmaskable_output</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">credential_scopes</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CredentialScope</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">expected_token_audience</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">token_audience_mode</span><span class="p">:</span> <span class="n">CheckMode</span> <span class="o">=</span> <span class="s1">'warn'</span><span class="p">,</span> <span class="n">startup_hook_check</span><span class="p">:</span> <span class="n">CheckMode</span> <span class="o">=</span> <span class="s1">'warn'</span><span class="p">,</span> <span class="n">startup_hook_allowlist</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">known_secrets</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">known_secret_env</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">telemetry</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'off'</span><span class="p">,</span> <span class="s1">'otel'</span><span class="p">]</span> <span class="o">=</span> <span class="s1">'off'</span><span class="p">)</span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">AirlockConfig</span><span class="p">(</span><span class="n">unknown_args</span><span class="p">:</span> <span class="n">UnknownArgsMode</span> <span class="o">=</span> <span class="n">UnknownArgsMode</span><span class="o">.</span><span class="n">STRIP_AND_LOG</span><span class="p">,</span> <span class="n">max_output_chars</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">20000</span><span class="p">,</span> <span class="n">mask_pii</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">mask_secrets</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">sanitize_output</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">enable_audit_log</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span> <span class="n">audit_log_path</span><span class="p">:</span> <span class="n">Path</span> <span class="o">=</span> <span class="p">(</span><span class="k">lambda</span><span class="p">:</span> <span class="n">_DEFAULT_AUDIT_LOG_PATH</span><span class="p">)(),</span> <span class="n">e2b_api_key</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">sandbox_timeout</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">60</span><span class="p">,</span> <span class="n">sandbox_pool_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">2</span><span class="p">,</span> <span class="n">on_validation_error</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="n">ValidationError</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">on_blocked</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">on_rate_limit</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">],</span> <span class="kc">None</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">filesystem_policy</span><span class="p">:</span> <span class="n">FilesystemPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">network_policy</span><span class="p">:</span> <span class="n">NetworkPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">honeypot_config</span><span class="p">:</span> <span class="n">HoneypotConfig</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">capability_policy</span><span class="p">:</span> <span class="n">CapabilityPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">endpoint_policies</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">EndpointPolicy</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">pii_locales</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(),</span> <span class="n">decision_log</span><span class="p">:</span> <span class="n">DecisionLog</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">output_trust_guard</span><span class="p">:</span> <span class="n">ToolOutputTrustGuard</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">output_policy</span><span class="p">:</span> <span class="n">OutputPolicy</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">audit_max_bytes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">audit_backup_count</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">5</span><span class="p">,</span> <span class="n">audit_retention_days</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">strip_hidden_html</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">withhold_unmaskable_output</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span> <span class="n">credential_scopes</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">CredentialScope</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">expected_token_audience</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span> <span class="n">token_audience_mode</span><span class="p">:</span> <span class="n">CheckMode</span> <span class="o">=</span> <span class="s1">'warn'</span><span class="p">,</span> <span class="n">startup_hook_check</span><span class="p">:</span> <span class="n">CheckMode</span> <span class="o">=</span> <span class="s1">'warn'</span><span class="p">,</span> <span class="n">startup_hook_allowlist</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(),</span> <span class="n">known_secrets</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">known_secret_env</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span> <span class="n">telemetry</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s1">'off'</span><span class="p">,</span> <span class="s1">'otel'</span><span class="p">]</span> <span class="o">=</span> <span class="s1">'off'</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -7915,30 +7937,6 @@
 - BLOCK: Reject the call with an error (production recommended)
 - STRIP_AND_LOG: Strip unknown args and emit audit event
 - STRIP_SILENT: Strip silently (dangerous, dev only)</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td><code><span title="agent_airlock.config.AirlockConfig.strict_mode">strict_mode</span></code></td>
-            <td>
-                  <code><span title="bool">bool</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>DEPRECATED (will be removed in v1.0.0). Use unknown_args instead.
-If True, maps to BLOCK. If False, maps to STRIP_AND_LOG.</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td><code><span title="agent_airlock.config.AirlockConfig.max_output_tokens">max_output_tokens</span></code></td>
-            <td>
-                  <code><span title="int">int</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Deprecated, removal in v1.0.0: never applied, since nothing
-counts tokens in tool output, and setting it warns. Use max_output_chars.</p>
               </div>
             </td>
           </tr>
@@ -8007,41 +8005,6 @@ list, tuple or set result is masked but not truncated. 0 = unlimited.</p>
               <div class="doc-md-description">
                 <p>Path to audit log file. Defaults to <code>airlock_audit.json</code> in the
 working directory, or to <code>AIRLOCK_AUDIT_LOG_PATH</code> when that is set.</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td><code><span title="agent_airlock.config.AirlockConfig.audit_otel_enabled">audit_otel_enabled</span></code></td>
-            <td>
-                  <code><span title="bool">bool</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Deprecated, removal in v1.0.0: never applied, since nothing
-exports audit events from it, and setting it warns. Build an
-<code>OTelAuditExporter</code> (<code>audit_otel</code>) instead.</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td><code><span title="agent_airlock.config.AirlockConfig.audit_otel_endpoint">audit_otel_endpoint</span></code></td>
-            <td>
-                  <code><span title="str">str</span> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Deprecated, like audit_otel_enabled.</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td><code><span title="agent_airlock.config.AirlockConfig.audit_include_args_hash">audit_include_args_hash</span></code></td>
-            <td>
-                  <code><span title="bool">bool</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Deprecated, like audit_otel_enabled.</p>
               </div>
             </td>
           </tr>
@@ -8314,14 +8277,10 @@ needs the <code>[otel]</code> extra, and raises at decoration time without it).<
 <td><code>STRIP_AND_LOG</code></td>
 <td>Arguments the function does not declare: <code>BLOCK</code> rejects the call, <code>STRIP_AND_LOG</code> drops them and logs a warning, <code>STRIP_SILENT</code> drops them without one</td>
 </tr>
-<tr>
-<td><code>strict_mode</code></td>
-<td><code>bool</code></td>
-<td><code>False</code></td>
-<td>Deprecated; emits a <code>DeprecationWarning</code>. <code>True</code> maps to <code>unknown_args=BLOCK</code></td>
-</tr>
 </tbody>
 </table>
+<p>1.0.0 removed <code>strict_mode</code>: use <code>unknown_args=UnknownArgsMode.BLOCK</code> where you had
+<code>strict_mode=True</code>, and the default (<code>STRIP_AND_LOG</code>) where you had <code>strict_mode=False</code>.</p>
 <h4 id="output-sanitization">Output Sanitization<a class="headerlink" href="#output-sanitization" title="Permanent link">&para;</a></h4>
 <table>
 <thead>
@@ -8386,12 +8345,6 @@ needs the <code>[otel]</code> extra, and raises at decoration time without it).<
 <td><code>int</code></td>
 <td><code>20000</code></td>
 <td>Truncate string results at this many characters; <code>0</code> means no limit</td>
-</tr>
-<tr>
-<td><code>max_output_tokens</code></td>
-<td><code>int</code></td>
-<td><code>5000</code></td>
-<td>Deprecated, removal in v1.0.0: nothing has ever truncated on it (it is read from <code>AIRLOCK_MAX_OUTPUT_TOKENS</code> too); any other value warns</td>
 </tr>
 </tbody>
 </table>
@@ -8586,14 +8539,45 @@ or for picking individual types.</p>
 <p>A mode outside <code>off</code> / <code>warn</code> / <code>deny</code>, an audience that is not a resource URI and an
 allowlist entry that is not a file name and a SHA-256 digest each raise <code>ValueError</code> when
 the config is built. See <a href="../../guide/token-audience-and-startup-hooks/">Token audience and startup hooks</a>.</p>
-<p><code>audit_otel_enabled</code>, <code>audit_otel_endpoint</code>, <code>audit_include_args_hash</code>, <code>anomaly_config</code> and
-<code>require_done_receipt</code> are accepted and stored, but nothing has ever read them. They are
-deprecated for removal in v1.0.0, and setting one to anything but its default emits a
-<code>FutureWarning</code>, shown by default, naming what to use instead: <code>OTelAuditExporter</code> for the
-audit settings, an <code>AnomalyDetector</code> for <code>anomaly_config</code>, and <code>DoneReceiptGuard</code> (or the
-<code>no_false_success_defaults</code> preset) for <code>require_done_receipt</code>. Until 0.10.19 they were
-stored without a word, although <code>require_done_receipt</code>'s comment said it switched on a
-fail-closed guard.</p>
+<h4 id="removed-in-100">Removed in 1.0.0<a class="headerlink" href="#removed-in-100" title="Permanent link">&para;</a></h4>
+<p><code>max_output_tokens</code>, <code>audit_otel_enabled</code>, <code>audit_otel_endpoint</code>, <code>audit_include_args_hash</code>,
+<code>anomaly_config</code> and <code>require_done_receipt</code> were stored, but nothing ever read them. They
+warned from 0.10.20 and 1.0.0 removed them, with <code>strict_mode</code>. The constructor rejects
+each like any unknown argument (<code>TypeError</code>), and an <code>airlock.toml</code> that still names one
+(or an <code>[airlock.anomaly]</code> table) fails to load with a <code>ValueError</code> naming the key and
+what to use instead:</p>
+<table>
+<thead>
+<tr>
+<th>Removed</th>
+<th>Use instead</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>strict_mode</code></td>
+<td><code>unknown_args</code> (<code>"block"</code> for <code>true</code>, <code>"strip_and_log"</code> for <code>false</code>)</td>
+</tr>
+<tr>
+<td><code>max_output_tokens</code></td>
+<td><code>max_output_chars</code></td>
+</tr>
+<tr>
+<td><code>audit_otel_enabled</code>, <code>audit_otel_endpoint</code>, <code>audit_include_args_hash</code></td>
+<td>an <code>OTelAuditExporter</code> you hand each record (<code>agent_airlock.audit_otel</code>)</td>
+</tr>
+<tr>
+<td><code>anomaly_config</code>, <code>[airlock.anomaly]</code></td>
+<td>an <code>AnomalyDetector</code> you build yourself (<code>agent_airlock.anomaly</code>)</td>
+</tr>
+<tr>
+<td><code>require_done_receipt</code></td>
+<td><code>DoneReceiptGuard</code>, or the <code>no_false_success_defaults</code> preset, where the agent claims it is done</td>
+</tr>
+</tbody>
+</table>
+<p>A setting that stops being applied is listed in <code>config._NOT_APPLIED</code> and warns with a
+<code>FutureWarning</code> when set; none is listed now.</p>
 <h3 id="example">Example<a class="headerlink" href="#example" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">AirlockConfig</span><span class="p">,</span> <span class="n">UnknownArgsMode</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
@@ -8761,10 +8745,10 @@ standalone sanitizer with a <code>mask_config</code> mapping. A type left out of
 </tbody>
 </table>
 <h2 id="environment-variables">Environment Variables<a class="headerlink" href="#environment-variables" title="Permanent link">&para;</a></h2>
-<p>Only these are read. They are read when an <code>AirlockConfig</code> is built, and the first three
-override the constructor and the TOML file. <code>@Airlock()</code> with no <code>config</code> uses
-<code>DEFAULT_CONFIG</code>, which is built when <code>agent_airlock</code> is imported, so set them before the
-import.</p>
+<p>Only these are read. They are read when an <code>AirlockConfig</code> is built, and
+<code>AIRLOCK_UNKNOWN_ARGS</code> overrides the constructor and the TOML file. <code>@Airlock()</code> with no
+<code>config</code> uses <code>DEFAULT_CONFIG</code>, which is built when <code>agent_airlock</code> is imported, so set them
+before the import.</p>
 <table>
 <thead>
 <tr>
@@ -8778,14 +8762,6 @@ import.</p>
 <td><code>unknown_args</code> (<code>block</code>, <code>strip_and_log</code> or <code>strip_silent</code>)</td>
 </tr>
 <tr>
-<td><code>AIRLOCK_MAX_OUTPUT_TOKENS</code></td>
-<td><code>max_output_tokens</code> (deprecated, never applied)</td>
-</tr>
-<tr>
-<td><code>AIRLOCK_STRICT_MODE</code></td>
-<td><code>strict_mode</code> (deprecated; <code>true</code> maps to <code>block</code>, any other value to <code>strip_and_log</code>)</td>
-</tr>
-<tr>
 <td><code>E2B_API_KEY</code></td>
 <td><code>e2b_api_key</code>, when it is not set in code or TOML</td>
 </tr>
@@ -8795,6 +8771,12 @@ import.</p>
 </tr>
 </tbody>
 </table>
+<p>1.0.0 removed <code>AIRLOCK_STRICT_MODE</code> and <code>AIRLOCK_MAX_OUTPUT_TOKENS</code>. <code>AIRLOCK_STRICT_MODE</code>
+still set makes building an <code>AirlockConfig</code> raise <code>ValueError</code> (and so importing
+<code>agent_airlock</code>, which builds <code>DEFAULT_CONFIG</code>): read as unset, <code>AIRLOCK_STRICT_MODE=true</code>
+would have turned refusing ghost arguments into stripping them without a word. Unset it, and
+set <code>AIRLOCK_UNKNOWN_ARGS=block</code> where it was <code>true</code>. <code>AIRLOCK_MAX_OUTPUT_TOKENS</code> never
+changed anything, so one still set is ignored with a <code>UserWarning</code>.</p>
 <h2 id="configuration-file">Configuration File<a class="headerlink" href="#configuration-file" title="Permanent link">&para;</a></h2>
 <p>Nothing loads <code>airlock.toml</code> automatically. Load it with
 <code>AirlockConfig.from_toml("airlock.toml")</code>, or <code>AirlockConfig.from_toml_if_exists()</code>, which

@@ -7604,7 +7604,8 @@ for the API). agent-airlock never sets a global provider.</p>
   <code>AirlockConfig(telemetry="otel")</code>, which is <code>"off"</code> by default.</li>
 <li><strong>The audit exporter</strong> (<code>OTelAuditExporter</code> in <code>agent_airlock.audit_otel</code>), which you
   construct and call yourself with an <code>EnhancedAuditRecord</code> (<code>create_enhanced_record</code>).
-  <code>audit_otel_enabled</code> is deprecated because nothing ever applied it.</li>
+  <code>AirlockConfig</code> had an <code>audit_otel_enabled</code> setting that nothing ever applied; 1.0.0
+  removed it.</li>
 <li><strong>The observability provider</strong> (<code>OpenTelemetryProvider</code> in <code>agent_airlock.observability</code>,
   used through <code>configure()</code> and <code>observe()</code>), which starts a span for a block of your own
   code.</li>

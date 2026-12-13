@@ -7587,9 +7587,10 @@ starting the hook process (<a href="../doors/hooks/#latency">hooks</a>).</p>
 life (<a href="https://github.com/sattyamjjain/agent-airlock/blob/main/RELEASES.md">releases and support</a>).</p>
 <h2 id="how-are-releases-supported">How are releases supported?<a class="headerlink" href="#how-are-releases-supported" title="Permanent link">&para;</a></h2>
 <p>The current minor line gets every fix; the previous one gets critical and high-severity
-security fixes for 90 days after the next minor ships. agent-airlock is pre-1.0: a minor
-release may change public API after a deprecation (a <code>FutureWarning</code> for at least two
-minor releases). Semantic versioning starts at 1.0.</p>
+security fixes for 90 days after the next minor ships. agent-airlock follows semantic
+versioning from 1.0.0: a stable name changes only in a major release, after a minor
+release deprecated it (a <code>FutureWarning</code>), and a provisional one may change in a minor
+release after a deprecation of at least two minor releases.</p>
 <h2 id="how-do-i-report-a-vulnerability-and-how-fast-is-the-answer">How do I report a vulnerability, and how fast is the answer?<a class="headerlink" href="#how-do-i-report-a-vulnerability-and-how-fast-is-the-answer" title="Permanent link">&para;</a></h2>
 <p>Privately, through GitHub's security advisories (<a href="../SECURITY/">security policy</a>). A
 report is acknowledged within 3 business days and triaged within 7 days, and a critical or

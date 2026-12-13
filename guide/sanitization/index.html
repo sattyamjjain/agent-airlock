@@ -8054,9 +8054,8 @@ masked but not truncated; see above):</p>
 <a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">max_output_chars</span><span class="o">=</span><span class="mi">10000</span><span class="p">,</span>  <span class="c1"># Character limit (default 20000; 0 = no limit)</span>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">)</span>
 </code></pre></div>
-<p><code>max_output_chars</code> is the only limit applied. <code>AirlockConfig</code> also has a
-<code>max_output_tokens</code> field, deprecated because nothing has ever truncated on it; setting it
-warns.</p>
+<p><code>max_output_chars</code> is the only limit applied. <code>AirlockConfig</code> had a <code>max_output_tokens</code>
+field that nothing ever truncated on; 1.0.0 removed it.</p>
 <p>When truncated, a notice is appended, inside the limit:
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>[OUTPUT TRUNCATED: Showing 10,000 of 15,000 characters]
 </code></pre></div></p>
