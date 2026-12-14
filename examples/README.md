@@ -80,6 +80,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`dspy_integration.py`](dspy_integration.py) | DSPy | `AirlockDSPyTools`, `DummyLM` (no API key), refused call |
 | [`agno_integration.py`](agno_integration.py) | Agno | `AirlockAgnoHook`, `ScriptedModel` (no API key), refused call |
 | [`microsoft_agent_framework_integration.py`](microsoft_agent_framework_integration.py) | Microsoft Agent Framework | `AirlockFunctionMiddleware`, scripted client (no API key), refused call |
+| [`claude_agent_sdk_integration.py`](claude_agent_sdk_integration.py) | Claude Agent SDK | `wrap_tools`, `create_sdk_mcp_server` (no API key), PII masking, refused calls |
 
 ## Common Patterns
 
