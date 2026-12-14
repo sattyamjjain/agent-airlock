@@ -93,6 +93,21 @@ Honest scope
   the packument lists names a source outside the registry, the range's status is unknown
   and follows ``unknown_release_age`` too. PyPI dependencies are not read: PyPI refuses an
   upload whose ``Requires-Dist`` names a URL.
+- Since 1.2.0 (``check_dependencies_for_malware``, MAL-2026-21803) each registry dependency
+  of that manifest meets the whole-package list whatever its spec (an alias or tarball by
+  the package it names; a git, path or off-registry spec is the non-registry check's), and each one pinned to an exact
+  version (read with semver's loose-mode pattern, as npm reads it: ``=1.2.3``, ``v 1.2.3``,
+  ``01.2.3``, ``1.2.34.5`` as ``1.2.3-4.5``, the build dropped; an ``npm:`` alias pinning
+  one; a registry tarball URL) the pair list and then ``malware_lookup``, right after the
+  named versions' own malware answers and before their advisories, any unknown status, the
+  non-registry dependency check and the age check. npm installs a platform binary through
+  ``optionalDependencies``: @ttsc/graph 0.39.8 pins @ttsc/graph-darwin-arm64 0.39.8, which
+  OSV lists while the parent stays clean. A hit is ``DENY_KNOWN_MALICIOUS_DEPENDENCY``. At
+  most ``_MAX_DEPENDENCY_MALWARE_ASKS`` (64) pins are asked per call, the shipped OSV lookup
+  up to 16 at once within a 2.5 s budget; the rest, a pin the lookup cannot answer in time
+  and (with ``registry_release_time_lookup()``) a manifest that could not be read follow
+  ``unknown_malware_status``. A range is not resolved and not asked, and a dependency's own
+  dependencies are not read.
 - The fixture is a point-in-time snapshot. Operators must regenerate
   on new confirmed blast-list extensions; Sunday review surfaces
   this as a checklist item.
@@ -167,9 +182,15 @@ Primary sources
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import enum
+import functools
 import json
+import os
+import queue
 import re
+import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -186,9 +207,11 @@ from .malware_lookup import (
     AdvisoryLookup,
     MalwareLookup,
     severity_level,
+    shares_osv_answers,
 )
 from .release_age import (
     DOCUMENT_TOO_LARGE,
+    RegistryLookup,
     RegistryRelease,
     ReleaseTimeLookup,
     ReleaseTimeUnavailableError,
@@ -199,6 +222,10 @@ logger = structlog.get_logger("agent-airlock.mcp_spec.oidc_publish_window_guard"
 # Whether this process has logged that a guard for a registry install has no release-age
 # check (0.10.37): once, not once per guard.
 _release_age_off_warned = False
+
+# Whether this process has logged that the pinned-dependency malware check cannot read a
+# manifest (1.2.0): once, not once per guard.
+_dependency_malware_off_warned = False
 
 #: Days after its ``as_of`` date that the malware snapshot a guard names counts as old
 #: (0.21.0). Past it, a guard whose live malware lookup is off or could not answer logs
@@ -224,6 +251,11 @@ _NPM_TARBALL_PATH_RE = re.compile(
 
 #: The npm registry and the Yarn alias that serves the same tarballs at the same paths.
 _NPM_REGISTRY_HOSTS: frozenset[str] = frozenset({"registry.npmjs.org", "registry.yarnpkg.com"})
+
+#: Hosts whose tarball URLs a dependency's pin is read from (1.2.0): the registry also
+#: serves them from registry.npmjs.com. Only for asking about a pin, which can add a refusal;
+#: _NPM_REGISTRY_HOSTS, which decides what counts as a source outside the registry, stays.
+_NPM_TARBALL_HOSTS: frozenset[str] = _NPM_REGISTRY_HOSTS | {"registry.npmjs.com"}
 
 _PEP503_SEPARATORS_RE = re.compile(r"[-_.]+")
 _RELEASE_RE = re.compile(r"\d+(?:\.\d+)*")
@@ -335,6 +367,289 @@ _VERSION_LIKE_RE = re.compile(
     r"[\^~<>=*].*|[vV]?[0-9]+(?:\.(?:[0-9]+|[xX*]))*(?:[-+].*)?", re.ASCII
 )
 
+#: The characters JavaScript's ``\\s`` and ``String.prototype.trim`` read as space, which npm
+#: drops around a version and semver's loose mode allows before it (1.2.0).
+_JS_SPACE = (
+    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+    "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+)
+
+#: semver's MAX_LENGTH: npm reads a longer spec as a tag, never a version (1.2.0).
+_MAX_PIN_LENGTH = 256
+
+#: The main version of an npm pin as semver's loose mode reads it (1.2.0): any run of ``v``,
+#: ``=`` and JavaScript space, then three numbers. Each run is taken whole: nothing after it
+#: can start with what it reads, so this never backtracks.
+_PIN_HEAD = re.compile("[v=" + _JS_SPACE + "]*([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+
+#: What follows the main version: a prerelease, then a build. Loose mode's identifier
+#: (``\d+`` or ``\d*[A-Za-z-][0-9A-Za-z-]*``) is any run of ``[0-9A-Za-z-]``, so each part is
+#: one run between separators the class excludes: linear.
+_PIN_ID = "[0-9A-Za-z-]+"
+_PIN_TAIL = re.compile(f"(?:({_PIN_ID}(?:\\.{_PIN_ID})*))?(?:\\+{_PIN_ID}(?:\\.{_PIN_ID})*)?")
+
+#: JavaScript's Number.MAX_SAFE_INTEGER: semver refuses a larger major, minor or patch, and
+#: keeps a larger numeric prerelease identifier as written.
+_MAX_SAFE_INTEGER = 2**53 - 1
+
+
+def _exact_pin(spec: object) -> str | None:
+    """The version an npm dependency spec pins exactly, as npm writes it, or None for a
+    range, tag or anything else (1.2.0). ``=0.39.8``, ``v 0.39.8`` and ``00.39.8`` read as
+    ``0.39.8``, ``0.39.8-01`` as ``0.39.8-1``, ``1.2.34.5`` as ``1.2.3-4.5``; build metadata
+    is dropped, since npm installs the version it decorates and OSV lists versions without it.
+
+    Semver's loose regex backtracks: its patch digits may also start a prerelease with no
+    ``-`` before it, and a lone ``-`` is a prerelease. Run as one regex that costs quadratic
+    time on a spec that fails, so the tries it makes are made here in its order, each a linear
+    match: the whole patch with the ``-`` read as the separator, then as part of the
+    prerelease, then the patch less its last digit. A shorter patch reads the same as that
+    last try (the digits it gives up join the first identifier), so none is needed."""
+    if not isinstance(spec, str):
+        return None
+    text = spec.strip(_JS_SPACE)
+    if len(text) > _MAX_PIN_LENGTH:
+        return None  # npm reads it as a tag
+    head = _PIN_HEAD.match(text)
+    if head is None:
+        return None
+    major, minor, patch = head.group(1, 2, 3)
+    rest = text[head.end() :]
+    tries: list[tuple[str, str, bool]] = []
+    if rest.startswith("-"):
+        tries.append((patch, rest[1:], True))  # a "-" that is read must have a prerelease
+    tries.append((patch, rest, False))
+    if len(patch) > 1:
+        tries.append((patch[:-1], patch[-1] + rest, False))
+    for main_patch, tail, needs_prerelease in tries:
+        found = _PIN_TAIL.fullmatch(tail)
+        if found is not None and (found.group(1) is not None or not needs_prerelease):
+            return _pin_version((major, minor, main_patch), found.group(1))
+    return None
+
+
+def _pin_version(main: tuple[str, str, str], prerelease: str | None) -> str | None:
+    """A pin's version as npm writes it: numbers without leading zeros, none past
+    ``_MAX_SAFE_INTEGER``, and a numeric prerelease identifier as a number below it."""
+    numbers = [int(part) for part in main]  # at most 256 digits: far under int()'s limit
+    if any(number > _MAX_SAFE_INTEGER for number in numbers):
+        return None
+    version = ".".join(str(number) for number in numbers)
+    if prerelease:
+        version += "-" + ".".join(
+            str(int(part)) if part.isdigit() and int(part) < _MAX_SAFE_INTEGER else part
+            for part in prerelease.split(".")
+        )
+    return version
+
+
+def _registry_tarball(spec: str) -> tuple[str, str | None] | None:
+    """``(package, version)`` a registry tarball URL installs (1.2.0), the version None when
+    its file name does not spell one; None when ``spec`` is no such URL. Read as a URL
+    parser reads a special scheme (any run of ``/`` and ``\\`` after ``https:``), on
+    ``_NPM_TARBALL_HOSTS``, with the path matched as
+    :meth:`OIDCPublishWindowGuard._inspect_tarball_url` matches it; the version is read only
+    from a file name the registry serves, ``<basename>-<version>.tgz``."""
+    text = spec.strip()
+    scheme, colon, rest = text.partition(":")
+    if not colon or scheme.lower() not in ("http", "https"):
+        return None
+    # A URL parser reads any run of / and \ after a special scheme as the one "//"
+    # (https:registry.npmjs.org/..., https:\\registry.npmjs.org\..., https:///...).
+    authority = rest.lstrip("/\\")  # never a backslash inside an f-string: 3.11 refuses it
+    text = f"{scheme}://{authority}"
+    try:
+        parts = urlsplit(text.replace("\\", "/"))
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return None
+    if host not in _NPM_TARBALL_HOSTS:
+        return None
+    match = _NPM_TARBALL_PATH_RE.match(unquote(_normalised_path(parts.path)))
+    if match is None:
+        return None
+    pkg = match.group("pkg")
+    tail = match.group("tail")
+    basename = pkg.rsplit("/", 1)[-1]
+    version = None
+    if tail.lower().startswith(f"{basename.lower()}-") and tail.lower().endswith(".tgz"):
+        version = _exact_pin(tail[len(basename) + 1 : -4])
+    return pkg, version
+
+
+def _loggable(text: str) -> str:
+    """``text`` safe to log and to show (1.2.0): a manifest is the publisher's, and a lone
+    surrogate in a dependency name made a strict UTF-8 log stream raise."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+#: The most dependency pins one call asks the malware lookup about (1.2.0); the rest are
+#: an unknown malware status.
+_MAX_DEPENDENCY_MALWARE_ASKS = 64
+
+#: How long the shipped OSV lookup gets for all of a call's pins (1.2.0): what has no answer
+#: by then is an unknown status, so a hanging OSV cannot hold an install past ``airlock
+#: serve``'s 5 s decision deadline. A lookup of your own is asked without one.
+_DEPENDENCY_MALWARE_SECONDS = 2.5
+
+#: The same budget once the lookup has failed for a package the call names (1.2.0): the
+#: pins are still asked, so a listed one still wins, but a hanging OSV, which already took
+#: its 3 s request timeout for that package, keeps the call inside the 5 s deadline.
+_DEPENDENCY_MALWARE_SECONDS_AFTER_FAILURE = 1.0
+
+#: How many of those asks the shipped OSV lookup answers at once (1.2.0). Asked one after
+#: another, esbuild's 26 platform pins took 15 s on 2026-12-14, past ``airlock serve``'s 5 s
+#: decision deadline; a lookup of your own is asked one pin at a time.
+_DEPENDENCY_MALWARE_WORKERS = 16
+
+
+#: Seconds before the pool tries again to start a worker after a start failed (1.2.0).
+_START_RETRY_SECONDS = 30.0
+
+
+def _threads_unavailable(error: BaseException) -> None:
+    logger.warning(
+        "oidc_publish_window_dependency_malware_threads_unavailable",
+        error=type(error).__name__,
+    )
+
+
+def _start_worker(target: Callable[[], None]) -> None:
+    """Start one daemon worker (1.2.0); a test replaces it to make starting one fail."""
+    threading.Thread(target=target, name="airlock-dependency-malware", daemon=True).start()
+
+
+class _PinAsk:
+    """One pin's ask of the shipped OSV lookup, run on the shared workers (1.2.0)."""
+
+    __slots__ = ("answer", "ask", "context", "deadline", "done", "key", "owner")
+
+    def __init__(
+        self,
+        key: tuple[int, str, str],
+        ask: Callable[[], tuple[str, ...] | None],
+        context: contextvars.Context,
+        deadline: float,
+        owner: object,
+    ) -> None:
+        self.key = key
+        self.owner = owner  # the call whose context the ask runs in
+        self.ask = ask
+        self.context = context
+        self.deadline = deadline
+        self.done = threading.Event()
+        self.answer: tuple[str, ...] | None = None
+
+
+class _PinAsks:
+    """The process's workers for pinned-dependency asks (1.2.0).
+
+    Daemon threads, so a one-shot door (``airlock check``, an in-process ``airlock hook``)
+    exits at once whatever OSV is doing; never more than ``workers`` of them, so a hanging
+    OSV cannot pile threads up call after call; one request per pin in flight, so a second
+    caller waits on the first one's answer; and an ask every caller has stopped waiting for
+    is dropped unasked, so a backlog never outlives its deadlines.
+    """
+
+    def __init__(self, workers: int) -> None:
+        self._workers = workers
+        self._started = 0
+        self._start_failed = -_START_RETRY_SECONDS  # monotonic time of the last failed start
+        self._lock = threading.Lock()
+        self._queue: queue.SimpleQueue[_PinAsk] = queue.SimpleQueue()
+        self._in_flight: dict[tuple[int, str, str], _PinAsk] = {}
+
+    def submit(
+        self,
+        key: tuple[int, str, str],
+        ask: Callable[[], tuple[str, ...] | None],
+        deadline: float,
+        owner: object,
+        *,
+        join: bool = True,
+    ) -> _PinAsk | None:
+        """The ask for ``key``: with ``join``, the one in flight if there is one, else a new
+        one queued in a copy of the caller's context (the network airgap is a context
+        variable). None when no worker runs and none could be started."""
+        with self._lock:
+            if join:
+                pending = self._in_flight.get(key)
+                if pending is not None:
+                    pending.deadline = max(pending.deadline, deadline)
+                    return pending
+            self._grow()
+            if self._started == 0:
+                return None
+            pending = _PinAsk(key, ask, contextvars.copy_context(), deadline, owner)
+            # Queued and recorded together, so no interruption leaves a key in flight that
+            # no worker will ever answer.
+            self._queue.put(pending)
+            if join:
+                self._in_flight[key] = pending
+        return pending
+
+    def _grow(self) -> None:
+        """Start one more worker, up to ``workers``; after a failure, not again for
+        ``_START_RETRY_SECONDS`` (each failure is logged). Called holding the lock."""
+        if self._started >= self._workers:
+            return
+        if time.monotonic() - self._start_failed < _START_RETRY_SECONDS:
+            return
+        try:
+            _start_worker(self._work)
+        except RuntimeError as error:  # no thread could start
+            self._start_failed = time.monotonic()
+            _threads_unavailable(error)
+        else:
+            self._started += 1
+
+    def _work(self) -> None:
+        try:
+            while True:
+                self._answer(self._queue.get())
+        finally:  # never reached while the loop runs; if it is, a later submit starts one
+            with self._lock:
+                self._started -= 1
+
+    def _answer(self, pending: _PinAsk) -> None:
+        answer: tuple[str, ...] | None = None
+        try:
+            with self._lock:
+                # Decided under the lock a joiner takes: a caller who joins after this
+                # finds no entry and queues a fresh ask, never one about to be dropped.
+                live = time.monotonic() < pending.deadline
+                if not live and self._in_flight.get(pending.key) is pending:
+                    del self._in_flight[pending.key]
+            if live:
+                answer = pending.context.run(pending.ask)
+        except BaseException as error:  # noqa: BLE001 - a worker outlives any one ask
+            # SystemExit or a cancellation from a lookup would end the thread and leave
+            # the pool with none: the ask is an unknown status, the worker carries on.
+            logger.warning(
+                "oidc_publish_window_dependency_malware_ask_failed",
+                error=type(error).__name__,
+            )
+        finally:
+            with self._lock:
+                if self._in_flight.get(pending.key) is pending:
+                    del self._in_flight[pending.key]
+            pending.answer = answer
+            pending.done.set()
+
+
+_PIN_ASKS = _PinAsks(_DEPENDENCY_MALWARE_WORKERS)
+
+
+def _fresh_pin_asks() -> None:
+    """A forked child has none of its parent's threads, and maybe a lock one held: it
+    starts with an empty pool (1.2.0)."""
+    global _PIN_ASKS
+    _PIN_ASKS = _PinAsks(_DEPENDENCY_MALWARE_WORKERS)
+
+
+if hasattr(os, "register_at_fork"):  # POSIX
+    os.register_at_fork(after_in_child=_fresh_pin_asks)
+
 
 def _version_targets(name: str, version: str) -> list[tuple[str, str | None]]:
     """Every package and version a ``version`` field can install, beside package ``name``.
@@ -415,6 +730,15 @@ class _AgeQuery:
     #: Versions the spec gives that are neither exact nor the default (a range such as
     #: ``^1.2`` or ``>=1``, a dist-tag such as ``beta``): what they install is not known.
     inexact: tuple[str, ...] = ()
+
+
+class _PinStatus(NamedTuple):
+    """What the pinned-dependency check could not tell (1.2.0): pins with no answer, pins
+    past the cap per parent, and parents whose manifest could not be read."""
+
+    unknown: list[tuple[str, str | None]]
+    unasked: dict[str, set[tuple[str, str]]]
+    unread: list[str]
 
 
 class _Resolved(NamedTuple):
@@ -531,7 +855,8 @@ _GITHUB_SHORTHAND_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+(?:#\S*)?")
 #: scp-style git (``git@github.com:user/repo.git``).
 _SCP_GIT_RE = re.compile(r"[\w.~-]+@(?P<host>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+):(?!//)")
 #: The name before ``@`` in ``name@target`` (npm) or ``name [extras] @ target`` (PEP 508).
-_SOURCE_NAME_RE = re.compile(r"\s*(?P<name>@?[\w.~-]+(?:/[\w.~-]+)?)\s*(?:\[[^\]]*\])?\s*")
+# Linear: the two runs of space around an absent extras list cannot meet (1.2.0).
+_SOURCE_NAME_RE = re.compile(r"\s*(?P<name>@?[\w.~-]+(?:/[\w.~-]+)?)\s*(?:\[[^\]]*\]\s*)?")
 #: The user information and query of a URL in a spec, withheld from every message. The
 #: user information runs to the last ``@`` before the path, as every URL parser reads it.
 _USERINFO_RE = re.compile(r"(?<=://)[^/?#\s]*@")
@@ -809,6 +1134,30 @@ def _is_str_tuple(value: object, length: int) -> bool:
     )
 
 
+def _warn_dependency_malware_off(reads_some: bool) -> None:
+    """Log, once per process, that the pinned-dependency malware check is off or partial
+    (1.2.0): the guard's release_time_lookup is no ``RegistryLookup``. With no release()
+    it reads no manifest; with one of its own, a manifest it carries is read, but one it
+    could not read and a registry error are not reported."""
+    global _dependency_malware_off_warned
+    if _dependency_malware_off_warned:
+        return
+    _dependency_malware_off_warned = True
+    logger.warning(
+        "oidc_publish_window_dependency_malware_check_off",
+        reason=(
+            "the release_time_lookup is not registry_release_time_lookup(): the manifests it "
+            "carries are read, but one it could not read is not reported"
+            if reads_some
+            else "the guard has no release_time_lookup whose release() carries an npm manifest"
+        ),
+        hint=(
+            "the pinned dependencies are read from the packument registry_release_time_lookup() "
+            "fetches; pass one, or check_dependencies_for_malware=False to say so"
+        ),
+    )
+
+
 def _warn_release_age_off(installs_from: str | None) -> None:
     """Log, once per process, that a guard for a registry install has no release-age check.
 
@@ -920,6 +1269,9 @@ class OIDCPublishWindowVerdict(str, enum.Enum):
     # (0.19.0, MAL-2026-21623, MAL-2026-21564, MAL-2026-21130); or, under
     # ``unknown_release_age="deny"``, the manifest could not be read.
     DENY_NON_REGISTRY_DEPENDENCY = "deny_non_registry_dependency"
+    # A dependency the resolved npm manifest pins to an exact version is listed as malware
+    # (1.2.0, MAL-2026-21803: a platform binary npm installs through optionalDependencies).
+    DENY_KNOWN_MALICIOUS_DEPENDENCY = "deny_known_malicious_dependency"
     # Arguments the guard cannot read: not a mapping, or a package / version / url that
     # is not text or a list of text (0.10.28).
     DENY_UNINSPECTABLE = "deny_uninspectable"
@@ -1137,6 +1489,11 @@ class OIDCPublishWindowGuard:
             the lookup could not tell, and notes it in the decision with
             ``malware_snapshot_as_of``; ``"deny"`` refuses it
             (``DENY_MALWARE_STATUS_UNKNOWN``).
+        check_dependencies_for_malware: True (the default) also checks each dependency the
+            resolved npm manifest pins to an exact version against the lists and
+            ``malware_lookup`` (1.2.0): a hit is ``DENY_KNOWN_MALICIOUS_DEPENDENCY``. It runs
+            only with a ``malware_lookup`` and a ``release_time_lookup`` whose answer carries
+            the manifest (a :class:`~agent_airlock.mcp_spec.release_age.RegistryLookup`).
         malware_snapshot_as_of: The date of the snapshot the lists came from, named in that
             note (the preset passes the feed's ``as_of``). Since 0.21.0, when that date is
             more than :data:`MALWARE_SNAPSHOT_MAX_AGE_DAYS` (30) days before today (UTC, the
@@ -1195,6 +1552,9 @@ class OIDCPublishWindowGuard:
     _refuse_non_registry_sources: bool = False
     _refuse_non_registry_dependencies: bool = False
     _allowed_source_hosts: frozenset[str] = frozenset()
+    # The pinned-dependency malware check (1.2.0): on wherever ``malware_lookup`` is set and
+    # the registry answer carries a manifest; set on the instance only when turned off.
+    _check_dependencies_for_malware: bool = True
     # The advisory check's defaults (0.19.3); likewise set only when given.
     _advisory_lookup: AdvisoryLookup | None = None
     _vulnerable_versions: str = "off"
@@ -1220,6 +1580,7 @@ class OIDCPublishWindowGuard:
         refuse_non_registry_sources: bool = False,
         refuse_non_registry_dependencies: bool = False,
         allowed_source_hosts: frozenset[str] = frozenset(),
+        check_dependencies_for_malware: bool = True,
         advisory_lookup: AdvisoryLookup | None = None,
         vulnerable_versions: Literal["off", "warn", "deny"] | None = None,
         vulnerable_min_severity: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"] = "HIGH",
@@ -1314,6 +1675,23 @@ class OIDCPublishWindowGuard:
             min_release_age, release_time_lookup, unknown_release_age, release_age_allow, clock
         )
         self._init_malware_lookup(malware_lookup, unknown_malware_status, malware_snapshot_as_of)
+        if not isinstance(check_dependencies_for_malware, bool):
+            raise TypeError(
+                "check_dependencies_for_malware must be a bool; "
+                f"got {type(check_dependencies_for_malware).__name__}"
+            )
+        if not check_dependencies_for_malware:
+            # Set only away from the class default, so a guard built without it keeps the
+            # settings digest it had before 1.2.0.
+            self._check_dependencies_for_malware = False
+        elif self._malware_lookup is not None and not isinstance(
+            self._release_time_lookup, RegistryLookup
+        ):
+            # No release() reads no manifest; a release() of your own may carry one, but
+            # only the shipped lookup says when it could not read it.
+            _warn_dependency_malware_off(
+                callable(getattr(self._release_time_lookup, "release", None))
+            )
         self._init_sources(
             refuse_non_registry_sources, refuse_non_registry_dependencies, allowed_source_hosts
         )
@@ -2037,6 +2415,7 @@ class OIDCPublishWindowGuard:
         where: list[tuple[str, str | None]] = []  # (package, version) of each unknown
         vulnerable: list[_Vulnerable] = []
         unresolved: list[str] = []  # specs whose installed version could not be told
+        lookup_answered = True  # whether the malware lookup answered for every package asked
         for query in queries:
             missing: list[str] = []  # registries that do not list the package
             for kind, name, version in query.lookups:
@@ -2055,6 +2434,7 @@ class OIDCPublishWindowGuard:
                 if asks_malware:
                     ids = self._ask_malware(kind, name, resolved)
                     if ids is None:
+                        lookup_answered = False
                         unknown.append(_age_label(kind, name, resolved))
                         where.append((name, resolved))
                     elif ids:
@@ -2074,6 +2454,12 @@ class OIDCPublishWindowGuard:
                 )
                 unresolved.append(unknown[-1])
                 where.append((query.lookups[0][1], None))
+        # The dependencies those manifests pin (1.2.0, MAL-2026-21803): a listed one is a
+        # malware hit, so it wins over an advisory and an unknown status, and a young parent
+        # reports it before its age.
+        pins = self._dependency_malware_hits(queries, answers, lookup_answered)
+        if isinstance(pins, OIDCPublishWindowDecision):
+            return pins
         decision = self._advisory_decision(vulnerable, notes)
         if decision is not None:
             return decision
@@ -2084,7 +2470,7 @@ class OIDCPublishWindowGuard:
                 notes, f"advisory lookup unavailable for {', '.join(dict.fromkeys(unresolved))}"
             )
         if not unknown or not asks_malware:
-            return None
+            return self._dependency_malware_unknown(pins, notes)
         self._note_stale_snapshot("the live malware lookup could not answer")
         as_of = self._malware_snapshot_as_of
         note = f"malware lookup unavailable for {', '.join(dict.fromkeys(unknown))}; " + (
@@ -2098,14 +2484,16 @@ class OIDCPublishWindowGuard:
         )
         if self._unknown_malware_status == "allow":
             notes.append(note)
-            return None
+            return self._dependency_malware_unknown(pins, notes)
         name, version = where[0]
+        # What the pinned dependencies left untold goes with it (1.2.0).
+        also = "".join(f"; {said}" for said in self._dependency_malware_said(pins))
         return OIDCPublishWindowDecision(
             allowed=False,
             verdict=OIDCPublishWindowVerdict.DENY_MALWARE_STATUS_UNKNOWN,
             detail=(
-                f"{note}, and the policy refuses a version whose malware status it cannot "
-                "tell (unknown_malware_status='deny')"
+                f"{note}{also}, and the policy refuses a version whose malware status it "
+                "cannot tell (unknown_malware_status='deny')"
             ),
             matched_ecosystem=None,
             matched_package=name,
@@ -2251,8 +2639,8 @@ class OIDCPublishWindowGuard:
             logger.warning(
                 "oidc_publish_window_malware_lookup_failed",
                 ecosystem=kind,
-                package=name,
-                version=version,
+                package=_loggable(name),
+                version=_loggable(version),
                 error=type(error).__name__,
             )
             return None
@@ -2264,8 +2652,8 @@ class OIDCPublishWindowGuard:
             logger.warning(
                 "oidc_publish_window_malware_lookup_failed",
                 ecosystem=kind,
-                package=name,
-                version=version,
+                package=_loggable(name),
+                version=_loggable(version),
                 error=f"answered a {type(found).__name__}, not a tuple of advisory ids",
             )
             return None
@@ -2281,15 +2669,15 @@ class OIDCPublishWindowGuard:
         asked: str | None,
     ) -> OIDCPublishWindowDecision:
         label = _age_label(kind, name, resolved)
-        listed = ", ".join(ids)
+        listed = _loggable(", ".join(ids))
         how = _resolution(query, resolved, asked)
         logger.warning(
             "oidc_publish_window_known_malicious_version",
             ecosystem=kind,
-            package=name,
-            version=resolved,
-            advisories=list(ids),
-            requested=query.requested,
+            package=_loggable(name),
+            version=_loggable(resolved) if resolved else resolved,
+            advisories=[_loggable(advisory) for advisory in ids],
+            requested=_loggable(query.requested),
         )
         return OIDCPublishWindowDecision(
             allowed=False,
@@ -2500,6 +2888,321 @@ class OIDCPublishWindowGuard:
             )
         return None
 
+    def _dependency_malware_hits(
+        self, queries: list[_AgeQuery], answers: _Answers, lookup_answered: bool
+    ) -> OIDCPublishWindowDecision | _PinStatus:
+        """Refuse a spec whose resolved npm manifest names a dependency the lists or
+        ``malware_lookup`` name as malware, one hop deep (1.2.0, MAL-2026-21803); else what
+        could not be told, for :meth:`_dependency_malware_unknown`.
+
+        Every dependency meets the whole-package list whatever its spec, and every exact pin
+        (:func:`_exact_pin`, an ``npm:`` alias that pins one, a registry tarball URL) the
+        pair list, which cost no request; then the lookup is asked about each pin, up to
+        ``_MAX_DEPENDENCY_MALWARE_ASKS`` (64) distinct ones per call, within a shorter
+        deadline when it already failed to answer for a package this call names
+        (``lookup_answered`` False). Each manifest is read once however many specs resolve to it. A
+        dependency from outside a registry is the non-registry check's, and a range is not
+        resolved, so neither is asked.
+        """
+        status = _PinStatus([], {}, [])
+        if self._malware_lookup is None or not self._check_dependencies_for_malware:
+            return status
+        # The shipped registry lookup always carries an npm manifest, so there no manifest
+        # means it could not be read. A lookup of your own may offer none (1.2.0).
+        reads_manifests = isinstance(self._release_time_lookup, RegistryLookup)
+        # Any lookup with release() may carry one: when it raises, its manifest is unread.
+        offers_releases = reads_manifests or callable(
+            getattr(self._release_time_lookup, "release", None)
+        )
+        pinned: list[tuple[_AgeQuery, str, str, str, str]] = []
+        read: set[tuple[str, str]] = set()
+        for query in queries:
+            for kind, name, version in self._pin_lookups(query):
+                if kind != "npm":
+                    continue  # PyPI requirements are not read
+                answer, version = self._pin_manifest(
+                    name, version, answers, status, offers_releases
+                )
+                if answer is None:
+                    continue  # the registry lists neither spelling: nothing would install
+                resolved = answer.version or version or ""
+                if (name, resolved) in read:
+                    continue  # another spelling of the same release: read once
+                read.add((name, resolved))
+                if answer.dependencies is None:
+                    if reads_manifests:
+                        label = f"{name}@{resolved}" if resolved else name
+                        status.unread.append(f"{_loggable(label)} (its manifest could not be read)")
+                    continue
+                for dependency, spec in answer.dependencies:
+                    found = self._dependency_targets(query, name, resolved, dependency, spec)
+                    if isinstance(found, OIDCPublishWindowDecision):
+                        return found
+                    for target, pin in found:
+                        if pin is None:
+                            status.unknown.append((target, None))
+                        else:
+                            pinned.append((query, name, resolved, target, pin))
+        for query, name, resolved, dependency, pin in pinned:
+            entry = self._lookup(dependency, pin)
+            if entry is not None:
+                listed = self._advisory_for(entry) or self._list_name(None)
+                return self._deny_malicious_dependency(
+                    query, name, resolved, dependency, pin, (listed,)
+                )
+        asks: dict[tuple[str, str], tuple[_AgeQuery, str, str]] = {}
+        for query, name, resolved, dependency, pin in pinned:
+            if (dependency, pin) in asks:
+                continue
+            if len(asks) >= _MAX_DEPENDENCY_MALWARE_ASKS:
+                parent = f"{name}@{resolved}" if resolved else name
+                status.unasked.setdefault(parent, set()).add((dependency, pin))
+            else:
+                asks[(dependency, pin)] = (query, name, resolved)
+        budget = (
+            _DEPENDENCY_MALWARE_SECONDS
+            if lookup_answered
+            else _DEPENDENCY_MALWARE_SECONDS_AFTER_FAILURE
+        )
+        for (dependency, pin), ids in zip(asks, self._ask_pins(list(asks), budget), strict=True):
+            if ids is None:
+                status.unknown.append((dependency, pin))
+            elif ids:
+                query, name, resolved = asks[(dependency, pin)]
+                return self._deny_malicious_dependency(query, name, resolved, dependency, pin, ids)
+        return status
+
+    @staticmethod
+    def _pin_lookups(query: _AgeQuery) -> list[tuple[str, str, str | None]]:
+        """The releases whose manifests the pin check reads for ``query`` (1.2.0): its own
+        lookups, and for a version it reads as no exact release but npm does (``00.39.8``
+        installs 0.39.8), that release too. Only ever more than the age check reads."""
+        lookups = list(query.lookups)
+        for spelling in query.inexact:
+            pin = _exact_pin(spelling)
+            if pin is not None:
+                lookups.extend(
+                    (kind, name, pin) for kind, name, _ in query.lookups if kind == "npm"
+                )
+        return list(dict.fromkeys(lookups))
+
+    def _pin_manifest(
+        self,
+        name: str,
+        version: str | None,
+        answers: _Answers,
+        status: _PinStatus,
+        offers_releases: bool,
+    ) -> tuple[_Resolved | None, str | None]:
+        """The registry's answer whose manifest the pin check reads, and the version asked
+        (1.2.0). npm reads an exact version as semver does (``00.39.8`` and ``0.39.8+b``
+        install 0.39.8), so when that reading differs from the spelling, the release npm
+        installs is asked about too: it can only add what is read. A registry error is an
+        unread manifest; a bare name's is already the malware check's own unknown."""
+        reading = _exact_pin(version) if version else None
+        spellings = [version] if reading in (None, version) else [version, reading]
+        for asked in spellings:
+            try:
+                answer = self._resolve("npm", name, asked, answers)
+            except ReleaseTimeUnavailableError as error:
+                if offers_releases and asked is not None:
+                    why = f"the registry's answer could not be read: {_unread_reason(error)}"
+                    status.unread.append(f"{_loggable(name)}@{_loggable(asked)} ({why})")
+                continue
+            if answer is not None:
+                return answer, asked
+        return None, version
+
+    def _dependency_targets(
+        self, query: _AgeQuery, name: str, resolved: str, dependency: str, spec: str
+    ) -> list[tuple[str, str | None]] | OIDCPublishWindowDecision:
+        """What one manifest entry installs, as ``(package, exact version or None)``, or the
+        refusal when the whole-package list names it (1.2.0). A registry tarball URL whose
+        file name spells no version is ``(package, None)``, an unknown status; a range, a
+        tag or a source outside the registry gives nothing to ask."""
+        tarball = _registry_tarball(spec) if isinstance(spec, str) else None
+        if tarball is not None:
+            targets: list[tuple[str, str | None]] = [tarball]
+        elif _source_of(spec) is not None:
+            return []  # from outside a registry: the non-registry check's
+        else:
+            targets = [
+                (target, _exact_pin(target_spec) if target_spec else None)
+                for target, target_spec in _version_targets(dependency, spec)
+            ]
+        found: list[tuple[str, str | None]] = []
+        for target, pin in targets:
+            blocked = self._blocked_entry(target, ("npm",))
+            if blocked is not None:
+                listed = self._advisory_for(blocked) or "the malware snapshot"
+                return self._deny_malicious_dependency(
+                    query, name, resolved, target, pin or _shown(spec), (listed,)
+                )
+            if pin is not None or tarball is not None:
+                found.append((target, pin))
+        return found
+
+    def _ask_pins(
+        self, pins: list[tuple[str, str]], budget: float = _DEPENDENCY_MALWARE_SECONDS
+    ) -> list[tuple[str, ...] | None]:
+        """The malware ids for each ``(name, version)`` pin, in order (1.2.0); None where it
+        could not tell. The shipped OSV lookup, whose caches are locked, is asked on the
+        process's ``_PIN_ASKS`` workers, up to ``_DEPENDENCY_MALWARE_WORKERS`` pins at once,
+        within ``budget`` seconds for all of them: an ask still waiting then is None. When no
+        worker can start, the pins are asked on the caller's thread while the budget lasts,
+        and None after it. Any other lookup is asked one pin at a time, with no deadline."""
+        try:
+            pooled = shares_osv_answers(self._malware_lookup)
+        except TypeError:  # an unhashable lookup of your own is not the shipped one
+            pooled = False
+        if not pins or not pooled:
+            return [self._ask_malware("npm", name, version) for name, version in pins]
+        deadline = time.monotonic() + budget
+        caller = object()  # this call, as the owner of the asks it queues
+        asks = [
+            (
+                (id(self._malware_lookup), name, version),
+                functools.partial(self._ask_malware, "npm", name, version),
+            )
+            for name, version in pins
+        ]
+        pending = [_PIN_ASKS.submit(key, ask, deadline, caller) for key, ask in asks]
+        answers = [
+            self._await_pin(entry, ask, deadline)
+            for entry, (_, ask) in zip(pending, asks, strict=True)
+        ]
+        # A joined ask ran in another call's context, so its failure may be that call's (an
+        # airgap of its own): a pin it could not answer is asked again in this one.
+        for index, entry in enumerate(pending):
+            if answers[index] is None and entry is not None and entry.owner is not caller:
+                if time.monotonic() >= deadline:
+                    break
+                key, ask = asks[index]
+                again = _PIN_ASKS.submit(key, ask, deadline, caller, join=False)
+                answers[index] = self._await_pin(again, ask, deadline)
+        return answers
+
+    @staticmethod
+    def _await_pin(
+        entry: _PinAsk | None, ask: Callable[[], tuple[str, ...] | None], deadline: float
+    ) -> tuple[str, ...] | None:
+        """One pin's answer by ``deadline``: the worker's, or with no worker, asked here
+        while time is left; None when it could not tell in time."""
+        if entry is None:
+            return None if time.monotonic() >= deadline else ask()
+        if entry.done.wait(max(0.0, deadline - time.monotonic())):
+            return entry.answer
+        return None
+
+    def _dependency_malware_said(self, status: _PinStatus) -> list[str]:
+        """What could not be told about the pinned dependencies, as notes (1.2.0); logged."""
+        unknown, unasked, unread = status
+        if not (unknown or unasked or unread):
+            return []
+        unanswered = [f"{name}@{pin}" for name, pin in unknown if pin is not None]
+        versionless = [name for name, pin in unknown if pin is None]
+        # Only the lists spoke for these pins: say once if the snapshot behind them is old.
+        if unanswered:
+            self._note_stale_snapshot("the live malware lookup could not answer")
+        elif unasked or versionless:
+            self._note_stale_snapshot("the live malware lookup was not asked about every pin")
+        as_of = self._malware_snapshot_as_of
+        lists = f"snapshot as of {as_of}" if as_of else "only the lists this guard was given apply"
+        said: list[str] = []
+        if unanswered:
+            shown = ", ".join(dict.fromkeys(_loggable(pin) for pin in unanswered))
+            said.append(f"malware lookup unavailable for pinned dependencies {shown}; {lists}")
+        if versionless:
+            shown = ", ".join(dict.fromkeys(_loggable(name) for name in versionless))
+            said.append(
+                f"no version to ask the malware lookup about for dependencies {shown} (a "
+                f"registry tarball URL that names none); {lists}"
+            )
+        if unread:
+            said.append(
+                "neither the lists nor the malware lookup were applied to the dependencies of "
+                f"{', '.join(dict.fromkeys(unread))}"
+            )
+        if unasked:
+            # The cap is per call: name every package whose pins went unasked.
+            parents = ", ".join(_loggable(parent) for parent in unasked)
+            count = len(set().union(*unasked.values()))
+            said.append(
+                f"malware lookup asked about the first {_MAX_DEPENDENCY_MALWARE_ASKS} pinned "
+                f"dependencies of {parents}; {count} more were not asked; {lists}"
+            )
+        logger.warning(
+            "oidc_publish_window_dependency_malware_status_unknown",
+            note="; ".join(said),
+            unknown_malware_status=self._unknown_malware_status,
+        )
+        return said
+
+    def _dependency_malware_unknown(
+        self, status: _PinStatus, notes: list[str]
+    ) -> OIDCPublishWindowDecision | None:
+        """Dependencies whose malware status was not told: a note, or a refusal under
+        ``unknown_malware_status="deny"`` (1.2.0)."""
+        said = self._dependency_malware_said(status)
+        if not said:
+            return None
+        if self._unknown_malware_status == "allow":
+            for note in said:
+                _note_once(notes, note)
+            return None
+        unknown, unasked, _ = status
+        name: str | None
+        pin: str | None
+        if unknown:
+            name, pin = unknown[0]
+        elif unasked:
+            name, pin = sorted(next(iter(unasked.values())))[0]
+        else:
+            name, pin = None, None
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_MALWARE_STATUS_UNKNOWN,
+            detail=(
+                f"{'; '.join(said)}, and the policy refuses a version whose malware status it "
+                "cannot tell (unknown_malware_status='deny')"
+            ),
+            matched_ecosystem="npm",
+            matched_package=_loggable(name) if name is not None else None,
+            matched_version=pin,
+        )
+
+    @staticmethod
+    def _deny_malicious_dependency(
+        query: _AgeQuery,
+        name: str,
+        resolved: str,
+        dependency: str,
+        pin: str,
+        ids: tuple[str, ...],
+    ) -> OIDCPublishWindowDecision:
+        parent = _loggable(f"{name}@{resolved}" if resolved else name)
+        listed = _loggable(", ".join(ids))
+        logger.warning(
+            "oidc_publish_window_known_malicious_dependency",
+            package=_loggable(name),
+            version=_loggable(resolved),
+            dependency=_loggable(dependency),
+            pin=_loggable(pin),
+            advisories=[_loggable(advisory) for advisory in ids],
+            requested=_loggable(query.requested),
+        )
+        return OIDCPublishWindowDecision(
+            allowed=False,
+            verdict=OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_DEPENDENCY,
+            detail=(
+                f"{parent} depends on {_loggable(dependency)}@{_loggable(pin)}, which is "
+                f"listed as malware ({listed})"
+            ),
+            matched_ecosystem="npm",
+            matched_package=_loggable(dependency),
+            matched_version=_loggable(pin),
+        )
+
     def _dependency_decision(
         self, queries: list[_AgeQuery], answers: _Answers, unread: list[str]
     ) -> OIDCPublishWindowDecision | None:
@@ -2556,7 +3259,7 @@ class OIDCPublishWindowGuard:
             if source is None or self._source_allowed(source):
                 continue
             where = source.host or "a host the guard cannot read"
-            return (
+            return _loggable(
                 f"and {name}@{version}, a release the registry lists, depends on "
                 f"{dependency!r} from {source.what} on {where}"
             )
@@ -2577,19 +3280,21 @@ class OIDCPublishWindowGuard:
             resolution = (
                 f" ({query.requested!r} resolves to it)" if query.requested != release else ""
             )
+        # A manifest is the publisher's: every text from it goes through _loggable (1.2.0),
+        # since a lone surrogate made a strict UTF-8 log stream raise out of evaluate.
         logger.warning(
             "oidc_publish_window_non_registry_dependency",
-            package=name,
-            version=resolved,
-            dependency=dependency,
-            source=source.shown,
-            host=source.host,
-            requested=_shown(query.requested),
+            package=_loggable(name),
+            version=_loggable(resolved) if resolved else resolved,
+            dependency=_loggable(dependency),
+            source=_loggable(source.shown),
+            host=_loggable(source.host),
+            requested=_loggable(_shown(query.requested)),
         )
         return OIDCPublishWindowDecision(
             allowed=False,
             verdict=OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY,
-            detail=(
+            detail=_loggable(
                 f"{release}{resolution} depends on {dependency!r}, which installs from "
                 f"{source.what} on {where}: {source.shown}; allowed_source_hosts names the "
                 "hosts a dependency may come from"
@@ -2607,6 +3312,7 @@ class OIDCPublishWindowGuard:
         note = _unread_note(unread)
         if note is None:
             return None
+        note = _loggable(note)
         logger.warning(
             "oidc_publish_window_dependency_check_unavailable",
             note=note,

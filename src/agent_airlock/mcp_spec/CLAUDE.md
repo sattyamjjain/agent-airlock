@@ -411,6 +411,61 @@ preset, and
   `tests/mcp_spec/test_non_registry_sources_0_19_0.py`, answered from
   `tests/fixtures/malware/non_registry_packuments_2026_12_11.json`, whose embedded token is the
   fake `x-token` (keep it so: a refreshed recording replaces userinfo before it is printed).
+  Since 1.2.0 (MAL-2026-21803, a platform binary in `optionalDependencies`)
+  `_malware_decision` calls `_dependency_malware_hits` right after the named versions' own
+  malware answers and before `_advisory_decision`, so a listed dependency wins over an
+  advisory refusal, an unknown status and the age check; it runs only with a
+  `malware_lookup`. Each `(name, resolved)` manifest is read once; each dependency meets the
+  whole-package list whatever its spec (`_dependency_targets`), each exact pin the pair list,
+  then `malware_lookup` for the first `_MAX_DEPENDENCY_MALWARE_ASKS` (64) distinct pins per
+  call. `_exact_pin` reads as semver's LOOSE regex does, without running it: that regex
+  backtracks (the patch digits may start a prerelease, so `1.2.34.5` is `1.2.3-4.5`; a lone
+  `-` is a prerelease) and cost 2 ms per failing 256-character spec, so `_PIN_HEAD` and the
+  linear `_PIN_TAIL` are tried in its order (patch with the `-` read, without, patch less one
+  digit; a shorter patch reads the same as the last). `_pin_version` applies
+  `_MAX_SAFE_INTEGER` and drops the build. It is held to npm's own readings by
+  `tests/fixtures/malware/npm_exact_pin_readings_2026_12_14.json`: change it only against a
+  fresh npm recording. `_pin_lookups` adds npm's exact reading of a spelling the guard reads
+  as inexact (`00.39.8`), and `_pin_manifest` asks the registry about npm's reading of an
+  exact spelling it does not list (`0.39.8+b`): both only add reads. An `npm:` alias goes through `_version_targets`, a registry tarball
+  URL through `_registry_tarball` (any run of `/` and `\` after the scheme, as WHATWG reads
+  a special scheme; hosts `_NPM_TARBALL_HOSTS`, which adds registry.npmjs.com: never add it
+  to `_NPM_REGISTRY_HOSTS`, which decides what is a source and would turn refusals into
+  allows), and a `_source_of` spec is skipped (`_SOURCE_NAME_RE` was quadratic until 1.2.0:
+  two `\s*` runs met around an absent extras list). What it cannot tell
+  is a `_PinStatus` (unanswered pins, pins past the cap, and, with a `RegistryLookup` only,
+  unread manifests and registry errors); `_dependency_malware_said` words it (the snapshot
+  clause, `_note_stale_snapshot`) and logs it, and `_dependency_malware_unknown` notes it or
+  refuses under `"deny"`; a refusal for the named package's own unknown status carries the
+  same text. `_ask_pins` asks the shipped OSV lookup (`shares_osv_answers`) through
+  `_PIN_ASKS`, one process-wide `_PinAsks`: at most `_DEPENDENCY_MALWARE_WORKERS` daemon
+  threads (a per-call `ThreadPoolExecutor` kept a one-shot `airlock check` alive at exit and
+  piled threads up under a hanging OSV), one `_PinAsk` per `(id(lookup), name, version)` in
+  flight that a second caller joins, each run in a `contextvars.copy_context()` taken on the
+  caller's thread (the airgap is a ContextVar). Queueing and recording a key happen under one
+  hold of the lock, and so do the worker's deadline check and its removal (a joiner never
+  gets an ask about to be dropped). A worker catches `BaseException` per ask (a `SystemExit`
+  from an opener killed all 16 for good), a failed start is not retried for
+  `_START_RETRY_SECONDS`, and `os.register_at_fork` gives a forked child a fresh pool
+  (`_fresh_pin_asks`). A joined ask that comes back None is asked again in the caller's own
+  context (`owner`; another call's airgap must not decide this one). `shares_osv_answers`
+  hashes the lookup, so an unhashable one is not pooled. Callers wait
+  `_DEPENDENCY_MALWARE_SECONDS` (2.5 s; `_..._AFTER_FAILURE`, 1 s, once the lookup failed for a
+  named package); when no worker can start (`_start_worker`, which tests replace, with a
+  fresh `_PinAsks`), the pins are asked on the caller's thread until that deadline. The
+  queue is first in, first out across calls, so one call's slow pins can hold another's past
+  its deadline (an unknown status; documented, not yet fair-shared). 26
+  sequential asks (esbuild) passed serve's 5 s deadline; a custom lookup is asked on the
+  caller's thread with no deadline. Manifest-derived names and versions reach logs and
+  details through `_loggable` (a lone surrogate made a strict UTF-8 log raise).
+  `check_dependencies_for_malware` is a class attribute (True), set on the instance only
+  when turned off; a guard with a malware lookup and a release lookup that is no
+  `RegistryLookup` logs `oidc_publish_window_dependency_malware_check_off` once (off with no
+  `release()`, partial with one of its own: a raise from it is an unread manifest, a missing
+  manifest is not). Tests that record logs swap the module's whole `logger` (`_Logger`), since
+  the stdlib shim's methods are read-only. Tests:
+  `tests/mcp_spec/test_dependency_malware_1_2_0.py`, answered from
+  `tests/fixtures/malware/dependency_malware_packuments_2026_12_14.json`.
 - **The backslash-quote rule is in both stdio checks** (0.19.0, GHSA-m6qr-m48x-3xhh):
   `StdioCommandInjectionGuard` (`DENY_BACKSLASH_QUOTE`, after batch expansion) and
   `validate_stdio_command` (rule `backslash_quote`, after the metachar scan) each keep their
