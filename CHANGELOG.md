@@ -11,6 +11,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.1.0] - 2026-12-13
+
+A minor release: one new setting, `startup_hook_import_owners`, and one fix to the
+release-age lookup. Nothing in the covered surface changes.
+
+### Fixed
+
+- The release-age lookup reads npm registry answers up to 128 MiB (32 MiB before).
+  vite's packument is 39 MB, so the preset refused every vite version as an unknown
+  publish time, including 8.3.7, a fixed release for CVE-2026-140097 (on CISA KEV since
+  2026-12-11). An answer over the limit is refused with the limit in the reason
+  (`registry document over 134217728 bytes`).
+
+### Added
+
+- The startup check reports a `shadowed_import` finding when a distribution other than
+  the expected one owns the files of `anthropic`, `openai`, `mcp` or `agent_airlock`
+  (MAL-2026-21797, anthropic-utils). `startup_hook_import_owners` accepts a fork or
+  turns a module off. `warn` by default, like the hook check; under `deny` the guarded call
+  is refused with `block_reason` `startup_hook`. It reads `RECORD` files, so a file no
+  `RECORD` names passes (an editable install, a file copied in by hand, a file uv installed
+  that the wheel's own `RECORD` left out), and it reads the four packages' own files, not
+  their dependencies.
+
+### Changed
+
+- The unknown-age refusal of the publish-window guard, and its `dependency check
+  unavailable` and `malware lookup unavailable` notes, say why the registry's answer could
+  not be read: an exception's class name, or that the answer was over the size limit.
+- The once-per-process startup walk takes longer now that it reads the four packages: a
+  median of 106 ms against 6 ms in a virtual environment holding the newest anthropic,
+  openai, mcp and fastmcp, and 383 ms against 106 ms in a conda environment of 1,062
+  distributions (2026-12-13). `airlock serve` still runs it before it listens.
+- An `AirlockConfig` whose `startup_hook_allowlist` is not a mapping (an empty list or
+  string) raises `ValueError` when it is built while the check is on, instead of on every
+  guarded call.
+
+### Documentation
+
+- Startup guide: SDK imports another package installed. Publish-window guard: large
+  packuments, and the Vite advisory that OSV does not list.
+
 ## [1.0.0] - 2026-12-13
 
 The first stable release. The semantic-versioning promise in `RELEASES.md` applies from this

@@ -223,7 +223,9 @@ class DecisionEngine:
         from ..runtime.startup_hooks import process_startup_hook_report
 
         try:
-            process_startup_hook_report(self.config.startup_hook_allowlist)
+            process_startup_hook_report(
+                self.config.startup_hook_allowlist, self.config.startup_hook_import_owners
+            )
         except Exception as exc:  # noqa: BLE001 - the first call meets the same failure
             logger.warning("door_warm_failed", error=type(exc).__name__)
 

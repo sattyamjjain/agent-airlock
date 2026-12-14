@@ -606,9 +606,10 @@ class TestAnUnresolvedVersion:
         decision = guard.evaluate({"command": ["npx", "-y", CIRCLECI]})
         assert decision.allowed
         advisory_notes = [n for n in decision.notes if n.startswith("advisory lookup")]
+        # 1.1.0: the note says why; a custom lookup's own words ("down") are not quoted.
         assert advisory_notes == [
             f"advisory lookup unavailable for {CIRCLECI} (the registry did not say which "
-            "version it installs)"
+            "version it installs: ReleaseTimeUnavailableError)"
         ]
         assert any(n.startswith("malware lookup unavailable") for n in decision.notes)
 

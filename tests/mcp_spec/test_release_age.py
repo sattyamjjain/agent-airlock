@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from agent_airlock.mcp_spec import malware_advisory_feed
+from agent_airlock.mcp_spec import malware_advisory_feed, release_age
 from agent_airlock.mcp_spec.oidc_publish_window_guard import (
     OIDCPublishWindowGuard,
     OIDCPublishWindowVerdict,
@@ -598,12 +598,17 @@ class TestRegistryReleaseTimeLookup:
                 lookup("npm", "odd", version)
 
     def test_a_body_over_the_limit_raises(self) -> None:
+        # 1.1.0: the limit is 128 MiB (it was 32), held to every opener's body, and the
+        # reason names it. tests/mcp_spec/test_release_age_large_packument_1_1_0.py reads a
+        # body over it; this one stubs the stock opener's own refusal.
         def too_big(url: str, timeout: float) -> bytes:
-            raise ValueError("response body over 33554432 bytes")
+            raise release_age._DocumentTooLargeError
 
         lookup = registry_release_time_lookup(opener=too_big)
-        with pytest.raises(ReleaseTimeUnavailableError):
+        with pytest.raises(ReleaseTimeUnavailableError) as caught:
             lookup("npm", "odd", "1.0.0")
+        assert caught.value.reason == "registry document over 134217728 bytes"
+        assert release_age._MAX_BODY_BYTES == 134_217_728
 
     def test_a_name_that_is_not_a_package_name_is_never_requested(self) -> None:
         opener, seen = _opener({})

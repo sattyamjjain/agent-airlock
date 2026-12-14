@@ -78,9 +78,15 @@ _USER_AGENT = "agent-airlock-release-age"
 #: How many exact-version answers one lookup keeps.
 CACHE_ENTRIES = 1024
 
-#: The largest response body read; a larger one is an unknown time. A full npm packument
-#: carries every version's metadata, and a few packages' run to tens of megabytes.
-_MAX_BODY_BYTES = 32 * 1024 * 1024
+#: The largest response body read; a larger one is an unknown time whose reason names this
+#: size. A full npm packument carries every version's metadata: on 2026-12-13 vite's was
+#: 39,064,262 bytes and next's 31,700,076, so the 32 MiB read until 1.1.0 made every vite
+#: version an unknown time. Every opener's body is held to it, and the stock opener reads at
+#: most one byte more, so memory stays bounded.
+_MAX_BODY_BYTES = 128 * 1024 * 1024
+
+#: The :attr:`ReleaseTimeUnavailableError.reason` of an answer over :data:`_MAX_BODY_BYTES`.
+DOCUMENT_TOO_LARGE = f"registry document over {_MAX_BODY_BYTES} bytes"
 
 # Names are checked before they are put in a URL: anything else is an unknown time, never a
 # request. npm names are lowercase (the guard normalises them); old mixed-case ones are not
@@ -133,6 +139,20 @@ class ReleaseTimeUnavailableError(AirlockError):
         super().__init__(f"the {kind} registry did not say when {package} was published: {reason}")
 
 
+class _DocumentTooLargeError(ValueError):
+    """A registry answered with more than :data:`_MAX_BODY_BYTES` bytes."""
+
+    def __init__(self) -> None:
+        super().__init__(DOCUMENT_TOO_LARGE)
+
+
+def _bounded(body: bytes) -> bytes:
+    """``body``, or :class:`_DocumentTooLargeError` when it is over the limit."""
+    if isinstance(body, bytes | bytearray) and len(body) > _MAX_BODY_BYTES:
+        raise _DocumentTooLargeError
+    return body
+
+
 def _default_opener(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(
         url, headers={"Accept": "application/json", "User-Agent": _USER_AGENT}
@@ -140,9 +160,7 @@ def _default_opener(url: str, timeout: float) -> bytes:
     # Only the two fixed https registry bases above reach here, never a caller's URL.
     with urllib.request.urlopen(request, timeout=timeout) as response:  # nosec B310 - fixed https registry URL
         body: bytes = response.read(_MAX_BODY_BYTES + 1)
-    if len(body) > _MAX_BODY_BYTES:
-        raise ValueError(f"response body over {_MAX_BODY_BYTES} bytes")
-    return body
+    return _bounded(body)
 
 
 def parse_release_time(text: object) -> datetime | None:
@@ -329,6 +347,10 @@ class RegistryLookup:
         self._timeout = timeout
         self._recent: _Recent[RegistryRelease] = _Recent(CACHE_ENTRIES)
 
+    def _read(self, url: str, timeout: float) -> bytes:
+        """The opener's body, held to :data:`_MAX_BODY_BYTES` whichever opener read it."""
+        return _bounded(self._fetch(url, timeout))
+
     def canonical(self) -> dict[str, object]:
         """What a policy digest records: the timeout and whether the opener is the stock one,
         never the cache, whose contents change with every call."""
@@ -353,22 +375,27 @@ class RegistryLookup:
                 return cached
         try:
             if kind == "npm":
-                found = _npm_release(self._fetch, self._timeout, name, version)
+                found = _npm_release(self._read, self._timeout, name, version)
             elif kind == "pypi":
-                found = _pypi_release(self._fetch, self._timeout, name, version)
+                found = _pypi_release(self._read, self._timeout, name, version)
             else:
                 return None
         except Exception as error:  # noqa: BLE001 - an unreadable answer is an unknown time
             if isinstance(error, urllib.error.HTTPError) and error.code == 404:
                 return None
+            reason = (
+                DOCUMENT_TOO_LARGE
+                if isinstance(error, _DocumentTooLargeError)
+                else type(error).__name__
+            )
             logger.warning(
                 "release_time_lookup_failed",
                 kind=kind,
                 package=name,
                 version=version,
-                error=type(error).__name__,
+                error=reason,
             )
-            raise ReleaseTimeUnavailableError(kind, name, version, type(error).__name__) from error
+            raise ReleaseTimeUnavailableError(kind, name, version, reason) from error
         if version is not None and found is not None:
             self._recent.put((kind, name, version), found)
         return found
@@ -388,7 +415,9 @@ def registry_release_time_lookup(
     Returns:
         The lookup, a :class:`RegistryLookup`. Calling it makes at most one request. It
         returns None when the registry does not have that package or version, and raises
-        :class:`ReleaseTimeUnavailableError`, nothing else, when the time cannot be read.
+        :class:`ReleaseTimeUnavailableError`, nothing else, when the time cannot be read: its
+        ``reason`` is the error's class name, or :data:`DOCUMENT_TOO_LARGE` for an answer
+        over 128 MiB (134,217,728 bytes; 32 MiB before 1.1.0).
         :meth:`RegistryLookup.release` answers the same way and names the resolved version.
 
     Raises:
@@ -407,6 +436,7 @@ def registry_release_time_lookup(
 
 __all__ = [
     "CACHE_ENTRIES",
+    "DOCUMENT_TOO_LARGE",
     "RegistryLookup",
     "RegistryOpener",
     "RegistryRelease",
