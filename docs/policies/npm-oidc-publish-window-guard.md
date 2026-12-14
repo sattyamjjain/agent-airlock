@@ -340,6 +340,88 @@ guard.evaluate({"command": "npm install gate-local-mcp"})
 The `airlock run` door runs the same check on the package a launcher fetches before it starts
 an MCP server ([`airlock run`](../cli/run.md)).
 
+### Dependencies pinned to a listed version (1.2.0)
+
+npm installs a platform binary through optionalDependencies, so OSV can list the binary
+while the package you name stays clean. @ttsc/graph 0.39.8 pins @ttsc/graph-darwin-arm64
+0.39.8, which OSV lists as malware (MAL-2026-21803, 13 December 2026). Before 1.2.0 the
+lookup asked about @ttsc/graph alone, so its install went through once the release passed
+the 7-day age gate, or at once with a shorter min_release_age_hours.
+
+The guard now reads the exact pins in the resolved version's dependencies,
+optionalDependencies and peerDependencies, from the packument it already fetched, and
+asks the malware lookup about each one, up to 64 per call. A listed pin refuses the
+install as deny_known_malicious_dependency. A pin the lookup cannot answer follows
+unknown_malware_status, the same as the package you named.
+
+```python
+guard.evaluate({"command": ["npm", "install", "@ttsc/graph@0.39.8"]})
+# decision.verdict == OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_DEPENDENCY
+# decision.detail == "@ttsc/graph@0.39.8 depends on @ttsc/graph-darwin-arm64@0.39.8,
+#   which is listed as malware (MAL-2026-21803)"
+```
+
+It skips a dependency named by a range (^2.0.0), since the guard does not resolve
+ranges. It reads one hop, so a dependency's own dependencies go unasked, and it does
+not read PyPI requirements. Set check_dependencies_for_malware=False to turn it off.
+
+- **What counts as a pin.** A version npm reads as exact, read with semver's loose-mode
+  pattern: `0.39.8`, `=0.39.8`, `v0.39.8`, `v 0.39.8`, `00.39.8`, with a prerelease or a
+  build (the build is dropped before asking, since npm installs the version it decorates),
+  and spellings that pattern reads by backtracking (`1.2.34.5` is `1.2.3-4.5`). It agrees with
+  npm 10.9.8 on every reading recorded in
+  `tests/fixtures/malware/npm_exact_pin_readings_2026_12_14.json`. An `npm:`
+  alias that pins one (`"name": "npm:other@1.2.3"`) is asked about `other@1.2.3`, and a
+  registry tarball URL about the version its file name spells (one that spells none is an
+  unknown status). A tarball URL is read as a URL parser reads it (`https:registry.npmjs.org/...`
+  and backslashes included), on registry.npmjs.org, registry.yarnpkg.com or
+  registry.npmjs.com; the non-registry check still treats registry.npmjs.com as another host. A dependency from outside a registry stays the non-registry check's.
+- **Order.** With a malware lookup set, every registry dependency meets the snapshot's
+  whole-package list whatever its spec (`^1.0.0` included; an alias or tarball by the
+  package it names), and every pin the blast list; neither costs a request. Then the lookup is asked. This runs right after the named versions' own malware
+  check, before their advisories, any unknown status and the age check, so a listed
+  dependency is reported as malware rather than as an advisory, an unknown status or a
+  young release.
+- **A version spelled loosely.** npm installs 0.39.8 for `00.39.8` or `0.39.8+b`; when the
+  registry does not list the spelling, the check also reads the release npm installs.
+- **A manifest it cannot read.** With the shipped registry lookup, a version whose manifest
+  could not be read, or a registry that did not answer, is an unknown status too (`neither
+  the lists nor the malware lookup were applied to the dependencies of x@1.0.0`). A lookup of
+  your own with a `release()` has the manifests it carries read, and one that raises is
+  reported, but a manifest it leaves out is not; the guard logs `oidc_publish_window_dependency_malware_check_off` once per
+  process to say so.
+- **More than 64 pins.** The cap is per call, across every package it names. The rest are
+  not asked, though the lists still apply to them, and their status is unknown: a note
+  (`malware lookup asked about the first 64 pinned dependencies of x@1.0.0; 6 more were not
+  asked; snapshot as of 2026-11-20`, naming each package whose pins went unasked) under `unknown_malware_status="allow"`, `DENY_MALWARE_STATUS_UNKNOWN` under
+  `"deny"`. Pins are asked in the order the call names packages, then manifest order, so a
+  publisher who lists 64 pins before a listed one, or a command that names 64 pins' worth
+  of other packages first, gets a note, not a refusal, under the default `"allow"`.
+- **Not read.** `rescoped_names` is not applied to dependency names, and a dependency is
+  checked only when the guard has a `malware_lookup` (so not with `malware_lookup="off"`,
+  the lists included) and a release lookup with a `release()` that carries manifests
+  (`registry_release_time_lookup()`); a guard with none logs
+  `oidc_publish_window_dependency_malware_check_off` once per process. `airlock run`'s
+  check of an installed command reads no dependencies.
+- **Time.** A lookup `osv_malware_lookup()` built, whatever `opener` it was given, is asked
+  on 16 daemon worker threads the process shares, one request per pin, within 2.5 s for all
+  of a call's pins (1 s when it already failed for a package the call names). A pin still
+  unanswered then has an unknown status, so the pins add at most that to a call; each
+  package the call names still waits for its own lookup's timeout. A second call asking
+  about a pin already in flight waits on that request rather than sending another, an ask
+  no caller still waits for is dropped, and a worker never keeps a one-shot process such as
+  `airlock check` from exiting. An ask that came back empty from another call's request is
+  asked again in this call's own context. The workers serve every call in the process in
+  turn, so a call with many slow pins can hold another call's pins past its deadline: those
+  are an unknown status too. When no worker can start, the pins are asked on the calling
+  thread until the 2.5 s are up (one asked just before then still runs to its request
+  timeout). Any other lookup callable is asked one pin at a time, with no deadline. On 14 December 2026 (live registry and OSV,
+  median of three cold runs) a first `npm install @ttsc/graph@0.39.8` (seven pins) took 1.5 s
+  against 0.9 s on 1.1.0, and `npm install esbuild@0.25.0` (26 pins) 2.1 s against 1.0 s;
+  asked one after another, esbuild's took 15 s, past `airlock serve`'s 5 s decision
+  deadline. Answers are kept for an hour, so a repeat on the same guard usually takes a few
+  milliseconds (eight of nine repeats in that run; one took 1.1 s).
+
 ## Versions with a published advisory (0.19.3)
 
 The guard asks OSV once about the version a spec resolves to and reads two
@@ -558,6 +640,7 @@ without `malware_snapshot_as_of` says nothing: it cannot tell the date.
 | `DENY_KNOWN_VULNERABLE_VERSION` | under `vulnerable_versions="deny"`, the version a spec resolves to has a published advisory at or above `vulnerable_min_severity` (0.19.3) |
 | `DENY_NON_REGISTRY_SOURCE` | a spec or version that installs from a URL off the npm registry, a git repository or a PEP 508 direct reference, on a host `allowed_source_hosts` does not name (0.19.0) |
 | `DENY_NON_REGISTRY_DEPENDENCY` | the resolved npm version's manifest names such a dependency, or, under `unknown_release_age="deny"` with the age check passed or off, it could not be read or a range may install a release that names one (0.19.0) |
+| `DENY_KNOWN_MALICIOUS_DEPENDENCY` | a registry dependency of the resolved npm version's manifest is on the whole-package list (any range or version), or one it pins to an exact version is on the blast list or listed as malware by `malware_lookup` (1.2.0, MAL-2026-21803) |
 | `DENY_UNINSPECTABLE` | an argument shape the guard cannot read |
 
 ## Honest scope
