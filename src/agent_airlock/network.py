@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from ._log import structlog
-from ._url_host import host_spellings
+from ._url_host import host_spellings, unreadable_spellings
 from ._url_paths import normalize_url_path
 from .safe_types import (
     _CANONICAL_METADATA_IPS,
@@ -359,7 +359,14 @@ def _logged(value: str) -> str:
     can carry a token, and until 0.10.29 it was logged as given."""
     from .audit import masked_for_log
 
-    return masked_for_log(value)
+    return _printable(masked_for_log(value))
+
+
+def _printable(value: str) -> str:
+    """``value`` with a lone surrogate written as its escape, so a log line or an audit
+    record can be encoded (a JSON ``\\ud800`` in a URL made the refusal's own log line
+    raise, 1.2.0)."""
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
@@ -415,13 +422,26 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
     # characters, percent-decoded), so ``ｅｖｉｌ.example.com`` meets ``evil.example.com``. An
     # allowlist entry still has to match the host as written.
     spellings = host_spellings(hostname)
+    if unreadable_spellings(spellings):
+        # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no host.
+        _refuse_endpoint(
+            url,
+            hostname,
+            "unreadable_host",
+            "URL host cannot be read (a control character, a lone surrogate, or no name)",
+        )
 
-    # Check blocked patterns first
+    # Check blocked patterns first: as written (and without the dot, V0.10.36), as before
+    # 1.2.0, and in every folded spelling
     for pattern in policy.blocked_patterns:
-        if any(
-            _matches_endpoint_pattern(spelling, folded)
-            for folded in host_spellings(pattern)
-            for spelling in spellings
+        if (
+            _matches_endpoint_pattern(hostname, pattern)
+            or _matches_endpoint_pattern(hostname.rstrip("."), pattern)
+            or any(
+                _matches_endpoint_pattern(spelling, folded)
+                for folded in host_spellings(pattern)
+                for spelling in spellings
+            )
         ):
             logger.warning(
                 "endpoint_blocked",
@@ -619,11 +639,12 @@ def _refuse_endpoint(url: str, hostname: str, reason: str, message: str, **logge
     logger.warning(
         "endpoint_blocked", url=_logged(url), hostname=_logged(hostname), reason=reason, **logged
     )
+    shown = _printable(hostname)
     raise NetworkBlockedError(
-        f"{message}: {hostname}",
+        f"{message}: {shown}",
         operation="endpoint_validation",
-        target=url,
-        details={"reason": reason, "hostname": hostname},
+        target=_printable(url),
+        details={"reason": reason, "hostname": shown},
     )
 
 

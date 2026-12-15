@@ -49,7 +49,7 @@ from pydantic import AfterValidator
 
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
-from ._url_host import host_spellings
+from ._url_host import host_spellings, unreadable_spellings, whatwg_ipv4
 from .filesystem import _fold_trailing_dots
 
 logger = structlog.get_logger("agent-airlock.safe_types")
@@ -455,9 +455,12 @@ def metadata_ip_candidates(
 _LOCALHOST_ALIASES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104
 
 
-def _names_host(spellings: frozenset[str], blocked: str) -> bool:
-    """Whether a spelling of the URL's host is ``blocked`` or under it, ``blocked`` read
-    with the same folding (an entry written ``Internal.Corp.Example.`` still matches)."""
+def _names_host(hostname: str, spellings: frozenset[str], blocked: str) -> bool:
+    """Whether the URL's host is ``blocked`` or under it: as written, as before 1.2.0, or in
+    any spelling against ``blocked`` read with the same folding (an entry written
+    ``Internal.Corp.Example.`` still matches)."""
+    if hostname == blocked or hostname.endswith("." + blocked):
+        return True
     return any(
         spelling == name or spelling.endswith("." + name)
         for name in host_spellings(blocked)
@@ -468,10 +471,16 @@ def _names_host(spellings: frozenset[str], blocked: str) -> bool:
 def _ip_candidates(
     spellings: frozenset[str],
 ) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-    """Every address any spelling of a host stands for (:func:`metadata_ip_candidates`)."""
+    """Every address any spelling of a host stands for: :func:`metadata_ip_candidates`
+    (``inet_aton``'s readings among them) and the WHATWG IPv4 parser's (``0x`` is 0.0.0.0).
+    For deny checks only; call it on spellings :func:`~._url_host.unreadable_spellings`
+    passed."""
     candidates: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
     for spelling in spellings:
         candidates |= metadata_ip_candidates(spelling)
+        address = whatwg_ipv4(spelling)
+        if address is not None:
+            candidates.add(ipaddress.IPv4Address(address))
     return candidates
 
 
@@ -811,11 +820,20 @@ class SafeURLValidator:
         # Until 1.2.0 they read the host as written, so ``https://localhost./``,
         # ``https://ｌｏｃａｌｈｏｓｔ/`` and ``https://metadata.google.internal./`` passed.
         spellings = host_spellings(hostname)
+        if unreadable_spellings(spellings):
+            # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no
+            # host: no client connects to one, and no deny check can read it.
+            raise SafeURLValidationError(
+                "URL host cannot be read (a control character, a lone surrogate, or no "
+                "name once its dots are dropped)",
+                url=value,
+                reason="unreadable_host",
+            )
 
         # Check blocked hosts
         if self.block_metadata_urls:
             for blocked in self.blocked_hosts:
-                if _names_host(spellings, blocked):
+                if _names_host(hostname, spellings, blocked):
                     raise SafeURLValidationError(
                         f"URL points to blocked host: {hostname}",
                         url=value,
@@ -888,8 +906,9 @@ class SafeURLValidator:
             pass
         try:
             resolved = self._resolver(hostname)
-        except OSError as exc:
-            # Fail closed: an egress guard refuses an unresolvable target.
+        except (OSError, ValueError) as exc:
+            # Fail closed: an egress guard refuses an unresolvable target. ``ValueError``
+            # covers the ``idna`` codec's ``UnicodeError`` on a name it cannot encode (1.2.0).
             raise SafeURLValidationError(
                 f"Host {hostname!r} could not be resolved for DNS-rebinding check",
                 url=value,
@@ -923,7 +942,7 @@ class SafeURLValidator:
             pass
         try:
             pinned = self._resolver(hostname)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise SafeURLValidationError(
                 f"Host {hostname!r} could not be resolved to pin",
                 url=value,

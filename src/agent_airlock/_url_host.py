@@ -16,10 +16,19 @@ for a host as written, for deny lists to match against (``SafeURL``, ``EndpointP
 from __future__ import annotations
 
 import re
+import stringprep
 import unicodedata
 from urllib.parse import unquote, urlsplit
 
-__all__ = ["DOTS", "UnreadableURL", "host_spellings", "http_host", "scheme_of"]
+__all__ = [
+    "DOTS",
+    "UnreadableURL",
+    "host_spellings",
+    "http_host",
+    "scheme_of",
+    "unreadable_spellings",
+    "whatwg_ipv4",
+]
 
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
 
@@ -27,15 +36,39 @@ _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*):")
 #: One table, also read by ``shell_command_policy`` for the hosts a command line names.
 DOTS = str.maketrans({"。": ".", "．": ".", "｡": "."})
 
-#: Combining marks IDNA maps to nothing (RFC 3454 table B.1 and UTS #46 "ignored"): the
-#: combining grapheme joiner, Mongolian free variation selectors and the variation
-#: selectors. Format and control characters (soft hyphen, zero-width space and joiners,
-#: U+FEFF, bidi controls) are dropped by category in :func:`_dropped`.
-_IGNORED_MARKS = frozenset(
-    {"\u034f", "\u180b", "\u180c", "\u180d", "\u180f"}
-    | {chr(code) for code in range(0xFE00, 0xFE10)}
-    | {chr(code) for code in range(0xE0100, 0xE01F0)}
+#: Unicode's Default_Ignorable_Code_Point ranges (DerivedCoreProperties.txt), which UTS #46
+#: maps to nothing or newer tables will: Hangul fillers, Khmer inherent vowels, Mongolian
+#: variation selectors, the variation selectors and the tag block among them.
+_DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
 )
+#: What an IDNA lookup maps to nothing: RFC 3454 table B.1, as Python's ``idna`` codec reads
+#: it (``stringprep.b1_set``, the Mongolian todo soft hyphen U+1806 among them), and every
+#: default-ignorable code point. Format and control characters go by category in
+#: :func:`_dropped`.
+_IGNORED = frozenset(chr(code) for code in stringprep.b1_set) | frozenset(
+    chr(code) for low, high in _DEFAULT_IGNORABLE for code in range(low, high + 1)
+)
+
+#: A character no host a client connects to holds: a C0 or C1 control (``%00`` decodes to
+#: one), or a lone surrogate. ``inet_aton`` raises on a NUL or a surrogate.
+_UNREADABLE = re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
 def _dropped(text: str) -> str:
@@ -43,8 +76,58 @@ def _dropped(text: str) -> str:
     return "".join(
         char
         for char in text
-        if char not in _IGNORED_MARKS and unicodedata.category(char) not in ("Cf", "Cc")
+        if char not in _IGNORED and unicodedata.category(char) not in ("Cf", "Cc")
     )
+
+
+def unreadable_spellings(spellings: frozenset[str]) -> bool:
+    """Whether :func:`host_spellings` gave no spelling (a host of dots) or one holding a
+    control character or a lone surrogate: a host the deny checks cannot read (1.2.0)."""
+    return not spellings or any(_UNREADABLE.search(spelling) for spelling in spellings)
+
+
+_IPV4_PART = {
+    10: re.compile(r"[0-9]+", re.ASCII),
+    8: re.compile(r"[0-7]+", re.ASCII),
+    16: re.compile(r"[0-9A-Fa-f]+", re.ASCII),
+}
+
+
+def _whatwg_ipv4_number(part: str) -> int | None:
+    """One part of a host as the WHATWG URL Standard's IPv4 number parser reads it."""
+    if not part:
+        return None
+    radix = 10
+    if part[:2] in ("0x", "0X"):
+        part, radix = part[2:], 16
+    elif len(part) > 1 and part[0] == "0":
+        part, radix = part[1:], 8
+    if not part:
+        return 0  # ``0x`` alone is zero
+    if not _IPV4_PART[radix].fullmatch(part):
+        return None
+    return int(part, radix)
+
+
+def whatwg_ipv4(host: str) -> int | None:
+    """The IPv4 address (as an integer) a WHATWG parser (browsers, Node's ``fetch``,
+    ``undici``) reads ``host`` as, or None. It differs from ``inet_aton`` at the edges:
+    ``0x`` is 0.0.0.0 to WHATWG and nothing to ``inet_aton`` (1.2.0)."""
+    parts = host.split(".")
+    if len(parts) > 1 and parts[-1] == "":
+        parts.pop()
+    if not parts or len(parts) > 4:
+        return None
+    numbers = [_whatwg_ipv4_number(part) for part in parts]
+    if any(number is None for number in numbers):
+        return None
+    values = [number for number in numbers if number is not None]
+    if any(value > 255 for value in values[:-1]) or values[-1] >= 256 ** (5 - len(values)):
+        return None
+    address = values[-1]
+    for position, value in enumerate(values[:-1]):
+        address += value * 256 ** (3 - position)
+    return address
 
 
 def host_spellings(host: str) -> frozenset[str]:

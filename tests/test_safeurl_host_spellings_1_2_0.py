@@ -266,3 +266,108 @@ class TestHostSpellings:
         twice = time.perf_counter() - start
         assert once < 2.0
         assert twice < max(once * 4, 0.5)
+
+
+class TestTheFailOpenReview:
+    """Round 1 of the fail-open review of this change (2026-12-15)."""
+
+    UNREADABLE = ["http://a%00b/p", "https://%00:8443/", "http://127.0.0.1%00/p", "http://\ud800/p"]
+
+    @pytest.mark.parametrize("url", [*UNREADABLE, "http://./", "http://../"])
+    @pytest.mark.parametrize(
+        "settings",
+        [{}, {"block_metadata_urls": False, "block_private_ips": False}],
+    )
+    def test_safeurl_refuses_a_host_it_cannot_read(self, url: str, settings: dict) -> None:
+        """``%00`` decoded to a NUL made ``inet_aton`` raise a plain ``ValueError`` out of
+        the check; a lone surrogate raised ``UnicodeEncodeError``."""
+        validator = SafeURLValidator(allowed_schemes=["http", "https"], **settings)
+        assert _refusal(validator, url) == "unreadable_host"
+
+    @pytest.mark.parametrize("url", [*UNREADABLE, "gopher://\ud800/p", "http://./"])
+    @pytest.mark.parametrize(
+        "settings",
+        [{}, {"allow_private_ips": True, "allow_metadata_urls": True}],
+    )
+    def test_endpoint_policy_refuses_a_host_it_cannot_read(self, url: str, settings: dict) -> None:
+        policy = EndpointPolicy(resolver=_public, **settings)
+        assert _endpoint_refusal(policy, url) in ("unreadable_host", "scheme_not_allowed")
+
+    def test_through_airlock_a_refusal_and_an_audit_record(self, tmp_path) -> None:
+        import json
+
+        from agent_airlock import Airlock, AirlockConfig
+
+        log = tmp_path / "audit.json"
+        config = AirlockConfig(
+            audit_log_path=str(log),
+            endpoint_policies={
+                "fetch": EndpointPolicy(
+                    resolve_hostnames=False, allowed_endpoints=["api.example.com"]
+                )
+            },
+        )
+
+        @Airlock(config=config)
+        def fetch(url: str) -> str:
+            return "ran"
+
+        for url in ["http://a%00b/p", "http://\ud800/p", "gopher://\ud800/p"]:
+            result = fetch(url=url)
+            assert isinstance(result, dict) and result["success"] is False, url
+            assert result["block_reason"] == "endpoint_blocked"
+        records = [
+            json.loads(line) for line in log.read_text().splitlines() if line.startswith("{")
+        ]
+        assert [record["blocked"] for record in records] == [True, True, True]
+
+    @pytest.mark.parametrize(
+        "char",
+        sorted(
+            {chr(code) for code in __import__("stringprep").b1_set}
+            | {"ㅤ", "ﾠ", "ᅟ", "ᅠ", "឴", "឵", "᠏", "\U000e0041"}
+        ),
+    )
+    def test_every_character_idna_drops_is_dropped(self, char: str) -> None:
+        """RFC 3454 table B.1 (U+1806 was missing) and the default-ignorable code points
+        UTS #46 drops (the Hangul fillers)."""
+        assert _refusal(SafeURLValidator(), f"https://local{char}host/") == "localhost"
+        assert _refusal(SafeURLValidator(), f"https://127.0.0{char}.1/") == "private_ip"
+        policy = EndpointPolicy(blocked_patterns=["evil.com"], resolver=_public)
+        assert _endpoint_refusal(policy, f"https://evil{char}.com/") == "blocked_pattern"
+
+    @pytest.mark.parametrize("url", ["https://0x/", "https://0x.0x.0x.0x/", "https://0X/"])
+    def test_whatwg_reads_a_bare_0x_as_zero(self, url: str) -> None:
+        """Node's ``fetch`` connects ``http://0x/`` to 0.0.0.0; ``inet_aton`` reads nothing."""
+        assert _refusal(SafeURLValidator(), url) == "private_ip"
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) == "private_ip"
+
+    @pytest.mark.parametrize(
+        ("entry", "url"),
+        [("", "https://evil.org./p"), (".", "https://x.y../p"), ("..", "https://x.y.../p")],
+    )
+    def test_an_entry_that_folds_to_nothing_keeps_its_old_matches(
+        self, entry: str, url: str
+    ) -> None:
+        """A release only adds refusals: the comparison as written stays."""
+        validator = SafeURLValidator(extra_blocked_hosts=[entry])
+        assert _refusal(validator, url) == "metadata_url"
+
+    @pytest.mark.parametrize(
+        ("pattern", "url"), [("*.", "https://evil.com./p"), ("*..", "https://x.y../p")]
+    )
+    def test_a_pattern_that_folds_to_nothing_keeps_its_old_matches(
+        self, pattern: str, url: str
+    ) -> None:
+        policy = EndpointPolicy(blocked_patterns=[pattern], resolver=_public)
+        assert _endpoint_refusal(policy, url) == "blocked_pattern"
+
+    def test_a_resolver_that_cannot_encode_the_name_is_a_refusal(self) -> None:
+        def raising(host: str) -> list[str]:
+            raise UnicodeError("label too long")
+
+        validator = SafeURLValidator(dns_rebinding_guard=True, resolver=raising)
+        assert _refusal(validator, "https://example.com/") == "dns_rebinding"
+        with pytest.raises(SafeURLValidationError) as caught:
+            validator.resolve_and_pin("https://example.com/")
+        assert caught.value.reason == "dns_rebinding"

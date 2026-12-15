@@ -6161,7 +6161,7 @@ class Airlock:
             return None
 
         from .network import NetworkBlockedError as _NetworkBlockedError
-        from .network import validate_endpoint
+        from .network import _printable, validate_endpoint
 
         allowed = policy.allowed_endpoints or None
         try:
@@ -6173,17 +6173,20 @@ class Airlock:
                     validate_endpoint(url, policy)
                 except _NetworkBlockedError as e:
                     reason = e.details.get("reason", "unknown")
+                    # A lone surrogate (a JSON "\ud800") is written as its escape: the raw
+                    # URL made this log line raise out of the call (1.2.0).
+                    shown = _printable(url)
                     logger.warning(
                         "endpoint_policy_violation",
                         function=func_name,
                         argument=masked_for_log(item.path),
-                        url=masked_for_log(url),
+                        url=masked_for_log(shown),
                         reason=reason,
                     )
                     response = handle_endpoint_violation(
                         func_name,
-                        url=url,
-                        hostname=e.details.get("hostname", "unknown"),
+                        url=shown,
+                        hostname=_printable(str(e.details.get("hostname", "unknown"))),
                         reason=reason,
                         allowed_endpoints=allowed,
                     )
