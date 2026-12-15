@@ -531,12 +531,15 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
      and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread).
      Since 1.2.0 `decide` judges a line again in further readings (`_further_readings`):
-     `_Walk(decode=True, meaning=i)` reads each `$'...'` / `$"..."` word as its i-th text
-     (`_Line.meanings`: bash's, zsh's and a `$"..."` reading, keyed by the written text, so
-     `$"rm"` and the variable `$rm` collide there; `_ansi_c_text` stops at a NUL and wraps
-     octal), decodes before `_command_words`, and drops keywords and precommand words
+     `_Walk(decode=1)` and, when zsh reads a word differently, `decode=2` re-scan the line
+     with `_Line(mode=...)` putting bash's or zsh's text of each `$'...'` / `$"..."` word in
+     its place, one occurrence at a time (a map keyed by spelling mixed a decoy's meaning
+     into the real word's; `_ansi_c_text` stops bash's text at a NUL, wraps octal, and reads
+     zsh's escapes; zsh's word ends at a NUL), and drop keywords and precommand words
      (`_without_prefixes`, `_COMMAND_PREFIXES`); it keeps the worse verdict, so the further
-     readings only add refusals; `_innermost_argvs` returns all
+     readings only add refusals. The read checks read every text a spelling has
+     (`_Line.meanings`, keyed by the written text, so `$"rm"` and the variable `$rm` collide
+     there: `_known_text`); `_innermost_argvs` returns all
      readings' leaves (best effort, so they never raise where the first did not). `su` and
      `runuser` stay leaves in `_RUNS_ARGUMENTS_AS_SHELL` (a test holds that no entry there is
      a wrapper): walking su's line inside the outer one let its assignments lift holds outside
@@ -544,7 +547,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      (`sh -c LINE ...`; getopt rules, read with and without permutation: options after the
      user, long-name prefixes, bundles; `-` a login only as the first operand; `-s` names
      the program, refused when the shell decides it or it is no shell `_wrapper` knows; `-m` /
-     `-p` without `-s` refused; `runuser -u USER CMD`) on its own and keeps the worse verdict; without a command an unknown option keeps the old
+     `-p` without `-s` refused; the reading without permutation follows only a line the shell
+     takes with `-c`, `_shell_takes_c`; `runuser -u USER CMD`) on its own and keeps the worse
+     verdict; without a command an unknown option keeps the old
      verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
      its options (`_shell_operand`), and the read check reads a spelling that is also a plain
      `$` word (`_Line.plain`) as the variable (`_known_text`)

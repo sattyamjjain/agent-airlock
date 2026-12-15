@@ -340,13 +340,18 @@ class _Line:
     #: ``"$F"`` are both written ``$F``, so a spelling in both is read as the variable.
     plain: set[str] = field(default_factory=set)
     arrays: set[str] = field(default_factory=set)
+    #: 0 keeps each word as written; 1 and 2 put bash's or zsh's text of a word holding a
+    #: ``$'...'`` / ``$"..."`` string in its place, one occurrence at a time (1.2.0).
+    mode: int = 0
+    #: Whether zsh reads such a word differently from bash anywhere on the line.
+    zsh_differs: bool = False
     _word_dollar: bool = field(default=False, repr=False)
     _word_globbed: bool = field(default=False, repr=False)
     _quoted: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
 
     @classmethod
-    def scan(cls, line: str) -> _Line:
-        out = cls()
+    def scan(cls, line: str, mode: int = 0) -> _Line:
+        out = cls(mode=mode)
         word: list[str] = []
         started = False
         index = 0
@@ -374,13 +379,8 @@ class _Line:
         return out
 
     def _end_word(self, text: str) -> None:
-        self.tokens.append((text, False))
-        if self._word_dollar:
-            self.dollar.add(text)
-        if self._word_globbed:
-            self.globbed.add(text)
+        readings: list[str] = []
         if self._quoted:
-            readings: list[str] = []
             for which in (1, 2):  # bash's reading, then zsh's
                 pieces: list[str] = []
                 position = 0
@@ -391,6 +391,17 @@ class _Line:
                         pieces += [text[position:at], quoted[which]]
                         position = at + len(written)
                 readings.append("".join(pieces) + text[position:])
+            # zsh keeps a NUL in the word and exec ends the argument there; bash's string
+            # already ended at it (`$'git\0'xyz` is `git` to zsh, `gitxyz` to bash).
+            readings[1] = readings[1].split("\x00", 1)[0]
+            self.zsh_differs = self.zsh_differs or readings[0] != readings[1]
+        emitted = readings[self.mode - 1] if self.mode and readings else text
+        self.tokens.append((emitted, False))
+        if self._word_dollar and (not self.mode or not readings or "$" in emitted):
+            self.dollar.add(emitted)
+        if self._word_globbed:
+            self.globbed.add(emitted)
+        if readings:
             if readings[0] != text:
                 self.decoded[text] = readings[0]
             known = self.meanings.setdefault(text, [])
@@ -550,9 +561,11 @@ _ANSI_C_NUMBER = re.compile(
 def _ansi_c_text(body: str, *, zsh: bool = False) -> str:
     """The text bash gives a ``$'...'`` string's ``body``: ``\\n``, ``\\xHH``, ``\\uHHHH``,
     ``\\NNN`` (octal, wrapping past ``\\377`` as bash and zsh do: ``\\562`` is ``r``) and
-    ``\\cX`` read as bash reads them; an escape it does not know keeps its backslash, and
-    with ``zsh`` loses it, as zsh reads it (``$'r\\m'`` is ``rm`` there). A NUL ends the
-    text, as the C string bash builds ends there (``$'rm\\0x'`` runs ``rm``)."""
+    ``\\cX`` read as bash reads them; an escape it does not know keeps its backslash. A NUL
+    ends bash's text, as the C string bash builds ends there (``$'rm\\0x'`` runs ``rm``).
+    With ``zsh``, as zsh reads it: an unknown escape loses its backslash (``$'r\\m'`` is
+    ``rm``), ``\\c`` is a plain ``c``, ``\\x`` / ``\\u`` / ``\\U`` with no digit is a NUL,
+    and a NUL stays in the text (the word ends there when it is run)."""
     out: list[str] = []
     index = 0
     while index < len(body):
@@ -566,9 +579,12 @@ def _ansi_c_text(body: str, *, zsh: bool = False) -> str:
         if following in _ANSI_C_ESCAPES:
             out.append(_ANSI_C_ESCAPES[following])
             index += 2
-        elif following == "c" and index + 2 < len(body):
+        elif following == "c" and index + 2 < len(body) and not zsh:
             out.append(chr(ord(body[index + 2]) & 0x1F))
             index += 3
+        elif zsh and following in "xuU" and number is None:
+            out.append("\x00")
+            index += 2
         elif number is not None:
             digits = next(group for group in number.groups() if group is not None)
             octal = number.group(4) is not None
@@ -578,7 +594,7 @@ def _ansi_c_text(body: str, *, zsh: bool = False) -> str:
         else:
             out.append(following if zsh else body[index : index + 2])
             index += 2
-        if out and out[-1] == "\x00":
+        if out and out[-1] == "\x00" and not zsh:
             out.pop()
             break
     return "".join(out)
@@ -590,7 +606,7 @@ def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
     :meth:`_Walk.command` to refuse or follow (:func:`_command_words`). Each redirection
     that writes is recorded on ``walk.writes`` with its target, a redirection with no
     command (``ls; >/etc/passwd``) included."""
-    scanned = _Line.scan(line)
+    scanned = _Line.scan(line, walk.decode if walk is not None else 0)
     if scanned.heredoc:
         # `cat <<EOF` then `'`id`'` runs id: the shell reads the body, not this scanner.
         _refuse_substitution_in([line])
@@ -603,6 +619,7 @@ def _segments(line: str, walk: _Walk | None = None) -> list[list[str]]:
             known = walk.meanings.setdefault(written, [])
             known += [text for text in texts if text not in known]
         walk.plain |= scanned.plain
+        walk.zsh_differs = walk.zsh_differs or scanned.zsh_differs
         walk.arrays |= scanned.arrays
     segments: list[list[str]] = []
     current: list[str] = []
@@ -670,22 +687,29 @@ def _command_words(segment: list[str], followed: list[Inner] | None = None) -> l
 #: readings only: on the first one they stay the program, as before, so no verdict drops).
 _COMMAND_PREFIXES = frozenset(
     {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "coproc"}
-    | {"exec", "command", "builtin", "noglob", "nocorrect", "-"}
+    | {"exec", "command", "builtin", "noglob", "nocorrect", "-", "function", "repeat"}
 )
-#: Their options that take a value: ``exec -a NAME``.
-_PREFIX_VALUES = {"exec": frozenset({"-a"})}
 
 
 def _without_prefixes(argv: list[str], followed: list[Inner]) -> list[str]:
     """``argv`` with the keywords and precommand words in front of its command taken out
-    (``time -p``, ``exec -a NAME -l``, ``command -p``, ``! { if``), and the ``NAME=value``
-    words after them handled as :func:`_command_words` does."""
+    (``time -p``, ``exec -la NAME``, ``command -p``, ``! { if``, ``coproc NAME {``,
+    ``function NAME {`` (its body, as if called), zsh's ``repeat COUNT``), and the
+    ``NAME=value`` words after them handled as :func:`_command_words` does."""
     stripped = False
     while argv and argv[0] in _COMMAND_PREFIXES:
-        values = _PREFIX_VALUES.get(argv[0], frozenset())
-        argv, stripped = argv[1:], True
+        word, argv, stripped = argv[0], argv[1:], True
+        if word in ("function", "repeat"):  # the function's name, the repeat count
+            argv = argv[1:]
+            if word == "function" and argv and argv[0] == "()":
+                argv = argv[1:]
+            continue
+        if word == "coproc" and len(argv) > 1 and argv[1] == "{":  # coproc NAME { ... }
+            argv = argv[1:]
+            continue
         while argv and argv[0].startswith("-") and len(argv[0]) > 1 and argv[0] != "--":
-            argv = argv[2:] if argv[0] in values else argv[1:]
+            # exec's -a takes a name, also at the end of a cluster (`exec -la NAME`)
+            argv = argv[2:] if word == "exec" and argv[0].endswith("a") else argv[1:]
         if argv and argv[0] == "--":
             argv = argv[1:]
     return _command_words(argv, followed) if stripped else argv
@@ -1067,7 +1091,9 @@ def _shell(argv: list[str]) -> list[Inner]:
             # The shell reads options and `--` after -c too, and runs the first operand
             # (`sh -c -- 'rm -rf x'` runs `rm -rf x`): both readings are walked (1.2.0), the
             # word after -c as before and the operand, so the second only adds refusals.
-            operand = _shell_operand(args, index + 1)
+            # Each `o` / `O` in the cluster takes an option name first (`sh -co posix LINE`).
+            names = sum(arg[1:].count(letter) for letter in "oO")
+            operand = _shell_operand(args, index + 1 + names)
             first = args[index + 1]
             return [first] if operand in (None, first) else [first, operand]
         elif arg[0] == "-" and ("s" in arg[1:] or "i" in arg[1:]):
@@ -1095,6 +1121,25 @@ def _shell_operand(args: list[str], index: int) -> str | None:
             break
         index += 2 if arg[1:] in ("o", "O") else 1
     return args[index] if index < len(args) else None
+
+
+def _shell_takes_c(args: list[str]) -> bool:
+    """Whether a shell given ``args`` reads ``-c`` among its leading options, before its
+    first operand (``-s /bin/bash -c x`` hands ``-c`` on as an argument)."""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("--", "-", "+") or not arg.startswith(("-", "+")):
+            return False
+        if arg.startswith("--"):  # a long option the shell does not know stops it
+            if arg not in _SHELL_LONG_FLAGS:
+                return False
+            index += 1
+            continue
+        if arg[0] == "-" and "c" in arg[1:]:
+            return True
+        index += 2 if arg[1:] in ("o", "O") else 1
+    return False
 
 
 def _script_operand(argv: list[str]) -> str | None:
@@ -1371,9 +1416,12 @@ def _su_read(argv: list[str], *, runuser: bool, permute: bool) -> list[Inner]:
             raise _Unanalyzable("it mixes --user with a command or shell option")
         return [positional] if positional else []
     extra = positional[1:]  # after the user name: the shell's own arguments
-    runs_line = bool(commands) or any(
-        word.startswith("-") and not word.startswith("--") and "c" in word[1:] for word in extra
-    )
+    if permute:
+        runs_line = bool(commands) or any(
+            word.startswith("-") and not word.startswith("--") and "c" in word[1:] for word in extra
+        )
+    else:  # the options after the user reach the shell: a line only if it takes -c
+        runs_line = bool(commands) or _shell_takes_c(extra)
     if not runs_line:
         return []
     if shell is None and preserve and not login:
@@ -2311,8 +2359,9 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
 _SU_PROGRAMS = {"su": False, "runuser": True}
 
 
-def _su_commands(walks: Iterable[_Walk]) -> list[list[str]]:
-    """The argv each su or runuser command in ``walks`` runs (:func:`_su_like`), once each."""
+def _su_commands(walks: Iterable[_Walk], *, skip_unreadable: bool = False) -> list[list[str]]:
+    """The argv each su or runuser command in ``walks`` runs (:func:`_su_like`), once each;
+    with ``skip_unreadable`` one su that cannot be read is left out, not raised."""
     seen: set[tuple[str, ...]] = set()
     found: list[list[str]] = []
     for walk in walks:
@@ -2320,7 +2369,13 @@ def _su_commands(walks: Iterable[_Walk]) -> list[list[str]]:
             runuser = _SU_PROGRAMS.get(_program(argv[0])) if argv else None
             if runuser is None:
                 continue
-            for item in _su_like(argv, runuser=runuser):
+            try:
+                items = _su_like(argv, runuser=runuser)
+            except _Unanalyzable:
+                if not skip_unreadable:
+                    raise
+                continue
+            for item in items:
                 if isinstance(item, list) and tuple(item) not in seen:
                     seen.add(tuple(item))
                     found.append(item)
@@ -4199,10 +4254,10 @@ class ShellCommandPolicy:
             walk = _Walk.of(command)
             decision = self._judge(walk, argument)
             readings = [walk]
-            for meaning in range(_further_readings(walk)):
+            for mode in _further_readings(walk):
                 if decision.verdict == "deny":
                     break
-                meant_walk = _Walk.of(command, decode=True, meaning=meaning)
+                meant_walk = _Walk.of(command, decode=mode)
                 readings.append(meant_walk)
                 decision = _worse(decision, self._judge(meant_walk, argument))
             for inner in _su_commands(readings) if decision.verdict != "deny" else []:
@@ -4817,24 +4872,25 @@ class _Walk:
     #: Each ``NAME=value`` the line assigns (before a command, alone, or through ``export``),
     #: read as a path: the program the variable configures opens it.
     assignments: list[tuple[str, str]] = field(default_factory=list)
-    #: Read each command's words as bash gives them, for the further readings
-    #: :meth:`ShellCommandPolicy.decide` takes (1.2.0): the ``meaning``-th text each spelling
-    #: can have (``meanings``), and a command after a shell keyword or a precommand word
-    #: (``time``, ``!``, ``{``, ``then``, ``exec``, ``command``) as that command.
-    decode: bool = False
-    meaning: int = 0
+    #: The further readings :meth:`ShellCommandPolicy.decide` takes (1.2.0): 1 scans each
+    #: ``$'...'`` / ``$"..."`` word as bash gives it, 2 as zsh does (``_Line.mode``), and
+    #: both read a command after a shell keyword or a precommand word (``time``, ``!``,
+    #: ``{``, ``then``, ``exec``, ``command``) as that command. 0 is the line as written.
+    decode: int = 0
+    #: Every text a written spelling can have (``_Line.meanings``), for the read checks.
     meanings: dict[str, list[str]] = field(default_factory=dict)
+    zsh_differs: bool = False
     #: ``_Line.plain`` of every line the walk scanned (1.2.0).
     plain: set[str] = field(default_factory=set)
 
     @classmethod
-    def of(cls, command: Any, *, decode: bool = False, meaning: int = 0) -> _Walk:
+    def of(cls, command: Any, *, decode: int = 0) -> _Walk:
         if isinstance(command, bytes):
             try:
                 command = command.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise _Unanalyzable("it is not UTF-8 text") from exc
-        walk = cls(decode=decode, meaning=meaning)
+        walk = cls(decode=decode)
         if isinstance(command, str):
             segments = _segments(command, walk)
         elif isinstance(command, list | tuple) and all(isinstance(a, str) for a in command):
@@ -4847,20 +4903,11 @@ class _Walk:
             walk.command(segment, 0)
         return walk
 
-    def _meant(self, word: str) -> str:
-        """``word`` as its :attr:`meaning`-th text (the last one it has past that)."""
-        texts = self.meanings.get(word)
-        return texts[min(self.meaning, len(texts) - 1)] if texts else word
-
     def command(
         self, argv: list[str], depth: int, fed: bool = False, extended: bool = False
     ) -> None:
         if depth > _MAX_DEPTH:
             raise _Unanalyzable("its wrappers nest too deep")
-        if self.decode:
-            # `$'\x72m'` and `$"rm"` are `rm` to bash, and `PAGER=$'rm -rf x'` sets
-            # `rm -rf x`: read before the NAME=value words are taken out.
-            argv = [self._meant(word) for word in argv]
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
         self.assigned.update(_assigned_names(argv))
         self.assignments += _assignments(argv)
@@ -5053,21 +5100,14 @@ def _known_text(word: str, walk: _Walk) -> str:
     return texts[0]
 
 
-#: More meanings than this for one spelling is no line a person writes (bash's, zsh's and a
-#: ``$"..."`` reading make three); refused rather than read that many times.
-_MAX_MEANINGS = 4
-
-
-def _further_readings(walk: _Walk) -> int:
-    """How many further readings :meth:`ShellCommandPolicy.decide` takes (1.2.0): one per
-    meaning a spelling can have, or one when a command follows a keyword or precommand
-    word, else none."""
-    most = max((len(texts) for texts in walk.meanings.values()), default=0)
-    if most > _MAX_MEANINGS:
-        raise _Unanalyzable("a word on it reads too many ways")
-    if most:
-        return most
-    return int(any(argv and argv[0] in _COMMAND_PREFIXES for argv in walk.everything))
+def _further_readings(walk: _Walk) -> list[int]:
+    """The further readings :meth:`ShellCommandPolicy.decide` takes (1.2.0), as
+    :attr:`_Walk.decode` modes: bash's when a word holds a ``$'...'`` / ``$"..."`` string or
+    a command follows a keyword or precommand word, and zsh's when it reads such a word
+    differently."""
+    if walk.meanings:
+        return [1, 2] if walk.zsh_differs else [1]
+    return [1] if any(argv and argv[0] in _COMMAND_PREFIXES for argv in walk.everything) else []
 
 
 def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
@@ -5104,13 +5144,19 @@ def _further_leaves(command: Any, walk: _Walk, depth: int) -> list[tuple[list[st
     """The leaves of the readings :meth:`ShellCommandPolicy.decide` adds (1.2.0)."""
     readings = [walk]
     found: list[tuple[list[str], bool]] = []
-    for meaning in range(_further_readings(walk)):
-        meant = _Walk.of(command, decode=True, meaning=meaning)
+    for mode in _further_readings(walk):
+        try:
+            meant = _Walk.of(command, decode=mode)
+        except _Unanalyzable:
+            continue
         readings.append(meant)
         found += zip(meant.leaves, meant.fed, strict=True)
     if depth < _MAX_DEPTH:
-        for inner in _su_commands(readings):
-            inner_walk = _Walk.of(inner)
+        for inner in _su_commands(readings, skip_unreadable=True):
+            try:
+                inner_walk = _Walk.of(inner)
+            except _Unanalyzable:
+                continue
             found += zip(inner_walk.leaves, inner_walk.fed, strict=True)
             found += _further_leaves(inner, inner_walk, depth + 1)
     return found

@@ -370,3 +370,99 @@ class TestTheBypassReview:
     def test_the_install_reading_sees_the_installer(self, line: str) -> None:
         leaves = [leaf for leaf, _fed in _innermost_argvs(line)]
         assert ["npm", "install", "left-pad"] in leaves
+
+
+DENY_ONLY = ShellCommandPolicy(deny=("rm -*[rR]*",), default="allow")
+
+
+class TestTheSecondRound:
+    """Round 2 of the bypass review (2026-12-15), checked against bash 5.3 / 3.2 and zsh
+    5.9 with echo stubs."""
+
+    def test_meanings_are_read_per_occurrence(self) -> None:
+        """Keyed by spelling, ``$'\\x72m'`` and the decoy ``$"\\x72m"`` (written alike) kept
+        their meanings in different readings; the scanner now decodes each occurrence."""
+        line = "echo $\"\\x72m\"; $'\\x72m' -$'\\x72f' /tmp/x; echo -$\"\\x72f\""
+        for policy in (ALLOW, ASK, DENY_ONLY):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", "rm -*[rR]*")
+        leaves = [
+            leaf
+            for leaf, _ in _innermost_argvs(
+                "echo $\"\\x6epm\"; $'\\x6epm' $'\\x69nstall' left-pad; echo $\"\\x69nstall\""
+            )
+        ]
+        assert ["npm", "install", "left-pad"] in leaves
+
+    @pytest.mark.parametrize(
+        ("written", "plain"),
+        [
+            ("$'git\\0'xyz push --force origin main", "git push --force origin main"),
+            ("$'rm\\0'xyz -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'git\\xq' push --force origin main", "git push --force origin main"),
+            ("$'rm\\xq' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'git\\u' push --force origin main", "git push --force origin main"),
+        ],
+    )
+    def test_zsh_ends_the_word_at_a_nul(self, written: str, plain: str) -> None:
+        """zsh keeps a NUL (and makes one of ``\\x`` with no digit); exec ends the argument
+        there."""
+        expected = ALLOW.decide(plain)
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(written)
+            assert (decision.verdict, decision.rule) == ("deny", expected.rule)
+
+    def test_zsh_reads_backslash_c_as_c(self) -> None:
+        policy = ShellCommandPolicy(deny=("chmod *",), default="ask")
+        assert policy.decide("$'\\chmod' -R 777 /tmp/x").verdict == "deny"
+        force = ShellCommandPolicy(deny=("git push --force*",), default="allow")
+        assert force.decide("git push $'--for\\ce' origin main").verdict == "deny"
+
+    @pytest.mark.parametrize("line", ["cat $'.env\\0'x", "cat $'.env\\xq'"])
+    def test_the_read_check_reads_zsh_too(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "exec -la foo sh -c 'rm -rf /tmp/x'",
+            "exec -cla foo sh -c 'rm -rf /tmp/x'",
+            "exec -ca foo su root -c 'rm -rf /tmp/x'",
+            "coproc NAME { sh -c 'rm -rf /tmp/x'; }",
+            "function f { sh -c 'rm -rf /tmp/x'; }; f",
+            "repeat 1 sh -c 'rm -rf /tmp/x'",
+            "sh -co posix 'rm -rf /tmp/x'",
+            "bash -oc posix 'rm -rf /tmp/x'",
+            "bash -cO extglob 'rm -rf /tmp/x'",
+            "bash -xco posix 'rm -rf /tmp/x'",
+            "dash -co errexit 'rm -rf /tmp/x'",
+        ],
+    )
+    def test_more_prefixes_and_option_clusters(self, line: str) -> None:
+        """An ``o`` / ``O`` in a cluster with ``c`` takes an option name first (on main too)."""
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", "rm -*[rR]*")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "su postgres -s /bin/bash -c 'psql -l'",
+            "su root --shell=/bin/bash -c 'ls'",
+            "su root -g wheel -c 'ls'",
+            "su root -G wheel -c 'ls'",
+            "su root -w PATH -c 'ls'",
+        ],
+    )
+    def test_everyday_su_is_not_refused(self, line: str) -> None:
+        """The reading without getopt's permutation follows only a line the shell would
+        take with -c, so these stay as on main."""
+        assert ALLOW.decide(line).verdict == "allow"
+        assert ASK.decide(line).verdict == "ask"
+
+    def test_posixly_correct_still_refused(self) -> None:
+        assert ALLOW.decide("POSIXLY_CORRECT=1 su root -s -c 'rm -rf /tmp/x'").verdict == "deny"
+
+    def test_one_unreadable_su_does_not_hide_an_install(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs("$'npm' install left-pad; su -m root -c ls")]
+        assert ["npm", "install", "left-pad"] in leaves
