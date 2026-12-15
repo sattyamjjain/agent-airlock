@@ -466,3 +466,58 @@ class TestTheSecondRound:
     def test_one_unreadable_su_does_not_hide_an_install(self) -> None:
         leaves = [leaf for leaf, _ in _innermost_argvs("$'npm' install left-pad; su -m root -c ls")]
         assert ["npm", "install", "left-pad"] in leaves
+
+
+class TestTheSecondFailOpenRound:
+    """Round 2 of the fail-open review (2026-12-15), against 9e787705."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "sh -c -- 'KUBECONFIG=/tmp/x'; cat \"$KUBECONFIG\"",
+            "sh -c -x 'F=/tmp/ok'; cat \"$F\"",
+            "cat \"$F\"; bash -c -- 'export F=/tmp/ok'",
+            "sh -c -- 'D=/tmp'; cd \"$D\"; cat foo",
+        ],
+    )
+    def test_a_shell_operand_does_not_lift_a_hold_outside_it(self, line: str) -> None:
+        """The operand after ``-c --`` is judged on its own, as su's line is, so its
+        assignments never reach the outer line's values."""
+        assert ALLOW.decide(line).verdict in ("ask", "deny")
+        assert NO_RULES.decide(line).verdict == "deny"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "eval 'cat $KUBECONFIG'; echo $\"KUBECONFIG\"",
+            "read | echo $\"\" $'\\x00'",
+        ],
+    )
+    def test_a_word_split_out_of_text_takes_no_meaning(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "ask"
+        assert NO_RULES.decide(line).verdict == "deny"
+
+    def test_nested_su_stays_linear(self) -> None:
+        import shlex
+        import time
+
+        line = "true"
+        for _ in range(9):
+            line = "su root -l -c " + shlex.quote(line) + " $'\\q'"
+        start = time.perf_counter()
+        ASK.decide(line)
+        _innermost_argvs(line)
+        assert time.perf_counter() - start < 5.0
+
+    def test_too_many_nested_commands_is_a_refusal(self) -> None:
+        import shlex
+
+        line = "true"
+        for _ in range(9):
+            line = "su root -l -c " + shlex.quote(line) + " $'\\q'"
+        decision = ASK.decide(line)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable")
+
+    def test_the_install_reading_keeps_the_first_readings_leaves(self) -> None:
+        leaves = [leaf for leaf, _ in _innermost_argvs("npx evil-pkg; sh -c -x 'echo $(id)'")]
+        assert ["npx", "evil-pkg"] in leaves

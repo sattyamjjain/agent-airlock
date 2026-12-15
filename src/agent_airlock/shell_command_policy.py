@@ -133,6 +133,9 @@ __all__ = ["ShellCommandDecision", "ShellCommandPolicy", "ShellVerdict"]
 
 ShellVerdict = Literal["allow", "ask", "deny"]
 _RANK: dict[str, int] = {"allow": 0, "ask": 1, "deny": 2}
+#: How many commands one decision judges on their own (su and runuser lines, a shell's
+#: operand), nested ones included (1.2.0): past it the line is refused, not read on.
+_MAX_SEPARATE_COMMANDS = 64
 
 
 def _worse(first: ShellCommandDecision, second: ShellCommandDecision) -> ShellCommandDecision:
@@ -558,7 +561,7 @@ _ANSI_C_NUMBER = re.compile(
 )
 
 
-def _ansi_c_text(body: str, *, zsh: bool = False) -> str:
+def _ansi_c_text(body: str, *, zsh: bool = False, keep_nul: bool = False) -> str:
     """The text bash gives a ``$'...'`` string's ``body``: ``\\n``, ``\\xHH``, ``\\uHHHH``,
     ``\\NNN`` (octal, wrapping past ``\\377`` as bash and zsh do: ``\\562`` is ``r``) and
     ``\\cX`` read as bash reads them; an escape it does not know keeps its backslash. A NUL
@@ -594,7 +597,7 @@ def _ansi_c_text(body: str, *, zsh: bool = False) -> str:
         else:
             out.append(following if zsh else body[index : index + 2])
             index += 2
-        if out and out[-1] == "\x00" and not zsh:
+        if out and out[-1] == "\x00" and not (zsh or keep_nul):
             out.pop()
             break
     return "".join(out)
@@ -1088,14 +1091,10 @@ def _shell(argv: list[str]) -> list[Inner]:
         elif arg[0] == "-" and "c" in arg[1:]:
             if index + 1 >= len(args):
                 raise _Unanalyzable(f"its {arg} has no command")
-            # The shell reads options and `--` after -c too, and runs the first operand
-            # (`sh -c -- 'rm -rf x'` runs `rm -rf x`): both readings are walked (1.2.0), the
-            # word after -c as before and the operand, so the second only adds refusals.
-            # Each `o` / `O` in the cluster takes an option name first (`sh -co posix LINE`).
-            names = sum(arg[1:].count(letter) for letter in "oO")
-            operand = _shell_operand(args, index + 1 + names)
-            first = args[index + 1]
-            return [first] if operand in (None, first) else [first, operand]
+            # The shell may run another word (`sh -c -- LINE`): ShellCommandPolicy.decide
+            # judges that one on its own (_shell_operand_line, 1.2.0), so its assignments
+            # never reach this walk.
+            return [args[index + 1]]
         elif arg[0] == "-" and ("s" in arg[1:] or "i" in arg[1:]):
             break  # -s and -i read the program from stdin or a terminal
         elif arg[1:] in ("o", "O"):
@@ -1107,6 +1106,39 @@ def _shell(argv: list[str]) -> list[Inner]:
     if index < len(args) and args[index - 1] == "--":
         return []
     raise _Unanalyzable(f"{_program(argv[0])} reads its program from stdin or a terminal")
+
+
+def _run_key(item: list[str]) -> tuple[str, ...]:
+    """What a shell argv runs, for keeping one of each: its program, its options up to the
+    ``-c`` cluster and the line after it. The words after the line are the shell's ``$0``,
+    ``$1`` ..., read as su's own words on the outer line, so they are left out."""
+    for index, arg in enumerate(item[1:], start=1):
+        if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
+            line = item[index + 1] if index + 1 < len(item) else ""
+            return (item[0], *item[1 : index + 1], line)
+    return tuple(item)
+
+
+def _shell_operand_line(argv: list[str]) -> str | None:
+    """The line a shell given ``argv`` runs when it is not the word after ``-c`` (1.2.0):
+    the shell reads options and ``--`` after ``-c`` too and runs the first operand
+    (``sh -c -- LINE``, ``sh -c -x LINE``), and each ``o`` / ``O`` in the cluster takes an
+    option name first (``sh -co posix LINE``). None when it is that word, or no line."""
+    args = argv[1:]
+    index = 0
+    while index < len(args) and args[index].startswith(("-", "+")):
+        arg = args[index]
+        if arg == "--" or (arg.startswith("--") and arg not in _SHELL_LONG_FLAGS):
+            return None
+        if arg[0] == "-" and not arg.startswith("--") and "c" in arg[1:]:
+            names = sum(arg[1:].count(letter) for letter in "oO")
+            operand = _shell_operand(args, index + 1 + names)
+            first = args[index + 1] if index + 1 < len(args) else None
+            return None if operand in (None, first) else operand
+        if arg[0] == "-" and not arg.startswith("--") and ("s" in arg[1:] or "i" in arg[1:]):
+            return None
+        index += 2 if arg[1:] in ("o", "O") else 1
+    return None
 
 
 def _shell_operand(args: list[str], index: int) -> str | None:
@@ -2359,13 +2391,21 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
 _SU_PROGRAMS = {"su": False, "runuser": True}
 
 
-def _su_commands(walks: Iterable[_Walk], *, skip_unreadable: bool = False) -> list[list[str]]:
-    """The argv each su or runuser command in ``walks`` runs (:func:`_su_like`), once each;
-    with ``skip_unreadable`` one su that cannot be read is left out, not raised."""
+def _su_commands(walks: Iterable[_Walk], *, skip_unreadable: bool = False) -> list[Inner]:
+    """What :meth:`ShellCommandPolicy.decide` judges on its own (1.2.0): the argv each su or
+    runuser command in ``walks`` runs (:func:`_su_like`) and the line a shell runs when it
+    is not the word after ``-c`` (:func:`_shell_operand_line`), once each by the line they
+    run. With ``skip_unreadable`` one su that cannot be read is left out, not raised."""
     seen: set[tuple[str, ...]] = set()
-    found: list[list[str]] = []
+    found: list[Inner] = []
     for walk in walks:
         for argv in walk.everything:
+            if argv and _wrapper(_program(argv[0])) is _shell:
+                line = _shell_operand_line(argv)
+                if line is not None and ("line", line) not in seen:
+                    seen.add(("line", line))
+                    found.append(line)
+                continue
             runuser = _SU_PROGRAMS.get(_program(argv[0])) if argv else None
             if runuser is None:
                 continue
@@ -2376,8 +2416,11 @@ def _su_commands(walks: Iterable[_Walk], *, skip_unreadable: bool = False) -> li
                     raise
                 continue
             for item in items:
-                if isinstance(item, list) and tuple(item) not in seen:
-                    seen.add(tuple(item))
+                if not isinstance(item, list):
+                    continue
+                key = _run_key(item)
+                if key not in seen:
+                    seen.add(key)
                     found.append(item)
     return found
 
@@ -3063,7 +3106,11 @@ def _read_operands(
     if program in _NON_READERS:
         if feeding:
             # what echo and printf print: `printf '\x2eenv' | xargs cat` hands on .env
-            printed = [_ansi_c_text(w) for w in words] if program in ("echo", "printf") else []
+            printed = (
+                [_ansi_c_text(w, keep_nul=True) for w in words]
+                if program in ("echo", "printf")
+                else []
+            )
             return _split_words(words) + [(text, True) for text in printed if text not in words]
         return [
             (value, False) for value in _input_values(words, _NON_READER_INPUTS.get(program, ()))
@@ -4244,9 +4291,11 @@ class ShellCommandPolicy:
         refusals. It keys on the word as written, so a plain ``$rm`` on a line that also
         holds ``$"rm"`` reads as ``rm`` there too, which the first reading never does.
         """
-        return self._decide(command, argument, 0)
+        return self._decide(command, argument, 0, [_MAX_SEPARATE_COMMANDS])
 
-    def _decide(self, command: Any, argument: str, depth: int) -> ShellCommandDecision:
+    def _decide(
+        self, command: Any, argument: str, depth: int, budget: list[int]
+    ) -> ShellCommandDecision:
         """:meth:`decide`, with the commands su and runuser run judged on their own
         (1.2.0): each is a further reading whose worse verdict stands, as the second
         reading's does."""
@@ -4261,9 +4310,10 @@ class ShellCommandPolicy:
                 readings.append(meant_walk)
                 decision = _worse(decision, self._judge(meant_walk, argument))
             for inner in _su_commands(readings) if decision.verdict != "deny" else []:
-                if depth >= _MAX_DEPTH:
-                    raise _Unanalyzable("its su and runuser commands nest too deep")
-                decision = _worse(decision, self._decide(inner, argument, depth + 1))
+                budget[0] -= 1
+                if depth >= _MAX_DEPTH or budget[0] < 0:
+                    raise _Unanalyzable("it nests too many commands to check")
+                decision = _worse(decision, self._decide(inner, argument, depth + 1, budget))
                 if decision.verdict == "deny":
                     break
             return decision
@@ -4390,7 +4440,8 @@ class ShellCommandPolicy:
                 # a file reader's word, or one split out of shell text (`eval 'cat $F'`)
                 and (program in _FILE_READERS or split)
                 and (word in walk.dollar or split)  # `awk '{print $1}'` expands nothing
-                and _unknown_value(_known_text(word, walk), walk)
+                # a word split out of shell text is no $'...' word (`eval 'cat $F'`)
+                and _unknown_value(word if split else _known_text(word, walk), walk)
             ):
                 found = ""  # `cat "$F"`: a path only the shell knows
             if found is None:
@@ -5129,7 +5180,7 @@ def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
     # Since 1.2.0 also as bash reads `$'...'` words (`$'npm' install x`) and the commands su
     # and runuser run; best effort, so those readings never refuse what the first admits.
     try:
-        extra = _further_leaves(command, walk, 0)
+        extra = _further_leaves(command, walk, 0, [_MAX_SEPARATE_COMMANDS])
     except _Unanalyzable:
         extra = []
     seen = {(tuple(leaf), fed) for leaf, fed in leaves}
@@ -5140,7 +5191,9 @@ def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
     return leaves
 
 
-def _further_leaves(command: Any, walk: _Walk, depth: int) -> list[tuple[list[str], bool]]:
+def _further_leaves(
+    command: Any, walk: _Walk, depth: int, budget: list[int]
+) -> list[tuple[list[str], bool]]:
     """The leaves of the readings :meth:`ShellCommandPolicy.decide` adds (1.2.0)."""
     readings = [walk]
     found: list[tuple[list[str], bool]] = []
@@ -5153,10 +5206,13 @@ def _further_leaves(command: Any, walk: _Walk, depth: int) -> list[tuple[list[st
         found += zip(meant.leaves, meant.fed, strict=True)
     if depth < _MAX_DEPTH:
         for inner in _su_commands(readings, skip_unreadable=True):
+            budget[0] -= 1
+            if budget[0] < 0:
+                break  # best effort: what was read so far stands
             try:
                 inner_walk = _Walk.of(inner)
             except _Unanalyzable:
                 continue
             found += zip(inner_walk.leaves, inner_walk.fed, strict=True)
-            found += _further_leaves(inner, inner_walk, depth + 1)
+            found += _further_leaves(inner, inner_walk, depth + 1, budget)
     return found
