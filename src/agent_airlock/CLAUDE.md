@@ -112,7 +112,9 @@ src/agent_airlock/
 │                      WHATWG parsers agree (`UnreadableURL` on `\`, `%5c`, userinfo,
 │                      whitespace or no `//` in the authority); imports nothing, shared by
 │                      `doors/contract.py` (`allow_hosts`), `policy_engines.py` and
-│                      `egress_volume_guard.py`
+│                      `egress_volume_guard.py`; and (1.2.0) `host_spellings`, every name a
+│                      client could connect to for a host, which deny lists read (`SafeURL`,
+│                      `network.validate_endpoint`, `mcp_spec.supply_chain`)
 ├── _text_fold.py      `_lenient_forms` / `_visible` (V0.10.39): text as a lenient reader sees
 │                      it (NFKC, invisibles dropped or spaced); imports nothing, shared by
 │                      `tool_output_trust_guard.py` and `mcp_spec/oauth_state_entropy_guard.py`
@@ -581,7 +583,13 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    too, and the metadata host names are `safe_types._METADATA_HOSTNAMES`, which `SafeURL` and
    `supply_chain` read too), and a hostname that passes `allowed_endpoints` is then resolved
    (`resolve_hostnames`, `resolver`) and refused on an internal or missing answer; a name
-   the allowlist refuses is never looked up. `EndpointPolicy.allowed_url_prefixes` (empty
+   the allowlist refuses is never looked up. Since 1.2.0 the deny checks (blocked patterns,
+   metadata names, the private and localhost checks) read every spelling
+   `_url_host.host_spellings` gives (lower case, trailing dots dropped, NFKC and case
+   folded with IDNA's dots and ignored characters, percent-decoded; `*.localhost` is
+   localhost), and so do `SafeURL`'s (its private check decodes each through
+   `metadata_ip_candidates`) and the MCP bridge's metadata names; allowlists match the host
+   as written. `_url_host.DOTS` is the one table, shared with `shell_command_policy`. `EndpointPolicy.allowed_url_prefixes` (empty
    means no path scope) adds a last check on scheme, host, port and the path resolved by
    `_url_paths`, and refuses `%2f`, `%5c`, `\` and `%00` in the path, and a
    raw control character anywhere in the URL (0.10.36). Redirects and rebinds
