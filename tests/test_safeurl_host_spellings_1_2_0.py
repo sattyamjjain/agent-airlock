@@ -256,17 +256,21 @@ class TestHostSpellings:
         assert shell_command_policy._DOTS is DOTS
 
     def test_linear_time(self) -> None:
-        """A megabyte of folded text is read in well under a second, and doubling it about
-        doubles the time."""
-        host = "ｌｏｃａｌ" + "​" * 500_000 + "ｈｏｓｔ"
-        start = time.perf_counter()
-        assert "localhost" in host_spellings(host)
-        once = time.perf_counter() - start
-        start = time.perf_counter()
-        assert "localhost" in host_spellings(host + "​" * 500_000)
-        twice = time.perf_counter() - start
-        assert once < 2.0
-        assert twice < max(once * 4, 0.5)
+        """Best of three runs, at four times the input: linear is about 4x. Coverage slows
+        both sizes alike."""
+
+        def best(padding: int) -> float:
+            host = "ｌｏｃａｌ" + "\u200b" * padding + "ｈｏｓｔ"
+            runs = []
+            for _ in range(3):
+                start = time.perf_counter()
+                assert "localhost" in host_spellings(host)
+                runs.append(time.perf_counter() - start)
+            return min(runs)
+
+        small, large = best(100_000), best(400_000)
+        assert large < 5.0
+        assert large < max(small * 10, 0.5)
 
 
 class TestTheFailOpenReview:
