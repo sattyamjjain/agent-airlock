@@ -428,7 +428,8 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
             url,
             hostname,
             "unreadable_host",
-            "URL host cannot be read (a control character, a lone surrogate, or no name)",
+            "URL host cannot be read (a control character, a lone surrogate, an unassigned "
+            "code point, or no name)",
         )
 
     addresses = _ip_candidates(spellings)

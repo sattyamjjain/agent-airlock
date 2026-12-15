@@ -245,8 +245,9 @@ class TestHostSpellings:
         assert "localhost" in host_spellings("ｌｏｃａｌｈｏｓｔ")
         assert "localhost" in host_spellings("%6c%6fcalhost")
         assert "metadata.google.internal" in host_spellings("ｍｅｔａｄａｔａ｡google｡internal")
-        assert host_spellings(".") == frozenset()
-        assert host_spellings("") == frozenset()
+        # A host that folds to nothing keeps "" as its spelling, which the checks refuse.
+        assert host_spellings(".") == {""}
+        assert host_spellings("") == {""}
 
     def test_one_dots_table(self) -> None:
         """``shell_command_policy`` reads the same table (one source)."""
@@ -452,3 +453,63 @@ class TestTheBypassReview:
     def test_an_idn_still_passes(self, url: str) -> None:
         assert _refusal(SafeURLValidator(), url) is None
         assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) is None
+
+
+class TestTheSecondRound:
+    """Round 2 of both reviews of this change (2026-12-15)."""
+
+    @pytest.mark.parametrize(
+        "url", ["http://" + "1" * 4301 + "/p", "http://1.1.1." + "1" * 4400 + "/p"]
+    )
+    def test_a_long_decimal_part_never_raises(self, url: str) -> None:
+        """``int()`` refuses a decimal string over 4,300 digits; eleven digits already
+        pass 2**32, which WHATWG refuses, so the parser stops there."""
+        validator = SafeURLValidator(allowed_schemes=["http", "https"])
+        assert _refusal(validator, url) is None
+        policy = EndpointPolicy(resolve_hostnames=False, allowed_endpoints=["api.example.com"])
+        assert _endpoint_refusal(policy, url) == "not_in_allowlist"
+
+    @pytest.mark.parametrize("url", ["http://%2e/", "http://%2e%2e/", "http://­/", "http://​​/"])
+    def test_a_host_that_folds_to_nothing_is_unreadable(self, url: str) -> None:
+        validator = SafeURLValidator(allowed_schemes=["http", "https"])
+        assert _refusal(validator, url) == "unreadable_host"
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) == "unreadable_host"
+
+    @pytest.mark.parametrize(
+        ("entry", "url"),
+        [
+            ("xn--fa-hia.de", "https://faß.de/"),
+            ("faß.de", "https://xn--fa-hia.de/"),
+            ("FAß.de", "https://xn--fa-hia.de/"),
+            ("xn--nxasmm1c.example", "https://βόλος.example/"),
+            ("βόλος.example", "https://xn--nxasmm1c.example/"),
+            ("xn--1-zhc.example", "https://א1.example/"),
+            ("א1.example", "https://xn--1-zhc.example/"),
+        ],
+    )
+    def test_the_nontransitional_form_meets_its_entry(self, entry: str, url: str) -> None:
+        """IDNA2003 (Python's codec) reads ß as ss and refuses a right-to-left label ending
+        in a digit; browsers and UTS #46 clients connect to the label punycoded as written."""
+        assert _refusal(SafeURLValidator(extra_blocked_hosts=[entry]), url) == "metadata_url"
+        policy = EndpointPolicy(blocked_patterns=[entry], resolver=_public)
+        assert _endpoint_refusal(policy, url) == "blocked_pattern"
+
+    @pytest.mark.parametrize(
+        "url", ["https://faß.de/", "https://xn--fa-hia.de/", "https://βόλος.example/"]
+    )
+    def test_those_names_still_pass_without_an_entry(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) is None
+
+    def test_an_a_label_is_read_as_written_whatever_it_decodes_to(self) -> None:
+        """A client connects to the ASCII name as written, so a label that decodes to a code
+        point this Python does not assign is not refused (it was, through the decoded form)."""
+        label = "xn--" + "͸".encode("punycode").decode("ascii")
+        assert _refusal(SafeURLValidator(), f"https://{label}.example/") is None
+        assert (
+            _endpoint_refusal(EndpointPolicy(resolver=_public), f"https://{label}.example/") is None
+        )
+
+    def test_the_bridge_refuses_a_host_it_cannot_read(self) -> None:
+        """``SSRFEgressGuard`` raised ``UnicodeEncodeError`` on a lone surrogate (on main too)."""
+        with pytest.raises(MCPBridgeSSRFBlocked):
+            check_mcp_bridge_target("http://\ud800/p")

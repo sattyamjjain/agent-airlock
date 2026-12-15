@@ -15,6 +15,7 @@ for a host as written, for deny lists to match against (``SafeURL``, ``EndpointP
 
 from __future__ import annotations
 
+import contextlib
 import re
 import stringprep
 import unicodedata
@@ -81,15 +82,22 @@ def _dropped(text: str) -> str:
 
 
 def unreadable_spellings(spellings: frozenset[str]) -> bool:
-    """Whether :func:`host_spellings` gave no spelling (a host of dots) or one holding a
-    control character, a lone surrogate, or a code point this interpreter's Unicode data
-    does not assign: a client with newer IDNA tables can map that one to a letter (U+A7F1
-    is ``s`` to idna 3.20 and unassigned in Unicode 16), so the deny checks cannot read the
-    host (1.2.0)."""
-    return not spellings or any(
-        _UNREADABLE.search(spelling)
-        or (not spelling.isascii() and any(unicodedata.category(char) == "Cn" for char in spelling))
-        for spelling in spellings
+    """Whether :func:`host_spellings` gave no spelling or an empty one (a host that folds to
+    nothing: ``.``, ``%2e``, a soft hyphen) or one holding a control character, a lone
+    surrogate, or a code point this interpreter's Unicode data does not assign: a client
+    with newer IDNA tables can map that one to a letter (U+A7F1 is ``s`` to idna 3.20 and
+    unassigned in Unicode 16), so the deny checks cannot read the host (1.2.0)."""
+    return (
+        not spellings
+        or "" in spellings
+        or any(
+            _UNREADABLE.search(spelling)
+            or (
+                not spelling.isascii()
+                and any(unicodedata.category(char) == "Cn" for char in spelling)
+            )
+            for spelling in spellings
+        )
     )
 
 
@@ -99,19 +107,37 @@ _MAX_DNS_NAME = 253
 
 
 def _idna_forms(spelling: str) -> set[str]:
-    """``spelling`` the other way through Python's ``idna`` codec: an IDN's ASCII form
-    (``bücher.example`` is ``xn--bcher-kva.example``), or a punycode name's Unicode form,
-    so a deny entry written either way meets a URL written the other."""
+    """``spelling`` the other way, so a deny entry written either way meets a URL written
+    the other: an IDN's ASCII forms, IDNA2003's from Python's ``idna`` codec (``faß.de`` is
+    ``fass.de``) and the nontransitional one browsers and UTS #46 clients use (``faß.de`` is
+    ``xn--fa-hia.de``, each label punycoded as written); or a punycode name's Unicode form,
+    each ``xn--`` label decoded as written (IDNA2003's round trip refuses ``xn--fa-hia``). A
+    Unicode form holding a character the host check would refuse is left out: a client
+    connects to the ASCII name as written, so no newer table can remap it."""
     if len(spelling) > _MAX_DNS_NAME:
         return set()
-    try:
-        if not spelling.isascii():
-            return {spelling.encode("idna").decode("ascii").lower()}
-        if "xn--" in spelling:
-            return {spelling.encode("ascii").decode("idna").lower()}
-    except (UnicodeError, ValueError):
-        pass
-    return set()
+    forms: set[str] = set()
+    if not spelling.isascii():
+        with contextlib.suppress(UnicodeError, ValueError):
+            forms.add(spelling.encode("idna").decode("ascii").lower())
+        with contextlib.suppress(UnicodeError, ValueError):
+            forms.add(
+                ".".join(
+                    label if label.isascii() else "xn--" + label.encode("punycode").decode("ascii")
+                    for label in spelling.split(".")
+                )
+            )
+    elif "xn--" in spelling:
+        try:
+            decoded = ".".join(
+                label[4:].encode("ascii").decode("punycode") if label.startswith("xn--") else label
+                for label in spelling.split(".")
+            ).lower()
+        except (UnicodeError, ValueError):
+            decoded = ""
+        if decoded and not unreadable_spellings(frozenset({decoded})):
+            forms.add(decoded)
+    return forms
 
 
 _IPV4_PART = {
@@ -132,6 +158,10 @@ def _whatwg_ipv4_number(part: str) -> int | None:
         part, radix = part[1:], 8
     if not part:
         return 0  # ``0x`` alone is zero
+    if radix == 10 and len(part) > 10:
+        # Ten digits already pass 2**32, so WHATWG refuses it; int() would raise past
+        # 4,300 digits (sys.get_int_max_str_digits). Octal and hex have no such limit.
+        return None
     if not _IPV4_PART[radix].fullmatch(part):
         return None
     return int(part, radix)
@@ -167,9 +197,10 @@ def host_spellings(host: str) -> frozenset[str]:
     to what Python's ``idna`` codec, UTS #46 and a WHATWG parser look up; each of those
     through the ``idna`` codec the other way (an IDN's ``xn--`` form, a punycode name's
     Unicode one); and all of it for the percent-decoded host, which a WHATWG parser
-    decodes. Trailing dots are dropped and an empty spelling is left out. A code point the
-    interpreter's Unicode data does not assign is not folded: :func:`unreadable_spellings`
-    refuses it. Only deny lists read these: an allowlist must match the host as written.
+    decodes. Trailing dots are dropped; a form that folds to nothing stays as ``""``, which
+    :func:`unreadable_spellings` refuses, as it does a code point the interpreter's Unicode
+    data does not assign. Only deny lists read these: an allowlist must match the host as
+    written.
     """
     spellings: set[str] = set()
     written = (host, unquote(host)) if "%" in host else (host,)
@@ -177,12 +208,14 @@ def host_spellings(host: str) -> frozenset[str]:
         spellings.add(form.lower().rstrip("."))
         if form.isascii():
             continue
-        folded = unicodedata.normalize("NFKC", form)
-        folded = unicodedata.normalize("NFKC", folded.casefold())
+        normal = unicodedata.normalize("NFKC", form)
+        folded = unicodedata.normalize("NFKC", normal.casefold())
         spellings.add(_dropped(folded).translate(DOTS).rstrip("."))
+        # Lower-cased, not case-folded: nontransitional IDNA keeps ß and final ς.
+        spellings.add(_dropped(normal.lower()).translate(DOTS).rstrip("."))
     for spelling in list(spellings):
-        spellings |= {form.rstrip(".") for form in _idna_forms(spelling)}
-    spellings.discard("")
+        if spelling:
+            spellings |= {form.rstrip(".") for form in _idna_forms(spelling)}
     return frozenset(spellings)
 
 

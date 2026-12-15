@@ -840,8 +840,8 @@ class SafeURLValidator:
             # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no
             # host: no client connects to one, and no deny check can read it.
             raise SafeURLValidationError(
-                "URL host cannot be read (a control character, a lone surrogate, or no "
-                "name once its dots are dropped)",
+                "URL host cannot be read (a control character, a lone surrogate, a code "
+                "point this Python does not know, or no name once folded)",
                 url=value,
                 reason="unreadable_host",
             )
