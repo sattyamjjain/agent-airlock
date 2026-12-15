@@ -67,6 +67,13 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
 - `quantum_vulnerable` is opt-in ([why](../decisions/2026-12-05-shell-quantum-check-opt-in.md)).
 - An allow rule like `make *` needs at least one more word, so it does not match a bare
   `make`.
+- Since 1.2.0 a line holding a `$'...'` / `$"..."` word, or a command after a keyword or
+  precommand word (`time`, `!`, `{`, `then`, `exec`, `command`), is judged again in further
+  readings (bash's text, and zsh's where it differs, one occurrence at a time), and the
+  command `su` / `runuser` run with `-c` and a shell's operand after options that follow
+  `-c` are judged on their own. The worse verdict stands, so each only adds refusals; one
+  decision judges at most 64 such commands and four times the line's length of their text
+  ([why public](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
 
 Accepted false positives and stated limits:
 
@@ -242,6 +249,13 @@ out: they reach internal addresses as routine work.
 - `EndpointPolicy.allowed_url_prefixes` refuses `%2f`, `%5c`, `\` and `%00` in the path,
   and a raw control character anywhere in the URL. A raw NUL once passed where `%00` was
   refused (fixed in #537).
+- Since 1.2.0 the deny checks of `SafeURL`, `EndpointPolicy` and the MCP bridge read every
+  spelling `_url_host.host_spellings` gives (folded, IDNA's ignored characters dropped,
+  percent-decoded, IDN forms both ways, the WHATWG IPv4 reading), and a host none of them
+  can read is `unreadable_host`. Allowlists still match the host as written. `SafeURL`
+  resolves nothing unless `dns_rebinding_guard=True`, so a public name that resolves to an
+  internal address passes it
+  ([GHSA-w7qh-w6q2-hcr8](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
 
 ## Filesystem paths
 
@@ -304,6 +318,13 @@ out: they reach internal addresses as routine work.
   stays green unchanged. They are refusals no approver lifts. Adding an entry to the
   default `read_deny` must not refuse ordinary coding work (run the quantum, git-remote and
   write-target tests); a new entry also goes into a `SafePath` list, so the two agree.
+- A further reading or a command judged on its own (su's line, a shell's operand) is
+  walked in a `_Walk` of its own, never inside the outer one: walked inside, its
+  assignments lifted holds on the outer line and su's own words stopped being read
+  (1.2.0's review). Keep the reading keyed per occurrence, not by spelling (`$"rm"` and the
+  variable `$rm` are written alike).
+- A URL deny check reads `host_spellings`; an allowlist reads the host as written. A new
+  fold may only add spellings.
 - `ShellCommandPolicy.canonical()` carries the 0.21.0 fields only when they leave their
   defaults, so a default policy keeps its digest; `shell_command_defaults()` sets
   `allow_internal_hosts`, so its digest moved in 0.21.0.

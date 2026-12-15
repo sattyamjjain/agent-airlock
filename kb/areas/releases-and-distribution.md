@@ -32,7 +32,8 @@ and the traps.
   ([why](../decisions/2026-10-09-peer-sessions-cannot-authorize.md)).
 - **The auto-mode classifier still refuses some steps for an agent**: `gh release create`
   (sometimes), client and npm tag pushes, `gh secret delete`, merging a PR Claude opened
-  itself, and a combined merge-and-tag command. Try once. If refused, hand Sattyam the exact
+  itself, a combined merge-and-tag command, and pushing a branch that carries the fix of an
+  advisory not yet published (1.2.0: his in-session yes let it through). Try once. If refused, hand Sattyam the exact
   command, or go ahead only after his explicit in-session word ("you do it"). Never work
   around it.
 - **Registry accounts are his**: the npm org, crates.io, nuget.org, Maven Central and PyPI,

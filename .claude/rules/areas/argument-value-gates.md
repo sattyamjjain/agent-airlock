@@ -28,4 +28,6 @@ paths:
 - Shell reads: a `$` word is matched as written, held only for a file reader (`_FILE_READERS`) or split shell text; a value the line gives is put in, and a form computed from one is held. Glob reading keeps the dot rule only while the line turns on no dot-file globbing. Keep the deny-glob match one compiled pattern: the 20,000-word timing test runs under `-n 8`. Fold with `casefold()`, never `lower()`; use `_ascii_digits`, never `str.isdigit()`, before `int()`.
 - Step 3 reads only `FilesystemPolicy.deny_patterns`; `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath` arguments only.
 - `TOOL_ARG_SINK_CVES` stays the nine October CVEs; name newer ones in docstrings.
+- Shell further readings (decoded `$'...'` words, keyword prefixes) and commands judged on their own (su's line, a shell's operand) only add refusals: walk each in its own `_Walk`, keyed per occurrence, never inside the outer walk.
+- URL deny checks read `_url_host.host_spellings` and refuse an unreadable host; allowlists match the host as written. A new fold may only add spellings.
 Full context: kb/areas/argument-value-gates.md
