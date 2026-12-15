@@ -12,9 +12,9 @@ Run it:
     python examples/microsoft_agent_framework_integration.py
 
 Expected: the first call runs, with the email address in its result masked;
-the second call (a string where the tool takes an integer) is refused before
-the tool runs, and the refusal is printed. The script exits non-zero if
-either stops holding.
+the second call (``delete_records``, which the policy's allowlist does not
+name) is refused before the tool runs, and the refusal is printed. The script
+exits non-zero if either stops holding.
 
 References:
     - Adapter:  ../src/agent_airlock/integrations/microsoft_agent_framework.py
