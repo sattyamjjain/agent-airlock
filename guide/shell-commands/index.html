@@ -7649,7 +7649,7 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 <td>each command up to its <code>;</code> or <code>+</code></td>
 </tr>
 <tr>
-<td><code>sh -c</code>, <code>bash -c</code>, <code>zsh -c</code> and the other shells; <code>watch</code></td>
+<td><code>sh -c</code>, <code>bash -c</code>, <code>zsh -c</code> and the other shells; <code>watch</code>; <code>su -c</code>, <code>runuser -c</code> (1.2.0)</td>
 <td>the line they run</td>
 </tr>
 <tr>
@@ -7698,6 +7698,15 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 </tr>
 </tbody>
 </table>
+<p><code>su</code> and <code>runuser</code> (1.2.0) are read as util-linux reads them: <code>-c</code>, <code>--command</code>,
+<code>--session-command</code> or a <code>-c</code> among the shell arguments after the user name
+(<code>su root -- -c LINE</code>) hands LINE to the target user's shell, read as <code>sh</code>, or to the
+program <code>-s</code> names. With <code>-m</code> or <code>-p</code> and no <code>-s</code> that shell is <code>$SHELL</code>, which the policy
+cannot see, so the line is refused. <code>runuser -u USER CMD</code> runs CMD. The command su runs is
+judged on its own and the stricter verdict stands, so su's own words are still read as
+before and meet the substitution refusal below. Without a command they open a shell and are
+judged as before, which includes a shell that reads its commands from a pipe
+(<code>printf ... | su root</code>). A shell reads options after <code>-c</code> too: <code>sh -c -- LINE</code> runs LINE.</p>
 <p>The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
 <code>rsync -e "ssh -p 2222" a b:c</code> needs both <code>rsync</code> and <code>ssh</code> allowed. Until 0.10.39
@@ -8008,6 +8017,16 @@ a rule cannot put a word after an option, so it cannot name an option's value.</
 </ul>
 <p>A line with a <code>$</code> expansion outside single quotes (<code>ls $HOME</code>) is allowed by no rule,
 since the shell decides its words later: an <code>ask</code> rule naming it, or <code>default</code>, decides.</p>
+<p>Since 1.2.0 a command word written with <code>$'...'</code> or <code>$"..."</code> meets the rules as bash
+reads it: <code>$'\x72m' -rf /tmp/x</code> meets <code>rm -*[rR]*</code>. A command word the shell decides
+when it runs (a <code>$</code> value, a glob such as <code>/bin/r?</code>, a brace expansion) still meets no
+rule, so <code>default</code> decides it. Keep <code>default</code> at <code>"ask"</code> or <code>"deny"</code> where that matters.</p>
+<p>That reading also takes zsh's (it drops the backslash of an escape it does not know),
+stops at a NUL and wraps octal escapes past <code>\377</code> as both shells do, decodes a
+<code>NAME=value</code> word before its value is followed (<code>PAGER=$'...'</code>), and reads a command after
+a keyword or precommand word (<code>time</code>, <code>!</code>, <code>{</code>, <code>then</code>, <code>exec</code>, <code>command</code>) as that command.
+It is a further reading: the line is still judged as written, and the stricter verdict
+stands.</p>
 <p>The refusal names the program, never the rule or the whole command: <code>policy_violation</code>
 with <code>violation_type</code> <code>shell_command_denied</code>, or <code>shell_command_unanalyzable</code> saying what
 could not be followed. The decision record's layer is <code>2.77:shell_command</code>.</p>
