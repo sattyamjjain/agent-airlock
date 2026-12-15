@@ -8699,6 +8699,16 @@ that carries what no URL carries raw: a character RFC 3986 requires to be percen
 shell command substitution <code>$(</code>. Percent-encode it (<code>%20</code>, <code>%24(</code>) if it is meant
 literally. Non-ASCII text is left alone, so internationalized URLs pass, and so is <code>$name</code>,
 which real URLs use (OData's <code>$select</code>).</p>
+<p>Since 1.2.0 the check reads the host the way a client connects to it. An address in
+integer, short, octal or hex form is refused like the address it decodes to
+(<code>https://2130706433/</code> is 127.0.0.1, <code>https://10.1/</code> is 10.0.0.1). The blocked names,
+<code>extra_blocked_hosts</code> and <code>localhost</code> match with trailing dots dropped and after NFKC
+folding, so <code>https://metadata.google.internal./</code> and <code>https://ｌｏｃａｌｈｏｓｔ/</code> are
+refused. Soft hyphens and zero-width characters, which IDNA drops, are dropped too, a
+percent-encoded host is read decoded, and <code>*.localhost</code> is localhost (RFC 6761).
+<code>allowed_hosts</code> still has to match the host as written. The check resolves no name unless
+<code>dns_rebinding_guard=True</code>, so a public name that resolves to a private address passes;
+turn the guard on, or use <code>SSRFEgressGuard</code>, when that matters.</p>
 <h2 id="capability-v040">Capability (V0.4.0)<a class="headerlink" href="#capability-v040" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">Capability</span>
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>

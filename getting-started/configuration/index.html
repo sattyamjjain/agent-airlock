@@ -7996,6 +7996,11 @@ policy would admit are looked up, so a name it refuses is never sent to DNS.</p>
 whatever listens on that port, however trusted the host is
 (<a href="https://www.cve.org/CVERecord?id=CVE-2026-75519">CVE-2026-75519</a>'s class).
 <code>allowed_schemes=["https", "sftp"]</code> replaces the set, so name every scheme the tool needs.</p>
+<p>Since 1.2.0 <code>blocked_patterns</code> and the metadata names also match the host after NFKC
+folding, with <code>。</code>, <code>．</code> and <code>｡</code> read as dots: <code>https://ｅｖｉｌ.example.com/</code> meets an
+<code>evil.example.com</code> pattern. ARTEX's CVE-2026-151921 is this class. The localhost check reads
+the same spellings and <code>*.localhost</code>, and the private check a fullwidth or percent-encoded
+address.</p>
 <p>That lookup adds the resolver's latency to each call with a hostname URL. An allowlisted
 name that resolves to an internal service needs <code>allow_private_ips=True</code>, and a test that
 allowlists a made-up name needs <code>resolver=</code> (a function from a hostname to its addresses) or
