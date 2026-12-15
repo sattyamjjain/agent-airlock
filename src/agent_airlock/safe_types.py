@@ -49,6 +49,7 @@ from pydantic import AfterValidator
 
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
+from ._url_host import host_spellings
 from .filesystem import _fold_trailing_dots
 
 logger = structlog.get_logger("agent-airlock.safe_types")
@@ -450,6 +451,35 @@ def metadata_ip_candidates(
     return candidates
 
 
+#: Host names that are this machine whatever the resolver says (``SafeURL``).
+_LOCALHOST_ALIASES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104
+
+
+def _names_host(spellings: frozenset[str], blocked: str) -> bool:
+    """Whether a spelling of the URL's host is ``blocked`` or under it, ``blocked`` read
+    with the same folding (an entry written ``Internal.Corp.Example.`` still matches)."""
+    return any(
+        spelling == name or spelling.endswith("." + name)
+        for name in host_spellings(blocked)
+        for spelling in spellings
+    )
+
+
+def _ip_candidates(
+    spellings: frozenset[str],
+) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Every address any spelling of a host stands for (:func:`metadata_ip_candidates`)."""
+    candidates: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+    for spelling in spellings:
+        candidates |= metadata_ip_candidates(spelling)
+    return candidates
+
+
+def _is_internal_literal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """``SafeURL``'s private test for an address the host names literally."""
+    return ip.is_private or ip.is_loopback or ip.is_link_local or _is_ipv6_site_local(ip)
+
+
 class SafePathValidationError(ValueError):
     """Raised when a path fails safety validation."""
 
@@ -775,10 +805,17 @@ class SafeURLValidator:
                 reason="host_not_allowed",
             )
 
+        # Every name a client could connect to for this host (1.2.0): lower-cased, trailing
+        # dots dropped, NFKC- and case-folded with IDNA's dots and ignored characters, and
+        # percent-decoded. The deny checks below read each; the allowlist above does not.
+        # Until 1.2.0 they read the host as written, so ``https://localhost./``,
+        # ``https://ｌｏｃａｌｈｏｓｔ/`` and ``https://metadata.google.internal./`` passed.
+        spellings = host_spellings(hostname)
+
         # Check blocked hosts
         if self.block_metadata_urls:
             for blocked in self.blocked_hosts:
-                if hostname == blocked or hostname.endswith("." + blocked):
+                if _names_host(spellings, blocked):
                     raise SafeURLValidationError(
                         f"URL points to blocked host: {hostname}",
                         url=value,
@@ -790,7 +827,7 @@ class SafeURLValidator:
             # address(es) and compare against the canonical metadata IP set, so
             # a bypass like ``::ffff:169.254.169.254`` or ``0xa9fea9fe`` cannot
             # slip past the string blocklist above.
-            if _CANONICAL_METADATA_IPS.intersection(metadata_ip_candidates(hostname)):
+            if _CANONICAL_METADATA_IPS.intersection(_ip_candidates(spellings)):
                 raise SafeURLValidationError(
                     f"URL points to cloud-metadata IP via an alternate encoding: {hostname}",
                     url=value,
@@ -803,24 +840,23 @@ class SafeURLValidator:
         # silently swallow our own raise (CVE-2026-35394 regression
         # corpus surfaced this — ``block_private_ips=True`` was a no-op
         # for 10.x / 172.16-31.x / 192.168.x addresses).
+        # Since 1.2.0 every address the host stands for is read, as ``inet_aton`` and the
+        # resolver read it (``metadata_ip_candidates``): ``2130706433``, ``127.1``,
+        # ``0x7f000001`` and ``0177.0.0.1`` are 127.0.0.1, ``10.1`` is 10.0.0.1. Until then
+        # only a canonical literal was, and those passed.
         if self.block_private_ips:
-            try:
-                ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(
-                    hostname
-                )
-            except ValueError:
-                ip = None  # Not an IP literal — fine, fall through to host checks
-            if ip is not None and (
-                ip.is_private or ip.is_loopback or ip.is_link_local or _is_ipv6_site_local(ip)
-            ):
+            if any(_is_internal_literal(ip) for ip in _ip_candidates(spellings)):
                 raise SafeURLValidationError(
                     f"URL points to private/loopback/link-local IP: {hostname}",
                     url=value,
                     reason="private_ip",
                 )
 
-            # Check for localhost aliases
-            if hostname in ["localhost", "127.0.0.1", "::1", "0.0.0.0"]:  # nosec B104 - checking not binding
+            # Check for localhost aliases; ``*.localhost`` is loopback too (RFC 6761).
+            if any(
+                spelling in _LOCALHOST_ALIASES or spelling.endswith(".localhost")
+                for spelling in spellings
+            ):
                 raise SafeURLValidationError(
                     f"URL points to localhost: {hostname}",
                     url=value,

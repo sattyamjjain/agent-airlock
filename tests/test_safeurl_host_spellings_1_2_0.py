@@ -1,0 +1,268 @@
+"""1.2.0: SafeURL and EndpointPolicy deny lists read a host the way a client connects to it.
+
+Measured at ce71675 (1.1.0 plus examples; pip install -e, Python 3.13, 2026-12-15 03:10-03:15
+UTC). ``SafeURLValidator()`` refused ``https://127.0.0.1/``, ``https://localhost/``,
+``https://metadata.google.internal/`` and ``https://[::ffff:10.0.0.1]/``, and allowed:
+
+- ``https://2130706433/``, ``https://127.1/``, ``https://0x7f.1/``, ``https://0177.0.0.1/``,
+  ``https://0x7f000001/``, ``https://10.1/``, ``https://167772161/`` and ``https://0/``.
+  ``socket.getaddrinfo`` maps the first five to 127.0.0.1, ``10.1`` and ``167772161`` to
+  10.0.0.1 and ``0`` to 0.0.0.0. Only the metadata check decoded these forms
+  (``metadata_ip_candidates``); the private check read a canonical literal alone.
+- ``https://localhost./``, ``https://ｌｏｃａｌｈｏｓｔ/``, ``https://metadata.google.internal./``,
+  ``https://ｍｅｔａｄａｔａ.google.internal/`` and ``https://ｍｅｔａｄａｔａ。google。internal/``.
+  The ``idna`` codec maps the fullwidth names to ``localhost`` and
+  ``metadata.google.internal``.
+
+``SafeURLValidator(extra_blocked_hosts=["internal.corp.example"])`` refused the name and
+``Internal.Corp.Example`` and allowed ``internal.corp.example.``, ``ｉｎｔｅｒｎａｌ.corp.example``,
+``internal。corp。example`` and ``x.internal.corp.example.``.
+``EndpointPolicy(blocked_patterns=["evil.example.com"])`` with a stub resolver refused the
+name and its trailing-dot form (V0.10.36) and allowed ``ｅｖｉｌ.example.com``,
+``evil。example。com`` and ``https://ｍｅｔａｄａｔａ.google.internal/``.
+
+The same class, block rules that match only a host's canonical spelling, is CVE-2026-151921
+in BaaRai ARTEX (NVD, 2026-12-14): https://nvd.nist.gov/vuln/detail/CVE-2026-151921
+
+Since 1.2.0 the deny checks read every spelling ``_url_host.host_spellings`` gives (lower
+case, trailing dots dropped, NFKC and case folding, IDNA's dots, the characters IDNA maps to
+nothing, the percent-decoded host), the private check decodes each as ``inet_aton`` does,
+and ``*.localhost`` (RFC 6761) is localhost. The review of the work order's list added the
+soft hyphen, zero-width padding, percent-encoding and ``*.localhost`` rows. Allowlists still
+match the host as written. No test here opens a socket or resolves a name.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from agent_airlock._url_host import DOTS, host_spellings
+from agent_airlock.mcp_spec.supply_chain import MCPBridgeSSRFBlocked, check_mcp_bridge_target
+from agent_airlock.network import EndpointPolicy, NetworkBlockedError, validate_endpoint
+from agent_airlock.safe_types import SafeURLValidationError, SafeURLValidator
+
+PUBLIC = "93.184.216.34"
+
+
+def _public(host: str) -> list[str]:
+    """A resolver that answers a public address for every name."""
+    return [PUBLIC]
+
+
+def _refusal(validator: SafeURLValidator, url: str) -> str | None:
+    try:
+        validator(url)
+    except SafeURLValidationError as exc:
+        return exc.reason
+    return None
+
+
+def _endpoint_refusal(policy: EndpointPolicy, url: str) -> str | None:
+    try:
+        validate_endpoint(url, policy)
+    except NetworkBlockedError as exc:
+        return str(exc.details.get("reason"))
+    return None
+
+
+NUMERIC_PRIVATE = [
+    "https://2130706433/",
+    "https://127.1/",
+    "https://0x7f.1/",
+    "https://0177.0.0.1/",
+    "https://0x7f000001/",
+    "https://10.1/",
+    "https://167772161/",
+    "https://0/",
+    "https://１２７.０.０.１/",
+    "https://%31%32%37.0.0.1/",
+]
+
+LOCALHOST_SPELLINGS = [
+    "https://localhost./",
+    "https://LOCALHOST./",
+    "https://ｌｏｃａｌｈｏｓｔ/",
+    "https://local­host/",
+    "https://local​host/",
+    "https://%6c%6fcalhost/",
+    "https://x.localhost/",
+    "https://localhost。/",
+]
+
+METADATA_SPELLINGS = [
+    "https://metadata.google.internal./",
+    "https://ｍｅｔａｄａｔａ.google.internal/",
+    "https://ｍｅｔａｄａｔａ。google。internal/",
+    "https://metadata．google．internal/",
+    "https://metadata｡google｡internal/",
+    "https://metadata.aliyuncs.com./",
+    "https://metadata./",
+]
+
+
+class TestSafeURLReadsEveryAddress:
+    @pytest.mark.parametrize("url", NUMERIC_PRIVATE)
+    def test_a_private_address_in_another_form_is_refused(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) == "private_ip"
+
+    @pytest.mark.parametrize(
+        "url",
+        ["https://example.com/", "https://8.8.8.8/", "https://134744072/", "https://1.1/"],
+    )
+    def test_a_public_address_in_any_form_still_passes(self, url: str) -> None:
+        """``134744072`` is 8.8.8.8 and ``1.1`` is 1.0.0.1."""
+        assert _refusal(SafeURLValidator(), url) is None
+
+    def test_block_private_ips_false_still_admits_them(self) -> None:
+        validator = SafeURLValidator(block_private_ips=False)
+        assert _refusal(validator, "https://2130706433/") is None
+
+
+class TestSafeURLReadsEveryName:
+    @pytest.mark.parametrize("url", LOCALHOST_SPELLINGS)
+    def test_localhost_in_any_spelling_is_refused(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) == "localhost"
+
+    @pytest.mark.parametrize("url", METADATA_SPELLINGS)
+    def test_a_metadata_name_in_any_spelling_is_refused(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) == "metadata_url"
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://example.com/",
+            "https://example.com./",
+            "https://ｅｘａｍｐｌｅ.com/",
+            "https://straße.de/",
+            "https://localhost.example.com/",
+            "https://notlocalhost/",
+            "https://metadata-proxy.example.com/",
+        ],
+    )
+    def test_other_names_still_pass(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) is None
+
+    def test_zero_width_padding_of_any_length_is_read(self) -> None:
+        """No cap on the folding: Python's ``idna`` codec drops every zero-width character
+        before it checks a label's length, so a cap would be a bypass one past it."""
+        url = "https://local" + "​" * 5000 + "host/"
+        assert _refusal(SafeURLValidator(), url) == "localhost"
+
+
+class TestExtraBlockedHosts:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://internal.corp.example/",
+            "https://Internal.Corp.Example/",
+            "https://internal.corp.example./",
+            "https://ｉｎｔｅｒｎａｌ.corp.example/",
+            "https://internal。corp。example/",
+            "https://x.internal.corp.example./",
+        ],
+    )
+    def test_every_spelling_is_refused(self, url: str) -> None:
+        validator = SafeURLValidator(extra_blocked_hosts=["internal.corp.example"])
+        assert _refusal(validator, url) == "metadata_url"
+
+    def test_an_entry_is_folded_the_same_way(self) -> None:
+        validator = SafeURLValidator(extra_blocked_hosts=["Internal.Corp.Example."])
+        assert _refusal(validator, "https://internal.corp.example/") == "metadata_url"
+
+    def test_a_neighbour_still_passes(self) -> None:
+        validator = SafeURLValidator(extra_blocked_hosts=["internal.corp.example"])
+        assert _refusal(validator, "https://internal.corp.example.com/") is None
+
+
+class TestAllowlistsMatchAsWritten:
+    def test_safeurl_allowed_hosts(self) -> None:
+        validator = SafeURLValidator(allowed_hosts=["api.company.com"])
+        assert _refusal(validator, "https://api.company.com/") is None
+        assert _refusal(validator, "https://api.company.com./") == "host_not_allowed"
+        assert _refusal(validator, "https://ａｐｉ.company.com/") == "host_not_allowed"
+
+    def test_endpoint_allowed_endpoints(self) -> None:
+        policy = EndpointPolicy(allowed_endpoints=["api.company.com"], resolver=_public)
+        assert _endpoint_refusal(policy, "https://api.company.com/") is None
+        assert _endpoint_refusal(policy, "https://ａｐｉ.company.com/") == "not_in_allowlist"
+
+
+class TestEndpointPolicy:
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://evil.example.com/",
+            "https://evil.example.com./",
+            "https://ｅｖｉｌ.example.com/",
+            "https://evil。example。com/",
+            "https://e­vil.example.com/",
+            "https://%65vil.example.com/",
+        ],
+    )
+    def test_a_blocked_pattern_meets_every_spelling(self, url: str) -> None:
+        policy = EndpointPolicy(blocked_patterns=["evil.example.com"], resolver=_public)
+        assert _endpoint_refusal(policy, url) == "blocked_pattern"
+
+    def test_a_pattern_is_folded_too(self) -> None:
+        policy = EndpointPolicy(blocked_patterns=["*.Evil.Example."], resolver=_public)
+        assert _endpoint_refusal(policy, "https://a.evil.example/") == "blocked_pattern"
+
+    @pytest.mark.parametrize("url", METADATA_SPELLINGS)
+    def test_a_metadata_name_in_any_spelling_is_refused(self, url: str) -> None:
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) == "metadata_url"
+
+    @pytest.mark.parametrize("url", ["https://ｌｏｃａｌｈｏｓｔ/", "https://x.localhost/"])
+    def test_localhost_in_any_spelling_is_refused(self, url: str) -> None:
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) == "localhost"
+
+    @pytest.mark.parametrize("url", ["https://１２７.０.０.１/", "https://%31%30.1/"])
+    def test_a_folded_private_address_is_refused(self, url: str) -> None:
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) == "private_ip"
+
+    def test_a_clean_host_still_passes(self) -> None:
+        policy = EndpointPolicy(blocked_patterns=["evil.example.com"], resolver=_public)
+        assert _endpoint_refusal(policy, "https://good.example.com/") is None
+        assert _endpoint_refusal(policy, "https://ｇｏｏｄ.example.com/") is None
+
+
+class TestTheBridgeMetadataNames:
+    @pytest.mark.parametrize(
+        "url",
+        ["https://metadata.google.internal./", "https://ｍｅｔａｄａｔａ.google.internal/"],
+    )
+    def test_refused_before_any_lookup(self, url: str) -> None:
+        with pytest.raises(MCPBridgeSSRFBlocked) as caught:
+            check_mcp_bridge_target(url)
+        assert "cloud metadata" in caught.value.reason
+
+
+class TestHostSpellings:
+    def test_the_spellings(self) -> None:
+        assert host_spellings("localhost.") == {"localhost"}
+        assert host_spellings("Example.COM") == {"example.com"}
+        assert "localhost" in host_spellings("ｌｏｃａｌｈｏｓｔ")
+        assert "localhost" in host_spellings("%6c%6fcalhost")
+        assert "metadata.google.internal" in host_spellings("ｍｅｔａｄａｔａ｡google｡internal")
+        assert host_spellings(".") == frozenset()
+        assert host_spellings("") == frozenset()
+
+    def test_one_dots_table(self) -> None:
+        """``shell_command_policy`` reads the same table (one source)."""
+        from agent_airlock import shell_command_policy
+
+        assert shell_command_policy._DOTS is DOTS
+
+    def test_linear_time(self) -> None:
+        """A megabyte of folded text is read in well under a second, and doubling it about
+        doubles the time."""
+        host = "ｌｏｃａｌ" + "​" * 500_000 + "ｈｏｓｔ"
+        start = time.perf_counter()
+        assert "localhost" in host_spellings(host)
+        once = time.perf_counter() - start
+        start = time.perf_counter()
+        assert "localhost" in host_spellings(host + "​" * 500_000)
+        twice = time.perf_counter() - start
+        assert once < 2.0
+        assert twice < max(once * 4, 0.5)

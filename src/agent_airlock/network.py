@@ -61,11 +61,13 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from ._log import structlog
+from ._url_host import host_spellings
 from ._url_paths import normalize_url_path
 from .safe_types import (
     _CANONICAL_METADATA_IPS,
     _METADATA_HOSTNAMES,
     _default_host_resolver,
+    _ip_candidates,
     metadata_ip_candidates,
 )
 
@@ -408,12 +410,19 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
         )
 
     # ``metadata.google.internal.`` is the same host. Only the deny lists read it without the
-    # dot (V0.10.36): an allowlist entry still has to match the host as written.
-    bare = hostname.rstrip(".")
+    # dot (V0.10.36), and since 1.2.0 in every spelling a client connects to
+    # (``_url_host.host_spellings``: NFKC- and case-folded, IDNA's dots and ignored
+    # characters, percent-decoded), so ``ｅｖｉｌ.example.com`` meets ``evil.example.com``. An
+    # allowlist entry still has to match the host as written.
+    spellings = host_spellings(hostname)
 
     # Check blocked patterns first
     for pattern in policy.blocked_patterns:
-        if _matches_endpoint_pattern(hostname, pattern) or _matches_endpoint_pattern(bare, pattern):
+        if any(
+            _matches_endpoint_pattern(spelling, folded)
+            for folded in host_spellings(pattern)
+            for spelling in spellings
+        ):
             logger.warning(
                 "endpoint_blocked",
                 url=_logged(url),
@@ -432,13 +441,16 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
                 },
             )
 
-    if not policy.allow_metadata_urls and bare in _METADATA_HOSTS:
+    if not policy.allow_metadata_urls and not spellings.isdisjoint(_METADATA_HOSTS):
         _refuse_endpoint(url, hostname, "metadata_url", "Cloud metadata endpoint blocked")
-    _check_internal(url, hostname, metadata_ip_candidates(hostname), policy)
+    _check_internal(url, hostname, _ip_candidates(spellings), policy)
 
-    # Check localhost aliases
+    # Check localhost aliases; ``*.localhost`` is loopback too (RFC 6761, since 1.2.0)
     # nosec B104 - "0.0.0.0" is being blocklisted here, not used as a bind address
-    if not policy.allow_private_ips and bare in ("localhost", "0.0.0.0"):  # nosec B104
+    if not policy.allow_private_ips and any(
+        spelling in ("localhost", "0.0.0.0") or spelling.endswith(".localhost")  # nosec B104
+        for spelling in spellings
+    ):
         raise NetworkBlockedError(
             f"Localhost blocked: {hostname}",
             operation="endpoint_validation",
