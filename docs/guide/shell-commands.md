@@ -64,7 +64,7 @@ Wrappers are followed to the command they launch, and both are judged:
 | `env`, `nohup`, `timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `chroot`, `busybox`, `sudo`, `doas` | the command after their own options |
 | `xargs` | its command (`echo` when it has none) |
 | `find -exec`, `-execdir`, `-ok`, `-okdir` | each command up to its `;` or `+` |
-| `sh -c`, `bash -c`, `zsh -c` and the other shells; `watch` | the line they run |
+| `sh -c`, `bash -c`, `zsh -c` and the other shells; `watch`; `su -c`, `runuser -c` (1.2.0) | the line they run |
 | `python -m mod` | `mod`, as a command |
 | `git -c key=value`, and since 0.18.3 `git config key value` | for a key that names a command (`core.sshCommand`, `core.pager`, `credential.helper`, `difftool.<tool>.cmd`, `remote.<name>.uploadpack`, `hook.<name>.command`, ...), that command; a written `alias.*` starting with `!` is refused, and so are written `core.hooksPath`, `include.*` and `includeIf.*` keys |
 | `rsync -e`, `--rsh`, `--rsync-path` | the remote shell it names, and the command it runs on the remote end |
@@ -76,6 +76,14 @@ Wrappers are followed to the command they launch, and both are judged:
 | `git clone -c` / `--config` | as `git -c` |
 | `man -P` / `--pager`, `-H` / `--html` (attached); `tcpdump -z` | the pager, browser or rotation program |
 | `PAGER=`, `MANPAGER=`, `BROWSER=`, `EDITOR=`, `VISUAL=` in front of a command | the program the variable names |
+
+`su` and `runuser` (1.2.0) are read as util-linux reads them: `-c`, `--command`,
+`--session-command` or a `-c` among the shell arguments after the user name
+(`su root -- -c LINE`) hands LINE to the target user's shell, read as `sh`, or to the
+program `-s` names. With `-m` or `-p` and no `-s` that shell is `$SHELL`, which the policy
+cannot see, so the line is refused. `runuser -u USER CMD` runs CMD. Without a command they
+open a shell and are judged as before. Their own words still meet the substitution refusal
+below.
 
 The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
@@ -401,6 +409,11 @@ a rule cannot put a word after an option, so it cannot name an option's value.
 
 A line with a `$` expansion outside single quotes (`ls $HOME`) is allowed by no rule,
 since the shell decides its words later: an `ask` rule naming it, or `default`, decides.
+
+Since 1.2.0 a command word written with `$'...'` or `$"..."` meets the rules as bash
+reads it: `$'\x72m' -rf /tmp/x` meets `rm -*[rR]*`. A command word the shell decides
+when it runs (a `$` value, a glob such as `/bin/r?`, a brace expansion) still meets no
+rule, so `default` decides it. Keep `default` at `"ask"` or `"deny"` where that matters.
 
 The refusal names the program, never the rule or the whole command: `policy_violation`
 with `violation_type` `shell_command_denied`, or `shell_command_unanalyzable` saying what

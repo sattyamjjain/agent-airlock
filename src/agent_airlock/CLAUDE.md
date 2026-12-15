@@ -529,7 +529,16 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `builtin` or `command` too) and `NAME+=` the `_dangerous_assignment` check, and a
      `git config` write of a `GIT_COMMAND_KEYS` key is followed like `git -c`. Since 0.11.0 an
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
-     and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread)
+     and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread).
+     Since 1.2.0 `decide` judges a line holding a `$'...'` or `$"..."` word twice, as written
+     and with `_Walk(decode=True)` reading each such word as bash gives it (`decoded` is keyed
+     by the written text, so `$"rm"` and the variable `$rm` collide there), and keeps the worse
+     verdict: the second reading only adds refusals; `_innermost_argvs` returns both
+     readings' leaves. `su` and `runuser` stay leaves in `_RUNS_ARGUMENTS_AS_SHELL` (a test
+     holds that no entry there is a wrapper) and `_su_like`, in `_LAUNCHING_OPTIONS`, follows
+     their `-c` / `--command` / `--session-command` line (getopt rules: options after the user,
+     long-name prefixes, bundles; `-s` names the program; `-m` / `-p` without `-s` refused)
+     and `runuser -u USER CMD`; without a command an unknown option keeps the old verdict
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from
