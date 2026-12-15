@@ -3755,6 +3755,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Malware lookup at the install call">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dependencies-pinned-to-a-listed-version-120" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dependencies pinned to a listed version (1.2.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7565,6 +7582,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Malware lookup at the install call">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dependencies-pinned-to-a-listed-version-120" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dependencies pinned to a listed version (1.2.0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -7994,6 +8028,83 @@ resolves to. It runs after the lists and before the release-age check:</p>
 </ul>
 <p>The <code>airlock run</code> door runs the same check on the package a launcher fetches before it starts
 an MCP server (<a href="../../cli/run/"><code>airlock run</code></a>).</p>
+<h3 id="dependencies-pinned-to-a-listed-version-120">Dependencies pinned to a listed version (1.2.0)<a class="headerlink" href="#dependencies-pinned-to-a-listed-version-120" title="Permanent link">&para;</a></h3>
+<p>npm installs a platform binary through optionalDependencies, so OSV can list the binary
+while the package you name stays clean. @ttsc/graph 0.39.8 pins @ttsc/graph-darwin-arm64
+0.39.8, which OSV lists as malware (MAL-2026-21803, 13 December 2026). Before 1.2.0 the
+lookup asked about @ttsc/graph alone, so its install went through once the release passed
+the 7-day age gate, or at once with a shorter min_release_age_hours.</p>
+<p>The guard now reads the exact pins in the resolved version's dependencies,
+optionalDependencies and peerDependencies, from the packument it already fetched, and
+asks the malware lookup about each one, up to 64 per call. A listed pin refuses the
+install as deny_known_malicious_dependency. A pin the lookup cannot answer follows
+unknown_malware_status, the same as the package you named.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"npm"</span><span class="p">,</span> <span class="s2">"install"</span><span class="p">,</span> <span class="s2">"@ttsc/graph@0.39.8"</span><span class="p">]})</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_KNOWN_MALICIOUS_DEPENDENCY</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># decision.detail == "@ttsc/graph@0.39.8 depends on @ttsc/graph-darwin-arm64@0.39.8,</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1">#   which is listed as malware (MAL-2026-21803)"</span>
+</code></pre></div>
+<p>It skips a dependency named by a range (^2.0.0), since the guard does not resolve
+ranges. It reads one hop, so a dependency's own dependencies go unasked, and it does
+not read PyPI requirements. Set check_dependencies_for_malware=False to turn it off.</p>
+<ul>
+<li><strong>What counts as a pin.</strong> A version npm reads as exact, read with semver's loose-mode
+  pattern: <code>0.39.8</code>, <code>=0.39.8</code>, <code>v0.39.8</code>, <code>v 0.39.8</code>, <code>00.39.8</code>, with a prerelease or a
+  build (the build is dropped before asking, since npm installs the version it decorates),
+  and spellings that pattern reads by backtracking (<code>1.2.34.5</code> is <code>1.2.3-4.5</code>). It agrees with
+  npm 10.9.8 on every reading recorded in
+  <code>tests/fixtures/malware/npm_exact_pin_readings_2026_12_14.json</code>. An <code>npm:</code>
+  alias that pins one (<code>"name": "npm:other@1.2.3"</code>) is asked about <code>other@1.2.3</code>, and a
+  registry tarball URL about the version its file name spells (one that spells none is an
+  unknown status). A tarball URL is read as a URL parser reads it (<code>https:registry.npmjs.org/...</code>
+  and backslashes included), on registry.npmjs.org, registry.yarnpkg.com or
+  registry.npmjs.com; the non-registry check still treats registry.npmjs.com as another host. A dependency from outside a registry stays the non-registry check's.</li>
+<li><strong>Order.</strong> With a malware lookup set, every registry dependency meets the snapshot's
+  whole-package list whatever its spec (<code>^1.0.0</code> included; an alias or tarball by the
+  package it names), and every pin the blast list; neither costs a request. Then the lookup is asked. This runs right after the named versions' own malware
+  check, before their advisories, any unknown status and the age check, so a listed
+  dependency is reported as malware rather than as an advisory, an unknown status or a
+  young release.</li>
+<li><strong>A version spelled loosely.</strong> npm installs 0.39.8 for <code>00.39.8</code> or <code>0.39.8+b</code>; when the
+  registry does not list the spelling, the check also reads the release npm installs.</li>
+<li><strong>A manifest it cannot read.</strong> With the shipped registry lookup, a version whose manifest
+  could not be read, or a registry that did not answer, is an unknown status too (<code>neither
+  the lists nor the malware lookup were applied to the dependencies of x@1.0.0</code>). A lookup of
+  your own with a <code>release()</code> has the manifests it carries read, and one that raises is
+  reported, but a manifest it leaves out is not; the guard logs <code>oidc_publish_window_dependency_malware_check_off</code> once per
+  process to say so.</li>
+<li><strong>More than 64 pins.</strong> The cap is per call, across every package it names. The rest are
+  not asked, though the lists still apply to them, and their status is unknown: a note
+  (<code>malware lookup asked about the first 64 pinned dependencies of x@1.0.0; 6 more were not
+  asked; snapshot as of 2026-11-20</code>, naming each package whose pins went unasked) under <code>unknown_malware_status="allow"</code>, <code>DENY_MALWARE_STATUS_UNKNOWN</code> under
+  <code>"deny"</code>. Pins are asked in the order the call names packages, then manifest order, so a
+  publisher who lists 64 pins before a listed one, or a command that names 64 pins' worth
+  of other packages first, gets a note, not a refusal, under the default <code>"allow"</code>.</li>
+<li><strong>Not read.</strong> <code>rescoped_names</code> is not applied to dependency names, and a dependency is
+  checked only when the guard has a <code>malware_lookup</code> (so not with <code>malware_lookup="off"</code>,
+  the lists included) and a release lookup with a <code>release()</code> that carries manifests
+  (<code>registry_release_time_lookup()</code>); a guard with none logs
+  <code>oidc_publish_window_dependency_malware_check_off</code> once per process. <code>airlock run</code>'s
+  check of an installed command reads no dependencies.</li>
+<li><strong>Time.</strong> A lookup <code>osv_malware_lookup()</code> built, whatever <code>opener</code> it was given, is asked
+  on 16 daemon worker threads the process shares, one request per pin, within 2.5 s for all
+  of a call's pins (1 s when it already failed for a package the call names). A pin still
+  unanswered then has an unknown status, so the pins add at most that to a call; each
+  package the call names still waits for its own lookup's timeout. A second call asking
+  about a pin already in flight waits on that request rather than sending another, an ask
+  no caller still waits for is dropped, and a worker never keeps a one-shot process such as
+  <code>airlock check</code> from exiting. An ask that came back empty from another call's request is
+  asked again in this call's own context. The workers serve every call in the process in
+  turn, so a call with many slow pins can hold another call's pins past its deadline: those
+  are an unknown status too. When no worker can start, the pins are asked on the calling
+  thread until the 2.5 s are up (one asked just before then still runs to its request
+  timeout). Any other lookup callable is asked one pin at a time, with no deadline. On 14 December 2026 (live registry and OSV,
+  median of three cold runs) a first <code>npm install @ttsc/graph@0.39.8</code> (seven pins) took 1.5 s
+  against 0.9 s on 1.1.0, and <code>npm install esbuild@0.25.0</code> (26 pins) 2.1 s against 1.0 s;
+  asked one after another, esbuild's took 15 s, past <code>airlock serve</code>'s 5 s decision
+  deadline. Answers are kept for an hour, so a repeat on the same guard usually takes a few
+  milliseconds (eight of nine repeats in that run; one took 1.1 s).</li>
+</ul>
 <h2 id="versions-with-a-published-advisory-0193">Versions with a published advisory (0.19.3)<a class="headerlink" href="#versions-with-a-published-advisory-0193" title="Permanent link">&para;</a></h2>
 <p>The guard asks OSV once about the version a spec resolves to and reads two
 things from the answer: malware records, and every other advisory that is not
@@ -8007,8 +8118,8 @@ never refuses. <code>vulnerable_allow</code> takes a name or name@version you ha
 2026-08-05 and passes the release-age gate. 0.21.0 was published on 2026-12-09,
 so the 168-hour gate holds it until 2026-12-16 unless you list it in
 <code>release_age_allow</code>.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>$ airlock run --policy policy.toml -- npx -y @circleci/mcp-server-circleci@0.19.1
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>airlock run: the server command is refused (deny_known_vulnerable_version): @circleci/mcp-server-circleci@0.19.1 has advisory GHSA-xv5j-cwgj-22r4 (CVE-2026-95858, CRITICAL, fixed in 0.19.2)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>$ airlock run --policy policy.toml -- npx -y @circleci/mcp-server-circleci@0.19.1
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>airlock run: the server command is refused (deny_known_vulnerable_version): @circleci/mcp-server-circleci@0.19.1 has advisory GHSA-xv5j-cwgj-22r4 (CVE-2026-95858, CRITICAL, fixed in 0.19.2)
 </code></pre></div>
 <p>(with <code>args = { installs_from = "npm", vulnerable_versions = "deny" }</code> in the policy's
 <code>[[guards]]</code> binding; under the preset default the server starts and the note is logged as
@@ -8043,15 +8154,15 @@ packages in OSV show what passes when the code comes from somewhere else:</p>
 <p>On 0.18.0 <code>npm install furukotest@4.7.0</code>, <code>npm install https://aiinvaders.art/uttr.tar</code>,
 <code>npm install github:someone/somepkg#v1</code> and <code>pip install git+https://...</code> were all admitted.
 Since 0.19.0 the preset turns on two checks:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install connect-express-redis@1.0.1"</span><span class="p">})</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="c1"># decision.detail == "connect-express-redis@1.0.1 depends on 'reflect-metadata', which</span>
-<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="c1">#   installs from a git repository on github.com:</span>
-<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="c1">#   git+https://***@github.com/antti-vii/reflect-metadata.git; allowed_source_hosts names</span>
-<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="c1">#   the hosts a dependency may come from"</span>
-<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install https://aiinvaders.art/uttr.tar"</span><span class="p">})</span>
-<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_SOURCE</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install connect-express-redis@1.0.1"</span><span class="p">})</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_DEPENDENCY</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="c1"># decision.detail == "connect-express-redis@1.0.1 depends on 'reflect-metadata', which</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1">#   installs from a git repository on github.com:</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="c1">#   git+https://***@github.com/antti-vii/reflect-metadata.git; allowed_source_hosts names</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="c1">#   the hosts a dependency may come from"</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">guard</span><span class="o">.</span><span class="n">evaluate</span><span class="p">({</span><span class="s2">"command"</span><span class="p">:</span> <span class="s2">"npm install https://aiinvaders.art/uttr.tar"</span><span class="p">})</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="c1"># decision.verdict == OIDCPublishWindowVerdict.DENY_NON_REGISTRY_SOURCE</span>
 </code></pre></div>
 <ul>
 <li><strong>Sources</strong> (<code>refuse_non_registry_sources</code>). A spec, or a <code>version</code>, that is a URL off the
@@ -8235,6 +8346,10 @@ without <code>malware_snapshot_as_of</code> says nothing: it cannot tell the dat
 <tr>
 <td><code>DENY_NON_REGISTRY_DEPENDENCY</code></td>
 <td>the resolved npm version's manifest names such a dependency, or, under <code>unknown_release_age="deny"</code> with the age check passed or off, it could not be read or a range may install a release that names one (0.19.0)</td>
+</tr>
+<tr>
+<td><code>DENY_KNOWN_MALICIOUS_DEPENDENCY</code></td>
+<td>a registry dependency of the resolved npm version's manifest is on the whole-package list (any range or version), or one it pins to an exact version is on the blast list or listed as malware by <code>malware_lookup</code> (1.2.0, MAL-2026-21803)</td>
 </tr>
 <tr>
 <td><code>DENY_UNINSPECTABLE</code></td>
