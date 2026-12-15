@@ -521,3 +521,64 @@ class TestTheSecondFailOpenRound:
     def test_the_install_reading_keeps_the_first_readings_leaves(self) -> None:
         leaves = [leaf for leaf, _ in _innermost_argvs("npx evil-pkg; sh -c -x 'echo $(id)'")]
         assert ["npx", "evil-pkg"] in leaves
+
+
+ALLOW_LIST = ShellCommandPolicy(
+    allow=("runuser *", "find *", "rsync *", "ssh *", "sh *", "ls *"),
+    deny=("rm *",),
+    default="deny",
+)
+
+
+class TestTheThirdRound:
+    """Round 3, the last, of the bypass review (2026-12-15), checked with echo stubs under
+    bash 5.3, zsh 5.9 and util-linux 2.38. These fixes came after it and were not reviewed
+    again."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "runuser -u x -- find . -ctime 1 -print; "
+            "runuser -u x -- find . -ctime 1 -exec sh -c 'rm -rf /tmp/x' \\;",
+            "runuser -u x -- rsync -avc -e ssh a b:c; "
+            "runuser -u x -- rsync -avc -e 'sh -c \"rm -rf /tmp/x\"' a b:c",
+        ],
+    )
+    def test_two_runuser_commands_are_both_judged(self, line: str) -> None:
+        """Only a shell's argv is kept one per line it runs; ``runuser -u USER CMD`` is the
+        command as a whole."""
+        for policy in (ALLOW, ASK, ALLOW_LIST):
+            assert policy.decide(line).verdict == "deny"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "zsh -c $'$\\'r\\\\m\\' -rf /tmp/x'",
+            "zsh -c $'$\\'rm\\\\0\\'x -rf /tmp/x'",
+            "time zsh -c \"\\$'r\\m' -rf /tmp/x\"",
+            "function f { zsh -c $'$\\'r\\\\m\\' -rf /tmp/x'; }",
+        ],
+    )
+    def test_a_word_only_a_further_reading_decodes_gets_zshs_reading(self, line: str) -> None:
+        for policy in (ALLOW, ASK, DENY_ONLY):
+            assert policy.decide(line).verdict == "deny", policy.default
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "bash -c -xo posix 'rm -rf /tmp/x'",
+            "bash -c -eo pipefail 'rm -rf /tmp/x'",
+            "bash -eo pipefail -c 'rm -rf /tmp/x'",
+        ],
+    )
+    def test_an_o_in_any_cluster_takes_a_name(self, line: str) -> None:
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", "rm -*[rR]*")
+
+    def test_pipefail_lines_are_no_less_strict_than_on_main(self) -> None:
+        """On main ``_shell`` reads ``pipefail`` as a script file (asked about, or denied
+        with no ask rule); the operand judged on its own only adds to that."""
+        policy = ShellCommandPolicy(allow=("ls",), default="ask")
+        assert policy.decide("bash -eo pipefail -c 'ls'").verdict == "deny"
+        assert ALLOW.decide("bash -eo pipefail -c 'ls -la'").verdict == "ask"

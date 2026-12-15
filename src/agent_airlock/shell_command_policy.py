@@ -1112,6 +1112,8 @@ def _run_key(item: list[str]) -> tuple[str, ...]:
     """What a shell argv runs, for keeping one of each: its program, its options up to the
     ``-c`` cluster and the line after it. The words after the line are the shell's ``$0``,
     ``$1`` ..., read as su's own words on the outer line, so they are left out."""
+    if not item or _wrapper(_program(item[0])) is not _shell:
+        return tuple(item)  # `runuser -u USER CMD ...`: every word is the command
     for index, arg in enumerate(item[1:], start=1):
         if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
             line = item[index + 1] if index + 1 < len(item) else ""
@@ -1131,14 +1133,22 @@ def _shell_operand_line(argv: list[str]) -> str | None:
         if arg == "--" or (arg.startswith("--") and arg not in _SHELL_LONG_FLAGS):
             return None
         if arg[0] == "-" and not arg.startswith("--") and "c" in arg[1:]:
-            names = sum(arg[1:].count(letter) for letter in "oO")
-            operand = _shell_operand(args, index + 1 + names)
-            first = args[index + 1] if index + 1 < len(args) else None
-            return None if operand in (None, first) else operand
+            operand = _shell_operand(args, index + 1 + _option_names(arg))
+            try:
+                walked = _shell(argv)
+            except _Unanalyzable:
+                walked = []
+            return None if operand is None or operand in walked else operand
         if arg[0] == "-" and not arg.startswith("--") and ("s" in arg[1:] or "i" in arg[1:]):
             return None
-        index += 2 if arg[1:] in ("o", "O") else 1
+        index += 1 + _option_names(arg)
     return None
+
+
+def _option_names(arg: str) -> int:
+    """How many option names a shell's short-option cluster takes: one per ``o`` / ``O``
+    (``-eo pipefail``, ``-xco posix``); none for a long option."""
+    return 0 if arg.startswith("--") else sum(arg[1:].count(letter) for letter in "oO")
 
 
 def _shell_operand(args: list[str], index: int) -> str | None:
@@ -1151,7 +1161,7 @@ def _shell_operand(args: list[str], index: int) -> str | None:
             break
         if not arg.startswith(("-", "+")) or arg == "+":
             break
-        index += 2 if arg[1:] in ("o", "O") else 1
+        index += 1 + _option_names(arg)
     return args[index] if index < len(args) else None
 
 
@@ -1170,7 +1180,7 @@ def _shell_takes_c(args: list[str]) -> bool:
             continue
         if arg[0] == "-" and "c" in arg[1:]:
             return True
-        index += 2 if arg[1:] in ("o", "O") else 1
+        index += 1 + _option_names(arg)
     return False
 
 
@@ -4303,11 +4313,14 @@ class ShellCommandPolicy:
             walk = _Walk.of(command)
             decision = self._judge(walk, argument)
             readings = [walk]
-            for mode in _further_readings(walk):
+            modes = _further_readings(walk)
+            for mode in modes:
                 if decision.verdict == "deny":
                     break
                 meant_walk = _Walk.of(command, decode=mode)
                 readings.append(meant_walk)
+                if meant_walk.zsh_differs and 2 not in modes:
+                    modes.append(2)  # a word only this reading decodes reads two ways
                 decision = _worse(decision, self._judge(meant_walk, argument))
             for inner in _su_commands(readings) if decision.verdict != "deny" else []:
                 budget[0] -= 1
@@ -5197,12 +5210,15 @@ def _further_leaves(
     """The leaves of the readings :meth:`ShellCommandPolicy.decide` adds (1.2.0)."""
     readings = [walk]
     found: list[tuple[list[str], bool]] = []
-    for mode in _further_readings(walk):
+    modes = _further_readings(walk)
+    for mode in modes:
         try:
             meant = _Walk.of(command, decode=mode)
         except _Unanalyzable:
             continue
         readings.append(meant)
+        if meant.zsh_differs and 2 not in modes:
+            modes.append(2)
         found += zip(meant.leaves, meant.fed, strict=True)
     if depth < _MAX_DEPTH:
         for inner in _su_commands(readings, skip_unreadable=True):
