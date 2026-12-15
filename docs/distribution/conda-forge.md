@@ -24,7 +24,7 @@ the version bumps.
 
 ## Checked
 
-Built on 12 December 2026 (0.19.0; 0.18.2 on 11 December, 0.18.1 and 0.18.0 on 9 December, 0.17.0 on 8 December; 0.18.3 was skipped, since 0.19.0 came out the same day) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
+Built on 15 December 2026 (1.1.0; 0.19.0 on 12 December, 0.18.2 on 11 December, 0.18.1 and 0.18.0 on 9 December, 0.17.0 on 8 December; 0.18.3 and 1.0.0 were skipped, since 0.19.0 and 1.1.0 came out the same days) with rattler-build 0.81.0 (from conda-forge) on macOS, Apple
 Silicon, against the conda-forge channel, with a variant file setting `python_min` to
 `"3.11"` as the global pinning does:
 
@@ -32,10 +32,10 @@ Silicon, against the conda-forge channel, with a variant file setting `python_mi
 $ rattler-build build --recipe recipe.yaml --variant-config variants.yaml -c conda-forge
 ...
  ✔ all tests passed!
- Artifact: .../noarch/agent-airlock-0.19.0-pyhf69ad22_0.conda (1.27 MiB)
+ Artifact: .../noarch/agent-airlock-1.1.0-pyhf69ad22_0.conda (1.35 MiB)
 ```
 
-The import tests and `pip check` passed under Python 3.11.18 and 3.15.2, and every script
+The import tests and `pip check` passed under Python 3.11.18 and 3.15.3, and every script
 test passed. conda-forge's own linter (`conda-smithy recipe-lint`) was not run.
 
 `tests/test_packaging_0_18_0.py` holds the recipe to the project: the sdist and sha256 the

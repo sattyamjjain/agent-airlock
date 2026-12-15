@@ -250,6 +250,12 @@ whatever listens on that port, however trusted the host is
 ([CVE-2026-75519](https://www.cve.org/CVERecord?id=CVE-2026-75519)'s class).
 `allowed_schemes=["https", "sftp"]` replaces the set, so name every scheme the tool needs.
 
+Since 1.2.0 `blocked_patterns` and the metadata names also match the host after NFKC
+folding, with `。`, `．` and `｡` read as dots: `https://ｅｖｉｌ.example.com/` meets an
+`evil.example.com` pattern. ARTEX's CVE-2026-151921 is this class. The localhost check reads
+the same spellings and `*.localhost`, and the private check a fullwidth or percent-encoded
+address.
+
 That lookup adds the resolver's latency to each call with a hostname URL. An allowlisted
 name that resolves to an internal service needs `allow_private_ips=True`, and a test that
 allowlists a made-up name needs `resolver=` (a function from a hostname to its addresses) or
