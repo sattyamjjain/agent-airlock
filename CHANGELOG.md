@@ -11,6 +11,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.2.0] - 2026-12-15
+
+A minor release: one new verdict, `deny_known_malicious_dependency`, and one new setting,
+`check_dependencies_for_malware`, on by default.
+
+### Added
+
+- The publish-window guard asks the malware lookup about each dependency an npm
+  manifest pins to an exact version (dependencies, optionalDependencies and
+  peerDependencies, one hop). A listed one refuses the install as
+  `deny_known_malicious_dependency`, naming the dependency and the advisory.
+  @ttsc/graph 0.39.8 pins @ttsc/graph-darwin-arm64 0.39.8, listed as malware on
+  13 December (MAL-2026-21803). `check_dependencies_for_malware=False` turns it off.
+- Runnable Microsoft Agent Framework and Claude Agent SDK examples
+  (`examples/microsoft_agent_framework_integration.py`,
+  `examples/claude_agent_sdk_integration.py`), contributed by @ashishdhillon (#694, #696).
+
+### Changed
+
+- An npm install the publish-window guard checks takes longer, since it now asks OSV about
+  each exact pin of the resolved version (up to 64, in parallel): `npm install
+  @ttsc/graph@0.39.8` took a median of 1.5 s against 0.9 s on 1.1.0, and `npm install
+  esbuild@0.25.0`, whose manifest pins 26 platform binaries, 2.1 s against 1.0 s (three
+  cold runs each, live registry and OSV, 2026-12-15).
+
+### Fixed
+
+- The publish-window guard reads a dependency spec's package name in linear time, and a
+  manifest holding a lone surrogate no longer makes its non-registry dependency refusal
+  raise.
+
+### Documentation
+
+- Publish-window guard: dependencies pinned to a listed version, and what it skips.
+
 ## [1.1.0] - 2026-12-13
 
 A minor release: one new setting, `startup_hook_import_owners`, and one fix to the
