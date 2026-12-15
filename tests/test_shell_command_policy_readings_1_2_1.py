@@ -16,6 +16,7 @@ an earlier draft did lower.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 
 import pytest
 
@@ -291,6 +292,22 @@ class TestTheLinesValues:
         assert decision.rule == "read /proc/*/environ"
 
 
+def _best_of_three(policy: ShellCommandPolicy, line: str) -> float:
+    runs = []
+    for _ in range(3):
+        start = time.perf_counter()
+        policy.decide(line)
+        runs.append(time.perf_counter() - start)
+    return min(runs)
+
+
+def _stays_linear(policy: ShellCommandPolicy, make: Callable[[int], str], n: int) -> None:
+    """Best of three runs at ``n`` and at four times ``n``: linear work is about 4x, quadratic
+    about 16x, under coverage too, where an absolute ceiling failed in CI."""
+    small, large = _best_of_three(policy, make(n)), _best_of_three(policy, make(4 * n))
+    assert large < max(small * 10, 0.05), (small, large)
+
+
 class TestLinearMatching:
     @staticmethod
     def _best(policy: ShellCommandPolicy, line: str) -> float:
@@ -432,20 +449,24 @@ class TestTheFailOpenReview:
         assert policy.decide("sg wheel 'ls -la'").verdict == "allow"
 
     @pytest.mark.parametrize(
-        ("line", "rules"),
+        ("make", "rules"),
         [
-            ("cat $F; " * 4000 + "F=x; " * 4000, {}),
-            ("echo git" + " -C git" * 4000 + " status", {"deny": ("git push *",), "read_deny": ()}),
+            (lambda n: "cat $F; " * n + "F=x; " * n, {}),
+            (
+                lambda n: "echo git" + " -C git" * n + " status",
+                {"deny": ("git push *",), "read_deny": ()},
+            ),
         ],
+        ids=["value-lookups", "git-globals"],
     )
-    def test_these_stay_fast(self, line: str, rules: dict[str, tuple[str, ...]]) -> None:
-        """Quadratic on 4b523cc5: 1.2 s and 2.1 s at this size, growing 4x per doubling. The
+    def test_these_stay_fast(
+        self, make: Callable[[int], str], rules: dict[str, tuple[str, ...]]
+    ) -> None:
+        """Quadratic on 4b523cc5: 1.2 s and 2.1 s at 4,000, growing 4x per doubling. The
         first is the read check's lookup of where a value was set, so it keeps the default
         ``read_deny``."""
         policy = ShellCommandPolicy(default="allow", **rules)  # type: ignore[arg-type]
-        start = time.perf_counter()
-        policy.decide(line)
-        assert time.perf_counter() - start < 0.6
+        _stays_linear(policy, make, 1000)
 
 
 class TestTheBypassReview:
@@ -626,10 +647,9 @@ class TestTheSecondRound:
         assert OPEN.decide("F=/tmp/x; eval 'cat \"$F\"'").verdict == "allow"
 
     def test_resets_after_many_assignments_stay_linear(self) -> None:
+        """Quadratic on d8fc2e10 (3.6 s at 40,000; main 0.44 s)."""
         policy = ShellCommandPolicy(default="allow", deny=("rm *",))
-        start = time.perf_counter()
-        policy.decide("X=1 " * 40000 + "true")
-        assert time.perf_counter() - start < 2.5  # 3.6 s on d8fc2e10, 0.44 s on main
+        _stays_linear(policy, lambda n: "X=1 " * n + "true", 5000)
 
 
 class TestTheThirdRound:
@@ -707,7 +727,6 @@ class TestTheThirdRound:
         assert self.NO_READS.decide(line).rule == "unanalyzable", self.NO_READS.decide(line)
 
     def test_shell_words_behind_a_runner_stay_linear(self) -> None:
+        """Quadratic on 7474d1b7 (9.8 s at 8,000)."""
         policy = ShellCommandPolicy(default="allow", deny=("rm *",))
-        start = time.perf_counter()
-        policy.decide("printf x | strace " + "-o sh " * 8000 + "true")
-        assert time.perf_counter() - start < 2.5  # 9.8 s on 7474d1b7
+        _stays_linear(policy, lambda n: "printf x | strace " + "-o sh " * n + "true", 2000)
