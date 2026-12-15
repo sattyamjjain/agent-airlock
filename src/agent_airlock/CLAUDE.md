@@ -534,11 +534,16 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      and with `_Walk(decode=True)` reading each such word as bash gives it (`decoded` is keyed
      by the written text, so `$"rm"` and the variable `$rm` collide there), and keeps the worse
      verdict: the second reading only adds refusals; `_innermost_argvs` returns both
-     readings' leaves. `su` and `runuser` stay leaves in `_RUNS_ARGUMENTS_AS_SHELL` (a test
-     holds that no entry there is a wrapper) and `_su_like`, in `_LAUNCHING_OPTIONS`, follows
-     their `-c` / `--command` / `--session-command` line (getopt rules: options after the user,
-     long-name prefixes, bundles; `-s` names the program; `-m` / `-p` without `-s` refused)
-     and `runuser -u USER CMD`; without a command an unknown option keeps the old verdict
+     readings' leaves (best effort, so they never raise where the first did not). `su` and
+     `runuser` stay leaves in `_RUNS_ARGUMENTS_AS_SHELL` (a test holds that no entry there is
+     a wrapper): walking su's line inside the outer one let its assignments lift holds outside
+     it and stopped su's words being read, so `decide` judges the argv `_su_like` gives
+     (`sh -c LINE ...`; getopt rules: options after the user, long-name prefixes, bundles;
+     `-s` names the program; `-m` / `-p` without `-s` refused; `runuser -u USER CMD`) on its
+     own and keeps the worse verdict; without a command an unknown option keeps the old
+     verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
+     its options (`_shell_operand`), and the read check reads a spelling that is also a plain
+     `$` word (`_Line.plain`) as the variable (`_known_text`)
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from

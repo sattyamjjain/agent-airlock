@@ -159,9 +159,8 @@ _SUBSTITUTION = "it uses command or process substitution"
 #: the text substitutes it (``eval 'echo `id`'``, ``ssh host 'echo $(id)'``). ``trap`` and
 #: ``alias`` store text the shell runs later; ``sg``, ``tmux``, ``screen`` and ``parallel``
 #: pass it to ``sh -c`` or type it into a shell. ``su`` and ``runuser`` stay here, and since
-#: 1.2.0 the line their ``-c`` / ``--command`` / ``--session-command`` hands a shell is also
-#: followed as a command (``_su_like``, through ``_LAUNCHING_OPTIONS``), as is
-#: ``runuser -u USER CMD``.
+#: 1.2.0 the command their ``-c`` / ``--command`` / ``--session-command`` hands a shell, or
+#: ``runuser -u USER CMD`` runs, is also judged on its own (``_su_like``, ``_SU_PROGRAMS``).
 _RUNS_ARGUMENTS_AS_SHELL = (
     "eval",
     "trap",

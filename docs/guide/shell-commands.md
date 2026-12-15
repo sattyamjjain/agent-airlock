@@ -81,9 +81,11 @@ Wrappers are followed to the command they launch, and both are judged:
 `--session-command` or a `-c` among the shell arguments after the user name
 (`su root -- -c LINE`) hands LINE to the target user's shell, read as `sh`, or to the
 program `-s` names. With `-m` or `-p` and no `-s` that shell is `$SHELL`, which the policy
-cannot see, so the line is refused. `runuser -u USER CMD` runs CMD. Without a command they
-open a shell and are judged as before. Their own words still meet the substitution refusal
-below.
+cannot see, so the line is refused. `runuser -u USER CMD` runs CMD. The command su runs is
+judged on its own and the stricter verdict stands, so su's own words are still read as
+before and meet the substitution refusal below. Without a command they open a shell and are
+judged as before, which includes a shell that reads its commands from a pipe
+(`printf ... | su root`). A shell reads options after `-c` too: `sh -c -- LINE` runs LINE.
 
 The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
