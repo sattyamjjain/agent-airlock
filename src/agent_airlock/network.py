@@ -61,11 +61,13 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from ._log import structlog
+from ._url_host import host_spellings, unreadable_spellings
 from ._url_paths import normalize_url_path
 from .safe_types import (
     _CANONICAL_METADATA_IPS,
     _METADATA_HOSTNAMES,
     _default_host_resolver,
+    _ip_candidates,
     metadata_ip_candidates,
 )
 
@@ -357,7 +359,14 @@ def _logged(value: str) -> str:
     can carry a token, and until 0.10.29 it was logged as given."""
     from .audit import masked_for_log
 
-    return masked_for_log(value)
+    return _printable(masked_for_log(value))
+
+
+def _printable(value: str) -> str:
+    """``value`` with a lone surrogate written as its escape, so a log line or an audit
+    record can be encoded (a JSON ``\\ud800`` in a URL made the refusal's own log line
+    raise, 1.2.0)."""
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
@@ -408,12 +417,41 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
         )
 
     # ``metadata.google.internal.`` is the same host. Only the deny lists read it without the
-    # dot (V0.10.36): an allowlist entry still has to match the host as written.
-    bare = hostname.rstrip(".")
+    # dot (V0.10.36), and since 1.2.0 in every spelling a client connects to
+    # (``_url_host.host_spellings``: NFKC- and case-folded, IDNA's dots and ignored
+    # characters, percent-decoded), so ``ｅｖｉｌ.example.com`` meets ``evil.example.com``. An
+    # allowlist entry still has to match the host as written.
+    spellings = host_spellings(hostname)
+    if unreadable_spellings(spellings):
+        # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no host.
+        _refuse_endpoint(
+            url,
+            hostname,
+            "unreadable_host",
+            "URL host cannot be read (a control character, a lone surrogate, an unassigned "
+            "code point, or no name)",
+        )
 
-    # Check blocked patterns first
+    addresses = _ip_candidates(spellings)
+
+    # Check blocked patterns first: as written (and without the dot, V0.10.36), as before
+    # 1.2.0, in every folded spelling, and at every address for a pattern that is one
     for pattern in policy.blocked_patterns:
-        if _matches_endpoint_pattern(hostname, pattern) or _matches_endpoint_pattern(bare, pattern):
+        folded_pattern = host_spellings(pattern)
+        if (
+            _matches_endpoint_pattern(hostname, pattern)
+            or _matches_endpoint_pattern(hostname.rstrip("."), pattern)
+            or any(
+                _matches_endpoint_pattern(spelling, folded)
+                for folded in folded_pattern
+                for spelling in spellings
+            )
+            or (
+                not pattern.startswith("*.")
+                and not unreadable_spellings(folded_pattern)
+                and bool(addresses & _ip_candidates(folded_pattern))
+            )
+        ):
             logger.warning(
                 "endpoint_blocked",
                 url=_logged(url),
@@ -432,13 +470,16 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
                 },
             )
 
-    if not policy.allow_metadata_urls and bare in _METADATA_HOSTS:
+    if not policy.allow_metadata_urls and not spellings.isdisjoint(_METADATA_HOSTS):
         _refuse_endpoint(url, hostname, "metadata_url", "Cloud metadata endpoint blocked")
-    _check_internal(url, hostname, metadata_ip_candidates(hostname), policy)
+    _check_internal(url, hostname, addresses, policy)
 
-    # Check localhost aliases
+    # Check localhost aliases; ``*.localhost`` is loopback too (RFC 6761, since 1.2.0)
     # nosec B104 - "0.0.0.0" is being blocklisted here, not used as a bind address
-    if not policy.allow_private_ips and bare in ("localhost", "0.0.0.0"):  # nosec B104
+    if not policy.allow_private_ips and any(
+        spelling in ("localhost", "0.0.0.0") or spelling.endswith(".localhost")  # nosec B104
+        for spelling in spellings
+    ):
         raise NetworkBlockedError(
             f"Localhost blocked: {hostname}",
             operation="endpoint_validation",
@@ -607,11 +648,12 @@ def _refuse_endpoint(url: str, hostname: str, reason: str, message: str, **logge
     logger.warning(
         "endpoint_blocked", url=_logged(url), hostname=_logged(hostname), reason=reason, **logged
     )
+    shown = _printable(hostname)
     raise NetworkBlockedError(
-        f"{message}: {hostname}",
+        f"{message}: {shown}",
         operation="endpoint_validation",
-        target=url,
-        details={"reason": reason, "hostname": hostname},
+        target=_printable(url),
+        details={"reason": reason, "hostname": shown},
     )
 
 

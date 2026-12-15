@@ -407,6 +407,17 @@ shell command substitution `$(`. Percent-encode it (`%20`, `%24(`) if it is mean
 literally. Non-ASCII text is left alone, so internationalized URLs pass, and so is `$name`,
 which real URLs use (OData's `$select`).
 
+Since 1.2.0 the check reads the host the way a client connects to it. An address in
+integer, short, octal or hex form is refused like the address it decodes to
+(`https://2130706433/` is 127.0.0.1, `https://10.1/` is 10.0.0.1). The blocked names,
+`extra_blocked_hosts` and `localhost` match with trailing dots dropped and after NFKC
+folding, so `https://metadata.google.internal./` and `https://ｌｏｃａｌｈｏｓｔ/` are
+refused. Soft hyphens and zero-width characters, which IDNA drops, are dropped too, a
+percent-encoded host is read decoded, and `*.localhost` is localhost (RFC 6761).
+`allowed_hosts` still has to match the host as written. The check resolves no name unless
+`dns_rebinding_guard=True`, so a public name that resolves to a private address passes;
+turn the guard on, or use `SSRFEgressGuard`, when that matters.
+
 ## Capability (V0.4.0)
 
 ```python

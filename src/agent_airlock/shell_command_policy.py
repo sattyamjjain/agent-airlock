@@ -111,6 +111,7 @@ from urllib.parse import unquote
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
 from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
+from ._url_host import DOTS
 from .filesystem import _fold_trailing_dots
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
@@ -3391,8 +3392,9 @@ _NUMERIC_OPTIONS: dict[str, frozenset[str]] = {
 _AUTHORITY_END = re.compile(r"[/?#\s]")
 #: bash's network redirections: ``< /dev/tcp/HOST/PORT`` opens a connection.
 _BASH_NET = re.compile(r"/dev/(?:tcp|udp)/([^/]+)/", re.IGNORECASE)
-#: Full stops IDNA maps to ``.`` (ideographic, fullwidth, halfwidth).
-_DOTS = str.maketrans({"。": ".", "．": ".", "｡": "."})
+#: Full stops IDNA maps to ``.`` (ideographic, fullwidth, halfwidth): one table with
+#: ``SafeURL`` and ``EndpointPolicy`` (``_url_host.DOTS``, 1.2.0).
+_DOTS = DOTS
 _UNREADABLE_HOST = "unreadable"
 _HOST_LABELS: dict[SSRFEgressVerdict, str] = {
     SSRFEgressVerdict.DENY_METADATA: "cloud-metadata",
