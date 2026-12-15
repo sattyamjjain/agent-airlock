@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.0] - 2026-12-15
 
 A minor release: one new verdict, `deny_known_malicious_dependency`, and one new setting,
-`check_dependencies_for_malware`, on by default.
+`check_dependencies_for_malware`, on by default, plus fixes to how `SafeURL`, `EndpointPolicy`
+and `ShellCommandPolicy` read what a client or a shell will use.
 
 ### Added
 
@@ -35,16 +36,48 @@ A minor release: one new verdict, `deny_known_malicious_dependency`, and one new
   @ttsc/graph@0.39.8` took a median of 1.5 s against 0.9 s on 1.1.0, and `npm install
   esbuild@0.25.0`, whose manifest pins 26 platform binaries, 2.1 s against 1.0 s (three
   cold runs each, live registry and OSV, 2026-12-15).
+- `SafeURL` and `EndpointPolicy` refuse a host they cannot read as `unreadable_host`: one
+  holding a control character (`%00`), a lone surrogate or a code point this Python's
+  Unicode data does not assign, or one that folds to nothing (`.`, `%2e`).
 
 ### Fixed
 
+- `SafeURL` refuses a private or loopback address written in integer, short, octal or
+  hex form (`https://2130706433/`, `https://127.1/`, `https://10.1/`), and matches its
+  blocked names, `extra_blocked_hosts` and `localhost` with trailing dots dropped and
+  after NFKC folding (`https://metadata.google.internal./`, `https://ｌｏｃａｌｈｏｓｔ/`).
+  1.1.0 passed all of these. CVE-2026-151921 is the same class.
+- `EndpointPolicy.blocked_patterns` and its metadata names match the NFKC-folded host,
+  so `ｅｖｉｌ.example.com` and `evil。example。com` meet `evil.example.com`.
+- Both, and the MCP bridge's metadata names, also read a host with every character IDNA
+  maps to nothing dropped (RFC 3454 table B.1 and the default-ignorable code points),
+  percent-decoded, through the WHATWG IPv4 parser (`0x` is 0.0.0.0 to Node's `fetch`),
+  and in its IDN forms both ways (IDNA2003 and nontransitional, so `faß.de` meets an
+  `xn--fa-hia.de` entry); both read `*.localhost` as localhost (RFC 6761), match a deny
+  entry that is an address at every form of it, and see through a zone id on the IPv6
+  metadata address. Allowlists still match the host as written.
+- `ShellCommandPolicy` rules meet a command word written with `$'...'` or `$"..."` as
+  bash reads it, and it follows the line inside `su -c` and `runuser -c`.
+- The same reading takes zsh's text too, stops at a NUL and wraps octal escapes as both
+  shells do, decodes a `NAME=value` word before its value is followed (`PAGER=$'...'`),
+  covers such a word anywhere in a command and the install check's reading, and reads a
+  command after a keyword or precommand word (`time`, `!`, `{`, `then`, `exec`,
+  `command`). It is a further reading: the line is still judged as written and the
+  stricter verdict stands. `su` and `runuser` are read with getopt's rules, with and
+  without permutation, and the command they run is judged on its own.
+- `ShellCommandPolicy` follows the line a shell runs when options come after `-c`
+  (`sh -c -- LINE`, `sh -co posix LINE`), and a `$"F"` word no longer lifts the hold on
+  `"$F"`; both were so before 1.2.0 too.
 - The publish-window guard reads a dependency spec's package name in linear time, and a
   manifest holding a lone surrogate no longer makes its non-registry dependency refusal
-  raise.
+  raise. An endpoint refusal whose URL holds a lone surrogate no longer raises out of the
+  call.
 
 ### Documentation
 
 - Publish-window guard: dependencies pinned to a listed version, and what it skips.
+- SafeURL, endpoint policies and the shell guide: which spellings are read, and what
+  still passes.
 
 ## [1.1.0] - 2026-12-13
 
