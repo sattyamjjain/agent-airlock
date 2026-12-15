@@ -371,3 +371,84 @@ class TestTheFailOpenReview:
         with pytest.raises(SafeURLValidationError) as caught:
             validator.resolve_and_pin("https://example.com/")
         assert caught.value.reason == "dns_rebinding"
+
+
+class TestTheBypassReview:
+    """Round 1 of the bypass review of this change (2026-12-15)."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://0x.0x/",
+            "https://127.0x/",
+            "https://127.0.0.0x/",
+            "https://127.0x.0x.1/",
+            "https://0x7f.0x.0x.1/",
+        ],
+    )
+    def test_whatwg_ipv4_forms_on_every_platform(self, url: str) -> None:
+        """Node's ``fetch`` connects each to 127.0.0.x or 0.0.0.0; glibc's ``inet_aton``
+        reads none of them and macOS's only some, so the WHATWG reading is the one that
+        decides on both."""
+        assert _refusal(SafeURLValidator(), url) == "private_ip"
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) == "private_ip"
+
+    @pytest.mark.parametrize("char", ["\ua7f1", "\u209d", "\u0378"])
+    def test_a_code_point_this_python_does_not_assign_is_unreadable(self, char: str) -> None:
+        """idna 3.20 maps U+A7F1 to ``s``; Unicode 16 (Python 3.14) does not assign it."""
+        import unicodedata
+
+        if unicodedata.category(char) != "Cn":
+            pytest.skip(f"this interpreter's Unicode data assigns U+{ord(char):04X}")
+        assert _refusal(SafeURLValidator(), f"https://localho{char}t/") == "unreadable_host"
+        policy = EndpointPolicy(resolver=_public)
+        assert _endpoint_refusal(policy, f"https://localho{char}t/") == "unreadable_host"
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://1572395042/",
+            "https://0x5db8d822/",
+            "https://93.12113954/",
+            "https://[::ffff:93.184.216.34]/",
+        ],
+    )
+    def test_an_address_entry_meets_every_form_of_its_address(self, url: str) -> None:
+        validator = SafeURLValidator(extra_blocked_hosts=["93.184.216.34"])
+        assert _refusal(validator, url) == "metadata_url"
+        policy = EndpointPolicy(blocked_patterns=["93.184.216.34"], resolver=_public)
+        assert _endpoint_refusal(policy, url) == "blocked_pattern"
+
+    def test_an_address_pattern_with_private_ips_allowed(self) -> None:
+        policy = EndpointPolicy(
+            allow_private_ips=True, blocked_patterns=["10.0.0.5"], resolver=_public
+        )
+        assert _endpoint_refusal(policy, "https://10.5/") == "blocked_pattern"
+        assert _endpoint_refusal(policy, "https://10.6/") is None
+
+    @pytest.mark.parametrize(
+        "url", ["https://[fd00:ec2::254%25eth0]/", "https://[fd00:ec2::254%251]/"]
+    )
+    def test_a_zone_id_does_not_hide_the_metadata_address(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(block_private_ips=False), url) == "metadata_url"
+        policy = EndpointPolicy(allow_private_ips=True, resolver=_public)
+        assert _endpoint_refusal(policy, url) == "metadata_url"
+
+    @pytest.mark.parametrize(
+        ("entry", "url"),
+        [
+            ("bücher.example", "https://xn--bcher-kva.example/"),
+            ("xn--bcher-kva.example", "https://bücher.example/"),
+        ],
+    )
+    def test_an_idn_entry_meets_the_other_form(self, entry: str, url: str) -> None:
+        assert _refusal(SafeURLValidator(extra_blocked_hosts=[entry]), url) == "metadata_url"
+        policy = EndpointPolicy(blocked_patterns=[entry], resolver=_public)
+        assert _endpoint_refusal(policy, url) == "blocked_pattern"
+
+    @pytest.mark.parametrize(
+        "url", ["https://bücher.example/", "https://xn--bcher-kva.example/", "https://ü.de/"]
+    )
+    def test_an_idn_still_passes(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) is None
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) is None

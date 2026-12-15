@@ -431,16 +431,24 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
             "URL host cannot be read (a control character, a lone surrogate, or no name)",
         )
 
+    addresses = _ip_candidates(spellings)
+
     # Check blocked patterns first: as written (and without the dot, V0.10.36), as before
-    # 1.2.0, and in every folded spelling
+    # 1.2.0, in every folded spelling, and at every address for a pattern that is one
     for pattern in policy.blocked_patterns:
+        folded_pattern = host_spellings(pattern)
         if (
             _matches_endpoint_pattern(hostname, pattern)
             or _matches_endpoint_pattern(hostname.rstrip("."), pattern)
             or any(
                 _matches_endpoint_pattern(spelling, folded)
-                for folded in host_spellings(pattern)
+                for folded in folded_pattern
                 for spelling in spellings
+            )
+            or (
+                not pattern.startswith("*.")
+                and not unreadable_spellings(folded_pattern)
+                and bool(addresses & _ip_candidates(folded_pattern))
             )
         ):
             logger.warning(
@@ -463,7 +471,7 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
 
     if not policy.allow_metadata_urls and not spellings.isdisjoint(_METADATA_HOSTS):
         _refuse_endpoint(url, hostname, "metadata_url", "Cloud metadata endpoint blocked")
-    _check_internal(url, hostname, _ip_candidates(spellings), policy)
+    _check_internal(url, hostname, addresses, policy)
 
     # Check localhost aliases; ``*.localhost`` is loopback too (RFC 6761, since 1.2.0)
     # nosec B104 - "0.0.0.0" is being blocklisted here, not used as a bind address

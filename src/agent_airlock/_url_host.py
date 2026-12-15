@@ -82,8 +82,36 @@ def _dropped(text: str) -> str:
 
 def unreadable_spellings(spellings: frozenset[str]) -> bool:
     """Whether :func:`host_spellings` gave no spelling (a host of dots) or one holding a
-    control character or a lone surrogate: a host the deny checks cannot read (1.2.0)."""
-    return not spellings or any(_UNREADABLE.search(spelling) for spelling in spellings)
+    control character, a lone surrogate, or a code point this interpreter's Unicode data
+    does not assign: a client with newer IDNA tables can map that one to a letter (U+A7F1
+    is ``s`` to idna 3.20 and unassigned in Unicode 16), so the deny checks cannot read the
+    host (1.2.0)."""
+    return not spellings or any(
+        _UNREADABLE.search(spelling)
+        or (not spelling.isascii() and any(unicodedata.category(char) == "Cn" for char in spelling))
+        for spelling in spellings
+    )
+
+
+#: Past this a name resolves nowhere (RFC 1035's 253 characters), so the ``idna`` codec's
+#: reading of a longer spelling adds nothing a client connects to.
+_MAX_DNS_NAME = 253
+
+
+def _idna_forms(spelling: str) -> set[str]:
+    """``spelling`` the other way through Python's ``idna`` codec: an IDN's ASCII form
+    (``bücher.example`` is ``xn--bcher-kva.example``), or a punycode name's Unicode form,
+    so a deny entry written either way meets a URL written the other."""
+    if len(spelling) > _MAX_DNS_NAME:
+        return set()
+    try:
+        if not spelling.isascii():
+            return {spelling.encode("idna").decode("ascii").lower()}
+        if "xn--" in spelling:
+            return {spelling.encode("ascii").decode("idna").lower()}
+    except (UnicodeError, ValueError):
+        pass
+    return set()
 
 
 _IPV4_PART = {
@@ -131,15 +159,17 @@ def whatwg_ipv4(host: str) -> int | None:
 
 
 def host_spellings(host: str) -> frozenset[str]:
-    """Every spelling of ``host`` a client could connect to, for deny lists (1.2.0).
+    """Spellings of ``host`` a client could connect to, for deny lists (1.2.0).
 
     The host lower-cased, and, when it is not ASCII, the same after NFKC and case folding
-    with the characters IDNA maps to nothing dropped (soft hyphens, zero-width characters,
-    variation selectors) and ``。``, ``．`` and ``｡`` read as dots, which is what Python's
-    ``idna`` codec looks up and a WHATWG parser connects to; and each of those for the
-    percent-decoded host, which a WHATWG parser decodes. Trailing dots are dropped from
-    each (``localhost.`` is ``localhost``) and an empty spelling is left out. Only deny
-    lists read these: an allowlist must match the host as written.
+    with the characters IDNA maps to nothing dropped (RFC 3454 table B.1 and the
+    default-ignorable code points) and ``。``, ``．`` and ``｡`` read as dots, which is close
+    to what Python's ``idna`` codec, UTS #46 and a WHATWG parser look up; each of those
+    through the ``idna`` codec the other way (an IDN's ``xn--`` form, a punycode name's
+    Unicode one); and all of it for the percent-decoded host, which a WHATWG parser
+    decodes. Trailing dots are dropped and an empty spelling is left out. A code point the
+    interpreter's Unicode data does not assign is not folded: :func:`unreadable_spellings`
+    refuses it. Only deny lists read these: an allowlist must match the host as written.
     """
     spellings: set[str] = set()
     written = (host, unquote(host)) if "%" in host else (host,)
@@ -150,6 +180,8 @@ def host_spellings(host: str) -> frozenset[str]:
         folded = unicodedata.normalize("NFKC", form)
         folded = unicodedata.normalize("NFKC", folded.casefold())
         spellings.add(_dropped(folded).translate(DOTS).rstrip("."))
+    for spelling in list(spellings):
+        spellings |= {form.rstrip(".") for form in _idna_forms(spelling)}
     spellings.discard("")
     return frozenset(spellings)
 

@@ -455,17 +455,26 @@ def metadata_ip_candidates(
 _LOCALHOST_ALIASES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104
 
 
-def _names_host(hostname: str, spellings: frozenset[str], blocked: str) -> bool:
-    """Whether the URL's host is ``blocked`` or under it: as written, as before 1.2.0, or in
+def _names_host(
+    hostname: str,
+    spellings: frozenset[str],
+    addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address],
+    blocked: str,
+) -> bool:
+    """Whether the URL's host is ``blocked`` or under it: as written, as before 1.2.0; in
     any spelling against ``blocked`` read with the same folding (an entry written
-    ``Internal.Corp.Example.`` still matches)."""
+    ``Internal.Corp.Example.`` still matches); or, for an entry that is an address, at any
+    address the host stands for (``1572395042`` is ``93.184.216.34``)."""
     if hostname == blocked or hostname.endswith("." + blocked):
         return True
-    return any(
+    names = host_spellings(blocked)
+    if any(
         spelling == name or spelling.endswith("." + name)
-        for name in host_spellings(blocked)
+        for name in names
         for spelling in spellings
-    )
+    ):
+        return True
+    return not unreadable_spellings(names) and bool(addresses & _ip_candidates(names))
 
 
 def _ip_candidates(
@@ -481,6 +490,13 @@ def _ip_candidates(
         address = whatwg_ipv4(spelling)
         if address is not None:
             candidates.add(ipaddress.IPv4Address(address))
+    # A zone id (``fd00:ec2::254%eth0``) takes part in ``IPv6Address`` equality, so a scoped
+    # metadata address never met the canonical one; a client connects to it all the same.
+    for candidate in list(candidates):
+        if isinstance(candidate, ipaddress.IPv6Address) and candidate.scope_id:
+            unscoped = ipaddress.IPv6Address(int(candidate))
+            candidates.add(unscoped)
+            candidates |= metadata_ip_candidates(str(unscoped))
     return candidates
 
 
@@ -830,10 +846,12 @@ class SafeURLValidator:
                 reason="unreadable_host",
             )
 
+        addresses = _ip_candidates(spellings)
+
         # Check blocked hosts
         if self.block_metadata_urls:
             for blocked in self.blocked_hosts:
-                if _names_host(hostname, spellings, blocked):
+                if _names_host(hostname, spellings, addresses, blocked):
                     raise SafeURLValidationError(
                         f"URL points to blocked host: {hostname}",
                         url=value,
@@ -845,7 +863,7 @@ class SafeURLValidator:
             # address(es) and compare against the canonical metadata IP set, so
             # a bypass like ``::ffff:169.254.169.254`` or ``0xa9fea9fe`` cannot
             # slip past the string blocklist above.
-            if _CANONICAL_METADATA_IPS.intersection(_ip_candidates(spellings)):
+            if _CANONICAL_METADATA_IPS.intersection(addresses):
                 raise SafeURLValidationError(
                     f"URL points to cloud-metadata IP via an alternate encoding: {hostname}",
                     url=value,
@@ -863,7 +881,7 @@ class SafeURLValidator:
         # ``0x7f000001`` and ``0177.0.0.1`` are 127.0.0.1, ``10.1`` is 10.0.0.1. Until then
         # only a canonical literal was, and those passed.
         if self.block_private_ips:
-            if any(_is_internal_literal(ip) for ip in _ip_candidates(spellings)):
+            if any(_is_internal_literal(ip) for ip in addresses):
                 raise SafeURLValidationError(
                     f"URL points to private/loopback/link-local IP: {hostname}",
                     url=value,
