@@ -274,3 +274,99 @@ class TestADecodedSpellingNeverClearsAHold:
 
     def test_a_lone_quoted_word_is_still_read_as_bash_gives_it(self) -> None:
         assert ALLOW.decide("cat $'\\x2eenv'").verdict == "deny"
+
+
+class TestTheBypassReview:
+    """Round 1 of the bypass review (2026-12-15): lines bash, zsh or util-linux run as a
+    denied command that the change still admitted. Each was checked against bash 5.3 and
+    3.2, zsh 5.9 and util-linux 2.38 / 2.41 with an echo stub, never with rm."""
+
+    @pytest.mark.parametrize(
+        ("written", "plain"),
+        [
+            ("$'rm\\0x' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'rm\\x00' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'rm\\000' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'rm\\c@x' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'rm\\u0000' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'git\\0x' push --force origin main", "git push --force origin main"),
+            ("$'\\562m' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'\\547it' push --force", "git push --force"),
+            ("$'r\\m' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'g\\it' push --force origin main", "git push --force origin main"),
+            ("$'\\x72m' -rf /tmp/x; echo $\"\\x72m\"", "rm -rf /tmp/x"),
+            ("sh -c 'echo $\"\\x72m\"'; $'\\x72m' -rf /tmp/x", "rm -rf /tmp/x"),
+            ("$'\\x67it' push --force; echo $\"\\x67it\"", "git push --force"),
+            ("PAGER=$'rm -rf /tmp/x' man ls", "rm -rf /tmp/x"),
+            ("EDITOR=$'rm -rf /tmp/x' git commit", "rm -rf /tmp/x"),
+        ],
+    )
+    def test_decoded_as_the_shell_runs_it(self, written: str, plain: str) -> None:
+        """A NUL ends the text bash builds; octal escapes wrap past \\377; zsh drops the
+        backslash of an escape it does not know; every meaning a spelling has is read, not
+        the last; and a NAME=value word is decoded before its value is followed."""
+        expected = ALLOW.decide(plain)
+        assert expected.verdict == "deny"
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(written)
+            assert (decision.verdict, decision.rule) == ("deny", expected.rule), policy.default
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "POSIXLY_CORRECT=1 su root -s -c 'rm -rf /tmp/x'",
+            "su root -sc 'rm -rf /tmp/x'",
+            "runuser root -s -c 'rm -rf /tmp/x'",
+            "SHELL=/usr/bin/python3 su -m root - -c 'ls'",
+            "su -- - root -c 'rm -rf /tmp/x'",
+            "su -s \"$SHELL\" root -c 'rm -rf /tmp/x'",
+            "su -s /bin/?ash root -c 'rm -rf /tmp/x'",
+            "su -s /bin/rbash root -c 'ls'",
+        ],
+    )
+    def test_su_as_util_linux_reads_it(self, line: str) -> None:
+        """Without getopt's permutation (POSIXLY_CORRECT) the options after the user name
+        reach the shell; a ``-`` is a login only as the first operand; an ``-s`` program
+        the shell decides, or one the policy does not know as a shell, is not read."""
+        allow_list = ShellCommandPolicy(
+            allow=("su *", "runuser *", "ls *", "echo *"), deny=("rm *",), default="deny"
+        )
+        for policy in (ALLOW, ASK, allow_list):
+            assert policy.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "time su root -c 'rm -rf /tmp/x'",
+            "time -p sh -c 'rm -rf /tmp/x'",
+            "{ su root -c 'rm -rf /tmp/x'; }",
+            "! sh -c 'rm -rf /tmp/x'",
+            "exec -a x sh -c 'rm -rf /tmp/x'",
+            "command sh -c 'rm -rf /tmp/x'",
+            "if true; then sh -c 'rm -rf /tmp/x'; fi",
+            "while true; do su root -c 'rm -rf /tmp/x'; done",
+        ],
+    )
+    def test_a_keyword_or_precommand_word_hides_nothing(self, line: str) -> None:
+        """Found in the same review, on main for sh -c: the keyword stayed the program, so
+        the wrapper after it was never followed."""
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", "rm -*[rR]*")
+
+    def test_a_keyword_reading_never_lowers_a_verdict(self) -> None:
+        """The keyword is dropped only in the further reading, so ``time ls`` still meets no
+        allow rule where it met none before."""
+        policy = ShellCommandPolicy(allow=("ls",), default="ask")
+        assert policy.decide("time ls").verdict == "ask"
+
+    @pytest.mark.parametrize(
+        "line", ["cat $'.env\\0'", "cat $'\\456env'", "cat $'\\x2eenv'; echo $\"\\x2eenv\""]
+    )
+    def test_the_read_check_reads_every_meaning(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny"
+
+    @pytest.mark.parametrize("line", ["$'npm\\0' install left-pad", "$'\\556pm' install left-pad"])
+    def test_the_install_reading_sees_the_installer(self, line: str) -> None:
+        leaves = [leaf for leaf, _fed in _innermost_argvs(line)]
+        assert ["npm", "install", "left-pad"] in leaves

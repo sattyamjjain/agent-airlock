@@ -530,17 +530,21 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `git config` write of a `GIT_COMMAND_KEYS` key is followed like `git -c`. Since 0.11.0 an
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
      and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread).
-     Since 1.2.0 `decide` judges a line holding a `$'...'` or `$"..."` word twice, as written
-     and with `_Walk(decode=True)` reading each such word as bash gives it (`decoded` is keyed
-     by the written text, so `$"rm"` and the variable `$rm` collide there), and keeps the worse
-     verdict: the second reading only adds refusals; `_innermost_argvs` returns both
+     Since 1.2.0 `decide` judges a line again in further readings (`_further_readings`):
+     `_Walk(decode=True, meaning=i)` reads each `$'...'` / `$"..."` word as its i-th text
+     (`_Line.meanings`: bash's, zsh's and a `$"..."` reading, keyed by the written text, so
+     `$"rm"` and the variable `$rm` collide there; `_ansi_c_text` stops at a NUL and wraps
+     octal), decodes before `_command_words`, and drops keywords and precommand words
+     (`_without_prefixes`, `_COMMAND_PREFIXES`); it keeps the worse verdict, so the further
+     readings only add refusals; `_innermost_argvs` returns all
      readings' leaves (best effort, so they never raise where the first did not). `su` and
      `runuser` stay leaves in `_RUNS_ARGUMENTS_AS_SHELL` (a test holds that no entry there is
      a wrapper): walking su's line inside the outer one let its assignments lift holds outside
      it and stopped su's words being read, so `decide` judges the argv `_su_like` gives
-     (`sh -c LINE ...`; getopt rules: options after the user, long-name prefixes, bundles;
-     `-s` names the program; `-m` / `-p` without `-s` refused; `runuser -u USER CMD`) on its
-     own and keeps the worse verdict; without a command an unknown option keeps the old
+     (`sh -c LINE ...`; getopt rules, read with and without permutation: options after the
+     user, long-name prefixes, bundles; `-` a login only as the first operand; `-s` names
+     the program, refused when the shell decides it or it is no shell `_wrapper` knows; `-m` /
+     `-p` without `-s` refused; `runuser -u USER CMD`) on its own and keeps the worse verdict; without a command an unknown option keeps the old
      verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
      its options (`_shell_operand`), and the read check reads a spelling that is also a plain
      `$` word (`_Line.plain`) as the variable (`_known_text`)

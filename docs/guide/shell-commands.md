@@ -417,6 +417,13 @@ reads it: `$'\x72m' -rf /tmp/x` meets `rm -*[rR]*`. A command word the shell dec
 when it runs (a `$` value, a glob such as `/bin/r?`, a brace expansion) still meets no
 rule, so `default` decides it. Keep `default` at `"ask"` or `"deny"` where that matters.
 
+That reading also takes zsh's (it drops the backslash of an escape it does not know),
+stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a
+`NAME=value` word before its value is followed (`PAGER=$'...'`), and reads a command after
+a keyword or precommand word (`time`, `!`, `{`, `then`, `exec`, `command`) as that command.
+It is a further reading: the line is still judged as written, and the stricter verdict
+stands.
+
 The refusal names the program, never the rule or the whole command: `policy_violation`
 with `violation_type` `shell_command_denied`, or `shell_command_unanalyzable` saying what
 could not be followed. The decision record's layer is `2.77:shell_command`.
