@@ -2,7 +2,9 @@
 
 `packaging/homebrew/agent-airlock.rb` is the formula published in the project's tap,
 [sattyamjjain/homebrew-tap](https://github.com/sattyamjjain/homebrew-tap) (since
-9 December 2026; at 0.19.0 since 12 December). homebrew-core does not carry agent-airlock.
+9 December 2026; the tap was at 0.19.0 from 12 December). This file names 1.1.0 since
+14 December; the tap moves when the formula is copied there. homebrew-core does not carry
+agent-airlock.
 
 ```console
 $ brew install sattyamjjain/tap/agent-airlock

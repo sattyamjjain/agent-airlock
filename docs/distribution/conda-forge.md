@@ -1,6 +1,6 @@
 # conda-forge recipe
 
-`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 0.19.0 in conda-forge's
+`packaging/conda-forge/recipe.yaml` is a recipe for agent-airlock 1.1.0 in conda-forge's
 v1 recipe format (CEP 13, built by rattler-build), the format of staged-recipes'
 [`recipes/example-v1`](https://github.com/conda-forge/staged-recipes/tree/main/recipes/example-v1).
 It was submitted on 9 December 2026 as
