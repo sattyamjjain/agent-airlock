@@ -76,6 +76,7 @@ Wrappers are followed to the command they launch, and both are judged:
 | `git clone -c` / `--config` | as `git -c` |
 | `man -P` / `--pager`, `-H` / `--html` (attached); `tcpdump -z` | the pager, browser or rotation program |
 | `PAGER=`, `MANPAGER=`, `BROWSER=`, `EDITOR=`, `VISUAL=` in front of a command | the program the variable names |
+| the time program (`/usr/bin/time`) and `toybox`; `eval`, the line `trap` sets and the text `alias` defines; `rbash`, `ksh93`, `bash5.2` and the other shells below (1.2.1) | what they run, walked beside them: they are still commands judged by their own rules |
 
 `su` and `runuser` (1.2.0) are read as util-linux reads them: `-c`, `--command`,
 `--session-command` or a `-c` among the shell arguments after the user name
@@ -84,8 +85,20 @@ program `-s` names. With `-m` or `-p` and no `-s` that shell is `$SHELL`, which 
 cannot see, so the line is refused. `runuser -u USER CMD` runs CMD. The command su runs is
 judged on its own and the stricter verdict stands, so su's own words are still read as
 before and meet the substitution refusal below. Without a command they open a shell and are
-judged as before, which includes a shell that reads its commands from a pipe
-(`printf ... | su root`). A shell reads options after `-c` too: `sh -c -- LINE` runs LINE.
+judged as before, unless the line has a pipe or an input redirection (`<`, `<<`, `<<<`):
+since 1.2.1 that shell may read its commands from it, so `printf ... | su root` is refused,
+and so are `newgrp` and an `sg` given only a group there. A shell reads options after `-c`
+too: `sh -c -- LINE` runs LINE.
+
+Since 1.2.1 the shells the policy knows include the restricted ones (`rbash`, `rzsh`,
+`rksh`), the other ksh and POSIX family members (`ksh93`, `pdksh`, `oksh`, `lksh`, `posh`,
+`hush`, `bosh`, `jsh`), `osh`, `ysh`, `elvish`, `nu` and `xonsh`, and any of them with a
+version after the name (`bash5.2`, `zsh-5.9`). Those added in 1.2.1 are not followed like
+`sh`: each stays a command its own rules judge, and the line it runs is walked beside it, so
+`allow=("ksh93 *",)` no longer admits `ksh93 -c 'rm -rf ~'`. A server started with one of
+them by name through `su -s` is still refused, as in 1.2.0. `time`, `eval`, `trap` and
+`alias` work the same way: an allow rule for `eval` admits `eval 'ls'` only when `ls` is
+allowed too.
 
 The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
@@ -141,7 +154,11 @@ stays allowed, or every `git diff` would be refused. `--ext-diff` is refused.
 
 `git`'s global options (`-C dir`, `--no-pager`) are skipped, so a rule for `git status`
 matches `git -C repo status`. A program is matched by its name only when it is a bare name
-or sits in a system directory (`/usr/bin/git`): `./git` is not `git`.
+or sits in a system directory (`/usr/bin/git`): `./git` is not `git`. Since 1.2.1 a further
+reading reads a system directory spelled another way (`/bin//rm`, `/./bin/rm`,
+`/usr/bin/../bin/rm`) as that directory, so a deny or ask rule meets the program. The first
+reading keeps such a word whole, since a symbolic link before `..` decides where it leads:
+an allow rule for `cat` does not admit `/./bin/cat`.
 
 What the policy cannot follow is refused, whatever the rules say:
 
@@ -156,7 +173,19 @@ What the policy cannot follow is refused, whatever the rules say:
   rules like any other command;
 - inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e`;
 - a shell or interpreter with no program to read but stdin or a terminal: `sh` in a pipe,
-  `bash -s`, `sudo -i`, `doas -s`, `chroot` with no command;
+  `bash -s`, `sudo -i`, `doas -s`, `chroot` with no command, and since 1.2.1 `su`,
+  `runuser`, `newgrp` and `sg` opening a shell on a line with a pipe or an input
+  redirection;
+- since 1.2.1, shell text `find -exec` or `xargs -I` (`-i`, `--replace`, any option
+  order) puts its input into: a word after `-c`, `--command` or `--session-command`
+  (`su root -c x{}`), a word with shell syntax around the input (`sh -c 'cat {}'`), or the
+  words of `eval`, `trap`, `alias`, `sg`, `tmux` and `screen` (`gfind` and `gxargs` too):
+  the input is the code. `sh -c '... "$1"' _ {}` passes it as an argument instead, and is
+  read as before, as is a bare `{}` such as `xargs -I{} ssh {} uptime`'s host;
+- since 1.2.1, `.` or `source` of stdin or another descriptor (`/dev/stdin`, `/dev/fd/N`,
+  `/proc/*/fd/N`, however the path is spelled, after `--`, through a relative path or a
+  value the line gives): it runs what that holds; and a `mapfile -C` callback is walked as
+  a line;
 - an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;
 - setting a variable that changes which program runs or how it loads (`PATH`,
@@ -255,6 +284,23 @@ How a path is read:
   around it (`X=.en; cat $X"v"`), with each operator that gives the value or the word after
   it (`${Q:-.env}`, `${Q:=...}`, `${Q:+...}`), and as a glob when it holds one (`F=.e*;
   cat $F`); a `for` / `select` loop's words and `eval`'s `NAME=value` words are values too.
+  Since 1.2.1 a value counts only where the line surely set it first: a plain
+  `NAME=value` (alone, through `export`, or a `for` list) earlier in the same shell, and
+  not in a pipeline, a subshell, the background, after `&&` or `||`, in a compound
+  command's body or a case arm, or in a line with a heredoc. A `NAME=value` in front of a
+  command sets only that command's environment, so `F=x true; cat "$F"` is asked about or
+  denied (until 1.2.1 it read `x`), and so are a value set later in the line, one only a
+  child shell sets, one set after a compound command, a function or a parenthesis started
+  in the line, `local` outside a function, and a value that is itself a `$` the shell
+  decides (`F=$G`, `for F in "$@"`). A value set in `eval`'s text counts in the line around
+  it; one in the text `trap` or `alias` stores counts in none of it; text another shell
+  runs (`su -c`, `ssh`, `flock -c`, a shell named later) gets none of the line's values;
+  `read NAME` (after `while`, `command` or a prefix too), `mapfile`, `printf -v`, a
+  nameref, zsh's `print -v`, `sysread` and `zstyle`, a `${NAME:=WORD}` anywhere, and
+  `unset` (read as empty after it) reset it; a sourced file, an `eval` or `trap` of an
+  expanded value, and a builtin naming its variable with a `$` (`read "$G"`, `declare
+  "$N=$V"`) reset every variable. The word an operator gives (`${F:+$V}`) is read too. A
+  value that may apply is still read, so it can only add a denial.
   A value naming another variable is followed three deep. A computed form of such a value
   (`${F%x}`, `${#F}`), more than 32 forms of one word, an array the line sets (`F=(.env)`),
   and a variable set by `printf -v`, a nameref (`declare -n`), `mapfile` or `getopts` are
@@ -303,7 +349,9 @@ How a path is read:
   `CDPATH` (zsh's `cdpath` too). So `cd ~/.config && cat gcloud/credentials.db` is denied.
   A move the line decides only when it runs (`cd "$DIR"`, `cd -` with no `OLDPWD` here,
   `popd`, zsh's `cd OLD NEW`, a `cd` in shell text the walk does not follow such as `eval
-  cd /x`), or more than 8 directories, holds every relative path as above.
+  cd /x`), or more than 8 directories, holds every relative path as above. Since 1.2.1 a
+  relative path still meets the directories the line did move to known places first, so
+  `pushd /proc/self; popd; cat environ` is denied, not held.
 
 What is not read as a path:
 
@@ -423,6 +471,26 @@ stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a
 a keyword or precommand word (`time`, `!`, `{`, `then`, `exec`, `command`) as that command.
 It is a further reading: the line is still judged as written, and the stricter verdict
 stands.
+
+Every 1.2.1 change only adds refusals: replayed against 1.2.0 over 40,000 generated lines
+under five policies, 38,000 lines an independent review generated under seven, and every
+decision the shell and install tests make, no line got a verdict less strict than before.
+
+Still not read: an argument a command expands into a program at run time (a `$` command
+word, `$(...)` aside, which is refused), what a program writes to a path in its own
+arguments, keys piped into a plain `vim`, a remote command `ssh` hands its server (a bare
+`{}` there included), a shell or wrapper the policy does not know by name (`unshare`,
+`nsenter` or `script` opening `$SHELL` with no shell named), the text `. FILE` or `source
+FILE` runs (judged as the command itself, unlike `sh FILE`), how nushell, elvish and xonsh
+name a program to run (`^rm`, `e:rm`, `![rm]`, read as POSIX words), a program named in
+another case on a case-insensitive file
+system (`RM` runs `rm` on macOS), and PowerShell (`pwsh -c`), whose text is not shell
+syntax. A shell named past one of the programs the policy knows to run their arguments
+(`pkexec`, `ssh`, `strace`, `docker`, `caffeinate`, `arch` and others) on a line with a pipe
+or input redirection is refused: it reads the pipe. A program not on that list is not
+followed, and a shell's name that is only another program's argument behind one of them
+(`echo x | docker run -i img grep bash`) is refused too. Keep `default` at `"ask"` or
+`"deny"` where that matters.
 
 The refusal names the program, never the rule or the whole command: `policy_violation`
 with `violation_type` `shell_command_denied`, or `shell_command_unanalyzable` saying what

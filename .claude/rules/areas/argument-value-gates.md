@@ -30,4 +30,6 @@ paths:
 - `TOOL_ARG_SINK_CVES` stays the nine October CVEs; name newer ones in docstrings.
 - Shell further readings (decoded `$'...'` words, keyword prefixes) and commands judged on their own (su's line, a shell's operand) only add refusals: walk each in its own `_Walk`, keyed per occurrence, never inside the outer walk.
 - URL deny checks read `_url_host.host_spellings` and refuse an unreadable host; allowlists match the host as written. A new fold may only add spellings.
+- A shell change only adds refusals: run a differential against the last release (generated lines under several policies, plus every decision the shell tests make) before shipping. A passing suite is not enough; 1.2.1's first draft passed it and lowered verdicts.
+- A new program whose text runs is a `_LAUNCHING_OPTIONS` reader walked beside the command, never a `_WRAPPERS` entry; path aliases are read only in `_ALIAS_READING`, never in `_program`.
 Full context: kb/areas/argument-value-gates.md
