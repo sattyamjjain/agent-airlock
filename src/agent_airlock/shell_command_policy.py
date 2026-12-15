@@ -151,7 +151,10 @@ _SUBSTITUTION = "it uses command or process substitution"
 #: a marker anywhere in their words is refused, quoted or not, since the shell that reads
 #: the text substitutes it (``eval 'echo `id`'``, ``ssh host 'echo $(id)'``). ``trap`` and
 #: ``alias`` store text the shell runs later; ``sg``, ``tmux``, ``screen`` and ``parallel``
-#: pass it to ``sh -c`` or type it into a shell.
+#: pass it to ``sh -c`` or type it into a shell. ``su`` and ``runuser`` stay here, and since
+#: 1.2.0 the line their ``-c`` / ``--command`` / ``--session-command`` hands a shell is also
+#: followed as a command (``_su_like``, through ``_LAUNCHING_OPTIONS``), as is
+#: ``runuser -u USER CMD``.
 _RUNS_ARGUMENTS_AS_SHELL = (
     "eval",
     "trap",
@@ -1162,6 +1165,138 @@ def _busybox(argv: list[str]) -> list[Inner]:
     return _rest(argv, 1)
 
 
+#: su's and runuser's options (util-linux ``su-common.c``: ``getopt_long`` over
+#: ``c:fg:G:lmpPs:ThVw:``, runuser adding ``u:``). GNU getopt reads them after the user
+#: name too, takes an unambiguous prefix of a long name, and bundles short ones (``-lc``).
+_SU_SHORT_VALUES = frozenset("cgGsw")
+_SU_SHORT_FLAGS = frozenset("flmpPThV")
+_SU_LONG = {
+    "--command": "c",
+    "--session-command": "c",
+    "--group": "g",
+    "--supp-group": "G",
+    "--shell": "s",
+    "--whitelist-environment": "w",
+    "--fast": "f",
+    "--login": "l",
+    "--preserve-environment": "p",
+    "--pty": "P",
+    "--no-pty": "T",
+    "--help": "h",
+    "--version": "V",
+}
+
+
+def _su_long(name: str, longs: Mapping[str, str]) -> str | None:
+    """The short letter a long option (or an unambiguous prefix of one) stands for."""
+    if name in longs:
+        return longs[name]
+    letters = {letter for long, letter in longs.items() if long.startswith(name)}
+    return letters.pop() if len(letters) == 1 else None
+
+
+def _su_like(argv: list[str], *, runuser: bool) -> list[Inner]:
+    """``su`` / ``runuser`` (1.2.0): the line ``-c``, ``--command`` and
+    ``--session-command`` hand the target user's shell, as ``SHELL -c LINE``, and the
+    shell arguments after the user name (``su root -- -c LINE``); ``runuser -u USER CMD``
+    runs CMD as an argv. ``-s SHELL`` names the program that runs the line; with ``-m`` /
+    ``-p`` and no ``-s`` it is ``$SHELL``, which the policy cannot see, so that line is
+    refused. Without a command su opens a shell and stays the command judged, as before:
+    an option the reader does not know is refused only when a later word could be one
+    that runs a line."""
+    try:
+        return _su_read(argv, runuser=runuser)
+    except _Unanalyzable:
+        if any(_su_may_run_line(word) for word in argv[1:]):
+            raise
+        return []
+
+
+def _su_may_run_line(word: str) -> bool:
+    """Whether ``word`` could be su's ``-c`` (alone, bundled or attached) or a prefix of
+    ``--command`` / ``--session-command``."""
+    if word.startswith("--"):
+        name = word.partition("=")[0]
+        return len(name) > 2 and (
+            "--command".startswith(name) or "--session-command".startswith(name)
+        )
+    return word.startswith("-") and "c" in word[1:]
+
+
+def _su_read(argv: list[str], *, runuser: bool) -> list[Inner]:
+    """:func:`_su_like`'s reading, which raises on an option it does not know."""
+    longs = dict(_SU_LONG, **({"--user": "u"} if runuser else {}))
+    values = _SU_SHORT_VALUES | ({"u"} if runuser else set())
+    commands: list[str] = []
+    shell: str | None = None
+    preserve = login = False
+    user: str | None = None
+    positional: list[str] = []
+    args = argv[1:]
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        index += 1
+        if arg == "--":
+            positional += args[index:]
+            break
+        if arg == "-" or not arg.startswith("-"):
+            login = login or arg == "-"
+            if arg != "-":
+                positional.append(arg)
+            continue
+        options: list[tuple[str, str | None]] = []
+        if arg.startswith("--"):
+            name, equals, value = arg.partition("=")
+            letter = _su_long(name, longs)
+            if letter is None:
+                raise _Unanalyzable(f"it passes {name}, an option the policy does not know")
+            if letter in values and not equals:
+                if index >= len(args):
+                    raise _Unanalyzable(f"its {name} has no value")
+                value, index = args[index], index + 1
+            options.append((letter, value if letter in values else None))
+        else:
+            for position, letter in enumerate(arg[1:], start=1):
+                if letter in values:
+                    value = arg[position + 1 :]
+                    if not value:
+                        if index >= len(args):
+                            raise _Unanalyzable(f"its -{letter} has no value")
+                        value, index = args[index], index + 1
+                    options.append((letter, value))
+                    break
+                if letter not in _SU_SHORT_FLAGS:
+                    raise _Unanalyzable(f"it passes -{letter}, an option the policy does not know")
+                options.append((letter, None))
+        for letter, given in options:
+            if letter == "c" and given is not None:
+                commands.append(given)
+            elif letter == "s":
+                shell = given
+            elif letter == "u":
+                user = given
+            preserve = preserve or letter in "mp"
+            login = login or letter == "l"
+    if runuser and user is not None:
+        if commands or shell is not None:
+            raise _Unanalyzable("it mixes --user with a command or shell option")
+        return [positional] if positional else []
+    extra = positional[1:]  # after the user name: the shell's own arguments
+    runs_line = bool(commands) or any(
+        word.startswith("-") and not word.startswith("--") and "c" in word[1:] for word in extra
+    )
+    if not runs_line:
+        return []
+    if shell is None and preserve and not login:
+        raise _Unanalyzable("it runs the line with the shell $SHELL names, which it cannot see")
+    if len(commands) > 1:
+        raise _Unanalyzable("it passes more than one command")
+    if shell is None:  # the target user's login shell, read as sh
+        return [commands[0]] if commands else [["sh", *extra]]
+    return [[shell, "-c", commands[0], *extra] if commands else [shell, *extra]]
+
+
 _WRAPPERS: dict[str, _Wrapper] = {
     "env": _env,
     "xargs": _xargs,
@@ -2078,6 +2213,10 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
     "tcpdump": _tcpdump,
     "tree": _tree,
     **dict.fromkeys(_VIM_PROGRAMS, _vim),
+    # su and runuser stay leaves (their words keep the substitution refusal of
+    # _RUNS_ARGUMENTS_AS_SHELL); the line -c hands a shell is followed from here (1.2.0).
+    "su": lambda argv: _su_like(argv, runuser=False),
+    "runuser": lambda argv: _su_like(argv, runuser=True),
 }
 
 
@@ -3936,9 +4075,22 @@ class ShellCommandPolicy:
         return max(decisions, key=lambda decision: _RANK[decision.verdict])
 
     def decide(self, command: Any, *, argument: str = "command") -> ShellCommandDecision:
-        """The verdict on one command: a shell line, or one command's argv."""
+        """The verdict on one command: a shell line, or one command's argv.
+
+        Since 1.2.0 a line holding a ``$'...'`` or ``$"..."`` word is judged twice, as
+        written and with each such word read as bash gives it (``$'\\x72m' -rf /tmp/x`` is
+        ``rm -rf /tmp/x``), and the worse verdict stands: the second reading only adds
+        refusals. It keys on the word as written, so a plain ``$rm`` on a line that also
+        holds ``$"rm"`` reads as ``rm`` there too, which the first reading never does.
+        """
         try:
-            return self._judge(_Walk.of(command), argument)
+            walk = _Walk.of(command)
+            decision = self._judge(walk, argument)
+            if walk.decoded and decision.verdict != "deny":
+                meant = self._judge(_Walk.of(command, decode=True), argument)
+                if _RANK[meant.verdict] > _RANK[decision.verdict]:
+                    decision = meant
+            return decision
         except _Unanalyzable as why:
             return ShellCommandDecision(
                 "deny", argument, "", "unanalyzable", f"the command cannot be checked: {why}"
@@ -4544,15 +4696,18 @@ class _Walk:
     #: Each ``NAME=value`` the line assigns (before a command, alone, or through ``export``),
     #: read as a path: the program the variable configures opens it.
     assignments: list[tuple[str, str]] = field(default_factory=list)
+    #: Read each command's words as bash gives them (``decoded``), for the second reading
+    #: :meth:`ShellCommandPolicy.decide` takes (1.2.0).
+    decode: bool = False
 
     @classmethod
-    def of(cls, command: Any) -> _Walk:
+    def of(cls, command: Any, *, decode: bool = False) -> _Walk:
         if isinstance(command, bytes):
             try:
                 command = command.decode("utf-8")
             except UnicodeDecodeError as exc:
                 raise _Unanalyzable("it is not UTF-8 text") from exc
-        walk = cls()
+        walk = cls(decode=decode)
         if isinstance(command, str):
             segments = _segments(command, walk)
         elif isinstance(command, list | tuple) and all(isinstance(a, str) for a in command):
@@ -4579,6 +4734,9 @@ class _Walk:
                 given.append(value)
         self.arrays |= _unread_variables(argv)
         argv = _command_words(argv, launched)
+        if self.decode:
+            # `$'\x72m'` and `$"rm"` are `rm` to bash; the word keys `decoded` as written.
+            argv = [self.decoded.get(word, word) for word in argv]
         inner: list[Inner] = []
         feeds, appends = fed, extended
         if argv:
@@ -4764,4 +4922,8 @@ def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
             a wrapper's parser does not know.
     """
     walk = _Walk.of(command)
-    return list(zip(walk.leaves, walk.fed, strict=True))
+    leaves = list(zip(walk.leaves, walk.fed, strict=True))
+    if walk.decoded:  # and as bash reads `$'...'` words (1.2.0): `$'npm' install x`
+        meant = _Walk.of(command, decode=True)
+        leaves += [leaf for leaf in zip(meant.leaves, meant.fed, strict=True) if leaf not in leaves]
+    return leaves
