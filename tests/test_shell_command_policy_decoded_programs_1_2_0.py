@@ -225,16 +225,21 @@ class TestTheFailOpenReview:
         assert ["npm", "install", "left-pad"] in [leaf for leaf, _fed in leaves]
 
     def test_the_install_reading_stays_linear(self) -> None:
+        """Best of three runs, at four times the input: linear is about 4x, the old list
+        scan was 16x. Coverage slows both sizes alike."""
         import time
 
-        def timed(count: int) -> float:
+        def best(count: int) -> float:
             line = "; ".join(f"$'ls' a{n}" for n in range(count))
-            start = time.perf_counter()
-            _innermost_argvs(line)
-            return time.perf_counter() - start
+            runs = []
+            for _ in range(3):
+                start = time.perf_counter()
+                _innermost_argvs(line)
+                runs.append(time.perf_counter() - start)
+            return min(runs)
 
-        small, large = timed(2000), timed(4000)
-        assert large < max(small * 4, 0.5)
+        small, large = best(2000), best(8000)
+        assert large < max(small * 10, 0.5)
 
 
 class TestShellOptionsAfterC:
