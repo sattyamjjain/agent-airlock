@@ -134,8 +134,33 @@ __all__ = ["ShellCommandDecision", "ShellCommandPolicy", "ShellVerdict"]
 ShellVerdict = Literal["allow", "ask", "deny"]
 _RANK: dict[str, int] = {"allow": 0, "ask": 1, "deny": 2}
 #: How many commands one decision judges on their own (su and runuser lines, a shell's
-#: operand), nested ones included (1.2.0): past it the line is refused, not read on.
+#: operand), nested ones included (1.2.0), and how many characters of them, as a multiple
+#: of the line's own length (a su wrapping bulk text was judged near whole up to 64 times):
+#: past either the line is refused, not read on.
 _MAX_SEPARATE_COMMANDS = 64
+_SEPARATE_TEXT_FACTOR = 4
+_SEPARATE_TEXT_FLOOR = 65_536
+
+
+def _length(command: Any) -> int:
+    if isinstance(command, str):
+        return len(command)
+    if isinstance(command, list | tuple):
+        return sum(len(word) for word in command if isinstance(word, str))
+    return 0
+
+
+def _budget(command: Any) -> list[int]:
+    """[commands left, characters left] for one decision's separately judged commands."""
+    return [
+        _MAX_SEPARATE_COMMANDS,
+        max(_SEPARATE_TEXT_FLOOR, _SEPARATE_TEXT_FACTOR * _length(command)),
+    ]
+
+
+def _charge(budget: list[int], inner: Any) -> None:
+    budget[0] -= 1
+    budget[1] -= _length(inner)
 
 
 def _worse(first: ShellCommandDecision, second: ShellCommandDecision) -> ShellCommandDecision:
@@ -1114,10 +1139,12 @@ def _run_key(item: list[str]) -> tuple[str, ...]:
     ``$1`` ..., read as su's own words on the outer line, so they are left out."""
     if not item or _wrapper(_program(item[0])) is not _shell:
         return tuple(item)  # `runuser -u USER CMD ...`: every word is the command
-    for index, arg in enumerate(item[1:], start=1):
+    args = item[1:]
+    for index, arg in enumerate(args):
         if arg.startswith("-") and not arg.startswith("--") and "c" in arg[1:]:
-            line = item[index + 1] if index + 1 < len(item) else ""
-            return (item[0], *item[1 : index + 1], line)
+            # through the operand the shell runs: the word after -c may be `--` or `-x`
+            end = _shell_operand_index(args, index + 1 + _option_names(arg))
+            return (item[0], *args[: end + 1])
     return tuple(item)
 
 
@@ -1149,6 +1176,18 @@ def _option_names(arg: str) -> int:
     """How many option names a shell's short-option cluster takes: one per ``o`` / ``O``
     (``-eo pipefail``, ``-xco posix``); none for a long option."""
     return 0 if arg.startswith("--") else sum(arg[1:].count(letter) for letter in "oO")
+
+
+def _shell_operand_index(args: list[str], index: int) -> int:
+    """Where :func:`_shell_operand` finds the operand (``len(args)`` when there is none)."""
+    while index < len(args):
+        arg = args[index]
+        if arg in ("--", "-"):
+            return index + 1
+        if not arg.startswith(("-", "+")) or arg == "+":
+            return index
+        index += 1 + _option_names(arg)
+    return index
 
 
 def _shell_operand(args: list[str], index: int) -> str | None:
@@ -4301,7 +4340,7 @@ class ShellCommandPolicy:
         refusals. It keys on the word as written, so a plain ``$rm`` on a line that also
         holds ``$"rm"`` reads as ``rm`` there too, which the first reading never does.
         """
-        return self._decide(command, argument, 0, [_MAX_SEPARATE_COMMANDS])
+        return self._decide(command, argument, 0, _budget(command))
 
     def _decide(
         self, command: Any, argument: str, depth: int, budget: list[int]
@@ -4323,8 +4362,8 @@ class ShellCommandPolicy:
                     modes.append(2)  # a word only this reading decodes reads two ways
                 decision = _worse(decision, self._judge(meant_walk, argument))
             for inner in _su_commands(readings) if decision.verdict != "deny" else []:
-                budget[0] -= 1
-                if depth >= _MAX_DEPTH or budget[0] < 0:
+                _charge(budget, inner)
+                if depth >= _MAX_DEPTH or min(budget) < 0:
                     raise _Unanalyzable("it nests too many commands to check")
                 decision = _worse(decision, self._decide(inner, argument, depth + 1, budget))
                 if decision.verdict == "deny":
@@ -5193,7 +5232,7 @@ def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
     # Since 1.2.0 also as bash reads `$'...'` words (`$'npm' install x`) and the commands su
     # and runuser run; best effort, so those readings never refuse what the first admits.
     try:
-        extra = _further_leaves(command, walk, 0, [_MAX_SEPARATE_COMMANDS])
+        extra = _further_leaves(command, walk, 0, _budget(command))
     except _Unanalyzable:
         extra = []
     seen = {(tuple(leaf), fed) for leaf, fed in leaves}
@@ -5222,8 +5261,8 @@ def _further_leaves(
         found += zip(meant.leaves, meant.fed, strict=True)
     if depth < _MAX_DEPTH:
         for inner in _su_commands(readings, skip_unreadable=True):
-            budget[0] -= 1
-            if budget[0] < 0:
+            _charge(budget, inner)
+            if min(budget) < 0:
                 break  # best effort: what was read so far stands
             try:
                 inner_walk = _Walk.of(inner)

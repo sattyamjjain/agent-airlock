@@ -587,3 +587,48 @@ class TestTheThirdRound:
         policy = ShellCommandPolicy(allow=("ls",), default="ask")
         assert policy.decide("bash -eo pipefail -c 'ls'").verdict == "deny"
         assert ALLOW.decide("bash -eo pipefail -c 'ls -la'").verdict == "ask"
+
+
+def _ansi(text: str) -> str:
+    return "$'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+class TestTheThirdFailOpenRound:
+    """Round 3, the last, of the fail-open review (2026-12-15). These fixes came after it
+    and were not reviewed again."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "su -c -- root 'true'; su -c -- root 'git push --force'",
+            "su -c -x root 'true'; su -c -x root 'git push --force'",
+            "runuser -l root -c -- 'true'; runuser -l root -c -- 'git push --force'",
+        ],
+    )
+    def test_a_decoy_su_does_not_hide_the_next(self, line: str) -> None:
+        """Commands are kept one per operand the shell runs, not per word after -c."""
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", "git push --force*")
+
+    def test_the_install_reading_sees_past_a_decoy_su(self) -> None:
+        leaves = [
+            leaf
+            for leaf, _ in _innermost_argvs(
+                "su -c -- root 'true'; su -c -- root 'npm install evil-pkg'"
+            )
+        ]
+        assert ["npm", "install", "evil-pkg"] in leaves
+
+    def test_su_wrapping_bulk_text_is_bounded(self) -> None:
+        """Each command judged on its own is charged by its length, up to four times the
+        line's: a su wrapping bulk text, nested, ends in a refusal in bounded time."""
+        import time
+
+        line = "cat " + " ".join(f"f{n}.txt" for n in range(3000)) + " $'\\q'"
+        for _ in range(5):
+            line = "su root -l -c " + _ansi(line) + " $'\\q'"
+        start = time.perf_counter()
+        decision = ASK.decide(line)
+        assert time.perf_counter() - start < 10.0
+        assert decision.verdict in ("ask", "deny")
