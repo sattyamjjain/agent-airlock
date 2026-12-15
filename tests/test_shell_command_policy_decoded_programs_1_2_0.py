@@ -29,6 +29,7 @@ from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import (
     _LAUNCHING_OPTIONS,
     _RUNS_ARGUMENTS_AS_SHELL,
+    _SU_PROGRAMS,
     ShellCommandPolicy,
     _innermost_argvs,
     _wrapper,
@@ -156,7 +157,120 @@ class TestSuAndRunuser:
         assert ALLOW.decide("su root -c 'ls -la'").verdict == "allow"
 
     def test_they_stay_leaves_that_refuse_substitution_in_their_words(self) -> None:
+        """The walk reads su as before; ``decide`` judges what it runs on its own."""
         for program in ("su", "runuser"):
             assert program in _RUNS_ARGUMENTS_AS_SHELL
             assert _wrapper(program) is None
-            assert program in _LAUNCHING_OPTIONS
+            assert program not in _LAUNCHING_OPTIONS
+            assert program in _SU_PROGRAMS
+
+
+NO_RULES = ShellCommandPolicy(default="allow")
+
+
+class TestTheFailOpenReview:
+    """Round 1 of the fail-open review (2026-12-15): a differential of 414,260 decisions
+    against 9e787705 found 667 less strict, every one through su or runuser, while su's line
+    was walked as part of the outer line. Each su line is now judged on its own."""
+
+    @pytest.mark.parametrize(
+        "line",
+        ["su -c ~/.ssh/id_rsa", "su -c .env", "su --command=.env", "runuser -l root -c .env"],
+    )
+    def test_su_words_are_still_read_as_paths(self, line: str) -> None:
+        for policy in (ALLOW, ASK, NO_RULES):
+            assert policy.decide(line).verdict == "deny", policy.default
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "su -c 'KUBECONFIG=/tmp/x'; cat \"$KUBECONFIG\"",
+            "cat \"$F\"; su -c 'F=/tmp/ok'",
+            "su -c 'D=/tmp'; cd \"$D\"; cat foo",
+        ],
+    )
+    def test_an_assignment_in_su_does_not_lift_a_hold_outside_it(self, line: str) -> None:
+        """su's assignment happens in a child shell; the outer variable keeps its value."""
+        assert ALLOW.decide(line).verdict == "ask"
+        assert NO_RULES.decide(line).verdict == "deny"
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "su -c 'for f in src/*.py; do wc -l $f; done'",
+            "su -c '$'\\''\\x72m'\\'' -rf /tmp/x'",
+        ],
+    )
+    def test_su_lines_hold_what_they_held(self, line: str) -> None:
+        parent_strictness = {"su -c 'for f in src/*.py; do wc -l $f; done'": "ask"}
+        expected = parent_strictness.get(line, "deny")
+        assert ALLOW.decide(line).verdict == expected
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "su -c -- root 'git push --force'",
+            "su -c -x root 'git push --force'",
+            "su --command=-- root 'git push --force'",
+            "runuser -l root -c -- 'git push --force'",
+        ],
+    )
+    def test_an_option_shaped_command_runs_the_next_operand(self, line: str) -> None:
+        """su hands ``sh -c -- 'git push --force'``; sh skips the options after -c."""
+        decision = ALLOW.decide(line)
+        assert (decision.verdict, decision.rule) == ("deny", "git push --force*")
+
+    def test_the_install_reading_never_raises_on_what_the_first_reading_reads(self) -> None:
+        leaves = _innermost_argvs("npm install left-pad; su -p --command=true")
+        assert ["npm", "install", "left-pad"] in [leaf for leaf, _fed in leaves]
+
+    def test_the_install_reading_stays_linear(self) -> None:
+        import time
+
+        def timed(count: int) -> float:
+            line = "; ".join(f"$'ls' a{n}" for n in range(count))
+            start = time.perf_counter()
+            _innermost_argvs(line)
+            return time.perf_counter() - start
+
+        small, large = timed(2000), timed(4000)
+        assert large < max(small * 4, 0.5)
+
+
+class TestShellOptionsAfterC:
+    """Found in the same review, on main: the shell runs the first operand after the
+    options that follow -c, and the word after -c was read as the line."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "sh -c -- 'rm -rf /tmp/x'",
+            "sh -c -x 'rm -rf /tmp/x'",
+            "sh -c +x 'rm -rf /tmp/x'",
+            "bash -c -l 'rm -rf /tmp/x'",
+            "bash -c -o pipefail 'rm -rf /tmp/x'",
+            "env sh -c -- 'rm -rf /tmp/x'",
+            "sh -c - 'rm -rf /tmp/x'",
+        ],
+    )
+    def test_the_operand_meets_the_rules(self, line: str) -> None:
+        for policy in (ALLOW, ASK):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", "rm -*[rR]*")
+
+    def test_the_word_after_c_is_still_read_too(self) -> None:
+        policy = ShellCommandPolicy(allow=("ls",), default="ask")
+        assert policy.decide("sh -c -- ls").verdict == "ask"
+
+
+class TestADecodedSpellingNeverClearsAHold:
+    """Found in the same review, on main: ``$"KUBECONFIG"`` and ``"$KUBECONFIG"`` are both
+    written ``$KUBECONFIG``, so the first read the variable as the text ``KUBECONFIG``."""
+
+    def test_the_variable_stays_unknown(self) -> None:
+        line = 'cat "$KUBECONFIG" $"KUBECONFIG"'
+        assert ALLOW.decide(line).verdict == "ask"
+        assert NO_RULES.decide(line).verdict == "deny"
+
+    def test_a_lone_quoted_word_is_still_read_as_bash_gives_it(self) -> None:
+        assert ALLOW.decide("cat $'\\x2eenv'").verdict == "deny"
