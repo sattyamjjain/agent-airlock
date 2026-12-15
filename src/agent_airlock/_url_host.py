@@ -206,17 +206,36 @@ def host_spellings(host: str) -> frozenset[str]:
     written = (host, unquote(host)) if "%" in host else (host,)
     for form in written:
         spellings.add(form.lower().rstrip("."))
-        if form.isascii():
-            continue
-        normal = unicodedata.normalize("NFKC", form)
-        folded = unicodedata.normalize("NFKC", normal.casefold())
-        spellings.add(_dropped(folded).translate(DOTS).rstrip("."))
-        # Lower-cased, not case-folded: nontransitional IDNA keeps ß and final ς.
-        spellings.add(_dropped(normal.lower()).translate(DOTS).rstrip("."))
+        if not form.isascii():
+            spellings |= _folds(form)
     for spelling in list(spellings):
         if spelling:
-            spellings |= {form.rstrip(".") for form in _idna_forms(spelling)}
+            for other in _idna_forms(spelling):
+                spellings.add(other.rstrip("."))
+                if not other.isascii():  # a decoded A-label meets the same folds
+                    spellings |= _folds(other)
     return frozenset(spellings)
+
+
+#: What nontransitional IDNA (UTS #46, browsers) keeps where case folding would map it.
+_DEVIATIONS = frozenset("ßς\u200c\u200d")
+
+
+def _folds(form: str) -> set[str]:
+    """``form`` folded three ways, each with IDNA's ignored characters dropped and its dots
+    read as dots: NFKC and case-folded (IDNA2003, ``faß`` is ``fass``); NFKC and
+    lower-cased; and NFKC and case-folded with the deviation characters kept, close to
+    UTS #46's nontransitional mapping (``ᾳς`` is ``αις``, which lower-casing alone misses)."""
+    normal = unicodedata.normalize("NFKC", form)
+    kept = "".join(char if char in _DEVIATIONS else char.casefold() for char in normal)
+    return {
+        _dropped(text).translate(DOTS).rstrip(".")
+        for text in (
+            unicodedata.normalize("NFKC", normal.casefold()),
+            normal.lower(),
+            unicodedata.normalize("NFKC", kept),
+        )
+    }
 
 
 class UnreadableURL(ValueError):  # noqa: N818 - reads as the condition it names

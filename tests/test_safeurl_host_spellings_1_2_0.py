@@ -513,3 +513,34 @@ class TestTheSecondRound:
         """``SSRFEgressGuard`` raised ``UnicodeEncodeError`` on a lone surrogate (on main too)."""
         with pytest.raises(MCPBridgeSSRFBlocked):
             check_mcp_bridge_target("http://\ud800/p")
+
+
+class TestTheThirdRound:
+    """Round 3, the last, of the bypass review (2026-12-15): an IDN deny entry whose name
+    mixes a deviation character (ß, final ς) with one UTS #46 maps past lower-casing."""
+
+    @pytest.mark.parametrize(
+        ("entry", "url"),
+        [
+            ("xn--mxaq1a.example", "https://ᾳς.example/"),
+            ("ᾳς.example", "https://xn--mxaq1a.example/"),
+            ("xn--uxast.gr", "https://ῳς.gr/"),
+            ("ῳς.gr", "https://xn--uxast.gr/"),
+            ("xn--a-qfa30t.example", "https://aͅß.example/"),
+            ("aͅß.example", "https://xn--a-qfa30t.example/"),
+        ],
+    )
+    def test_the_uts46_form_meets_its_entry(self, entry: str, url: str) -> None:
+        """Node and ``idna.encode(uts46=True)`` give ``ᾳς.example`` as
+        ``xn--mxaq1a.example`` (``αις``): ᾳ maps to αι, and ς stays."""
+        assert _refusal(SafeURLValidator(extra_blocked_hosts=[entry]), url) == "metadata_url"
+        policy = EndpointPolicy(blocked_patterns=[entry], resolver=_public)
+        assert _endpoint_refusal(policy, url) == "blocked_pattern"
+
+    @pytest.mark.parametrize(
+        "url",
+        ["https://ᾳς.example/", "https://münchen.de/", "https://日本語.jp/", "https://пример.рф/"],
+    )
+    def test_real_names_still_pass(self, url: str) -> None:
+        assert _refusal(SafeURLValidator(), url) is None
+        assert _endpoint_refusal(EndpointPolicy(resolver=_public), url) is None
