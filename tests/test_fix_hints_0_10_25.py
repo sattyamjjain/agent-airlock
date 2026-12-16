@@ -913,6 +913,17 @@ def _tool_arg_sink(env: _Env) -> Any:
     return tool(repo="x; id")
 
 
+def _path_segment_escape(env: _Env) -> Any:
+    from agent_airlock.roles import argument_roles
+
+    @Airlock()
+    @argument_roles(attachment_id="path_segment")
+    def tool(attachment_id: str) -> str:
+        return "ran"
+
+    return tool(attachment_id="../../rest/api/space")
+
+
 def _guard_denied(env: _Env) -> Any:
     from agent_airlock.mcp_spec.eval_rce_guard import EvalRCEGuard
 
@@ -1037,6 +1048,7 @@ _REFUSALS: list[tuple[str, Callable[[_Env], Any], BlockReason]] = [
     ("startup-hook", _startup_hook, BlockReason.STARTUP_HOOK),
     ("output-unreadable", _output_unreadable, BlockReason.OUTPUT_UNREADABLE),
     ("tool-arg-sink", _tool_arg_sink, BlockReason.TOOL_ARG_SINK),
+    ("path-segment-escape", _path_segment_escape, BlockReason.PATH_SEGMENT_ESCAPE),
     ("guard-denied", _guard_denied, BlockReason.GUARD_DENIED),
     ("argument-secret", _argument_secret, BlockReason.ARGUMENT_SECRET),
     ("amplification", _amplification_unconfigured, BlockReason.AMPLIFICATION_EXCEEDED),

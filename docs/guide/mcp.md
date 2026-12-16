@@ -276,6 +276,39 @@ if __name__ == "__main__":
     mcp.run()
 ```
 
+## HTTP transports: Origin and Host
+
+An MCP server on an HTTP, SSE or streamable-HTTP transport can check each request's
+`Origin` and `Host` with `McpOriginHostGuard` (CVE-2026-11624, DNS rebinding): with no
+`allowed_hosts` or `allowed_origins` it admits loopback ones only.
+
+```python
+from agent_airlock import McpOriginHostGuard
+
+guard = McpOriginHostGuard()
+
+
+def admitted(scope: dict) -> bool:
+    client = scope.get("client")
+    return guard.check_headers(scope["headers"], peer=client[0] if client else None).allowed
+```
+
+The guard reads headers, and a client picks its own `Host`. Pass `peer` (the ASGI
+scope's client address) and a loopback `Host` from a peer that is not loopback is
+refused. It is a DNS-rebinding check either way: put authentication in front of any
+MCP endpoint a remote client can reach. ORBIT's CVE-2026-152634 was a remote client
+sending `Host: localhost` to a check that read the header alone.
+
+The refusal is `deny_remote_peer` (1.3.0), for a loopback `Host` admitted by default or
+because `allowed_hosts` lists it; only `allowed_hosts=["*"]` skips it. An allowlisted
+`Host` counts as this machine in any spelling: a trailing dot, `*.localhost`,
+`localhost.localdomain`, `ip6-loopback`, `0.0.0.0`, `::` and the short, decimal and hex
+forms of `127.0.0.1` (`127.1`, `2130706433`, `0x7f000001`). `peer` must be an
+address: a name such as Starlette's test client's `testclient` is not loopback, so it is
+refused with a loopback `Host`. With no `peer` the verdict is the headers' alone, as
+before. The preset's `check` takes the same keyword
+(`mcp_origin_host_guard_defaults()["check"](headers, peer=...)`).
+
 ## Testing
 
 Test your secured MCP server in memory with FastMCP's `Client`, with no network or

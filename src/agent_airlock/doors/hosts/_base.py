@@ -230,7 +230,8 @@ def _relative(value: Any) -> bool:
 def _anchors(key: str, value: Any, role: Any) -> bool:
     """Whether a top-level argument holds a relative path the check must anchor: one the
     schema calls a path, or, with no role at all, one shaped like a path (as step 3 reads
-    it). ``free_text``, ``command``, ``url`` and ``secret_ok`` arguments are not paths."""
+    it). ``free_text``, ``command``, ``url``, ``secret_ok`` and ``path_segment`` arguments are
+    not paths."""
     if role == "path":
         return _relative(value)
     if role is not None:

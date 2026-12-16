@@ -260,6 +260,10 @@ class MCPAirlock:
             wrapper.__signature__ = inspect.signature(func)  # type: ignore[union-attr]
 
         wrapper.__annotations__ = getattr(func, "__annotations__", {})
+        # (1.3.0) mark the ``@Airlock`` wrapper beneath, as a decorator that copies its
+        # attributes would: ``@argument_roles`` and ``@requires`` applied above this one
+        # reach it (they set their attribute on the marked wrapper, which reads it per call)
+        wrapper.__airlock_wrapper__ = airlocked_func  # type: ignore[union-attr]
 
         return wrapper  # type: ignore[return-value]
 

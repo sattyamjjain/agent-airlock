@@ -15,6 +15,11 @@ says what the argument is instead:
   shell syntax at 2.75 and never read as a path or URL.
 - ``secret_ok``: may carry a credential on purpose (a login tool's password); left out of
   the secrets screen at 2.76.
+- ``path_segment`` (1.3.0): one segment of a URL path, such as an ID the tool puts into a
+  REST path. Step 2.74 refuses a value that steps out of it (``/``, ``\\``, ``?``, ``#``, a
+  control character, ``.`` or ``..``), also after percent-decoding and NFKC folding, as
+  ``path_segment_escape`` (CVE-2026-152952). It adds that check and skips none: the value
+  is still read as a path or a URL by its shape.
 
 Roles belong to the tool, never to the model: ``@argument_roles(content="free_text")`` on
 the function, or the ``x-airlock-role`` keyword of a JSON Schema property
@@ -23,6 +28,8 @@ the function, or the ``x-airlock-role`` keyword of a JSON Schema property
 
 from __future__ import annotations
 
+import inspect
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypeVar, get_args
 
@@ -36,7 +43,7 @@ __all__ = [
     "root_argument",
 ]
 
-ArgumentRole = Literal["path", "url", "command", "free_text", "secret_ok"]
+ArgumentRole = Literal["path", "url", "command", "free_text", "secret_ok", "path_segment"]
 
 ROLES: frozenset[str] = frozenset(get_args(ArgumentRole))
 
@@ -78,10 +85,101 @@ def argument_roles(**roles: ArgumentRole) -> Callable[[_F], _F]:
     checked = _checked(roles, "argument_roles")
 
     def decorate(func: _F) -> _F:
+        _names_parameters(func, checked)
         setattr(func, ROLES_ATTRIBUTE, {**roles_of(func), **checked})
+        # (1.3.0) a decorator between this one and ``@Airlock`` that copies the wrapper's
+        # attributes (``functools.wraps``) copies its mark: the roles go on the ``@Airlock``
+        # wrapper too, which reads them per call, as ``@requires`` does
+        beneath = _airlock_wrappers_beneath(func)
+        for marked in beneath:
+            setattr(marked, ROLES_ATTRIBUTE, {**roles_of(marked), **checked})
+        if not beneath and not _is_function(func):
+            warnings.warn(
+                f"argument_roles: {type(func).__name__} is not a function and no @Airlock "
+                "wrapper is reachable beneath it (no __wrapped__, no .fn), so nothing may "
+                "read these roles; apply @argument_roles to the function, below the "
+                "framework's decorator",
+                UserWarning,
+                stacklevel=2,
+            )
         return func
 
     return decorate
+
+
+def _airlock_wrappers_beneath(func: Any) -> list[Any]:
+    """The ``@Airlock`` wrappers under ``func``, ``func`` itself excepted, found as
+    ``capabilities._airlock_wrappers_beneath`` finds them: down the ``__wrapped__`` chain
+    and through any ``__airlock_wrapper__`` mark a decorator copied (1.3.0)."""
+    found: list[Any] = []
+    seen: set[int] = set()
+    current: Any = func
+    for _ in range(64):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        marked: Any = getattr(current, "__airlock_wrapper__", None)
+        if (
+            marked is not None
+            and marked is not func
+            and getattr(marked, "__airlock_wrapper__", None) is marked
+            and all(marked is not other for other in found)
+        ):
+            found.append(marked)
+        # a FastMCP tool (``secure_tool``, ``@mcp.tool()`` over ``@Airlock``) keeps the
+        # function it calls at ``.fn``
+        following = getattr(current, "__wrapped__", None)
+        if following is None and not _is_function(current):
+            fn = getattr(current, "fn", None)
+            following = fn if callable(fn) else None
+        current = following
+    return found
+
+
+def _is_function(candidate: Any) -> bool:
+    return inspect.isfunction(candidate) or inspect.ismethod(candidate)
+
+
+def _names_parameters(func: Any, roles: Mapping[str, str]) -> None:
+    """Warn about a role naming no parameter of ``func`` (1.3.0): a typo was a role
+    silently never applied. A warning, not an error: an adapter may spread one argument
+    into named ones (a Claude Agent SDK handler takes one ``args`` dict, and its roles name
+    the schema's properties). A tool taking ``**kwargs``, or one whose signature cannot be
+    read, is not checked."""
+    try:
+        parameters = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+        return
+    missing = sorted(name for name in roles if name not in parameters)
+    if missing:
+        warnings.warn(
+            f"argument_roles: {getattr(func, '__name__', 'tool')} has no parameter "
+            f"{missing}; a role there applies only where an adapter spreads the "
+            "arguments into those names",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
+def merge_roles(*layers: Mapping[str, str]) -> dict[str, str]:
+    """Role maps merged, a later one winning, except that a ``path_segment`` role in any
+    of them stands (1.3.0): it only adds a check, so another layer's role cannot drop it.
+
+    Args:
+        layers: Role maps, innermost first.
+
+    Returns:
+        One role map.
+    """
+    merged: dict[str, str] = {}
+    held: set[str] = set()
+    for layer in layers:
+        merged.update(layer)
+        held |= {name for name, role in layer.items() if role == "path_segment"}
+    merged.update(dict.fromkeys(held, "path_segment"))
+    return merged
 
 
 def roles_of(func: Any) -> dict[str, str]:

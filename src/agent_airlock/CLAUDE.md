@@ -108,6 +108,11 @@ src/agent_airlock/
 │                      spellings, `;` path parameters when asked); imports nothing, shared
 │                      by `network.py` (step 5), `mcp_spec/oidc_publish_window_guard.py` and
 │                      `mcp_spec/oauth.py`
+├── _path_segment.py   `segment_problem` (1.3.0): why a value is not one URL path segment,
+│                      read as written, percent-decoded (up to `_ROUNDS` steps; still encoded
+│                      past them is a problem) and NFKC-folded; a `..` before a `;` path
+│                      parameter counts. Its reasons name a kind, never a character, since
+│                      step 2.74 hands them to the model. Imports only `_url_paths`
 ├── _url_host.py       `http_host` (0.17.0): an http(s) URL's host, read only where Python and
 │                      WHATWG parsers agree (`UnreadableURL` on `\`, `%5c`, userinfo,
 │                      whitespace or no `//` in the authority); imports nothing, shared by
@@ -157,7 +162,9 @@ src/agent_airlock/
 │                  `airlock policy check --schema`); door/v1/ (0.14.0) the wire schemas,
 │                  generated from doors/schema.py and byte-diffed
 ├── roles.py       argument roles (0.14.0): `@argument_roles(name="path"|"url"|"command"|
-│                  "free_text"|"secret_ok")` sets `__airlock_argument_roles__`; core reads
+│                  "free_text"|"secret_ok"|"path_segment")` sets
+│                  `__airlock_argument_roles__` (`path_segment`, 1.3.0, is held to one URL
+│                  path segment at step 2.74 and skips no gate); core reads
 │                  it once per tool (`roles_of`) and passes each value gate its role or
 │                  `_arg_walk.without_arguments`; adapted call guards read
 │                  `GuardCall.screened_arguments()`; `role_for` reads the walked value's
@@ -438,6 +445,32 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    - 2.6 action-time contradiction gate
    - 2.7 unsafe-deserialization content guard; its `require_authenticated_transport` reads
      the transport declaration from context metadata, never from an argument
+   - 2.74 one URL path segment (1.3.0, CVE-2026-152952): every argument the tool's roles
+     mark `path_segment` (`names_with(roles, "path_segment")`, worked out once) is read by
+     `_path_segment.segment_problem`, a list or tuple item by item; another value or a
+     non-string item is refused. Runs whatever the policy, and a tool with such a role binds
+     its arguments (`bind_arguments`) even with no other value gate on, so a positional ID
+     is read. A refusal is `path_segment_escape` (retryable; layer `2.74:path_segment`,
+     shadowable), naming the argument and the kind of problem, never the value. Roles are
+     read from the wrapper's whole `__wrapped__` chain per call (`_call_roles`, worked out
+     again only when `_role_snapshot` changes; `_chain_roles` merges with
+     `roles.merge_roles`: outer wins, a `path_segment` anywhere stands). `@argument_roles`
+     also sets its roles on every `@Airlock` wrapper whose `__airlock_wrapper__` mark it
+     finds beneath (`roles._airlock_wrappers_beneath`, as `@requires` does, following a
+     FastMCP tool's `.fn` too), warns on a non-function with none beneath, and
+     `MCPAirlock` marks its wrapper with the `@Airlock` one beneath. A role on the
+     `**kwargs` parameter covers every bound name that is no parameter
+     (`_segment_arguments`, which step 3 reads too, so it never rebinds one). Adapters copy
+     `ROLES_ATTRIBUTE` onto their proxies (`_tool_proxy`, `google_adk`,
+     `langgraph._tool_roles`); the Claude SDK and LangGraph adapters also read the tool
+     schema's roles (`doors.contract.schema_roles`). A door contract reads roles with
+     `_schema_roles`: a walk of schema positions, each a node with the top-level property
+     it belongs to (`$ref`, `items` / `prefixItems` and `anyOf` / `oneOf` / `allOf` keep it;
+     nested properties, the root's own keywords and the like lose it), so a `path_segment`
+     role reached where no check reads it is refused even through a `$defs` entry also
+     used at the top level; `_refuse_unreached_segments` then walks the whole tree and
+     refuses one on any node no property reached (an unused def, a `$dynamicRef` anchor);
+     another role there is ignored, and `_NOT_SCHEMAS` values are never read
    - 2.75 shell syntax and package specs in string arguments (`tool_arg_sink_guard`, off
      until set): `shell_args` (or every argument with `screen_all_str_args`, bar
      `free_text_args`, and then `**kwargs` names too) carry no `DEFAULT_SHELL_METACHARS`
@@ -554,7 +587,30 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      verdict; without a command an unknown option keeps the old
      verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
      its options (`_shell_operand`), and the read check reads a spelling that is also a plain
-     `$` word (`_Line.plain`) as the variable (`_known_text`). Since 1.2.1 every change here
+     `$` word (`_Line.plain`) as the variable (`_known_text`). Since 1.3.0 deny and ask rules
+     `_decide` also decides every reading's `_Walk.known_argvs()` (`ShellCommandPolicy._known`:
+     a further reading drops `then` / `command` / `!` and decodes `$'rm'`), each as a
+     command of its own (`_decide` recursion, so su, further readings and its own values
+     apply; the worse verdict stands; only characters count against the budget, so 70
+     `$CC -c` uses are not refused): each command whose program word is a
+     `$` value the line surely gives at that command (`_unknown_value` with its place in
+     `everything_at`) with that word replaced by each value (and split, as an unquoted word
+     is), so `X=rm; $X -rf /tmp/x` meets the rm rule; an allow there cannot lower the
+     line's verdict. `_known_forms` reads every bare-name prefix that is surely set
+     (`_name_lengths`, a skipped unsure one never drops the word), braced `${X}`, and
+     `_GIVING`'s value-giving operators (`-`, `=`, `?`, and `+` as its word); a computed
+     form gives none; at most `_MAX_KNOWN_FORMS` forms, built lazily (`itertools.islice`).
+     The value is `_values_at`: the one `value_places` holds at `_Walk._latest_sure` (the
+     latest `assign_places` entry before the command in a scope that reaches it, from a
+     `_Segment.loose` segment, with no `reset_places` / `reset_all_places` entry between,
+     `_a_place_between`, bisect; the command whose own text a reset is, `eval $X`, is
+     skipped) plus any assignment's between them; past `4 * _MAX_VARIANTS` entries, or with
+     no value at that place, or in a `_Walk.body_line` walk (a heredoc body, scanned as
+     commands though bash never runs it: no reset counts there), every value
+     (`_usable`, at most `_MAX_VARIANTS`). Resets are recorded only from loose
+     segments, so a subshell's, a background job's, a function body's or a `||` branch's
+     cannot unsure. `sure_of` stays as it was: the read check's holds depend on its
+     conservatism, and loosening it lowers verdicts. Since 1.2.1 every change here
      only adds refusals, held by a differential against the last release (40,000 generated
      lines, five policies, plus every decision the shell and install tests make; the
      reviews' 38,000 more found three drops in the first reviewed commit): run one before
@@ -667,7 +723,7 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    raw control character anywhere in the URL (0.10.36). Redirects and rebinds
    inside the tool are the airgap's, with `NetworkPolicy(block_private_ips=True)`
 
-   Steps 2.7, 2.75, 2.76, 3 and 5 read every argument the call passes (`_arg_walk`): positional ones
+   Steps 2.7, 2.74, 2.75, 2.76, 3 and 5 read every argument the call passes (`_arg_walk`): positional ones
    by parameter name (`*args` under the parameter's own name; a `**kwargs` key never hides
    a same-named positional-only or `*args` value), down through mappings (every key too,
    URL objects, tuples and frozensets included), sequences, sets and mapping views, and into

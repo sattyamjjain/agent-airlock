@@ -40,7 +40,7 @@ class CheckTool(_Strict):
         default=None,
         description=(
             "The tool's input JSON Schema; absent means it takes no arguments. Properties may "
-            "carry x-airlock-role (path, url, command, free_text, secret_ok)."
+            "carry x-airlock-role (path, url, command, free_text, secret_ok, path_segment)."
         ),
     )
 

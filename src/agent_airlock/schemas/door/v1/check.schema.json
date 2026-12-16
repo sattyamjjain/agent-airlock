@@ -55,7 +55,7 @@
             }
           ],
           "default": null,
-          "description": "The tool's input JSON Schema; absent means it takes no arguments. Properties may carry x-airlock-role (path, url, command, free_text, secret_ok).",
+          "description": "The tool's input JSON Schema; absent means it takes no arguments. Properties may carry x-airlock-role (path, url, command, free_text, secret_ok, path_segment).",
           "title": "Input Schema"
         },
         "name": {

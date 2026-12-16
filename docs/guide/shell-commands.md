@@ -462,8 +462,33 @@ since the shell decides its words later: an `ask` rule naming it, or `default`, 
 
 Since 1.2.0 a command word written with `$'...'` or `$"..."` meets the rules as bash
 reads it: `$'\x72m' -rf /tmp/x` meets `rm -*[rR]*`. A command word the shell decides
-when it runs (a `$` value, a glob such as `/bin/r?`, a brace expansion) still meets no
-rule, so `default` decides it. Keep `default` at `"ask"` or `"deny"` where that matters.
+when it runs (a `$` value the line does not surely set, a glob such as `/bin/r?`, a brace
+expansion) still meets no rule, so `default` decides it. Keep `default` at `"ask"` or
+`"deny"` where that matters.
+
+Since 1.3.0 a command word that is a variable the line surely sets meets the rules
+with that value: `X=rm; $X -rf /tmp/x` meets `rm -*[rR]*`. Where the line may not have
+set it (after `&&`, in a pipeline, after a `read`), `default` still decides.
+
+The value counts once an assignment the line's own shell surely runs set it, and nothing
+that shell surely runs between that assignment and the command may reset it (`read`,
+`unset`, a sourced file, `eval` of a `$` word). A reset before the assignment or after the
+command, one in a subshell, a background job, a function body, a trap or after `||`, and a
+here-string do not undo it. The value read is the latest such assignment's, with those of
+any assignment between it and the command that may have run (`X=rm; X=ls; $X` is `ls`). A
+heredoc body is data bash never runs, so in a line with one no reset counts and every
+value the line gives is tried. The command word is read after a keyword or precommand
+word (`then $X`, `command $X`, `! $X`, `{ $X; }`) and once a `$'...'` value is decoded. `${X}`, `${X:-WORD}`, `${X-WORD}`,
+`${X:=WORD}`, `${X?}` and `${X:?}` read as the value and `${X+WORD}` / `${X:+WORD}` as
+the word; a computed form (`${X%m}`, `${X:1}`) is not read. A quoted suffix is read as bash
+joins it (`X=r; $X'm'` is `rm`), and each command the value makes is decided as a written
+one, with the same readings, so `X=bash; $X -c 'rm -rf /tmp/x'`, `X=su; $X -c 'rm -rf
+/tmp/x' root` and `X=builtin; $X eval 'rm -rf /tmp/x'` meet the rm rule, and `eval $X -rf
+/tmp/x` too. Still not read: a `$X` inside another shell's
+double-quoted text (`bash -c "$X -rf /tmp/x"`), a value that is itself another variable
+(`Y=$X; $Y`), a value set by `printf -v`, `set --` or an array, an assignment inside a
+compound command, and a `$X` that is an argument rather than the command word
+(`X=-rf; rm $X /tmp/x`).
 
 That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a

@@ -98,6 +98,7 @@ from ._arg_walk import (
 )
 from ._coro import is_coroutine_function
 from ._log import structlog
+from ._path_segment import segment_problem
 from ._pq import is_pq_key_exchange
 from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
@@ -166,7 +167,7 @@ from .policy import (
     SecurityPolicy,
     ViolationType,
 )
-from .roles import names_with, role_for, roles_of
+from .roles import ROLES_ATTRIBUTE, merge_roles, names_with, role_for, roles_of
 from .sanitizer import (
     _rebuild_like,
     sanitize_output,
@@ -1091,6 +1092,33 @@ def _call_args(args: tuple[Any, ...], gated_kwargs: Mapping[str, Any]) -> tuple[
     """The positional arguments to call the tool with: ``args``, or the rebound ones."""
     rebound = getattr(gated_kwargs, "call_args", None)
     return args if rebound is None else rebound
+
+
+def _segment_arguments(
+    arguments: Mapping[str, Any],
+    segments: frozenset[str],
+    signature: inspect.Signature | None,
+) -> list[str]:
+    """The bound names of ``arguments`` that step 2.74 holds to one URL path segment
+    (1.3.0): each named by a ``path_segment`` role, and, when the role is on the
+    ``**kwargs`` parameter, every item it collected (a bound name that is no parameter, or
+    an :class:`~._arg_walk.ArgumentName` beside a same-named one)."""
+    if not segments:
+        return []
+    parameters = signature.parameters if signature is not None else {}
+    var_keyword = next(
+        (n for n, p in parameters.items() if p.kind is inspect.Parameter.VAR_KEYWORD), None
+    )
+    every_extra = var_keyword is not None and var_keyword in segments
+    found: list[str] = []
+    for name in arguments:
+        argument = getattr(name, "key", name)
+        from_extra = every_extra and (
+            argument not in parameters or getattr(name, "key", None) is not None
+        )
+        if argument in segments or from_extra:
+            found.append(name)
+    return found
 
 
 def _rebind_arguments(
@@ -2345,6 +2373,37 @@ def _model_safe_policy_reason(func_name: str, violation: PolicyViolation) -> str
     return violation.message
 
 
+def _role_chain(func: Any) -> list[Any]:
+    """``func`` and each function its ``__wrapped__`` chain reaches, at most 64 (1.3.0)."""
+    chain: list[Any] = []
+    seen: set[int] = set()
+    current = func
+    while current is not None and id(current) not in seen and len(chain) < 64:
+        seen.add(id(current))
+        chain.append(current)
+        current = getattr(current, "__wrapped__", None)
+    return chain
+
+
+def _chain_roles(func: Any) -> dict[str, str]:
+    """The roles a tool declares on itself or on any function its ``__wrapped__`` chain
+    reaches (1.3.0), the outer one winning, except that a ``path_segment`` role anywhere
+    stands: it only adds a check, so an outer ``free_text`` cannot drop it. A decorator
+    between ``@Airlock`` and ``@argument_roles`` that sets ``__wrapped__`` but copies no
+    attributes hid them."""
+    return merge_roles(*(roles_of(layer) for layer in reversed(_role_chain(func))))
+
+
+def _role_snapshot(func: Any) -> list[Any]:
+    """What each function on ``func``'s chain holds as its roles, copied, so a change
+    (roles set above ``@Airlock`` or after decoration, a map changed in place) shows."""
+    snapshot: list[Any] = []
+    for layer in _role_chain(func):
+        declared = getattr(layer, ROLES_ATTRIBUTE, None)
+        snapshot.append(dict(declared) if isinstance(declared, Mapping) else declared)
+    return snapshot
+
+
 class Airlock:
     """Decorator that secures function calls with validation, sandboxing, and policies.
 
@@ -2506,8 +2565,30 @@ class Airlock:
         # 0.14.0: what each argument is (``roles.py``), read once: a free-text argument is
         # never read as a path, URL, shell input or payload; a path or URL role forces the
         # check whatever the value's shape.
-        roles = roles_of(func)
+        roles = _chain_roles(func)
         free_text = names_with(roles, "free_text")
+        # 1.3.0: the arguments step 2.74 holds to one URL path segment. A tool with one
+        # binds its arguments whatever else is on, so a positional ID is read too.
+        segments = names_with(roles, "path_segment")
+
+        role_cache: list[Any] = [None, (roles, free_text, segments)]
+
+        def _call_roles() -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
+            """The tool's roles for this call, read again from the wrapper's chain (1.3.0):
+            ``@argument_roles`` applied above ``@Airlock`` (directly, or through a
+            decorator that copies the wrapper's attributes) sets them on the wrapper after
+            this decorator has run, and a role set or changed after decoration counts; until
+            1.3.0 all of these were silently dropped. Worked out again only on a change."""
+            snapshot = _role_snapshot(wrapper)
+            if snapshot != role_cache[0]:
+                merged = _chain_roles(wrapper)
+                role_cache[:] = [
+                    snapshot,
+                    (merged, names_with(merged, "free_text"), names_with(merged, "path_segment")),
+                ]
+            cached: tuple[dict[str, str], frozenset[str], frozenset[str]] = role_cache[1]
+            return cached
+
         is_async = is_coroutine_function(func)
         # The wrapper this decorator returns: assigned below, read by the capability gate
         # at call time, because ``@requires`` applied above ``@Airlock`` sets its attribute
@@ -2823,6 +2904,7 @@ class Airlock:
             # An agent framework's own model is walked where the tool's annotations name
             # its class, the only place pydantic builds one from the model's JSON
             # (`_arg_walk.NamedModels`); one in host-injected state is left alone.
+            call_roles, call_free_text, call_segments = _call_roles()
             arguments = (
                 bind_arguments(
                     call_signature,
@@ -2831,9 +2913,23 @@ class Airlock:
                     skip_first=skip_first,
                     named=named_models(func),
                 )
-                if self._reads_argument_values(func_name, resolved_policy)
+                if call_segments or self._reads_argument_values(func_name, resolved_policy)
                 else cleaned_kwargs
             )
+
+            # Step 2.74: one URL path segment (1.3.0, CVE-2026-152952). An argument the
+            # tool marks `path_segment` (an ID it puts into a REST path) is refused when it
+            # steps out of that segment, as written or once percent-decoded or NFKC-folded:
+            # mcp-atlassian put `attachment_id` into a Confluence REST path, and a `../` in
+            # it reached other endpoints. Runs whether or not there is a policy (the role is the
+            # tool's); a shadow-mode policy records it instead, as it does step 2.75.
+            segment_error = self._check_path_segments(
+                func_name, arguments, call_segments, call_signature
+            )
+            if segment_error is not None:
+                context._refused_at = "2.74:path_segment"
+                if not self._shadowed(func_name, context, resolved_policy, segment_error):
+                    return arguments, start_time, context, segment_error, None, None
 
             # Step 2.7: Unsafe-deserialization content guard (V0.8.19,
             # CVE-2026-25874). Inspects argument VALUES for pickle /
@@ -2844,7 +2940,7 @@ class Airlock:
             deser_error = self._check_deserialization_guard(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=without_arguments(arguments, free_text),
+                arguments=without_arguments(arguments, call_free_text),
                 context=context,
             )
             if deser_error is not None:
@@ -2863,7 +2959,9 @@ class Airlock:
             sink_error = self._check_tool_arg_sinks(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=without_arguments(arguments, names_with(roles, "free_text", "command")),
+                arguments=without_arguments(
+                    arguments, names_with(call_roles, "free_text", "command")
+                ),
                 context=context,
             )
             if sink_error is not None:
@@ -2879,7 +2977,7 @@ class Airlock:
             secret_error = self._check_argument_secrets(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=without_arguments(arguments, names_with(roles, "secret_ok")),
+                arguments=without_arguments(arguments, names_with(call_roles, "secret_ok")),
                 kwargs=cleaned_kwargs,
                 call=call,
             )
@@ -2908,7 +3006,7 @@ class Airlock:
                 resolved_policy=resolved_policy,
                 arguments=arguments,
                 context=context,
-                roles=roles,
+                roles=call_roles,
             )
             if guard_error is not None:
                 context._refused_at = "2.78:guards"
@@ -2938,11 +3036,17 @@ class Airlock:
             # str or pathlib argument is then rebound to the absolute path it resolved to
             # when checked, so the tool opens what was checked (GHSA-52hc-jp32-qrr3).
             path_bindings: dict[str, tuple[str, Any]] = {}
-            fs_error = self._validate_filesystem_paths(func_name, arguments, path_bindings, roles)
+            fs_error = self._validate_filesystem_paths(
+                func_name, arguments, path_bindings, call_roles
+            )
             if fs_error is not None:
                 context._refused_at = "3:filesystem_paths"
                 if not self._shadowed(func_name, context, resolved_policy, fs_error):
                     return arguments, start_time, context, fs_error, None, None
+            # (1.3.0) one URL path segment is never rebound: the bindings are keyed by the
+            # bound name, a **kwargs item's own included
+            for name in _segment_arguments(arguments, call_segments, call_signature):
+                path_bindings.pop(str(name), None)
             if path_bindings:
                 gated = _rebind_arguments(call_signature, args, cleaned_kwargs, path_bindings)
 
@@ -2974,7 +3078,7 @@ class Airlock:
                     return kwargs, start_time, context, lease_error, None, None
 
             # Step 5: Validate endpoint policies (V0.4.1)
-            ep_error = self._validate_endpoint_policies(func_name, arguments, roles)
+            ep_error = self._validate_endpoint_policies(func_name, arguments, call_roles)
             if ep_error is not None:
                 context._refused_at = "5:endpoint_policies"
                 if not self._shadowed(func_name, context, resolved_policy, ep_error):
@@ -5843,6 +5947,68 @@ class Airlock:
             # self-containing). Marked so shadow mode does not waive it.
             response.rule_id = "uninspectable_argument"
         return response
+
+    def _check_path_segments(
+        self,
+        func_name: str,
+        arguments: Mapping[str, Any],
+        segments: frozenset[str],
+        signature: inspect.Signature | None = None,
+    ) -> AirlockResponse | None:
+        """Step 2.74 (1.3.0): refuse an argument with the ``path_segment`` role that is not
+        one URL path segment.
+
+        A string is read by :func:`._path_segment.segment_problem` (as written,
+        percent-decoded and NFKC-folded); a list or tuple has each item read so; any
+        other value, and a non-string item, is refused, since a tool that pastes it into
+        a path pastes its ``str()``. The refusal names the argument and the kind of
+        problem, never the value.
+
+        Returns:
+            A blocked :class:`AirlockResponse` (block reason ``path_segment_escape``), or
+            None when every such argument is one segment or the tool declares none.
+        """
+        if not segments:
+            return None
+        for name in _segment_arguments(arguments, segments, signature):
+            argument, value = getattr(name, "key", name), arguments[name]
+            items = value if isinstance(value, list | tuple) else (value,)
+            problem: str | None = None
+            for item in items:
+                problem = segment_problem(item) if isinstance(item, str) else "is not a string"
+                if problem is not None:
+                    break
+            if problem is None:
+                continue
+            detail = f"argument '{argument}' must be one URL path segment, and it {problem}"
+            logger.warning(
+                "airlock_path_segment_block",
+                function=func_name,
+                argument=argument,
+                problem=problem,
+            )
+            response = AirlockResponse.blocked_response(
+                reason=BlockReason.PATH_SEGMENT_ESCAPE,
+                error=f"AIRLOCK_BLOCK: Tool '{func_name}' blocked: {detail}",
+                fix_hints=[
+                    f"Pass '{argument}' as the one plain ID the tool asks for, with nothing "
+                    "that reaches another part of the URL path, as written or once decoded.",
+                ],
+                metadata={
+                    "function": func_name,
+                    "argument": argument,
+                    "problem": problem,
+                },
+            )
+            self._safe_invoke_callback(
+                self.config.on_blocked,
+                "on_blocked",
+                func_name,
+                detail,
+                {"violation_type": "path_segment_escape", "argument": argument},
+            )
+            return response
+        return None
 
     def _check_tool_arg_sinks(
         self,
