@@ -4955,6 +4955,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance/eu-quality-jobs-act/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    EU Quality Jobs Act (proposal)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -7537,6 +7565,11 @@ atomic: <code>SQLiteApprovalLedger</code> runs it in a <code>BEGIN IMMEDIATE</co
 sharing the file never both run one approval. <code>InMemoryApprovalLedger</code> does the same
 within one process. An approval is expired at <code>now &gt;= expires_at</code>, and a ledger that
 raises claims nothing, so the approver is asked.</p>
+<p><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/examples/hr_dismissal_escalation.py"><code>examples/hr_dismissal_escalation.py</code></a>
+uses a ledger so that an HR agent's dismissal and warning calls run only after a person
+approves that exact call, once. Its policy gives the European Commission's Quality Jobs Act
+proposal as the reason, an EU proposal that is not yet law
+(<a href="../../compliance/eu-quality-jobs-act/">what it says</a>).</p>
 <h2 id="standing-grants">Standing grants<a class="headerlink" href="#standing-grants" title="Permanent link">&para;</a></h2>
 <p>An operator can approve one tool called with exact target arguments for good:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">SecurityPolicy</span>
