@@ -17,6 +17,7 @@ Imports nothing from the package but :mod:`._url_paths`.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from urllib.parse import unquote
 
@@ -28,9 +29,24 @@ __all__ = ["segment_problem"]
 #: under percent-decoding after this many steps is refused, never read short.
 _ROUNDS = 4
 
-#: Characters that end a URL path segment, or start its query or fragment.
-_SEPARATORS = frozenset("/\\")
+#: Characters that end a URL path segment, or start its query or fragment. Beside ``/``
+#: and ``\\``: the division, fraction and big solidus (U+2215, U+2044, U+29F8) and the
+#: reverse-solidus look-alikes (U+29F5, U+29F9), and ``¥`` and ``₩``, which Windows'
+#: Japanese and Korean code pages read as ``\\`` (best-fit). NFKC does not fold these.
+_SEPARATORS = frozenset("/\\\u2215\u2044\u29f8\u29f5\u29f9\u00a5\u20a9")
 _MARKS = frozenset("?#")
+
+#: IIS's ``%uXXXX`` escapes, and the overlong UTF-8 spellings of ``.``, ``/`` and ``\\``
+#: an older decoder reads (``%c0%ae`` is ``.``).
+_IIS_ESCAPE = re.compile(r"%u([0-9a-fA-F]{4})")
+_OVERLONG = re.compile(r"%c0%ae|%e0%80%ae|%c0%af|%e0%80%af|%c1%9c|%e0%81%9c", re.IGNORECASE)
+_OVERLONG_TEXT = {"ae": ".", "af": "/", "9c": "\\"}
+
+
+def _lenient(form: str) -> str:
+    """``form`` with IIS ``%uXXXX`` escapes and overlong UTF-8 sequences decoded."""
+    form = _IIS_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), form)
+    return _OVERLONG.sub(lambda m: _OVERLONG_TEXT[m.group(0)[-2:].lower()], form)
 
 
 def _forms(value: str) -> tuple[set[str], bool]:
@@ -41,14 +57,18 @@ def _forms(value: str) -> tuple[set[str], bool]:
     for _ in range(_ROUNDS):
         following: list[str] = []
         for form in frontier:
-            for step in (unquote(form), unicodedata.normalize("NFKC", form)):
+            for step in (unquote(form), unicodedata.normalize("NFKC", form), _lenient(form)):
                 if step not in seen:
                     seen.add(step)
                     following.append(step)
         frontier = following
         if not frontier:
             return seen, False
-    return seen, any(unquote(form) not in seen for form in frontier)
+    return seen, any(
+        step not in seen
+        for form in frontier
+        for step in (unquote(form), unicodedata.normalize("NFKC", form), _lenient(form))
+    )
 
 
 def _problem(form: str) -> str | None:
@@ -61,8 +81,10 @@ def _problem(form: str) -> str | None:
     if any(unicodedata.category(char) == "Cc" for char in form):
         return "holds a control character"
     segment = form.split(";", 1)[0].lower()  # `..;x`: a servlet path parameter
-    if segment in _SINGLE_DOT_SEGMENTS or segment in _DOUBLE_DOT_SEGMENTS:
-        return "is a dot segment"
+    if not segment:
+        return "is empty"  # `;x`: Tomcat and Jetty drop the parameter, leaving `//`
+    if segment.strip() in _SINGLE_DOT_SEGMENTS or segment.strip() in _DOUBLE_DOT_SEGMENTS:
+        return "is a dot segment"  # ` ..`, `..\xa0`: a tool may strip the value first
     return None
 
 

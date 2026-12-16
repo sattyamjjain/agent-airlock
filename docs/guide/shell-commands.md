@@ -470,6 +470,15 @@ Since 1.3.0 a command word that is a variable the line surely sets meets the rul
 with that value: `X=rm; $X -rf /tmp/x` meets `rm -*[rR]*`. Where the line may not have
 set it (after `&&`, in a pipeline, after a `read`), `default` still decides.
 
+The value counts once a plain assignment earlier in the line set it and nothing before the
+command reset it (`read`, `unset`, a sourced file); a reset after the command, or a
+here-string anywhere, does not undo it, while a heredoc still does (its body is read as
+commands). A quoted suffix is read as bash joins it (`X=r; $X'm'` is `rm`), and the
+command the value makes is walked like a written one, so `X=bash; $X -c 'rm -rf /tmp/x'`
+meets the rm rule, and `eval $X -rf /tmp/x` too. Still not read: a `$X` inside another
+shell's double-quoted text (`bash -c "$X -rf /tmp/x"`), a value that is itself another
+variable (`Y=$X; $Y`), an assignment inside a compound command, and arrays.
+
 That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a
 `NAME=value` word before its value is followed (`PAGER=$'...'`), and reads a command after

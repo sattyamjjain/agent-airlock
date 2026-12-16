@@ -28,6 +28,8 @@ the function, or the ``x-airlock-role`` keyword of a JSON Schema property
 
 from __future__ import annotations
 
+import inspect
+import warnings
 from collections.abc import Callable, Mapping
 from typing import Any, Literal, TypeVar, get_args
 
@@ -83,10 +85,34 @@ def argument_roles(**roles: ArgumentRole) -> Callable[[_F], _F]:
     checked = _checked(roles, "argument_roles")
 
     def decorate(func: _F) -> _F:
+        _names_parameters(func, checked)
         setattr(func, ROLES_ATTRIBUTE, {**roles_of(func), **checked})
         return func
 
     return decorate
+
+
+def _names_parameters(func: Any, roles: Mapping[str, str]) -> None:
+    """Warn about a role naming no parameter of ``func`` (1.3.0): a typo was a role
+    silently never applied. A warning, not an error: an adapter may spread one argument
+    into named ones (a Claude Agent SDK handler takes one ``args`` dict, and its roles name
+    the schema's properties). A tool taking ``**kwargs``, or one whose signature cannot be
+    read, is not checked."""
+    try:
+        parameters = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+        return
+    missing = sorted(name for name in roles if name not in parameters)
+    if missing:
+        warnings.warn(
+            f"argument_roles: {getattr(func, '__name__', 'tool')} has no parameter "
+            f"{missing}; a role there applies only where an adapter spreads the "
+            "arguments into those names",
+            UserWarning,
+            stacklevel=3,
+        )
 
 
 def roles_of(func: Any) -> dict[str, str]:

@@ -519,15 +519,15 @@ class ToolContract:
         parameters: list[inspect.Parameter] = []
         others: dict[str, Any] = {}
         taken: set[str] = set()
+        read_roles: set[int] = set()  # the schema objects whose role was applied (1.3.0)
         for key, sub in properties.items():
             key = str(key)
             annotation = builder.annotation(sub, key)
-            if isinstance(sub, Mapping) and "x-airlock-role" in sub:
-                roles[key] = str(sub["x-airlock-role"])
+            role = _property_role(builder, sub, key, read_roles)
+            if role is not None:
+                roles[key] = role
             extension = sub.get("x-airlock") if isinstance(sub, Mapping) else None
             if isinstance(extension, Mapping):
-                if "role" in extension:
-                    roles[key] = str(extension["role"])
                 found = {k: extension[k] for k in _LIMIT_KEYS if k in extension}
                 if found:
                     limits[key] = types.MappingProxyType(found)
@@ -546,6 +546,7 @@ class ToolContract:
                     default=inspect.Parameter.empty if key in required else ABSENT,
                 )
             )
+        _refuse_unread_roles(name, schema, read_roles)
         open_ended = schema.get("additionalProperties", False) is not False
         extras: type[BaseModel] | None = None
         if others or open_ended:
@@ -568,6 +569,71 @@ class ToolContract:
             extras=extras,
             limits=types.MappingProxyType(limits),
         )
+
+
+def _declared_role(schema: Any) -> str | None:
+    """The role ``schema`` itself declares, by ``x-airlock-role`` or ``x-airlock.role``."""
+    if not isinstance(schema, Mapping):
+        return None
+    if "x-airlock-role" in schema:
+        return str(schema["x-airlock-role"])
+    extension = schema.get("x-airlock")
+    if isinstance(extension, Mapping) and "role" in extension:
+        return str(extension["role"])
+    return None
+
+
+def _followed(builder: _Builder, schema: Any, where: str) -> list[Any]:
+    """``schema`` and each schema its local ``$ref`` chain leads to, in order."""
+    chain = [schema]
+    seen: set[int] = set()
+    while isinstance(schema, Mapping) and "$ref" in schema and id(schema) not in seen:
+        seen.add(id(schema))
+        schema = builder.resolve(schema["$ref"], where)
+        chain.append(schema)
+    return chain
+
+
+def _property_role(builder: _Builder, sub: Any, key: str, read: set[int]) -> str | None:
+    """The role of a top-level property (1.3.0): declared on it, on the schema its ``$ref``
+    leads to, or on its array ``items`` (and theirs), the first found. Each schema whose role
+    is applied is recorded in ``read``."""
+    places = _followed(builder, sub, key)
+    for node in list(places):
+        if isinstance(node, Mapping) and "items" in node:
+            places += _followed(builder, node["items"], f"{key}.items")
+    role: str | None = None
+    for node in places:
+        declared = _declared_role(node)
+        if declared is None:
+            continue
+        read.add(id(node))
+        if role is None:
+            role = declared
+        elif declared != role:
+            raise ContractError(f"{builder.tool}: {key} gives two different roles")
+    return role
+
+
+def _refuse_unread_roles(tool: str, schema: Any, read: set[int]) -> None:
+    """Refuse a role declared where no check reads it (1.3.0): a nested property, an item
+    of an item, a union member. Until then it was accepted as a known role and ignored."""
+    stack = [schema]
+    seen: set[int] = set()
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, Mapping):
+            if _declared_role(node) is not None and id(node) not in read:
+                raise ContractError(
+                    f"{tool}: a role is read only on a top-level property, the schema its "
+                    "$ref names or its array items; one declared deeper would not be applied"
+                )
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
 
 
 def _check_extension(tool: str, where: str, extension: Any, role: Any) -> None:

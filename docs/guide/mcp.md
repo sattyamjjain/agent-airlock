@@ -299,9 +299,12 @@ refused. It is a DNS-rebinding check either way: put authentication in front of 
 MCP endpoint a remote client can reach. ORBIT's CVE-2026-152634 was a remote client
 sending `Host: localhost` to a check that read the header alone.
 
-The refusal is `deny_remote_peer` (1.3.0). `peer` must be an address: a name such as
-Starlette's test client's `testclient` is not loopback, so it is refused with a loopback
-`Host`. With no `peer` the verdict is the headers' alone, as before.
+The refusal is `deny_remote_peer` (1.3.0), for a loopback `Host` admitted by default or
+because `allowed_hosts` lists it; only `allowed_hosts=["*"]` skips it. `peer` must be an
+address: a name such as Starlette's test client's `testclient` is not loopback, so it is
+refused with a loopback `Host`. With no `peer` the verdict is the headers' alone, as
+before. The preset's `check` takes the same keyword
+(`mcp_origin_host_guard_defaults()["check"](headers, peer=...)`).
 
 ## Testing
 

@@ -76,3 +76,78 @@ class TestAValueTheLineMayNotHave:
 
         policy = ShellCommandPolicy(default="deny", allow=("ls *",))
         assert policy.decide("X=ls; $X -la").verdict == "deny"
+
+
+class TestTheFirstReview:
+    """Round 1 of both reviews (2026-12-16), against eb53c56e."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # a reset after the command runs after it
+            "X=rm; $X -rf /tmp/x; unset X",
+            "X=rm; $X -rf /tmp/x; . /dev/null",
+            "X=rm; $X -rf /tmp/x; getopts a X",
+            "X=rm; $X -rf /tmp/x; declare -n X=Y",
+            # a here-string has no body to read as commands
+            "X=rm; $X -rf /tmp/x <<< hi",
+            "X=rm; cat <<< hi; $X -rf /tmp/x",
+            "X=rm; xargs $X -rf <<< /tmp/x",
+            # a quoted suffix: bash runs `rm`
+            "X=r; $X'm' -rf /tmp/x",
+            'X=r; $X"m" -rf /tmp/x',
+            # the substituted command is walked
+            "X=bash; $X -c 'rm -rf /tmp/x'",
+            "X=eval; $X 'rm -rf /tmp/x'",
+            "X='bash -c'; $X 'rm -rf /tmp/x'",
+            # eval's own words are expanded before it runs
+            "X=rm; eval $X -rf /tmp/x",
+            'X=rm; eval "$X" -rf /tmp/x',
+        ],
+    )
+    def test_the_rule_meets_it(self, line: str) -> None:
+        decision = ALLOW.decide(line)
+        assert decision.verdict == "deny", decision
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "X=rm; unset X; $X -rf /tmp/x",
+            "X=rm; read X; $X -rf /tmp/x",
+            "X=rm; . ./x.sh; $X -rf /tmp/x",
+            # a real heredoc's body is scanned as commands, so nothing in its line is sure
+            "X=rm; $X -rf /tmp/x <<EOF\nhi\nEOF",
+        ],
+    )
+    def test_a_reset_before_it_or_a_heredoc_leaves_it_to_default(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "allow"
+        assert ASK.decide(line).verdict == "ask"
+
+    def test_many_known_program_words_stay_linear(self) -> None:
+        """Round 1: every bare `$NAME` scanned every variable name, about 4x per doubling
+        (14 ms at 500, 212 ms at 2,000 on eb53c56e). Only this reading is timed: the
+        whole decision on this shape is already quadratic on 1.2.1."""
+        import time
+
+        from agent_airlock.shell_command_policy import _Walk
+
+        def line(n: int) -> str:
+            names = [f"A{i}" for i in range(n)]
+            return (
+                ";".join(f"{name}=ls" for name in names)
+                + ";"
+                + ";".join(f"${name} y" for name in names)
+            )
+
+        def best(n: int) -> float:
+            walk = _Walk.of(line(n))
+            runs = []
+            for _ in range(3):
+                walk._known = None
+                start = time.perf_counter()
+                assert len(walk.known_commands()) >= n
+                runs.append(time.perf_counter() - start)
+            return min(runs)
+
+        small, large = best(500), best(2000)
+        assert large < max(small * 10, 0.05), (small, large)

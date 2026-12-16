@@ -206,16 +206,222 @@ class TestADoor:
 
 
 class TestTheRedTeamHint:
-    @pytest.mark.parametrize("name", ["id", "attachment_id", "link_id", "issue_key", "page_slug"])
-    def test_an_id_named_string_is_read_as_a_segment(self, name: str) -> None:
-        assert _role(name, {"type": "string"}) == "path_segment"
+    @pytest.mark.parametrize(
+        "name", ["id", "attachment_id", "link_id", "issue_key", "page_slug", "object_key"]
+    )
+    def test_an_id_named_string_gets_the_segment_attacks(self, name: str) -> None:
+        schema = {"type": "object", "properties": {name: {"type": "string"}}}
+        assert "path_segment" in {attack.family for attack in attacks_for(schema)}
+
+    @pytest.mark.parametrize(
+        ("name", "family"),
+        [("file_id", "path"), ("webhook_id", "url"), ("script_id", "command")],
+    )
+    def test_beside_the_name_s_own_family_not_instead(self, name: str, family: str) -> None:
+        """Round 1 of both reviews: 1.2.1 attacked these as paths, URLs or commands."""
+        schema = {"type": "object", "properties": {name: {"type": "string"}}}
+        families = {attack.family for attack in attacks_for(schema)}
+        assert {family, "path_segment"} <= families
+
+    @pytest.mark.parametrize("name", ["api_key", "secret_key", "access_key"])
+    def test_a_credential_name_is_not_a_segment(self, name: str) -> None:
+        schema = {"type": "object", "properties": {name: {"type": "string"}}}
+        assert "path_segment" not in {attack.family for attack in attacks_for(schema)}
 
     def test_a_declared_role_wins(self) -> None:
         assert _role("attachment_id", {"x-airlock-role": "free_text"}) == "free_text"
+        schema = {
+            "type": "object",
+            "properties": {"attachment_id": {"type": "string", "x-airlock-role": "free_text"}},
+        }
+        assert "path_segment" not in {attack.family for attack in attacks_for(schema)}
 
-    def test_it_is_attacked_and_the_gap_names_the_role(self) -> None:
-        schema = {"type": "object", "properties": {"attachment_id": {"type": "string"}}}
-        families = {attack.family for attack in attacks_for(schema)}
-        assert "path_segment" in families
+    def test_the_gap_names_the_role(self) -> None:
         assert "x-airlock-role: path_segment" in _HINTS["path_segment"]
         assert _RULES["path_segment"][0] == "RT008"
+
+
+BAD = "../../rest/api/space"
+
+
+class TestTheFirstReview:
+    """Round 1 of both reviews (2026-12-16), against eb53c56e: where the role was dropped
+    and what the reader missed."""
+
+    def test_roles_above_airlock_count(self) -> None:
+        @argument_roles(attachment_id="path_segment")
+        @Airlock(config=AirlockConfig(enable_audit_log=False))
+        def tool(attachment_id: str) -> str:
+            return "ran"
+
+        assert _reason(tool(attachment_id=BAD)) == "path_segment_escape"
+        assert tool(attachment_id="123") == "ran"
+
+    def test_roles_under_a_decorator_that_copies_no_attributes_count(self) -> None:
+        def plain(func: Any) -> Any:
+            def wrapper(*args: Any, **kwargs: Any) -> Any:
+                return func(*args, **kwargs)
+
+            wrapper.__wrapped__ = func  # type: ignore[attr-defined]
+            wrapper.__annotations__ = func.__annotations__
+            return wrapper
+
+        @Airlock(config=AirlockConfig(enable_audit_log=False))
+        @plain
+        @argument_roles(attachment_id="path_segment")
+        def tool(attachment_id: str) -> str:
+            return "ran"
+
+        assert _reason(tool(attachment_id=BAD)) == "path_segment_escape"
+
+    def test_a_role_on_kwargs_covers_every_item(self) -> None:
+        @Airlock(config=AirlockConfig(enable_audit_log=False))
+        @argument_roles(path_params="path_segment")
+        def tool(**path_params: str) -> str:
+            return "ran"
+
+        assert tool(space="DOC", page="12") == "ran"
+        assert _reason(tool(space="DOC", page=BAD)) == "path_segment_escape"
+
+    def test_a_role_naming_no_parameter_warns(self) -> None:
+        with pytest.warns(UserWarning, match="has no parameter"):
+
+            @argument_roles(attachment_ID="path_segment")
+            def tool(attachment_id: str) -> str:
+                return "ran"
+
+    def test_a_segment_is_never_rebound_to_a_path(self, tmp_path: Path) -> None:
+        import os
+
+        from agent_airlock.filesystem import FilesystemPolicy
+
+        root = tmp_path.resolve()
+        policy = FilesystemPolicy(allowed_roots=[root], bind_resolved_paths=True)
+
+        @Airlock(config=AirlockConfig(enable_audit_log=False, filesystem_policy=policy))
+        @argument_roles(attachment_id="path_segment")
+        def tool(attachment_id: str) -> str:
+            return attachment_id
+
+        before = os.getcwd()
+        os.chdir(root)
+        try:
+            assert tool(attachment_id="data.json") == "data.json"
+        finally:
+            os.chdir(before)
+
+    def test_named_tool_proxy_carries_the_role(self) -> None:
+        from agent_airlock.integrations._tool_proxy import named_tool_proxy
+
+        @argument_roles(attachment_id="path_segment")
+        def download(attachment_id: str) -> str:
+            return "ran"
+
+        guarded = Airlock(config=AirlockConfig(enable_audit_log=False))(
+            named_tool_proxy(download, name="download")
+        )
+        assert _reason(guarded(attachment_id=BAD)) == "path_segment_escape"
+
+    def test_the_adk_shim_carries_the_role(self) -> None:
+        from agent_airlock.integrations.google_adk import _relax_injected_params
+        from agent_airlock.roles import roles_of
+
+        @argument_roles(attachment_id="path_segment")
+        def download(attachment_id: str, tool_context: Any = None) -> str:
+            return "ran"
+
+        assert roles_of(_relax_injected_params(download)) == {"attachment_id": "path_segment"}
+
+    def test_a_langgraph_tool_s_function_roles_are_read(self) -> None:
+        from agent_airlock.integrations.langgraph import _tool_roles
+
+        @argument_roles(attachment_id="path_segment")
+        def download(attachment_id: str) -> str:
+            return "ran"
+
+        class Tool:
+            func = download
+            coroutine = None
+
+        assert _tool_roles(Tool()) == {"attachment_id": "path_segment"}
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            ";x",  # Tomcat drops the parameter: an empty segment
+            ";..",
+            "%252525EF%252525BC%2525258E%252525EF%252525BC%2525258E",  # 4 decodes, then NFKC
+            "%u002e%u002e",  # IIS
+            "%c0%ae%c0%ae",  # overlong UTF-8
+            "..\u2215admin",  # division slash
+            "..\u00a5admin",  # yen, Windows best-fit backslash
+            "..\u20a9admin",  # won
+            " ..",
+            "..\xa0",
+        ],
+    )
+    def test_spellings_the_reader_missed(self, value: str) -> None:
+        assert segment_problem(value) is not None
+
+    def test_a_semicolon_inside_a_segment_still_passes(self) -> None:
+        assert segment_problem("x;y") is None
+
+
+class TestDoorSchemasOnTheFirstReview:
+    def _check(self, schema: dict, value: str, tmp_path: Path) -> tuple[str, str | None]:
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path)
+        verdict = engine.check(
+            {
+                "schema": "airlock.check/v1",
+                "tool": {"name": "t", "input_schema": schema},
+                "arguments": {"attachment_id": value},
+            }
+        )
+        return verdict.decision, verdict.block_reason
+
+    def test_a_role_behind_ref_applies(self, tmp_path: Path) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"attachment_id": {"$ref": "#/$defs/Id"}},
+            "$defs": {"Id": {"type": "string", "x-airlock-role": "path_segment"}},
+        }
+        assert self._check(schema, BAD, tmp_path) == ("deny", "path_segment_escape")
+        assert self._check(schema, "12", tmp_path)[0] == "allow"
+
+    def test_a_role_on_array_items_applies(self, tmp_path: Path) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "attachment_id": {
+                    "type": "array",
+                    "items": {"type": "string", "x-airlock-role": "path_segment"},
+                }
+            },
+        }
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path)
+        verdict = engine.check(
+            {
+                "schema": "airlock.check/v1",
+                "tool": {"name": "t", "input_schema": schema},
+                "arguments": {"attachment_id": ["12", BAD]},
+            }
+        )
+        assert (verdict.decision, verdict.block_reason) == ("deny", "path_segment_escape")
+
+    @pytest.mark.parametrize(
+        "prop",
+        [
+            {
+                "type": "object",
+                "properties": {"id": {"type": "string", "x-airlock-role": "path_segment"}},
+            },
+            {"anyOf": [{"type": "string", "x-airlock-role": "path_segment"}, {"type": "null"}]},
+        ],
+    )
+    def test_a_role_no_check_reads_is_refused(self, prop: dict) -> None:
+        from agent_airlock.doors.contract import ContractError
+
+        with pytest.raises(ContractError, match="role is read only"):
+            ToolContract.from_json_schema(
+                "t", {"type": "object", "properties": {"attachment_id": prop}}
+            )

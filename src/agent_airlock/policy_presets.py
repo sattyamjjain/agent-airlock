@@ -6259,7 +6259,7 @@ def mcp_origin_host_guard_defaults(
         - ``guard`` — a pre-built ``McpOriginHostGuard`` exposing
           ``check_headers(headers)`` / ``validate(headers)`` and a
           ``startup_warnings`` list.
-        - ``check`` — convenience callable; ``check(headers)`` raises
+        - ``check`` — convenience callable; ``check(headers, peer=None)`` raises
           :class:`McpOriginHostRebindingError` on a refused request and returns
           ``None`` on a trusted one.
         - ``owasp`` — ``"MCP07"``; ``cwe`` — ``("CWE-346",)``.
@@ -6287,9 +6287,10 @@ def mcp_origin_host_guard_defaults(
         advisory_url=advisory_url,
     )
 
-    def _check(headers: Mapping[str, str]) -> None:
-        """Raise :class:`McpOriginHostRebindingError` on a refused request."""
-        decision = guard.check_headers(headers)
+    def _check(headers: Mapping[str, str], *, peer: str | None = None) -> None:
+        """Raise :class:`McpOriginHostRebindingError` on a refused request; ``peer``
+        (1.3.0) as :meth:`McpOriginHostGuard.check_headers` takes it."""
+        decision = guard.check_headers(headers, peer=peer)
         if not decision.allowed:
             raise McpOriginHostRebindingError(decision)
 

@@ -36,14 +36,31 @@ Since 1.3.0 `path_segment` covers an ID a tool pastes into an API path. mcp-atla
 The role adds a check and skips none, so the value is still read as a path or a URL by
 its shape.
 
-It is step 2.74, and it runs whether or not the tool has a policy. A refused value comes
+It is step 2.74, and it runs whether or not the tool has a policy; under a policy with
+`enforcement="shadow"` it is recorded instead of refused, as the other shadowable steps are. A refused value comes
 back as `path_segment_escape`, naming the argument and the kind of problem, never the
 value. A list or tuple has each item read; any other value, and a non-string item, is
 refused. A `..` before a `;` counts as `..` (Tomcat and Jetty drop the `;` path
 parameter), and a value still percent-encoded after the rounds the check decodes is
-refused rather than read short. `airlock red-team` attacks a string argument named `id`
-or ending in `_id`, `_key` or `_slug` this way, and a gap there suggests the role.
+refused rather than read short. IIS's `%uXXXX` escapes, overlong UTF-8 dots and slashes,
+Windows' best-fit separators (`¥`, `₩`, `∕`) and a dot segment padded with spaces count
+too. A non-string value is refused, an integer ID and an explicit `null` included, so give
+the role to string arguments; an empty list passes. `airlock red-team` attacks a string
+argument named `id` or ending in `_id`, `_key` or `_slug` this way (beside the attacks its
+name already draws; credential names such as `api_key` aside), and a gap there suggests
+the role.
+
+Since 1.3.0 roles are read wherever they are declared: below `@Airlock`, above it, or under
+a decorator that sets `__wrapped__` without copying attributes. A role on a `**kwargs`
+parameter covers every argument it collects, as one on `*args` does. A role naming no
+parameter warns (`UserWarning`): it applies only where an adapter spreads the arguments
+into those names, as the Claude Agent SDK adapter does. The LangChain, PydanticAI, CrewAI,
+Claude Agent SDK, Google ADK and LangGraph adapters carry the tool function's roles onto
+the callable they guard. `FilesystemPolicy(bind_resolved_paths=True)` never rebinds a
+`path_segment` argument.
 
 In a [door](../doors/index.md), the tool's JSON Schema declares the same roles with
-`x-airlock-role` on a property, and the built-in tools of each coding agent take theirs
+`x-airlock-role` on a property, the schema its `$ref` names, or its array `items` (1.3.0);
+a role declared anywhere else (a nested property, a union member) makes the schema
+unreadable, so the call is refused rather than checked without it. The built-in tools of each coding agent take theirs
 from a dated snapshot (`agent_airlock/data/host_tool_schemas_2026_12_06.json`).

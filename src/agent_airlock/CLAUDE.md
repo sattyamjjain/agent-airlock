@@ -451,7 +451,15 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      non-string item is refused. Runs whatever the policy, and a tool with such a role binds
      its arguments (`bind_arguments`) even with no other value gate on, so a positional ID
      is read. A refusal is `path_segment_escape` (retryable; layer `2.74:path_segment`,
-     shadowable), naming the argument and the kind of problem, never the value
+     shadowable), naming the argument and the kind of problem, never the value. Roles are
+     read from the `__wrapped__` chain at decoration (`_chain_roles`) and again per call
+     from the wrapper (`_call_roles`: `@argument_roles` above `@Airlock` sets them there
+     afterwards; until 1.3.0 both were dropped). A role on the `**kwargs` parameter covers
+     every bound name that is no parameter; step 3 never rebinds a `path_segment`
+     argument. Adapters copy `ROLES_ATTRIBUTE` onto their proxies (`_tool_proxy`,
+     `google_adk`, `langgraph._tool_roles`), and a door contract reads a role through
+     `$ref` and array `items` and refuses one declared anywhere else
+     (`_property_role`, `_refuse_unread_roles`)
    - 2.75 shell syntax and package specs in string arguments (`tool_arg_sink_guard`, off
      until set): `shell_args` (or every argument with `screen_all_str_args`, bar
      `free_text_args`, and then `**kwargs` names too) carry no `DEFAULT_SHELL_METACHARS`
@@ -572,7 +580,13 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      (`_first_match`) also read `_Walk.known_commands()`: each command whose program word is a
      `$` value the line surely gives at that command (`_unknown_value` with its place in
      `everything_at`) with that word replaced by each value (and split, as an unquoted word
-     is), so `X=rm; $X -rf /tmp/x` meets the rm rule; allow rules never read them. Since 1.2.1 every change here
+     is), so `X=rm; $X -rf /tmp/x` meets the rm rule; allow rules never read them. Its
+     own sureness test is `_Walk.set_before`: a `_Segment.loose` assignment (plain, a
+     here-string aside: `_Line.real_heredoc`) and no reset placed before the command
+     (`reset_at`, `reset_all_at`, `_runs_before`, which skips the command whose own text it
+     is, so `eval $X` counts). `sure_of` stays as it was: the read check's holds depend on
+     its conservatism, and loosening it lowers verdicts. Each substituted command is walked
+     (`_Walk.of`), so a wrapper or `-c` text it names is followed. Since 1.2.1 every change here
      only adds refusals, held by a differential against the last release (40,000 generated
      lines, five policies, plus every decision the shell and install tests make; the
      reviews' 38,000 more found three drops in the first reviewed commit): run one before

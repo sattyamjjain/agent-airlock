@@ -11,7 +11,8 @@ network airgap and the DNS pin then hold a running tool to what was checked. Eac
 off until a policy turns it on.
 
 One gate is the tool's, not the policy's: step 2.74 (1.3.0) holds an argument the tool marks
-`path_segment` to one URL path segment, whatever the policy says.
+`path_segment` to one URL path segment, whether or not there is a policy (a shadow-mode
+policy records it instead of refusing, as it does step 2.75).
 
 The mechanics are steps 2.74 to 2.78, 3, 5 and 7 in `src/agent_airlock/CLAUDE.md`, and the
 guides `docs/guide/shell-commands.md`, `shell-and-installer-arguments.md`,

@@ -28,9 +28,9 @@ allow-lists, deny-by-default:
   ``Origin`` (a non-browser MCP client) is judged on ``Host`` alone.
 - ``peer`` (1.3.0, keyword-only on :meth:`McpOriginHostGuard.check_headers` and
   ``validate``): the address the request came from, an ASGI ``scope["client"][0]`` or the
-  socket's peer. A client picks its own ``Host``, so with no ``allowed_hosts`` configured a
-  loopback ``Host`` from a peer that is not a loopback address is refused as
-  ``DENY_REMOTE_PEER``: Schmitech ORBIT before 2.23.1 let a remote client reach its admin
+  socket's peer. A client picks its own ``Host``, so a loopback ``Host`` (admitted by
+  default or because ``allowed_hosts`` lists it) from a peer that is not a loopback
+  address is refused as ``DENY_REMOTE_PEER``; only ``allowed_hosts=["*"]`` skips it: Schmitech ORBIT before 2.23.1 let a remote client reach its admin
   routes by sending ``Host: localhost`` (CVE-2026-152634,
   https://nvd.nist.gov/vuln/detail/CVE-2026-152634). With ``peer=None`` the verdict is as
   before. The guard is a DNS-rebinding check either way, not a login: put authentication in
@@ -285,10 +285,10 @@ class McpOriginHostGuard:
                 ``TypeError``, and the first spelling won, whichever the transport
                 acted on.
             peer: The address the request came from (1.3.0), an ASGI
-                ``scope["client"][0]`` or the socket's peer. With no ``allowed_hosts``
-                configured, a loopback ``Host`` from a peer that is not a loopback address
-                is refused (``DENY_REMOTE_PEER``). None keeps the verdict the headers
-                alone give.
+                ``scope["client"][0]`` or the socket's peer. A loopback ``Host`` from a
+                peer that is not a loopback address is refused (``DENY_REMOTE_PEER``),
+                whether it was admitted by default or by ``allowed_hosts``; only the
+                ``*`` wildcard skips this. None keeps the verdict the headers alone give.
 
         Returns:
             :class:`McpOriginHostDecision`. ``allowed=False`` maps to a refusal
@@ -310,7 +310,8 @@ class McpOriginHostGuard:
             return host_decision
         if (
             peer is not None
-            and host_decision.verdict == McpOriginHostVerdict.ALLOW_LOOPBACK
+            and host_decision.verdict != McpOriginHostVerdict.ALLOW_WILDCARD
+            and _is_loopback_host(host or "")
             and not _is_loopback_peer(peer)
         ):
             return self._deny_remote_peer(host or "", origin, peer)

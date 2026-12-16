@@ -55,3 +55,28 @@ class TestThePeer:
             {"Host": "localhost", "Origin": "https://evil.example"}, peer="127.0.0.1"
         )
         assert decision.verdict == McpOriginHostVerdict.DENY_FORBIDDEN_ORIGIN
+
+
+class TestTheFirstReview:
+    """Round 1 of both reviews (2026-12-16), against eb53c56e."""
+
+    def test_an_allowlisted_loopback_host_from_a_remote_peer_is_refused(self) -> None:
+        guard = McpOriginHostGuard(allowed_hosts=["localhost", "127.0.0.1", "localhost:8000"])
+        decision = guard.check_headers({"Host": "localhost"}, peer="203.0.113.9")
+        assert decision.verdict == McpOriginHostVerdict.DENY_REMOTE_PEER
+        assert guard.check_headers({"Host": "localhost"}, peer="127.0.0.1").allowed
+
+    def test_the_wildcard_still_admits_everything(self) -> None:
+        decision = McpOriginHostGuard(allowed_hosts=["*"]).check_headers(
+            {"Host": "localhost"}, peer="203.0.113.9"
+        )
+        assert decision.verdict == McpOriginHostVerdict.ALLOW_WILDCARD
+
+    def test_the_preset_check_takes_the_peer(self) -> None:
+        from agent_airlock.policy_presets import mcp_origin_host_guard_defaults
+
+        check = mcp_origin_host_guard_defaults()["check"]
+        with pytest.raises(McpOriginHostRebindingError):
+            check({"Host": "localhost"}, peer="203.0.113.9")
+        check({"Host": "localhost"}, peer="127.0.0.1")
+        check({"Host": "localhost"})
