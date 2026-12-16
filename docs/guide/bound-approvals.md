@@ -95,6 +95,12 @@ sharing the file never both run one approval. `InMemoryApprovalLedger` does the 
 within one process. An approval is expired at `now >= expires_at`, and a ledger that
 raises claims nothing, so the approver is asked.
 
+[`examples/hr_dismissal_escalation.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/hr_dismissal_escalation.py)
+uses a ledger so that an HR agent's dismissal and warning calls run only after a person
+approves that exact call, once. Its policy gives the European Commission's Quality Jobs Act
+proposal as the reason, an EU proposal that is not yet law
+([what it says](../compliance/eu-quality-jobs-act.md)).
+
 ## Standing grants
 
 An operator can approve one tool called with exact target arguments for good:
