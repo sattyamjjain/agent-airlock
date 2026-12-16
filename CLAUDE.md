@@ -91,7 +91,8 @@ and conda-forge), `deploy/dashboards/` and `deploy/sentinel/`, and `vex/` (OpenV
 2. Policy and caller identity → 2.1 a delegated run's ceiling → 2.2 the transport's
    post-quantum key exchange, as the host declares it → 2.3 loops in the run → 2.4
    source-to-sink data flow → 2.5 tool-call sequence guard → 2.6 action-time contradiction
-   gate → 2.7 unsafe-deserialization guard → 2.75 shell syntax, option-shaped values, package
+   gate → 2.7 unsafe-deserialization guard → 2.74 one URL path segment for an argument with
+   the `path_segment` role (1.3.0) → 2.75 shell syntax, option-shaped values, package
    specs and function names in string arguments → 2.76 secrets and personal data in arguments
    → 2.77 shell commands by rule → 2.78 call guards bound to the policy
    (`SecurityPolicy.guards`, `guards.py`, 0.13.0) → 2.8 per-run amplification budget

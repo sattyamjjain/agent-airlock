@@ -78,6 +78,7 @@ read it right (the same roles as [`@argument_roles`](../guide/argument-roles.md)
 | `command` | a shell command by design: not screened for shell syntax, not read as a path or URL |
 | `free_text` | prose or code: not read as a path, URL, serialized object or shell syntax; still screened for secrets |
 | `secret_ok` | may carry a credential: not screened for secrets |
+| `path_segment` | one URL path segment (1.3.0): a value with `/`, `\`, `?`, `#`, a control character, `.` or `..`, as written or once decoded, is refused as `path_segment_escape` |
 
 ## The verdict
 

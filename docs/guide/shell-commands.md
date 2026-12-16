@@ -462,8 +462,13 @@ since the shell decides its words later: an `ask` rule naming it, or `default`, 
 
 Since 1.2.0 a command word written with `$'...'` or `$"..."` meets the rules as bash
 reads it: `$'\x72m' -rf /tmp/x` meets `rm -*[rR]*`. A command word the shell decides
-when it runs (a `$` value, a glob such as `/bin/r?`, a brace expansion) still meets no
-rule, so `default` decides it. Keep `default` at `"ask"` or `"deny"` where that matters.
+when it runs (a `$` value the line does not surely set, a glob such as `/bin/r?`, a brace
+expansion) still meets no rule, so `default` decides it. Keep `default` at `"ask"` or
+`"deny"` where that matters.
+
+Since 1.3.0 a command word that is a variable the line surely sets meets the rules
+with that value: `X=rm; $X -rf /tmp/x` meets `rm -*[rR]*`. Where the line may not have
+set it (after `&&`, in a pipeline, after a `read`), `default` still decides.
 
 That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past `\377` as both shells do, decodes a

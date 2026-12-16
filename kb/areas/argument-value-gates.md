@@ -10,7 +10,10 @@ filesystem paths, and the actions of computer-use, memory, egress and payment to
 network airgap and the DNS pin then hold a running tool to what was checked. Each gate is
 off until a policy turns it on.
 
-The mechanics are steps 2.75 to 2.78, 3, 5 and 7 in `src/agent_airlock/CLAUDE.md`, and the
+One gate is the tool's, not the policy's: step 2.74 (1.3.0) holds an argument the tool marks
+`path_segment` to one URL path segment, whatever the policy says.
+
+The mechanics are steps 2.74 to 2.78, 3, 5 and 7 in `src/agent_airlock/CLAUDE.md`, and the
 guides `docs/guide/shell-commands.md`, `shell-and-installer-arguments.md`,
 `dispatch-arguments.md`, `argument-secrets.md` and `agent-actions.md`. How arguments are
 walked, and argument roles, are on [call path](call-path.md). The read-only SQL guard and

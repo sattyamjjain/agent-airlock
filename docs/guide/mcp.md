@@ -276,6 +276,33 @@ if __name__ == "__main__":
     mcp.run()
 ```
 
+## HTTP transports: Origin and Host
+
+An MCP server on an HTTP, SSE or streamable-HTTP transport can check each request's
+`Origin` and `Host` with `McpOriginHostGuard` (CVE-2026-11624, DNS rebinding): with no
+`allowed_hosts` or `allowed_origins` it admits loopback ones only.
+
+```python
+from agent_airlock import McpOriginHostGuard
+
+guard = McpOriginHostGuard()
+
+
+def admitted(scope: dict) -> bool:
+    client = scope.get("client")
+    return guard.check_headers(scope["headers"], peer=client[0] if client else None).allowed
+```
+
+The guard reads headers, and a client picks its own `Host`. Pass `peer` (the ASGI
+scope's client address) and a loopback `Host` from a peer that is not loopback is
+refused. It is a DNS-rebinding check either way: put authentication in front of any
+MCP endpoint a remote client can reach. ORBIT's CVE-2026-152634 was a remote client
+sending `Host: localhost` to a check that read the header alone.
+
+The refusal is `deny_remote_peer` (1.3.0). `peer` must be an address: a name such as
+Starlette's test client's `testclient` is not loopback, so it is refused with a loopback
+`Host`. With no `peer` the verdict is the headers' alone, as before.
+
 ## Testing
 
 Test your secured MCP server in memory with FastMCP's `Client`, with no network or

@@ -86,7 +86,9 @@ them. This is the rule most past fail-opens broke.
 
 ## Value gates read every argument
 
-Steps 2.7, 2.75, 2.76, 3 and 5 read argument values.
+Steps 2.7, 2.74, 2.75, 2.76, 3 and 5 read argument values. Step 2.74 (1.3.0) reads only
+the arguments a tool marks `path_segment`, and binds the call's arguments by name whenever
+a tool declares one, so a positional ID is read with no other value gate on.
 
 - They read every argument the call passes: positional ones by parameter name, down through
   containers (keys too) and into the tool author's own models and dataclasses. Until 0.10.24

@@ -22,11 +22,27 @@ def write_file(path: str, content: str) -> None: ...
 | `command` | a shell command by design: step 2.75 does not screen it for shell syntax, and steps 3 and 5 do not read it as a path or URL (a `ShellCommandPolicy`, step 2.77, still reads it) |
 | `free_text` | prose or code: steps 2.7, 2.75, 3 and 5 and adapted call guards skip it; step 2.76 still screens it for secrets |
 | `secret_ok` | may carry a credential: step 2.76 skips it |
+| `path_segment` | one segment of a URL path, such as an ID the tool puts into a REST path: a value with `/`, `\`, `?`, `#` or a control character, or one that is `.` or `..`, is refused, also after percent-decoding and NFKC folding (1.3.0) |
 
 The skipping roles (`command`, `free_text`, `secret_ok`) cover the argument and everything
 nested in it; `path` and `url` force the check on a top-level string, and nested values
 are read by shape. An argument with no role is read by shape, as before. The decorator may
 sit above or below `@Airlock`.
+
+Since 1.3.0 `path_segment` covers an ID a tool pastes into an API path. mcp-atlassian's
+`confluence_download_attachment` put `attachment_id` into a Confluence REST path, and a
+`../` in it reached other endpoints (CVE-2026-152952).
+`@argument_roles(attachment_id="path_segment")` refuses that value before the tool runs.
+The role adds a check and skips none, so the value is still read as a path or a URL by
+its shape.
+
+It is step 2.74, and it runs whether or not the tool has a policy. A refused value comes
+back as `path_segment_escape`, naming the argument and the kind of problem, never the
+value. A list or tuple has each item read; any other value, and a non-string item, is
+refused. A `..` before a `;` counts as `..` (Tomcat and Jetty drop the `;` path
+parameter), and a value still percent-encoded after the rounds the check decodes is
+refused rather than read short. `airlock red-team` attacks a string argument named `id`
+or ending in `_id`, `_key` or `_slug` this way, and a gap there suggests the role.
 
 In a [door](../doors/index.md), the tool's JSON Schema declares the same roles with
 `x-airlock-role` on a property, and the built-in tools of each coding agent take theirs
