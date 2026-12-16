@@ -554,7 +554,42 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      verdict; without a command an unknown option keeps the old
      verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
      its options (`_shell_operand`), and the read check reads a spelling that is also a plain
-     `$` word (`_Line.plain`) as the variable (`_known_text`)
+     `$` word (`_Line.plain`) as the variable (`_known_text`). Since 1.2.1 every change here
+     only adds refusals, held by a differential against the last release (40,000 generated
+     lines, five policies, plus every decision the shell and install tests make; the
+     reviews' 38,000 more found three drops in the first reviewed commit): run one before
+     shipping a change. `_Rule._first_start` reads every later `git`'s global options before
+     it checks the rule's program, as main's `_matches_at` did, so a bad option there still
+     refuses whatever the rule. `_reset_variables` (`read`, `vared`, `nameref`, after
+     keywords and prefixes) only unsures a value; `_unread_variables` (main's list) holds it
+     as an array, which hides a `${F:-WORD}` default, so never move a name into it.
+     `_split_place` places a word split out of shell text: eval's after its text, trap's and
+     alias's at the command, another shell's nowhere. After a compound command, a function or
+     a parenthesis nothing in the line is plain (`_opens_compound`); counting openers against
+     closers was fooled by quoting and case arms. Text only 1.2.1 walks (`_NEW_READERS`,
+     the other shells) passes `beside_walk` / `_segments(beside=)`, so its
+     `_unread_variables` and scanned `NAME=(` arrays go to `reset`, never `arrays` (an array
+     hides a `${F:-WORD}` default main read: two review rounds found that drop). `reset_all`
+     marks a sourced file, an `eval` / `trap` of a `walk.dollar` word, or a setter naming its
+     variable with a `$` (`_NAMING_PROGRAMS`). `_SHELL_RUNNERS` is a list by design: counting
+     any shell-named word refused `grep bash`. `_shell_reads_stdin` memoises per option word,
+     as `_git_globals` does. A system directory spelled another way (`//`, `/./`, `..`) is
+     read in its own further reading, `_ALIAS_READING` (3, scanned as 1), never in
+     `_program` or readings 1 and 2: rewriting `/./bin/cd` to `cd` made its operand unread
+     and dropped a hold. `time`, `toybox`, `eval`, `trap`, `alias` and `_OTHER_SHELLS` (plus
+     versioned names, `_is_shell`) are `_LAUNCHING_OPTIONS` readers, not `_WRAPPERS`: the
+     command stays a leaf an allow rule must name, its text is walked beside it, and those
+     lines are left out of `_Walk.lines` (`_WALKED_BESIDE`) so its own words are still read
+     as before. `_Segment` carries each command's place (`at`), whether it surely runs in the
+     line's shell before what follows (`plain`) and its `scope`; `_Walk.sure_of` counts a
+     value only after a plain assignment in the same scope (eval's text shares the line's,
+     trap / alias text has its own), and `_unknown_value` / `_follow_directories` read it, so a
+     prefix, piped, subshell, conditional or later assignment no longer lifts a hold; `read`
+     joins `_unread_variables`. `_working_directories` returns `_Directories` (known places
+     plus `undecided`), never dropping what it followed. `find -exec` / `xargs -I` pass a
+     `marker` down the walk and a shell line holding it is refused; `_su_commands` refuses a
+     shell `_opens_a_shell` names on a line with `stdin_fed`. `_Rule._first_start` matches in
+     linear time (`_git_globals` in place, each option part's last match once)
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from

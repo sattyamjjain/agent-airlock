@@ -74,6 +74,14 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   `-c` are judged on their own. The worse verdict stands, so each only adds refusals; one
   decision judges at most 64 such commands and four times the line's length of their text
   ([why public](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
+- Since 1.2.1 the items #712 left open are read: a system directory spelled another way
+  (`/bin//rm`, `/usr/bin/../bin/rm`) in a further reading of its own; the text of `eval`,
+  `trap` and `alias`, the time program, `toybox` and the shells it did not know (`rbash`,
+  `ksh93`, `bash5.2`) walked beside the command, which an allow rule must still name; a
+  shell line `find -exec` or `xargs -I` fills in, refused; `su`, `runuser`, `newgrp` and
+  `sg` opening a shell on a line with a pipe or input redirection, refused; and a line's
+  value counts only after a plain assignment earlier in the same shell (a prefix
+  `NAME=value cmd` sets only the command's environment).
 
 Accepted false positives and stated limits:
 
@@ -325,6 +333,16 @@ out: they reach internal addresses as routine work.
   variable `$rm` are written alike).
 - A URL deny check reads `host_spellings`; an allowlist reads the host as written. A new
   fold may only add spellings.
+- A shell change only adds refusals, and a passing test suite does not show it: 1.2.1's
+  first draft passed every test and still lowered verdicts (reading `/./bin/cd` as `cd`
+  left its operand unread; a newly walked line unlisted words the outer read checked). Run a
+  differential against the last release before shipping: generated lines that touch the
+  change under several policies (an open default, deny rules, an allow list, the preset),
+  plus every `(policy, command)` the shell and install test modules decide, replayed on both
+  trees. Any verdict that drops is a bug.
+- A new wrapper-like program is a `_LAUNCHING_OPTIONS` reader (judged itself, its text
+  walked beside it, left out of `_Walk.lines`), not a `_WRAPPERS` entry: a wrapper needs no
+  allow rule of its own, so making one lowers verdicts under an allow list.
 - `ShellCommandPolicy.canonical()` carries the 0.21.0 fields only when they leave their
   defaults, so a default policy keeps its digest; `shell_command_defaults()` sets
   `allow_internal_hosts`, so its digest moved in 0.21.0.
