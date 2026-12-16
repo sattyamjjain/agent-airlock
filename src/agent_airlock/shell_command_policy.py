@@ -122,12 +122,12 @@ from .safe_types import (
     AGENT_CONFIG_DENY_PATTERNS,
     CREDENTIAL_DENY_PATTERNS,
     PERSISTENCE_DENY_PATTERNS,
-    metadata_ip_candidates,
+    _transition_candidates,
 )
 from .ssrf_egress_guard import (
     SSRFEgressVerdict,
     _blocked_reason,
-    _decode_literal_ip,
+    _literal_ips,
 )
 
 __all__ = ["ShellCommandDecision", "ShellCommandPolicy", "ShellVerdict"]
@@ -232,6 +232,19 @@ _RUNS_ARGUMENTS_AS_SHELL = (
 
 class _Unanalyzable(Exception):
     """A command the policy cannot follow to what it runs; it is denied."""
+
+
+class _SetsVariable(_Unanalyzable):
+    """A ``NAME=value`` (or ``export NAME=value``) that changes which program runs or how it
+    loads (1.2.1, told apart for ``airlock run``, whose installed-command check follows
+    ``env PATH=...`` itself)."""
+
+
+class _InlineCode(_Unanalyzable):
+    """An interpreter given code on its command line (``python -c``, ``node -e``), 1.2.1:
+    refused as before, and told apart so ``airlock run`` and the installed-command check
+    can tell a server started from inline code (which fetches nothing by its words) from
+    a line they cannot read."""
 
 
 def _refuse_substitution_in(words: Iterable[str]) -> None:
@@ -843,7 +856,9 @@ def _record_redirects(
     walk.reads += [_Write(operator, target, program, at) for operator, target in reads]
 
 
-def _command_words(segment: list[str], followed: list[Inner] | None = None) -> list[str]:
+def _command_words(
+    segment: list[str], followed: list[Inner] | None = None, *, lenient: bool = False
+) -> list[str]:
     """``segment`` without its leading ``NAME=value`` words, refusing one that changes
     which program runs or how it loads. The value of a :data:`_FOLLOWED_ENV_VARS` one
     (``PAGER=less``) goes on ``followed``, a line to judge; with no ``followed`` it is
@@ -852,13 +867,14 @@ def _command_words(segment: list[str], followed: list[Inner] | None = None) -> l
     while index < len(segment) and _is_assignment(segment[index]):
         name, _, value = segment[index].partition("=")
         name = name.removesuffix("+")
-        if _dangerous_assignment(segment[index]):
-            raise _Unanalyzable(f"it sets {name}")
+        if _dangerous_assignment(segment[index]) and not lenient:
+            raise _SetsVariable(f"it sets {name}")
         if name in _FOLLOWED_ENV_VARS and value and followed is not None:
             followed.append(value)
         index += 1
     words = segment[index:]
-    _refuse_declared(words)
+    if not lenient:
+        _refuse_declared(words)
     return words
 
 
@@ -926,7 +942,7 @@ def _refuse_declared(words: list[str]) -> None:
     :func:`_dangerous_assignment` refuses."""
     for word in _declared(words):
         if _dangerous_assignment(word):
-            raise _Unanalyzable(f"it sets {_variable(word)}")
+            raise _SetsVariable(f"it sets {_variable(word)}")
 
 
 def _assignments(segment: list[str]) -> list[tuple[str, str]]:
@@ -1304,7 +1320,12 @@ def _env(argv: list[str]) -> list[Inner]:
     # NAME=value words stay, for the walk to refuse or follow; with no command after
     # them env prints its environment and is the command judged.
     rest = args[index:]
-    return [rest] if _command_words(rest) else []
+    # whether a command follows; the walk refuses a dangerous assignment when it walks it,
+    # and with nothing after the assignments it is refused here, as before 1.2.1
+    if _command_words(rest, lenient=True):
+        return [rest]
+    _command_words(rest)
+    return []
 
 
 def _option_value(args: list[str], index: int) -> tuple[str, int]:
@@ -1559,11 +1580,11 @@ class _Interpreter:
         if arg.startswith("--"):
             name = arg.split("=", 1)[0]
             if name in self.long_inline:
-                raise _Unanalyzable(f"it runs inline code ({name})")
+                raise _InlineCode(f"it runs inline code ({name})")
             return (2 if name in self.long_values and "=" not in arg else 1), None
         for position, letter in enumerate(arg[1:], start=1):
             if letter in self.inline:
-                raise _Unanalyzable(f"it runs inline code (-{letter})")
+                raise _InlineCode(f"it runs inline code (-{letter})")
             if letter == self.module:
                 attached = arg[position + 1 :]
                 module = attached or (args[index + 1] if index + 1 < len(args) else "")
@@ -4519,6 +4540,10 @@ def _host_finding(host: str, allowed: frozenset[str]) -> str | None:
         decoded = unquote(host)
         forms = {host, decoded, unicodedata.normalize("NFKC", decoded).translate(_DOTS)}
         for form in forms:
+            if "\x00" in form or any("\ud800" <= char <= "\udfff" for char in form):
+                # (1.2.1) a lone surrogate too, the literal reader no longer raising on
+                # one, and before an IPv6 zone is dropped
+                return _UNREADABLE_HOST
             name = form.strip().lower().rstrip(".")
             if name.startswith("[") and name.endswith("]"):
                 name = name[1:-1]
@@ -4526,20 +4551,30 @@ def _host_finding(host: str, allowed: frozenset[str]) -> str | None:
                 name = name.split("%", 1)[0]
             if not name or name in allowed:
                 continue
-            if "\x00" in name:
-                return _UNREADABLE_HOST
             if name in _METADATA_HOSTNAMES:
                 return "cloud-metadata"
             if name == "localhost" or name.endswith(".localhost"):
                 return "loopback"
-            literal = _decode_literal_ip(name)
-            if literal is None or str(literal[0]) in allowed:
+            # (1.2.1) every reading a client may take: WHATWG's (`0x`) and the all-decimal
+            # one of a leading zero (`010.0.0.1`) beside inet_aton's
+            # each reading is judged unless the address itself is allowed; a bracketed host
+            # no reading parses is unreadable
+            literals = _literal_ips(name)
+            if not literals:
+                if form.strip().startswith("["):
+                    return _UNREADABLE_HOST
                 continue
-            if _CANONICAL_METADATA_IPS.intersection(metadata_ip_candidates(name)):
-                return "cloud-metadata"  # IPv4-mapped, 6to4 and Teredo forms included
-            blocked = _blocked_reason(literal[0])
-            if blocked is not None:
-                return _HOST_LABELS.get(blocked[0], "internal")
+            first_allowed = str(literals[0][0]) in allowed
+            if not first_allowed and _CANONICAL_METADATA_IPS.intersection(
+                _transition_candidates(name)
+            ):
+                return "cloud-metadata"  # IPv4-mapped, 6to4, Teredo and NAT64 forms included
+            for address, _encoding in literals:
+                if str(address) in allowed:
+                    continue
+                blocked = _blocked_reason(address)
+                if blocked is not None:
+                    return _HOST_LABELS.get(blocked[0], "internal")
     except (ValueError, UnicodeError):
         return _UNREADABLE_HOST
     return None
@@ -5641,6 +5676,12 @@ class _Walk:
     reset: set[str] = field(default_factory=set)
     #: A sourced file or an eval of a `$` may set any variable: none is sure (1.2.1).
     reset_all: bool = False
+    #: Whether a command's program is input xargs or find puts there (`xargs -I{} {} serve`,
+    #: a bare `env` xargs hands words), 1.2.1: the install checks cannot name it.
+    input_program: bool = False
+    #: With ``lenient_vars`` a ``NAME=value`` that changes the program is dropped, not
+    #: refused: ``airlock run`` lists installs that way, and its checks follow ``PATH``.
+    lenient_vars: bool = False
     sure: dict[str, dict[tuple[int, ...], tuple[int, ...]]] = field(default_factory=dict)
     line_count: int = 0
 
@@ -5668,7 +5709,9 @@ class _Walk:
         return False
 
     @classmethod
-    def of(cls, command: Any, *, decode: int = 0, stdin_fed: bool = False) -> _Walk:
+    def of(
+        cls, command: Any, *, decode: int = 0, stdin_fed: bool = False, lenient_vars: bool = False
+    ) -> _Walk:
         if isinstance(command, bytes):
             try:
                 command = command.decode("utf-8")
@@ -5676,6 +5719,7 @@ class _Walk:
                 raise _Unanalyzable("it is not UTF-8 text") from exc
         walk = cls(decode=decode)
         walk.stdin_fed = stdin_fed
+        walk.lenient_vars = lenient_vars
         if isinstance(command, str):
             segments = _segments(command, walk)
         elif isinstance(command, list | tuple) and all(isinstance(a, str) for a in command):
@@ -5735,7 +5779,7 @@ class _Walk:
             given = self.values.setdefault(name, [])
             if "" not in given:
                 given.append("")
-        argv = _command_words(argv, launched)
+        argv = _command_words(argv, launched, lenient=self.lenient_vars)
         if self.decode:
             argv = _without_prefixes(argv, launched)
         if self.decode in (_ALIAS_READING, _ALIAS_ZSH):
@@ -5780,6 +5824,8 @@ class _Walk:
             # Counted on the words as written: git's global options are not in `argv` now.
             sliced = first is not None and len(first) < len(raw) and raw[-len(first) :] == first
             self.own.append(len(raw) - len(first) if sliced and first is not None else len(raw))
+            if (marker and marker in argv[0]) or (fed and wrapper is not None and not inner):
+                self.input_program = True
             if not inner:
                 _refuse_shell_text(argv)
                 if marker and _hands_words_to_a_shell(argv) and _marker_in_text(argv, marker):
@@ -6052,7 +6098,9 @@ def _has_alias(walk: _Walk) -> bool:
     return any(_lexical_program(word) for argv in walk.raw for word in argv)
 
 
-def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
+def _innermost_argvs(
+    command: str | list[str], *, strict: bool = False, lenient_vars: bool = False
+) -> list[tuple[list[str], bool]]:
     """The innermost commands a shell line (or one argv) runs, as :class:`ShellCommandPolicy`
     reads it: split with its scanner and followed through the wrappers it follows (``env``,
     ``sudo``, ``timeout``, ``sh -c``, ``xargs``, ``python -m`` ...).
@@ -6063,16 +6111,26 @@ def _innermost_argvs(command: str | list[str]) -> list[tuple[list[str], bool]]:
 
     Raises:
         _Unanalyzable: What the policy itself refuses as unanalyzable: a substitution, an
-            unclosed quote, a shell reading its program from stdin, inline code, an option
-            a wrapper's parser does not know.
+            unclosed quote, a shell reading its program from stdin, inline code
+            (:class:`_InlineCode`), an option a wrapper's parser does not know; and with
+            ``strict`` (1.2.1) a further reading that fails or runs past the budget, as in
+            ``decide``.
     """
-    walk = _Walk.of(command)
+    walk = _Walk.of(command, lenient_vars=lenient_vars)
+    if strict and walk.input_program:
+        raise _Unanalyzable("it runs a program its input names")
     leaves = list(zip(walk.leaves, walk.fed, strict=True))
     # Since 1.2.0 also as bash reads `$'...'` words (`$'npm' install x`) and the commands su
     # and runuser run; best effort, so those readings never refuse what the first admits.
+    # The install checks pass `strict` (1.2.1): there a reading that fails, or the budget
+    # running out, left leaves unread, and the check saw the line fetch less than it runs.
     try:
-        extra = _further_leaves(command, walk, 0, _budget(command))
+        extra = _further_leaves(
+            command, walk, 0, _budget(command), strict=strict, lenient_vars=lenient_vars
+        )
     except _Unanalyzable:
+        if strict:
+            raise
         extra = []
     seen = {(tuple(leaf), fed) for leaf, fed in leaves}
     for leaf, fed in extra:
@@ -6088,33 +6146,42 @@ def _further_leaves(
     depth: int,
     budget: list[int],
     *,
+    strict: bool = False,
     fed: bool = False,
+    lenient_vars: bool = False,
 ) -> list[tuple[list[str], bool]]:
-    """The leaves of the readings :meth:`ShellCommandPolicy.decide` adds (1.2.0); ``fed``
-    is what :meth:`ShellCommandPolicy._decide` passes on (1.2.1)."""
+    """The leaves of the readings :meth:`ShellCommandPolicy.decide` adds (1.2.0); with
+    ``strict`` (1.2.1) a reading that fails, or the budget, raises instead of being left
+    out, and ``fed`` is what :meth:`ShellCommandPolicy._decide` passes on."""
     readings = [walk]
     found: list[tuple[list[str], bool]] = []
     modes = _further_readings(walk)
     for mode in modes:
         try:
-            meant = _Walk.of(command, decode=mode, stdin_fed=fed)
+            meant = _Walk.of(command, decode=mode, stdin_fed=fed, lenient_vars=lenient_vars)
         except _Unanalyzable:
+            if strict:
+                raise
             continue
         readings.append(meant)
         if meant.zsh_differs and 2 not in modes:
             modes.append(2)
         _schedule_alias(modes, mode, meant)
         found += zip(meant.leaves, meant.fed, strict=True)
-    if depth >= _MAX_DEPTH:
+    if depth >= _MAX_DEPTH and not strict:
         return found
-    for inner in _su_commands(readings, skip_unreadable=True):
+    for inner in _su_commands(readings, skip_unreadable=not strict):
         _charge(budget, inner)
-        if min(budget) < 0:
+        if depth >= _MAX_DEPTH or min(budget) < 0:
+            if strict:
+                raise _Unanalyzable("it nests too many commands to check")
             break  # best effort: what was read so far stands
         inner_fed = any(reading.stdin_fed for reading in readings)
         try:
-            inner_walk = _Walk.of(inner, stdin_fed=inner_fed)
+            inner_walk = _Walk.of(inner, stdin_fed=inner_fed, lenient_vars=lenient_vars)
         except _Unanalyzable:
+            if strict:
+                raise
             continue
         found += zip(inner_walk.leaves, inner_walk.fed, strict=True)
         found += _further_leaves(
@@ -6122,6 +6189,8 @@ def _further_leaves(
             inner_walk,
             depth + 1,
             budget,
+            strict=strict,
             fed=inner_fed,
+            lenient_vars=lenient_vars,
         )
     return found

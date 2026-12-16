@@ -81,7 +81,8 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   shell line `find -exec` or `xargs -I` fills in, refused; `su`, `runuser`, `newgrp` and
   `sg` opening a shell on a line with a pipe or input redirection, refused; and a line's
   value counts only after a plain assignment earlier in the same shell (a prefix
-  `NAME=value cmd` sets only the command's environment).
+  `NAME=value cmd` sets only the command's environment). The install checks read a line
+  strictly, and `airlock run` refuses a server command it cannot follow.
 
 Accepted false positives and stated limits:
 
@@ -236,6 +237,14 @@ out: they reach internal addresses as routine work.
   flags misses both.
 - Side effect: `NetworkPolicy(block_private_ips=True)` refuses 100.64.0.0/10, the range
   Tailscale uses. A tailnet host needs `allowed_private_ips`.
+- Deny checks read more forms of an address than allowlists do. The IPv4 a NAT64 or SIIT
+  address carries (`safe_types._transition_candidates`) and a leading-zero part read as
+  decimal (`_url_host.decimal_ipv4`: macOS's resolver and Java's `InetAddress` read
+  `010.0.0.1` as 10.0.0.1) are refusal readings only. `metadata_ip_candidates` stays
+  without them, because the airgap's `allowed_private_ips` expands it: putting NAT64 there
+  once let an allowed NAT64 entry exempt the plain metadata address. A resolver's answer
+  counts only as a canonical address (`safe_types._answer_address`); an odd one is refused,
+  never read the way `inet_aton` reads it (`8.8.8.8 127.0.0.1` is 8.8.8.8 to it).
 - Four predicates must agree, so a new range goes into each: `network._is_private_ip`,
   `ssrf_egress_guard._blocked_reason`, `safe_types._resolved_ip_is_internal` and the LAN
   guard's `_is_lan_bound`. Never into `network.is_blocked_ipv6_range`, whose range count a

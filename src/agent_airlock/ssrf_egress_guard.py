@@ -71,6 +71,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from ._log import structlog
+from ._url_host import decimal_ipv4, host_spellings, whatwg_ipv4
 from .exceptions import AirlockError
 from .network import (
     _normalized_schemes,
@@ -214,6 +215,30 @@ def _classify_ipv4_encoding(host: str) -> str:
     return "alt_ipv4"
 
 
+def _literal_ips(host: str) -> list[tuple[_IPv4 | _IPv6, str]]:
+    """Every address a client may read the literal ``host`` as (1.2.1): the one
+    :func:`_decode_literal_ip` gives, and the WHATWG reading (``0x`` is 0.0.0.0, which
+    ``inet_aton`` refuses) and the all-decimal one of a part with a leading zero
+    (``010.0.0.1`` is 10.0.0.1 to Java's ``InetAddress``) where they differ, each of every
+    spelling a client folds the host to (``%30x7f.1``, fullwidth digits, ``。``). Empty for a
+    name."""
+    found: list[tuple[_IPv4 | _IPv6, str]] = []
+    literal = _decode_literal_ip(host)
+    if literal is not None:
+        found.append(literal)
+    stripped = host.strip().strip("[]")
+    for spelling in sorted({stripped, *host_spellings(stripped)}):
+        for reading, label in (
+            (whatwg_ipv4(spelling), "whatwg_ipv4"),
+            (decimal_ipv4(spelling), "leading_zero_decimal"),
+        ):
+            if reading is not None and all(
+                int(ip) != reading or ip.version != 4 for ip, _ in found
+            ):
+                found.append((ipaddress.IPv4Address(reading), label))
+    return found
+
+
 def _decode_literal_ip(host: str) -> tuple[_IPv4 | _IPv6, str] | None:
     """Decode ``host`` to a canonical IP + encoding label, or ``None`` if it is a name.
 
@@ -229,7 +254,7 @@ def _decode_literal_ip(host: str) -> tuple[_IPv4 | _IPv6, str] | None:
     # Alternate IPv4 encodings: inet_aton mirrors what curl / the kernel do.
     try:
         packed = socket.inet_aton(stripped)
-    except OSError:
+    except (OSError, ValueError, UnicodeError):  # (1.2.1) a NUL or lone surrogate raised
         return None
     return ipaddress.IPv4Address(packed), _classify_ipv4_encoding(stripped)
 
@@ -423,7 +448,30 @@ class SSRFEgressGuard:
                 checked_ips=(str(literal_ip[0]),),
             )
 
+        if "\x00" in host or any("\ud800" <= char <= "\udfff" for char in host):
+            # (1.2.1) a NUL or lone surrogate made the readings below raise
+            return SSRFEgressDecision(
+                allowed=False,
+                verdict=SSRFEgressVerdict.DENY_MALFORMED_AUTHORITY,
+                host=None,
+                explain=[
+                    "rule=deny_malformed_authority: a NUL or lone surrogate in the host",
+                    "target=<unreadable>",
+                    "encoding=n/a",
+                ],
+                fix_hints=self._hints("Use a well-formed host."),
+            )
         literal = _decode_literal_ip(host)
+        # (1.2.1) another client's reading of the literal only ever refuses: an internal
+        # one denies (`0x`, which inet_aton reads as no address; `010.0.0.1`, 10.0.0.1 to
+        # Java's InetAddress), and the decision is still inet_aton's, or the lookup's for a host
+        # it reads as a name
+        for ip, encoding in _literal_ips(host):
+            if (literal is not None and ip == literal[0]) or str(ip) in self._allow_hosts:
+                continue  # inet_aton's reading is decided below; an allowed address passes
+            blocked = _blocked_reason(ip)
+            if blocked is not None:
+                return self._deny(host, ip, encoding, *blocked)
         if literal is not None:
             ip, encoding = literal
             return self._decide_ip(host, ip, encoding)

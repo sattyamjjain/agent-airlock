@@ -49,7 +49,7 @@ from pydantic import AfterValidator
 
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
-from ._url_host import host_spellings, unreadable_spellings, whatwg_ipv4
+from ._url_host import decimal_ipv4, host_spellings, unreadable_spellings, whatwg_ipv4
 from .filesystem import _fold_trailing_dots
 
 logger = structlog.get_logger("agent-airlock.safe_types")
@@ -337,7 +337,7 @@ def _decode_int_encoded_ipv4(host: str) -> ipaddress.IPv4Address | None:
     """
     try:
         return ipaddress.IPv4Address(socket.inet_aton(host))
-    except (OSError, ipaddress.AddressValueError):
+    except (OSError, ValueError, UnicodeError):  # (1.2.1) a NUL or lone surrogate raised
         return None
 
 
@@ -369,6 +369,74 @@ def _is_ipv6_site_local(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     return isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local
 
 
+#: NAT64's well-known prefix (RFC 6052): its low 32 bits are the IPv4 address it reaches.
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+#: The shared address space (RFC 6598, carrier-grade NAT); ``network`` keeps its own copy,
+#: since it imports this module.
+_SHARED_ADDRESS_SPACE = ipaddress.IPv4Network("100.64.0.0/10")
+
+
+def _check_answers(hostname: str, value: str, resolved: object) -> list[str]:
+    """The resolver's answers for ``hostname``, each read by :func:`_resolved_answer_reason`;
+    raises ``SafeURLValidationError`` for an internal or unreadable one, and (1.2.1) for no
+    answer or an answer that is not a list: nothing would have been checked."""
+    answers = list(resolved) if isinstance(resolved, list | tuple) else None
+    if not answers:
+        raise SafeURLValidationError(
+            f"Host {hostname!r} resolved to no address for the DNS-rebinding check",
+            url=value,
+            reason="dns_rebinding",
+        )
+    for addr in answers:
+        blocked = _resolved_answer_reason(addr)
+        if blocked is not None:
+            raise SafeURLValidationError(
+                f"Host {hostname!r} resolves to internal IP {addr} ({blocked}) "
+                "— blocked post-resolution (DNS rebinding)",
+                url=value,
+                reason="dns_rebinding",
+            )
+    return answers
+
+
+def _answer_address(addr: object) -> str | None:
+    """A resolver answer as the canonical address text a client connects to, its IPv6
+    zone dropped, or None for an answer that is not one (1.2.1): not a string, a NUL,
+    ``010.0.0.1``, ``127.1``, trailing text (``8.8.8.8 127.0.0.1``, which ``inet_aton``
+    reads as 8.8.8.8) or an IPv4 address with a zone. Shared by the deny checks that read
+    a resolver's answers (``network._check_resolved``, the CIMD guard)."""
+    if not isinstance(addr, str) or "\x00" in addr:
+        return None
+    address, zone, _ = addr.strip().strip("[]").partition("%")
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    if zone and parsed.version == 4:
+        return None  # an IPv4 address has no zone
+    return str(parsed)
+
+
+def _resolved_answer_reason(addr: object) -> str | None:
+    """:func:`_resolved_ip_is_internal` for one resolver answer, and (1.2.1) a reason for an
+    answer it cannot read as a canonical address (not a string, ``0177.0.0.1``, ``127.1``):
+    a custom resolver's odd answer is refused, never passed unread."""
+    if not isinstance(addr, str) or "\x00" in addr:
+        return "unreadable answer"
+    text = addr.strip().strip("[]")
+    address, zone, _ = text.partition("%")
+    blocked = _resolved_ip_is_internal(address)  # the zone stripped: `127.0.0.1%lo0`
+    if blocked is not None:
+        return blocked
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return "unreadable answer"
+    if zone and parsed.version == 4:
+        return "unreadable answer"  # an IPv4 address has no zone
+    return None
+
+
 def _resolved_ip_is_internal(addr: str) -> str | None:
     """Return a reason string if ``addr`` is an internal IP, else ``None``.
 
@@ -377,7 +445,7 @@ def _resolved_ip_is_internal(addr: str) -> str | None:
     ULA (fc00::/7 — flagged by ``ipaddress.is_private``), and the cloud-metadata IP set
     (incl. its IPv6-transition encodings via :func:`metadata_ip_candidates`).
     """
-    if _CANONICAL_METADATA_IPS.intersection(metadata_ip_candidates(addr)):
+    if _CANONICAL_METADATA_IPS.intersection(_transition_candidates(addr)):
         return "cloud metadata"
     try:
         ip = ipaddress.ip_address(addr.strip().strip("[]"))
@@ -393,6 +461,20 @@ def _resolved_ip_is_internal(addr: str) -> str | None:
         return "private"
     if ip.is_unspecified:
         return "unspecified"
+    if ip.is_multicast or (isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE):
+        return "private"  # (1.2.1) as network._is_private_ip and SSRFEgressGuard count them
+    # (1.2.1) the IPv4 address an IPv6-transition form carries: a DNS64 answer
+    # (64:ff9b::7f00:1) reaches 127.0.0.1 through the gateway
+    for embedded in _transition_candidates(str(ip)):
+        if isinstance(embedded, ipaddress.IPv4Address) and embedded != ip:
+            if embedded.is_loopback:
+                return "loopback"
+            if embedded.is_link_local:
+                return "link-local"
+            if embedded.is_private or embedded.is_multicast or embedded in _SHARED_ADDRESS_SPACE:
+                return "private"
+            if embedded.is_unspecified:
+                return "unspecified"
     return None
 
 
@@ -477,32 +559,85 @@ def _names_host(
     return not unreadable_spellings(names) and bool(addresses & _ip_candidates(names))
 
 
+#: RFC 6052's layouts of an IPv4 address in an IPv6 prefix of each length: the bit ranges
+#: (from the top) its four octets sit in, the "u" octet (bits 64-71) skipped.
+_RFC6052_LAYOUTS = (
+    ((32, 64),),
+    ((40, 64), (72, 80)),
+    ((48, 64), (72, 88)),
+    ((56, 64), (72, 96)),
+    ((72, 104),),
+    ((96, 128),),
+)
+#: NAT64's local-use prefix (RFC 8215), which a network may use at any of those lengths.
+_NAT64_LOCAL_USE = ipaddress.IPv6Network("64:ff9b:1::/48")
+#: SIIT's IPv4-translated addresses (RFC 7915 / 2765): ``::ffff:0:a.b.c.d``.
+_SIIT_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
+
+
+def _embedded_ipv4(value: int, layout: tuple[tuple[int, int], ...]) -> ipaddress.IPv4Address:
+    """The IPv4 address the bit ranges ``layout`` give of a 128-bit ``value``."""
+    address = 0
+    for start, end in layout:
+        width = end - start
+        address = (address << width) | ((value >> (128 - end)) & ((1 << width) - 1))
+    return ipaddress.IPv4Address(address)
+
+
+def _transition_candidates(host: str) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """:func:`metadata_ip_candidates`, and (1.2.1, for deny checks only) the IPv4 address a
+    NAT64 or SIIT address carries: NAT64's well-known prefix (``64:ff9b::/96``), its
+    local-use prefix (``64:ff9b:1::/48``) in each RFC 6052 layout, and SIIT's
+    ``::ffff:0:a.b.c.d``. Never used to widen an allowlist: ``metadata_ip_candidates``
+    itself, which the airgap's ``allowed_private_ips`` expands, reads none of them."""
+    candidates = metadata_ip_candidates(host)
+    for candidate in list(candidates):
+        if not isinstance(candidate, ipaddress.IPv6Address):
+            continue
+        value = int(candidate)
+        if candidate in _NAT64_WELL_KNOWN or candidate in _SIIT_TRANSLATED:
+            candidates.add(ipaddress.IPv4Address(value & 0xFFFFFFFF))
+        elif candidate in _NAT64_LOCAL_USE:
+            candidates |= {_embedded_ipv4(value, layout) for layout in _RFC6052_LAYOUTS[2:]}
+    return candidates
+
+
 def _ip_candidates(
     spellings: frozenset[str],
 ) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     """Every address any spelling of a host stands for: :func:`metadata_ip_candidates`
-    (``inet_aton``'s readings among them) and the WHATWG IPv4 parser's (``0x`` is 0.0.0.0).
-    For deny checks only; call it on spellings :func:`~._url_host.unreadable_spellings`
-    passed."""
+    (``inet_aton``'s readings among them), the WHATWG IPv4 parser's (``0x`` is 0.0.0.0) and,
+    since 1.2.1, the all-decimal reading of a part with a leading zero (``010.0.0.1`` is
+    10.0.0.1 to Java's ``InetAddress``, JDK 21 included). For deny checks only; call it on spellings
+    :func:`~._url_host.unreadable_spellings` passed."""
     candidates: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
     for spelling in spellings:
-        candidates |= metadata_ip_candidates(spelling)
-        address = whatwg_ipv4(spelling)
-        if address is not None:
-            candidates.add(ipaddress.IPv4Address(address))
+        candidates |= _transition_candidates(spelling)
+        for address in (whatwg_ipv4(spelling), decimal_ipv4(spelling)):
+            if address is not None:
+                candidates.add(ipaddress.IPv4Address(address))
     # A zone id (``fd00:ec2::254%eth0``) takes part in ``IPv6Address`` equality, so a scoped
     # metadata address never met the canonical one; a client connects to it all the same.
     for candidate in list(candidates):
         if isinstance(candidate, ipaddress.IPv6Address) and candidate.scope_id:
             unscoped = ipaddress.IPv6Address(int(candidate))
             candidates.add(unscoped)
-            candidates |= metadata_ip_candidates(str(unscoped))
+            candidates |= _transition_candidates(str(unscoped))
     return candidates
 
 
 def _is_internal_literal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    """``SafeURL``'s private test for an address the host names literally."""
-    return ip.is_private or ip.is_loopback or ip.is_link_local or _is_ipv6_site_local(ip)
+    """``SafeURL``'s private test for an address the host names literally. Since 1.2.1 it
+    also counts the shared address space ``100.64.0.0/10`` and multicast, as
+    ``network._is_private_ip`` and ``SSRFEgressGuard`` have since 0.10.36."""
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or _is_ipv6_site_local(ip)
+        or (isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE)
+    )
 
 
 class SafePathValidationError(ValueError):
@@ -932,15 +1067,7 @@ class SafeURLValidator:
                 url=value,
                 reason="dns_rebinding",
             ) from exc
-        for addr in resolved:
-            blocked = _resolved_ip_is_internal(addr)
-            if blocked is not None:
-                raise SafeURLValidationError(
-                    f"Host {hostname!r} resolves to internal IP {addr} ({blocked}) "
-                    "— blocked post-resolution (DNS rebinding)",
-                    url=value,
-                    reason="dns_rebinding",
-                )
+        _check_answers(hostname, value, resolved)
 
     def resolve_and_pin(self, value: str) -> tuple[str, list[str]]:
         """Validate ``value`` and return ``(url, pinned_ips)`` for a TOCTOU-safe connect.
@@ -966,15 +1093,9 @@ class SafeURLValidator:
                 url=value,
                 reason="dns_rebinding",
             ) from exc
-        for addr in pinned:
-            blocked = _resolved_ip_is_internal(addr)
-            if blocked is not None:
-                raise SafeURLValidationError(
-                    f"Host {hostname!r} resolves to internal IP {addr} ({blocked})",
-                    url=value,
-                    reason="dns_rebinding",
-                )
-        return validated, pinned
+        # (1.2.1) the answers the caller connects to meet the rebinding check's rules: an
+        # empty or unreadable answer (`127.1`, `010.0.0.1`) is refused, never pinned
+        return validated, _check_answers(hostname, value, pinned)
 
 
 # Pre-configured validators

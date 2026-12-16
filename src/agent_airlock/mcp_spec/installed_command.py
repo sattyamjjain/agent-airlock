@@ -478,6 +478,21 @@ _STDBUF_OPTIONS = _Options(
 )
 _NOHUP_OPTIONS = _Options(valued=frozenset(), flags=frozenset())
 
+#: The wrappers this walk follows itself, carrying what they change (``PATH``, the
+#: directory, a reset environment) to the command they run.
+_WRAPPER_OPTIONS: dict[str, _Options] = {
+    "env": _ENV_OPTIONS,
+    "sudo": _SUDO_OPTIONS,
+    "doas": _DOAS_OPTIONS,
+    "timeout": _TIMEOUT_OPTIONS,
+    "gtimeout": _TIMEOUT_OPTIONS,
+    "nice": _NICE_OPTIONS,
+    "nohup": _NOHUP_OPTIONS,
+    "setsid": _SETSID_OPTIONS,
+    "stdbuf": _STDBUF_OPTIONS,
+}
+_KNOWN_WRAPPERS = frozenset(_WRAPPER_OPTIONS)
+
 
 @dataclass(frozen=True)
 class InstalledOwner:
@@ -664,6 +679,44 @@ class _Reader:
             self._lists[path] = _read(path)
         return self._lists[path]
 
+    def _within(self, argv: list[str], context: _Context) -> None:
+        """The programs a leaf runs past wrappers this walk does not know (``time``,
+        ``xargs``, a shell's line), judged with the ``PATH`` and directory the walk to the
+        leaf gave (1.2.1: ``env PATH=... time zotero-mcp`` judged only ``time``)."""
+        from ..shell_command_policy import (
+            _InlineCode,
+            _innermost_argvs,
+            _Interpreter,
+            _program,
+            _Unanalyzable,
+            _wrapper,
+        )
+
+        # (1.2.1) a wrapper this walk knows, behind one it does not (`time env -C DIR
+        # ./server`, `nice time env PATH=...`): walked from there, so its directory and PATH
+        # apply to what it runs
+        for position in range(1, len(argv)):
+            if _program_name(argv[position]) in _KNOWN_WRAPPERS:
+                self._unwrapped(argv[position:], context)
+                break
+        try:
+            leaves = [list(leaf) for leaf, _fed in _innermost_argvs(argv, strict=True)]
+        except _InlineCode:
+            if not isinstance(_wrapper(_program(argv[0])), _Interpreter):
+                self._unread(argv, "inline code inside a line")
+            return
+        except _Unanalyzable as why:
+            self._unread(argv, f"a line the check cannot follow: {why}")
+            return
+        for leaf in leaves:
+            if leaf and leaf != argv and not _PYTHON.fullmatch(_program_name(leaf[0])):
+                self._leaf(leaf, context)
+
+    def _unread(self, argv: list[str], why: str) -> None:
+        """An owner with no version, for a command whose programs the check cannot list
+        (1.2.1): unread is never no owner."""
+        self.unknown(argv[0], why)
+
     def unknown(self, path: str, why: str, kind: str = "pypi") -> None:
         logger.warning("installed_owner_unknown_version", path=path, reason=why)
         self.found.append(InstalledOwner(kind=kind, name="", version="", path=path, how=why))
@@ -676,11 +729,28 @@ class _Reader:
         self._unwrapped(argv, context)
         # The shared wrapper walk also sees shells and xargs; it raises on what changes PATH,
         # which the walk above has read.
-        from ..shell_command_policy import _innermost_argvs, _Unanalyzable
+        from ..shell_command_policy import (
+            _InlineCode,
+            _innermost_argvs,
+            _Interpreter,
+            _program,
+            _SetsVariable,
+            _Unanalyzable,
+            _wrapper,
+        )
 
         try:
-            leaves = [list(leaf) for leaf, _fed in _innermost_argvs(argv)]
-        except _Unanalyzable:
+            leaves = [list(leaf) for leaf, _fed in _innermost_argvs(argv, strict=True)]
+        except _SetsVariable:
+            return  # `env PATH=...`: the walk above follows it with that PATH
+        except _InlineCode:
+            if isinstance(_wrapper(_program(argv[0])), _Interpreter):
+                return  # inline code: the interpreter, judged above, is what runs
+            self._unread(argv, "inline code inside a line")
+            return
+        except _Unanalyzable as why:
+            # (1.2.1) until then nothing: a program the line runs went unjudged
+            self._unread(argv, f"a line the check cannot follow: {why}")
             return
         for leaf in leaves:
             if leaf and leaf != argv and not _PYTHON.fullmatch(_program_name(leaf[0])):
@@ -690,19 +760,10 @@ class _Reader:
         """Walk the wrappers that change what the command finds, then judge the command."""
         while argv:
             name = _program_name(argv[0])
-            table = {
-                "env": _ENV_OPTIONS,
-                "sudo": _SUDO_OPTIONS,
-                "doas": _DOAS_OPTIONS,
-                "timeout": _TIMEOUT_OPTIONS,
-                "gtimeout": _TIMEOUT_OPTIONS,
-                "nice": _NICE_OPTIONS,
-                "nohup": _NOHUP_OPTIONS,
-                "setsid": _SETSID_OPTIONS,
-                "stdbuf": _STDBUF_OPTIONS,
-            }.get(name)
+            table = _WRAPPER_OPTIONS.get(name)
             if table is None:
                 self._leaf(argv, context)
+                self._within(argv, context)
                 return
             rest = argv[1:]
             if name == "nice" and rest and re.fullmatch(r"-\d+", rest[0]):

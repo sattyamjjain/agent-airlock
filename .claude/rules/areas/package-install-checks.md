@@ -19,5 +19,6 @@ paths:
 - Only exact-version registry answers are cached; one OSV request per version serves malware and advisories.
 - Never hand-edit a `malware_blast_*.json`; refresh with the script in its own PR, keep older files, never delete one a test loads by name. The stale-snapshot warning (over 30 days, lookup off or failed) is a once-per-process log line, never a `RuntimeWarning` or a refusal, and its log call may not raise.
 - `airlock run`'s installed-command check is malware only (no release age); anything unread is an owner with an empty version, never "no owner".
+- `airlock run` refuses a server command the shell walk cannot follow once the checks it can run admit it; only top-level inline code, an empty command and an `env` / `sudo` prefix setting just `PATH`, `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` (what the installed check follows) keep their reading. Install readers call `_innermost_argvs(strict=True)`, which also refuses a program xargs or find names from input.
 - Never put a real embedded token in a fixture; refusal text redacts user information.
 Full context: kb/areas/package-install-checks.md
