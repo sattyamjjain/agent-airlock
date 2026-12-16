@@ -87,9 +87,37 @@ def argument_roles(**roles: ArgumentRole) -> Callable[[_F], _F]:
     def decorate(func: _F) -> _F:
         _names_parameters(func, checked)
         setattr(func, ROLES_ATTRIBUTE, {**roles_of(func), **checked})
+        # (1.3.0) a decorator between this one and ``@Airlock`` that copies the wrapper's
+        # attributes (``functools.wraps``) copies its mark: the roles go on the ``@Airlock``
+        # wrapper too, which reads them per call, as ``@requires`` does
+        for marked in _airlock_wrappers_beneath(func):
+            setattr(marked, ROLES_ATTRIBUTE, {**roles_of(marked), **checked})
         return func
 
     return decorate
+
+
+def _airlock_wrappers_beneath(func: Any) -> list[Any]:
+    """The ``@Airlock`` wrappers under ``func``, ``func`` itself excepted, found as
+    ``capabilities._airlock_wrappers_beneath`` finds them: down the ``__wrapped__`` chain
+    and through any ``__airlock_wrapper__`` mark a decorator copied (1.3.0)."""
+    found: list[Any] = []
+    seen: set[int] = set()
+    current: Any = func
+    for _ in range(64):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        marked: Any = getattr(current, "__airlock_wrapper__", None)
+        if (
+            marked is not None
+            and marked is not func
+            and getattr(marked, "__airlock_wrapper__", None) is marked
+            and all(marked is not other for other in found)
+        ):
+            found.append(marked)
+        current = getattr(current, "__wrapped__", None)
+    return found
 
 
 def _names_parameters(func: Any, roles: Mapping[str, str]) -> None:
@@ -113,6 +141,25 @@ def _names_parameters(func: Any, roles: Mapping[str, str]) -> None:
             UserWarning,
             stacklevel=3,
         )
+
+
+def merge_roles(*layers: Mapping[str, str]) -> dict[str, str]:
+    """Role maps merged, a later one winning, except that a ``path_segment`` role in any
+    of them stands (1.3.0): it only adds a check, so another layer's role cannot drop it.
+
+    Args:
+        layers: Role maps, innermost first.
+
+    Returns:
+        One role map.
+    """
+    merged: dict[str, str] = {}
+    held: set[str] = set()
+    for layer in layers:
+        merged.update(layer)
+        held |= {name for name, role in layer.items() if role == "path_segment"}
+    merged.update(dict.fromkeys(held, "path_segment"))
+    return merged
 
 
 def roles_of(func: Any) -> dict[str, str]:

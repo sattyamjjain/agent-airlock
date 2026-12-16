@@ -42,25 +42,36 @@ back as `path_segment_escape`, naming the argument and the kind of problem, neve
 value. A list or tuple has each item read; any other value, and a non-string item, is
 refused. A `..` before a `;` counts as `..` (Tomcat and Jetty drop the `;` path
 parameter), and a value still percent-encoded after the rounds the check decodes is
-refused rather than read short. IIS's `%uXXXX` escapes, overlong UTF-8 dots and slashes,
-Windows' best-fit separators (`¥`, `₩`, `∕`) and a dot segment padded with spaces count
-too. A non-string value is refused, an integer ID and an explicit `null` included, so give
-the role to string arguments; an empty list passes. `airlock red-team` attacks a string
-argument named `id` or ending in `_id`, `_key` or `_slug` this way (beside the attacks its
-name already draws; credential names such as `api_key` aside), and a gap there suggests
-the role.
+refused rather than read short. IIS's `%uXXXX` escapes (either case), overlong UTF-8 dots
+and slashes (two to six bytes), Windows' best-fit separators (`¥`, `₩`, `∕`, `⁄`) and a dot
+segment padded with spaces count too, so a free-text value such as `Price ¥100` is refused:
+give the role to IDs. A non-string value is refused, an integer ID and an explicit `null`
+included, so give the role to string arguments; an empty list passes. `airlock red-team`
+attacks a string argument named `id`, `ids` or `slug`, or ending in `_id`, `_ids`, `_key`,
+`_keys` or `_slug`, this way (beside the attacks its name already draws; credential names
+such as `api_key` or `ssh_key` aside), and a gap there suggests the role.
 
-Since 1.3.0 roles are read wherever they are declared: below `@Airlock`, above it, or under
-a decorator that sets `__wrapped__` without copying attributes. A role on a `**kwargs`
-parameter covers every argument it collects, as one on `*args` does. A role naming no
-parameter warns (`UserWarning`): it applies only where an adapter spreads the arguments
-into those names, as the Claude Agent SDK adapter does. The LangChain, PydanticAI, CrewAI,
-Claude Agent SDK, Google ADK and LangGraph adapters carry the tool function's roles onto
-the callable they guard. `FilesystemPolicy(bind_resolved_paths=True)` never rebinds a
-`path_segment` argument.
+Since 1.3.0 roles are read wherever they are declared, and again on every call: below
+`@Airlock`, above it, above a decorator that copies its attributes (`functools.wraps`) or
+above `MCPAirlock`, under a decorator that sets `__wrapped__` without copying attributes,
+or set on the function after decoration. When two layers give one argument different
+roles, the outer one wins, except that a `path_segment` role anywhere stands, since it
+only adds a check. A decorator that keeps neither `__wrapped__` nor the attributes hides
+the roles beneath it, as it hides `@requires`. A role on a `**kwargs` parameter covers
+every argument it collects, as one on `*args` does. A role naming no parameter warns
+(`UserWarning`): it applies only where an adapter spreads the arguments into those names,
+as the Claude Agent SDK adapter does. The LangChain, PydanticAI, CrewAI, Claude Agent SDK,
+Google ADK and LangGraph adapters carry the tool function's roles onto the callable they
+guard, and the Claude Agent SDK and LangGraph adapters also read `x-airlock-role` in the
+tool's own schema (`input_schema`, `tool_call_schema`), as a door does.
+`FilesystemPolicy(bind_resolved_paths=True)` never rebinds a `path_segment` argument,
+one a `**kwargs` role covers included.
 
 In a [door](../doors/index.md), the tool's JSON Schema declares the same roles with
-`x-airlock-role` on a property, the schema its `$ref` names, or its array `items` (1.3.0);
-a role declared anywhere else (a nested property, a union member) makes the schema
-unreadable, so the call is refused rather than checked without it. The built-in tools of each coding agent take theirs
+`x-airlock-role` on a property, the schema its `$ref` names, its array `items` or
+`prefixItems`, or its `anyOf` / `oneOf` / `allOf` members, such as an `Optional[str]`
+(1.3.0). A `path_segment` role anywhere else (a nested property, a property of an item, a
+`$defs` entry used there as well as at the top level) makes the schema unreadable, so the
+call is refused rather than checked without it; another role there is not read, as
+before. The built-in tools of each coding agent take theirs
 from a dated snapshot (`agent_airlock/data/host_tool_schemas_2026_12_06.json`).

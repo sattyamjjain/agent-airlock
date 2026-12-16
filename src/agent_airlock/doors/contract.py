@@ -519,13 +519,10 @@ class ToolContract:
         parameters: list[inspect.Parameter] = []
         others: dict[str, Any] = {}
         taken: set[str] = set()
-        read_roles: set[int] = set()  # the schema objects whose role was applied (1.3.0)
+        roles.update(_schema_roles(builder, schema))
         for key, sub in properties.items():
             key = str(key)
             annotation = builder.annotation(sub, key)
-            role = _property_role(builder, sub, key, read_roles)
-            if role is not None:
-                roles[key] = role
             extension = sub.get("x-airlock") if isinstance(sub, Mapping) else None
             if isinstance(extension, Mapping):
                 found = {k: extension[k] for k in _LIMIT_KEYS if k in extension}
@@ -546,7 +543,6 @@ class ToolContract:
                     default=inspect.Parameter.empty if key in required else ABSENT,
                 )
             )
-        _refuse_unread_roles(name, schema, read_roles)
         open_ended = schema.get("additionalProperties", False) is not False
         extras: type[BaseModel] | None = None
         if others or open_ended:
@@ -583,57 +579,85 @@ def _declared_role(schema: Any) -> str | None:
     return None
 
 
-def _followed(builder: _Builder, schema: Any, where: str) -> list[Any]:
-    """``schema`` and each schema its local ``$ref`` chain leads to, in order."""
-    chain = [schema]
-    seen: set[int] = set()
-    while isinstance(schema, Mapping) and "$ref" in schema and id(schema) not in seen:
-        seen.add(id(schema))
-        schema = builder.resolve(schema["$ref"], where)
-        chain.append(schema)
-    return chain
+#: (1.3.0) Where a schema holds the schema of the same value (its role is that value's),
+#: of another value (a nested property: a role there is read by no check), or of none.
+_SAME_VALUE = ("items", "prefixItems", "anyOf", "oneOf", "allOf")
+_OTHER_VALUE_MAPS = ("properties", "patternProperties", "dependentSchemas")
+_OTHER_VALUE = (
+    "additionalProperties",
+    "unevaluatedProperties",
+    "propertyNames",
+    "contains",
+    "additionalItems",
+    "unevaluatedItems",
+    "not",
+    "if",
+    "then",
+    "else",
+)
 
 
-def _property_role(builder: _Builder, sub: Any, key: str, read: set[int]) -> str | None:
-    """The role of a top-level property (1.3.0): declared on it, on the schema its ``$ref``
-    leads to, or on its array ``items`` (and theirs), the first found. Each schema whose role
-    is applied is recorded in ``read``."""
-    places = _followed(builder, sub, key)
-    for node in list(places):
-        if isinstance(node, Mapping) and "items" in node:
-            places += _followed(builder, node["items"], f"{key}.items")
-    role: str | None = None
-    for node in places:
-        declared = _declared_role(node)
-        if declared is None:
-            continue
-        read.add(id(node))
-        if role is None:
-            role = declared
-        elif declared != role:
-            raise ContractError(f"{builder.tool}: {key} gives two different roles")
-    return role
+def schema_roles(tool: str, schema: Mapping[str, Any]) -> dict[str, str]:
+    """The role each top-level property of a JSON Schema declares (``x-airlock-role``),
+    read as a door contract reads it (1.3.0, :func:`_schema_roles`): the adapters that
+    build a tool's signature from its schema (the Claude Agent SDK's ``input_schema``,
+    LangGraph's ``tool_call_schema``) apply these too.
+
+    Raises:
+        ContractError: A property is given two roles, a ``path_segment`` role sits where no
+            check reads it, or a ``$ref`` cannot be resolved.
+    """
+    return _schema_roles(_Builder(tool, schema, strict=False), schema)
 
 
-def _refuse_unread_roles(tool: str, schema: Any, read: set[int]) -> None:
-    """Refuse a role declared where no check reads it (1.3.0): a nested property, an item
-    of an item, a union member. Until then it was accepted as a known role and ignored."""
-    stack = [schema]
-    seen: set[int] = set()
+def _schema_roles(builder: _Builder, schema: Mapping[str, Any]) -> dict[str, str]:
+    """Each top-level property's role (1.3.0), read at every schema position the property's
+    value reaches: the property, the schema its ``$ref`` names, its ``items`` /
+    ``prefixItems`` and its ``anyOf`` / ``oneOf`` / ``allOf`` members, through further
+    ``$ref``s. A position is a node together with the property it belongs to, so a
+    ``$defs`` entry used at the top level and again in a nested property is read at both.
+    A ``path_segment`` role reached where no check reads it (a nested property, a property
+    of an item) is refused: it would let the value through unchecked. Any other role there
+    is left alone, as before 1.3.0; ``examples``, ``default``, ``const`` and ``enum`` are
+    values, never read for roles.
+
+    Raises:
+        ContractError: A property is given two different roles, or a ``path_segment`` role
+            sits where no check reads it.
+    """
+    roles: dict[str, str] = {}
+    seen: set[tuple[int, str | None]] = set()
+    stack: list[tuple[Any, str | None, str]] = []
+    properties = schema.get("properties", {})
+    if isinstance(properties, Mapping):
+        stack += [(sub, str(key), str(key)) for key, sub in properties.items()]
+    stack += [(schema.get(key), None, "(root)") for key in _OTHER_VALUE]
     while stack:
-        node = stack.pop()
-        if id(node) in seen:
+        node, owner, where = stack.pop()
+        if not isinstance(node, Mapping) or (id(node), owner) in seen:
             continue
-        seen.add(id(node))
-        if isinstance(node, Mapping):
-            if _declared_role(node) is not None and id(node) not in read:
-                raise ContractError(
-                    f"{tool}: a role is read only on a top-level property, the schema its "
-                    "$ref names or its array items; one declared deeper would not be applied"
-                )
-            stack.extend(node.values())
-        elif isinstance(node, list):
-            stack.extend(node)
+        seen.add((id(node), owner))
+        role = _declared_role(node)
+        if role is not None and owner is not None:
+            if roles.setdefault(owner, role) != role:
+                raise ContractError(f"{builder.tool}: {owner} gives two different roles")
+        elif role == "path_segment":
+            raise ContractError(
+                f"{builder.tool}: {where} has a path_segment role no check reads; a role is "
+                "read on a top-level property, its $ref, its items and its anyOf / oneOf / "
+                "allOf members"
+            )
+        if "$ref" in node:
+            stack.append((builder.resolve(node["$ref"], where), owner, where))
+        for key in _SAME_VALUE:
+            child = node.get(key)
+            stack += [(c, owner, where) for c in (child if isinstance(child, list) else [child])]
+        for key in _OTHER_VALUE_MAPS:
+            mapping = node.get(key)
+            if isinstance(mapping, Mapping):
+                stack += [(c, None, f"{where}.{k}") for k, c in mapping.items()]
+        stack += [(node.get(key), None, where) for key in _OTHER_VALUE]
+    return roles
 
 
 def _check_extension(tool: str, where: str, extension: Any, role: Any) -> None:

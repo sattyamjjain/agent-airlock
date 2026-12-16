@@ -89,9 +89,12 @@ them. This is the rule most past fail-opens broke.
 Steps 2.7, 2.74, 2.75, 2.76, 3 and 5 read argument values. Step 2.74 (1.3.0) reads only
 the arguments a tool marks `path_segment`, and binds the call's arguments by name whenever
 a tool declares one, so a positional ID is read with no other value gate on. A role must
-reach `@Airlock` wherever it was declared (above, below, under a `__wrapped__`-only
-decorator, on an adapter's proxy, through a door schema's `$ref` or `items`): two reviews
-found each of those dropping it silently, which for a role that refuses is a fail-open.
+reach `@Airlock` wherever it was declared (above, below, above a `functools.wraps`
+decorator or `MCPAirlock`, under a `__wrapped__`-only decorator, set after decoration, on
+an adapter's proxy or in the tool's own schema, through a door schema's `$ref`, `items` or
+union members): two review rounds found each of those dropping it silently, which for a
+role that refuses is a fail-open. So roles are read per call, and no other role can drop
+a `path_segment` one (`roles.merge_roles`).
 
 - They read every argument the call passes: positional ones by parameter name, down through
   containers (keys too) and into the tool author's own models and dataclasses. Until 0.10.24

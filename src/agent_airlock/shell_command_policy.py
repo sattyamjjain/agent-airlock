@@ -96,6 +96,7 @@ configuration sends it.
 
 from __future__ import annotations
 
+import bisect
 import fnmatch
 import itertools
 import posixpath
@@ -419,8 +420,6 @@ class _Line:
     tokens: list[tuple[str, bool]] = field(default_factory=list)  # (text, is_operator)
     expands: bool = False
     heredoc: bool = False
-    #: (1.3.0) a heredoc whose body follows (`<<`, `<<-`), not only a here-string (`<<<`)
-    real_heredoc: bool = False
     dollar: set[str] = field(default_factory=set)
     globbed: set[str] = field(default_factory=set)
     decoded: dict[str, str] = field(default_factory=dict)
@@ -569,11 +568,7 @@ class _Line:
             if any(marker in run for marker in _OPERATOR_MARKERS):
                 raise _Unanalyzable(_SUBSTITUTION)
             self.heredoc = self.heredoc or "<<" in run
-            operators = _split_operators(run)
-            self.real_heredoc = self.real_heredoc or any(
-                op.startswith("<<") and not op.startswith("<<<") for op in operators
-            )
-            self.tokens += [(operator, True) for operator in operators]
+            self.tokens += [(operator, True) for operator in _split_operators(run)]
             return end
         return index + 1
 
@@ -710,8 +705,9 @@ class _Segment(list[str]):
 
     at: tuple[int, ...] = ()
     plain: bool = False
-    #: (1.3.0) ``plain``, but a here-string alone does not end it: read only by
-    #: :meth:`_Walk.known_commands`, whose matches only add refusals
+    #: (1.3.0) ``plain``, but a heredoc in the line does not end it: read only by
+    #: :meth:`_Walk.known_argvs`, whose commands only add refusals (a heredoc body read as
+    #: commands can only add a value or a reset)
     loose: bool = False
     scope: tuple[int, ...] = ()
 
@@ -820,11 +816,7 @@ def _segments(
             and after not in ("|", "|&", "&")
         )
         segment.loose = (
-            outer_plain
-            and not scanned.real_heredoc
-            and not compound
-            and before in (None, ";")
-            and after not in ("|", "|&", "&")
+            outer_plain and not compound and before in (None, ";") and after not in ("|", "|&", "&")
         )
         compound = compound or _opens_compound(current)
         if walk is not None and "coproc" in current[: _keyword_end(current) + 1]:
@@ -3533,8 +3525,12 @@ _PROC_HOLDER = re.compile(
 #: ``${NAME...}`` and ``$NAME`` in a word; a ``${...}`` body's name, and the operators
 #: whose result is the variable's value or the word written after them (``${Q:-.env}``).
 _EXPANSION = re.compile(r"\$(?:\{([^{}]*)\}|([A-Za-z_]\w*))")
-#: How many forms of one program word :meth:`_Walk.known_commands` reads (1.3.0).
+#: How many forms of one program word :meth:`_Walk.known_argvs` reads (1.3.0).
 _MAX_KNOWN_FORMS = 64
+#: The operators of ``${NAME...}`` whose result is NAME's value or a word (1.3.0):
+#: ``-`` / ``:-`` / ``=`` / ``:=`` / ``?`` / ``:?`` give a set value (``:`` a non-empty
+#: one), ``+`` / ``:+`` the word. Anything else (``%``, ``#``, ``/``, ``:2``) computes.
+_GIVING = re.compile(r"(:?)([-=?+])(.*)", re.DOTALL)
 _BRACED = re.compile(r"([#!]?)([A-Za-z_]\w*)(.*)", re.DOTALL)
 _DEFAULTING = re.compile(r":?[-=+?]")
 #: How deep a value naming another variable is followed.
@@ -3622,13 +3618,17 @@ def _with_values(
     return list(dict.fromkeys(out))
 
 
-def _runs_before(place: tuple[int, ...] | None, at: tuple[int, ...]) -> bool:
-    """Whether a command at ``place`` runs before the one at ``at`` (1.3.0): unknown
-    places count as before; the command whose own text ``at`` sits in (a prefix of it,
-    eval's text) does not, since its words were expanded before it ran."""
-    if place is None:
-        return True
-    return place < at and at[: len(place)] != place
+def _a_place_between(
+    places: list[tuple[int, ...]], after: tuple[int, ...], before: tuple[int, ...]
+) -> bool:
+    """Whether a sorted ``places`` holds one after ``after`` and before ``before`` that is
+    not the command whose own text ``before`` sits in (a prefix of it), 1.3.0."""
+    index = bisect.bisect_right(places, after)
+    while index < len(places) and places[index] < before:
+        if before[: len(places[index])] != places[index]:
+            return True
+        index += 1
+    return False
 
 
 def _expansion_values(
@@ -5047,6 +5047,16 @@ class ShellCommandPolicy:
         try:
             walk = _Walk.of(command, stdin_fed=fed)
             decision = self._judge(walk, argument)
+            # (1.3.0) a `$` program word the line surely sets: what it runs is decided as a
+            # command of its own, with su, further readings and its own values, and the
+            # worse verdict stands, so it only adds refusals
+            for known in walk.known_argvs() if decision.verdict != "deny" else []:
+                _charge(budget, known)
+                if depth >= _MAX_DEPTH or min(budget) < 0:
+                    raise _Unanalyzable("it nests too many commands to check")
+                decision = _worse(decision, self._decide(known, argument, depth + 1, budget, fed))
+                if decision.verdict == "deny":
+                    break
             readings = [walk]
             modes = _further_readings(walk)
             for mode in modes:
@@ -5538,16 +5548,9 @@ class ShellCommandPolicy:
 
     @staticmethod
     def _first_match(rule: _Rule, walk: _Walk) -> str | None:
-        """The program of the first command in the line ``rule`` matches anywhere in, the
-        commands a ``$`` program word the line surely sets stands for included (1.3.0,
-        :meth:`_Walk.known_commands`)."""
+        """The program of the first command in the line ``rule`` matches anywhere in."""
         return next(
-            (
-                p
-                for c in (*walk.everything, *walk.known_commands())
-                if (p := rule.matched_program(c)) is not None
-            ),
-            None,
+            (p for c in walk.everything if (p := rule.matched_program(c)) is not None), None
         )
 
     def _redirect(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
@@ -5645,7 +5648,7 @@ class _Walk:
     the redirections that write, from the line and from the lines wrappers run."""
 
     everything: list[list[str]] = field(default_factory=list)
-    #: Beside ``everything`` (1.3.0): where each command sits, for :meth:`known_commands`.
+    #: Beside ``everything`` (1.3.0): where each command sits, for :meth:`known_argvs`.
     everything_at: list[tuple[int, ...] | None] = field(default_factory=list)
     leaves: list[list[str]] = field(default_factory=list)
     expands: bool = False
@@ -5720,102 +5723,155 @@ class _Walk:
     lenient_vars: bool = False
     sure: dict[str, dict[tuple[int, ...], tuple[int, ...]]] = field(default_factory=dict)
     line_count: int = 0
-    #: :meth:`known_commands`, worked out once the walk is done (1.3.0).
+    #: :meth:`known_argvs`, worked out once the walk is done (1.3.0).
     _known: list[list[str]] | None = field(default=None, repr=False)
-    #: (1.3.0, for :meth:`known_commands`) the earliest assignment of a name in a segment
-    #: plain but for a here-string, per scope, as ``sure`` holds the plain ones; and where
-    #: each command that may reset a value, or every value, sits
-    sure_loose: dict[str, dict[tuple[int, ...], tuple[int, ...]]] = field(default_factory=dict)
-    reset_at: dict[str, list[tuple[int, ...] | None]] = field(default_factory=dict)
-    reset_all_at: list[tuple[int, ...] | None] = field(default_factory=list)
+    #: (1.3.0, for :meth:`known_argvs`) where each name is assigned, and where a command
+    #: that may reset it or every name sits, per scope, in commands the shell surely runs
+    #: in the line's own shell (:attr:`_Segment.loose`): a subshell's, a background job's
+    #: or a function body's reset cannot touch the line's value
+    assign_places: dict[tuple[str, tuple[int, ...]], list[tuple[int, ...]]] = field(
+        default_factory=dict
+    )
+    reset_places: dict[tuple[str, tuple[int, ...]], list[tuple[int, ...]]] = field(
+        default_factory=dict
+    )
+    reset_all_places: dict[tuple[int, ...], list[tuple[int, ...]]] = field(default_factory=dict)
+    _places_sorted: bool = field(default=False, repr=False)
+    _name_lengths: list[int] | None = field(default=None, repr=False)
 
     def next_line(self) -> int:
         """A number for the next line the walk scans (1.2.1)."""
         self.line_count += 1
         return self.line_count
 
-    def known_commands(self) -> list[list[str]]:
-        """What each command whose program word is a ``$`` value the line surely gives runs,
-        with that word replaced by each value and the result walked as a command (1.3.0):
-        ``X=rm; $X -rf /tmp/x`` gives ``rm -rf /tmp/x``, and ``X=bash; $X -c 'rm ...'``
-        the line ``bash -c`` runs. A value with spaces is also read split, as an unquoted
-        word is. A value counts only after an assignment in a command the shell surely runs
-        before this one (:meth:`set_before`); otherwise ``default`` still decides. Deny and
-        ask rules read these beside :attr:`everything`; allow rules never do, so they only
-        add refusals. A substituted command the walk cannot follow raises, as one written
-        out would."""
+    def known_argvs(self) -> list[list[str]]:
+        """Each command whose program word is a ``$`` value the line surely gives, with that
+        word replaced by each value (1.3.0): ``X=rm; $X -rf /tmp/x`` gives
+        ``rm -rf /tmp/x``. A value with spaces is also read split, as an unquoted word is.
+        :meth:`ShellCommandPolicy._decide` decides each as a command of its own and keeps
+        the worse verdict, so they only add refusals; a value the line may not have set at
+        that command (:meth:`set_before`) gives none, and ``default`` still decides."""
         if self._known is not None:
             return self._known
         found: list[list[str]] = []
+        seen: set[tuple[str, ...]] = set()
         for argv, at in zip(self.everything, self.everything_at, strict=True):
             word = argv[0] if argv else ""
             if "$" not in word:
                 continue
             for form in self._known_forms(word, at):
-                for program in (form, *([form.split()] if len(form.split()) > 1 else [])):
-                    words = program if isinstance(program, list) else [program]
-                    found += _Walk.of([*words, *argv[1:]]).everything
+                split = form.split()
+                for words in ([form], split) if len(split) > 1 else ([form],):
+                    command = [*words, *argv[1:]]
+                    if tuple(command) not in seen:
+                        seen.add(tuple(command))
+                        found.append(command)
         self._known = found
         return found
 
+    def _usable(self, name: str) -> list[str] | None:
+        """The values the line gives ``name``, or None when there are more than the check
+        follows or one is itself a ``$`` or a substitution (``Y=$X``)."""
+        given = self.values.get(name, [])
+        if len(given) > _MAX_VARIANTS or any("$" in v or "`" in v for v in given):
+            return None
+        return given
+
     def _known_forms(self, word: str, at: tuple[int, ...] | None) -> list[str]:
-        """``word`` with each ``$NAME`` / ``${NAME}`` replaced by the values the line gives
-        it, when every one is :meth:`set_before` ``at``; [] when any is not, or the word
-        holds another expansion, a computed form or a value that is itself a ``$``. A bare
-        name reads the way :func:`_expansion_values` does: ``$Xm`` (``$X'm'``) is ``X``'s
-        value then ``m``."""
+        """``word`` with each ``$NAME`` / ``${NAME}`` (and ``${NAME-WORD}``,
+        ``${NAME:-WORD}``, ``${NAME?}``, ``${NAME:+WORD}`` and the like) replaced by what
+        the line surely gives it at ``at``; [] when an expansion has nothing sure, or the
+        word holds another one. A bare name reads as :func:`_expansion_values` does:
+        ``$Xm`` (``$X'm'``) may be ``X``'s value then ``m``, and each sure name that is a
+        prefix of it counts; an unsure one is skipped. At most :data:`_MAX_KNOWN_FORMS`."""
+        if self._name_lengths is None:
+            self._name_lengths = sorted({len(name) for name in self.values})
         choices: list[list[str]] = []
         position = 0
         for match in _EXPANSION.finditer(word):
             choices.append([word[position : match.start()]])
             braced, bare = match.group(1), match.group(2)
+            given: list[str] = []
             if bare is not None:
-                keys = [bare[:end] for end in range(1, len(bare) + 1) if bare[:end] in self.values]
-                tails = [bare[len(key) :] for key in keys]
+                for length in self._name_lengths:
+                    if length > len(bare):
+                        break
+                    key = bare[:length]
+                    usable = self._usable(key) if key in self.values else None
+                    if usable is not None and self.set_before(key, at):
+                        given += [value + bare[length:] for value in usable]
             else:
                 parsed = _BRACED.fullmatch(braced)
-                if parsed is None or parsed.group(1) or parsed.group(3):
-                    return []  # ${1}, ${#X}, ${X%y}, ${X:-y}: not read here
-                keys, tails = [parsed.group(2)], [""]
-            if not keys or any(not self.set_before(key, at) for key in keys):
-                return []
-            given = [
-                value + tail
-                for key, tail in zip(keys, tails, strict=True)
-                for value in self.values[key]
-            ]
-            if not given or any("$" in value or "`" in value for value in given):
+                if parsed is None or parsed.group(1):
+                    return []  # ${1}, ${#X}, ${!X}: not read here
+                name, rest = parsed.group(2), parsed.group(3)
+                usable = self._usable(name)
+                if usable is None or not self.set_before(name, at):
+                    return []
+                operator = _GIVING.fullmatch(rest) if rest else None
+                if rest and operator is None:
+                    return []  # ${X%y}, ${X/a/b}, ${X:2}: computed
+                colon, kind, other = operator.groups() if operator else ("", "", "")
+                if "$" in other or "`" in other:
+                    return []
+                if kind in ("", "-", "=", "?"):
+                    # the value; an empty one under `:-` / `:=` gives the word instead
+                    empty = colon and kind in ("-", "=") and "" in usable
+                    given = [*usable, *([other] if empty else [])]
+                else:  # `+`: the word, when the value is set (and, with `:`, not empty)
+                    given = [other] if not colon or any(usable) else []
+            if not given:
                 return []
             choices.append(given)
             position = match.end()
         choices.append([word[position:]])
         if any("$" in piece for literal in choices[::2] for piece in literal):
             return []
-        forms = [""]
-        for options in choices:
-            forms = [form + option for form in forms for option in options][:_MAX_KNOWN_FORMS]
+        forms = (
+            "".join(parts)
+            for parts in itertools.islice(itertools.product(*choices), _MAX_KNOWN_FORMS)
+        )
         return [form for form in forms if form and not _EXPANDING & set(form)]
+
+    def _sort_places(self) -> None:
+        if not self._places_sorted:
+            for places in (
+                *self.assign_places.values(),
+                *self.reset_places.values(),
+                *self.reset_all_places.values(),
+            ):
+                places.sort()
+            self._places_sorted = True
 
     def set_before(self, name: str, at: tuple[int, ...] | None) -> bool:
         """Whether ``$name`` at ``at`` surely holds a value the line gave it (1.3.0, for
-        :meth:`known_commands`): an assignment in a command the shell surely runs earlier in
-        a scope that reaches ``at`` (a here-string aside, :attr:`_Segment.loose`), and no
-        command before ``at`` that may reset it (``read``, ``unset``, a sourced file). Unlike
-        :meth:`sure_of`, a reset later in the line does not count: it runs after."""
+        :meth:`known_argvs`): its latest assignment before ``at`` in a scope that reaches
+        it, in a command the shell surely runs in the line's own shell (a heredoc aside,
+        :attr:`_Segment.loose`), with no such command between them that may reset it
+        (``read``, ``unset``, a sourced file, ``eval`` of a ``$``). A reset before that
+        assignment, or after ``at``, does not count, and neither does the command whose own
+        text ``at`` sits in (``eval $X``: its words are expanded before it runs)."""
         if at is None or name not in self.values:
             return False
-        if any(_runs_before(place, at) for place in self.reset_all_at):
+        self._sort_places()
+        scopes = [at[:length] for length in range(1, len(at) + 1)]
+        latest: tuple[int, ...] | None = None
+        for scope in scopes:
+            places = self.assign_places.get((name, scope))
+            if not places:
+                continue
+            index = bisect.bisect_left(places, at) - 1
+            while index >= 0 and at[: len(places[index])] == places[index]:
+                index -= 1
+            if index >= 0 and (latest is None or places[index] > latest):
+                latest = places[index]
+        if latest is None:
             return False
-        if any(_runs_before(place, at) for place in self.reset_at.get(name, ())):
-            return False
-        earliest = self.sure_loose.get(name)
-        if not earliest:
-            return False
-        for length in range(1, len(at) + 1):
-            given = earliest.get(at[:length])
-            if given is not None and given < at:
-                return True
-        return False
+        for scope in scopes:
+            for places in (self.reset_places.get((name, scope)), self.reset_all_places.get(scope)):
+                if places and _a_place_between(places, latest, at):
+                    return False
+        return True
 
     def sure_of(self, name: str, at: tuple[int, ...] | None) -> bool:
         """Whether ``$name`` at ``at`` surely has a value the line gives (1.2.1): one the
@@ -5886,9 +5942,7 @@ class _Walk:
                     earliest[scope] = at
         if loose and at is not None:
             for name in _sure_names(argv):
-                earliest = self.sure_loose.setdefault(name, {})
-                if scope not in earliest or at < earliest[scope]:
-                    earliest[scope] = at
+                self.assign_places.setdefault((name, scope), []).append(at)
         launched: list[Inner] = []  # what PAGER= and the like name, then what options run
         own_lines: list[Inner] = []  # (1.2.1) what the program itself runs, of `launched`
         self.assigned.update(_assigned_names(argv))
@@ -5907,10 +5961,12 @@ class _Walk:
         resets = _reset_variables(argv) | _expansion_assignments(argv)
         if _EVERY_VARIABLE in resets:
             self.reset_all = True
-            self.reset_all_at.append(at)
+            if loose and at is not None:
+                self.reset_all_places.setdefault(scope, []).append(at)
         self.reset |= resets
-        for name in unread | resets:
-            self.reset_at.setdefault(name, []).append(at)
+        if loose and at is not None:
+            for name in unread | resets:
+                self.reset_places.setdefault((name, scope), []).append(at)
         for name in _unset_names(argv):
             given = self.values.setdefault(name, [])
             if "" not in given:
@@ -5950,7 +6006,8 @@ class _Walk:
                 # (1.2.1) text that may set any variable: a sourced file, or eval of a
                 # value the shell expands (`eval "$G"`; eval's own quoted text is walked)
                 self.reset_all = True
-                self.reset_all_at.append(at)
+                if loose and at is not None:
+                    self.reset_all_places.setdefault(scope, []).append(at)
             new_reader = program in _NEW_READERS or other_shell
             self.writes += [_Write(option, target, program) for option, target in found.writes]
             self.everything.append(argv)

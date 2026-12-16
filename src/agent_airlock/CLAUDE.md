@@ -452,14 +452,22 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      its arguments (`bind_arguments`) even with no other value gate on, so a positional ID
      is read. A refusal is `path_segment_escape` (retryable; layer `2.74:path_segment`,
      shadowable), naming the argument and the kind of problem, never the value. Roles are
-     read from the `__wrapped__` chain at decoration (`_chain_roles`) and again per call
-     from the wrapper (`_call_roles`: `@argument_roles` above `@Airlock` sets them there
-     afterwards; until 1.3.0 both were dropped). A role on the `**kwargs` parameter covers
-     every bound name that is no parameter; step 3 never rebinds a `path_segment`
-     argument. Adapters copy `ROLES_ATTRIBUTE` onto their proxies (`_tool_proxy`,
-     `google_adk`, `langgraph._tool_roles`), and a door contract reads a role through
-     `$ref` and array `items` and refuses one declared anywhere else
-     (`_property_role`, `_refuse_unread_roles`)
+     read from the wrapper's whole `__wrapped__` chain per call (`_call_roles`, worked out
+     again only when `_role_snapshot` changes; `_chain_roles` merges with
+     `roles.merge_roles`: outer wins, a `path_segment` anywhere stands). `@argument_roles`
+     also sets its roles on every `@Airlock` wrapper whose `__airlock_wrapper__` mark it
+     finds beneath (`roles._airlock_wrappers_beneath`, as `@requires` does), and
+     `MCPAirlock` marks its wrapper with the `@Airlock` one beneath. A role on the
+     `**kwargs` parameter covers every bound name that is no parameter
+     (`_segment_arguments`, which step 3 reads too, so it never rebinds one). Adapters copy
+     `ROLES_ATTRIBUTE` onto their proxies (`_tool_proxy`, `google_adk`,
+     `langgraph._tool_roles`); the Claude SDK and LangGraph adapters also read the tool
+     schema's roles (`doors.contract.schema_roles`). A door contract reads roles with
+     `_schema_roles`: a walk of schema positions, each a node with the top-level property
+     it belongs to (`$ref`, `items` / `prefixItems` and `anyOf` / `oneOf` / `allOf` keep it;
+     nested properties and the like lose it), so a `path_segment` role reached where no
+     check reads it is refused even through a `$defs` entry also used at the top level;
+     another role there is ignored, and `examples` / `default` / `enum` are never read
    - 2.75 shell syntax and package specs in string arguments (`tool_arg_sink_guard`, off
      until set): `shell_args` (or every argument with `screen_all_str_args`, bar
      `free_text_args`, and then `**kwargs` names too) carry no `DEFAULT_SHELL_METACHARS`
@@ -577,16 +585,25 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
      its options (`_shell_operand`), and the read check reads a spelling that is also a plain
      `$` word (`_Line.plain`) as the variable (`_known_text`). Since 1.3.0 deny and ask rules
-     (`_first_match`) also read `_Walk.known_commands()`: each command whose program word is a
+     `_decide` also decides `_Walk.known_argvs()`, each as a command of its own (`_decide`
+     recursion, so su, further readings and its own values apply; the worse verdict
+     stands, deny and ask only add): each command whose program word is a
      `$` value the line surely gives at that command (`_unknown_value` with its place in
      `everything_at`) with that word replaced by each value (and split, as an unquoted word
-     is), so `X=rm; $X -rf /tmp/x` meets the rm rule; allow rules never read them. Its
-     own sureness test is `_Walk.set_before`: a `_Segment.loose` assignment (plain, a
-     here-string aside: `_Line.real_heredoc`) and no reset placed before the command
-     (`reset_at`, `reset_all_at`, `_runs_before`, which skips the command whose own text it
-     is, so `eval $X` counts). `sure_of` stays as it was: the read check's holds depend on
-     its conservatism, and loosening it lowers verdicts. Each substituted command is walked
-     (`_Walk.of`), so a wrapper or `-c` text it names is followed. Since 1.2.1 every change here
+     is), so `X=rm; $X -rf /tmp/x` meets the rm rule; an allow there cannot lower the
+     line's verdict. `_known_forms` reads every bare-name prefix that is surely set
+     (`_name_lengths`, a skipped unsure one never drops the word), braced `${X}`, and
+     `_GIVING`'s value-giving operators (`-`, `=`, `?`, and `+` as its word); a computed
+     form gives none; at most `_MAX_VARIANTS` values per name (`_usable`) and
+     `_MAX_KNOWN_FORMS` forms, built lazily (`itertools.islice`). Its own sureness test is
+     `_Walk.set_before`: the latest `assign_places` entry before the command in a scope that
+     reaches it, from a `_Segment.loose` segment (plain, any heredoc aside: a body misread
+     as commands only adds values or resets), and no `reset_places` / `reset_all_places`
+     entry between the two (`_a_place_between`, bisect over sorted places; the command
+     whose own text a reset is, `eval $X`, is skipped). Resets are recorded only from loose
+     segments, so a subshell's, a background job's, a function body's or a `||` branch's
+     cannot unsure. `sure_of` stays as it was: the read check's holds depend on its
+     conservatism, and loosening it lowers verdicts. Since 1.2.1 every change here
      only adds refusals, held by a differential against the last release (40,000 generated
      lines, five policies, plus every decision the shell and install tests make; the
      reviews' 38,000 more found three drops in the first reviewed commit): run one before

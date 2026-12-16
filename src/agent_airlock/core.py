@@ -167,7 +167,7 @@ from .policy import (
     SecurityPolicy,
     ViolationType,
 )
-from .roles import ROLES_ATTRIBUTE, names_with, role_for, roles_of
+from .roles import ROLES_ATTRIBUTE, merge_roles, names_with, role_for, roles_of
 from .sanitizer import (
     _rebuild_like,
     sanitize_output,
@@ -1092,6 +1092,33 @@ def _call_args(args: tuple[Any, ...], gated_kwargs: Mapping[str, Any]) -> tuple[
     """The positional arguments to call the tool with: ``args``, or the rebound ones."""
     rebound = getattr(gated_kwargs, "call_args", None)
     return args if rebound is None else rebound
+
+
+def _segment_arguments(
+    arguments: Mapping[str, Any],
+    segments: frozenset[str],
+    signature: inspect.Signature | None,
+) -> list[str]:
+    """The bound names of ``arguments`` that step 2.74 holds to one URL path segment
+    (1.3.0): each named by a ``path_segment`` role, and, when the role is on the
+    ``**kwargs`` parameter, every item it collected (a bound name that is no parameter, or
+    an :class:`~._arg_walk.ArgumentName` beside a same-named one)."""
+    if not segments:
+        return []
+    parameters = signature.parameters if signature is not None else {}
+    var_keyword = next(
+        (n for n, p in parameters.items() if p.kind is inspect.Parameter.VAR_KEYWORD), None
+    )
+    every_extra = var_keyword is not None and var_keyword in segments
+    found: list[str] = []
+    for name in arguments:
+        argument = getattr(name, "key", name)
+        from_extra = every_extra and (
+            argument not in parameters or getattr(name, "key", None) is not None
+        )
+        if argument in segments or from_extra:
+            found.append(name)
+    return found
 
 
 def _rebind_arguments(
@@ -2346,10 +2373,8 @@ def _model_safe_policy_reason(func_name: str, violation: PolicyViolation) -> str
     return violation.message
 
 
-def _chain_roles(func: Any) -> dict[str, str]:
-    """The roles a tool declares on itself or on any function its ``__wrapped__`` chain
-    reaches (1.3.0), the outer one winning: a decorator between ``@Airlock`` and
-    ``@argument_roles`` that sets ``__wrapped__`` but copies no attributes hid them."""
+def _role_chain(func: Any) -> list[Any]:
+    """``func`` and each function its ``__wrapped__`` chain reaches, at most 64 (1.3.0)."""
     chain: list[Any] = []
     seen: set[int] = set()
     current = func
@@ -2357,10 +2382,26 @@ def _chain_roles(func: Any) -> dict[str, str]:
         seen.add(id(current))
         chain.append(current)
         current = getattr(current, "__wrapped__", None)
-    merged: dict[str, str] = {}
-    for layer in reversed(chain):
-        merged.update(roles_of(layer))
-    return merged
+    return chain
+
+
+def _chain_roles(func: Any) -> dict[str, str]:
+    """The roles a tool declares on itself or on any function its ``__wrapped__`` chain
+    reaches (1.3.0), the outer one winning, except that a ``path_segment`` role anywhere
+    stands: it only adds a check, so an outer ``free_text`` cannot drop it. A decorator
+    between ``@Airlock`` and ``@argument_roles`` that sets ``__wrapped__`` but copies no
+    attributes hid them."""
+    return merge_roles(*(roles_of(layer) for layer in reversed(_role_chain(func))))
+
+
+def _role_snapshot(func: Any) -> list[Any]:
+    """What each function on ``func``'s chain holds as its roles, copied, so a change
+    (roles set above ``@Airlock`` or after decoration, a map changed in place) shows."""
+    snapshot: list[Any] = []
+    for layer in _role_chain(func):
+        declared = getattr(layer, ROLES_ATTRIBUTE, None)
+        snapshot.append(dict(declared) if isinstance(declared, Mapping) else declared)
+    return snapshot
 
 
 class Airlock:
@@ -2530,15 +2571,23 @@ class Airlock:
         # binds its arguments whatever else is on, so a positional ID is read too.
         segments = names_with(roles, "path_segment")
 
+        role_cache: list[Any] = [None, (roles, free_text, segments)]
+
         def _call_roles() -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
-            """The tool's roles for this call: the ones read above, plus any
-            ``@argument_roles`` applied above ``@Airlock``, which sets them on the wrapper
-            after this decorator has run (1.3.0; until then they were silently dropped)."""
-            above = getattr(wrapper, ROLES_ATTRIBUTE, None)
-            if above is None or above is getattr(func, ROLES_ATTRIBUTE, None):
-                return roles, free_text, segments
-            merged = {**roles, **roles_of(wrapper)}
-            return merged, names_with(merged, "free_text"), names_with(merged, "path_segment")
+            """The tool's roles for this call, read again from the wrapper's chain (1.3.0):
+            ``@argument_roles`` applied above ``@Airlock`` (directly, or through a
+            decorator that copies the wrapper's attributes) sets them on the wrapper after
+            this decorator has run, and a role set or changed after decoration counts; until
+            1.3.0 all of these were silently dropped. Worked out again only on a change."""
+            snapshot = _role_snapshot(wrapper)
+            if snapshot != role_cache[0]:
+                merged = _chain_roles(wrapper)
+                role_cache[:] = [
+                    snapshot,
+                    (merged, names_with(merged, "free_text"), names_with(merged, "path_segment")),
+                ]
+            cached: tuple[dict[str, str], frozenset[str], frozenset[str]] = role_cache[1]
+            return cached
 
         is_async = is_coroutine_function(func)
         # The wrapper this decorator returns: assigned below, read by the capability gate
@@ -2994,8 +3043,10 @@ class Airlock:
                 context._refused_at = "3:filesystem_paths"
                 if not self._shadowed(func_name, context, resolved_policy, fs_error):
                     return arguments, start_time, context, fs_error, None, None
-            for name in call_segments:  # (1.3.0) one URL path segment is never rebound
-                path_bindings.pop(name, None)
+            # (1.3.0) one URL path segment is never rebound: the bindings are keyed by the
+            # bound name, a **kwargs item's own included
+            for name in _segment_arguments(arguments, call_segments, call_signature):
+                path_bindings.pop(str(name), None)
             if path_bindings:
                 gated = _rebind_arguments(call_signature, args, cleaned_kwargs, path_bindings)
 
@@ -5919,21 +5970,8 @@ class Airlock:
         """
         if not segments:
             return None
-        parameters = signature.parameters if signature is not None else {}
-        # a role on the **kwargs parameter covers every item it collects, as one on *args
-        # does (its items stay together under its name); bound names that are no parameter
-        # came from it
-        var_keyword = next(
-            (n for n, p in parameters.items() if p.kind is inspect.Parameter.VAR_KEYWORD), None
-        )
-        every_extra = var_keyword is not None and var_keyword in segments
-        for name, value in arguments.items():
-            argument = getattr(name, "key", name)
-            from_extra = every_extra and (
-                argument not in parameters or getattr(name, "key", None) is not None
-            )
-            if argument not in segments and not from_extra:
-                continue
+        for name in _segment_arguments(arguments, segments, signature):
+            argument, value = getattr(name, "key", name), arguments[name]
             items = value if isinstance(value, list | tuple) else (value,)
             problem: str | None = None
             for item in items:

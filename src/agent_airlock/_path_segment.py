@@ -38,15 +38,32 @@ _MARKS = frozenset("?#")
 
 #: IIS's ``%uXXXX`` escapes, and the overlong UTF-8 spellings of ``.``, ``/`` and ``\\``
 #: an older decoder reads (``%c0%ae`` is ``.``).
-_IIS_ESCAPE = re.compile(r"%u([0-9a-fA-F]{4})")
-_OVERLONG = re.compile(r"%c0%ae|%e0%80%ae|%c0%af|%e0%80%af|%c1%9c|%e0%81%9c", re.IGNORECASE)
-_OVERLONG_TEXT = {"ae": ".", "af": "/", "9c": "\\"}
+_IIS_ESCAPE = re.compile(r"%[uU]([0-9a-fA-F]{4})")
+#: An overlong UTF-8 sequence, percent-encoded: a lead byte that may start one (2 to 6
+#: bytes) and its continuation bytes, read as a lenient decoder reads them.
+_OVERLONG = re.compile(r"%(c[01]|e0|f0|f8|fc)((?:%[89ab][0-9a-f]){1,5})", re.IGNORECASE)
+_OVERLONG_LEADS = {"c0": (1, 0x1F), "c1": (1, 0x1F), "e0": (2, 0x0F), "f0": (3, 0x07)}
+_OVERLONG_LEADS.update({"f8": (4, 0x03), "fc": (5, 0x01)})
+#: What an overlong sequence may stand for that steps out of a segment.
+_OVERLONG_TEXT = {0x2E: ".", 0x2F: "/", 0x5C: "\\"}
+
+
+def _overlong(match: re.Match[str]) -> str:
+    count, mask = _OVERLONG_LEADS[match.group(1).lower()]
+    tails = match.group(2).split("%")[1:]
+    if len(tails) != count:
+        return match.group(0)
+    code = int(match.group(1), 16) & mask
+    for tail in tails:
+        code = (code << 6) | (int(tail, 16) & 0x3F)
+    return _OVERLONG_TEXT.get(code, match.group(0))
 
 
 def _lenient(form: str) -> str:
-    """``form`` with IIS ``%uXXXX`` escapes and overlong UTF-8 sequences decoded."""
+    """``form`` with IIS ``%uXXXX`` escapes (either case) and overlong UTF-8 sequences
+    (2 to 6 bytes) for ``.``, ``/`` and ``\\`` decoded."""
     form = _IIS_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), form)
-    return _OVERLONG.sub(lambda m: _OVERLONG_TEXT[m.group(0)[-2:].lower()], form)
+    return _OVERLONG.sub(_overlong, form)
 
 
 def _forms(value: str) -> tuple[set[str], bool]:

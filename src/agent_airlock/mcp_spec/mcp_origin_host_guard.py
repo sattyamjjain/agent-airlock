@@ -161,6 +161,43 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
+#: Names that reach this machine whatever resolves them (1.3.0, for the peer check).
+_THIS_MACHINE_NAMES = frozenset(
+    {"localhost", "ip6-localhost", "ip6-loopback", "localhost.localdomain"}
+)
+
+
+def _names_this_machine(host: str) -> bool:
+    """Whether ``host`` (a Host-header value, port allowed) may name this machine, read
+    more widely than :func:`_is_loopback_host` (1.3.0): every spelling
+    :func:`.._url_host.host_spellings` gives (case, trailing dots, IDNA folds), a
+    ``*.localhost`` name (RFC 6761), and every address
+    :func:`..safe_types.metadata_ip_candidates` reads it as (``127.1``, ``2130706433``,
+    ``0x7f000001``) that is loopback or unspecified (``0.0.0.0``, ``::``). Read only by the
+    peer check, which it can only make refuse more; the allow verdicts keep
+    :func:`_is_loopback_host`. A host it cannot read counts."""
+    from .._url_host import host_spellings
+    from ..safe_types import metadata_ip_candidates
+
+    bare = _strip_port(host)
+    try:
+        spellings = host_spellings(bare) | {bare.lower().rstrip(".")}
+        for name in spellings:
+            if name in _THIS_MACHINE_NAMES or name.endswith(".localhost"):
+                return True
+            for address in metadata_ip_candidates(name):
+                mapped = getattr(address, "ipv4_mapped", None)
+                if (
+                    address.is_loopback
+                    or address.is_unspecified
+                    or (mapped is not None and (mapped.is_loopback or mapped.is_unspecified))
+                ):
+                    return True
+    except (ValueError, TypeError, UnicodeError):
+        return True
+    return _is_loopback_host(host)
+
+
 def _is_loopback_peer(peer: object) -> bool:
     """Whether ``peer`` (a peer address: ``127.0.0.1``, ``::1``, ``[::1]:443``, an
     IPv4-mapped ``::ffff:127.0.0.1``) is a loopback address. A name, a value that is not
@@ -311,7 +348,7 @@ class McpOriginHostGuard:
         if (
             peer is not None
             and host_decision.verdict != McpOriginHostVerdict.ALLOW_WILDCARD
-            and _is_loopback_host(host or "")
+            and _names_this_machine(host or "")
             and not _is_loopback_peer(peer)
         ):
             return self._deny_remote_peer(host or "", origin, peer)

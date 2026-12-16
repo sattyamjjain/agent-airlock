@@ -80,3 +80,38 @@ class TestTheFirstReview:
             check({"Host": "localhost"}, peer="203.0.113.9")
         check({"Host": "localhost"}, peer="127.0.0.1")
         check({"Host": "localhost"})
+
+
+class TestTheSecondReview:
+    """Round 2 of the two reviews of the 1.3.0 change (on 004a420a): an allowlisted host
+    that names this machine in a spelling ``_is_loopback_host`` did not read skipped the
+    peer check."""
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "localhost.",
+            "app.localhost",
+            "foo.localhost:3000",
+            "localhost.localdomain",
+            "0.0.0.0",
+            "0.0.0.0:8000",
+            "127.1",
+            "2130706433",
+            "0x7f000001",
+            "ip6-loopback",
+            "[::]:80",
+            "LOCALHOST.",
+        ],
+    )
+    def test_an_allowlisted_spelling_of_this_machine_reads_the_peer(self, host: str) -> None:
+        guard = McpOriginHostGuard(allowed_hosts=[host])
+        remote = guard.check_headers({"Host": host}, peer="203.0.113.7")
+        assert remote.verdict == McpOriginHostVerdict.DENY_REMOTE_PEER
+        assert guard.check_headers({"Host": host}, peer="127.0.0.1").allowed
+        assert guard.check_headers({"Host": host}).allowed  # no peer: as before
+
+    @pytest.mark.parametrize("host", ["example.com", "api.example.com:443", "10.0.0.5"])
+    def test_another_allowlisted_host_from_a_remote_peer_is_admitted(self, host: str) -> None:
+        guard = McpOriginHostGuard(allowed_hosts=[host])
+        assert guard.check_headers({"Host": host}, peer="203.0.113.7").allowed

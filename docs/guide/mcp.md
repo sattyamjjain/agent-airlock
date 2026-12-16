@@ -300,7 +300,10 @@ MCP endpoint a remote client can reach. ORBIT's CVE-2026-152634 was a remote cli
 sending `Host: localhost` to a check that read the header alone.
 
 The refusal is `deny_remote_peer` (1.3.0), for a loopback `Host` admitted by default or
-because `allowed_hosts` lists it; only `allowed_hosts=["*"]` skips it. `peer` must be an
+because `allowed_hosts` lists it; only `allowed_hosts=["*"]` skips it. An allowlisted
+`Host` counts as this machine in any spelling: a trailing dot, `*.localhost`,
+`localhost.localdomain`, `ip6-loopback`, `0.0.0.0`, `::` and the short, decimal and hex
+forms of `127.0.0.1` (`127.1`, `2130706433`, `0x7f000001`). `peer` must be an
 address: a name such as Starlette's test client's `testclient` is not loopback, so it is
 refused with a loopback `Host`. With no `peer` the verdict is the headers' alone, as
 before. The preset's `check` takes the same keyword

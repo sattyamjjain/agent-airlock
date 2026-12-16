@@ -115,11 +115,9 @@ class TestTheFirstReview:
             "X=rm; unset X; $X -rf /tmp/x",
             "X=rm; read X; $X -rf /tmp/x",
             "X=rm; . ./x.sh; $X -rf /tmp/x",
-            # a real heredoc's body is scanned as commands, so nothing in its line is sure
-            "X=rm; $X -rf /tmp/x <<EOF\nhi\nEOF",
         ],
     )
-    def test_a_reset_before_it_or_a_heredoc_leaves_it_to_default(self, line: str) -> None:
+    def test_a_reset_before_it_leaves_it_to_default(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow"
         assert ASK.decide(line).verdict == "ask"
 
@@ -145,9 +143,123 @@ class TestTheFirstReview:
             for _ in range(3):
                 walk._known = None
                 start = time.perf_counter()
-                assert len(walk.known_commands()) >= n
+                assert ["ls", "y"] in walk.known_argvs()  # each command read once
                 runs.append(time.perf_counter() - start)
             return min(runs)
 
         small, large = best(500), best(2000)
         assert large < max(small * 10, 0.05), (small, large)
+
+
+class TestTheSecondReview:
+    """Round 2 of the two reviews of the 1.3.0 change (on 004a420a). Each line below is
+    one bash runs rm in (checked with echo in place of rm)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # another name that is a prefix of the word's, assigned anywhere, dropped it
+            "CMD=rm; C=1 $CMD -rf /tmp/x",
+            "CMD=rm; $CMD -rf /tmp/x; C=1",
+            "C=1 true; CMD=rm; $CMD -rf /tmp/x",
+            "XY=rm; $XY -rf /tmp/x; X=1",
+            'CMD=rm; "$CMD" -rf /tmp/x; C=1',
+            # braced forms that give the value, or (`+`) the word when it is set
+            "X=rm; ${X:-ls} -rf /tmp/x",
+            "X=rm; ${X-ls} -rf /tmp/x",
+            "X=rm; ${X:?} -rf /tmp/x",
+            "X=rm; ${X?} -rf /tmp/x",
+            "X=ls; ${X:+rm} -rf /tmp/x",
+            "X=1; ${X+rm} -rf /tmp/x",
+            "X=rm; ${X:=ls} -rf /tmp/x",
+            "X=; ${X:-rm} -rf /tmp/x",
+            "X=; ${X+rm} -rf /tmp/x",
+            # a reset before the assignment, which the later value replaces
+            "read X; X=rm; $X -rf /tmp/x",
+            "unset X; X=rm; $X -rf /tmp/x",
+            ". /dev/null; X=rm; $X -rf /tmp/x",
+            "getopts a X; X=rm; $X -rf /tmp/x",
+            'eval "$G"; X=rm; $X -rf /tmp/x',
+            "X=ls; unset X; X=rm; $X -rf /tmp/x",
+            # a reset that does not run in the line's shell before the use
+            "X=rm; (unset X); $X -rf /tmp/x",
+            "X=rm; unset X & $X -rf /tmp/x",
+            "X=rm; true || unset X; $X -rf /tmp/x",
+            "X=rm; f() { unset X; }; $X -rf /tmp/x",
+            "X=rm; trap 'unset X' EXIT; $X -rf /tmp/x",
+            # what the value runs is decided as a command of its own
+            "X=su; $X -c 'rm -rf /tmp/x' root",
+            "X=su; $X root -c 'rm -rf /tmp/x'",
+            "X=sudo; $X su -c 'rm -rf /tmp/x'",
+            "X=builtin; $X eval 'rm -rf /tmp/x'",
+            "X=command; $X eval 'rm -rf /tmp/x'",
+            "X=bash; $X -c 'Y=rm; $Y -rf /tmp/x'",
+            # a heredoc in the line no longer makes every assignment unsure
+            "X=rm; $X -rf /tmp/x <<EOF\nhi\nEOF",
+            "cat <<EOF\nhi\nEOF\nX=rm; $X -rf /tmp/x",
+        ],
+    )
+    def test_the_rule_meets_it(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert ASK.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "false && X=rm; $X -rf /tmp/x",
+            "echo rm | read X; $X -rf /tmp/x",
+            "$X -rf /tmp/x; X=rm",
+            "(X=rm); $X -rf /tmp/x",
+            "X=rm; unset X; $X -rf /tmp/x",
+            "X=rm; read X; $X -rf /tmp/x",
+            "X=rm; . ./env.sh; $X -rf /tmp/x",
+            # computed forms are not read as the value: `${X%m}` is `r`, `${X:1}` is `mx`
+            "X=rm; ${X%m} -rf /tmp/x",
+            "X=rmx; ${X:1} -rf /tmp/x",
+            # an empty value gives `:+` nothing
+            "X=; ${X:+rm} -rf /tmp/x",
+        ],
+    )
+    def test_a_value_it_may_not_have_stays_with_default(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "allow", line
+        assert ASK.decide(line).verdict == "ask", line
+
+    @pytest.mark.parametrize(
+        "shape",
+        [
+            # many values of one name, each use reading them three times (52.9 s at 4,000
+            # on 004a420a, 0.26 s on 1.2.1)
+            lambda n: (
+                ";".join(f"X=v{i}" for i in range(n)) + ";" + ";".join("$X$X$X a" for _ in range(n))
+            ),
+            # many uses, then many resets
+            lambda n: (
+                "X=ls;"
+                + ";".join("$X y" for _ in range(n))
+                + ";"
+                + ";".join("read X" for _ in range(n))
+            ),
+            lambda n: (
+                "X=ls;"
+                + ";".join("$X y" for _ in range(n))
+                + ";"
+                + ";".join(". ./f" for _ in range(n))
+            ),
+        ],
+    )
+    def test_the_decision_stays_linear(self, shape) -> None:  # type: ignore[no-untyped-def]
+        import time
+
+        def best(n: int) -> float:
+            line = shape(n)
+            runs = []
+            for _ in range(3):
+                start = time.perf_counter()
+                ALLOW.decide(line)
+                runs.append(time.perf_counter() - start)
+            return min(runs)
+
+        small, large = best(300), best(2400)
+        # eight times the input: about 8x when linear (7.6x measured), 64x when quadratic
+        # (14.7x for the resets on 004a420a, whose quadratic part is still small here)
+        assert large < max(small * 11, 0.05), (small, large)
