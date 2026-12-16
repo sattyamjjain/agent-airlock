@@ -146,10 +146,14 @@ def build_tools(policy: SecurityPolicy, config: AirlockConfig | None = None) -> 
 
 
 def _show(label: str, result: Any) -> None:
-    if isinstance(result, dict):
-        print(f"{label}\n  refused: {result['block_reason']}")
-    else:
-        print(f"{label}\n  ran:     {result}")
+    """Print whether the call ran. Only fixed words are printed, never the result: a guarded
+    call's answer is data the tool or Airlock produced, and an example should not teach
+    printing it."""
+    if not isinstance(result, dict):
+        print(f"{label}\n  ran")
+        return
+    timed_out = result.get("block_reason") == "escalation_timeout"
+    print(f"{label}\n  refused: {'escalation_timeout' if timed_out else 'another refusal'}")
 
 
 def main() -> None:
