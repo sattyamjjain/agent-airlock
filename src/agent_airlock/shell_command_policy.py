@@ -5511,9 +5511,16 @@ class ShellCommandPolicy:
 
     @staticmethod
     def _first_match(rule: _Rule, walk: _Walk) -> str | None:
-        """The program of the first command in the line ``rule`` matches anywhere in."""
+        """The program of the first command in the line ``rule`` matches anywhere in, the
+        commands a ``$`` program word the line surely sets stands for included (1.3.0,
+        :meth:`_Walk.known_commands`)."""
         return next(
-            (p for c in walk.everything if (p := rule.matched_program(c)) is not None), None
+            (
+                p
+                for c in (*walk.everything, *walk.known_commands())
+                if (p := rule.matched_program(c)) is not None
+            ),
+            None,
         )
 
     def _redirect(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
@@ -5611,6 +5618,8 @@ class _Walk:
     the redirections that write, from the line and from the lines wrappers run."""
 
     everything: list[list[str]] = field(default_factory=list)
+    #: Beside ``everything`` (1.3.0): where each command sits, for :meth:`known_commands`.
+    everything_at: list[tuple[int, ...] | None] = field(default_factory=list)
     leaves: list[list[str]] = field(default_factory=list)
     expands: bool = False
     writes: list[_Write] = field(default_factory=list)
@@ -5684,11 +5693,39 @@ class _Walk:
     lenient_vars: bool = False
     sure: dict[str, dict[tuple[int, ...], tuple[int, ...]]] = field(default_factory=dict)
     line_count: int = 0
+    #: :meth:`known_commands`, worked out once the walk is done (1.3.0).
+    _known: list[list[str]] | None = field(default=None, repr=False)
 
     def next_line(self) -> int:
         """A number for the next line the walk scans (1.2.1)."""
         self.line_count += 1
         return self.line_count
+
+    def known_commands(self) -> list[list[str]]:
+        """Each command whose program word is a ``$`` value the line surely gives, with
+        that word replaced by each value (1.3.0): ``X=rm; $X -rf /tmp/x`` gives
+        ``rm -rf /tmp/x``. A value the line may not have set at that command
+        (:func:`_unknown_value`: after ``&&``, in a pipeline, after ``read``) gives none, so
+        ``default`` still decides it. A value with spaces is also read split, as an
+        unquoted word is. Deny and ask rules read these beside :attr:`everything`; allow
+        rules never do, so they only add refusals."""
+        if self._known is not None:
+            return self._known
+        found: list[list[str]] = []
+        for argv, at in zip(self.everything, self.everything_at, strict=True):
+            word = argv[0] if argv else ""
+            if "$" not in word or _unknown_value(word, self, at):
+                continue
+            forms = _with_values(word, self.values, self.arrays)
+            for form in (forms or [])[1:]:
+                if not form or "$" in form or _EXPANDING & set(form):
+                    continue
+                found.append([form, *argv[1:]])
+                split = form.split()
+                if len(split) > 1:
+                    found.append([*split, *argv[1:]])
+        self._known = found
+        return found
 
     def sure_of(self, name: str, at: tuple[int, ...] | None) -> bool:
         """Whether ``$name`` at ``at`` surely has a value the line gives (1.2.1): one the
@@ -5817,6 +5854,7 @@ class _Walk:
             new_reader = program in _NEW_READERS or other_shell
             self.writes += [_Write(option, target, program) for option, target in found.writes]
             self.everything.append(argv)
+            self.everything_at.append(at)
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
