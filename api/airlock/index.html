@@ -8705,7 +8705,14 @@ integer, short, octal or hex form is refused like the address it decodes to
 <code>extra_blocked_hosts</code> and <code>localhost</code> match with trailing dots dropped and after NFKC
 folding, so <code>https://metadata.google.internal./</code> and <code>https://ｌｏｃａｌｈｏｓｔ/</code> are
 refused. Soft hyphens and zero-width characters, which IDNA drops, are dropped too, a
-percent-encoded host is read decoded, and <code>*.localhost</code> is localhost (RFC 6761).
+percent-encoded host is read decoded, and <code>*.localhost</code> is localhost (RFC 6761).</p>
+<p>Since 1.2.1 a numeric host with a leading-zero part is also read as decimal, as macOS's
+resolver and Java's <code>InetAddress</code> read it (<code>https://010.0.0.1/</code> is 10.0.0.1 to them), and
+the IPv4 address a NAT64 or SIIT address carries is checked like the address itself. The
+shared address space (<code>100.64.0.0/10</code>) and multicast are refused as internal. With
+<code>dns_rebinding_guard=True</code>, and in <code>resolve_and_pin</code>, a resolver answer that is empty, not a
+list, or not a canonical address (<code>127.1</code>, <code>010.0.0.1</code>, an IPv4 address with a zone) is
+refused, so nothing unchecked is pinned.
 <code>allowed_hosts</code> still has to match the host as written. The check resolves no name unless
 <code>dns_rebinding_guard=True</code>, so a public name that resolves to a private address passes;
 turn the guard on, or use <code>SSRFEgressGuard</code>, when that matters.</p>

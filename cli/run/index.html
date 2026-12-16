@@ -7477,6 +7477,17 @@ dependency from one, refused. Since 0.19.3 the same OSV answer's other advisorie
   package in the binding's <code>release_age_allow</code>, or pass <code>--no-package-check</code>.</li>
 <li>A check that cannot run refuses the launch (<code>package_check_error</code>). A command that fetches
   nothing is checked by what it runs (next section).</li>
+<li>Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a
+  shell fed its commands from a pipe, an option a wrapper does not know) is refused after
+  what it can read passes (<code>package_check_error</code>, "the check cannot follow what it runs"):
+  until then it was read as one argv, so <code>sh -c 'npx pkg@1 $(x)'</code> fetched a package nobody
+  checked. A server started from inline code (<code>python -c</code>, <code>node -e</code>) and an <code>env</code> or
+  <code>sudo</code> in front of the command that sets <code>PATH</code>, <code>PYTHONPATH</code>, <code>PYTHONUSERBASE</code> or <code>HOME</code>
+  (what the installed-command check follows) are read as before; any other loading variable
+  there (<code>LD_PRELOAD</code>, <code>NODE_OPTIONS</code>), or such an assignment anywhere else (<code>time env
+  PATH=...</code>, inside a shell line or <code>watch</code>), refuses the launch, and so does a program
+  <code>xargs</code> or <code>find</code> names from its input (<code>xargs -a names.txt -I{} {} serve</code>). Behind a wrapper it does not know (<code>time</code>, <code>xargs</code>), the
+  installed-command check still walks an <code>env</code>, <code>sudo</code>, <code>nice</code> or <code>timeout</code> it finds.</li>
 </ul>
 <h2 id="installed-commands">Installed commands<a class="headerlink" href="#installed-commands" title="Permanent link">&para;</a></h2>
 <p>Since 0.19.3 a command that fetches nothing is checked by the installed package it runs.
@@ -7505,8 +7516,9 @@ it imports nothing, starts nothing and asks no registry.</p>
   old must not stop a launch. The advisory check (<code>vulnerable_versions</code>) is not applied to an
   installed command.</li>
 <li>What it recognises but cannot read is an unknown status, never a clean one: a dist-info
-  whose file list is missing or unreadable, a version that cannot be read, or an option
-  <code>env</code>, <code>sudo</code>, <code>node</code>, <code>python</code> or <code>uv run</code> does not have before the command. The binding's
+  whose file list is missing or unreadable, a version that cannot be read, an option
+  <code>env</code>, <code>sudo</code>, <code>node</code>, <code>python</code> or <code>uv run</code> does not have before the command, or (1.2.1) a
+  shell line it cannot follow to the programs it runs. The binding's
   <code>unknown_malware_status</code> decides (a logged note under <code>allow</code>, the default;
   <code>deny_malware_status_unknown</code> under <code>deny</code>).</li>
 <li>A plain script no package owns (<code>python3 server.py</code>, <code>node server.js</code>) is not checked. Nor

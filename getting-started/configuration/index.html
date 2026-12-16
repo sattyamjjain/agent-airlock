@@ -7991,6 +7991,15 @@ the blocked patterns and <code>allowed_endpoints</code> is then resolved, and re
 resolves to is private, loopback, link-local or a cloud metadata address
 (<code>http://169.254.169.254.nip.io/</code> included), or when it does not resolve. Only names the
 policy would admit are looked up, so a name it refuses is never sent to DNS.</p>
+<p>Since 1.2.1 a numeric host with a leading-zero part is also read as decimal, as macOS's
+resolver and Java's <code>InetAddress</code> read it (<code>http://010.0.0.1/</code> is 10.0.0.1 to them and
+8.0.0.1 to <code>inet_aton</code>), and the IPv4 address a NAT64 (<code>64:ff9b::/96</code>, <code>64:ff9b:1::/48</code>)
+or SIIT (<code>::ffff:0:a.b.c.d</code>) address carries is checked like the address itself. A resolved
+answer is read only as a canonical address: an answer like <code>010.0.0.1</code>, one with trailing
+text, or an IPv4 address with a zone is refused whatever <code>deny_on_resolution_failure</code> says.
+<code>NetworkPolicy(block_private_ips=True)</code> reads a connect target the same way, while
+<code>allowed_private_ips</code> still matches only the addresses its entries name, so listing a NAT64
+address does not exempt the IPv4 address it carries.</p>
 <p>Since 0.10.41 it refuses a URL whose scheme is not <code>http</code>, <code>https</code>, <code>ws</code> or <code>wss</code>
 (<code>scheme_not_allowed</code>) before any host check: <code>gopher://api.example.com:70/</code> reaches
 whatever listens on that port, however trusted the host is
