@@ -27,6 +27,7 @@ __all__ = [
     "host_spellings",
     "http_host",
     "scheme_of",
+    "decimal_ipv4",
     "unreadable_spellings",
     "whatwg_ipv4",
 ]
@@ -180,6 +181,34 @@ def whatwg_ipv4(host: str) -> int | None:
     if any(number is None for number in numbers):
         return None
     values = [number for number in numbers if number is not None]
+    if any(value > 255 for value in values[:-1]) or values[-1] >= 256 ** (5 - len(values)):
+        return None
+    address = values[-1]
+    for position, value in enumerate(values[:-1]):
+        address += value * 256 ** (3 - position)
+    return address
+
+
+def decimal_ipv4(host: str) -> int | None:
+    """The IPv4 address (as an integer) a client that reads every part as decimal reads a
+    numeric host as, when a part has a leading zero, or None (1.2.1). Java's
+    ``InetAddress`` does, JDK 21 included: ``010.0.0.1`` is 10.0.0.1 and ``02130706433``
+    127.0.0.1 to it, and 8.0.0.1 and an octal number to ``inet_aton`` and WHATWG, so a check
+    that read only the octal form admitted a private address. One to four parts, laid out as
+    ``inet_aton`` lays them out; leading zeros are not counted against a part's length."""
+    parts = host.split(".")
+    if len(parts) > 1 and parts[-1] == "":
+        parts.pop()
+    if not parts or len(parts) > 4:
+        return None
+    if not all(part and part.isascii() and part.isdigit() for part in parts):
+        return None
+    if not any(len(part) > 1 and part[0] == "0" for part in parts):
+        return None  # no leading zero: every reader agrees, and the others already read it
+    digits = [part.lstrip("0") or "0" for part in parts]
+    if any(len(part) > 10 for part in digits):
+        return None  # past 32 bits whatever the zeros (and int() never sees 4,300 digits)
+    values = [int(part) for part in digits]
     if any(value > 255 for value in values[:-1]) or values[-1] >= 256 ** (5 - len(values)):
         return None
     address = values[-1]

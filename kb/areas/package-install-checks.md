@@ -213,9 +213,19 @@ code a call gets.
 - That installed check is malware only, with no release age. The install already happened,
   and a fresh legitimate update must not stop a launch
   ([why](../decisions/2026-12-12-installed-command-check-no-release-age.md)).
-- Anything recognised but unread (a missing `RECORD`, the bound, an unknown option) is an
-  owner with an empty version, which follows `unknown_malware_status`. It is never "no owner".
-  A plain script (`python3 server.py`) has no owner and is admitted unchecked.
+- Anything recognised but unread (a missing `RECORD`, the bound, an unknown option, and since
+  1.2.1 a shell line it cannot follow) is an owner with an empty version, which follows
+  `unknown_malware_status`. It is never "no owner". A plain script (`python3 server.py`) has
+  no owner and is admitted unchecked.
+- Since 1.2.1 a server command the shell walk cannot follow (a substitution in a line, a fed
+  su, an unknown wrapper option) is refused after the checks it can run admit it: until
+  then it was read as one argv, so `sh -c 'npx pkg@1 $(x)'` fetched a package nobody
+  checked. Inline code at the top (`python -c`, `node -e`, which a test pins as launching),
+  an empty command and an `env` / `sudo` prefix whose loader variables are only `PATH`,
+  `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` (read again without them; the installed check
+  follows those) keep their reading; `LD_PRELOAD` or `NODE_OPTIONS` there, and a program
+  `xargs` or `find` names from its input, refuse the launch. The three install readers pass
+  `_innermost_argvs(strict=True)`; its default stays best effort, which 1.2.0 tests pin.
 - The owner search reads files only: no import, no subprocess, no network, at most 4,096
   file lists, nothing over 8 MiB.
 - The #671 review found two launches that started unchecked: a `PATH` set through `env`, and

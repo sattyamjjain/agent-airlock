@@ -573,7 +573,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      marks a sourced file, an `eval` / `trap` of a `walk.dollar` word, or a setter naming its
      variable with a `$` (`_NAMING_PROGRAMS`). `_SHELL_RUNNERS` is a list by design: counting
      any shell-named word refused `grep bash`. `_shell_reads_stdin` memoises per option word,
-     as `_git_globals` does. A system directory spelled another way (`//`, `/./`, `..`) is
+     as `_git_globals` does. `_Walk.input_program` (xargs or find naming the program) makes
+     `_innermost_argvs(strict=True)` raise, and `cli/run.py` reads past only an `env` /
+     `sudo` prefix whose loader variables are in `_FOLLOWED_VARIABLES`. A system directory spelled another way (`//`, `/./`, `..`) is
      read in its own further reading, `_ALIAS_READING` (3, scanned as 1), never in
      `_program` or readings 1 and 2: rewriting `/./bin/cd` to `cd` made its operand unread
      and dropped a hold. `time`, `toybox`, `eval`, `trap`, `alias` and `_OTHER_SHELLS` (plus
@@ -589,7 +591,12 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      plus `undecided`), never dropping what it followed. `find -exec` / `xargs -I` pass a
      `marker` down the walk and a shell line holding it is refused; `_su_commands` refuses a
      shell `_opens_a_shell` names on a line with `stdin_fed`. `_Rule._first_start` matches in
-     linear time (`_git_globals` in place, each option part's last match once)
+     linear time (`_git_globals` in place, each option part's last match once).
+     `_innermost_argvs(strict=True)` raises where a further reading fails or the budget runs
+     out; the install checks (`OIDCPublishWindowGuard`, `cli/run.py` `_installs`,
+     `installed_command`) pass it, while the default stays best effort (1.2.0 tests pin it).
+     `_InlineCode` and `_SetsVariable` subclass `_Unanalyzable` so `airlock run` keeps reading
+     `python -c` / `node -e` servers and `env PATH=...` as before
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from
@@ -634,7 +641,8 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    decimal, hex, octal, short and IPv6-transition forms) meets the private and metadata
    checks (`_is_private_ip` counts `100.64.0.0/10`, multicast and IPv6 site-local as private
    since 0.10.36, and `SafeURL`'s literal and post-resolution checks count site-local since
-   0.10.37: four predicates, `network._is_private_ip`, `ssrf_egress_guard._blocked_reason`,
+   0.10.37 and the shared space and multicast since 1.2.1, as the LAN guard does, mapped
+   addresses included: four predicates, `network._is_private_ip`, `ssrf_egress_guard._blocked_reason`,
    `safe_types._resolved_ip_is_internal` and the LAN guard's `_is_lan_bound`, so a range
    added to one goes into each;
    the metadata set is `safe_types._CANONICAL_METADATA_IPS`, which `SSRFEgressGuard` reads
@@ -647,7 +655,13 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    folded with IDNA's dots and ignored characters, percent-decoded; `*.localhost` is
    localhost), and so do `SafeURL`'s (its private check decodes each through
    `metadata_ip_candidates`) and the MCP bridge's metadata names; allowlists match the host
-   as written. `_url_host.DOTS` is the one table, shared with `shell_command_policy`. `EndpointPolicy.allowed_url_prefixes` (empty
+   as written. `_url_host.DOTS` is the one table, shared with `shell_command_policy`. Since
+   1.2.1 the deny checks also read `safe_types._transition_candidates` (the IPv4 a NAT64 or
+   SIIT address carries) and `_url_host.decimal_ipv4` (a leading-zero part read as decimal,
+   as macOS and Java read it); allowlists and the airgap's `allowed_private_ips` read only
+   `metadata_ip_candidates`, so neither widens one. A resolver answer counts only as
+   `safe_types._answer_address` reads it (canonical, IPv6 zone dropped; anything else is
+   refused), and `_check_answers` serves both the rebinding check and `resolve_and_pin`. `EndpointPolicy.allowed_url_prefixes` (empty
    means no path scope) adds a last check on scheme, host, port and the path resolved by
    `_url_paths`, and refuses `%2f`, `%5c`, `\` and `%00` in the path, and a
    raw control character anywhere in the URL (0.10.36). Redirects and rebinds

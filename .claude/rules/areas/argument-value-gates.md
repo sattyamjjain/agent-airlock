@@ -32,4 +32,5 @@ paths:
 - URL deny checks read `_url_host.host_spellings` and refuse an unreadable host; allowlists match the host as written. A new fold may only add spellings.
 - A shell change only adds refusals: run a differential against the last release (generated lines under several policies, plus every decision the shell tests make) before shipping. A passing suite is not enough; 1.2.1's first draft passed it and lowered verdicts.
 - A new program whose text runs is a `_LAUNCHING_OPTIONS` reader walked beside the command, never a `_WRAPPERS` entry; path aliases are read only in `_ALIAS_READING`, never in `_program`.
+- NAT64 / SIIT readings (`_transition_candidates`) and the leading-zero decimal reading (`decimal_ipv4`) are for deny checks only: never put them in `metadata_ip_candidates`, which `allowed_private_ips` expands. Resolver answers go through `_answer_address` (canonical or refused).
 Full context: kb/areas/argument-value-gates.md

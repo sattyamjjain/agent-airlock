@@ -58,6 +58,17 @@ airlock run: the server command is refused (deny_known_malicious_version): gate-
   package in the binding's `release_age_allow`, or pass `--no-package-check`.
 - A check that cannot run refuses the launch (`package_check_error`). A command that fetches
   nothing is checked by what it runs (next section).
+- Since 1.2.1 a server command the check cannot follow (a substitution in a shell line, a
+  shell fed its commands from a pipe, an option a wrapper does not know) is refused after
+  what it can read passes (`package_check_error`, "the check cannot follow what it runs"):
+  until then it was read as one argv, so `sh -c 'npx pkg@1 $(x)'` fetched a package nobody
+  checked. A server started from inline code (`python -c`, `node -e`) and an `env` or
+  `sudo` in front of the command that sets `PATH`, `PYTHONPATH`, `PYTHONUSERBASE` or `HOME`
+  (what the installed-command check follows) are read as before; any other loading variable
+  there (`LD_PRELOAD`, `NODE_OPTIONS`), or such an assignment anywhere else (`time env
+  PATH=...`, inside a shell line or `watch`), refuses the launch, and so does a program
+  `xargs` or `find` names from its input (`xargs -a names.txt -I{} {} serve`). Behind a wrapper it does not know (`time`, `xargs`), the
+  installed-command check still walks an `env`, `sudo`, `nice` or `timeout` it finds.
 
 ## Installed commands
 
@@ -89,8 +100,9 @@ airlock run: the server command is refused (deny_known_malicious_version): zoter
   old must not stop a launch. The advisory check (`vulnerable_versions`) is not applied to an
   installed command.
 - What it recognises but cannot read is an unknown status, never a clean one: a dist-info
-  whose file list is missing or unreadable, a version that cannot be read, or an option
-  `env`, `sudo`, `node`, `python` or `uv run` does not have before the command. The binding's
+  whose file list is missing or unreadable, a version that cannot be read, an option
+  `env`, `sudo`, `node`, `python` or `uv run` does not have before the command, or (1.2.1) a
+  shell line it cannot follow to the programs it runs. The binding's
   `unknown_malware_status` decides (a logged note under `allow`, the default;
   `deny_malware_status_unknown` under `deny`).
 - A plain script no package owns (`python3 server.py`, `node server.js`) is not checked. Nor

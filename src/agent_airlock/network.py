@@ -61,13 +61,15 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from ._log import structlog
-from ._url_host import host_spellings, unreadable_spellings
+from ._url_host import decimal_ipv4, host_spellings, unreadable_spellings
 from ._url_paths import normalize_url_path
 from .safe_types import (
     _CANONICAL_METADATA_IPS,
     _METADATA_HOSTNAMES,
+    _answer_address,
     _default_host_resolver,
     _ip_candidates,
+    _transition_candidates,
     metadata_ip_candidates,
 )
 
@@ -693,7 +695,23 @@ def _check_resolved(url: str, hostname: str, policy: EndpointPolicy) -> None:
         addresses, error = [], type(exc).__name__
     else:
         error = "no address" if not addresses else ""
-    decoded = [(address, metadata_ip_candidates(address)) for address in addresses]
+    if not error and any(_answer_address(address) is None for address in addresses):
+        # (1.2.1) an answer that is not a canonical address (`010.0.0.1`, trailing text,
+        # an IPv4 zone) is refused whatever deny_on_resolution_failure says: it resolved,
+        # and nothing here can say to what
+        _refuse_endpoint(
+            url,
+            hostname,
+            "unresolvable_host",
+            "Host resolved to an answer that is not an IP address",
+            error="not a canonical IP address",
+        )
+    # (1.2.1) a NAT64 or SIIT answer is read for the IPv4 it carries, as SafeURL reads it,
+    # and a zoned IPv6 answer for its address
+    decoded = [
+        (address, _transition_candidates(_answer_address(address) or address))
+        for address in addresses
+    ]
     if error or not all(candidates for _address, candidates in decoded):
         if policy.deny_on_resolution_failure:
             _refuse_endpoint(
@@ -933,19 +951,29 @@ def _internal_address_kind(host: str | None, policy: NetworkPolicy) -> str | Non
     text = host.split("%", 1)[0].strip("[]")
     if not text:
         return "this machine"
-    candidates = metadata_ip_candidates(text)
+    exempt = {
+        str(ip) for entry in policy.allowed_private_ips for ip in metadata_ip_candidates(entry)
+    }
+    # (1.2.1) the target is read for the IPv4 a NAT64 or SIIT address carries, unless the
+    # address as written is exempt (an operator who lists `64:ff9b::a00:1` admits it), and
+    # as a client that reads a leading-zero part as decimal reads it (macOS's connect reads
+    # `010.0.0.1` as 10.0.0.1); the exempt list reads neither, so an allowed NAT64 form
+    # never exempts the plain address
+    candidates = set(metadata_ip_candidates(text))
+    if not candidates or not all(str(ip) in exempt for ip in candidates):
+        candidates |= _transition_candidates(text)
+    decimal = decimal_ipv4(text)
+    if decimal is not None:
+        candidates.add(ipaddress.IPv4Address(decimal))
     if not candidates:
         try:
             infos = _original("getaddrinfo")(text, None)
         except (OSError, UnicodeError, ValueError):
             return "unresolvable name"
         for info in infos:
-            candidates |= metadata_ip_candidates(str(info[4][0]).split("%", 1)[0])
+            candidates |= _transition_candidates(str(info[4][0]).split("%", 1)[0])
         if not candidates:
             return "unresolvable name"
-    exempt = {
-        str(ip) for entry in policy.allowed_private_ips for ip in metadata_ip_candidates(entry)
-    }
     internal = {ip for ip in candidates if str(ip) not in exempt}
     if _CANONICAL_METADATA_IPS.intersection(internal):
         return "cloud metadata"

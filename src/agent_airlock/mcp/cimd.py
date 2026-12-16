@@ -56,7 +56,13 @@ from urllib.parse import urlsplit
 
 from .._log import structlog
 from ..exceptions import AirlockError
-from ..ssrf_egress_guard import _blocked_reason, _decode_literal_ip, _default_resolver
+from ..safe_types import _answer_address
+from ..ssrf_egress_guard import (
+    _blocked_reason,
+    _decode_literal_ip,
+    _default_resolver,
+    _literal_ips,
+)
 
 __all__ = [
     "CIMD_REQUIRED_FIELDS",
@@ -494,7 +500,17 @@ class CIMDGuard:
         return self._check_host_addresses(client_id, host)
 
     def _check_host_addresses(self, client_id: str, host: str) -> CIMDDecision | None:
-        """Deny a host that is, or resolves to, a non-public address."""
+        """Deny a host that is, or resolves to, a non-public address. Since 1.2.1 every
+        reading a client may take of a literal is checked (``010.0.0.1`` is 10.0.0.1 to
+        Java's ``InetAddress`` and to macOS's resolver), each only to refuse, and a host
+        holding a NUL or lone surrogate is refused (the literal reader no longer raises on
+        one)."""
+        if "\x00" in host or any("\ud800" <= char <= "\udfff" for char in host):
+            return self._private_address_denial(client_id, host, "<unreadable>", "unreadable host")
+        for address, _encoding in _literal_ips(host):
+            blocked = _blocked_reason(address)
+            if blocked is not None:
+                return self._private_address_denial(client_id, host, str(address), blocked[1])
         literal = _decode_literal_ip(host)
         if literal is not None:
             blocked = _blocked_reason(literal[0])
@@ -511,13 +527,24 @@ class CIMDGuard:
                 reason=f"could not resolve client_id host {host!r}: {exc}",
                 fix_hints=("Confirm the client_id host is publicly resolvable.",),
             )
-        for address in addresses:
-            decoded = _decode_literal_ip(address)
-            if decoded is None:
-                continue
-            blocked = _blocked_reason(decoded[0])
-            if blocked is not None:
-                return self._private_address_denial(client_id, host, address, blocked[1])
+        # (1.2.1) an answer is read every way a literal is, and none, or one no reading
+        # parses, is refused: nothing would have been checked
+        answers = list(addresses) if isinstance(addresses, list | tuple) else []
+        if not answers:
+            return self._private_address_denial(client_id, host, "<none>", "no address")
+        for address in answers:
+            if not isinstance(address, str):
+                return self._private_address_denial(client_id, host, "<unreadable>", "unreadable")
+            # a canonical address only: `010.0.0.1`, trailing text (`8.8.8.8 127.0.0.1`,
+            # which inet_aton reads as 8.8.8.8) and a zoned IPv4 are refused
+            canonical = _answer_address(address)
+            readings = _literal_ips(canonical) if canonical is not None else []
+            if not readings:
+                return self._private_address_denial(client_id, host, address, "unreadable answer")
+            for reading, _encoding in readings:
+                blocked = _blocked_reason(reading)
+                if blocked is not None:
+                    return self._private_address_denial(client_id, host, address, blocked[1])
         return None
 
     @staticmethod

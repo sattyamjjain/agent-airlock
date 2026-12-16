@@ -414,6 +414,14 @@ integer, short, octal or hex form is refused like the address it decodes to
 folding, so `https://metadata.google.internal./` and `https://ｌｏｃａｌｈｏｓｔ/` are
 refused. Soft hyphens and zero-width characters, which IDNA drops, are dropped too, a
 percent-encoded host is read decoded, and `*.localhost` is localhost (RFC 6761).
+
+Since 1.2.1 a numeric host with a leading-zero part is also read as decimal, as macOS's
+resolver and Java's `InetAddress` read it (`https://010.0.0.1/` is 10.0.0.1 to them), and
+the IPv4 address a NAT64 or SIIT address carries is checked like the address itself. The
+shared address space (`100.64.0.0/10`) and multicast are refused as internal. With
+`dns_rebinding_guard=True`, and in `resolve_and_pin`, a resolver answer that is empty, not a
+list, or not a canonical address (`127.1`, `010.0.0.1`, an IPv4 address with a zone) is
+refused, so nothing unchecked is pinned.
 `allowed_hosts` still has to match the host as written. The check resolves no name unless
 `dns_rebinding_guard=True`, so a public name that resolves to a private address passes;
 turn the guard on, or use `SSRFEgressGuard`, when that matters.

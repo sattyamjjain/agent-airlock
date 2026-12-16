@@ -119,6 +119,10 @@ class Verdict:
 # -----------------------------------------------------------------------------
 
 
+#: The shared address space (RFC 6598, carrier-grade NAT), 1.2.1.
+_SHARED_ADDRESS_SPACE = ipaddress.IPv4Network("100.64.0.0/10")
+
+
 def _is_lan_bound(addr: str) -> bool:
     """Whether the address is a LAN / link-local / loopback / public-bind."""
     if not addr:
@@ -139,9 +143,14 @@ def _is_lan_bound(addr: str) -> bool:
     if ip.is_loopback:
         return False  # loopback is OK in default profile
     # Private (RFC1918), link-local, ULA, IPv6 site-local fec0::/10 (CVE-2026-134492;
-    # deprecated, still routed inside a site, not private to ipaddress) — all LAN.
+    # deprecated, still routed inside a site, not private to ipaddress) — all LAN. Since
+    # 1.2.1 also the shared address space and multicast, as the other three predicates
+    # (network._is_private_ip, ssrf_egress_guard._blocked_reason, SafeURL's) count them.
     site_local = isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local
-    return ip.is_private or ip.is_link_local or site_local
+    # an IPv4-mapped bind (`::ffff:100.64.0.5`) listens on the IPv4 address it carries
+    v4 = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) else ip
+    shared = v4 is not None and v4 in _SHARED_ADDRESS_SPACE
+    return ip.is_private or ip.is_link_local or site_local or shared or ip.is_multicast
 
 
 def _has_auth_header(

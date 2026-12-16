@@ -132,17 +132,100 @@ def _installs(command: list[str]) -> list[Any]:
     Read as ``OIDCPublishWindowGuard`` reads a ``command``: through wrappers (``env``,
     ``sudo``), then each innermost argv by :func:`~agent_airlock.mcp_spec.install_command.
     install_specs` (npx, npm exec, pnpm dlx, yarn dlx, bunx, bun x, uvx, uv, pipx, pip; a
-    Windows ``npx.cmd`` or ``NPX.EXE`` too). A line the wrapper walk cannot follow (inline
-    code) is read as one argv.
+    Windows ``npx.cmd`` or ``NPX.EXE`` too). A server started from inline code
+    (``python -c``, ``node -e``) is read as one argv: its words fetch nothing.
+
+    Raises:
+        _Unanalyzable: Any other command the walk cannot follow (1.2.1), after the specs it
+            can read are listed on the exception (``specs``): until then such a command
+            was read as one argv too, so ``sh -c 'npx pkg@1 $(x)'`` fetched a package the
+            check never saw. A ``NAME=value`` that changes the program (``env PATH=...``) is
+            read again without it, since the installed-command check follows it.
     """
     from ..mcp_spec.install_command import install_specs
-    from ..shell_command_policy import _innermost_argvs, _Unanalyzable
+    from ..shell_command_policy import (
+        _InlineCode,
+        _innermost_argvs,
+        _Interpreter,
+        _program,
+        _SetsVariable,
+        _Unanalyzable,
+    )
+    from ..shell_command_policy import _wrapper as _shell_wrapper
+
+    if not command:
+        return []
+
+    def specs(argvs: list[tuple[list[str], bool]]) -> list[Any]:
+        return [spec for argv, fed in argvs for spec in install_specs(argv, fed=fed)]
 
     try:
-        argvs = _innermost_argvs(command)
+        return specs(_innermost_argvs(command, strict=True))
+    except _InlineCode as why:
+        if isinstance(_shell_wrapper(_program(command[0])), _Interpreter):
+            return specs([(command, False)])  # the server is inline code: it names nothing
+        why.specs = specs([(command, False)])  # type: ignore[attr-defined]
+        raise
+    except _SetsVariable as why:
+        # (1.2.1) only an `env` / `sudo` prefix in front of the command is read past: the
+        # installed-command check follows its PATH. An assignment anywhere else (`time env
+        # PATH=...`, a shell line, `watch`) makes the line unreadable; what the lenient
+        # reading finds is still checked first.
+        remainder = _after_launch_prefix(command)
+        if remainder is not None:
+            try:
+                return specs(_innermost_argvs(remainder, strict=True))
+            except _InlineCode:
+                if remainder and isinstance(_shell_wrapper(_program(remainder[0])), _Interpreter):
+                    return specs([(command, False)])
+            except _Unanalyzable:
+                pass
+        try:
+            why.specs = specs(  # type: ignore[attr-defined]
+                _innermost_argvs(command, strict=True, lenient_vars=True)
+            )
+        except _Unanalyzable:
+            why.specs = specs([(command, False)])  # type: ignore[attr-defined]
+        raise why from None
+    except _Unanalyzable as why:
+        why.specs = specs([(command, False)])  # type: ignore[attr-defined]
+        raise
+
+
+def _after_launch_prefix(command: list[str]) -> list[str] | None:
+    """The command an ``env`` or ``sudo`` at the front runs, its ``NAME=value`` words taken
+    off (1.2.1); None when the command does not start with one."""
+    from ..shell_command_policy import (
+        _dangerous_assignment,
+        _env,
+        _is_assignment,
+        _program,
+        _sudo,
+        _Unanalyzable,
+    )
+
+    reader = {"env": _env, "sudo": _sudo}.get(_program(command[0])) if command else None
+    if reader is None:
+        return None
+    try:
+        inner = reader(command)
     except _Unanalyzable:
-        argvs = [(command, False)]
-    return [spec for argv, fed in argvs for spec in install_specs(argv, fed=fed)]
+        return None
+    if not inner or not isinstance(inner[0], list):
+        return None
+    rest = inner[0]
+    index = 0
+    while index < len(rest) and _is_assignment(rest[index]):
+        name = rest[index].partition("=")[0].removesuffix("+")
+        if _dangerous_assignment(rest[index]) and name not in _FOLLOWED_VARIABLES:
+            return None  # (1.2.1) LD_PRELOAD, NODE_OPTIONS ...: no check follows it
+        index += 1
+    return rest[index:] or None
+
+
+#: The variables the installed-command check follows (``installed_command``): only these
+#: may sit in an ``env`` / ``sudo`` prefix the launch check reads past (1.2.1).
+_FOLLOWED_VARIABLES = frozenset({"PATH", "PYTHONPATH", "PYTHONUSERBASE", "HOME"})
 
 
 def _adapted(guard: Any) -> Any:
@@ -180,14 +263,31 @@ def _package_refusal(args: argparse.Namespace, policy: Any, command: list[str]) 
     """
     if args.no_package_check:
         return None
+    from ..shell_command_policy import _Unanalyzable
+
+    unreadable: _Unanalyzable | None = None
     try:
         installs = _installs(command)
+    except _Unanalyzable as why:
+        # (1.2.1) what can be read is still checked, then the line is refused
+        unreadable, installs = why, list(getattr(why, "specs", []))
+    try:
         if not installs:
-            return _installed_refusal(policy, command)
-        guards = _package_guards(policy, installs[0].kind)
+            refusal = _installed_refusal(policy, command)
+        else:
+            guards = _package_guards(policy, installs[0].kind)
     except Exception as exc:  # noqa: BLE001 - a check that cannot run refuses the launch
         return f"the server command is refused (package_check_error): {type(exc).__name__}: {exc}"
-    return _decided(guards, lambda guard: guard.evaluate({"command": command}), releases=True)
+    if installs:
+        refusal = _decided(
+            guards, lambda guard: guard.evaluate({"command": command}), releases=True
+        )
+    if refusal is None and unreadable is not None:
+        return (
+            "the server command is refused (package_check_error): "
+            f"the check cannot follow what it runs: {unreadable}"
+        )
+    return refusal
 
 
 def _installed_refusal(policy: Any, command: list[str]) -> str | None:

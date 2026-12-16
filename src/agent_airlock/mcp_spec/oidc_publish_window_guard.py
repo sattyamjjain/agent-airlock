@@ -2123,7 +2123,8 @@ class OIDCPublishWindowGuard:
         else:
             return self._deny_uninspectable(field_name, self._shape(value))
         try:
-            return _innermost_argvs(command)
+            # strict (1.2.1): a further reading that fails is a line the guard cannot follow
+            return _innermost_argvs(command, strict=True)
         except _Unanalyzable as why:
             return self._deny_uninspectable(
                 field_name, f"a command the guard cannot follow ({why})"

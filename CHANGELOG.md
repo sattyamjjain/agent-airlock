@@ -11,6 +11,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.2.1] - 2026-12-16
+
+A patch release: `ShellCommandPolicy`, the URL checks and `airlock run` read what a shell or a
+client will run or connect to in more of the ways it does. Every change only adds refusals: a
+differential against 1.2.0 found no verdict lowered.
+
+### Changed
+
+- `airlock run` refuses a server command its package checks cannot follow, once the checks
+  they can run admit it (`package_check_error`); 1.2.0 read such a command as one argv. A
+  server started from inline code (`python -c`, `node -e`), an empty command and an `env` or
+  `sudo` prefix that sets only `PATH`, `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` keep their
+  reading. Another loader variable in that prefix (`LD_PRELOAD`, `NODE_OPTIONS`) and a
+  program `xargs` or `find` names from its input (`xargs -a names.txt -I{} {} serve`) refuse
+  the launch.
+- `EndpointPolicy` and the CIMD guard refuse a resolver answer that is not a canonical
+  address (`010.0.0.1`, `8.8.8.8 127.0.0.1`, an IPv4 address with a zone) whatever
+  `deny_on_resolution_failure` says. Only a custom `resolver` returns one.
+- `ShellCommandPolicy` reads a variable's value only where the shell surely has it: a
+  `NAME=value` in front of a command, in a pipeline, a subshell, the background, after `&&`
+  or `||`, in a compound body or later in the line no longer stands for the variable
+  elsewhere, so `F=x true; cat "$F"` is asked about or denied. `read`, `mapfile`,
+  `printf -v`, `unset`, a nameref, zsh's setters and `${NAME:=WORD}` reset a value; a sourced
+  file, an `eval` or `trap` of an expanded value, and a builtin naming its variable with a
+  `$` (`read "$G"`) reset every value.
+
+### Fixed
+
+- `SafeURL`, `EndpointPolicy`, `SSRFEgressGuard`, the shell host check, the CIMD guard and
+  the network airgap's connect check read a numeric host with a leading-zero part as
+  decimal, as macOS's resolver and Java's `InetAddress` do (`https://010.0.0.1/` is 10.0.0.1
+  to them; 1.2.0 read it only as 8.0.0.1), and check the IPv4 address a NAT64
+  (`64:ff9b::/96`, `64:ff9b:1::/48`) or SIIT (`::ffff:0:0/96`) address carries
+  (`https://[64:ff9b::a9fe:a9fe]/`, `https://[::ffff:0:a9fe:a9fe]/`). Allowlists and the
+  airgap's `allowed_private_ips` read neither, so no allowlist widens.
+- `SafeURL` counts the shared address space (`100.64.0.0/10`) and multicast as internal, as
+  the other address checks do, and the LAN guard counts an IPv4-mapped bind in the shared
+  space.
+- `SafeURLValidator.resolve_and_pin` applies the rebinding check's rules to the answer it
+  pins: an empty answer, an answer that is not a list, `127.1` and `010.0.0.1` are refused.
+- `airlock run`'s installed-command check records a line it cannot read as an unread owner,
+  never as no owner, and the install reading behind the publish-window guard raises where a
+  further reading fails or its budget runs out, instead of leaving that reading out.
+- `ShellCommandPolicy` refuses `su`, `runuser`, `newgrp` and `sg` opening a shell on a line
+  with a pipe or input redirection, a shell behind a program known to run its arguments on
+  such a line (`pkexec`, `ssh`, `strace`, `caffeinate`, `arch` and others), `.` or `source`
+  of stdin in any spelling, and a shell line `find -exec` or `xargs -I` fills in.
+- `ShellCommandPolicy` deny and ask rules meet a program reached through `//`, `/./` or
+  `..`, the text of `eval`, `trap`, `alias` and a `mapfile -C` callback, what the time
+  program and `toybox` run, and the line run by `rbash`, `ksh93` and other shells it did not
+  know, versioned names included.
+- `ShellCommandPolicy` rule matching takes linear time: an ask rule `* --force` over 16,000
+  words took 32 s, now 0.07 s.
+
+### Documentation
+
+- The shell guide, `airlock run`, the configuration guide and the `SafeURL` reference: what
+  1.2.1 reads, and what is still not read, including one known over-refusal
+  (`echo x | docker run -i img grep bash`).
+
 ## [1.2.0] - 2026-12-15
 
 A minor release: one new verdict, `deny_known_malicious_dependency`, and one new setting,
