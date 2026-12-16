@@ -7696,6 +7696,10 @@ which <code>find -delete</code> admits. A <code>find</code> that also runs <code
 <td><code>PAGER=</code>, <code>MANPAGER=</code>, <code>BROWSER=</code>, <code>EDITOR=</code>, <code>VISUAL=</code> in front of a command</td>
 <td>the program the variable names</td>
 </tr>
+<tr>
+<td>the time program (<code>/usr/bin/time</code>) and <code>toybox</code>; <code>eval</code>, the line <code>trap</code> sets and the text <code>alias</code> defines; <code>rbash</code>, <code>ksh93</code>, <code>bash5.2</code> and the other shells below (1.2.1)</td>
+<td>what they run, walked beside them: they are still commands judged by their own rules</td>
+</tr>
 </tbody>
 </table>
 <p><code>su</code> and <code>runuser</code> (1.2.0) are read as util-linux reads them: <code>-c</code>, <code>--command</code>,
@@ -7705,8 +7709,19 @@ program <code>-s</code> names. With <code>-m</code> or <code>-p</code> and no <c
 cannot see, so the line is refused. <code>runuser -u USER CMD</code> runs CMD. The command su runs is
 judged on its own and the stricter verdict stands, so su's own words are still read as
 before and meet the substitution refusal below. Without a command they open a shell and are
-judged as before, which includes a shell that reads its commands from a pipe
-(<code>printf ... | su root</code>). A shell reads options after <code>-c</code> too: <code>sh -c -- LINE</code> runs LINE.</p>
+judged as before, unless the line has a pipe or an input redirection (<code>&lt;</code>, <code>&lt;&lt;</code>, <code>&lt;&lt;&lt;</code>):
+since 1.2.1 that shell may read its commands from it, so <code>printf ... | su root</code> is refused,
+and so are <code>newgrp</code> and an <code>sg</code> given only a group there. A shell reads options after <code>-c</code>
+too: <code>sh -c -- LINE</code> runs LINE.</p>
+<p>Since 1.2.1 the shells the policy knows include the restricted ones (<code>rbash</code>, <code>rzsh</code>,
+<code>rksh</code>), the other ksh and POSIX family members (<code>ksh93</code>, <code>pdksh</code>, <code>oksh</code>, <code>lksh</code>, <code>posh</code>,
+<code>hush</code>, <code>bosh</code>, <code>jsh</code>), <code>osh</code>, <code>ysh</code>, <code>elvish</code>, <code>nu</code> and <code>xonsh</code>, and any of them with a
+version after the name (<code>bash5.2</code>, <code>zsh-5.9</code>). Those added in 1.2.1 are not followed like
+<code>sh</code>: each stays a command its own rules judge, and the line it runs is walked beside it, so
+<code>allow=("ksh93 *",)</code> no longer admits <code>ksh93 -c 'rm -rf ~'</code>. A server started with one of
+them by name through <code>su -s</code> is still refused, as in 1.2.0. <code>time</code>, <code>eval</code>, <code>trap</code> and
+<code>alias</code> work the same way: an allow rule for <code>eval</code> admits <code>eval 'ls'</code> only when <code>ls</code> is
+allowed too.</p>
 <p>The last five rows are options that name a program (0.10.39). The command itself is still
 judged by its own rules, and what the option runs by its rules too, so
 <code>rsync -e "ssh -p 2222" a b:c</code> needs both <code>rsync</code> and <code>ssh</code> allowed. Until 0.10.39
@@ -7759,7 +7774,11 @@ their scripts or options in the same way, and are read for them:</p>
 stays allowed, or every <code>git diff</code> would be refused. <code>--ext-diff</code> is refused.</p>
 <p><code>git</code>'s global options (<code>-C dir</code>, <code>--no-pager</code>) are skipped, so a rule for <code>git status</code>
 matches <code>git -C repo status</code>. A program is matched by its name only when it is a bare name
-or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is not <code>git</code>.</p>
+or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is not <code>git</code>. Since 1.2.1 a further
+reading reads a system directory spelled another way (<code>/bin//rm</code>, <code>/./bin/rm</code>,
+<code>/usr/bin/../bin/rm</code>) as that directory, so a deny or ask rule meets the program. The first
+reading keeps such a word whole, since a symbolic link before <code>..</code> decides where it leads:
+an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
 <p>What the policy cannot follow is refused, whatever the rules say:</p>
 <ul>
 <li>command or process substitution (<code>$(...)</code>, backticks, <code>&lt;(...)</code>, <code>&gt;(...)</code>) where the
@@ -7773,7 +7792,19 @@ or sits in a system directory (<code>/usr/bin/git</code>): <code>./git</code> is
   rules like any other command;</li>
 <li>inline code: <code>python -c</code>, <code>node -e</code>, <code>perl -e</code> and <code>-c</code>, <code>ruby -e</code>;</li>
 <li>a shell or interpreter with no program to read but stdin or a terminal: <code>sh</code> in a pipe,
-  <code>bash -s</code>, <code>sudo -i</code>, <code>doas -s</code>, <code>chroot</code> with no command;</li>
+  <code>bash -s</code>, <code>sudo -i</code>, <code>doas -s</code>, <code>chroot</code> with no command, and since 1.2.1 <code>su</code>,
+  <code>runuser</code>, <code>newgrp</code> and <code>sg</code> opening a shell on a line with a pipe or an input
+  redirection;</li>
+<li>since 1.2.1, shell text <code>find -exec</code> or <code>xargs -I</code> (<code>-i</code>, <code>--replace</code>, any option
+  order) puts its input into: a word after <code>-c</code>, <code>--command</code> or <code>--session-command</code>
+  (<code>su root -c x{}</code>), a word with shell syntax around the input (<code>sh -c 'cat {}'</code>), or the
+  words of <code>eval</code>, <code>trap</code>, <code>alias</code>, <code>sg</code>, <code>tmux</code> and <code>screen</code> (<code>gfind</code> and <code>gxargs</code> too):
+  the input is the code. <code>sh -c '... "$1"' _ {}</code> passes it as an argument instead, and is
+  read as before, as is a bare <code>{}</code> such as <code>xargs -I{} ssh {} uptime</code>'s host;</li>
+<li>since 1.2.1, <code>.</code> or <code>source</code> of stdin or another descriptor (<code>/dev/stdin</code>, <code>/dev/fd/N</code>,
+  <code>/proc/*/fd/N</code>, however the path is spelled, after <code>--</code>, through a relative path or a
+  value the line gives): it runs what that holds; and a <code>mapfile -C</code> callback is walked as
+  a line;</li>
 <li>an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;</li>
 <li>setting a variable that changes which program runs or how it loads (<code>PATH</code>,
@@ -7864,6 +7895,23 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   around it (<code>X=.en; cat $X"v"</code>), with each operator that gives the value or the word after
   it (<code>${Q:-.env}</code>, <code>${Q:=...}</code>, <code>${Q:+...}</code>), and as a glob when it holds one (<code>F=.e*;
   cat $F</code>); a <code>for</code> / <code>select</code> loop's words and <code>eval</code>'s <code>NAME=value</code> words are values too.
+  Since 1.2.1 a value counts only where the line surely set it first: a plain
+  <code>NAME=value</code> (alone, through <code>export</code>, or a <code>for</code> list) earlier in the same shell, and
+  not in a pipeline, a subshell, the background, after <code>&amp;&amp;</code> or <code>||</code>, in a compound
+  command's body or a case arm, or in a line with a heredoc. A <code>NAME=value</code> in front of a
+  command sets only that command's environment, so <code>F=x true; cat "$F"</code> is asked about or
+  denied (until 1.2.1 it read <code>x</code>), and so are a value set later in the line, one only a
+  child shell sets, one set after a compound command, a function or a parenthesis started
+  in the line, <code>local</code> outside a function, and a value that is itself a <code>$</code> the shell
+  decides (<code>F=$G</code>, <code>for F in "$@"</code>). A value set in <code>eval</code>'s text counts in the line around
+  it; one in the text <code>trap</code> or <code>alias</code> stores counts in none of it; text another shell
+  runs (<code>su -c</code>, <code>ssh</code>, <code>flock -c</code>, a shell named later) gets none of the line's values;
+  <code>read NAME</code> (after <code>while</code>, <code>command</code> or a prefix too), <code>mapfile</code>, <code>printf -v</code>, a
+  nameref, zsh's <code>print -v</code>, <code>sysread</code> and <code>zstyle</code>, a <code>${NAME:=WORD}</code> anywhere, and
+  <code>unset</code> (read as empty after it) reset it; a sourced file, an <code>eval</code> or <code>trap</code> of an
+  expanded value, and a builtin naming its variable with a <code>$</code> (<code>read "$G"</code>, <code>declare
+  "$N=$V"</code>) reset every variable. The word an operator gives (<code>${F:+$V}</code>) is read too. A
+  value that may apply is still read, so it can only add a denial.
   A value naming another variable is followed three deep. A computed form of such a value
   (<code>${F%x}</code>, <code>${#F}</code>), more than 32 forms of one word, an array the line sets (<code>F=(.env)</code>),
   and a variable set by <code>printf -v</code>, a nameref (<code>declare -n</code>), <code>mapfile</code> or <code>getopts</code> are
@@ -7912,7 +7960,9 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   <code>CDPATH</code> (zsh's <code>cdpath</code> too). So <code>cd ~/.config &amp;&amp; cat gcloud/credentials.db</code> is denied.
   A move the line decides only when it runs (<code>cd "$DIR"</code>, <code>cd -</code> with no <code>OLDPWD</code> here,
   <code>popd</code>, zsh's <code>cd OLD NEW</code>, a <code>cd</code> in shell text the walk does not follow such as <code>eval
-  cd /x</code>), or more than 8 directories, holds every relative path as above.</li>
+  cd /x</code>), or more than 8 directories, holds every relative path as above. Since 1.2.1 a
+  relative path still meets the directories the line did move to known places first, so
+  <code>pushd /proc/self; popd; cat environ</code> is denied, not held.</li>
 </ul>
 <p>What is not read as a path:</p>
 <ul>
@@ -8027,6 +8077,24 @@ stops at a NUL and wraps octal escapes past <code>\377</code> as both shells do,
 a keyword or precommand word (<code>time</code>, <code>!</code>, <code>{</code>, <code>then</code>, <code>exec</code>, <code>command</code>) as that command.
 It is a further reading: the line is still judged as written, and the stricter verdict
 stands.</p>
+<p>Every 1.2.1 change only adds refusals: replayed against 1.2.0 over 40,000 generated lines
+under five policies, 38,000 lines an independent review generated under seven, and every
+decision the shell and install tests make, no line got a verdict less strict than before.</p>
+<p>Still not read: an argument a command expands into a program at run time (a <code>$</code> command
+word, <code>$(...)</code> aside, which is refused), what a program writes to a path in its own
+arguments, keys piped into a plain <code>vim</code>, a remote command <code>ssh</code> hands its server (a bare
+<code>{}</code> there included), a shell or wrapper the policy does not know by name (<code>unshare</code>,
+<code>nsenter</code> or <code>script</code> opening <code>$SHELL</code> with no shell named), the text <code>. FILE</code> or <code>source
+FILE</code> runs (judged as the command itself, unlike <code>sh FILE</code>), how nushell, elvish and xonsh
+name a program to run (<code>^rm</code>, <code>e:rm</code>, <code>![rm]</code>, read as POSIX words), a program named in
+another case on a case-insensitive file
+system (<code>RM</code> runs <code>rm</code> on macOS), and PowerShell (<code>pwsh -c</code>), whose text is not shell
+syntax. A shell named past one of the programs the policy knows to run their arguments
+(<code>pkexec</code>, <code>ssh</code>, <code>strace</code>, <code>docker</code>, <code>caffeinate</code>, <code>arch</code> and others) on a line with a pipe
+or input redirection is refused: it reads the pipe. A program not on that list is not
+followed, and a shell's name that is only another program's argument behind one of them
+(<code>echo x | docker run -i img grep bash</code>) is refused too. Keep <code>default</code> at <code>"ask"</code> or
+<code>"deny"</code> where that matters.</p>
 <p>The refusal names the program, never the rule or the whole command: <code>policy_violation</code>
 with <code>violation_type</code> <code>shell_command_denied</code>, or <code>shell_command_unanalyzable</code> saying what
 could not be followed. The decision record's layer is <code>2.77:shell_command</code>.</p>
