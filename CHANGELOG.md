@@ -11,6 +11,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.0] - 2026-12-16
+
+A minor release: an argument role for an ID a tool puts into a URL path, shell rules that meet
+a command hidden in a variable the line sets, and an origin guard that reads the peer address.
+The shell change only adds refusals: a differential against 1.2.1 found no verdict lowered.
+
+### Added
+
+- An argument role, `path_segment`, for an argument a tool puts into a URL path
+  (`@argument_roles(attachment_id="path_segment")`, or `x-airlock-role: path_segment` in a
+  door's or an adapter's schema). A value with `/`, `\`, `?`, `#` or a control character, a
+  `.` or `..` segment, or one that turns into any of these once percent-decoded, NFKC-folded
+  or read as IIS and overlong UTF-8 escapes, is refused as `path_segment_escape` (step 2.74),
+  whatever the policy. mcp-atlassian's CVE-2026-152952 is the class: a `../` in
+  `attachment_id` reached other Confluence REST paths. `airlock red-team` attacks ID-named
+  arguments this way (SARIF rule `RT008`).
+- `McpOriginHostGuard.check_headers(headers, peer=...)` and the preset's `check` take the
+  peer address and refuse a `Host` that names this machine, in any spelling, from a peer
+  that is not loopback (`deny_remote_peer`), the ORBIT CVE-2026-152634 case.
+
+### Changed
+
+- `ShellCommandPolicy` deny and ask rules meet a command word that is a variable the line
+  surely sets (`X=rm; $X -rf /tmp/x`, `${X:-ls}`, after `then`, `command` or `!`), with the
+  value bash uses: the latest assignment the line's own shell surely ran, with no reset
+  between. Each such command is decided as a written one. 1.2.1 left it to `default`.
+- Argument roles are read again on every call from the whole decorator chain: above
+  `@Airlock`, above a decorator that copies attributes, above `MCPAirlock` or `secure_tool`,
+  or set after decoration. A `path_segment` role stands against any other role another layer
+  gives the same argument. A role naming no parameter warns.
+- The Claude Agent SDK and LangGraph adapters read `x-airlock-role` in the tool's own
+  schema, as a door does. A door schema with a `path_segment` role where no check reads it
+  (a nested property, the schema's own `allOf`, an unused `$defs` entry) is refused.
+- `FilesystemPolicy(bind_resolved_paths=True)` never rebinds a `path_segment` argument.
+
+### Documentation
+
+- Argument roles, the shell guide and a new "HTTP transports: Origin and Host" section of
+  the MCP guide: what `path_segment` refuses, which `$NAME` command words the rules read, and
+  why the origin guard is no login.
+
 ## [1.2.1] - 2026-12-16
 
 A patch release: `ShellCommandPolicy`, the URL checks and `airlock run` read what a shell or a
