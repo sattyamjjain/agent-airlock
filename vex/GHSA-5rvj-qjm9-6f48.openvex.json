@@ -1,0 +1,29 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-5rvj-qjm9-6f48.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-16T09:20:37Z",
+  "last_updated": "2026-12-16T09:21:30Z",
+  "version": 2,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-5rvj-qjm9-6f48",
+        "name": "GHSA-5rvj-qjm9-6f48",
+        "description": "SafeURL, EndpointPolicy, SSRFEgressGuard, the shell host check and the network airgap (to v1.2.0) read a numeric host only as inet_aton reads it, so a host with a leading-zero part (https://010.0.0.1/, which macOS's resolver and Java's InetAddress connect to 10.0.0.1) passed, SafeURL passed the IPv4 address a NAT64 or SIIT address carries (64:ff9b::a9fe:a9fe, ::ffff:0:a9fe:a9fe, both 169.254.169.254) and EndpointPolicy and the airgap its SIIT form, so a tool fetching a model-supplied URL could reach private hosts or cloud metadata."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.2.1",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.2.1"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-5rvj-qjm9-6f48 (severity medium) as fixed in v1.2.1. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

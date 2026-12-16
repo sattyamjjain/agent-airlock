@@ -225,7 +225,9 @@ code a call gets.
   `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` (read again without them; the installed check
   follows those) keep their reading; `LD_PRELOAD` or `NODE_OPTIONS` there, and a program
   `xargs` or `find` names from its input, refuse the launch. The three install readers pass
-  `_innermost_argvs(strict=True)`; its default stays best effort, which 1.2.0 tests pin.
+  `_innermost_argvs(strict=True)`; its default stays best effort, which 1.2.0 tests pin
+  ([GHSA-27rw-4v7q-3q4w](../decisions/2026-12-16-airlock-run-package-check-private-advisory.md):
+  a way past this check goes through a private advisory).
 - The owner search reads files only: no import, no subprocess, no network, at most 4,096
   file lists, nothing over 8 MiB.
 - The #671 review found two launches that started unchecked: a `PATH` set through `env`, and
