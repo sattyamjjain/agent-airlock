@@ -12,7 +12,7 @@ import random
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from ._coro import is_coroutine_function
 from ._log import structlog
@@ -268,10 +268,12 @@ class RetryPolicy:
         """Decorator to wrap a function with retry logic."""
 
         if is_coroutine_function(func):
+            # a coroutine function: what it returns is awaited, so ``T`` is its result
+            async_func = cast("Callable[..., Awaitable[T]]", func)
 
             @functools.wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> T:
-                return await self.execute_async(func, *args, **kwargs)
+                return await self.execute_async(async_func, *args, **kwargs)
 
             return async_wrapper  # type: ignore[return-value]
         else:
