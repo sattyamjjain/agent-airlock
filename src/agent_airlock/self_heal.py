@@ -106,6 +106,12 @@ class BlockReason(str, Enum):
     # as JSON, not the declared return type, or a confidentiality marker), so it is withheld.
     OUTPUT_REFUSED = "output_refused"
 
+    # 1.3.0: an argument with the path_segment role (an ID the tool puts into a URL path)
+    # stepped out of its segment: a separator, a query or fragment mark, a control
+    # character or a dot segment, as written or once decoded (step 2.74, CVE-2026-152952).
+    # The tool is allowed; the value is not, so a plain ID passes on a retry.
+    PATH_SEGMENT_ESCAPE = "path_segment_escape"
+
 
 #: Whether a refusal with this block reason can pass on a retry, when the reason alone
 #: says. A rate limit says only with its reset time, so handle_rate_limit sets it, and a
@@ -123,6 +129,7 @@ _RETRYABLE: dict[BlockReason, bool] = {
     BlockReason.VALIDATION_ERROR: True,
     BlockReason.TOOL_ARG_SINK: True,
     BlockReason.ARGUMENT_SECRET: True,
+    BlockReason.PATH_SEGMENT_ESCAPE: True,
 }
 
 

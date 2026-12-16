@@ -15,6 +15,11 @@ says what the argument is instead:
   shell syntax at 2.75 and never read as a path or URL.
 - ``secret_ok``: may carry a credential on purpose (a login tool's password); left out of
   the secrets screen at 2.76.
+- ``path_segment`` (1.3.0): one segment of a URL path, such as an ID the tool puts into a
+  REST path. Step 2.74 refuses a value that steps out of it (``/``, ``\\``, ``?``, ``#``, a
+  control character, ``.`` or ``..``), also after percent-decoding and NFKC folding, as
+  ``path_segment_escape`` (CVE-2026-152952). It adds that check and skips none: the value
+  is still read as a path or a URL by its shape.
 
 Roles belong to the tool, never to the model: ``@argument_roles(content="free_text")`` on
 the function, or the ``x-airlock-role`` keyword of a JSON Schema property
@@ -36,7 +41,7 @@ __all__ = [
     "root_argument",
 ]
 
-ArgumentRole = Literal["path", "url", "command", "free_text", "secret_ok"]
+ArgumentRole = Literal["path", "url", "command", "free_text", "secret_ok", "path_segment"]
 
 ROLES: frozenset[str] = frozenset(get_args(ArgumentRole))
 

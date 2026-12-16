@@ -98,6 +98,7 @@ from ._arg_walk import (
 )
 from ._coro import is_coroutine_function
 from ._log import structlog
+from ._path_segment import segment_problem
 from ._pq import is_pq_key_exchange
 from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
@@ -2508,6 +2509,9 @@ class Airlock:
         # check whatever the value's shape.
         roles = roles_of(func)
         free_text = names_with(roles, "free_text")
+        # 1.3.0: the arguments step 2.74 holds to one URL path segment. A tool with one
+        # binds its arguments whatever else is on, so a positional ID is read too.
+        segments = names_with(roles, "path_segment")
         is_async = is_coroutine_function(func)
         # The wrapper this decorator returns: assigned below, read by the capability gate
         # at call time, because ``@requires`` applied above ``@Airlock`` sets its attribute
@@ -2831,9 +2835,20 @@ class Airlock:
                     skip_first=skip_first,
                     named=named_models(func),
                 )
-                if self._reads_argument_values(func_name, resolved_policy)
+                if segments or self._reads_argument_values(func_name, resolved_policy)
                 else cleaned_kwargs
             )
+
+            # Step 2.74: one URL path segment (1.3.0, CVE-2026-152952). An argument the
+            # tool marks `path_segment` (an ID it puts into a REST path) is refused when it
+            # steps out of that segment, as written or once percent-decoded or NFKC-folded:
+            # mcp-atlassian put `attachment_id` into a Confluence REST path, and a `../` in
+            # it reached other endpoints. Runs whatever the policy: the role is the tool's.
+            segment_error = self._check_path_segments(func_name, arguments, segments)
+            if segment_error is not None:
+                context._refused_at = "2.74:path_segment"
+                if not self._shadowed(func_name, context, resolved_policy, segment_error):
+                    return arguments, start_time, context, segment_error, None, None
 
             # Step 2.7: Unsafe-deserialization content guard (V0.8.19,
             # CVE-2026-25874). Inspects argument VALUES for pickle /
@@ -5843,6 +5858,66 @@ class Airlock:
             # self-containing). Marked so shadow mode does not waive it.
             response.rule_id = "uninspectable_argument"
         return response
+
+    def _check_path_segments(
+        self, func_name: str, arguments: Mapping[str, Any], segments: frozenset[str]
+    ) -> AirlockResponse | None:
+        """Step 2.74 (1.3.0): refuse an argument with the ``path_segment`` role that is not
+        one URL path segment.
+
+        A string is read by :func:`._path_segment.segment_problem` (as written,
+        percent-decoded and NFKC-folded); a list or tuple has each item read so; any
+        other value, and a non-string item, is refused, since a tool that pastes it into
+        a path pastes its ``str()``. The refusal names the argument and the kind of
+        problem, never the value.
+
+        Returns:
+            A blocked :class:`AirlockResponse` (block reason ``path_segment_escape``), or
+            None when every such argument is one segment or the tool declares none.
+        """
+        if not segments:
+            return None
+        for name, value in arguments.items():
+            argument = getattr(name, "key", name)
+            if argument not in segments:
+                continue
+            items = value if isinstance(value, list | tuple) else (value,)
+            problem: str | None = None
+            for item in items:
+                problem = segment_problem(item) if isinstance(item, str) else "is not a string"
+                if problem is not None:
+                    break
+            if problem is None:
+                continue
+            detail = f"argument '{argument}' must be one URL path segment, and it {problem}"
+            logger.warning(
+                "airlock_path_segment_block",
+                function=func_name,
+                argument=argument,
+                problem=problem,
+            )
+            response = AirlockResponse.blocked_response(
+                reason=BlockReason.PATH_SEGMENT_ESCAPE,
+                error=f"AIRLOCK_BLOCK: Tool '{func_name}' blocked: {detail}",
+                fix_hints=[
+                    f"Pass '{argument}' as the one plain ID the tool asks for, with nothing "
+                    "that reaches another part of the URL path, as written or once decoded.",
+                ],
+                metadata={
+                    "function": func_name,
+                    "argument": argument,
+                    "problem": problem,
+                },
+            )
+            self._safe_invoke_callback(
+                self.config.on_blocked,
+                "on_blocked",
+                func_name,
+                detail,
+                {"violation_type": "path_segment_escape", "argument": argument},
+            )
+            return response
+        return None
 
     def _check_tool_arg_sinks(
         self,

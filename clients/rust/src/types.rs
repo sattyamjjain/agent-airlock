@@ -117,7 +117,8 @@ pub struct CheckTool {
     pub name: String,
     /// The tool's input JSON Schema, an object; `None` means it takes no arguments, so
     /// every argument is a ghost argument. Properties may carry `x-airlock-role` (path,
-    /// url, command, free_text, secret_ok) or `x-airlock` (role, max_bytes, allow_hosts).
+    /// url, command, free_text, secret_ok, path_segment) or `x-airlock` (role, max_bytes,
+    /// allow_hosts).
     /// A value that is not an object is refused before it is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_schema: Option<Value>,

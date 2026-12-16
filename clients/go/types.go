@@ -46,7 +46,7 @@ type CheckTool struct {
 	Name string `json:"name"`
 	// InputSchema is the tool's input JSON Schema; nil means it takes no arguments, so
 	// every argument is a ghost argument. Properties may carry x-airlock-role (path, url,
-	// command, free_text, secret_ok) or x-airlock (role, max_bytes, allow_hosts).
+	// command, free_text, secret_ok, path_segment) or x-airlock (role, max_bytes, allow_hosts).
 	InputSchema map[string]any `json:"input_schema,omitempty"`
 }
 

@@ -13,7 +13,7 @@ export interface CheckContext {
 
 /** The tool being called. */
 export interface CheckTool {
-  /** The tool's input JSON Schema; absent means it takes no arguments. Properties may carry x-airlock-role (path, url, command, free_text, secret_ok). */
+  /** The tool's input JSON Schema; absent means it takes no arguments. Properties may carry x-airlock-role (path, url, command, free_text, secret_ok, path_segment). */
   input_schema?: Record<string, unknown> | null;
   /** The tool's name. */
   name: string;
