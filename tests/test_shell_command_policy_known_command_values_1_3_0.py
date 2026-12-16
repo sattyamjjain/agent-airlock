@@ -263,3 +263,68 @@ class TestTheSecondReview:
         # eight times the input: about 8x when linear (7.6x measured), 64x when quadratic
         # (14.7x for the resets on 004a420a, whose quadratic part is still small here)
         assert large < max(small * 11, 0.05), (small, large)
+
+
+DENY_RM = __import__(
+    "agent_airlock.shell_command_policy", fromlist=["ShellCommandPolicy"]
+).ShellCommandPolicy(default="allow", deny=("rm -*[rR]*",))
+
+
+class TestTheThirdReview:
+    """Round 3 of the two reviews (on b9e8e63d). These fixes were not reviewed again: three
+    rounds is where review stops. Bash runs rm in each denied line (checked with echo)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # after a keyword or precommand word: only a further reading drops it
+            "X=rm; command $X -rf /tmp/x",
+            "X=rm; exec $X -rf /tmp/x",
+            "X=rm; builtin $X -rf /tmp/x",
+            "X=rm; ! $X -rf /tmp/x",
+            "X=rm; coproc $X -rf /tmp/x",
+            "X=rm; if true; then $X -rf /tmp/x; fi",
+            "X=rm; if false; then :; else $X -rf /tmp/x; fi",
+            "X=rm; if false; then :; elif true; then $X -rf /tmp/x; fi",
+            "X=rm; while true; do $X -rf /tmp/x; break; done",
+            "X=rm; until false; do $X -rf /tmp/x; break; done",
+            "for X in rm; do $X -rf /tmp/x; done",
+            "X=rm; select y in a; do $X -rf /tmp/x; done",
+            "X=rm; { $X -rf /tmp/x; }",
+            "X=rm; f() { $X -rf /tmp/x; }; f",
+            "X=rm; function f { $X -rf /tmp/x; }; f",
+            "typeset X=rm;\n\nif true; then $X -r /tmp/x; fi",
+            "declare X='rm -r'; command $X /tmp/x",
+            # a value only a further reading decodes
+            "X=$'rm'; $X -rf /tmp/x",
+            "X=$'\\x72m'; $X -rf /tmp/x",
+            'X=$"rm"; $X -rf /tmp/x',
+            # the value bash uses is the latest assignment's
+            "; ".join(f"X=a{i}" for i in range(32)) + "; X=rm; $X -rf /tmp/x",
+            "Y=1; X=rm; $X -rf /tmp/x; X=$Y",
+            "X=a; X=b; X=r; " + "; ".join(f"Y=b{i}" for i in range(31)) + "; Y=m; $X$Y -rf /tmp/x",
+            # a heredoc body is data: a reset there undoes nothing
+            "X=rm; cat <<EOF\nunset X\nEOF\n$X -rf /tmp/x",
+            "X=rm; cat <<EOF\n. ./x\nEOF\n$X -rf /tmp/x",
+            "X=rm; cat <<'EOF'\nread X\nEOF\n$X -rf /tmp/x",
+            'X=rm; cat <<EOF\neval "$G"\nEOF\n$X -rf /tmp/x',
+            "X=rm; cat <<EOF\nX=ls\nEOF\n$X -rf /tmp/x",
+        ],
+    )
+    def test_the_rule_meets_it(self, line: str) -> None:
+        assert DENY_RM.decide(line).verdict == "deny", line
+        assert ALLOW.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # one known command per `$X`: 70 of them were refused as too many to check
+            "CC=gcc; " + "; ".join(f"$CC -c a{i}.c" for i in range(70)),
+            "X=ls; " + "; ".join(f"$X a{i}" for i in range(70)),
+            # the later value replaces the earlier one
+            "X=rm; X=ls; $X -rf /tmp/x",
+        ],
+    )
+    def test_a_line_bash_runs_no_rm_in_stays_with_default(self, line: str) -> None:
+        assert DENY_RM.decide(line).verdict == "allow", line
+        assert ASK.decide(line).verdict == "ask", line

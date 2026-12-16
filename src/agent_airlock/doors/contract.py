@@ -582,7 +582,16 @@ def _declared_role(schema: Any) -> str | None:
 #: (1.3.0) Where a schema holds the schema of the same value (its role is that value's),
 #: of another value (a nested property: a role there is read by no check), or of none.
 _SAME_VALUE = ("items", "prefixItems", "anyOf", "oneOf", "allOf")
-_OTHER_VALUE_MAPS = ("properties", "patternProperties", "dependentSchemas")
+_OTHER_VALUE_MAPS = (
+    "properties",
+    "patternProperties",
+    "dependentSchemas",
+    "dependencies",
+    "$defs",
+    "definitions",
+)
+#: Keys whose value is data, never a schema: a role written there is no role.
+_NOT_SCHEMAS = ("examples", "default", "const", "enum")
 _OTHER_VALUE = (
     "additionalProperties",
     "unevaluatedProperties",
@@ -631,7 +640,19 @@ def _schema_roles(builder: _Builder, schema: Mapping[str, Any]) -> dict[str, str
     properties = schema.get("properties", {})
     if isinstance(properties, Mapping):
         stack += [(sub, str(key), str(key)) for key, sub in properties.items()]
-    stack += [(schema.get(key), None, "(root)") for key in _OTHER_VALUE]
+    # every other place at the root holds no top-level property's value: a role there is
+    # one no check reads (root `allOf` members, `patternProperties`, `dependencies`)
+    for key in (*_SAME_VALUE, *_OTHER_VALUE):
+        child = schema.get(key)
+        stack += [(c, None, "(root)") for c in (child if isinstance(child, list) else [child])]
+    for key in _OTHER_VALUE_MAPS:
+        mapping = schema.get(key)
+        if (
+            key != "properties"
+            and key not in ("$defs", "definitions")
+            and isinstance(mapping, Mapping)
+        ):
+            stack += [(c, None, f"(root).{k}") for k, c in mapping.items()]
     while stack:
         node, owner, where = stack.pop()
         if not isinstance(node, Mapping) or (id(node), owner) in seen:
@@ -647,17 +668,58 @@ def _schema_roles(builder: _Builder, schema: Mapping[str, Any]) -> dict[str, str
                 "read on a top-level property, its $ref, its items and its anyOf / oneOf / "
                 "allOf members"
             )
-        if "$ref" in node:
-            stack.append((builder.resolve(node["$ref"], where), owner, where))
+        for ref_key in ("$ref", "$dynamicRef", "$recursiveRef"):
+            ref = node.get(ref_key)
+            if isinstance(ref, str) and ref.startswith("#/"):
+                stack.append((builder.resolve(ref, where), owner, where))
         for key in _SAME_VALUE:
             child = node.get(key)
             stack += [(c, owner, where) for c in (child if isinstance(child, list) else [child])]
         for key in _OTHER_VALUE_MAPS:
             mapping = node.get(key)
-            if isinstance(mapping, Mapping):
+            if isinstance(mapping, Mapping) and key not in ("$defs", "definitions"):
                 stack += [(c, None, f"{where}.{k}") for k, c in mapping.items()]
         stack += [(node.get(key), None, where) for key in _OTHER_VALUE]
+    reached = {node_id for node_id, owner in seen if owner is not None}
+    _refuse_unreached_segments(builder, schema, reached)
     return roles
+
+
+def _refuse_unreached_segments(
+    builder: _Builder, schema: Mapping[str, Any], reached: set[int]
+) -> None:
+    """Refuse a ``path_segment`` role on any schema object in ``schema`` that no
+    top-level property's value reached (1.3.0): a place the walk does not model (an
+    unknown keyword, a ``$dynamicRef`` to an anchor, a ``$defs`` entry nothing names) would
+    otherwise drop the role silently. Values under ``examples``, ``default``, ``const`` and
+    ``enum`` are data, and a ``properties`` map's own keys are names, never read for roles.
+
+    Raises:
+        ContractError: Such a role.
+    """
+    stack: list[tuple[Any, bool]] = [(schema, True)]
+    seen: set[int] = set()
+    while stack:
+        node, is_schema = stack.pop()
+        if isinstance(node, list):
+            stack += [(item, is_schema) for item in node]
+            continue
+        if not isinstance(node, Mapping) or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if is_schema and id(node) not in reached and _declared_role(node) == "path_segment":
+            raise ContractError(
+                f"{builder.tool}: a path_segment role sits where no check reads it; a role is "
+                "read on a top-level property, its $ref, its items and its anyOf / oneOf / "
+                "allOf members"
+            )
+        for key, value in node.items():
+            if key in _NOT_SCHEMAS or key in ("x-airlock",):
+                continue
+            if key in _OTHER_VALUE_MAPS and isinstance(value, Mapping):
+                stack += [(child, True) for child in value.values()]
+            else:
+                stack.append((value, True))
 
 
 def _check_extension(tool: str, where: str, extension: Any, role: Any) -> None:

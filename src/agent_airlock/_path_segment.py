@@ -41,7 +41,12 @@ _MARKS = frozenset("?#")
 _IIS_ESCAPE = re.compile(r"%[uU]([0-9a-fA-F]{4})")
 #: An overlong UTF-8 sequence, percent-encoded: a lead byte that may start one (2 to 6
 #: bytes) and its continuation bytes, read as a lenient decoder reads them.
-_OVERLONG = re.compile(r"%(c[01]|e0|f0|f8|fc)((?:%[89ab][0-9a-f]){1,5})", re.IGNORECASE)
+_OVERLONG = re.compile(
+    r"%(c[01])((?:%[89ab][0-9a-f]){1})|%(e0)((?:%[89ab][0-9a-f]){2})"
+    r"|%(f0)((?:%[89ab][0-9a-f]){3})|%(f8)((?:%[89ab][0-9a-f]){4})"
+    r"|%(fc)((?:%[89ab][0-9a-f]){5})",
+    re.IGNORECASE,
+)
 _OVERLONG_LEADS = {"c0": (1, 0x1F), "c1": (1, 0x1F), "e0": (2, 0x0F), "f0": (3, 0x07)}
 _OVERLONG_LEADS.update({"f8": (4, 0x03), "fc": (5, 0x01)})
 #: What an overlong sequence may stand for that steps out of a segment.
@@ -49,11 +54,13 @@ _OVERLONG_TEXT = {0x2E: ".", 0x2F: "/", 0x5C: "\\"}
 
 
 def _overlong(match: re.Match[str]) -> str:
-    count, mask = _OVERLONG_LEADS[match.group(1).lower()]
-    tails = match.group(2).split("%")[1:]
+    groups = [group for group in match.groups() if group is not None]
+    lead = groups[0]
+    count, mask = _OVERLONG_LEADS[lead.lower()]
+    tails = groups[1].split("%")[1:]
     if len(tails) != count:
         return match.group(0)
-    code = int(match.group(1), 16) & mask
+    code = int(lead, 16) & mask
     for tail in tails:
         code = (code << 6) | (int(tail, 16) & 0x3F)
     return _OVERLONG_TEXT.get(code, match.group(0))
@@ -66,6 +73,12 @@ def _lenient(form: str) -> str:
     return _OVERLONG.sub(_overlong, form)
 
 
+def _dropped(form: str) -> str:
+    """``form`` percent-decoded with bytes that are not UTF-8 dropped, as a lenient decoder
+    drops them (``%c0%ae%c0%ae%80`` is ``..`` there)."""
+    return unquote(form, errors="ignore")
+
+
 def _forms(value: str) -> tuple[set[str], bool]:
     """Every form a server could read ``value`` as, and whether it is encoded deeper
     than :data:`_ROUNDS` steps of decoding and folding reach."""
@@ -74,7 +87,12 @@ def _forms(value: str) -> tuple[set[str], bool]:
     for _ in range(_ROUNDS):
         following: list[str] = []
         for form in frontier:
-            for step in (unquote(form), unicodedata.normalize("NFKC", form), _lenient(form)):
+            for step in (
+                unquote(form),
+                _dropped(form),
+                unicodedata.normalize("NFKC", form),
+                _lenient(form),
+            ):
                 if step not in seen:
                     seen.add(step)
                     following.append(step)
@@ -84,7 +102,12 @@ def _forms(value: str) -> tuple[set[str], bool]:
     return seen, any(
         step not in seen
         for form in frontier
-        for step in (unquote(form), unicodedata.normalize("NFKC", form), _lenient(form))
+        for step in (
+            unquote(form),
+            _dropped(form),
+            unicodedata.normalize("NFKC", form),
+            _lenient(form),
+        )
     )
 
 

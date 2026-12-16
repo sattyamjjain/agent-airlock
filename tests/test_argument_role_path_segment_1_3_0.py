@@ -507,7 +507,6 @@ class TestTheSecondReview:
                 }
             },
             {"properties": {"x-airlock-role": {"type": "string"}}},
-            {"properties": {"q": {"type": "string"}}, "$defs": {"Unused": _ID}},
         ],
     )
     def test_a_schema_with_no_unread_segment_role_is_accepted(self, schema: dict) -> None:
@@ -678,3 +677,119 @@ class TestTheSecondReview:
         from agent_airlock.red_team import _segment_named
 
         assert _segment_named(name, {"type": "string"})
+
+
+class TestTheThirdReview:
+    """Round 3 of the two reviews (on b9e8e63d). These fixes were not reviewed again: three
+    rounds is where review stops."""
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"properties": {"q": {"type": "string"}}, "patternProperties": {"^a": _ID}},
+            {
+                "properties": {"q": {"type": "string"}},
+                "dependentSchemas": {"q": {"properties": {"attachment_id": _ID}}},
+            },
+            {
+                "properties": {"q": {"type": "string"}},
+                "dependencies": {"q": {"properties": {"attachment_id": _ID}}},
+            },
+            {"allOf": [{"properties": {"attachment_id": _ID}}]},
+            {
+                "properties": {"attachment_id": {"$dynamicRef": "#meta"}},
+                "$defs": {"Id": {"$dynamicAnchor": "meta", **_ID}},
+            },
+            # a role nothing names is one no check reads
+            {"properties": {"q": {"type": "string"}}, "$defs": {"Unused": _ID}},
+        ],
+    )
+    def test_a_segment_role_the_walk_does_not_reach_is_refused(self, extra: dict) -> None:
+        from agent_airlock.doors.contract import ContractError, schema_roles
+
+        with pytest.raises(ContractError, match="no check reads"):
+            schema_roles("t", {"type": "object", **extra})
+
+    def test_a_local_dynamic_ref_is_followed(self) -> None:
+        from agent_airlock.doors.contract import schema_roles
+
+        schema = {
+            "type": "object",
+            "properties": {"attachment_id": {"$dynamicRef": "#/$defs/Id"}},
+            "$defs": {"Id": _ID},
+        }
+        assert schema_roles("t", schema) == {"attachment_id": "path_segment"}
+
+    def test_a_value_under_default_is_no_role(self) -> None:
+        from agent_airlock.doors.contract import schema_roles
+
+        schema = {
+            "type": "object",
+            "properties": {"q": {"type": "object", "default": {"x-airlock-role": "path_segment"}}},
+        }
+        assert schema_roles("t", schema) == {}
+
+    def test_roles_above_secure_tool(self) -> None:
+        import asyncio
+
+        from fastmcp import Client, FastMCP
+
+        from agent_airlock.mcp import secure_tool
+
+        mcp = FastMCP("t")
+
+        @argument_roles(attachment_id="path_segment")
+        @secure_tool(mcp, config=AirlockConfig(enable_audit_log=False))
+        def download(attachment_id: str) -> str:
+            return "ran"
+
+        async def call(value: str) -> str:
+            async with Client(mcp) as client:
+                result = await client.call_tool(
+                    "download", {"attachment_id": value}, raise_on_error=False
+                )
+                return str(result.content[0].text)
+
+        assert "one URL path segment" in asyncio.run(call(BAD))
+        assert asyncio.run(call("123")) == "ran"
+
+    def test_roles_above_a_tool_object_holding_the_function(self) -> None:
+        """FastMCP 2.x's ``@mcp.tool()`` returns a ``FunctionTool`` keeping the function at
+        ``.fn`` (newer releases return the function): the roles reach the ``@Airlock``
+        wrapper through it."""
+        from agent_airlock.mcp import MCPAirlock
+
+        def function(attachment_id: str) -> str:
+            return "ran"
+
+        guarded = MCPAirlock(config=AirlockConfig(enable_audit_log=False))(function)
+
+        class FunctionTool:
+            fn = guarded
+
+        argument_roles(attachment_id="path_segment")(FunctionTool())
+        from fastmcp.exceptions import ToolError
+
+        with pytest.raises(ToolError, match="one URL path segment"):
+            guarded(attachment_id=BAD)
+
+    def test_roles_on_something_no_airlock_reads_warn(self) -> None:
+        class Callable:
+            def __call__(self, attachment_id: str) -> str:
+                return "ran"
+
+        with pytest.warns(UserWarning, match="not a function"):
+            argument_roles(attachment_id="path_segment")(Callable())
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "..%c0%af%80admin",  # an overlong `/`, then a stray continuation byte
+            "..%c0%af%80%80admin",
+            "..%e0%80%af%bfadmin",
+            "%c0%ae%c0%ae%80",  # `..` once the stray byte is dropped
+            "..%80",
+        ],
+    )
+    def test_an_overlong_form_with_a_stray_byte(self, value: str) -> None:
+        assert segment_problem(value) is not None

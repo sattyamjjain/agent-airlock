@@ -43,7 +43,7 @@ value. A list or tuple has each item read; any other value, and a non-string ite
 refused. A `..` before a `;` counts as `..` (Tomcat and Jetty drop the `;` path
 parameter), and a value still percent-encoded after the rounds the check decodes is
 refused rather than read short. IIS's `%uXXXX` escapes (either case), overlong UTF-8 dots
-and slashes (two to six bytes), Windows' best-fit separators (`¥`, `₩`, `∕`, `⁄`) and a dot
+and slashes (two to six bytes, a stray byte after them dropped), Windows' best-fit separators (`¥`, `₩`, `∕`, `⁄`) and a dot
 segment padded with spaces count too, so a free-text value such as `Price ¥100` is refused:
 give the role to IDs. A non-string value is refused, an integer ID and an explicit `null`
 included, so give the role to string arguments; an empty list passes. `airlock red-team`
@@ -52,9 +52,11 @@ attacks a string argument named `id`, `ids` or `slug`, or ending in `_id`, `_ids
 such as `api_key` or `ssh_key` aside), and a gap there suggests the role.
 
 Since 1.3.0 roles are read wherever they are declared, and again on every call: below
-`@Airlock`, above it, above a decorator that copies its attributes (`functools.wraps`) or
-above `MCPAirlock`, under a decorator that sets `__wrapped__` without copying attributes,
-or set on the function after decoration. When two layers give one argument different
+`@Airlock`, above it, above a decorator that copies its attributes (`functools.wraps`),
+above `MCPAirlock`, `secure_tool` or FastMCP's `@mcp.tool()` over `@Airlock`, under a
+decorator that sets `__wrapped__` without copying attributes, or set on the function after
+decoration. On an object that is not a function with no `@Airlock` reachable beneath it,
+`@argument_roles` warns (`UserWarning`): nothing may read the roles there. When two layers give one argument different
 roles, the outer one wins, except that a `path_segment` role anywhere stands, since it
 only adds a check. A decorator that keeps neither `__wrapped__` nor the attributes hides
 the roles beneath it, as it hides `@requires`. A role on a `**kwargs` parameter covers
@@ -70,8 +72,10 @@ one a `**kwargs` role covers included.
 In a [door](../doors/index.md), the tool's JSON Schema declares the same roles with
 `x-airlock-role` on a property, the schema its `$ref` names, its array `items` or
 `prefixItems`, or its `anyOf` / `oneOf` / `allOf` members, such as an `Optional[str]`
-(1.3.0). A `path_segment` role anywhere else (a nested property, a property of an item, a
-`$defs` entry used there as well as at the top level) makes the schema unreadable, so the
-call is refused rather than checked without it; another role there is not read, as
-before. The built-in tools of each coding agent take theirs
+(1.3.0), through local `$ref`, `$dynamicRef` and `$recursiveRef`. A `path_segment` role
+anywhere else (a nested property, a property of an item, a `$defs` entry used there as
+well as at the top level or used nowhere, the schema's own `allOf`, `patternProperties` or
+`dependencies`) makes the schema unreadable, so the call is refused rather than checked
+without it; another role there is not read, as before. A role inside `examples`,
+`default`, `const` or `enum` is data, never read. The built-in tools of each coding agent take theirs
 from a dated snapshot (`agent_airlock/data/host_tool_schemas_2026_12_06.json`).

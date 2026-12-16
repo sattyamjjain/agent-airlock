@@ -90,8 +90,18 @@ def argument_roles(**roles: ArgumentRole) -> Callable[[_F], _F]:
         # (1.3.0) a decorator between this one and ``@Airlock`` that copies the wrapper's
         # attributes (``functools.wraps``) copies its mark: the roles go on the ``@Airlock``
         # wrapper too, which reads them per call, as ``@requires`` does
-        for marked in _airlock_wrappers_beneath(func):
+        beneath = _airlock_wrappers_beneath(func)
+        for marked in beneath:
             setattr(marked, ROLES_ATTRIBUTE, {**roles_of(marked), **checked})
+        if not beneath and not _is_function(func):
+            warnings.warn(
+                f"argument_roles: {type(func).__name__} is not a function and no @Airlock "
+                "wrapper is reachable beneath it (no __wrapped__, no .fn), so nothing may "
+                "read these roles; apply @argument_roles to the function, below the "
+                "framework's decorator",
+                UserWarning,
+                stacklevel=2,
+            )
         return func
 
     return decorate
@@ -116,8 +126,18 @@ def _airlock_wrappers_beneath(func: Any) -> list[Any]:
             and all(marked is not other for other in found)
         ):
             found.append(marked)
-        current = getattr(current, "__wrapped__", None)
+        # a FastMCP tool (``secure_tool``, ``@mcp.tool()`` over ``@Airlock``) keeps the
+        # function it calls at ``.fn``
+        following = getattr(current, "__wrapped__", None)
+        if following is None and not _is_function(current):
+            fn = getattr(current, "fn", None)
+            following = fn if callable(fn) else None
+        current = following
     return found
+
+
+def _is_function(candidate: Any) -> bool:
+    return inspect.isfunction(candidate) or inspect.ismethod(candidate)
 
 
 def _names_parameters(func: Any, roles: Mapping[str, str]) -> None:
