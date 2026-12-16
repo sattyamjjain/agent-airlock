@@ -54,6 +54,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`conversation_tracking.py`](conversation_tracking.py) | Multi-agent conversation validation |
 | [`workspace_pii.py`](workspace_pii.py) | Workspace-specific PII masking |
 | [`error_hooks.py`](error_hooks.py) | Error recovery hooks (on_validation_error, on_blocked, on_rate_limit) |
+| [`hr_dismissal_escalation.py`](hr_dismissal_escalation.py) | Dismissal and discipline run only after a person approves that exact call, once (approval ledger; EU Quality Jobs Act proposal, not yet law) |
 
 ### MCP Integration
 

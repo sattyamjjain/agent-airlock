@@ -238,6 +238,7 @@ nav:
     - NIST SSDF (SP 800-218): compliance/ssdf.md
     - RBI MRM suspension drill: compliance/rbi-mrm-suspension.md
     - RBI MRM access review: compliance/rbi-mrm-access-review.md
+    - EU Quality Jobs Act (proposal): compliance/eu-quality-jobs-act.md
   # Every file under docs/benchmarks/ must appear below. mkdocs publishes a page
   # whether or not it is in nav, so three of these built and were reachable only
   # by direct URL for months, with nothing linking to them. That gap is now a
