@@ -26,6 +26,15 @@ allow-lists, deny-by-default:
   request therefore carries one). With an explicit ``allowed_origins`` it must
   match; with none configured it must be a loopback origin. A request with no
   ``Origin`` (a non-browser MCP client) is judged on ``Host`` alone.
+- ``peer`` (1.3.0, keyword-only on :meth:`McpOriginHostGuard.check_headers` and
+  ``validate``): the address the request came from, an ASGI ``scope["client"][0]`` or the
+  socket's peer. A client picks its own ``Host``, so with no ``allowed_hosts`` configured a
+  loopback ``Host`` from a peer that is not a loopback address is refused as
+  ``DENY_REMOTE_PEER``: Schmitech ORBIT before 2.23.1 let a remote client reach its admin
+  routes by sending ``Host: localhost`` (CVE-2026-152634,
+  https://nvd.nist.gov/vuln/detail/CVE-2026-152634). With ``peer=None`` the verdict is as
+  before. The guard is a DNS-rebinding check either way, not a login: put authentication in
+  front of any MCP endpoint a remote client can reach.
 
 Every header shape is read or refused (v0.10.28): a mapping or an ASGI list of
 ``(name, value)`` pairs, ``str`` or Latin-1 ``bytes`` names and values, and a
@@ -82,6 +91,9 @@ class McpOriginHostVerdict(str, enum.Enum):
     # Headers the guard cannot read: not a mapping or a list of pairs, a value that is
     # not text, or one header sent twice with two different values (0.10.28).
     DENY_UNINSPECTABLE = "deny_uninspectable"
+    # 1.3.0: a loopback Host from a peer address that is not loopback, with no
+    # allowed_hosts configured: the client chose that Host (CVE-2026-152634).
+    DENY_REMOTE_PEER = "deny_remote_peer"
 
 
 @dataclass(frozen=True)
@@ -147,6 +159,21 @@ def _is_loopback_host(host: str) -> bool:
         return ipaddress.ip_address(bare).is_loopback
     except ValueError:
         return False
+
+
+def _is_loopback_peer(peer: object) -> bool:
+    """Whether ``peer`` (a peer address: ``127.0.0.1``, ``::1``, ``[::1]:443``, an
+    IPv4-mapped ``::ffff:127.0.0.1``) is a loopback address. A name, a value that is not
+    text, or anything else that is not an address is not."""
+    if not isinstance(peer, str):
+        return False
+    text = _strip_port(peer).split("%", 1)[0]
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return address.is_loopback or (mapped is not None and mapped.is_loopback)
 
 
 def _origin_host(origin: str) -> str | None:
@@ -241,7 +268,9 @@ class McpOriginHostGuard:
         """Whether ``allowed_hosts`` was set to ``*`` (protection disabled)."""
         return self._host_wildcard
 
-    def check_headers(self, headers: Mapping[Any, Any] | object) -> McpOriginHostDecision:
+    def check_headers(
+        self, headers: Mapping[Any, Any] | object, *, peer: str | None = None
+    ) -> McpOriginHostDecision:
         """Validate an inbound request's ``Origin`` and ``Host`` headers.
 
         Args:
@@ -255,6 +284,11 @@ class McpOriginHostGuard:
                 until v0.10.28 a list or bytes value raised ``AttributeError`` /
                 ``TypeError``, and the first spelling won, whichever the transport
                 acted on.
+            peer: The address the request came from (1.3.0), an ASGI
+                ``scope["client"][0]`` or the socket's peer. With no ``allowed_hosts``
+                configured, a loopback ``Host`` from a peer that is not a loopback address
+                is refused (``DENY_REMOTE_PEER``). None keeps the verdict the headers
+                alone give.
 
         Returns:
             :class:`McpOriginHostDecision`. ``allowed=False`` maps to a refusal
@@ -274,6 +308,12 @@ class McpOriginHostGuard:
         host_decision = self._check_host(host, origin)
         if not host_decision.allowed:
             return host_decision
+        if (
+            peer is not None
+            and host_decision.verdict == McpOriginHostVerdict.ALLOW_LOOPBACK
+            and not _is_loopback_peer(peer)
+        ):
+            return self._deny_remote_peer(host or "", origin, peer)
 
         # Origin is validated only when the client sent one (browsers always
         # do; the rebinding request therefore carries one).
@@ -288,9 +328,9 @@ class McpOriginHostGuard:
             matched_host=host,
         )
 
-    def validate(self, headers: Mapping[Any, Any] | object) -> None:
+    def validate(self, headers: Mapping[Any, Any] | object, *, peer: str | None = None) -> None:
         """Raise :class:`McpOriginHostRebindingError` on a refused request."""
-        decision = self.check_headers(headers)
+        decision = self.check_headers(headers, peer=peer)
         if not decision.allowed:
             raise McpOriginHostRebindingError(decision)
 
@@ -366,6 +406,29 @@ class McpOriginHostGuard:
                 f"Host {host!r} is not trusted. Add it to allowed_hosts if this "
                 "is a legitimate MCP endpoint; otherwise this is a rebinding "
                 "attempt and the refusal is correct.",
+            ),
+        )
+
+    def _deny_remote_peer(
+        self, host: str, origin: str | None, peer: object
+    ) -> McpOriginHostDecision:
+        shown = str(peer)[:64]
+        logger.warning(
+            "mcp_host_remote_peer_blocked", host=host, peer=shown, advisory=self._advisory
+        )
+        return McpOriginHostDecision(
+            allowed=False,
+            verdict=McpOriginHostVerdict.DENY_REMOTE_PEER,
+            detail=(
+                f"inbound Host {host!r} is loopback, but the request came from {shown!r}, "
+                "which is not a loopback address: a remote client chose that Host"
+            ),
+            matched_origin=origin,
+            matched_host=host,
+            fix_hints=self._hints(
+                "A remote client sent a loopback Host. Put authentication in front of any "
+                "MCP endpoint a remote client can reach, and set allowed_hosts for a remote "
+                "transport.",
             ),
         )
 
