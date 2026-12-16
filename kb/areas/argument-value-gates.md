@@ -244,7 +244,8 @@ out: they reach internal addresses as routine work.
   without them, because the airgap's `allowed_private_ips` expands it: putting NAT64 there
   once let an allowed NAT64 entry exempt the plain metadata address. A resolver's answer
   counts only as a canonical address (`safe_types._answer_address`); an odd one is refused,
-  never read the way `inet_aton` reads it (`8.8.8.8 127.0.0.1` is 8.8.8.8 to it).
+  never read the way `inet_aton` reads it (`8.8.8.8 127.0.0.1` is 8.8.8.8 to it)
+  ([GHSA-5rvj-qjm9-6f48](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
 - Four predicates must agree, so a new range goes into each: `network._is_private_ip`,
   `ssrf_egress_guard._blocked_reason`, `safe_types._resolved_ip_is_internal` and the LAN
   guard's `_is_lan_bound`. Never into `network.is_blocked_ipv6_range`, whose range count a
