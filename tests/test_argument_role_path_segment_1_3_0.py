@@ -585,8 +585,7 @@ class TestTheSecondReview:
         assert _reason(changed(attachment_id=BAD)) == "path_segment_escape"
 
     def test_roles_above_mcp_airlock(self) -> None:
-        pytest.importorskip("fastmcp")
-        from fastmcp.exceptions import ToolError
+        from fastmcp.exceptions import ToolError  # CI's test job installs [mcp]
 
         from agent_airlock.mcp import MCPAirlock
 
