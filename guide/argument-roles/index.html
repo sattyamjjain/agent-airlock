@@ -7324,14 +7324,62 @@ open it. <code>@argument_roles</code> (0.14.0) says what each argument is:</p>
 <td><code>secret_ok</code></td>
 <td>may carry a credential: step 2.76 skips it</td>
 </tr>
+<tr>
+<td><code>path_segment</code></td>
+<td>one segment of a URL path, such as an ID the tool puts into a REST path: a value with <code>/</code>, <code>\</code>, <code>?</code>, <code>#</code> or a control character, or one that is <code>.</code> or <code>..</code>, is refused, also after percent-decoding and NFKC folding (1.3.0)</td>
+</tr>
 </tbody>
 </table>
 <p>The skipping roles (<code>command</code>, <code>free_text</code>, <code>secret_ok</code>) cover the argument and everything
 nested in it; <code>path</code> and <code>url</code> force the check on a top-level string, and nested values
 are read by shape. An argument with no role is read by shape, as before. The decorator may
 sit above or below <code>@Airlock</code>.</p>
+<p>Since 1.3.0 <code>path_segment</code> covers an ID a tool pastes into an API path. mcp-atlassian's
+<code>confluence_download_attachment</code> put <code>attachment_id</code> into a Confluence REST path, and a
+<code>../</code> in it reached other endpoints (CVE-2026-152952).
+<code>@argument_roles(attachment_id="path_segment")</code> refuses that value before the tool runs.
+The role adds a check and skips none, so the value is still read as a path or a URL by
+its shape.</p>
+<p>It is step 2.74, and it runs whether or not the tool has a policy; under a policy with
+<code>enforcement="shadow"</code> it is recorded instead of refused, as the other shadowable steps are. A refused value comes
+back as <code>path_segment_escape</code>, naming the argument and the kind of problem, never the
+value. A list or tuple has each item read; any other value, and a non-string item, is
+refused. A <code>..</code> before a <code>;</code> counts as <code>..</code> (Tomcat and Jetty drop the <code>;</code> path
+parameter), and a value still percent-encoded after the rounds the check decodes is
+refused rather than read short. IIS's <code>%uXXXX</code> escapes (either case), overlong UTF-8 dots
+and slashes (two to six bytes, a stray byte after them dropped), Windows' best-fit separators (<code>¥</code>, <code>₩</code>, <code>∕</code>, <code>⁄</code>) and a dot
+segment padded with spaces count too, so a free-text value such as <code>Price ¥100</code> is refused:
+give the role to IDs. A non-string value is refused, an integer ID and an explicit <code>null</code>
+included, so give the role to string arguments; an empty list passes. <code>airlock red-team</code>
+attacks a string argument named <code>id</code>, <code>ids</code> or <code>slug</code>, or ending in <code>_id</code>, <code>_ids</code>, <code>_key</code>,
+<code>_keys</code> or <code>_slug</code>, this way (beside the attacks its name already draws; credential names
+such as <code>api_key</code> or <code>ssh_key</code> aside), and a gap there suggests the role.</p>
+<p>Since 1.3.0 roles are read wherever they are declared, and again on every call: below
+<code>@Airlock</code>, above it, above a decorator that copies its attributes (<code>functools.wraps</code>),
+above <code>MCPAirlock</code>, <code>secure_tool</code> or FastMCP's <code>@mcp.tool()</code> over <code>@Airlock</code>, under a
+decorator that sets <code>__wrapped__</code> without copying attributes, or set on the function after
+decoration. On an object that is not a function with no <code>@Airlock</code> reachable beneath it,
+<code>@argument_roles</code> warns (<code>UserWarning</code>): nothing may read the roles there. When two layers give one argument different
+roles, the outer one wins, except that a <code>path_segment</code> role anywhere stands, since it
+only adds a check. A decorator that keeps neither <code>__wrapped__</code> nor the attributes hides
+the roles beneath it, as it hides <code>@requires</code>. A role on a <code>**kwargs</code> parameter covers
+every argument it collects, as one on <code>*args</code> does. A role naming no parameter warns
+(<code>UserWarning</code>): it applies only where an adapter spreads the arguments into those names,
+as the Claude Agent SDK adapter does. The LangChain, PydanticAI, CrewAI, Claude Agent SDK,
+Google ADK and LangGraph adapters carry the tool function's roles onto the callable they
+guard, and the Claude Agent SDK and LangGraph adapters also read <code>x-airlock-role</code> in the
+tool's own schema (<code>input_schema</code>, <code>tool_call_schema</code>), as a door does.
+<code>FilesystemPolicy(bind_resolved_paths=True)</code> never rebinds a <code>path_segment</code> argument,
+one a <code>**kwargs</code> role covers included.</p>
 <p>In a <a href="../../doors/">door</a>, the tool's JSON Schema declares the same roles with
-<code>x-airlock-role</code> on a property, and the built-in tools of each coding agent take theirs
+<code>x-airlock-role</code> on a property, the schema its <code>$ref</code> names, its array <code>items</code> or
+<code>prefixItems</code>, or its <code>anyOf</code> / <code>oneOf</code> / <code>allOf</code> members, such as an <code>Optional[str]</code>
+(1.3.0), through local <code>$ref</code>, <code>$dynamicRef</code> and <code>$recursiveRef</code>. A <code>path_segment</code> role
+anywhere else (a nested property, a property of an item, a <code>$defs</code> entry used there as
+well as at the top level or used nowhere, the schema's own <code>allOf</code>, <code>patternProperties</code> or
+<code>dependencies</code>) makes the schema unreadable, so the call is refused rather than checked
+without it; another role there is not read, as before. A role inside <code>examples</code>,
+<code>default</code>, <code>const</code> or <code>enum</code> is data, never read. The built-in tools of each coding agent take theirs
 from a dated snapshot (<code>agent_airlock/data/host_tool_schemas_2026_12_06.json</code>).</p>
 
 

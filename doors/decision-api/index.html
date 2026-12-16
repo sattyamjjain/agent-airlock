@@ -7564,6 +7564,10 @@ read it right (the same roles as <a href="../../guide/argument-roles/"><code>@ar
 <td><code>secret_ok</code></td>
 <td>may carry a credential: not screened for secrets</td>
 </tr>
+<tr>
+<td><code>path_segment</code></td>
+<td>one URL path segment (1.3.0): a value with <code>/</code>, <code>\</code>, <code>?</code>, <code>#</code>, a control character, <code>.</code> or <code>..</code>, as written or once decoded, is refused as <code>path_segment_escape</code></td>
+</tr>
 </tbody>
 </table>
 <h2 id="the-verdict">The verdict<a class="headerlink" href="#the-verdict" title="Permanent link">&para;</a></h2>

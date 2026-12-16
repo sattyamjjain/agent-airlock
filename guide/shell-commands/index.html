@@ -8069,8 +8069,31 @@ a rule cannot put a word after an option, so it cannot name an option's value.</
 since the shell decides its words later: an <code>ask</code> rule naming it, or <code>default</code>, decides.</p>
 <p>Since 1.2.0 a command word written with <code>$'...'</code> or <code>$"..."</code> meets the rules as bash
 reads it: <code>$'\x72m' -rf /tmp/x</code> meets <code>rm -*[rR]*</code>. A command word the shell decides
-when it runs (a <code>$</code> value, a glob such as <code>/bin/r?</code>, a brace expansion) still meets no
-rule, so <code>default</code> decides it. Keep <code>default</code> at <code>"ask"</code> or <code>"deny"</code> where that matters.</p>
+when it runs (a <code>$</code> value the line does not surely set, a glob such as <code>/bin/r?</code>, a brace
+expansion) still meets no rule, so <code>default</code> decides it. Keep <code>default</code> at <code>"ask"</code> or
+<code>"deny"</code> where that matters.</p>
+<p>Since 1.3.0 a command word that is a variable the line surely sets meets the rules
+with that value: <code>X=rm; $X -rf /tmp/x</code> meets <code>rm -*[rR]*</code>. Where the line may not have
+set it (after <code>&amp;&amp;</code>, in a pipeline, after a <code>read</code>), <code>default</code> still decides.</p>
+<p>The value counts once an assignment the line's own shell surely runs set it, and nothing
+that shell surely runs between that assignment and the command may reset it (<code>read</code>,
+<code>unset</code>, a sourced file, <code>eval</code> of a <code>$</code> word). A reset before the assignment or after the
+command, one in a subshell, a background job, a function body, a trap or after <code>||</code>, and a
+here-string do not undo it. The value read is the latest such assignment's, with those of
+any assignment between it and the command that may have run (<code>X=rm; X=ls; $X</code> is <code>ls</code>). A
+heredoc body is data bash never runs, so in a line with one no reset counts and every
+value the line gives is tried. The command word is read after a keyword or precommand
+word (<code>then $X</code>, <code>command $X</code>, <code>! $X</code>, <code>{ $X; }</code>) and once a <code>$'...'</code> value is decoded. <code>${X}</code>, <code>${X:-WORD}</code>, <code>${X-WORD}</code>,
+<code>${X:=WORD}</code>, <code>${X?}</code> and <code>${X:?}</code> read as the value and <code>${X+WORD}</code> / <code>${X:+WORD}</code> as
+the word; a computed form (<code>${X%m}</code>, <code>${X:1}</code>) is not read. A quoted suffix is read as bash
+joins it (<code>X=r; $X'm'</code> is <code>rm</code>), and each command the value makes is decided as a written
+one, with the same readings, so <code>X=bash; $X -c 'rm -rf /tmp/x'</code>, <code>X=su; $X -c 'rm -rf
+/tmp/x' root</code> and <code>X=builtin; $X eval 'rm -rf /tmp/x'</code> meet the rm rule, and <code>eval $X -rf
+/tmp/x</code> too. Still not read: a <code>$X</code> inside another shell's
+double-quoted text (<code>bash -c "$X -rf /tmp/x"</code>), a value that is itself another variable
+(<code>Y=$X; $Y</code>), a value set by <code>printf -v</code>, <code>set --</code> or an array, an assignment inside a
+compound command, and a <code>$X</code> that is an argument rather than the command word
+(<code>X=-rf; rm $X /tmp/x</code>).</p>
 <p>That reading also takes zsh's (it drops the backslash of an escape it does not know),
 stops at a NUL and wraps octal escapes past <code>\377</code> as both shells do, decodes a
 <code>NAME=value</code> word before its value is followed (<code>PAGER=$'...'</code>), and reads a command after
