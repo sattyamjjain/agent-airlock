@@ -123,8 +123,9 @@ can set those hooks, so it is refused.
 Beside those, 1.3.1 follows `dpkg --status-logger`, apt's `DPkg::Options` (read as dpkg's
 own options), `Dir::Bin::*`, `Acquire::*::Proxy-Auto-Detect` and `APT::Key::GPGVCommand`
 keys, `psql -o '|cmd'`, `mysql --pager`, `rpm --pipe`, make's program variables (`CC=`,
-`CXX=`, `LD=` and the rest its built-in rules run), the program gdb's `run` starts, and an
-`export` of a pager variable. It refuses an apt `-o` that moves where apt reads its config
+`CXX=`, `LD=` and the rest its built-in rules run, each judged with the flags variables
+those rules paste after it, so `make CC=env 'CFLAGS=sh -c id'` is judged as
+`env sh -c id`), the program gdb's `run` starts, and an `export` of a pager variable. It refuses an apt `-o` that moves where apt reads its config
 or finds dpkg (`Dir`, `Dir::Etc*`, `RootDir`, `DPkg::Path`), `strace -E` with a dangerous
 variable, and a command an option starts that reads its commands from the data the
 program feeds it (`sort --compress-program=sqlite3`). The words after these options are
@@ -181,18 +182,28 @@ their scripts or options in the same way, and are read for them:
   call, `frame`, `list`, `thread apply ... bt`, `run` with no arguments, a few `set`
   settings); any other is refused, since gdb has many ways to start a shell. With them go
   psql's `\o` / `\g` / `\w` into a pipe (quoted or through a `:` variable) and
-  `COPY ... PROGRAM` (best effort: dynamic SQL can still build one), mysql's `pager`,
-  `source`, `delimiter`, `--defaults-file`, `--plugin-dir` and `--default-auth` (its
-  `--loose-` and `_` spellings included), sqlite3's `.load`, `.read`, a `.output` /
-  `.import` from a pipe, `edit()`, `load_extension()`, `readfile()`, `writefile()` and
-  `-init`, rpm's `%{lua:...}`, `%{expand:...}`, `%{load:...}`, `%define` and `%%` in any
+  `COPY ... PROGRAM` (best effort: dynamic SQL can still build one) and `\i` / `\ir`
+  (`-f FILE` stays allowed), mysql's `pager`, `source`, `delimiter`, `--defaults-file`,
+  `--plugin-dir` and `--default-auth` (its `--loose-` and `_` spellings included, and
+  the text of a `/*! ... */` comment, which mysql runs), sqlite3's `.load`, `.read`,
+  `.selftest`, a `.output` / `.import` from a pipe (an escape such as `"\174cmd"` decoded
+  first), `edit()`, `load_extension()`, `readfile()`, `writefile()`, `fsdir()`,
+  `sha3_query()`, `-init` and `-A`, rpm's `%{lua:...}`, `%{expand:...}`, `%{load:...}`, `%define` and `%%` in any
   option and `--macros` / `--rcfile` / `--load` (rpmquery, rpmspec, rpmbuild, rpmkeys and
   rpmsign too), and make's `$(shell ...)` in a command-line variable, `!=`, `-f -` and a
-  `MAKEFLAGS` that carries `--eval` or a definition. `APT_CONFIG`, `PSQLRC`, `MYSQL_HOME`,
-  `LIBMYSQL_PLUGIN_DIR`, `LIBMYSQL_PLUGINS`, `MAKEFILES` and `RPM_CONFIGDIR` are refused
-  in front of a command, as `TAR_OPTIONS` is. sqlite3, psql, mysql and gdb are refused on
-  a line that pipes or redirects into them when they would read their commands from it
-  (`echo '.shell id' | sqlite3`). A value with a shell expansion (`"$Q"`, `"$1"`) there is
+  `MAKEFLAGS` that carries `--eval` or a definition, and a variable make reads from the
+  command line or the environment that holds `$(`, `${` or shell syntax. `APT_CONFIG`,
+  `PSQLRC`, `PGSYSCONFDIR`, `MYSQL_HOME`, `LIBMYSQL_PLUGIN_DIR`, `LIBMYSQL_PLUGINS`,
+  `MAKEFILES` and `RPM_CONFIGDIR` are refused in front of a command, as `TAR_OPTIONS` is,
+  and so are `HOME=` and `XDG_CONFIG_HOME=` on a line that runs one of these tools, dpkg
+  or apt (their startup files run commands), in any form: in front, on their own, through
+  `export`, `env`, `read`, `printf -v` or a nameref. sqlite3, psql, mysql and gdb are
+  refused on a line that pipes or redirects into them when they would read their commands
+  from it (`echo '.shell id' | sqlite3`, also inside `docker exec`, `kubectl exec` or
+  `ssh`), when another program's option or pager starts them on its data
+  (`sort --compress-program=sqlite3`), and when `xargs` or `find -exec` puts its input
+  where they read commands (`xargs -I{} sqlite3 :memory: {}`). One of these tools at a path
+  outside the system directories (`/usr/lib/postgresql/16/bin/psql`) is read as the tool. A value with a shell expansion (`"$Q"`, `"$1"`) there is
   refused, since the policy cannot read it; gdb's own `$sp` is no shell text;
 - A prompt string that holds a command substitution (`PS4='$(...)'`, also `PS0` to
   `PS3`) is refused like `PROMPT_COMMAND=`: bash runs it each time it prints the prompt,

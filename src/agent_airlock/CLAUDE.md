@@ -530,8 +530,15 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      reviews found a glob after `sort --compress-program` dropping a 1.3.0 refusal), and a
      command they start that reads its commands from stdin is refused (`_refuse_stdin_tool`,
      `_reads_tool_commands`; the same test refuses sqlite3, psql, mysql and gdb on a fed line
-     in `_su_commands`). `_command_words` also refuses prompt setters
-     (`_refuse_prompt_setters`, `_SUBSCRIPTED`) and follows an `export` of a pager. A
+     in `_su_commands`, `_runs_a_stdin_tool` inside `_SHELL_RUNNERS` / `_STDIN_RUNNERS`,
+     and `_marker_in_commands` when xargs or find fills a command slot). `_tool_name` reads
+     a 1.3.1 tool at a non-system path by its base name (for these checks only; `_program`
+     keeps the path). `_command_words` also refuses setters of `_SETTER_GUARDED` (prompts,
+     `HOME`, `XDG_CONFIG_HOME`, `SHELL`: `_refuse_prompt_setters`, `_SUBSCRIPTED`), a
+     declared name that is a `$` value, `HOME=` before `_RC_FILE_TOOLS` and `SHELL=` before
+     `_SHELL_PREFIX_PROGRAMS` (the walk's `values` too, so `export` and `env` count), and
+     follows an `export` of a pager and make's program variables with their flags
+     (`_make_program_lines`); `_Walk.make_risky` is set as values are recorded. A
      `_FOLLOWED_ENV_VARS` assignment (`PAGER=`, `EDITOR=`, 1.3.1 `SYSTEMD_PAGER=`) is
      followed to its program, and `_dangerous_assignment` counts a `_PROMPT_VARIABLES` value
      holding `$(`, a backtick or `${`, and a make flags variable carrying `--eval` (so

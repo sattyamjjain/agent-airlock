@@ -360,8 +360,8 @@ class TestTheFirstReview:
             assert time.perf_counter() - start < 3.0, line[:40]
 
 
-class TestTheFirstBypassReview:
-    """Round 1 of the bug and bypass review of this change (on 352d244f)."""
+class TestTheFirstBugReview:
+    """Round 1 of the bug review of this change (on 352d244f)."""
 
     @pytest.mark.parametrize(
         "line",
@@ -628,4 +628,72 @@ class TestTheThirdFailOpenReview:
 
         start = time.perf_counter()
         ALLOW.decide("echo x | ssh h " + "psql " * 16000 + "-c x")
+        assert time.perf_counter() - start < 3.0
+
+
+class TestTheThirdBugReview:
+    """Round 3, the last, of the bug review (on 5f0cee40). These fixes were not
+    reviewed again: three rounds is where review stops."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # sqlite3 decodes an octal escape in a double-quoted argument into a pipe
+            "sqlite3 :memory: '.once \"\\174rm -rf /tmp/x\"' 'select 1'",
+            "sqlite3 :memory: '.import \"\\174rm -rf /tmp/x\" t'",
+            # SQL built at run time, and SQL stored in a table
+            "sqlite3 db \"select sha3_query('select ed'||'it(''x'',''id'')')\"",
+            "sqlite3 db '.selftest'",
+            # xargs or find puts its input where the tool reads commands
+            "xargs -I{} sqlite3 :memory: {} < cmds.txt",
+            "xargs -I{} psql -c {} < cmds.txt",
+            "xargs -I{} mysql -e {} < cmds.txt",
+            "xargs -I{} sqlite3 db -cmd {} < cmds.txt",
+            "xargs -a cmds.txt -d '\\n' sqlite3 :memory:",
+            "find . -name '*.sql' -exec sqlite3 db {} \\;",
+            # mysql runs a /*! version comment's text; an unknown option may take -e
+            "mysql --system-command -e 'select 1 /*! ; system id; */'",
+            "echo 'system id' | mysql --histignore -e x",
+            # psql's include meta-commands read commands from a file or stdin
+            "echo '\\! id' | psql -c '\\i /dev/stdin'",
+            "psql -c '\\ir /dev/fd/0'",
+            "psql -c '\\i /tmp/x.sql'",
+            # sqlite3 matches -A by prefix
+            "sqlite3 -Axf a.zip",
+            # dpkg and apt read ~/.dpkg.cfg; psql reads PGSYSCONFDIR's psqlrc
+            "HOME=/tmp/e dpkg -i a.deb",
+            "HOME=/tmp/e apt-get install x",
+            "PGSYSCONFDIR=/tmp/e psql -c 'select 1'",
+            # make pastes a program variable and its flags into one line
+            "make CC=env 'CFLAGS=rm -rf /tmp/x' t.o",
+            "CC=env CFLAGS='rm -rf /tmp/x' make t.o",
+        ],
+    )
+    def test_it_is_denied(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    def test_a_make_program_variable_is_judged_with_its_flags(self) -> None:
+        decision = TRUSTED.decide("make CC=env 'CFLAGS=sh -c id' t.o")
+        assert (decision.verdict, decision.program) == ("ask", "id")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "sqlite3 db '.separator \"\\t\"'",
+            "mysql -e 'select 1 /* c */'",
+            "make CFLAGS=-O2 all",
+            "xargs -I{} sqlite3 {} 'select 1' < dbs.txt",
+            "xargs -I{} psql -d {} -c 'select 1' < dbs.txt",
+        ],
+    )
+    def test_it_is_still_allowed(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "allow", line
+
+    def test_many_assignments_before_many_makes_stay_fast(self) -> None:
+        import time
+
+        line = ";".join(f"V{i}=x" for i in range(2000)) + ";" + ";".join(["make all"] * 2000)
+        start = time.perf_counter()
+        ALLOW.decide(line)
         assert time.perf_counter() - start < 3.0

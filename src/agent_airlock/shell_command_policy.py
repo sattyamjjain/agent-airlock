@@ -322,7 +322,7 @@ _LAUNCH_ENV_VARS = frozenset(
     # (1.3.1) a config or startup file the tool runs commands from, or client code it loads:
     # apt's config, psql's psqlrc, mysql's option-file home and plugins, make's makefiles
     | {"APT_CONFIG", "PSQLRC", "MYSQL_HOME", "LIBMYSQL_PLUGIN_DIR", "LIBMYSQL_PLUGINS"}
-    | {"MAKEFILES", "RPM_CONFIGDIR"}
+    | {"MAKEFILES", "RPM_CONFIGDIR", "PGSYSCONFDIR"}
 )
 #: Variables whose value is a program many tools run (man and git page through ``PAGER``,
 #: ``git commit`` opens ``EDITOR``, ``man -H`` starts ``BROWSER``). An assignment in front
@@ -954,6 +954,8 @@ def _command_words(
             for word in segment[:index]:  # (1.3.1) make reads the environment as variables
                 if _make_value_runs(word.partition("=")[2]):
                     raise _Unanalyzable("it hands make a variable that runs a command")
+            if followed is not None:  # `CC=env CFLAGS='sh -c id' make`: as on its command line
+                followed += _make_program_lines(segment[:index])
         if words and _SUBSCRIPTED.match(words[0]) and _dangerous_assignment(words[0]):
             raise _SetsVariable(f"it sets {_variable(words[0]).split('[', 1)[0]}")
     if followed is not None:  # (1.3.1) `export PAGER=x` names the program as a prefix does
@@ -968,7 +970,7 @@ def _command_words(
 #: (1.3.1): ``.psqlrc``, ``.my.cnf``, ``sqlite3/sqliterc``, ``.gdbinit``, ``.rpmmacros``.
 _RC_FILE_TOOLS = frozenset(
     {"psql", "mysql", "mariadb", "sqlite3", "gdb", "gdb-multiarch", "rpm", "rpmquery"}
-    | {"rpmspec", "rpmbuild", "rpmkeys", "rpmsign"}
+    | {"rpmspec", "rpmbuild", "rpmkeys", "rpmsign", "dpkg", "apt-get", "apt", "aptitude"}
 )
 _HOME_VARIABLES = frozenset({"HOME", "XDG_CONFIG_HOME"})
 #: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``.
@@ -3045,7 +3047,7 @@ def _split(argv: list[str]) -> list[Inner]:
     ``$SHELL -c`` with the piece on stdin (1.3.1), so a filter that is a tool reading its
     commands from stdin (``--filter=sqlite3``) is refused, as one on a pipe is."""
     found, _ = _read_options(argv[1:], "abClnt", ("filter",), shortest=1)
-    lines = [value for option, value in found if option == "filter"]
+    lines: list[Inner] = [value for option, value in found if option == "filter"]
     for line in lines:
         try:
             filtered = _Walk.of(line).everything
@@ -3239,14 +3241,57 @@ _SQLITE_VALUES = (
     | {"nonce": 1, "screenwidth": 1}
 )
 #: psql's options that take a value, long and short (1.3.1).
-_PSQL_LONG = ("command", "dbname", "file", "field-separator", "host", "log-file", "output")
+_PSQL_LONG: tuple[str, ...] = (
+    "command",
+    "dbname",
+    "file",
+    "field-separator",
+    "host",
+    "log-file",
+    "output",
+)
 _PSQL_LONG += ("port", "pset", "record-separator", "table-attr", "username", "set", "variable")
 #: mysql's options that take a value, as far as they matter for reading -e (1.3.1).
-_MYSQL_LONG = ("execute", "host", "user", "port", "socket", "database", "init-command")
+_MYSQL_LONG: tuple[str, ...] = (
+    "execute",
+    "host",
+    "user",
+    "port",
+    "socket",
+    "database",
+    "init-command",
+)
 _MYSQL_LONG += ("default-character-set", "character-sets-dir", "connect-timeout", "tee")
 _MYSQL_LONG += ("defaults-file", "defaults-extra-file", "defaults-group-suffix", "prompt")
 _MYSQL_LONG += ("plugin-dir", "default-auth", "delimiter", "ssl-ca", "ssl-cert", "ssl-key")
 _MYSQL_LONG += ("ssl-mode", "protocol", "bind-address", "max-allowed-packet")
+
+
+def _marker_in_commands(argv: list[str], marker: str, tool: str) -> bool:
+    """Whether the text ``find -exec`` or ``xargs -I`` puts in place of ``marker`` lands
+    where the tool reads commands (1.3.1): sqlite3's SQL operands after the database and
+    its ``-cmd`` values, psql's ``-c``, mysql's ``-e``. A database name is no command."""
+    words = argv[1:]
+    if tool == "sqlite3":
+        operands: list[str] = []
+        index = 0
+        while index < len(words):
+            word = words[index]
+            name = word.lstrip("-") if word.startswith("-") else None
+            if name is None:
+                operands.append(word)
+            elif name == "cmd" and index + 1 < len(words) and marker in words[index + 1]:
+                return True
+            else:
+                index += _SQLITE_VALUES.get(name, 0)
+            index += 1
+        return any(marker in operand for operand in operands[1:])
+    if tool == "psql":
+        found, _ = _read_options(words, "cdfhLoPpTUvFR", _PSQL_LONG, shortest=1)
+        return any(marker in v for o, v in found if o in ("-c", "command"))
+    normalized = [_mysql_long(w) for w in words]
+    found, _ = _read_options(normalized, "eDhPSu", _MYSQL_LONG)
+    return any(marker in v for o, v in found if o in ("-e", "execute"))
 
 
 def _reads_tool_commands(argv: list[str]) -> bool:
@@ -3273,8 +3318,25 @@ def _reads_tool_commands(argv: list[str]) -> bool:
             v == "-" or _STDIN_FILE.fullmatch(v) for o, v in given if o in ("-f", "file")
         )
     if program in ("mysql", "mariadb"):
-        found, _ = _read_options([_mysql_long(w) for w in words], "eDhPSu", _MYSQL_LONG)
-        return not any(o in ("-e", "execute") for o, _ in found)
+        normalized = [_mysql_long(w) for w in words]
+        found, _ = _read_options(normalized, "eDhPSu", _MYSQL_LONG)
+        if not any(o in ("-e", "execute") for o, _ in found):
+            return True
+        # my_getopt hands the next word to any option that takes a value, and the table
+        # above is not every one (`--histignore -e x`): a long option with no `=` before
+        # the -e may have taken it
+        first = next(
+            (
+                i
+                for i, w in enumerate(normalized)
+                if w in ("-e", "--execute") or w.startswith(("-e", "--execute="))
+            ),
+            len(normalized),
+        )
+        return any(
+            w.startswith("--") and "=" not in w and w[2:] not in _MYSQL_LONG
+            for w in normalized[:first]
+        )
     if program in ("gdb", "gdb-multiarch"):
         return True  # gdb reads commands from a stdin that is not a terminal, -batch or not
     return False
@@ -3344,7 +3406,16 @@ def _gdb(argv: list[str]) -> list[Inner]:
 #: gdb's options whose value is the next word (1.3.1), besides the command options, by
 #: their full long name and short letter; getopt_long_only takes a unique prefix of the
 #: long ones (``--sym``). The first word left over is the program gdb debugs.
-_GDB_VALUE_LONG = ("directory", "cd", "pid", "core", "exec", "symbols", "se", "tty")
+_GDB_VALUE_LONG: tuple[str, ...] = (
+    "directory",
+    "cd",
+    "pid",
+    "core",
+    "exec",
+    "symbols",
+    "se",
+    "tty",
+)
 _GDB_VALUE_LONG += ("interpreter", "baud", "ui", "annotate")
 _GDB_VALUE_SHORT = {"d": "directory", "p": "pid", "c": "core", "e": "exec", "s": "symbols"}
 _GDB_VALUE_SHORT |= {"b": "baud", "l": "timeout", "i": "interpreter"}
@@ -3438,7 +3509,10 @@ def _gdb_command_allowed(command: str, depth: int = 0) -> bool:
 
 
 #: psql meta-commands that run a shell command or pipe into one, and a ``COPY ... PROGRAM``.
-_PSQL_SHELL = re.compile(r"\\!|\\(?:o|out|g|gx|w|write)\b[^\S\n]*['\":|]", re.IGNORECASE)
+_PSQL_SHELL = re.compile(
+    r"\\!|\\(?:o|out|g|gx|w|write)\b[^\S\n]*['\":|]|\\(?:i|ir|include|include_relative)\b",
+    re.IGNORECASE,
+)
 _COPY = re.compile(r"\bcopy\b", re.IGNORECASE)
 _PROGRAM = re.compile(r"\bprogram\b", re.IGNORECASE)
 
@@ -3509,7 +3583,8 @@ def _without_mysql_comments(text: str) -> str:
         elif char in "'\"`":
             quote = char
             out.append(char)
-        elif text.startswith("/*", index):
+        elif text.startswith("/*", index) and text[index + 2 : index + 3] not in ("!", "+"):
+            # mysql runs a /*! version comment's or a /*+ hint's text, so it is no comment
             end = text.find("*/", index + 2)
             index = len(text) if end < 0 else end + 1
             out.append(" ")
@@ -3571,13 +3646,18 @@ def _mysql(argv: list[str]) -> list[Inner]:
 
 #: sqlite3 dot-commands that run a shell command, load code or read commands from a file
 #: (1.3.1), with the shortest prefix the shell takes for each.
-_SQLITE_SHELL_COMMANDS = (("shell", 2), ("system", 2), ("load", 2), ("read", 2))
-_SQLITE_SHELL_COMMANDS += (("archive", 2),)
+_SQLITE_SHELL_COMMANDS: tuple[tuple[str, int], ...] = (
+    ("shell", 2),
+    ("system", 2),
+    ("load", 2),
+    ("read", 2),
+)
+_SQLITE_SHELL_COMMANDS += (("archive", 2), ("selftest", 4))
 #: sqlite3 shell functions that run an editor, load code, or read or write a file, in any
 #: spelling SQL takes for a name (quoted, bracketed, before a comment).
 _SQLITE_FUNCTIONS = re.compile(
     r"(?<![A-Za-z0-9_$])[\"'`\[]?(?:edit|load_extension|readfile|writefile|fts3_tokenizer"
-    r"|fsdir|lsdir|zipfile|sqlar_compress|sqlar_uncompress)\b",
+    r"|fsdir|lsdir|zipfile|sqlar_compress|sqlar_uncompress|sha3_query)\b",
     re.IGNORECASE,
 )
 #: Its dot-commands whose argument may name a pipe to a command.
@@ -3596,7 +3676,7 @@ def _sqlite3(argv: list[str]) -> list[Inner]:
         name = word.lstrip("-") if word.startswith("-") and len(word) > 1 else ""
         if name == "init":
             raise _Unanalyzable("it runs sqlite3 commands from a file (-init)")
-        if name in ("A", "archive"):
+        if name.startswith("A") or name == "archive":  # sqlite3 matches -A by prefix
             raise _Unanalyzable("it runs sqlite3's archive mode (-A)")
         if name == "cmd":
             index += 1
@@ -3605,6 +3685,20 @@ def _sqlite3(argv: list[str]) -> list[Inner]:
             _sqlite_text(word)
         index += 1
     return []
+
+
+def _sqlite_unescape(text: str) -> str:
+    """``text`` with the escapes sqlite3's ``resolve_backslashes`` decodes (octal ``\\NNN``
+    and the C letters) decoded, for the pipe test (1.3.1)."""
+    letters = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r"}
+
+    def decode(match: re.Match[str]) -> str:
+        body = match.group(1)
+        if body[0] in "01234567":
+            return chr(int(body, 8) & 0xFF)
+        return letters.get(body, body)
+
+    return re.sub(r"\\([0-7]{1,3}|.)", decode, text)
 
 
 def _sqlite_text(text: str) -> None:
@@ -3626,7 +3720,11 @@ def _sqlite_text(text: str) -> None:
             for name, shortest in _SQLITE_SHELL_COMMANDS
         ):
             raise _Unanalyzable("it runs a shell command (sqlite3 .shell)")
-        piped = rest.lstrip("'\"").startswith("|") or " |" in rest or "'|" in rest
+        forms = (rest, _sqlite_unescape(rest))  # sqlite3 decodes `\174` in "..." to `|`
+        piped = any(
+            form.lstrip("'\"").startswith("|") or " |" in form or "'|" in form or '"|' in form
+            for form in forms
+        )
         if command and piped and any(n.startswith(command) for n in _SQLITE_PIPE_COMMANDS):
             raise _Unanalyzable("it pipes through a command (sqlite3 .output |)")
 
@@ -3709,9 +3807,42 @@ def _make(argv: list[str]) -> list[Inner]:
         flags = _MAKE_FLAGS.match(word)
         if flags is not None and _make_flags_add_rules(flags.group(2)):
             raise _Unanalyzable("it adds make rules from its command line")
-        if name.strip().rstrip(":+?") in _MAKE_PROGRAMS and value.strip():
-            launched.append(value)
-    return launched
+    return launched + _make_program_lines(argv[1:])
+
+
+#: The flags variables make's built-in rules paste after each program variable (1.3.1).
+_MAKE_FLAGS_FOR = {
+    "CC": ("CFLAGS", "CPPFLAGS", "TARGET_ARCH", "LDFLAGS"),
+    "CXX": ("CXXFLAGS", "CPPFLAGS", "TARGET_ARCH", "LDFLAGS"),
+    "CPP": ("CPPFLAGS",),
+    "LD": ("LDFLAGS",),
+    "AR": ("ARFLAGS",),
+    "AS": ("ASFLAGS", "TARGET_MACH"),
+    "FC": ("FFLAGS", "CPPFLAGS"),
+    "LEX": ("LFLAGS",),
+    "YACC": ("YFLAGS",),
+    "RM": (),
+}
+
+
+def _make_program_lines(words: list[str]) -> list[Inner]:
+    """Each program variable a make command overrides (``CC=``), as the line make's
+    built-in rules run: the value with its flags variables after it (1.3.1), so
+    ``make CC=env 'CFLAGS=sh -c id'`` is judged as ``env sh -c id``."""
+    given: dict[str, str] = {}
+    for word in words:
+        if word.startswith("-"):
+            continue
+        name, eq, value = word.partition("=")
+        if eq:
+            given[name.strip().rstrip(":+?!")] = value
+    lines: list[Inner] = []
+    for program in sorted(_MAKE_PROGRAMS & given.keys()):
+        flags = [given[f] for f in _MAKE_FLAGS_FOR.get(program, ()) if f in given]
+        line = " ".join([given[program], *flags]).strip()
+        if line:
+            lines.append(line)
+    return lines
 
 
 def _make_flags_add_rules(value: str) -> bool:
@@ -6707,6 +6838,9 @@ class _Walk:
     value_places: dict[str, list[tuple[tuple[int, ...], str]]] = field(default_factory=dict)
     #: (1.3.0) a segment's line holds a heredoc body (:attr:`_Segment.body_line`)
     body_line: bool = False
+    #: (1.3.1) a value the line gives runs something when make expands it (linear: set as
+    #: each value is recorded, never by scanning every value at each make)
+    make_risky: bool = False
     _places_sorted: bool = field(default=False, repr=False)
     _name_lengths: list[int] | None = field(default=None, repr=False)
 
@@ -6963,6 +7097,7 @@ class _Walk:
             given = self.values.setdefault(name, [])
             if value not in given:
                 given.append(value)
+                self.make_risky = self.make_risky or _make_value_runs(value)
             if at is not None:
                 self.value_places.setdefault(name, []).append((at, value))
         # (1.2.1) in text only 1.2.1 walks, an unread variable is unsure, never an array:
@@ -7021,9 +7156,18 @@ class _Walk:
                 # feeds it: `sort --compress-program=sqlite3`, `PAGER=sqlite3 git log`
                 for item in launched:
                     _refuse_stdin_tool(item, program)
-            if _tool_name(argv[0]) in ("make", "gmake") and any(
-                _make_value_runs(value) for given in self.values.values() for value in given
+            tool = _tool_name(argv[0])
+            if (
+                fed
+                and tool in ("sqlite3", "psql", "mysql", "mariadb")
+                and (
+                    (marker is not None and _marker_in_commands(argv, marker, tool))
+                    or (marker is None and extended and tool == "sqlite3")
+                )
             ):
+                # (1.3.1) `xargs -I{} sqlite3 :memory: {}`: the input is the SQL it runs
+                raise _Unanalyzable(f"xargs or find gives {tool} the commands it runs")
+            if _tool_name(argv[0]) in ("make", "gmake") and self.make_risky:
                 # (1.3.1) make reads the environment as variables: `export CFLAGS='$(...)'`
                 raise _Unanalyzable("it runs make with a variable that runs a command")
             if _tool_name(argv[0]) in _RC_FILE_TOOLS and _HOME_VARIABLES & self.values.keys():
