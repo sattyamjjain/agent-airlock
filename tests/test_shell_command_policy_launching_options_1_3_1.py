@@ -24,6 +24,27 @@ from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import ShellCommandPolicy
 
 ALLOW = shell_command_defaults(default="allow")["shell_policy"]
+
+
+def _assert_linear(shape, small: int) -> None:  # type: ignore[no-untyped-def]
+    """Eight times the input costs about eight times as much (a quadratic path costs about
+    64 times). A ratio, not a wall-clock ceiling, so a slow runner under coverage passes and
+    a quadratic path still fails (1.3.0's `test_the_decision_stays_linear` does the same)."""
+    import time
+
+    def best(n: int) -> float:
+        line = shape(n)
+        runs = []
+        for _ in range(3):
+            start = time.perf_counter()
+            ALLOW.decide(line)
+            runs.append(time.perf_counter() - start)
+        return min(runs)
+
+    low, high = best(small), best(small * 8)
+    assert high < max(low * 11, 0.05), (low, high)
+
+
 ASK = shell_command_defaults(default="ask")["shell_policy"]
 
 _PROGRAMS = (
@@ -346,18 +367,16 @@ class TestTheFirstReview:
         assert TRUSTED.decide(line).verdict == "allow", line
         assert ALLOW.decide(line).verdict == "allow", line
 
-    def test_the_slow_inputs_stay_fast(self) -> None:
-        import time
-
-        lines = [
-            "mysql -e '" + "\n" * 40000 + "'",
-            "psql -c '" + "copy " * 8000 + "'",
-            "sort " + " ".join(["--compress-program=gzip"] * 4000) + " f",
-        ]
-        for line in lines:
-            start = time.perf_counter()
-            ALLOW.decide(line)
-            assert time.perf_counter() - start < 3.0, line[:40]
+    @pytest.mark.parametrize(
+        ("shape", "small"),
+        [
+            (lambda n: "mysql -e '" + "\n" * n + "'", 5000),
+            (lambda n: "psql -c '" + "copy " * n + "'", 1000),
+            (lambda n: "sort " + " ".join(["--compress-program=gzip"] * n) + " f", 150),
+        ],
+    )
+    def test_the_slow_inputs_stay_linear(self, shape, small: int) -> None:  # type: ignore[no-untyped-def]
+        _assert_linear(shape, small)
 
 
 class TestTheFirstBugReview:
@@ -509,12 +528,8 @@ class TestTheSecondReview:
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
 
-    def test_unclosed_mysql_comments_stay_fast(self) -> None:
-        import time
-
-        start = time.perf_counter()
-        ALLOW.decide("mysql -e '" + "/*a" * 20000 + "'")
-        assert time.perf_counter() - start < 3.0
+    def test_unclosed_mysql_comments_stay_linear(self) -> None:
+        _assert_linear(lambda n: "mysql -e '" + "/*a" * n + "'", 2500)
 
 
 class TestTheSecondFailOpenReview:
@@ -623,12 +638,8 @@ class TestTheThirdFailOpenReview:
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
 
-    def test_many_tool_words_after_a_runner_stay_fast(self) -> None:
-        import time
-
-        start = time.perf_counter()
-        ALLOW.decide("echo x | ssh h " + "psql " * 16000 + "-c x")
-        assert time.perf_counter() - start < 3.0
+    def test_many_tool_words_after_a_runner_stay_linear(self) -> None:
+        _assert_linear(lambda n: "echo x | ssh h " + "psql " * n + "-c x", 1000)
 
 
 class TestTheThirdBugReview:
@@ -690,10 +701,8 @@ class TestTheThirdBugReview:
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
 
-    def test_many_assignments_before_many_makes_stay_fast(self) -> None:
-        import time
-
-        line = ";".join(f"V{i}=x" for i in range(2000)) + ";" + ";".join(["make all"] * 2000)
-        start = time.perf_counter()
-        ALLOW.decide(line)
-        assert time.perf_counter() - start < 3.0
+    def test_many_assignments_before_many_makes_stay_linear(self) -> None:
+        _assert_linear(
+            lambda n: ";".join(f"V{i}=x" for i in range(n)) + ";" + ";".join(["make all"] * n),
+            250,
+        )
