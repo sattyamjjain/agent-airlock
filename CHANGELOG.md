@@ -11,6 +11,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.1] - 2026-12-17
+
+A patch release: shell rules that follow the program an option starts, and refuse prompt
+strings and tool shell escapes they cannot read. The change only adds refusals: a
+differential against 1.3.0 found no verdict lowered.
+
+### Added
+
+- `examples/hr_dismissal_escalation.py`: an HR agent's dismissal and warning tools run only
+  after a person approves that exact call, once, through `SQLiteApprovalLedger`.
+  `docs/compliance/eu-quality-jobs-act.md` quotes the European Commission's Quality Jobs Act
+  proposal (15 December 2026, Article 4(1)), an EU proposal that is not yet law.
+
+### Fixed
+
+- `ShellCommandPolicy` follows the program an option starts for `sort
+  --compress-program`, `split --filter`, `sdiff` and `diff3 --diff-program`, `cpio
+  --rsh-command`, `dpkg --pre-invoke` / `--post-invoke`, apt's `-o` hooks
+  (`Pre-Invoke`, `Post-Invoke`, `Pre-Install-Pkgs`), and an `strace` or `ltrace -o`
+  that starts with a pipe, and the program `SYSTEMD_PAGER` and `SYSTEMD_EDITOR` name.
+  1.3.0 judged only the outer command, so `allow=("sort *",)` admitted
+  `sort --compress-program='rm -rf /tmp/x' f`. apt's `-c` is refused. Kiro CLI's
+  CVE-2026-152905 is the class.
+- A `PS0` to `PS4` value that holds a command substitution is refused, in front of a
+  command, on its own or through `export`.
+- The shell escapes of gdb, psql, mysql, sqlite3 (`.shell`, `.system`), an `rpm --eval`
+  with `%(` and `make --eval` or a `SHELL=` argument are refused as commands the policy
+  cannot read.
+- The reviews of this change added more of the same: mysql `pager`, `source` and
+  `--defaults-file`, psql `\o |` and `COPY ... PROGRAM`, sqlite3 `.load`, `.output |`,
+  `edit()` and `load_extension()`, startup-file variables such as `PSQLRC` and `HOME=`
+  in front of these tools, the tools when a pipe, `xargs` or `find -exec` hands them their
+  commands, and make's program variables (`CC=`) read with their flags. The shell guide
+  lists them all.
+
+### Documentation
+
+- The shell guide lists the new options and refusals.
+
 ## [1.3.0] - 2026-12-16
 
 A minor release: an argument role for an ID a tool puts into a URL path, shell rules that meet
