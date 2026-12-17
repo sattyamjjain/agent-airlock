@@ -568,3 +568,64 @@ class TestTheSecondFailOpenReview:
     )
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
+
+
+class TestTheThirdFailOpenReview:
+    """Round 3, the last, of the fail-open review (on 5f0cee40). These fixes were not
+    reviewed again: three rounds is where review stops."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # HOME, XDG_CONFIG_HOME and SHELL are exported already: a setter reaches the tool
+            "printf -v HOME %s /tmp/e; psql -c 'select 1'",
+            "read -r HOME <<< /tmp/e; psql -c 'select 1'",
+            "declare -n h=HOME; h=/tmp/e; psql -c 'select 1'",
+            "read -r XDG_CONFIG_HOME <<< /tmp/e; sqlite3 :memory: 'select 1'",
+            "printf -v SHELL %s /tmp/evil; split --filter=cat f",
+            "declare -n s=SHELL; s=/tmp/evil; split --filter=cat f",
+            # a runner's command as one shell-text word
+            "ssh host 'psql -d db' < payload.sql",
+            'ssh host "sqlite3 /var/db.sqlite" < payload.sql',
+            "docker exec -i db sh -c 'psql -U x' < payload.sql",
+            'kubectl exec -i pod -- bash -c "mysql -uroot" < payload.sql',
+            # more runners
+            "docker-compose exec -T db psql < p",
+            "lxc exec ct -- psql < p",
+            "oc exec -i pod -- psql < p",
+            "vagrant ssh -c psql < p",
+            "heroku pg:psql < p",
+            # a tool at a path outside the system directories
+            "HOME=/tmp/e /usr/lib/postgresql/16/bin/psql -c 'select 1'",
+            "ssh host /usr/lib/postgresql/16/bin/psql < payload.sql",
+            "/usr/lib/postgresql/16/bin/psql -c '\\! rm -rf /tmp/x'",
+            "/opt/x/sort --compress-program='rm -rf /tmp/x' f",
+            # a variable a `$` value names (1.3.0 allowed the LD_PRELOAD form too)
+            "V=PS4; printf -v \"$V\" %s '$(id)'; set -x; ls",
+            "V=HOME; export \"$V=/tmp/e\"; psql -c 'select 1'",
+            'V=LD_PRELOAD; export "$V=/tmp/x.so"; ls',
+        ],
+    )
+    def test_it_is_denied(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "docker exec -i db psql -c 'select 1' < p",
+            "ssh host 'ls -la' < /dev/null",
+            "read -r name <<< x; echo $name",
+            "HOME=/tmp/e ls",
+            "/opt/x/sort -k2 f",
+        ],
+    )
+    def test_it_is_still_allowed(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "allow", line
+
+    def test_many_tool_words_after_a_runner_stay_fast(self) -> None:
+        import time
+
+        start = time.perf_counter()
+        ALLOW.decide("echo x | ssh h " + "psql " * 16000 + "-c x")
+        assert time.perf_counter() - start < 3.0

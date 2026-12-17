@@ -946,11 +946,11 @@ def _command_words(
     if not lenient:
         _refuse_declared(words)
         _refuse_prompt_setters(words)
-        if words and _program(words[0]) in _SHELL_PREFIX_PROGRAMS:
+        if words and _tool_name(words[0]) in _SHELL_PREFIX_PROGRAMS:
             for word in segment[:index]:
                 if _variable(word) == "SHELL":  # (1.3.1) split and gdb run lines in $SHELL
                     raise _SetsVariable("it sets SHELL")
-        if words and _program(words[0]) in ("make", "gmake"):
+        if words and _tool_name(words[0]) in ("make", "gmake"):
             for word in segment[:index]:  # (1.3.1) make reads the environment as variables
                 if _make_value_runs(word.partition("=")[2]):
                     raise _Unanalyzable("it hands make a variable that runs a command")
@@ -982,6 +982,11 @@ def _make_value_runs(value: str) -> bool:
     return "$(" in value or "${" in value or any(c in value for c in ";|&<>`\n")
 
 
+#: Variables whose setting by a setter the line does not show is refused (1.3.1): the prompt
+#: strings, and the exported ones that pick startup files or the shell a tool runs.
+_SETTER_GUARDED = _PROMPT_VARIABLES | {"HOME", "XDG_CONFIG_HOME", "SHELL"}
+
+
 def _setter_operands(words: list[str]) -> list[str]:
     """The variable names a setter's operands give, subscripts kept (1.3.1): ``printf
     -v NAME``, and the operands of ``read``, ``mapfile``, ``readarray``, ``getopts``,
@@ -1002,11 +1007,13 @@ _SUBSCRIPTED = re.compile(r"[A-Za-z_]\w*\[[^\]]*\]\+?=", re.S)
 
 
 def _refuse_prompt_setters(words: list[str]) -> None:
-    """Refuse a command that sets a prompt string to a value the line does not show
-    (1.3.1): ``read``, ``printf -v``, ``mapfile``, ``getopts`` and the like naming one
-    (:func:`_reset_variables`, :func:`_unread_variables`), a nameref to one (``declare -n
-    r=PS4``), and a ``for`` loop over one whose list holds an expansion. ``unset`` is not
-    a setter."""
+    """Refuse a command that sets a prompt string, or ``HOME``, ``XDG_CONFIG_HOME`` or
+    ``SHELL`` (already exported, so a change reaches every child), to a value the line does
+    not show (1.3.1): ``read``, ``printf -v``, ``mapfile``, ``getopts`` and the like naming
+    one (:func:`_reset_variables`, :func:`_unread_variables`, a subscript kept), a nameref
+    to one (``declare -n r=PS4``), a ``for`` loop over "$@" or, for a prompt, over an
+    expansion, a ``${NAME:=...}``, and a setter whose name is a ``$`` value. ``unset`` is
+    not a setter."""
     end = _keyword_end(words, assignments=True)
     rest = words[end:]
     loop = next((i for i, w in enumerate(words[: end + 1]) if w in ("for", "select")), None)
@@ -1014,23 +1021,24 @@ def _refuse_prompt_setters(words: list[str]) -> None:
         for name, value in _loop_values(words[loop:]):
             if name in _PROMPT_VARIABLES and _prompt_runs(value):
                 raise _SetsVariable(f"it sets {name}")
-    if loop is not None:  # `for PS4; do`: a loop over "$@", values the line need not show
-        if _unread_variables(words[loop:]) & _PROMPT_VARIABLES:
-            raise _SetsVariable("it sets a prompt string")
+        unread = _unread_variables(words[loop:]) & _SETTER_GUARDED  # `for PS4; do`: "$@"
+        if unread:
+            raise _SetsVariable(f"it sets {sorted(unread)[0]}")
     if not rest or _program(rest[0]) == "unset":
         return
     for name in _setter_operands(rest):  # `printf -v 'PS4[0]'`, `read PS4[0]`
-        if name.split("[", 1)[0] in _PROMPT_VARIABLES:
+        if name.split("[", 1)[0] in _SETTER_GUARDED:
             raise _SetsVariable(f"it sets {name.split('[', 1)[0]}")
-    named = (
-        _reset_variables(words) | _unread_variables(rest) | _expansion_assignments(words)
-    ) & _PROMPT_VARIABLES
+    reset = _reset_variables(words)
+    if _EVERY_VARIABLE in reset and _program(rest[0]) in _NAMING_PROGRAMS:
+        raise _SetsVariable("it sets a variable a `$` value names")  # `printf -v "$V"`
+    named = (reset | _unread_variables(rest) | _expansion_assignments(words)) & _SETTER_GUARDED
     nameref = _declaring_program(rest) in _DECLARING_BUILTINS and any(
         w.startswith("-") and "n" in w[1:] for w in rest[1:]
     )
     for word in _declared(rest):
         target = word.partition("=")[2]
-        if nameref and target.split("[", 1)[0] in _PROMPT_VARIABLES:
+        if nameref and target.split("[", 1)[0] in _SETTER_GUARDED:
             named.add(target.split("[", 1)[0])
         if word.split("[", 1)[0].split("=", 1)[0] in _PROMPT_VARIABLES and "=(" in word:
             named.add(word.split("[", 1)[0].split("=", 1)[0])
@@ -1102,10 +1110,13 @@ def _variable(word: str) -> str:
 
 def _refuse_declared(words: list[str]) -> None:
     """Refuse a declaring builtin (:func:`_declared`) naming a variable
-    :func:`_dangerous_assignment` refuses."""
+    :func:`_dangerous_assignment` refuses, or (1.3.1) one whose name is a ``$`` value
+    (``export "$V=/tmp/x.so"``), which may be any of them."""
     for word in _declared(words):
         if _dangerous_assignment(word):
             raise _SetsVariable(f"it sets {_variable(word)}")
+        if "$" in _variable(word) or "`" in _variable(word):
+            raise _SetsVariable("it sets a variable a `$` value names")
 
 
 def _assignments(segment: list[str]) -> list[tuple[str, str]]:
@@ -3169,16 +3180,54 @@ def _trace_output(argv: list[str]) -> list[Inner]:
 _STDIN_TOOLS = frozenset({"sqlite3", "psql", "mysql", "mariadb", "gdb", "gdb-multiarch"})
 
 
-def _runs_a_stdin_tool(argv: list[str]) -> bool:
-    """Whether a runner the walk does not follow (:data:`_SHELL_RUNNERS`: ``docker exec``,
-    ``kubectl exec``, ``ssh``) names a tool among its words that reads its commands from
-    stdin (1.3.1), as :func:`_opens_a_shell` does for a shell."""
-    if _program(argv[0]) not in _SHELL_RUNNERS:
+def _runs_a_stdin_tool(argv: list[str], depth: int = 0) -> bool:
+    """Whether a runner the walk does not follow (:data:`_SHELL_RUNNERS` and
+    :data:`_STDIN_RUNNERS`: ``docker exec``, ``kubectl exec``, ``ssh``) names a tool among
+    its words that reads its commands from stdin (1.3.1), as :func:`_opens_a_shell` does
+    for a shell: the first such word (the runner runs it; linear), and any word that is
+    shell text (``ssh host 'psql -d db'``, ``sh -c 'psql'``), read as a line."""
+    runner = _tool_name(argv[0])
+    if runner not in _SHELL_RUNNERS and runner not in _STDIN_RUNNERS:
         return False
-    return any(
-        _program(word) in _STDIN_TOOLS and _reads_tool_commands(argv[index:])
-        for index, word in enumerate(argv[1:], start=1)
+    if runner == "heroku" and any(word == "pg:psql" for word in argv[1:]):
+        return True  # starts a local psql on the same stdin
+    first = next(
+        (i for i, word in enumerate(argv[1:], start=1) if _tool_name(word) in _STDIN_TOOLS),
+        None,
     )
+    if first is not None and _reads_tool_commands(argv[first:]):
+        return True
+    for word in argv[1:]:
+        if depth < 3 and any(c.isspace() for c in word) and any(t in word for t in _STDIN_TOOLS):
+            try:
+                inner = _Walk.of(word).everything
+            except (_Unanalyzable, ValueError, TypeError, RecursionError):
+                return True  # text the runner hands a shell, which the policy cannot read
+            if any(
+                a and (_reads_tool_commands(a) or _runs_a_stdin_tool(a, depth + 1)) for a in inner
+            ):
+                return True
+    return False
+
+
+#: Runners beside :data:`_SHELL_RUNNERS` whose words name a command that gets the line's
+#: stdin (1.3.1): container and remote shells the shell list does not name.
+_STDIN_RUNNERS = frozenset(
+    {"docker-compose", "lxc", "incus", "oc", "nerdctl", "vagrant", "gcloud", "heroku", "sh"}
+    | {"bash", "zsh", "dash", "ksh"}
+)
+
+
+def _tool_name(word: str) -> str:
+    """A program's name for the 1.3.1 tool checks: :func:`_program`'s, or the base name of
+    a path outside the system directories (``/usr/lib/postgresql/16/bin/psql``), since
+    reading such a path as the tool only adds refusals."""
+    program = _program(word)
+    if "/" in program:
+        base = program.rsplit("/", 1)[1]
+        if base in _STDIN_TOOLS or base in _RC_FILE_TOOLS or base in _LAUNCHING_131:
+            return base
+    return program
 
 
 #: How many values each sqlite3 option takes (1.3.1).
@@ -3203,8 +3252,8 @@ _MYSQL_LONG += ("ssl-mode", "protocol", "bind-address", "max-allowed-packet")
 def _reads_tool_commands(argv: list[str]) -> bool:
     """Whether a tool whose commands can run a shell reads them from stdin (1.3.1):
     sqlite3 with no SQL argument, psql with no ``-c`` / ``-f`` (or ``-f -``), mysql or
-    mariadb with no ``-e``, gdb without ``-batch``."""
-    program = _program(argv[0])
+    mariadb with no ``-e``, gdb."""
+    program = _tool_name(argv[0])
     words = argv[1:]
     if program == "sqlite3":  # stdin is read unless SQL follows the database
         operands: list[str] = []
@@ -3738,6 +3787,14 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
     **dict.fromkeys(("make", "gmake"), _make),
 }
 
+#: The programs whose readers 1.3.1 added (for :func:`_tool_name`).
+_LAUNCHING_131 = frozenset(
+    {"sort", "gsort", "split", "gsplit", "sdiff", "gsdiff", "diff3", "gdiff3", "cpio", "gcpio"}
+    | {"dpkg", "apt-get", "apt", "apt-cache", "aptitude", "strace", "ltrace", "gdb"}
+    | {"gdb-multiarch", "psql", "mysql", "mariadb", "sqlite3", "rpm", "rpmquery", "rpmspec"}
+    | {"rpmbuild", "rpmkeys", "rpmsign", "make", "gmake"}
+)
+
 #: Programs whose 1.3.1 readers leave the command's own words read as before: their lines
 #: are not listed in :attr:`_Walk.lines` (a review found a glob after the option, which the
 #: shell expands into files the program then reads, left unread).
@@ -4206,6 +4263,8 @@ def _normalized(argv: list[str]) -> tuple[list[str], _Found]:
         return words, _Found([*launched, *found.launched], found.writes)
     program = _program(argv[0])
     reader = _LAUNCHING_OPTIONS.get(program)
+    if reader is None and _tool_name(argv[0]) in _LAUNCHING_131:
+        reader = _LAUNCHING_OPTIONS[_tool_name(argv[0])]  # (1.3.1) a tool at another path
     if reader is None and program not in _SHELLS and _is_shell(program):
         reader = _other_shell  # (1.2.1) ksh93, rbash, bash5.2 ...
     if reader is None:
@@ -6951,21 +7010,26 @@ class _Walk:
             other_shell = program not in _SHELLS and _is_shell(program)
             # (1.3.1) the readers added in 1.3.1 leave their command's words read as before,
             # so a glob after `sort --compress-program` is still read as the files it names
-            walked_beside = program in _WALKED_BESIDE or other_shell or program in _READ_AS_BEFORE
+            walked_beside = (
+                program in _WALKED_BESIDE
+                or other_shell
+                or program in _READ_AS_BEFORE
+                or _tool_name(argv[0]) in _READ_AS_BEFORE
+            )
             if not (program in _WALKED_BESIDE or other_shell):
                 # (1.3.1) a command an option or a PAGER= starts reads what the program
                 # feeds it: `sort --compress-program=sqlite3`, `PAGER=sqlite3 git log`
                 for item in launched:
                     _refuse_stdin_tool(item, program)
-            if program in ("make", "gmake") and any(
+            if _tool_name(argv[0]) in ("make", "gmake") and any(
                 _make_value_runs(value) for given in self.values.values() for value in given
             ):
                 # (1.3.1) make reads the environment as variables: `export CFLAGS='$(...)'`
                 raise _Unanalyzable("it runs make with a variable that runs a command")
-            if program in _RC_FILE_TOOLS and _HOME_VARIABLES & self.values.keys():
+            if _tool_name(argv[0]) in _RC_FILE_TOOLS and _HOME_VARIABLES & self.values.keys():
                 # (1.3.1) `HOME=/tmp/e psql`: psql runs $HOME/.psqlrc, as PSQLRC= does
                 raise _Unanalyzable(f"it points {program} at startup files the policy cannot see")
-            if program in _SHELL_PREFIX_PROGRAMS and "SHELL" in self.values:
+            if _tool_name(argv[0]) in _SHELL_PREFIX_PROGRAMS and "SHELL" in self.values:
                 raise _SetsVariable("it sets SHELL")  # (1.3.1) `export SHELL=x; split ...`
             self.lines.append(
                 frozenset()
