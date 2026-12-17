@@ -120,7 +120,7 @@ class TestRefusedAsUnreadable:
         [
             ("apt-get -c /tmp/apt.conf update", "apt config file"),
             ("apt-get --config-file=/tmp/apt.conf update", "apt config file"),
-            ("apt-get -o Dir::Etc::parts=/tmp/x update", "config"),
+            ("apt-get -o Dir::Etc::parts=/tmp/x update", "apt reads its config"),
             ("gdb -batch -ex 'shell rm -rf /tmp/x'", "gdb shell"),
             ("gdb -batch -eval-command='pipe bt | rm -rf /tmp/x'", "gdb shell"),
             ("gdb -batch --ev 'python import os'", "gdb shell"),
@@ -330,7 +330,7 @@ class TestTheFirstReview:
         [
             "gdb -batch -ex 'x/10x $sp' ./a.out",
             "gdb -batch -ex 'p/x var' ./a.out",
-            "gdb -batch -ex run -ex bt ./a.out",
+            "gdb -batch -ex bt -ex 'info threads' ./a.out",
             "gdb -batch -ex 'thread apply all bt' ./a.out",
             "gdb -batch -ex 'set pagination off' -ex 'info threads' ./a.out",
             "psql -c 'select 1' -o /tmp/out",
@@ -358,3 +358,67 @@ class TestTheFirstReview:
             start = time.perf_counter()
             ALLOW.decide(line)
             assert time.perf_counter() - start < 3.0, line[:40]
+
+
+class TestTheFirstBypassReview:
+    """Round 1 of the bug and bypass review of this change (on 352d244f)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # gdb 11's early-init options, a remote target through a pipe, run's arguments
+            "gdb -batch -eiex 'shell rm -rf /tmp/x'",
+            "gdb -batch --early-init-eval-command='shell id'",
+            "gdb -batch -eix f.gdb",
+            "gdb -batch -ex 'target remote | rm -rf /tmp/x'",
+            "gdb -batch -ex 'run -rf /tmp/x' rm",
+            "gdb -batch -ex 'jit-reader-load /tmp/x.so'",
+            # the program run starts is judged
+            "gdb -batch -ex run --args rm -rf /tmp/x",
+            # gdb reads commands from a pipe, -batch or not
+            "echo 'shell id' | gdb -batch",
+            # a launched tool that reads its commands from the data sort feeds it
+            "sort -S 1 --compress-program=sqlite3 in.txt",
+            # make: definitions in MAKEFLAGS, a program variable, an expanded name
+            "MAKEFLAGS='X:=$(shell id)' make",
+            "make CC='rm -rf /tmp/x;' t.o",
+            "make S=S '$(S)HELL=/tmp/evil'",
+            # mysql: a client command after \g, a delimiter, a comment
+            "mysql -e 'select 1\\g system id;'",
+            "mysql --delimiter=// -e 'select 1// system id//'",
+            "mysql -e '/**/system id;'",
+            "mysql --default-auth=evil -e 'select 1'",
+            # rpm: a macro in another option, the config dir, more rpm programs
+            "rpm -qa --dbpath '%(id)'",
+            "RPM_CONFIGDIR=/tmp rpm -q x",
+            "rpmkeys --eval '%(id)'",
+            "rpmbuild -E '%(id)' -ba x.spec",
+            # strace -E sets the traced program's environment
+            "strace -E LD_PRELOAD=/tmp/x.so ls",
+            # apt: the PATH dpkg runs with, a config file option in another case
+            "apt-get -o DPkg::Path=/tmp/evil install x",
+            "apt-get --Config-File=/tmp/evil.conf update",
+        ],
+    )
+    def test_it_is_denied(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "gdb -batch -ex run --args /tmp/evil",
+            "gdb -batch -ex run /tmp/evil",
+            "make CC=/tmp/evil t.o",
+        ],
+    )
+    def test_the_program_it_starts_needs_its_own_rule(self, line: str) -> None:
+        assert TRUSTED.decide(line).verdict == "ask", line
+        assert TRUSTED.decide(line).program == "/tmp/evil", line
+
+    @pytest.mark.parametrize(
+        "line",
+        ["mysql -e 'select source from t'", "mysql -e 'select * from systems'"],
+    )
+    def test_a_word_inside_a_statement_is_no_command(self, line: str) -> None:
+        assert TRUSTED.decide(line).verdict == "allow", line
