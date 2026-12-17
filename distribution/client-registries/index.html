@@ -7593,7 +7593,9 @@ so the job reads four repository secrets. Central
 <a href="https://central.sonatype.org/publish/requirements/">requires</a> a sources jar, a javadoc jar,
 POM metadata (name, description, url, licenses, developers, scm) and a GPG signature on every
 file, whose public key is on a keyserver. The pom's <code>release</code> profile adds the jars and the
-signatures (Bouncy Castle, reading the key from <code>MAVEN_GPG_KEY</code>, so the runner needs no <code>gpg</code>).</p>
+signatures (Bouncy Castle, reading the key from <code>MAVEN_GPG_KEY</code>, so the runner needs no <code>gpg</code>).
+The job uploads with <code>autoPublish</code> and waits for Central to report the version published,
+asking every 30 seconds for up to two hours (<code>waitMaxTime</code> 7200).</p>
 <ol>
 <li>Sign in at <a href="https://central.sonatype.com">central.sonatype.com</a> with <strong>Sign in with
    GitHub</strong>, as <code>sattyamjjain</code>. That
