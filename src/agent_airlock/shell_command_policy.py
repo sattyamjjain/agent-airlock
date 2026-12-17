@@ -38,7 +38,16 @@ sed and awk are read (``_filter_scripts``): ``e``, ``s///e``, ``w``, ``r`` and a
 ``system()``, pipes and ``@`` are refused unless GNU sed's or gawk's ``--sandbox`` is
 given, and a file ``print >`` names is a write. A ``git diff`` with no ``--no-ext-diff``
 still runs a ``diff.external`` set in config: it stays allowed, or every ``git diff`` would
-be refused.
+be refused. Since 1.3.1 (Kiro CLI's CVE-2026-152905 is the class: trusting a program trusts
+what its options start) ``sort --compress-program``, ``split --filter``, ``sdiff`` /
+``diff3 --diff-program``, ``cpio --rsh-command``, ``dpkg --pre-invoke`` / ``--post-invoke``
+/ ``--status-logger``, apt's ``-o`` hook keys and ``DPkg::Options``, an ``strace`` /
+``ltrace -o '|cmd'``, ``psql -o '|cmd'``, ``mysql --pager``, ``rpm --pipe`` and a
+``SYSTEMD_PAGER=`` / ``SYSTEMD_EDITOR=`` assignment are followed too; apt's ``-c`` is refused;
+and the shell escapes of gdb (``shell``, ``!``, ``pipe``, ``python``, a command file), psql
+(``\\!``), mysql (``system``), sqlite3 (``.shell``, ``.system``, ``.load``), rpm (``%(``,
+``%{lua:``) and make (``--eval``, ``SHELL=``) are refused. So is a ``PS0`` to ``PS4`` value
+that holds a command substitution (Bashkit's CVE-2026-154171 names prompt expansion).
 What the policy cannot follow is denied rather than guessed at:
 command or process substitution where a shell performs it (unquoted, inside double quotes,
 in a line with a heredoc, in the text a followed wrapper runs, in the arguments of a

@@ -75,6 +75,8 @@ Wrappers are followed to the command they launch, and both are judged:
 | `git fetch` / `pull` / `ls-remote` / `clone --upload-pack` (`clone -u`), `push --receive-pack` / `--exec`, `archive --exec`, `difftool -x` / `--extcmd`, `rebase --exec` / `-x`, `bisect run`, `submodule foreach`, `grep -O`, `send-email --to-cmd` / `--cc-cmd` / `--header-cmd` / `--sendmail-cmd` | that command |
 | `git clone -c` / `--config` | as `git -c` |
 | `man -P` / `--pager`, `-H` / `--html` (attached); `tcpdump -z` | the pager, browser or rotation program |
+| `sort --compress-program`, `split --filter`, `sdiff` and `diff3 --diff-program`, `cpio --rsh-command`, `dpkg --pre-invoke` / `--post-invoke`, apt's `-o` `Pre-Invoke` / `Post-Invoke` / `Pre-Install-Pkgs` keys, an `strace` or `ltrace -o` that starts with a pipe (1.3.1) | that command |
+| `SYSTEMD_PAGER=`, `SYSTEMD_EDITOR=` in front of a command (1.3.1) | the program the variable names |
 | `PAGER=`, `MANPAGER=`, `BROWSER=`, `EDITOR=`, `VISUAL=` in front of a command | the program the variable names |
 | the time program (`/usr/bin/time`) and `toybox`; `eval`, the line `trap` sets and the text `alias` defines; `rbash`, `ksh93`, `bash5.2` and the other shells below (1.2.1) | what they run, walked beside them: they are still commands judged by their own rules |
 
@@ -110,6 +112,22 @@ read wherever these programs read them (after the files too, abbreviated long op
 GNU tar and zip; ssh's before the destination and again after it, up to the remote command).
 macOS `tar` is bsdtar, where `-I` is `-T` (a list of files): the policy reads `-I` as GNU
 tar's compress program, so `tar -I list.txt` is denied unless `list.txt` is allowed.
+
+Since 1.3.1 more programs are read this way. Kiro CLI's CVE-2026-152905 is the class: a
+user who trusts `tar` also trusts every program tar's options can start. Airlock read
+tar's options already, but `allow=("sort *",)` admitted
+`sort --compress-program='rm -rf /tmp/x' f`, and the same held for `split --filter`,
+`dpkg --pre-invoke` and apt's `Pre-Invoke` hooks. apt's `-c` reads a config file that
+can set those hooks, so it is refused.
+
+Beside those, 1.3.1 follows `dpkg --status-logger`, apt's `DPkg::Options` (read as dpkg's
+own options), `Dir::Bin::*`, `Acquire::*::Proxy-Auto-Detect` and `APT::Key::GPGVCommand`
+keys, `psql -o '|cmd'`, `mysql --pager` and `rpm --pipe`, and refuses an apt `-o` that
+moves where apt reads its config (`Dir`, `Dir::Etc*`, `RootDir`). A program an option
+names is judged by its own rules, as `rsync -e` is: `diff3 --diff-program=/tmp/evil` is
+asked about, or allowed under `default="allow"`, unless a rule names `/tmp/evil`. A
+`split --filter` that writes to `$FILE` (`'gzip > $FILE.gz'`) is held like any `$`
+redirection target.
 
 The rows after those are 0.10.40's. A git subcommand's own options can name a program:
 codebase-memory-mcp put model text into git's options
@@ -147,7 +165,22 @@ their scripts or options in the same way, and are read for them:
 - tar: `-P` / `--absolute-names` (bsdtar `--insecure`) in any mode, and a `--transform` or
   bsdtar `-s` renaming that starts with `/` or holds a `..` segment, let a member land
   outside the directory: refused. This is shell tar only; node-tar's library bugs are out
-  of a tool-call guard's view.
+  of a tool-call guard's view;
+- gdb, psql, mysql, sqlite3, rpm and make (1.3.1): gdb's `shell` command and a command
+  file, the shell escapes of psql, mysql and sqlite3 (`.shell`, `.system`), an
+  `rpm --eval` with `%(`, and `make --eval` or a `SHELL=` argument are refused. A plain
+  query, `rpm --eval '%{_arch}'` and `make -f FILE` are read as before. With them go gdb's
+  `pipe`, `python`, `guile` and `source` commands, psql's `\o` / `\g` / `\w` into a pipe
+  and `COPY ... PROGRAM`, mysql's `pager` and `source` and its `--defaults-file`,
+  sqlite3's `.load`, a `.output` / `.read` / `.import` from a pipe, `edit()` and `-init`,
+  rpm's `%{lua:...}` (in `--eval` or `--define`) and `--macros` / `--rcfile` / `--load`,
+  and a `MAKEFLAGS` that carries `--eval`. A value with a shell expansion (`"$Q"`) there
+  is refused, since the policy cannot read it;
+- A prompt string that holds a command substitution (`PS4='$(...)'`, also `PS0` to
+  `PS3`) is refused like `PROMPT_COMMAND=`: bash runs it each time it prints the prompt,
+  and `set -x` prints `PS4` before every command (Bashkit's CVE-2026-154171 lists
+  prompt expansion among the places a command can hide). zsh's `PROMPT`, `RPROMPT` and
+  `SPROMPT` family is read the same way.
 
 `git diff` with no `--no-ext-diff` still runs a `diff.external` program set in config; it
 stays allowed, or every `git diff` would be refused. `--ext-diff` is refused.
