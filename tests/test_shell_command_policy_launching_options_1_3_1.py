@@ -232,3 +232,129 @@ class TestUnchanged:
         for line in WHY:
             assert ASK.decide(line).verdict in ("ask", "deny"), line
         assert ASK.decide("PS4='$(rm -rf /tmp/x)' bash -x -c ls").verdict == "deny"
+
+
+class TestTheFirstReview:
+    """Round 1 of the two reviews of this change (on 352d244f)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # a glob or brace after the option: the shell expands it into files sort reads
+            # (denied at e54c126 by the read check, allowed on 352d244f)
+            "sort --compress-program ~/.aws/* /dev/null",
+            "sort --compress-program {gzip,~/.aws/credentials}",
+            "gsort --compress-program ~/.ssh/id_* /dev/null",
+            "split --filter ~/.aws/* f",
+        ],
+    )
+    def test_a_word_after_the_option_is_still_read(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # sqlite3: a space after the dot, a quoted name, functions in any spelling
+            "sqlite3 :memory: '. shell rm -rf /tmp/x'",
+            "sqlite3 :memory: \".'shell' rm -rf /tmp/x\"",
+            "sqlite3 :memory: '.\"system\" rm -rf /tmp/x'",
+            "sqlite3 db \"select edit/**/('x','rm -rf /tmp/x')\"",
+            "sqlite3 db 'select \"edit\"(1, 2)'",
+            "sqlite3 db \"select load_extension('/tmp/evil')\"",
+            "sqlite3 db \"select writefile('/tmp/x', 'y')\"",
+            "sqlite3 db '.read /tmp/cmds.sql'",
+            # psql: a quoted pipe, a variable, psqlrc
+            "psql -c \"\\o '|rm -rf /tmp/x'\" -c 'select 1'",
+            "psql -v p='|rm -rf /tmp/x' -c '\\o :p' -c 'select 1'",
+            "PSQLRC=/tmp/rc psql -c 'select 1'",
+            # mysql: my_getopt's loose- prefix and MariaDB's _
+            "mysql --loose-execute='\\! rm -rf /tmp/x'",
+            "mysql --loose-pager='rm -rf /tmp/x' -e 'select 1'",
+            "mysql --loose-defaults-extra-file=/tmp/f -e 'select 1'",
+            "mariadb --defaults_extra_file=/tmp/f -e 'select 1'",
+            "mysql --plugin-dir=/tmp/p -e 'select 1'",
+            # gdb: a name that ends at a quote or a paren, other commands that run one,
+            # `--args` as an option's value, the data directory
+            "gdb -batch -ex 'shell\"rm\" -rf /tmp/x'",
+            'gdb -batch -ex \'python(__import__("os").system("id"))\'',
+            "gdb -batch -ex 'make ; rm -rf /tmp/x'",
+            "gdb -batch -ex 'eval \"shell id\"'",
+            "gdb -batch -ex 'with print pretty -- shell id'",
+            "gdb -batch -ex 'call system(\"id\")'",
+            "gdb -batch -ex 'print system(\"id\")'",
+            "gdb -batch -ex 'run; rm -rf /tmp/x'",
+            "gdb -batch -d --args -ex '!rm -rf /tmp/x'",
+            "gdb -batch -D /tmp/data ./a.out",
+            # make: $(shell ...) at parse time, !=, a makefile from stdin, MAKEFILES
+            "make 'X:=$(shell rm -rf /tmp/x)'",
+            "make 'X!=rm -rf /tmp/x'",
+            "make -f - x",
+            "MAKEFILES=/tmp/m.mk make all",
+            "Q='SHELL=/tmp/evil'; make \"$Q\"",
+            # rpm: --predefine, expand, load, and the other rpm commands
+            "rpm --predefine 'x %(rm -rf /tmp/x)' -E '%x'",
+            "rpm -E '%{expand:%%%{nil}(rm -rf /tmp/x)}'",
+            "rpm -E '%{load:/tmp/m}'",
+            "rpmspec --eval '%(rm -rf /tmp/x)' -q x.spec",
+            # prompt strings: an octal escape, subscripts, arrays, setters, loops
+            "PS4='\\044(rm -rf /tmp/x) ' bash -x -c ls",
+            "PS4[0]='$(rm -rf /tmp/x)'; set -x; ls",
+            "declare -a PS4=('$(rm -rf /tmp/x)'); set -x; ls",
+            "printf -v PS4 %s '$(rm -rf /tmp/x)'; set -x; ls",
+            "for PS4 in '$(rm -rf /tmp/x)'; do set -x; ls; done",
+            "X='$(rm -rf /tmp/x)'; PS4=$X; set -x; ls",
+            "declare -n r=PS4; r='$(rm -rf /tmp/x)'; set -x; ls",
+            # apt: a long option in any case, -o=, -a without a value, APT_CONFIG
+            "apt-get update -o=APT::Update::Pre-Invoke::='rm -rf /tmp/x'",
+            "apt-get update --Option 'APT::Update::Pre-Invoke::=rm -rf /tmp/x'",
+            "apt list -a -o 'Dir::Bin::dpkg=rm -rf /tmp/x'",
+            "APT_CONFIG=/tmp/evil.conf apt-get update",
+            # a special parameter the reader cannot read
+            "set -- '!rm -rf /tmp/x'; gdb -batch -ex \"$1\"",
+            # tools that read their commands from stdin
+            "echo '.shell rm -rf /tmp/x' | sqlite3 :memory:",
+            "psql <<< '\\! rm -rf /tmp/x'",
+            "split --filter=sqlite3 payload.txt",
+            "split --filter='make -f -' payload.txt",
+            # an exported pager is followed as a prefix one is
+            "export SYSTEMD_PAGER='rm -rf /tmp/x'; systemctl status",
+        ],
+    )
+    def test_it_is_denied(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "gdb -batch -ex 'x/10x $sp' ./a.out",
+            "gdb -batch -ex 'p/x var' ./a.out",
+            "gdb -batch -ex run -ex bt ./a.out",
+            "gdb -batch -ex 'thread apply all bt' ./a.out",
+            "gdb -batch -ex 'set pagination off' -ex 'info threads' ./a.out",
+            "psql -c 'select 1' -o /tmp/out",
+            "mysql -e 'select 1' < /dev/null",
+            "sqlite3 db 'select 1' < /dev/null",
+            "make PREFIX=/opt/x install",
+            "PS1='\\[\\033[01;32m\\]\\u@\\h\\[\\033[00m\\]:\\w\\$ '; ls",
+            "PS4='+ ' bash -x -c ls",
+            "apt -o Acquire::Retries=3 install x",
+        ],
+    )
+    def test_it_is_still_allowed(self, line: str) -> None:
+        assert TRUSTED.decide(line).verdict == "allow", line
+        assert ALLOW.decide(line).verdict == "allow", line
+
+    def test_the_slow_inputs_stay_fast(self) -> None:
+        import time
+
+        lines = [
+            "mysql -e '" + "\n" * 40000 + "'",
+            "psql -c '" + "copy " * 8000 + "'",
+            "sort " + " ".join(["--compress-program=gzip"] * 4000) + " f",
+        ]
+        for line in lines:
+            start = time.perf_counter()
+            ALLOW.decide(line)
+            assert time.perf_counter() - start < 3.0, line[:40]
