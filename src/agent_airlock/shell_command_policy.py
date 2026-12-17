@@ -964,6 +964,13 @@ def _command_words(
     return words
 
 
+#: Tools that run commands from a startup file under ``$HOME`` or ``$XDG_CONFIG_HOME``
+#: (1.3.1): ``.psqlrc``, ``.my.cnf``, ``sqlite3/sqliterc``, ``.gdbinit``, ``.rpmmacros``.
+_RC_FILE_TOOLS = frozenset(
+    {"psql", "mysql", "mariadb", "sqlite3", "gdb", "gdb-multiarch", "rpm", "rpmquery"}
+    | {"rpmspec", "rpmbuild", "rpmkeys", "rpmsign"}
+)
+_HOME_VARIABLES = frozenset({"HOME", "XDG_CONFIG_HOME"})
 #: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``.
 _SHELL_PREFIX_PROGRAMS = frozenset({"split", "gsplit", "gdb", "gdb-multiarch"})
 
@@ -973,6 +980,20 @@ def _make_value_runs(value: str) -> bool:
     (1.3.1): a make expansion (``$(``, ``${``) or shell syntax, since a recipe pastes the
     value into a shell line (``CFLAGS='; cmd;'``)."""
     return "$(" in value or "${" in value or any(c in value for c in ";|&<>`\n")
+
+
+def _setter_operands(words: list[str]) -> list[str]:
+    """The variable names a setter's operands give, subscripts kept (1.3.1): ``printf
+    -v NAME``, and the operands of ``read``, ``mapfile``, ``readarray``, ``getopts``,
+    ``vared`` and ``nameref``."""
+    program = _program(words[0]) if words else ""
+    rest = words[1:]
+    if program == "printf":
+        named = [rest[i + 1] for i, w in enumerate(rest[:-1]) if w == "-v"]
+        return named + [w[2:] for w in rest if w.startswith("-v") and len(w) > 2]
+    if program in ("read", "mapfile", "readarray", "getopts", "vared", "nameref"):
+        return [w for w in rest if not w.startswith("-")]
+    return []
 
 
 #: A subscripted assignment (``PS4[0]=x``), which bash reads as one though
@@ -993,8 +1014,14 @@ def _refuse_prompt_setters(words: list[str]) -> None:
         for name, value in _loop_values(words[loop:]):
             if name in _PROMPT_VARIABLES and _prompt_runs(value):
                 raise _SetsVariable(f"it sets {name}")
+    if loop is not None:  # `for PS4; do`: a loop over "$@", values the line need not show
+        if _unread_variables(words[loop:]) & _PROMPT_VARIABLES:
+            raise _SetsVariable("it sets a prompt string")
     if not rest or _program(rest[0]) == "unset":
         return
+    for name in _setter_operands(rest):  # `printf -v 'PS4[0]'`, `read PS4[0]`
+        if name.split("[", 1)[0] in _PROMPT_VARIABLES:
+            raise _SetsVariable(f"it sets {name.split('[', 1)[0]}")
     named = (
         _reset_variables(words) | _unread_variables(rest) | _expansion_assignments(words)
     ) & _PROMPT_VARIABLES
@@ -3138,6 +3165,22 @@ def _trace_output(argv: list[str]) -> list[Inner]:
 # ------------------------------------------- shell escapes in trusted tools (1.3.1)
 
 
+#: The tools :func:`_reads_tool_commands` reads (1.3.1).
+_STDIN_TOOLS = frozenset({"sqlite3", "psql", "mysql", "mariadb", "gdb", "gdb-multiarch"})
+
+
+def _runs_a_stdin_tool(argv: list[str]) -> bool:
+    """Whether a runner the walk does not follow (:data:`_SHELL_RUNNERS`: ``docker exec``,
+    ``kubectl exec``, ``ssh``) names a tool among its words that reads its commands from
+    stdin (1.3.1), as :func:`_opens_a_shell` does for a shell."""
+    if _program(argv[0]) not in _SHELL_RUNNERS:
+        return False
+    return any(
+        _program(word) in _STDIN_TOOLS and _reads_tool_commands(argv[index:])
+        for index, word in enumerate(argv[1:], start=1)
+    )
+
+
 #: How many values each sqlite3 option takes (1.3.1).
 _SQLITE_VALUES = (
     dict.fromkeys(
@@ -3253,7 +3296,7 @@ def _gdb(argv: list[str]) -> list[Inner]:
 #: their full long name and short letter; getopt_long_only takes a unique prefix of the
 #: long ones (``--sym``). The first word left over is the program gdb debugs.
 _GDB_VALUE_LONG = ("directory", "cd", "pid", "core", "exec", "symbols", "se", "tty")
-_GDB_VALUE_LONG += ("interpreter", "baud")
+_GDB_VALUE_LONG += ("interpreter", "baud", "ui", "annotate")
 _GDB_VALUE_SHORT = {"d": "directory", "p": "pid", "c": "core", "e": "exec", "s": "symbols"}
 _GDB_VALUE_SHORT |= {"b": "baud", "l": "timeout", "i": "interpreter"}
 
@@ -3874,6 +3917,9 @@ def _su_commands(walks: Iterable[_Walk], *, skip_unreadable: bool = False) -> li
             if walk.stdin_fed and not skip_unreadable and argv and _reads_tool_commands(argv):
                 # (1.3.1) `echo '.shell id' | sqlite3`: the tool reads its commands from stdin
                 raise _Unanalyzable(f"{_program(argv[0])} may read its commands from stdin")
+            if walk.stdin_fed and not skip_unreadable and argv and _runs_a_stdin_tool(argv):
+                # (1.3.1) `docker exec -i db psql < p`: the runner hands it the same stdin
+                raise _Unanalyzable("it runs a tool that may read its commands from stdin")
             if argv and _wrapper(_program(argv[0])) is _shell:
                 line = _shell_operand_line(argv)
                 if line is not None and ("line", line) not in seen:
@@ -6916,6 +6962,11 @@ class _Walk:
             ):
                 # (1.3.1) make reads the environment as variables: `export CFLAGS='$(...)'`
                 raise _Unanalyzable("it runs make with a variable that runs a command")
+            if program in _RC_FILE_TOOLS and _HOME_VARIABLES & self.values.keys():
+                # (1.3.1) `HOME=/tmp/e psql`: psql runs $HOME/.psqlrc, as PSQLRC= does
+                raise _Unanalyzable(f"it points {program} at startup files the policy cannot see")
+            if program in _SHELL_PREFIX_PROGRAMS and "SHELL" in self.values:
+                raise _SetsVariable("it sets SHELL")  # (1.3.1) `export SHELL=x; split ...`
             self.lines.append(
                 frozenset()
                 if walked_beside

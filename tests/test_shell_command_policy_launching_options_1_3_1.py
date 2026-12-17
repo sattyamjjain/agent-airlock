@@ -515,3 +515,56 @@ class TestTheSecondReview:
         start = time.perf_counter()
         ALLOW.decide("mysql -e '" + "/*a" * 20000 + "'")
         assert time.perf_counter() - start < 3.0
+
+
+class TestTheSecondFailOpenReview:
+    """Round 2 of the fail-open review of this change (on 91acfaeb, rechecked at 30e0e0db)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # a startup file under HOME or XDG_CONFIG_HOME (psql 18 ran `\\!` from one)
+            "HOME=/tmp/e psql -c 'select 1'",
+            "HOME=/tmp/e mysql -e 'select 1'",
+            "XDG_CONFIG_HOME=/tmp/e sqlite3 :memory: 'select 1'",
+            "export HOME=/tmp/e; psql -c 'select 1'",
+            "env HOME=/tmp/e psql -c 'select 1'",
+            "HOME=/tmp/e gdb -batch -ex bt",
+            "HOME=/tmp/e rpm -qa",
+            # gdb options whose value may be `--args`
+            "gdb -batch -ui --args -ex '!id'",
+            "gdb -batch --annotate --args -ex '!id'",
+            "gdb -batch -ann --args -ex '!id'",
+            # prompt setters with a subscript, and a loop over "$@"
+            "printf -v 'PS4[0]' %s '$(id)'; set -x; ls",
+            "printf -v PS4[0] %s '$(id)'; set -x; ls",
+            "read -r PS4[0] < file.txt; set -x; ls",
+            "set -- '$(id)'; for PS4; do set -x; ls; done",
+            # an exported SHELL
+            "export SHELL=/tmp/evil; split --filter=cat f",
+            "declare -x SHELL=/tmp/evil; split --filter=cat f",
+            "SHELL=/tmp/evil; export SHELL; split --filter=cat f",
+            # a stdin tool inside a container or on a remote host, on a fed line
+            "docker exec -i db psql < payload.sql",
+            "kubectl exec -i pod -- psql < p",
+            "podman exec -i db mysql < p",
+            "ssh host psql < p",
+            "ssh host sqlite3 db < p",
+        ],
+    )
+    def test_it_is_denied(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "HOME=/tmp/e ls",
+            "printf '%s' PS4",
+            "docker exec db psql -c 'select 1'",
+            "ssh host ls < /dev/null",
+            "for x in a b; do ls; done",
+        ],
+    )
+    def test_it_is_still_allowed(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "allow", line
