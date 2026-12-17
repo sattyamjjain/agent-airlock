@@ -315,7 +315,11 @@ _LAUNCH_ENV_VARS = frozenset(
 #: ``git commit`` opens ``EDITOR``, ``man -H`` starts ``BROWSER``). An assignment in front
 #: of a command is followed to that program as a line, judged by its own rules
 #: (0.10.40): ``PAGER=cat man ls`` needs ``cat`` allowed, ``MANPAGER=id man ls`` is denied.
-_FOLLOWED_ENV_VARS = frozenset({"PAGER", "MANPAGER", "BROWSER", "EDITOR", "VISUAL"})
+_FOLLOWED_ENV_VARS = frozenset(
+    {"PAGER", "MANPAGER", "BROWSER", "EDITOR", "VISUAL"}
+    # systemctl, journalctl and the rest of systemd page and edit through these (1.3.1)
+    | {"SYSTEMD_PAGER", "SYSTEMD_EDITOR"}
+)
 
 
 #: Shell builtins that set or export a variable for the commands that follow (0.18.3): each
@@ -328,7 +332,8 @@ _DECLARING_BUILTINS = frozenset({"export", "declare", "typeset", "local", "reado
 def _dangerous_assignment(token: str) -> bool:
     """Whether ``NAME=value``, ``NAME+=value`` or a bare ``NAME`` sets a variable that
     changes which program runs or how it loads."""
-    name = token.split("=", 1)[0].removesuffix("+")
+    name, _, value = token.partition("=")
+    name = name.removesuffix("+")
     return (
         name in _DEFAULT_DANGEROUS_ENV_VARS
         or name in _LAUNCH_ENV_VARS
@@ -1969,17 +1974,18 @@ def _value_at(args: list[str], index: int, option: str) -> str:
 
 
 def _long_option(
-    word: str, names: tuple[str, ...], exact: tuple[str, ...] = ()
+    word: str, names: tuple[str, ...], exact: tuple[str, ...] = (), shortest: int = 2
 ) -> tuple[str, str | None] | None:
     """The option in ``names`` a ``--NAME[=VALUE]`` word spells, and its attached value.
 
     GNU tar and zip take any unambiguous abbreviation of a long option, so a prefix of two
     letters or more is read as the option: an ambiguous one makes the program stop rather
     than run anything. A word that is exactly another option's name (``exact``: tar's
-    ``--checkpoint``) is that option.
+    ``--checkpoint``) is that option. ``shortest`` (1.3.1) is the shortest prefix read: the
+    readers added in 1.3.1 pass 1, as getopt takes ``--o`` when only one option starts so.
     """
     name, eq, value = word[2:].partition("=")
-    if not word.startswith("--") or len(name) < 2 or name in exact:
+    if not word.startswith("--") or len(name) < shortest or name in exact:
         return None
     full = name if name in names else next((o for o in names if o.startswith(name)), None)
     return None if full is None else (full, value if eq else None)
@@ -1995,6 +2001,7 @@ def _read_options(
     optional: str = "",
     optional_names: tuple[str, ...] = (),
     seen: list[str] | None = None,
+    shortest: int = 2,
 ) -> tuple[list[tuple[str, str]], int]:
     """getopt's reading of ``args``: each short option in ``with_value`` (``-X``) and each
     long option in ``names``, with its value, in order; and where reading stopped.
@@ -2015,7 +2022,7 @@ def _read_options(
         if word == "--":
             return found, index + 1
         if word.startswith("--"):
-            long = _long_option(word, (*names, *optional_names), exact)
+            long = _long_option(word, (*names, *optional_names), exact, shortest)
             noted.append(word.split("=", 1)[0] if long is not None else word)
             if long is not None:
                 value = long[1]
@@ -2858,6 +2865,138 @@ _NEW_READERS = frozenset(
 #: :data:`_OTHER_SHELLS`): their own words keep the reading they had before.
 _WALKED_BESIDE = frozenset({"eval", "trap", "alias", "sg", "mapfile", "readarray"})
 
+# ------------------------------------------- options that start a program (1.3.1)
+#
+# Kiro CLI's CVE-2026-152905 is the class: a user who trusts a program also trusts every
+# program its options start. Each reader returns what an option runs, as a line (the
+# program runs it with ``sh -c``) or an argv (it execs the value), judged by its own rules.
+
+
+def _as_program(value: str) -> list[Inner]:
+    """A program an option names, which the tool execs as one path: judged as that argv
+    and, since a path with spaces is rare and reading more only adds refusals, as a line
+    too, so ``'rm -rf /tmp/x'`` meets the rm rule (1.3.1). An empty value runs nothing."""
+    return [[value], value] if value.strip() else []
+
+
+def _sort(argv: list[str]) -> list[Inner]:
+    """The program GNU sort's ``--compress-program`` names (1.3.1): sort execs it to
+    compress temporary files and again, with ``-d``, to read them back."""
+    found, _ = _read_options(argv[1:], "kotST", ("compress-program",), shortest=1)
+    return [
+        item
+        for option, value in found
+        if option == "compress-program"
+        for item in _as_program(value)
+    ]
+
+
+def _split(argv: list[str]) -> list[Inner]:
+    """The command GNU split's ``--filter`` runs for each piece, a line: split hands it to
+    ``$SHELL -c`` (1.3.1)."""
+    found, _ = _read_options(argv[1:], "abClnt", ("filter",), shortest=1)
+    return [value for option, value in found if option == "filter"]
+
+
+def _diff_program(argv: list[str]) -> list[Inner]:
+    """The program sdiff's or diff3's ``--diff-program`` names (1.3.1): each execs it."""
+    letters = "L" if _program(argv[0]).endswith("diff3") else "Iow"
+    found, _ = _read_options(argv[1:], letters, ("diff-program",), shortest=1)
+    return [
+        item for option, value in found if option == "diff-program" for item in _as_program(value)
+    ]
+
+
+def _cpio(argv: list[str]) -> list[Inner]:
+    """The remote shell GNU cpio's ``--rsh-command`` names for a ``host:file`` archive
+    (1.3.1), read as tar's is."""
+    found, _ = _read_options(argv[1:], "CDEFHIMORW", ("rsh-command",), shortest=1)
+    return [
+        item for option, value in found if option == "rsh-command" for item in _as_program(value)
+    ]
+
+
+#: dpkg's options that hand a command to ``sh -c`` (1.3.1): before and after it runs, and
+#: the logger it feeds its status to.
+_DPKG_COMMANDS = ("pre-invoke", "post-invoke", "status-logger")
+
+
+def _dpkg(argv: list[str]) -> list[Inner]:
+    """The commands dpkg's ``--pre-invoke``, ``--post-invoke`` and ``--status-logger`` run,
+    each a line (1.3.1). ``--status`` is dpkg's own action, never ``--status-logger``."""
+    found, _ = _read_options(argv[1:], "", _DPKG_COMMANDS, exact=("status",), shortest=1)
+    return [value for option, value in found if option in _DPKG_COMMANDS]
+
+
+#: apt's settings that hand a command to ``sh -c`` (1.3.1), read as apt reads a key: any
+#: case, and ``KEY::`` (append to the list) or ``KEY::N`` meaning the same list.
+_APT_COMMAND_KEYS = tuple(
+    key.casefold()
+    for key in (
+        *("APT::Update::Pre-Invoke", "APT::Update::Post-Invoke"),
+        *("APT::Update::Post-Invoke-Success", "DPkg::Pre-Invoke", "DPkg::Post-Invoke"),
+        *("DPkg::Post-Invoke-Success", "DPkg::Pre-Install-Pkgs"),
+    )
+)
+
+
+def _apt(argv: list[str]) -> list[Inner]:
+    """What apt-get's, apt's, apt-cache's and aptitude's ``-o`` / ``--option`` settings run
+    (1.3.1). ``-c`` / ``--config-file`` reads a config that can set the same hooks: refused,
+    as man's ``-C`` is."""
+    found, _ = _read_options(argv[1:], "acot", ("option", "config-file"), shortest=1)
+    launched: list[Inner] = []
+    for option, value in found:
+        if option in ("-c", "config-file"):
+            raise _Unanalyzable("it reads an apt config file the policy cannot see")
+        if option in ("-o", "option"):
+            launched += _apt_setting(value)
+    return launched
+
+
+def _apt_setting(setting: str) -> list[Inner]:
+    """What one apt ``KEY=VALUE`` setting runs: a hook's command (a line), the options it
+    passes to dpkg (``DPkg::Options``, read as dpkg's), or a program a key names
+    (``Dir::Bin::*``, ``Acquire::*::Proxy-Auto-Detect``, ``APT::Key::GPGVCommand``). A key
+    that moves where apt reads its config (``Dir``, ``Dir::Etc*``, ``RootDir``) is refused."""
+    key, eq, value = setting.partition("=")
+    if not eq:
+        return []  # apt refuses a setting with no `=`
+    name = key.strip().casefold()
+    while name.endswith("::"):
+        name = name[:-2]
+    parts = name.split("::")
+
+    def within(prefix: str) -> bool:
+        return name == prefix or name.startswith(prefix + "::")
+
+    if any(within(hook) for hook in _APT_COMMAND_KEYS):
+        return [value]
+    if within("dpkg::options"):
+        return _dpkg(["dpkg", value])
+    if (
+        within("dir::bin")
+        or name == "apt::key::gpgvcommand"
+        or (parts[0] == "acquire" and parts[-1] == "proxy-auto-detect")
+    ):
+        return _as_program(value)
+    if name in ("dir", "rootdir") or within("dir::etc") or name.startswith("dir::etc"):
+        raise _Unanalyzable("its -o points apt at a config the policy cannot see")
+    return []
+
+
+def _trace_output(argv: list[str]) -> list[Inner]:
+    """The command an ``strace`` or ``ltrace`` ``-o`` / ``--output`` that starts with ``|``
+    or ``!`` pipes the trace into, a line (1.3.1). They stay in :data:`_SHELL_RUNNERS`."""
+    letters = "aADeFlnopsuwx" if _program(argv[0]) == "ltrace" else "abeEIoOpPsSuUX"
+    found, _ = _read_options(argv[1:], letters, ("output",), shortest=1)
+    return [
+        value[1:]
+        for option, value in found
+        if option in ("-o", "output") and value[:1] in ("|", "!")
+    ]
+
+
 _LAUNCHING_OPTIONS: dict[str, Any] = {
     "rsync": _rsync,
     "openrsync": _rsync,
@@ -2890,6 +3029,14 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
     "gfind": _find,
     "gxargs": lambda argv: _xargs(argv) + _xargs_beside(argv),
     "xargs": lambda argv: _xargs_beside(argv),
+    # (1.3.1) options that start a program (Kiro CLI's CVE-2026-152905 is the class)
+    **dict.fromkeys(("sort", "gsort"), _sort),
+    **dict.fromkeys(("split", "gsplit"), _split),
+    **dict.fromkeys(("sdiff", "gsdiff", "diff3", "gdiff3"), _diff_program),
+    **dict.fromkeys(("cpio", "gcpio"), _cpio),
+    "dpkg": _dpkg,
+    **dict.fromkeys(("apt-get", "apt", "apt-cache", "aptitude"), _apt),
+    **dict.fromkeys(("strace", "ltrace"), _trace_output),
 }
 
 #: su and runuser (1.2.0): the walk keeps them leaves, as before (their words keep the
