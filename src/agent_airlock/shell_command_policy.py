@@ -946,6 +946,14 @@ def _command_words(
     if not lenient:
         _refuse_declared(words)
         _refuse_prompt_setters(words)
+        if words and _program(words[0]) in _SHELL_PREFIX_PROGRAMS:
+            for word in segment[:index]:
+                if _variable(word) == "SHELL":  # (1.3.1) split and gdb run lines in $SHELL
+                    raise _SetsVariable("it sets SHELL")
+        if words and _program(words[0]) in ("make", "gmake"):
+            for word in segment[:index]:  # (1.3.1) make reads the environment as variables
+                if _make_value_runs(word.partition("=")[2]):
+                    raise _Unanalyzable("it hands make a variable that runs a command")
         if words and _SUBSCRIPTED.match(words[0]) and _dangerous_assignment(words[0]):
             raise _SetsVariable(f"it sets {_variable(words[0]).split('[', 1)[0]}")
     if followed is not None:  # (1.3.1) `export PAGER=x` names the program as a prefix does
@@ -954,6 +962,17 @@ def _command_words(
             if eq and value and name.removesuffix("+") in _FOLLOWED_ENV_VARS:
                 followed.append(value)
     return words
+
+
+#: Programs that run a command in ``$SHELL`` (1.3.1): split's ``--filter``, gdb's ``run``.
+_SHELL_PREFIX_PROGRAMS = frozenset({"split", "gsplit", "gdb", "gdb-multiarch"})
+
+
+def _make_value_runs(value: str) -> bool:
+    """Whether a value make reads as a variable runs something when a recipe expands it
+    (1.3.1): a make expansion (``$(``, ``${``) or shell syntax, since a recipe pastes the
+    value into a shell line (``CFLAGS='; cmd;'``)."""
+    return "$(" in value or "${" in value or any(c in value for c in ";|&<>`\n")
 
 
 #: A subscripted assignment (``PS4[0]=x``), which bash reads as one though
@@ -976,7 +995,9 @@ def _refuse_prompt_setters(words: list[str]) -> None:
                 raise _SetsVariable(f"it sets {name}")
     if not rest or _program(rest[0]) == "unset":
         return
-    named = (_reset_variables(words) | _unread_variables(rest)) & _PROMPT_VARIABLES
+    named = (
+        _reset_variables(words) | _unread_variables(rest) | _expansion_assignments(words)
+    ) & _PROMPT_VARIABLES
     nameref = _declaring_program(rest) in _DECLARING_BUILTINS and any(
         w.startswith("-") and "n" in w[1:] for w in rest[1:]
     )
@@ -3089,7 +3110,9 @@ def _apt_setting(setting: str) -> list[Inner]:
         or (parts[0] == "acquire" and parts[-1] == "proxy-auto-detect")
     ):
         return _as_program(value)
-    if name in ("dir", "rootdir", "dpkg::path") or name.startswith("dir::etc"):
+    if name in ("dir", "rootdir", "dpkg::path", "dpkg::chroot-directory") or name.startswith(
+        "dir::etc"
+    ):
         raise _Unanalyzable("its -o moves where apt reads its config or finds dpkg")
     return []
 
@@ -3115,21 +3138,50 @@ def _trace_output(argv: list[str]) -> list[Inner]:
 # ------------------------------------------- shell escapes in trusted tools (1.3.1)
 
 
+#: How many values each sqlite3 option takes (1.3.1).
+_SQLITE_VALUES = (
+    dict.fromkeys(
+        ("cmd", "init", "separator", "newline", "nullvalue", "vfs", "mmap", "maxsize", "escape"), 1
+    )
+    | dict.fromkeys(("lookaside", "pagecache", "heap"), 2)
+    | {"nonce": 1, "screenwidth": 1}
+)
+#: psql's options that take a value, long and short (1.3.1).
+_PSQL_LONG = ("command", "dbname", "file", "field-separator", "host", "log-file", "output")
+_PSQL_LONG += ("port", "pset", "record-separator", "table-attr", "username", "set", "variable")
+#: mysql's options that take a value, as far as they matter for reading -e (1.3.1).
+_MYSQL_LONG = ("execute", "host", "user", "port", "socket", "database", "init-command")
+_MYSQL_LONG += ("default-character-set", "character-sets-dir", "connect-timeout", "tee")
+_MYSQL_LONG += ("defaults-file", "defaults-extra-file", "defaults-group-suffix", "prompt")
+_MYSQL_LONG += ("plugin-dir", "default-auth", "delimiter", "ssl-ca", "ssl-cert", "ssl-key")
+_MYSQL_LONG += ("ssl-mode", "protocol", "bind-address", "max-allowed-packet")
+
+
 def _reads_tool_commands(argv: list[str]) -> bool:
     """Whether a tool whose commands can run a shell reads them from stdin (1.3.1):
     sqlite3 with no SQL argument, psql with no ``-c`` / ``-f`` (or ``-f -``), mysql or
     mariadb with no ``-e``, gdb without ``-batch``."""
     program = _program(argv[0])
     words = argv[1:]
-    if program == "sqlite3":
-        operands = [w for w in words if not w.startswith("-")]
-        return len(operands) <= 1 and not any(w.lstrip("-") == "cmd" for w in words)
+    if program == "sqlite3":  # stdin is read unless SQL follows the database
+        operands: list[str] = []
+        index = 0
+        while index < len(words):
+            name = words[index].lstrip("-") if words[index].startswith("-") else None
+            if name is None:
+                operands.append(words[index])
+            else:
+                index += _SQLITE_VALUES.get(name, 0)
+            index += 1
+        return len(operands) <= 1
     if program == "psql":
-        found, _ = _read_options(words, "cdfhLoPpTUvFR", ("command", "file"), shortest=1)
+        found, _ = _read_options(words, "cdfhLoPpTUvFR", _PSQL_LONG, shortest=1)
         given = [(o, v) for o, v in found if o in ("-c", "command", "-f", "file")]
-        return not given or any(v == "-" for o, v in given if o in ("-f", "file"))
+        return not given or any(
+            v == "-" or _STDIN_FILE.fullmatch(v) for o, v in given if o in ("-f", "file")
+        )
     if program in ("mysql", "mariadb"):
-        found, _ = _read_options([_mysql_long(w) for w in words], "eDhPSu", ("execute",))
+        found, _ = _read_options([_mysql_long(w) for w in words], "eDhPSu", _MYSQL_LONG)
         return not any(o in ("-e", "execute") for o, _ in found)
     if program in ("gdb", "gdb-multiarch"):
         return True  # gdb reads commands from a stdin that is not a terminal, -batch or not
@@ -3159,6 +3211,7 @@ def _gdb(argv: list[str]) -> list[Inner]:
     index = 0
     runs = False
     operands: list[str] = []
+    programs: list[str] = []
     while index < len(args):
         word = args[index]
         if word in ("--args", "-args"):
@@ -3180,20 +3233,39 @@ def _gdb(argv: list[str]) -> list[Inner]:
                 if not _gdb_command_allowed(value):
                     raise _Unanalyzable("it runs a shell command (gdb shell)")
                 runs = runs or value.strip().split(None, 1)[:1] in ([n] for n in _GDB_RUN)
-            elif not eq and name in _GDB_VALUE_OPTIONS:
-                index += 1  # its value, which is no operand
+            else:
+                takes = _gdb_value_option(name)
+                if takes is not None:
+                    if not eq:
+                        index += 1  # its value, which is no operand
+                        value = _value_at(args, index, word)
+                    if takes in ("exec", "se"):
+                        programs.append(value)  # the file gdb runs
         elif word != "--":
             operands.append(word)
         index += 1
-    return [[operands[0]]] if runs and operands else []
+    if not runs:
+        return []
+    return [[program] for program in (*programs, *operands[:1])]
 
 
-#: gdb options whose value is the next word (1.3.1), besides the command options: the
-#: first word left over is the program gdb debugs.
-_GDB_VALUE_OPTIONS = frozenset(
-    {"d", "directory", "cd", "p", "pid", "c", "core", "e", "exec", "s", "symbols", "se"}
-    | {"b", "l", "tty", "i", "interpreter", "init-eval-command"}
-)
+#: gdb's options whose value is the next word (1.3.1), besides the command options, by
+#: their full long name and short letter; getopt_long_only takes a unique prefix of the
+#: long ones (``--sym``). The first word left over is the program gdb debugs.
+_GDB_VALUE_LONG = ("directory", "cd", "pid", "core", "exec", "symbols", "se", "tty")
+_GDB_VALUE_LONG += ("interpreter", "baud")
+_GDB_VALUE_SHORT = {"d": "directory", "p": "pid", "c": "core", "e": "exec", "s": "symbols"}
+_GDB_VALUE_SHORT |= {"b": "baud", "l": "timeout", "i": "interpreter"}
+
+
+def _gdb_value_option(name: str) -> str | None:
+    """The option a gdb word names that takes a value, by its full name, or None."""
+    if name in _GDB_VALUE_SHORT:
+        return _GDB_VALUE_SHORT[name]
+    if name in _GDB_VALUE_LONG:
+        return name
+    matches = [long for long in _GDB_VALUE_LONG if len(name) >= 2 and long.startswith(name)]
+    return matches[0] if matches else None
 
 
 def _gdb_option(name: str) -> str | None:
@@ -3236,7 +3308,7 @@ _GDB_RUN = frozenset({"run", "r", "start", "starti"})
 #: ``set`` settings read as read-only.
 _GDB_SETTINGS = frozenset(
     {"pagination", "confirm", "print", "width", "height", "style", "listsize"}
-    | {"disassembly-flavor", "logging"}
+    | {"disassembly-flavor"}
 )
 
 
@@ -3254,19 +3326,19 @@ def _gdb_command_allowed(command: str, depth: int = 0) -> bool:
     if rest[:1] not in ("", " ", "\t", "/") or (rest[:1] == "/" and name not in _GDB_FORMAT):
         return False
     rest = rest.strip()
+    if name != "echo" and ("(" in rest or "$_" in rest):
+        return False  # an expression, which may call a function (`x/d $_shell("...")`)
+    if name in ("frame", "f") and rest.split(None, 1)[:1] == ["apply"]:
+        return False  # `frame apply all -q shell ...` runs any command
     if name in _GDB_READ_ONLY:
-        return name != "info" or "(" not in rest
+        return True
     if name in _GDB_EXPRESSIONS:
         return "(" not in rest and " if" not in f" {rest}"
     if name in _GDB_RUN:
         return not rest
     if name == "set":
         setting = rest.split(None, 1)[0] if rest else ""
-        return (
-            setting in _GDB_SETTINGS
-            and "(" not in rest
-            and not (setting == "logging" and "file" in rest)
-        )
+        return setting in _GDB_SETTINGS
     if name == "thread":
         applied = re.match(r"apply\s+(?:all|[0-9\s-]+)\s+(?:-\S+\s+)*(?:--\s+)?(.+)", rest)
         return applied is not None and _gdb_command_allowed(applied.group(1), depth + 1)
@@ -3283,7 +3355,7 @@ def _psql(argv: list[str]) -> list[Inner]:
     """Refuse a psql ``-c`` / ``--command`` that runs a shell command (``\\!``, a ``\\o`` /
     ``\\g`` / ``\\w`` into a pipe, ``COPY ... PROGRAM``), 1.3.1. An ``-o`` / ``--output``
     that starts with ``|`` pipes psql's output into a command, a line. ``-f`` stays."""
-    found, _ = _read_options(argv[1:], "cdfhLoPpTUvFR", ("command", "output"), shortest=1)
+    found, _ = _read_options(argv[1:], "cdfhLoPpTUvFR", _PSQL_LONG, shortest=1)
     launched: list[Inner] = []
     for option, value in found:
         if option in ("-c", "command"):
@@ -3300,19 +3372,22 @@ def _psql(argv: list[str]) -> list[Inner]:
 #: A statement's end, where mysql reads a client command's word (``;``, ``\\g``, ``\\G``, a
 #: newline), and a comment it skips before one.
 _MYSQL_STATEMENT_END = re.compile(r";|\\[gG]|\n")
-_MYSQL_COMMENT = re.compile(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|--[^\n]*|#[^\n]*")
 _MYSQL_SHELL = re.compile(r"\\!|^system\b", re.IGNORECASE)
 _MYSQL_PAGER = re.compile(r"\\P|^pager\b", re.IGNORECASE)
 _MYSQL_SOURCE = re.compile(r"\\\.|^source\b", re.IGNORECASE)
 
 
 def _mysql_statements(text: str) -> None:
-    """Refuse a mysql client command in ``text`` (1.3.1): a backslash command anywhere, a
-    word command (``system``, ``pager``, ``source``) where mysql reads one, at a statement's
-    start after a comment, and ``delimiter``, which would move those starts."""
-    if "\\!" in text or "\\P" in text or "\\." in text:
+    """Refuse a mysql client command in ``text`` (1.3.1): a backslash command that runs,
+    pages, reads a file or moves the delimiter (``\\!``, ``\\P``, ``\\.``, ``\\d``)
+    anywhere, a word command (``system``, ``pager``, ``source``, ``delimiter``) at a
+    statement's start after a comment, and ``LOAD DATA LOCAL INFILE``, which reads a file
+    here. Comments are read as mysql reads them, outside string literals."""
+    if any(command in text for command in ("\\!", "\\P", "\\.", "\\d")):
         raise _Unanalyzable("it runs a shell command (mysql system)")
-    for statement in _MYSQL_STATEMENT_END.split(_MYSQL_COMMENT.sub(" ", text)):
+    if re.search(r"\blocal\s+infile\b", text, re.IGNORECASE):
+        raise _Unanalyzable("it reads a local file (mysql load data local)")
+    for statement in _MYSQL_STATEMENT_END.split(_without_mysql_comments(text)):
         head = statement.lstrip()
         if _MYSQL_SHELL.match(head):
             raise _Unanalyzable("it runs a shell command (mysql system)")
@@ -3324,13 +3399,52 @@ def _mysql_statements(text: str) -> None:
             raise _Unanalyzable("it changes mysql's delimiter")
 
 
+def _without_mysql_comments(text: str) -> str:
+    """``text`` with its comments (``/* */``, ``-- ``, ``#``) replaced by a space, read in
+    one pass that skips string literals, as mysql's client does; an unclosed comment runs
+    to the end (1.3.1, linear: a regex was quadratic on unclosed ``/*``)."""
+    out: list[str] = []
+    index, quote = 0, ""
+    while index < len(text):
+        char = text[index]
+        if quote:
+            out.append(char)
+            if char == "\\" and index + 1 < len(text):
+                out.append(text[index + 1])
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+            out.append(char)
+        elif text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            index = len(text) if end < 0 else end + 1
+            out.append(" ")
+        elif char == "#" or text.startswith("-- ", index):
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end - 1
+            out.append(" ")
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
 def _mysql_long(word: str) -> str:
-    """A long option as mysql's my_getopt reads it: ``--loose-NAME`` is ``--NAME``, and
-    MariaDB reads ``_`` as ``-`` (1.3.1)."""
+    """A long option as mysql's my_getopt reads it: ``--loose-``, ``--skip-``,
+    ``--enable-``, ``--disable-`` and ``--maximum-`` in front of its name, as many times as
+    given, and MariaDB's ``_`` for ``-`` (1.3.1)."""
     if not word.startswith("--"):
         return word
     name, eq, value = word[2:].partition("=")
-    name = name.replace("_", "-").removeprefix("loose-")
+    name = name.replace("_", "-")
+    stripped = True
+    while stripped:
+        stripped = False
+        for prefix in ("loose-", "skip-", "enable-", "disable-", "maximum-"):
+            if name.startswith(prefix) and len(name) > len(prefix):
+                name, stripped = name[len(prefix) :], True
     return f"--{name}{eq}{value}"
 
 
@@ -3342,8 +3456,7 @@ def _mysql(argv: list[str]) -> list[Inner]:
     found, _ = _read_options(
         [_mysql_long(word) for word in argv[1:]],
         "eDhPSu",
-        ("execute", "defaults-file", "defaults-extra-file", "plugin-dir", "default-auth")
-        + ("delimiter",),
+        _MYSQL_LONG,
         optional="p",
         optional_names=("pager",),
         shortest=1,
@@ -3367,10 +3480,12 @@ def _mysql(argv: list[str]) -> list[Inner]:
 #: sqlite3 dot-commands that run a shell command, load code or read commands from a file
 #: (1.3.1), with the shortest prefix the shell takes for each.
 _SQLITE_SHELL_COMMANDS = (("shell", 2), ("system", 2), ("load", 2), ("read", 2))
+_SQLITE_SHELL_COMMANDS += (("archive", 2),)
 #: sqlite3 shell functions that run an editor, load code, or read or write a file, in any
 #: spelling SQL takes for a name (quoted, bracketed, before a comment).
 _SQLITE_FUNCTIONS = re.compile(
-    r"(?<![A-Za-z0-9_$])[\"'`\[]?(?:edit|load_extension|readfile|writefile|fts3_tokenizer)\b",
+    r"(?<![A-Za-z0-9_$])[\"'`\[]?(?:edit|load_extension|readfile|writefile|fts3_tokenizer"
+    r"|fsdir|lsdir|zipfile|sqlar_compress|sqlar_uncompress)\b",
     re.IGNORECASE,
 )
 #: Its dot-commands whose argument may name a pipe to a command.
@@ -3389,6 +3504,8 @@ def _sqlite3(argv: list[str]) -> list[Inner]:
         name = word.lstrip("-") if word.startswith("-") and len(word) > 1 else ""
         if name == "init":
             raise _Unanalyzable("it runs sqlite3 commands from a file (-init)")
+        if name in ("A", "archive"):
+            raise _Unanalyzable("it runs sqlite3's archive mode (-A)")
         if name == "cmd":
             index += 1
             _sqlite_text(_value_at(args, index, word))
@@ -3408,6 +3525,8 @@ def _sqlite_text(text: str) -> None:
             continue
         # sqlite3 skips spaces after the `.` and unquotes the command's name
         words = stripped[1:].lstrip().split(None, 1)
+        if words and "\\" in words[0]:
+            raise _Unanalyzable("its sqlite3 dot-command name holds an escape")
         command = "".join(c for c in words[0] if c not in "'\"`").casefold() if words else ""
         rest = words[1].lstrip() if len(words) > 1 else ""
         if any(
@@ -3493,7 +3612,7 @@ def _make(argv: list[str]) -> list[Inner]:
             continue
         if _MAKE_SHELL.match(word):
             raise _Unanalyzable("it sets make's SHELL")
-        if name.endswith("!") or "$" in name or "$(" in value or "${" in value:
+        if name.endswith("!") or "$" in name or _make_value_runs(value):
             raise _Unanalyzable("it runs a shell command (make $(shell ...))")
         flags = _MAKE_FLAGS.match(word)
         if flags is not None and _make_flags_add_rules(flags.group(2)):
@@ -4046,16 +4165,13 @@ def _normalized(argv: list[str]) -> tuple[list[str], _Found]:
     if reader is None:
         return argv, _Found()
     result = reader(argv)
-    found = result if isinstance(result, _Found) else _Found(list(result))
-    if program in _READ_AS_BEFORE:  # (1.3.1) `sort --compress-program=sqlite3` feeds it
-        for item in found.launched:
-            _refuse_stdin_tool(item, program)
-    return argv, found
+    return argv, result if isinstance(result, _Found) else _Found(list(result))
 
 
 def _refuse_stdin_tool(item: Inner, program: str) -> None:
-    """Refuse a command an option starts that reads its commands from the data the outer
-    program feeds it (1.3.1): sort, split and the rest hand it their input on stdin."""
+    """Refuse a command an option or a pager variable starts that reads its commands from
+    the data the outer program feeds it (1.3.1): sort, split, tar and the rest hand it
+    their input on stdin, and a pager reads the program's output."""
     try:
         argvs = _Walk.of(item).everything if isinstance(item, str) else [item]
     except (_Unanalyzable, ValueError, TypeError, RecursionError):
@@ -6790,6 +6906,16 @@ class _Walk:
             # (1.3.1) the readers added in 1.3.1 leave their command's words read as before,
             # so a glob after `sort --compress-program` is still read as the files it names
             walked_beside = program in _WALKED_BESIDE or other_shell or program in _READ_AS_BEFORE
+            if not (program in _WALKED_BESIDE or other_shell):
+                # (1.3.1) a command an option or a PAGER= starts reads what the program
+                # feeds it: `sort --compress-program=sqlite3`, `PAGER=sqlite3 git log`
+                for item in launched:
+                    _refuse_stdin_tool(item, program)
+            if program in ("make", "gmake") and any(
+                _make_value_runs(value) for given in self.values.values() for value in given
+            ):
+                # (1.3.1) make reads the environment as variables: `export CFLAGS='$(...)'`
+                raise _Unanalyzable("it runs make with a variable that runs a command")
             self.lines.append(
                 frozenset()
                 if walked_beside

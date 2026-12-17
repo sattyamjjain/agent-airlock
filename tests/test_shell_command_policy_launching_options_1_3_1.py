@@ -422,3 +422,96 @@ class TestTheFirstBypassReview:
     )
     def test_a_word_inside_a_statement_is_no_command(self, line: str) -> None:
         assert TRUSTED.decide(line).verdict == "allow", line
+
+
+class TestTheSecondReview:
+    """Round 2 of the two reviews of this change (on 6165da06)."""
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # gdb: an expression calls a function wherever a command evaluates one
+            "gdb -batch -ex 'x/d $_shell(\"rm -rf /tmp/x\")'",
+            "gdb -batch -ex 'quit $_shell(\"id\")'",
+            "gdb -batch -ex 'list *$_shell(\"id\")'",
+            "gdb -batch -ex 'frame $_shell(\"id\")'",
+            "gdb -batch -ex 'thread apply all x/d $_shell(\"id\")'",
+            "gdb -p 1 -ex 'x/s system(\"id\")'",
+            "gdb -p 1 -ex 'frame apply all -q shell id'",
+            "gdb -batch -ex 'set logging enabled on'",
+            "SHELL=/tmp/evil gdb -batch -ex run ls",
+            # make reads the environment, and a recipe pastes a value into a shell line
+            "X='$(shell id)' make 'Y:=$X'",
+            "CFLAGS='$(shell id)' make t.o",
+            "export CFLAGS='$(shell id)'; make t.o",
+            "CC='rm -rf /tmp/x;' make t.o",
+            "make CC=true CFLAGS='; echo X >&2;' t.o",
+            "make 'COMPILE.c=rm -rf /tmp/x;' t.o",
+            # sqlite3: an escape in a quoted name, the file functions, archive mode
+            "sqlite3 :memory: '.\"\\163hell\" id'",
+            "sqlite3 db \"select data from fsdir('.env')\"",
+            "sqlite3 -A -x db.sqlar",
+            # stdin is still read: option values are no SQL, and /dev/stdin is stdin
+            "echo '.shell id' | sqlite3 -cmd 'select 1' :memory:",
+            "echo '.shell id' | sqlite3 -separator , :memory:",
+            "echo '\\! id' | psql -f /dev/stdin",
+            "echo '\\! id' | psql --file=/dev/fd/0",
+            "echo '\\! id' | psql --host -c localhost",
+            "echo 'system id' | mysql --host -e x",
+            # mysql: comments inside strings, \\d, stacked prefixes, local infile
+            "mysql -e \"select '#'; system id;\"",
+            "mysql -e \"select '/*'; system id; select '*/'\"",
+            "mysql -e '\\d //'",
+            "mysql --loose-loose-execute='system id'",
+            "mysql --skip-loose-execute='system id'",
+            "mysql -e \"load data local infile '.env' into table t\"",
+            # a prompt string set by an expansion
+            "unset PS4; : ${PS4:='$(id)'}; set -x; ls",
+            # a stdin tool a pager or another option starts
+            "tar --to-command=sqlite3 -xf a.tar",
+            "man -P sqlite3 ls",
+            "PAGER=sqlite3 man ls",
+            # apt runs dpkg inside a directory it names
+            "apt-get -o DPkg::Chroot-Directory=/tmp/x install foo",
+        ],
+    )
+    def test_it_is_denied(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "deny", line
+        assert TRUSTED.decide(line).verdict == "deny", line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "gdb -batch -ex run -e /tmp/evil",
+            "gdb -batch -ex run --exec=/tmp/evil",
+            "gdb -batch -ex run -se /tmp/evil",
+            "gdb -batch -ex run --sym /bin/ls /tmp/evil",
+        ],
+    )
+    def test_the_program_gdb_runs_is_judged(self, line: str) -> None:
+        decision = TRUSTED.decide(line)
+        assert (decision.verdict, decision.program) == ("ask", "/tmp/evil"), line
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "gdb -batch -ex 'x/10x $sp' ./a.out",
+            "gdb -batch -ex 'echo hi(there)' ./a.out",
+            "make CFLAGS=-O2 all",
+            "CFLAGS='-O2 -g' make all",
+            "mysql -e \"select '#x', 1 -- c\"",
+            "mysql -e 'select source from t'",
+            "echo x | sqlite3 db 'select 1'",
+            "psql -c 'select 1' < /dev/null",
+            "PAGER=cat man ls",
+        ],
+    )
+    def test_it_is_still_allowed(self, line: str) -> None:
+        assert ALLOW.decide(line).verdict == "allow", line
+
+    def test_unclosed_mysql_comments_stay_fast(self) -> None:
+        import time
+
+        start = time.perf_counter()
+        ALLOW.decide("mysql -e '" + "/*a" * 20000 + "'")
+        assert time.perf_counter() - start < 3.0
