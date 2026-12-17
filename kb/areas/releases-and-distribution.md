@@ -132,6 +132,12 @@ cosign.
 - crates.io and nuget.org use trusted publishing; a nuget.org policy lapses if unused for
   7 days. Maven Central has no trusted publishing, so it uses a user token and a GPG signing
   key by design.
+- The Java job waits for Central to report the deployment published, up to two hours
+  (`waitMaxTime` in `clients/java/pom.xml`). 1.3.1 took 50 minutes, past the plugin's
+  30-minute default, and the run went red although Central published it. A red Java run is
+  not a failed upload until repo1 shows no pom: check
+  `repo1.maven.org/maven2/io/github/sattyamjjain/agent-airlock-client/<version>/` first,
+  because a re-run of a version Central already has is refused.
 - Go has no publish workflow: the `clients/go/vX.Y.Z` tag is the release, and the module
   proxy lists a version once someone requests it.
 

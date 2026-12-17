@@ -186,6 +186,11 @@
               <publishingServerId>central</publishingServerId>
               <autoPublish>true</autoPublish>
               <waitUntil>published</waitUntil>
+              <!-- Central took 50 minutes to publish 1.3.1, past the plugin's 1800 s default,
+                   and the run went red after the upload had gone through: wait two hours,
+                   asking every 30 s (the default is 5). -->
+              <waitMaxTime>7200</waitMaxTime>
+              <waitPollingInterval>30</waitPollingInterval>
             </configuration>
           </plugin>
         </plugins>
