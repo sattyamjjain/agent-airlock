@@ -320,6 +320,17 @@ _FOLLOWED_ENV_VARS = frozenset(
     # systemctl, journalctl and the rest of systemd page and edit through these (1.3.1)
     | {"SYSTEMD_PAGER", "SYSTEMD_EDITOR"}
 )
+#: Prompt strings bash and zsh expand each time they print them: ``PS0`` before a command
+#: runs, ``PS4`` before each command ``set -x`` traces, the rest at each prompt (1.3.1).
+#: One that holds a command substitution runs it then (Bashkit's CVE-2026-154171 lists
+#: prompt expansion among the places a command hides), so it counts as dangerous.
+_PROMPT_VARIABLES = frozenset(
+    {"PS0", "PS1", "PS2", "PS3", "PS4"}
+    | {"PROMPT", "PROMPT2", "PROMPT3", "PROMPT4", "RPROMPT", "RPROMPT2", "RPS1", "RPS2"}
+    | {"SPROMPT"}
+)
+#: What makes a prompt string run something.
+_EXPANDS = ("$(", "`", "${")
 
 
 #: Shell builtins that set or export a variable for the commands that follow (0.18.3): each
@@ -331,7 +342,9 @@ _DECLARING_BUILTINS = frozenset({"export", "declare", "typeset", "local", "reado
 
 def _dangerous_assignment(token: str) -> bool:
     """Whether ``NAME=value``, ``NAME+=value`` or a bare ``NAME`` sets a variable that
-    changes which program runs or how it loads."""
+    changes which program runs or how it loads. Since 1.3.1 a prompt string
+    (:data:`_PROMPT_VARIABLES`) whose value holds a command substitution or a ``${``
+    counts."""
     name, _, value = token.partition("=")
     name = name.removesuffix("+")
     return (
@@ -339,6 +352,7 @@ def _dangerous_assignment(token: str) -> bool:
         or name in _LAUNCH_ENV_VARS
         or name.startswith("GIT_")
         or name == "IFS"
+        or (name in _PROMPT_VARIABLES and any(mark in value for mark in _EXPANDS))
     )
 
 

@@ -47,6 +47,9 @@ WHY = [
     "apt-get update -o APT::Update::Pre-Invoke::='rm -rf /tmp/x'",
     "strace -o '|rm -rf /tmp/x' ls",
     "SYSTEMD_PAGER='rm -rf /tmp/x' systemctl status",
+    "PS4='$(rm -rf /tmp/x)' bash -x -c ls",
+    "PS4='$(rm -rf /tmp/x)'; set -x; ls",
+    "export PS4='$(rm -rf /tmp/x)'; set -x; ls",
 ]
 
 
@@ -94,6 +97,9 @@ class TestEveryForm:
             "strace -f --output='!rm -rf /tmp/x' ls",
             "ltrace -o '|rm -rf /tmp/x' ls",
             "SYSTEMD_EDITOR='rm -rf /tmp/x' systemctl edit x",
+            "declare -x PS4='$(rm -rf /tmp/x)'; set -x; ls",
+            "export PS1='`rm -rf /tmp/x`'; ls",
+            "PS0='${X:-$(rm -rf /tmp/x)}'; ls",
         ],
     )
     def test_it_is_denied(self, line: str) -> None:
@@ -176,3 +182,4 @@ class TestUnchanged:
         allowed, since the preset's allow rules admit ``ls``."""
         for line in WHY:
             assert ASK.decide(line).verdict in ("ask", "deny"), line
+        assert ASK.decide("PS4='$(rm -rf /tmp/x)' bash -x -c ls").verdict == "deny"
