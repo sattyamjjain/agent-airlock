@@ -15,13 +15,13 @@ and the traps.
 
 ## Who may do what
 
-- **Sattyam decides merges, tags, releases and repository settings.** Since 2026-12-06 he
-  has given a standing approval for the completeness program: Claude does not stop to wait
-  for his yes on a merge, tag, release or settings change in that program
-  ([why](../decisions/2026-12-06-standing-approval-completeness-program.md)). It ends when
-  1.0 ships ([why](../decisions/2026-12-12-standing-approval-ends-at-1-0.md)). Outside it,
-  his "merge" covers only the PRs open and named at that moment, and tags and publishing
-  need their own yes ([why](../decisions/2026-10-28-merge-words-cover-only-open-prs.md)).
+- **Sattyam decides merges, tags, releases and repository settings, and has given a standing
+  approval for all of them**: Claude does not stop to wait for his yes on a merge, tag,
+  release, packaging move or settings change, and reports what it did
+  ([why](../decisions/2026-12-17-standing-approval-renewed.md)). His accounts and
+  credentials, his benchmark quota and text posted under his name outside the repository
+  stay his. The approval of 2026-12-06 covered only the completeness program and ended at
+  1.0 ([why](../decisions/2026-12-12-standing-approval-ends-at-1-0.md)).
   "Merge all open PRs" covers agent-airlock and the Homebrew tap, not PRs he opened in other
   people's repositories ([why](../decisions/2026-12-12-merge-all-covers-the-tap-repo.md)).
 - A patch may add a refusal only where the path already failed closed; 0.19.3's launch
