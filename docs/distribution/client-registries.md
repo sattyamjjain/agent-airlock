@@ -90,6 +90,8 @@ so the job reads four repository secrets. Central
 POM metadata (name, description, url, licenses, developers, scm) and a GPG signature on every
 file, whose public key is on a keyserver. The pom's `release` profile adds the jars and the
 signatures (Bouncy Castle, reading the key from `MAVEN_GPG_KEY`, so the runner needs no `gpg`).
+The job uploads with `autoPublish` and waits for Central to report the version published,
+asking every 30 seconds for up to two hours (`waitMaxTime` 7200).
 
 1. Sign in at [central.sonatype.com](https://central.sonatype.com) with **Sign in with
    GitHub**, as `sattyamjjain`. That

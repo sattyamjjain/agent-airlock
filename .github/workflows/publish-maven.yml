@@ -63,7 +63,9 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The Central plugin waits up to two hours for the deployment to publish
+    # (waitMaxTime in clients/java/pom.xml); the build and signing take a few minutes.
+    timeout-minutes: 140
     permissions:
       contents: read
     defaults:
