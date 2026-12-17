@@ -516,11 +516,22 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `--status-logger`, apt's `-o` keys (`_apt_setting`: hooks, `DPkg::Options` read as
      dpkg's, `Dir::Bin::*`; `-c` and a `Dir` / `Dir::Etc` / `RootDir` key refused),
      `strace` / `ltrace -o '|cmd'`, `psql -o '|cmd'`, `mysql --pager`, `rpm --pipe`, and the
-     refusing readers `_gdb`, `_psql`, `_mysql`, `_sqlite3`, `_rpm`, `_make` (shell escapes,
-     command files, `--eval`, `SHELL=`; a `$` expansion in a value they read whole,
-     `_unreadable`). A program value (`_as_program`) is judged as its argv and as a line, so
-     `'rm -rf /tmp/x'` meets the rm rule; the new readers read one-letter long-option
-     prefixes (`_long_option(shortest=1)`, the old readers keep 2). A
+     refusing readers `_gdb` (an allowlist, `_gdb_command_allowed`: gdb has too many ways
+     to start a shell to list them; the program `run` starts is followed), `_psql`,
+     `_mysql` (`_mysql_long` reads `--loose-` and `_`; `_mysql_statements` finds client
+     commands at any statement start), `_sqlite3` (dot-commands read as sqlite3 tokenises
+     them; `_SQLITE_FUNCTIONS`), `_rpm` (macro code in any option), `_make` (follows
+     `_MAKE_PROGRAMS` such as `CC=`; refuses `$(`, `!=`, `-f -`); a `$` expansion in a value
+     they read whole is refused (`_unreadable`, not for gdb). A program value
+     (`_as_program`) is judged as its argv and as a line, so `'rm -rf /tmp/x'` meets the rm
+     rule; the new readers read one-letter long-option prefixes (`_long_option(shortest=1)`,
+     the old readers keep 2). Their programs are in `_READ_AS_BEFORE`: their lines stay out
+     of `_Walk.lines`, so the command's own words are still read-checked (round 1 of the
+     reviews found a glob after `sort --compress-program` dropping a 1.3.0 refusal), and a
+     command they start that reads its commands from stdin is refused (`_refuse_stdin_tool`,
+     `_reads_tool_commands`; the same test refuses sqlite3, psql, mysql and gdb on a fed line
+     in `_su_commands`). `_command_words` also refuses prompt setters
+     (`_refuse_prompt_setters`, `_SUBSCRIPTED`) and follows an `export` of a pager. A
      `_FOLLOWED_ENV_VARS` assignment (`PAGER=`, `EDITOR=`, 1.3.1 `SYSTEMD_PAGER=`) is
      followed to its program, and `_dangerous_assignment` counts a `_PROMPT_VARIABLES` value
      holding `$(`, a backtick or `${`, and a make flags variable carrying `--eval` (so

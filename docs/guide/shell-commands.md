@@ -122,12 +122,19 @@ can set those hooks, so it is refused.
 
 Beside those, 1.3.1 follows `dpkg --status-logger`, apt's `DPkg::Options` (read as dpkg's
 own options), `Dir::Bin::*`, `Acquire::*::Proxy-Auto-Detect` and `APT::Key::GPGVCommand`
-keys, `psql -o '|cmd'`, `mysql --pager` and `rpm --pipe`, and refuses an apt `-o` that
-moves where apt reads its config (`Dir`, `Dir::Etc*`, `RootDir`). A program an option
-names is judged by its own rules, as `rsync -e` is: `diff3 --diff-program=/tmp/evil` is
-asked about, or allowed under `default="allow"`, unless a rule names `/tmp/evil`. A
-`split --filter` that writes to `$FILE` (`'gzip > $FILE.gz'`) is held like any `$`
-redirection target.
+keys, `psql -o '|cmd'`, `mysql --pager`, `rpm --pipe`, make's program variables (`CC=`,
+`CXX=`, `LD=` and the rest its built-in rules run), the program gdb's `run` starts, and an
+`export` of a pager variable. It refuses an apt `-o` that moves where apt reads its config
+or finds dpkg (`Dir`, `Dir::Etc*`, `RootDir`, `DPkg::Path`), `strace -E` with a dangerous
+variable, and a command an option starts that reads its commands from the data the
+program feeds it (`sort --compress-program=sqlite3`). The words after these options are
+still read for the files they name, as in 1.3.0, so a glob there that names a protected
+file is refused. A program an option names is judged by its own rules, as `rsync -e` is:
+`diff3 --diff-program=/tmp/evil` is asked about, or allowed under `default="allow"`,
+unless a rule names `/tmp/evil`. A `split --filter` that writes to `$FILE`
+(`'gzip > $FILE.gz'`) is held like any `$` redirection target. Not read: the shell
+`split --filter` runs in, which a `SHELL=` prefix picks, and a program strace or ltrace
+traces.
 
 The rows after those are 0.10.40's. A git subcommand's own options can name a program:
 codebase-memory-mcp put model text into git's options
@@ -169,18 +176,32 @@ their scripts or options in the same way, and are read for them:
 - gdb, psql, mysql, sqlite3, rpm and make (1.3.1): gdb's `shell` command and a command
   file, the shell escapes of psql, mysql and sqlite3 (`.shell`, `.system`), an
   `rpm --eval` with `%(`, and `make --eval` or a `SHELL=` argument are refused. A plain
-  query, `rpm --eval '%{_arch}'` and `make -f FILE` are read as before. With them go gdb's
-  `pipe`, `python`, `guile` and `source` commands, psql's `\o` / `\g` / `\w` into a pipe
-  and `COPY ... PROGRAM`, mysql's `pager` and `source` and its `--defaults-file`,
-  sqlite3's `.load`, a `.output` / `.read` / `.import` from a pipe, `edit()` and `-init`,
-  rpm's `%{lua:...}` (in `--eval` or `--define`) and `--macros` / `--rcfile` / `--load`,
-  and a `MAKEFLAGS` that carries `--eval`. A value with a shell expansion (`"$Q"`) there
-  is refused, since the policy cannot read it;
+  query, `rpm --eval '%{_arch}'` and `make -f FILE` are read as before. gdb's `-ex`,
+  `-iex` and `-eiex` pass only read-only commands (`bt`, `info`, `x`, `print` with no
+  call, `frame`, `list`, `thread apply ... bt`, `run` with no arguments, a few `set`
+  settings); any other is refused, since gdb has many ways to start a shell. With them go
+  psql's `\o` / `\g` / `\w` into a pipe (quoted or through a `:` variable) and
+  `COPY ... PROGRAM` (best effort: dynamic SQL can still build one), mysql's `pager`,
+  `source`, `delimiter`, `--defaults-file`, `--plugin-dir` and `--default-auth` (its
+  `--loose-` and `_` spellings included), sqlite3's `.load`, `.read`, a `.output` /
+  `.import` from a pipe, `edit()`, `load_extension()`, `readfile()`, `writefile()` and
+  `-init`, rpm's `%{lua:...}`, `%{expand:...}`, `%{load:...}`, `%define` and `%%` in any
+  option and `--macros` / `--rcfile` / `--load` (rpmquery, rpmspec, rpmbuild, rpmkeys and
+  rpmsign too), and make's `$(shell ...)` in a command-line variable, `!=`, `-f -` and a
+  `MAKEFLAGS` that carries `--eval` or a definition. `APT_CONFIG`, `PSQLRC`, `MYSQL_HOME`,
+  `LIBMYSQL_PLUGIN_DIR`, `LIBMYSQL_PLUGINS`, `MAKEFILES` and `RPM_CONFIGDIR` are refused
+  in front of a command, as `TAR_OPTIONS` is. sqlite3, psql, mysql and gdb are refused on
+  a line that pipes or redirects into them when they would read their commands from it
+  (`echo '.shell id' | sqlite3`). A value with a shell expansion (`"$Q"`, `"$1"`) there is
+  refused, since the policy cannot read it; gdb's own `$sp` is no shell text;
 - A prompt string that holds a command substitution (`PS4='$(...)'`, also `PS0` to
   `PS3`) is refused like `PROMPT_COMMAND=`: bash runs it each time it prints the prompt,
   and `set -x` prints `PS4` before every command (Bashkit's CVE-2026-154171 lists
-  prompt expansion among the places a command can hide). zsh's `PROMPT`, `RPROMPT` and
-  `SPROMPT` family is read the same way.
+  prompt expansion among the places a command can hide). Any `$` expansion counts
+  (`$X`, `$[...]`), read after the octal escapes bash decodes (`\044(`); `\$` and colour
+  escapes such as `\033[32m` do not. So does setting one through `read`, `printf -v`,
+  `mapfile`, a nameref, a `for` loop over an expansion, a subscript or an array. zsh's
+  `PROMPT`, `RPROMPT` and `SPROMPT` family is read the same way.
 
 `git diff` with no `--no-ext-diff` still runs a `diff.external` program set in config; it
 stays allowed, or every `git diff` would be refused. `--ext-diff` is refused.
