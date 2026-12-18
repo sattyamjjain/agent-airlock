@@ -52,9 +52,13 @@ MEASURED = [
     "tee sub/.git/config < evil.cfg",
     "install -m 644 evil.cfg sub/.git/config",
     "dd if=evil.cfg of=sub/.git/config",
+    "cp evil.cfg .git/modules/sub/config",
     "sed -i 's/bare = false/fsmonitor = rm -rf \\/tmp\\/x/' sub/.git/config",
     "cp -r payload/dotgit sub/.git",
     "mv payload sub/.git",
+    "echo '[core]' >> .git/modules/sub/config",
+    "printf 'gitdir: ../meta\\n' > sub/.git",
+    "echo 'gitdir: /tmp/meta' > .git",
 ]
 TRUSTED_LINES = [
     "cp x ~/.bashrc",
@@ -226,7 +230,9 @@ class TestDirectories:
         [
             "cp -r evil/.git sub/",  # writes sub/.git
             "mv evil/.git sub",
+            "cp --parents a/b/.git sub/",
             "rsync -aR a/.git sub/",
+            "cp -t sub evil/.git",
         ],
     )
     def test_a_sources_name_inside_the_destination_is_read(self, command: str) -> None:
@@ -325,6 +331,32 @@ class TestRedirectAllow:
         _refused(policy(".claude/commands/*"), "unzip p.zip -d .claude")
 
 
+class TestTheGitMetadataGlobs:
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo '[core]' >> .git/modules/sub/config",
+            "printf 'gitdir: ../meta\\n' > sub/.git",
+            "cp x .git/config.worktree",
+            "echo x > sub/.git/modules/m/hooks/pre-commit",
+            "echo x > .GIT/Config.Worktree",  # whatever the case, as every default glob
+        ],
+    )
+    def test_it_is_denied(self, command: str) -> None:
+        for policy in (ALLOW, CUSTOM):
+            _refused(policy, command)
+
+    @pytest.mark.parametrize("command", ["cat .git", "git rev-parse --git-dir", "ls .git"])
+    def test_reading_it_is_left_to_the_rules(self, command: str) -> None:
+        assert ALLOW.decide(command).verdict == "allow"
+
+    def test_the_preset_lists_them(self) -> None:
+        deny = shell_command_defaults()["shell_policy"].redirect_deny
+        for glob in (".git", "*/.git", ".git/modules/*/config", "*/.git/modules/*/hooks/*"):
+            assert glob in deny
+        assert "*/.git/config.worktree" in deny
+
+
 class TestWhatTheReviewsFound:
     """Lines two independent reviews of the first draft found written unread, each checked
     against the option readings on the box (GNU coreutils, openrsync, BSD install, bsdtar)."""
@@ -379,6 +411,13 @@ class TestWhatTheReviewsFound:
             "bsdunzip p.zip -d .git",
             "link x .git/hooks/pre-commit",
             "ditto src .git/hooks",
+            # git metadata the first draft did not list
+            "cp x .git/commondir",
+            "cp evil.cfg .git/worktrees/w/config.worktree",
+            "cp x .git/modules/sub/config.worktree",
+            "mv payload .git/modules/sub",
+            "cp x /opt/homebrew/etc/gitconfig",
+            "cp x /home/linuxbrew/.linuxbrew/etc/gitconfig",
         ],
     )
     def test_it_is_denied_as_a_write(self, command: str) -> None:

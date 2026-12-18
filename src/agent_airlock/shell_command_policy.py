@@ -93,6 +93,13 @@ writes. A target or source given through a ``$`` value is held, as a ``$`` redir
 relative target, a redirection's too, is also read under each directory the line changes to.
 Other writers (``curl -o``, ``sort -o``, ``perl -i``) are judged by their rules.
 
+Since 1.3.2 ``redirect_deny`` also holds the git metadata a nested repository runs from: a
+``.git`` file (its ``gitdir:`` line sends git elsewhere), ``commondir`` and
+``config.worktree``, a submodule's or linked worktree's config and hooks under
+``.git/modules/`` and ``.git/worktrees/``, and the system ``gitconfig`` of a Homebrew,
+Linuxbrew, MacPorts or conda git (Agentica's CVE-2026-154724: the host's ``git status`` runs
+a planted ``core.fsmonitor``).
+
 Since 0.11.0 ``quantum_vulnerable="ask"`` or ``"deny"`` reads the commands that generate a
 classical (Shor-breakable) key or narrow ssh's key exchange: ``ssh-keygen`` generating a key
 of any type but ``mldsa44-ed25519`` (its default is ed25519), ``-A`` and ``-M generate``;
@@ -1316,6 +1323,33 @@ def _anywhere(pattern: str) -> tuple[str, ...]:
     return (pattern, f"*/{pattern}")
 
 
+#: git metadata a redirection or a writer may not write (1.3.2): a ``.git`` file (its
+#: ``gitdir:`` line sends git to another directory), a ``commondir`` file (the repository's
+#: or a linked worktree's: it names the directory git reads the config from), a submodule's
+#: config and hooks, and the per-worktree config (the repository's, a linked worktree's or
+#: a submodule's). Each can set ``core.fsmonitor`` or a hook git runs on ``git status``
+#: (Agentica's CVE-2026-154724: a nested repository planted with ``core.fsmonitor`` set).
+#: ``*`` crosses ``/``, so ``.git/modules/*/commondir`` covers a nested submodule's and a
+#: submodule's worktree's.
+#: Named under ``worktrees/`` and ``modules/`` only: a directory a glob is cut at
+#: (:func:`_glob_cuts`) is refused to writers, and ``.git/*`` would refuse
+#: ``cp x .git/info/exclude``.
+_GIT_METADATA = (
+    *(".git", ".git/commondir", ".git/config.worktree"),
+    *(".git/modules/*/config", ".git/modules/*/hooks/*"),
+    *(".git/modules/*/commondir", ".git/modules/*/config.worktree"),
+    *(".git/worktrees/*/commondir", ".git/worktrees/*/config.worktree"),
+)
+#: git's system-wide config (``PREFIX/etc/gitconfig``) under the prefixes a user owns
+#: (1.3.2): Homebrew's, MacPorts', conda's and ``~/.local``. ``/etc`` and ``/usr/local``
+#: are under ``/etc/*`` and ``/usr/*`` already. Named in full, never as ``*/etc/gitconfig``,
+#: whose cut at ``*/etc`` would refuse every copy into a project's ``etc`` directory.
+_GIT_SYSTEM_CONFIGS = (
+    *("/opt/homebrew/etc/gitconfig", "/home/linuxbrew/.linuxbrew/etc/gitconfig"),
+    *("/opt/local/etc/gitconfig", "/opt/conda/etc/gitconfig", "~/.local/etc/gitconfig"),
+    *("~/.linuxbrew/etc/gitconfig", "~/anaconda3/etc/gitconfig"),
+    *("~/miniconda3/etc/gitconfig", "~/miniforge3/etc/gitconfig"),
+)
 #: Where a redirection may not write: devices, system configuration and binaries, the
 #: places that start a program again with nobody asking, and the files a coding agent, an
 #: IDE or git reads as something to run, which ``SafePath`` refuses too
@@ -1336,6 +1370,8 @@ _DEFAULT_REDIRECT_DENY: tuple[str, ...] = tuple(
             *(".ssh/*", "*/.ssh/*"),
             *(glob for pattern in PERSISTENCE_DENY_PATTERNS for glob in _anywhere(pattern)),
             *(glob for pattern in AGENT_CONFIG_DENY_PATTERNS for glob in _anywhere(pattern)),
+            *(glob for pattern in _GIT_METADATA for glob in _anywhere(pattern)),
+            *_GIT_SYSTEM_CONFIGS,
         )
     )
 )
