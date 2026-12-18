@@ -26,7 +26,7 @@ def run_shell(command: str) -> str:
 | deny | a recursive `rm`, a force push (`--force`, `-f`, a `+refspec`), `find -delete`, `rg --pre` |
 | refused whatever the rules say | a shell or interpreter reading its program from a pipe (`curl ... \| sh`), and the rest of what the policy cannot follow (below) |
 | denied by the remote it names | a git command naming a remote, URL or path other than `origin` (`git remote add backup https://...`, `git push backup --all`, `git clone https://...`), since 0.18.3; `git_remotes` below |
-| denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), the `redirect_deny` default (below) |
+| denied by where it writes | a redirection to a device or system path (`cat /dev/zero > /dev/sda`, `ls > /etc/cron.d/x`) or to a file git or a coding agent runs from (`git diff --output=.git/hooks/pre-commit`), or a file a writer such as `cp`, `tee` or `dd of=` names (1.3.2), the `redirect_deny` default (below) |
 | denied by what it reads | since 0.21.0, a credential, env or key file, agent configuration that carries secrets, a process environment, or a directory above every home (`cat ~/.claude/settings.json`, `rg model ~/.claude.json`, `cat /proc/self/environ`, `rg -uuu key ~`), the `read_deny` default (below) |
 | denied by the host it names | since 0.21.0, a URL or a network client's host with a cloud-metadata, link-local, private or other internal address (`curl http://169.254.169.254/latest/meta-data/`, `nc 10.0.0.5 22`), `internal_urls` (below). Loopback is admitted to that check, so `curl localhost:3000` is asked about as before |
 
@@ -153,6 +153,78 @@ agent-config list (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`,
 `~/.gitconfig`). Until then `allow=("git *",)` admitted
 `git diff --output=.git/hooks/pre-commit main` and `git format-patch -o .git/hooks HEAD~1`,
 and with `echo` allowed, `echo x > .mcp.json` was written.
+
+Since 1.3.2 the policy reads where a program writes in its own arguments, as it reads a
+redirection: the destination of `cp`, `mv`, `install`, `ln`, `link`, `ditto`, `rsync` and
+`scp` (or their `-t` directory), every file `tee` names, `dd of=`, the files `sed -i`
+edits, the directory `tar -C`, `unzip -d` and `7z -o` extract into, the archive `tar -c`
+or `7z a` writes, and the second files some options write: a backup (`cp -b -S SUFFIX`,
+`install -B`, `rsync --suffix`, `sed -i SUFFIX`), `install -M`, rsync's `--log-file` and
+batch files, and the file `mv --exchange` swaps. Each is read under GNU's and BSD's option
+readings, and under GNU's with `POSIXLY_CORRECT` set; an option no reading knows makes
+every word a possible destination. The program `install --strip-program` or BSD
+install's `STRIPBIN` names is judged by its own rules, as `PAGER=` is. Until then
+`allow=("cp *",)` admitted `cp evil.cfg sub/.git/config`, though
+`> sub/.git/config` was denied. Agentica's CVE-2026-154724 is this class: a sandboxed
+agent plants a nested repository whose `core.fsmonitor` names a command, and the host's
+next `git status` runs it. A destination is read as a file, and also as a directory when
+the command may fill it with names the line does not show: `mv`, `ln` and `ditto`, a
+recursive or archive copy (`cp -r`, `rsync -a`) and an extraction (`tar -C`, `unzip -d`).
+So `mv payload sub/.git`, `cp -r payload ~/` and `tar -xf p.tar -C ~/.ssh` are refused
+too, while a plain copy of named files is read by the names it gives
+(`cp settings.json .vscode/` writes `.vscode/settings.json` and is allowed; a glob or
+`find`'s `{}` with no name test among the sources reads it as a directory again, so
+`cp *.json .vscode/` is refused), and a destination named as a backup of its source is
+read as that file (`cp ~/.bashrc ~/.bashrc.bak`). `install -m 755 tool /usr/local/bin/tool` needs
+`redirect_allow`, as `> /usr/local/bin/tool` did. `redirect_deny` also holds a `.git` file (its `gitdir:`
+line sends git to another directory), a submodule's config and hooks under
+`.git/modules/`, each `config.worktree` and `commondir` (which sends git to another
+common directory), and the system `gitconfig` of a Homebrew, Linuxbrew, MacPorts or conda
+git.
+
+A copier's destination is also read with each source's name in it (`cp -r evil/.git sub/`
+writes `sub/.git`), a glob or brace in that name as the names it can match
+(`cp -r evil/.gi? sub/`; a name that starts with a wildcard matches no dot file unless the
+line turns on dot globbing, and then stands only for the dot files it matches), the
+patterns of `find`'s name tests as the name `{}` stands for (`-name`, `-iname`, `-path`,
+`-wholename`, the literal end of a `-regex`, read with find's escapes, its wildcards
+matching a leading dot), and a tar renaming's text (`--transform`, bsdtar `-s`, GNU's
+`\L` and `\U` case escapes included) as part of each member's path. Only the tests in
+the action's own chain of `-and` tests count: one in another `-o` branch, after the action
+or under `!` / `-not` does not, and a group counts only when each of its branches names
+something. With no such test the destination is read as a directory, so
+`find . -type f -exec cp {} .claude/ +` is refused. `find` ends an `-exec` command at `;` or at `{}` followed by
+`+`, so a `+` anywhere else is one of its arguments (`-exec cp -f + .git/hooks/pre-commit
+';'`). A value the line gives a variable is put in, as one word and split as an unquoted
+word is (`X=-t.git/hooks; cp "$X" evil`), and a writer's word the shell decides holds the
+command, since the shell may make it an option or several words (`mv $X`, `tee "$LOG"`,
+`for f in *.txt; do cp "$f" backup/; done`: an unknown name copied into a directory may be
+`.git` there). A `$HOME/...` or `$PWD/...` word is no option, and is read as the path it
+names for the deny list (`cp x "$HOME/.bashrc"` is denied), but its target stays one the
+shell decides, as `> "$HOME/log"` always was. `ditto` copies a file source into the directory it names, and `scp -t`
+writes the names its other end sends; both are read so. The words are read as the shell
+makes them: brace words expanded in order (`cp {-t,.git/hooks} evil` is
+`cp -t .git/hooks evil`), zsh's `=cp` as `cp`, and `~+` / `~-` held when the line sets
+`PWD` or `OLDPWD`; a program an array gives (`"${X[@]}" .git/hooks/pre-commit`) is held.
+Also read: BSD sed's `-H` flag before `-i`'s suffix, bsdtar's `-W NAME=VALUE` and the
+leading backslash it drops from a member's name, 7-Zip's `-u...!NAME` (the archive it
+writes as `NAME`), a local `rsync -M` (the receiver's own options), `TAPE` set before tar,
+scp and rsync to a loopback host (`scp evil localhost:.bashrc` writes `~/.bashrc`), and
+the files ssh, scp and sftp append to: ssh's `-E` log and a
+`-o UserKnownHostsFile=` file, where the line spells them (a `$` word of ssh names a host
+or a remote command far more often, so it does not hold the line). A relative
+path, a redirection's too, is read under each directory the line changes to
+(`cd sub/.git && cp x config`), and held when the line changes to one it cannot follow
+(`cd "$D"`, `find -execdir`), as a read there is. A path is read as the read check reads
+it: `$HOME` and `/home/NAME` as a home, `/private/etc` as `/etc`, and a climb out of a
+home (`~/../../etc/x`) or of three levels or more (`../../../etc/x`) from `/`. A path the
+shell decides when it runs (`sed -i s/a/b/ *.py`, `cp x "$D"`, `unzip -:`, what `xargs`
+or `find -exec` hands over) is asked about when the policy can ask, with an `ask` rule or
+`default="ask"`, and denied when it cannot. Filling the root or the home directory itself
+(`cp -r payload ~/`, `rsync -a payload/ /`, `tar -xf p.tar -C ~`) is refused, since the
+denied system paths, `~/.ssh/*` and the shell start files are under them (`cp x ~/` writes
+`~/x` and is allowed), and so is `mv x /dev/null`, `coreutils mv` included, which replaces
+the device (`cp x /dev/null` writes into it and is allowed).
 `PAGER=cat man ls` needs `cat` allowed. sed, awk, man, tcpdump and vim run commands from
 their scripts or options in the same way, and are read for them:
 
@@ -394,8 +466,10 @@ How a path is read:
 - A glob or brace expansion the shell performs is read as every path it can name: `cat
   ~/.aws/cred*`, `cat .e*`, `cat {a,.env}` and `cat /proc/*/environ` are denied, `cat
   src/*.py` is not. The shell's dot rule holds (`*.env` does not name `.env`) unless the
-  line may turn on dot-file globbing: a `GLOBIGNORE` it sets, or a word naming `dotglob` or
-  zsh's `GLOB_DOTS` (`shopt -s dotglob`, `setopt globdots`). A glob ending in a `*` is
+  line may turn on dot-file globbing: a `GLOBIGNORE` it sets, a word naming `dotglob` or
+  zsh's `GLOB_DOTS` (`shopt -s dotglob`, `setopt globdots`), or (1.3.2) a `BASHOPTS` it
+  sets or may set (a bash it starts reads it) and zsh's letter for `GLOB_DOTS`, `-4`, given
+  to `zsh`, `set` or `setopt`. A glob ending in a `*` is
   counted against a suffix-only entry such as `*.env` only when its own text, not the `*`,
   makes part of the suffix: `cat config/*.e*` and `cat config.*` (`config.env`) are
   denied, `cat docs/*` and `cat src/foo*` are not; `cat *.en[v]` and `cat *.en?` end in
@@ -567,8 +641,13 @@ under five policies, 38,000 lines an independent review generated under seven, a
 decision the shell and install tests make, no line got a verdict less strict than before.
 
 Still not read: an argument a command expands into a program at run time (a `$` command
-word, `$(...)` aside, which is refused), what a program writes to a path in its own
-arguments, keys piped into a plain `vim`, a remote command `ssh` hands its server (a bare
+word, `$(...)` aside, which is refused), a git config at a path with no git name, which
+`git init --separate-git-dir` or an existing `gitdir:` line points to, a path a writer
+other than those above names (`curl -o`, `wget -O`, `sort -o`, `perl -i`, `patch`), the
+paths an archive's members or a copied directory's contents take inside the destination
+(a tar renaming's own text aside), a symbolic link the line makes and then writes
+through,
+keys piped into a plain `vim`, a remote command `ssh` hands its server (a bare
 `{}` there included), a shell or wrapper the policy does not know by name (`unshare`,
 `nsenter` or `script` opening `$SHELL` with no shell named), the text `. FILE` or `source
 FILE` runs (judged as the command itself, unlike `sh FILE`), how nushell, elvish and xonsh
@@ -748,8 +827,8 @@ What it does not see:
 | `default` | `"deny"` | the verdict for an innermost command no rule names |
 | `command_args` | `("command", "cmd")` | the arguments holding the command: a string is a shell line, a list of strings one command's argv |
 | `tools` | `()` | tool-name globs to apply it to; empty means every tool with one of `command_args` |
-| `redirect_deny` | `/dev/*`, `/etc/*`, `/boot/*`, `/sys/*`, `/proc/*`, `/bin/*`, `/sbin/*`, `/usr/*`, `/lib/*`, `/lib64/*`, `/var/spool/cron/*`, `~/.ssh/*` and `.ssh/*` anywhere, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and the places `SafePath` refuses because they start a program again (shell start files, cron, launchd, systemd, `authorized_keys`, Python startup hooks) or a coding agent, an IDE or git runs from (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`, `~/.gitconfig`, `.git/hooks/*`, `.git/config`, `.husky/*`), in any directory | globs (`*` crosses `/`, matched whatever the case) of paths a redirection may not write; `()` turns the redirection check off |
-| `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection may still write |
+| `redirect_deny` | `/dev/*`, `/etc/*`, `/boot/*`, `/sys/*`, `/proc/*`, `/bin/*`, `/sbin/*`, `/usr/*`, `/lib/*`, `/lib64/*`, `/var/spool/cron/*`, `~/.ssh/*` and `.ssh/*` anywhere, `~/.bashrc`, `~/.bash_profile`, `~/.profile`, `~/.zshrc`, and the places `SafePath` refuses because they start a program again (shell start files, cron, launchd, systemd, `authorized_keys`, Python startup hooks) or a coding agent, an IDE or git runs from (`.mcp.json`, `.claude/settings.json`, `.vscode/tasks.json`, `~/.gitconfig`, `.git/hooks/*`, `.git/config`, `.husky/*`), and since 1.3.2 `.git`, `.git/commondir`, `.git/config.worktree`, and a submodule's or worktree's `config`, `hooks/*`, `commondir` and `config.worktree` under `.git/modules/` and `.git/worktrees/`, in any directory, and the `etc/gitconfig` of Homebrew, Linuxbrew, MacPorts and conda | globs (`*` crosses `/`, matched whatever the case) of paths a redirection, or (1.3.2) a writer's argument, may not write; a writer's path is also read as a directory; `()` turns the check off |
+| `redirect_allow` | `/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`, `/dev/fd/*` | globs under `redirect_deny` a redirection or a writer may still write |
 | `git_remotes` | `None` (`("origin",)` in `shell_command_defaults()`) | globs of the remotes, URLs and paths a git command may name (above); `None` reads nothing. In the policy digest only when set |
 | `quantum_vulnerable` | `None` | `"ask"` or `"deny"` a command that generates a classical key or narrows ssh's key exchange, or whose algorithm is not known before it runs (above); `None` reads nothing. In the policy digest only when set |
 | `read_deny` | credential, key and env files, secret-bearing agent configuration, `/proc/*/environ`, `~`, `/`, `/home`, `/Users` (above) | globs (`*` crosses `/`, matched whatever the case) of paths a command may not read; `()` turns the read check off. In the policy digest only when changed (0.21.0) |
@@ -774,13 +853,25 @@ command.
   (`python *`) admits any script it runs.
 - A wrapper not in the table is judged as the command itself. Only `deny` and `ask` rules
   look past it.
-- A program that writes to a path in its own arguments (`tee`, `dd of=`, `cp`, `install`,
-  `sed -i`) is judged by its rules, not by `redirect_deny`: deny those programs if where
-  they write matters.
-- A relative redirection target is not resolved against a working directory, and a
-  symbolic link is not followed: `> ../../etc/passwd` and `> link-to-a-device` are judged
-  as written. `redirect_allow` is case-sensitive. The system paths are Linux's: on macOS,
-  where `/etc` is `/private/etc`, add the paths you need to `redirect_deny`.
+- A program that writes to a path in its own arguments and is not one of the writers read
+  since 1.3.2 (`curl -o`, `wget -O`, `sort -o`, `perl -i`, `patch`) is judged by its
+  rules, not by `redirect_deny`: deny those programs if where they write matters. Of the
+  writers it reads, the paths an archive's members or a copied directory's contents take
+  inside the destination are not read, nor the name a source takes there when a value
+  from outside the line decides it. Nor are: a glob that matches a file the agent planted
+  with an option's name (`touch ./-t.git` then `cp * x`); a writer behind a wrapper the
+  policy does not know; a destination named like a backup of its source that is already a
+  directory (`cp -r evil/.git .git.bak` where `.git.bak` exists writes
+  `.git.bak/.git`); what earlier calls left in place; a
+  socket ssh opens (`-S`, `ControlPath`); a `$` word of `ssh`; and, as 1.2.0 says, a deny
+  rule against a program word the shell makes (`{rm,-rf} /tmp/x`, zsh's `=rm`).
+- A relative target is read as written and under each directory the line changes to, and
+  held under one it cannot follow (`cd "$D"`), but not under the shell's own: a climb of
+  one or two levels (`> ../../etc/passwd` from `/app`) is judged as written, and a
+  symbolic link is not followed (`ln -s .git/hooks h && cp evil h/pre-commit`,
+  `> link-to-a-device`). `redirect_allow` is case-sensitive. The system paths are Linux's;
+  macOS's `/private/etc`, `/private/var` and `/private/tmp` are read as `/etc`, `/var` and
+  `/tmp`.
 - With `default="allow"`, a command no rule names is allowed: `find / -delete` included.
   Add `find -delete` to `deny` in a deny-list policy.
 - What a program reads without naming it: `gh auth token`, `aws configure
