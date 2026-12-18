@@ -735,6 +735,59 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `installed_command`) pass it, while the default stays best effort (1.2.0 tests pin it).
      `_InlineCode` and `_SetsVariable` subclass `_Unanalyzable` so `airlock run` keeps reading
      `python -c` / `node -e` servers and `env PATH=...` as before
+     Since 1.3.3: `_NEW_WRITERS` (curl, wget, sort, uniq, perl / ruby `-i`, patch, split,
+     csplit, base64, iconv, truncate, sponge, xxd, openssl, ssh-keygen, `_PACKERS`) join
+     `_WRITERS`; every destination of theirs is `late` (`_DESTINATIONS_ONLY`), judged by the
+     `_redirect(late=True)` pass in the held list after the URL, git-remote and quantum
+     checks, so a 1.3.2 rule keeps naming its line (the URL and quantum tests pin it).
+     `_DECIDED_ONLY` (ssh-keygen, openssl) drops their `$` paths (a glob or tilde form stays) and `_UNHELD_WORDS`
+     skips the blanket `$` hold for them, as for ssh, since the quantum tests pin those lines
+     to the quantum check; `-A` is read only with `-f`. `_links_made` reads links a command
+     makes (ln, link, `cp -s` / `-l`, and a cp or mv carrying one, `_Link.carried`) into
+     `_Walk.links`; `_WritePlaces.links` joins each under the line's working directories and
+     `_write_text` reads every place again through them (`_through_links`, up to
+     `_MAX_LINK_STEPS`, any order; a command's own link skipped for its own writes, `_Link.at`;
+     a `$` target held). `_planted_globs` records an unquoted glob before `--` that may expand
+     to an option (`_PLANTED_HELD` programs held on any; `_PLANTED_PATHS` only when a
+     `_planted_values` form meets `redirect_deny`), judged by `ShellCommandPolicy._planted`
+     as rule `option (undecided glob)` in the held list. `_RUNNERS` (unshare, flock,
+     systemd-run, ...) are `_LAUNCHING_OPTIONS` readers (`_run_command`, a `_Runner` option
+     table each; an unknown option refuses; `bare` ones refuse with no command, as `script`
+     does, `_script_runs`). `_ssh_sockets` adds control and forwarded sockets; `_backup_of`
+     no longer drops the directory reading for a filling command. `_Interpreter.grammar`
+     (`_Grammar`, perl and ruby) reads their options as they do, for where `-i` writes and
+     where `_interpreter_options_end` stops. A `_Packer` names what it strips (`unpacking`,
+     `suffixes`, `forms`, compared by `_same_text`, case-folded: folding only adds names),
+     lzop's `-p` directory (`path`) and
+     lzip's volumes; `_through_links` stops at `_MAX_LINK_PATHS` new paths and holds the
+     write past it (a 200-link line took minutes before). An unknown option word holding `$`
+     puts `_INPUT_TARGET` in `reading.loose`, which holds every destination. A `_Runner` may
+     add `places` (bwrap / firejail binds and made paths; `_Found.filled` is a destination
+     read as a directory it fills, `_same_place` skips an identity bind) and `programs`
+     (option values judged through `_as_program`). `_NO_OPTION_END` (unzip) reads a glob
+     after `--` as before it. `_SSH_NOT_MASTERS` is the whole list of values that make no
+     master. The second review round added: `_cpio_writes` / `_pax_writes` (an extraction
+     that may write absolute paths holds); `_carried_links` (links `_LINK_SYNCERS` carry are
+     followed, ones `_LINK_COPIERS` or an archive may carry are `_ANY_LINK` /
+     `_ARCHIVED_LINK`, and a write through them holds); `_option_variables_set`
+     (`_WRITER_OPTION_VARIABLES`, `_RUNNER_OPTION_VARIABLES`: a line that may set one holds);
+     `_WritePlaces.firejail` and `.valgrind` (a write into `~/.config/firejail` on a line
+     running firejail without `--noprofile`, or into a `.valgrindrc`, holds); `_SshNames`
+     (`%k` / `%r` from the line's `-o` settings); `_interpreter_options_end` (an
+     interpreter's planted glob counts only before its script); openssl's `$HOME` / `$PWD`
+     paths in their tilde form (`_tilde_form`). The third round (not reviewed again) added:
+     `_double_dash_ends` (a `--` that an option of the program's tables takes as its value,
+     `_OPTION_END_TABLES`, ends no options for `_planted_globs`; a program with no table
+     ends there only when the word before is no option); `_OPTION_LIST_VARIABLES` (a value
+     the walk holds for `GZIP`, `UNZIP`, `XZ_OPT` ... is spliced before the command's words
+     in `_writer_writes`; the hold in `_option_variables_set` stays); `_file_url_path` reads
+     a path without its `?` query and `#` fragment; `_bracket_end` closes `[=c=]` and
+     `[.c.]` as `[:class:]`; `_planted_values` finds the last wildcard with a bracket as one
+     span; `_links_made` gives a glob or brace source a carried `_ANY_LINK` into its
+     destination, and `_LinkIndex` queues a carried link whose source is `.` itself;
+     `_tool_name` drops zsh's `=` and reads `_TOOL_ALIASES`. A reading past its budget
+     (`_MAX_VARIANTS`, `_MAX_GLOB` names by curl's output directories) holds the write; it
+     is never cut short
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from

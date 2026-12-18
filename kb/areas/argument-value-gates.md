@@ -75,7 +75,24 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   or a name like `.git` inside `dir/`). A `$HOME` or `$PWD` path is no option and is read
   for the deny list, but as a target it stays undecided, as `> "$HOME/x"` was: deciding it
   would lower a 1.3.1 verdict. A value the line gives is put in
-  ([why](../decisions/2026-12-18-writers-destinations-meet-redirect-deny.md)).
+  ([why](../decisions/2026-12-18-writers-destinations-meet-redirect-deny.md)). Since 1.3.3
+  more writers (curl, wget, sort, uniq, perl / ruby `-i`, patch, split, csplit, base64,
+  iconv, truncate, sponge, xxd, openssl, ssh-keygen, the compressors) are read, judged
+  after the URL, git-remote and quantum checks so a 1.3.2 rule keeps naming its line;
+  a `$` path of ssh-keygen or openssl is left to the quantum check. A link the line makes
+  and writes through is followed, ssh's sockets are writes, a backup-named destination of a
+  filling command is a directory too, an option-named glob is held (`./*` and `--` are the
+  way out; `unzip` reads an option after `--`, so only `./*` helps there), and a runner
+  (`unshare`, `flock`, `systemd-run`, `script` ...) has its command walked, a bare shell it
+  would start refused; `bwrap` / `firejail` binds and made paths are writes, and a program a
+  runner option starts is judged as a command. A decompressor's output is read under every
+  suffix it takes off, case-folded (folding only adds names). cpio and pax are writers too,
+  links rsync, ditto, cpio, pax and archives may carry are followed or held (a copy of `.`
+  or a glob source carries every link the line made), an option list a writer reads from
+  its environment (`GZIP`, `PIGZ`, `VALGRIND_OPTS` ...) holds the line unless the line
+  shows its value, which is then read as options (unzip and the compressors), and a
+  reading too large to finish is held, never cut short
+  ([why](../decisions/2026-12-19-writer-limits-closed-as-hardening.md)).
 - A shell given a script file asks or denies; an interpreter is judged as itself
   ([why](../decisions/2026-11-28-shell-script-files-ask-or-deny.md)).
 - Options that name a program are followed
@@ -115,14 +132,16 @@ Accepted false positives and stated limits:
   the program anyway.
 - `command`, `builtin` and `exec` are judged as programs, not followed as wrappers. A
   wrapper not in the table is judged as itself; only deny and ask rules look past it.
-- A writer the policy does not read (`curl -o`, `sort -o`, `perl -i`, `patch`) is judged by
-  its rules, not by `redirect_deny`. Nor are the names inside a copied directory, a glob
-  that matches a planted file with an option's name, a backup-named destination that is
-  already a directory, or an ssh socket. `find` with no name test in the action's own
+- A writer the policy does not read is judged by its rules, not by `redirect_deny`. Nor are
+  the names inside a copied directory, a `$` path of ssh-keygen or openssl (the
+  quantum check reads those lines), an option-named glob for scp, ssh, ssh-keygen, dd,
+  find or a program that writes nothing (`rm *`), a `ControlMaster` from an ssh config file,
+  or a link an earlier call made. `find` with no name test in the action's own
   chain reads the destination as a directory (`find . -type f -exec cp {} out/ +` stays
   allowed, `... {} .claude/ +` is refused). A relative target is read under the directories the
   line changes to, not under the shell's own: a climb of one or two levels is judged as
-  written (a cwd like `/app` is that shallow), and a symbolic link is not followed.
+  written (a cwd like `/app` is that shallow), and a link the line did not make is not
+  followed.
 - The system paths in `redirect_deny` are Linux's; macOS's `/private/etc`, `/private/var`
   and `/private/tmp` are read as `/etc`, `/var` and `/tmp`.
 - `git_remotes` trusts whatever `origin` points to: `git -C other-repo push origin` uses
