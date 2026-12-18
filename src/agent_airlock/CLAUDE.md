@@ -515,7 +515,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `diff3 --diff-program`, `cpio --rsh-command`, dpkg's `--pre-invoke` / `--post-invoke` /
      `--status-logger`, apt's `-o` keys (`_apt_setting`: hooks, `DPkg::Options` read as
      dpkg's, `Dir::Bin::*`; `-c` and a `Dir` / `Dir::Etc` / `RootDir` key refused),
-     `strace` / `ltrace -o '|cmd'`, `psql -o '|cmd'`, `mysql --pager`, `rpm --pipe`, and the
+     `strace` / `ltrace -o '|cmd'`, `psql -o '|cmd'`, `mysql --pager`, `rpm --pipe`, (1.3.2)
+     `install --strip-program` (`_install`; BSD's `STRIPBIN` is a `_FOLLOWED_ENV_VARS`
+     name), and the
      refusing readers `_gdb` (an allowlist, `_gdb_command_allowed`: gdb has too many ways
      to start a shell to list them; the program `run` starts is followed), `_psql`,
      `_mysql` (`_mysql_long` reads `--loose-` and `_`; `_mysql_statements` finds client
@@ -549,13 +551,63 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      inline code, stdin programs, unknown wrapper options, dangerous `NAME=` assignments)
      is denied. Order in `_judge`: deny rules, then where the line writes (V0.10.35:
      `_segments` records each writing redirection on `_Walk.writes`, wrapper lines
-     included; a target `redirect_deny` names and `redirect_allow` does not is denied
+     included; since 1.3.2 `_Walk.command` adds the paths a `_WRITERS` program names in
+     its arguments (`_writer_writes`: cp, mv, install, ln / link, ditto, rsync, scp, tee,
+     dd `of=`, `sed -i`, tar `-x -C` and the archive `-c` / `-r` / `-u` write, `unzip -d`,
+     `7z x -o` and `a` / `u` / `d` / `rn`; `_side_writes` adds backups, `install -M`,
+     `--exchange` and ditto `--outBom`; `_tar_reading` joins a renaming's text,
+     `_renamed_text`; `_coreutils_argvs` reads `coreutils cp` and `--coreutils-prog=`;
+     each under GNU's, GNU's with `POSIXLY_CORRECT` and BSD's getopt readings, `_Getopt` /
+     `_readings`; an option no reading knows widens to every word; the words as the shell
+     makes them, brace words by `_braced_argvs` (bash's order, `_ordered_expansions`; past
+     `_MAX_EXPANSIONS` a held target) and zsh's `=cp` by `_writer_name`, for writers only:
+     deny rules keep 1.2.0's reading of a word the shell makes, which a 1.2.0 test pins;
+     a program an array gives, `_array_program`, and a `~+` / `~-` / `~N` word whose
+     variable the line may set, `_tilde_set`, held; `changed_names()` is worked out only for
+     a writer's command, since it is O(line) and a per-command call made the 1.3.1 timing
+     test quadratic), marked `_Write.writer` and read also as a directory when the command
+     may fill it (`_Destination.directory`: mv, ln, ditto, an extraction, a
+     `_FILLING_OPTIONS` copy, an option no reading knows, or a source name the shell or find
+     decides; `_directory_glob`, deny globs cut at each `/` by `_glob_cuts`, a root `/` cut
+     too); a plain copy of named files is read by those names, and a destination named as a
+     backup of its source (`_backup_of`, `_BACKUP_SUFFIX`) as that file; a source's name
+     inside a copier's
+     destination (`_Destination.joined`, glob and brace names read as patterns by
+     `_glob_written`, wildcard-led ones only under dot globbing and then only as the dot
+     files they match, `_dot_names`; find's `{}` as the patterns of the name tests in each
+     action's own `-and` chain, `_find_names` / `_chain_names` (`_FIND_NAME_TESTS`:
+     `-name`, the `-path` family through `_path_name`, a `-regex`'s literal end through
+     `_regex_name`, each read with find's escapes, `_find_unescaped`; a test's value is
+     skipped, `_find_values`), none under a negation, a group only when each branch names
+     one, and with none the destination read as a directory, `_Walk.find_named`,
+     `_with_marker`; find's
+     actions also end where find ends them, `;` or `{} +`, `_exec_blocks(real=True)`, read
+     beside the first reading in `_find` and `_find_elsewhere`; a value the line gives a
+     writer's `$` word put in whole and split, `_operand_values`, and any `$` word of a
+     writer an undecided target (a `_PATH_VALUED` one, `$HOME/...` or `$PWD/...`, is no
+     option, but as a target it stays undecided, as `> "$HOME/x"` was in 1.3.1: deciding
+     it would lower that verdict), except for `_SSH_ONLY` (ssh,
+     slogin, sftp: `_ssh_writes` reads `-E` and `UserKnownHostsFile` where the line spells
+     them, and holding their `$` words held `ssh "$HOST" uptime`, which tests pin); scp and
+     rsync to a loopback host write here, `_loopback_path`; ditto joins a source's name
+     always; `scp -t` adds an undecided target; zsh's `-4` and a `BASHOPTS` the line sets
+     are dot globbing, `_zsh_glob_dots`, `_dot_globbing`; a glob past `_MAX_GLOB` is held) is judged in a second `_redirect`
+     pass after the reads, and every relative write target also under
+     `_working_directories`, held when it holds an undecided directory or runs under
+     `-execdir` (`_Write.elsewhere`). Each text is read by `_write_paths` (`_read_path`,
+     `$HOME` as `~`, a climb out of a home also from `/root`, a relative climb from `~`,
+     and from `/` only at three levels) against the compiled `_write_lower` /
+     `_write_folded` / `_write_allowed` patterns; a target
+     `redirect_deny` names and `redirect_allow` does not is denied
      whatever `default` is (the default list is system paths plus every
      `safe_types.PERSISTENCE_DENY_PATTERNS` entry, matched whatever the case since 0.10.36,
      and since 0.10.41 every `AGENT_CONFIG_DENY_PATTERNS` one, `.git/hooks/*`, `.git/config`
-     and `.husky/*` among them, each through `_anywhere`), an
+     and `.husky/*` among them, and since 1.3.2 `_GIT_METADATA`, each through
+     `_anywhere`, and `_GIT_SYSTEM_CONFIGS`, listed whole: `*/etc/gitconfig` would cut
+     at `*/etc` and refuse every project `etc/`), an
      undecided one, `$` / glob / brace / `~user`, asked about
-     with an ask rule else denied (a `$` one is denied under `default="deny"` even with an ask
+     with an ask rule else denied (a writer's undecided path follows `_held`, so
+     `default="ask"` asks too) (a `$` one is denied under `default="deny"` even with an ask
      rule, since no allow rule admits an expanded line); `redirect_deny=()` turns it off),
      then (0.21.0) what it reads and the hosts it names (`_reads`, `_urls`: every `_Walk.raw`
      word, a wrapper's own words only (`_Walk.own`), lines an option runs left out

@@ -56,7 +56,26 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   `default` says, and `find -delete` needs an allow rule naming it
   ([why](../decisions/2026-11-14-shell-write-targets-checked.md)). The default deny list
   covers system paths, every persistence pattern and, since 0.10.41, every agent-config
-  pattern, `.git/hooks/*`, `.git/config` and `.husky/*` among them.
+  pattern, `.git/hooks/*`, `.git/config` and `.husky/*` among them, and since 1.3.2 git's
+  metadata (`.git`, `commondir`, `config.worktree`, a submodule's or worktree's config and
+  hooks) and the Homebrew, Linuxbrew, MacPorts and conda system `gitconfig`. Since 1.3.2
+  the paths writers name in their arguments (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`,
+  `tee`, `dd of=`, `sed -i`, `tar -C` / `-c`, `unzip -d`, `7z`, and their backups and
+  option-named files) meet the same check, each read as a file, and as a directory when the
+  command may fill it with names the line does not show (mv, ln, ditto, an extraction, a
+  recursive or archive copy, a glob or unnamed `find` `{}` source; the root and a home
+  included). A plain copy of named files is read by those names (`cp x ~/` and
+  `cp settings.json .vscode/` are allowed), and a backup named after its source as that
+  file; a redirection stays file-only. Brace words, zsh's `=cp` and loopback scp / rsync
+  targets are read for writers only: deny rules keep 1.2.0's reading of a word the shell
+  makes. ssh's `-E` and `UserKnownHostsFile` are read where the line spells them, and
+  ssh's `$` words never hold it. A relative write under a directory
+  the line cannot follow is held, as a read there is, and so is a writer's word the shell
+  decides (`mv $X`, `tee "$LOG"`, `cp "$f" dir/`: it may become an option, several words
+  or a name like `.git` inside `dir/`). A `$HOME` or `$PWD` path is no option and is read
+  for the deny list, but as a target it stays undecided, as `> "$HOME/x"` was: deciding it
+  would lower a 1.3.1 verdict. A value the line gives is put in
+  ([why](../decisions/2026-12-18-writers-destinations-meet-redirect-deny.md)).
 - A shell given a script file asks or denies; an interpreter is judged as itself
   ([why](../decisions/2026-11-28-shell-script-files-ask-or-deny.md)).
 - Options that name a program are followed
@@ -96,11 +115,16 @@ Accepted false positives and stated limits:
   the program anyway.
 - `command`, `builtin` and `exec` are judged as programs, not followed as wrappers. A
   wrapper not in the table is judged as itself; only deny and ask rules look past it.
-- A program that writes to a path in its own arguments (`tee`, `dd of=`, `cp`, `sed -i`)
-  is judged by its rules, not by `redirect_deny`. A relative target is not resolved and a
-  symbolic link is not followed.
-- The system paths in `redirect_deny` are Linux's. On macOS `/etc` is `/private/etc`: add
-  the paths you need.
+- A writer the policy does not read (`curl -o`, `sort -o`, `perl -i`, `patch`) is judged by
+  its rules, not by `redirect_deny`. Nor are the names inside a copied directory, a glob
+  that matches a planted file with an option's name, a backup-named destination that is
+  already a directory, or an ssh socket. `find` with no name test in the action's own
+  chain reads the destination as a directory (`find . -type f -exec cp {} out/ +` stays
+  allowed, `... {} .claude/ +` is refused). A relative target is read under the directories the
+  line changes to, not under the shell's own: a climb of one or two levels is judged as
+  written (a cwd like `/app` is that shallow), and a symbolic link is not followed.
+- The system paths in `redirect_deny` are Linux's; macOS's `/private/etc`, `/private/var`
+  and `/private/tmp` are read as `/etc`, `/var` and `/tmp`.
 - `git_remotes` trusts whatever `origin` points to: `git -C other-repo push origin` uses
   that repository's origin.
 - Keystrokes piped into a plain vim are not read.
