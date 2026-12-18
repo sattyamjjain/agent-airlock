@@ -11,6 +11,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.3] - 2026-12-19
+
+A patch release: shell rules read where more programs write, and what the runner programs
+start. The change only adds refusals: a differential against 1.3.2 found no verdict lowered.
+Some ordinary lines are now asked about or denied; Changed lists them.
+
+### Fixed
+
+- `ShellCommandPolicy` checks the paths more programs write against `redirect_deny`, as it
+  checks a redirection: `curl -o`, `-O`, `--output-dir` and an upload to a `file:` URL
+  (its path read without the query and fragment curl drops),
+  `wget -O`, `-P` and the file a plain `wget URL` saves, `sort -o`, `uniq`, `perl -i` and
+  `ruby -i`, `patch`, `split`, `csplit`, `base64 -o`, `iconv -o`, `truncate`, `sponge`,
+  `xxd`, openssl's `-out` and serial files, `ssh-keygen -f`, and the compressors (gzip,
+  bzip2, xz, zstd, lz4, pigz, pbzip2, lbzip2, the lzip family, lzop), whose output is read
+  under every suffix each takes off, in any case, and `cpio` and `pax` (the archive, a copy's
+  directory, and an extraction that may write absolute paths, which is held). The 1.3.2
+  guide listed these as not read.
+- A link the line makes and then writes through (`ln -s .git/hooks h && cp x h/pre-commit`)
+  is followed, also when `rsync` or `ditto` carries it or a copy of `.` or of a glob takes
+  it along; a write into a copy `cpio -p`, `pax -rw` or an archive made after a link is
+  held. ssh's control and forwarded sockets (`-S`, `-L`, `-D`) are write targets.
+- An option list a writer or valgrind reads from its environment (`GZIP`, `PIGZ`, `LZOP`,
+  `XZ_OPT`, `VALGRIND_OPTS` and the like), set on the line, holds the command; for unzip and
+  the compressors a value the line shows is read as options instead
+  (`GZIP='-S rc' gzip -k ~/.bash` is denied). A `.valgrindrc` the line writes, or a file in
+  `~/.config/firejail` on a line that runs firejail without `--noprofile`, holds it too.
+- An unquoted glob before `--` that may expand to a file named like an option is held for
+  writers and for programs whose options run a command (`./*` or `--` admits it); a `--`
+  that is an option's value (`sort -o -- *`) ends nothing.
+- The command `unshare`, `nsenter`, `flock`, `systemd-run`, `bwrap`, `firejail`,
+  `fakeroot`, `script` and the other runners start is walked, and the paths they write or
+  bind are write targets; with no command, those that would start a shell are refused.
+- zsh's `=sort` is read as `sort` for the checks 1.3.1 added (`sort --compress-program`,
+  the stdin tools and the rest).
+- `ShellCommandPolicy` reads interpreter options and names, `~` write targets, glob
+  brackets, option variables and the variables a line sets in more of the ways the
+  programs and the shell do.
+
+### Changed
+
+- Stricter under an allow rule for the program or `default="allow"`: `curl -OJ`, `wget -r`,
+  `lzop -x`, `truncate -s0 *.log` and a `$` operand of `truncate`, `sponge` or `split`
+  are held; `mv ~/.bashrc ~/.bashrc.bak`,
+  `fakeroot -l`, `dbus-run-session --config-file`, a `firejail --profile` file outside
+  `/etc/firejail`, `firejail --join`, a `bwrap --symlink` beside a writable bind, a
+  `systemd-run -p` property outside the read list and an unknown runner option are denied;
+  `cp * dist/`, `tar czf a.tgz *`, `gzip *.log`, `sed -n p *.txt`, `sort *.txt`, `vim *.py`,
+  `unzip -- *`, `curl -s -- *`, `python3 *`, `cpio -i < a.cpio`, `pax -r -f a.pax`,
+  `GZIP=-9 gzip f` and a line that writes a firejail profile and runs firejail are asked
+  about. Each is asked about where the policy's `default` is `"ask"` with no rule naming
+  it.
+
+### Documentation
+
+- The shell guide describes the new writers, links, option-named globs and runners, and
+  what is still not read.
+
 ## [1.3.2] - 2026-12-18
 
 A patch release: shell rules read where a writer such as `cp`, `tee` or `dd` writes, as they
