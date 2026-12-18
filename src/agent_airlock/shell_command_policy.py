@@ -466,6 +466,11 @@ def _writes(operator: str, target: str) -> bool:
     return not (operator == ">&" and _DESCRIPTOR.fullmatch(target))
 
 
+#: (1.3.3) a word that may be an array element's assignment (``m["k"]=v``, ``["k"]=v`` in a
+#: list): it names no file, so a quoted subscript is not refused.
+_SUBSCRIPT_ASSIGNMENT = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*)?\[.*\]\+?=", re.S)
+
+
 @dataclass
 class _Line:
     """A shell line split into words and operators, as POSIX ``sh`` reads quoting.
@@ -519,6 +524,16 @@ class _Line:
     _word_split: bool = field(default=False, repr=False)
     _word_globbed: bool = field(default=False, repr=False)
     _quoted: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
+    #: (1.3.3) the bracket expression an unquoted ``[`` opened in this word, as the shell
+    #: reads it: open, members read, ``!`` / ``^`` read, the class being read (``:`` / ``=``
+    #: / ``.``), the ``${`` nesting (whose ``[`` is a subscript), and whether a member was
+    #: quoted or a ``$`` value (:meth:`_end_word` refuses that)
+    _bracket_open: bool = field(default=False, repr=False)
+    _bracket_members: int = field(default=0, repr=False)
+    _bracket_negated: bool = field(default=False, repr=False)
+    _bracket_class: str = field(default="", repr=False)
+    _brace_depth: int = field(default=0, repr=False)
+    _quoted_member: bool = field(default=False, repr=False)
 
     @classmethod
     def scan(cls, line: str, mode: int = 0) -> _Line:
@@ -550,6 +565,12 @@ class _Line:
         return out
 
     def _end_word(self, text: str) -> None:
+        if self._quoted_member and not _SUBSCRIPT_ASSIGNMENT.match(text):
+            # `.en[v\]]` is `.env` to bash: a quoted `]` is a member, which the text with
+            # its quotes removed (`.en[v]]`) does not show; so are a quoted `!` or `-`
+            raise _Unanalyzable("it quotes a character inside a glob's brackets")
+        self._bracket_open = self._bracket_negated = self._quoted_member = False
+        self._bracket_members, self._bracket_class, self._brace_depth = 0, "", 0
         readings: list[str] = []
         if self._quoted:
             for which in (1, 2):  # bash's reading, then zsh's
@@ -660,6 +681,10 @@ class _Line:
 
     def _word_part(self, line: str, index: int, word: list[str]) -> int:
         char = line[index]
+        if self._bracket_open and (char in "\\'\"" or char == "$"):
+            # a quoted member, or one a `$` value gives (`\` before a line break is no
+            # quote, but refusing it costs nothing)
+            self._quoted_member = True
         if char == "\\":
             if index + 1 >= len(line):
                 raise _Unanalyzable("it ends in a backslash")
@@ -688,10 +713,39 @@ class _Line:
             return end
         if char == "$":
             self.expands = self._word_dollar = self._word_split = True
+            self._brace_depth += line.startswith("${", index)
         elif char in _EXPANDING:
             self._word_globbed = True
+        if self._brace_depth and char == "}":
+            self._brace_depth -= 1
+        elif not self._brace_depth:
+            self._read_bracket(line, index)
         word.append(char)
         return index + 1
+
+    def _read_bracket(self, line: str, index: int) -> None:
+        """Follow the bracket expressions of a word through one unquoted character (1.3.3),
+        as bash and zsh read them: ``]`` first in the set (after ``!`` / ``^``) is a
+        member, and a class's ``:]`` does not close the set."""
+        char = line[index]
+        if not self._bracket_open:
+            if char == "[":
+                self._bracket_open, self._bracket_members = True, 0
+                self._bracket_negated, self._bracket_class = False, ""
+            return
+        if self._bracket_class:
+            if char == "]" and line[index - 1] == self._bracket_class:
+                self._bracket_class = ""
+                self._bracket_members += 1
+            return
+        if char == "[" and line[index + 1 : index + 2] in (":", "=", "."):
+            self._bracket_class = line[index + 1]
+        elif char == "]" and self._bracket_members:
+            self._bracket_open = False
+        elif char in "!^" and not self._bracket_members and not self._bracket_negated:
+            self._bracket_negated = True
+        else:
+            self._bracket_members += 1
 
     def _double_quoted(self, line: str, index: int, word: list[str]) -> int:
         while index < len(line):
@@ -1157,6 +1211,23 @@ def _refuse_declared(words: list[str]) -> None:
             raise _SetsVariable("it sets a variable a `$` value names")
 
 
+def _refuse_set_otherwise(segment: list[str], names: AbstractSet[str]) -> None:
+    """Refuse a command that sets a variable :func:`_dangerous_assignment` refuses other
+    than by ``NAME=value`` (1.3.3): a ``for`` / ``select`` loop, ``read``, ``printf -v``,
+    ``mapfile``, ``getopts``, ``${NAME:=WORD}`` and the like (``names``, from
+    :func:`_unread_variables`, :func:`_reset_variables` and
+    :func:`_expansion_assignments`). ``PATH`` is exported already, and ``set -a`` exports
+    the rest, so ``for PATH in /tmp/x; do ls; done`` runs ``/tmp/x/ls``. A setter whose
+    variable a ``$`` value names may set any of them."""
+    for name in sorted(names | {name for name, _ in _loop_values(segment)}):
+        if name != _EVERY_VARIABLE and _dangerous_assignment(name):
+            raise _SetsVariable(f"it sets {name}")
+    if _EVERY_VARIABLE in names:
+        words = segment[_keyword_end(segment, assignments=True) :]
+        if words and _program(words[0]) in _NAMING_PROGRAMS - {"unset"}:
+            raise _SetsVariable("it sets a variable a `$` value names")
+
+
 def _assignments(segment: list[str]) -> list[tuple[str, str]]:
     """The ``(name, value)`` pairs a command sets: its leading ``NAME=value`` words, or a
     declaring builtin's ``NAME=value`` operands."""
@@ -1258,6 +1329,10 @@ def _reset_variables(segment: list[str]) -> set[str]:
 
 #: ``${NAME:=WORD}`` / ``${NAME=WORD}``, which assign NAME wherever they are expanded.
 _ASSIGNING_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?=")
+
+
+#: (1.3.3) a ``${NAME:=WORD}`` whose WORD holds no expansion: the value it may give NAME.
+_GIVING_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):?=([^${}`]*)\}")
 
 
 def _expansion_assignments(segment: list[str]) -> set[str]:
@@ -1560,14 +1635,16 @@ _RUNNER_OPTION_VARIABLES = {"valgrind": frozenset({"VALGRIND_OPTS"})}
 
 def _option_variables_set(walk: _Walk) -> str | None:
     """A writer or runner the line runs whose option variables (:data:`_WRITER_OPTION_VARIABLES`,
-    :data:`_RUNNER_OPTION_VARIABLES`) the line sets or may set, by name (1.3.3). A sourced
-    file is not counted (``"*"``): it is a file the line does not show."""
+    :data:`_RUNNER_OPTION_VARIABLES`) the line may set anywhere, by name (1.3.3): the walk
+    reads only assignments it records, and misses one in a compound command (``{
+    GZIP='-S rc'; gzip -k f; }``) or a ``for`` variable. A sourced file is not counted
+    (``"*"``): it is a file the line does not show."""
     names: frozenset[str] | None = None
     for argv in walk.everything:
         program = _writer_name(argv[0]) if argv else ""
         table = _WRITER_OPTION_VARIABLES.get(program) or _RUNNER_OPTION_VARIABLES.get(program)
         if table:
-            names = walk.changed_names() if names is None else names
+            names = walk.may_set() if names is None else names
             if table & names:
                 return program
     return None
@@ -1662,17 +1739,20 @@ class _WritePlaces:
         return self._link_index
 
 
-def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool]:
+def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool, bool]:
     """The texts a write target may have once the shell has run (1.3.2), and whether the
     shell still decides it: each value the line gives put in (:func:`_with_values`), each
     brace expansion made, a glob kept as a pattern. A source's name inside a destination
     is undecided only where its value is not known (``cp "$f" out/`` in no ``for``
     loop); any other target the shell decides stays undecided, as before 1.3.2, after its
     known forms are read (``D=.git/hooks; cp x $D/pre-commit`` is denied, and so is
-    ``cp x $HOME/.bashrc``, ``$HOME`` read as a home)."""
+    ``cp x $HOME/.bashrc``, ``$HOME`` read as a home). Since 1.3.3 a ``~`` form whose
+    variable the line sets is read the same way, and the third value says to hold it once
+    its texts are read (its ``~`` reading stays, so nothing a home reading refused is
+    held instead)."""
     target = write.target
     if _INPUT_TARGET in target:
-        return [], True
+        return [], True, False
     texts = [target]
     unknown = not write.joined and _undecided(target)
     if "$" in target:
@@ -1682,6 +1762,15 @@ def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool]:
         homed = _HOME_VARIABLE.sub("~", target, count=1)
         if "$" not in homed:
             texts.append(homed)  # `$HOME/.bashrc`, as the read check reads it
+    tilde = _TILDE.match(target)
+    name = _TILDE_VARIABLES[tilde.group(1)] if tilde is not None else ""
+    hold = False
+    if name and {name, "*"} & walk.may_set():
+        # (1.3.3) a `~` the line moves: read with each value it gives, as the read check
+        # reads it, and held unless that value is sure here
+        given = _with_values(target, walk.values, walk.arrays)
+        texts += [text for text in given or () if "$" not in text]
+        hold = given is None or not walk.sure_of(name, write.at)
     made: list[str] = []
     for text in texts:
         expansions = _brace_expansions(text) if "{" in text else [text]
@@ -1689,7 +1778,7 @@ def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool]:
             unknown = True
         else:
             made += expansions
-    return list(dict.fromkeys(made)), unknown
+    return list(dict.fromkeys(made)), unknown, hold
 
 
 def _write_paths(target: str) -> list[str]:
@@ -2082,28 +2171,40 @@ class _Cluster(NamedTuple):
 
 @dataclass(frozen=True)
 class _Grammar:
-    """An interpreter's options as the interpreter reads them (1.3.3), for reading where
-    ``perl -i`` and ``ruby -i`` write and where an interpreter's options end.
+    """An interpreter's options as the interpreter reads them (1.3.3), for two checks that
+    only add refusals to :class:`_Interpreter`'s first reading.
 
     ``inline`` letters run their value as code. ``values`` letters take the rest of their
     word or, with none, the next word. ``attached`` letters take only text in their own
-    word, as much as their pattern matches, and the word's later letters are options again;
-    every other letter is a flag. ``long_values`` take ``=VALUE`` or the next word and
-    ``long_flags`` take none. Spellings from ``perl -h`` (5.34) and ``ruby --help`` (4.0).
+    word, as much as their pattern matches, and the word's later letters are options again
+    (``perl -le CODE`` is ``-l`` and ``-e``); every other letter is a flag. ``long_values``
+    take ``=VALUE`` or the next word and ``long_flags`` take none; any other long option may
+    do either, so both readings are checked for inline code. ``programs`` name what runs
+    (node's ``--run``), so their reading needs no script. ``underscores``: ``_`` spells
+    ``-`` in a long name (node). ``coded`` (1.3.3): whether an option's value is more than
+    the option documents, so the interpreter compiles part of it (read as inline code).
+    Spellings from ``perl -h`` (5.34), ``ruby --help`` (4.0),
+    ``node --help`` (22) and ``python3 --help`` (3.12).
     """
 
     inline: frozenset[str]
     values: frozenset[str] = frozenset()
     attached: tuple[tuple[str, re.Pattern[str]], ...] = ()
     module: str | None = None
+    long_inline: frozenset[str] = frozenset()
     long_values: frozenset[str] = frozenset()
     long_flags: frozenset[str] = frozenset()
+    programs: frozenset[str] = frozenset()
+    underscores: bool = False
+    coded: Callable[[str, str], bool] | None = None
 
     def long_name(self, word: str) -> str:
-        return word.split("=", 1)[0]
+        name = word.split("=", 1)[0]
+        return name.replace("_", "-") if self.underscores else name
 
-    def cluster(self, word: str) -> _Cluster:
-        """Read one ``-xyz`` word letter by letter, as the interpreter does."""
+    def cluster(self, word: str, after: str = "") -> _Cluster:
+        """Read one ``-xyz`` word letter by letter, as the interpreter does; ``after`` is
+        the next word, a value letter's value when its own word holds none."""
         attached = dict(self.attached)
         position = 1
         while position < len(word):
@@ -2114,11 +2215,71 @@ class _Grammar:
                 return _Cluster("", True, 1)
             rest = word[position + 1 :]
             if letter in self.values:
+                if self.coded is not None and self.coded(f"-{letter}", rest or after):
+                    return _Cluster(f"-{letter}", False, 1)
                 return _Cluster("", False, 1 if rest else 2)
             pattern = attached.get(letter)
             match = pattern.match(rest) if pattern is not None else None
-            position += 1 + (match.end() if match is not None else 0)
+            taken = rest[: match.end()] if match is not None else ""
+            if self.coded is not None and match is not None and self.coded(f"-{letter}", taken):
+                return _Cluster(f"-{letter}", False, 1)
+            position += 1 + len(taken)
         return _Cluster("", False, 1)
+
+    def inline_option(self, args: list[str]) -> str:
+        """The inline-code option any reading of ``args`` meets, or "". Worked out from the
+        end, so a run of options read both ways costs one pass."""
+        found = [""] * (len(args) + 2)
+        for index in range(len(args) - 1, -1, -1):
+            found[index] = self._inline_at(args, index, found)
+        return found[0]
+
+    def _inline_at(self, args: list[str], index: int, found: list[str]) -> str:
+        word = args[index]
+        if word in ("-", "--") or not word.startswith("-"):
+            return ""  # the script, stdin, or the end of the options
+        if word.startswith("--"):
+            name = self.long_name(word)
+            if name in self.long_inline:
+                return name
+            after = args[index + 1] if index + 1 < len(args) else ""
+            value = word.partition("=")[2] if "=" in word else after
+            if self.coded is not None and name in self.long_values and self.coded(name, value):
+                return name
+            if "=" in word or name in self.long_flags:
+                return found[index + 1]
+            if name in self.long_values or name in self.programs:
+                return found[index + 2]
+            return found[index + 1] or found[index + 2]  # unknown: a flag, or a value
+        cluster = self.cluster(word, args[index + 1] if index + 1 < len(args) else "")
+        if cluster.inline or cluster.module:
+            return cluster.inline
+        return found[index + cluster.words]
+
+    def reads_stdin(self, args: list[str]) -> bool:
+        """Whether the reading that takes an unknown long option as a flag ends with no
+        program, so the interpreter reads it from stdin (``node -C x``)."""
+        index = 0
+        named = False
+        while index < len(args):
+            word = args[index]
+            if word == "-":
+                return True
+            if word == "--":
+                return index + 1 >= len(args) and not named
+            if not word.startswith("-"):
+                return False
+            if word.startswith("--"):
+                name = self.long_name(word)
+                named = named or name in self.programs
+                takes = name in self.long_values or name in self.programs
+                index += 2 if takes and "=" not in word else 1
+                continue
+            cluster = self.cluster(word)
+            if cluster.inline or cluster.module:
+                return False
+            index += cluster.words
+        return not named
 
 
 def _patterns(*pairs: tuple[str, str]) -> tuple[tuple[str, re.Pattern[str]], ...]:
@@ -2128,7 +2289,57 @@ def _patterns(*pairs: tuple[str, str]) -> tuple[tuple[str, re.Pattern[str]], ...
     )
 
 
+#: A perl module name, with ``-`` for ``no`` and ``=`` arguments that hold no brace.
+_PERL_MODULE = re.compile(r"-?[A-Za-z_]\w*(?:::\w+)*(?:=[^{}]*)?", re.ASCII)
+#: Regex groups whose text perl runs.
+_PERL_CODE_GROUPS = ("(?{", "(??{", "(*{")
+
+
+def _perl_coded(option: str, value: str) -> bool:
+    """Whether perl compiles part of ``value`` as code (1.3.3): ``-M`` / ``-m`` and
+    ``-d:`` take a module name and ``=`` arguments; ``-F`` takes a split pattern, which in
+    ``/.../`` or quotes must keep inside them and, but for single quotes, not interpolate.
+    perl puts each into the program it compiles."""
+    if option in ("-M", "-m"):
+        return bool(value) and _PERL_MODULE.fullmatch(value) is None
+    if option == "-d":
+        module = value.removeprefix("t")
+        return module.startswith(":") and _PERL_MODULE.fullmatch(module[1:]) is None
+    if option != "-F":
+        return False
+    if any(group in value for group in _PERL_CODE_GROUPS):
+        return True
+    quote = value[:1]
+    if quote not in ("/", "'", '"'):
+        return False  # perl quotes it with a NUL, which no argument holds
+    inner = value[1:-1]
+    return (
+        len(value) < 2
+        or value[-1] != quote
+        or quote in inner
+        or inner.endswith("\\")
+        or (quote != "'" and any(char in inner for char in "$@`"))
+    )
+
+
+def _node_coded(option: str, value: str) -> bool:
+    """Whether node runs ``value`` as code (1.3.3): a ``data:`` URL given to a module it
+    loads first, read as a WHATWG URL parser reads it (leading C0 controls and spaces
+    dropped, every tab and newline removed)."""
+    if option not in _NODE_PRELOADS:
+        return False
+    url = value.lstrip("".join(map(chr, range(0x21)))).translate(_URL_TAB_NEWLINE)
+    return url[:5].casefold() == "data:"
+
+
+#: What a WHATWG URL parser removes from anywhere in a URL.
+_URL_TAB_NEWLINE = str.maketrans("", "", "\t\n\r")
+#: node's options that load a module before the program.
+_NODE_PRELOADS = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader"})
+
+
 _PERL_GRAMMAR = _Grammar(
+    # perl -c runs BEGIN and CHECK blocks: refused as inline code, as before
     inline=frozenset("eEc"),
     values=frozenset("I"),
     # -0xHHH or octal, -l octal, -d[t][:MOD], -V[:NAME]; -D's letters depend on how perl was
@@ -2142,6 +2353,7 @@ _PERL_GRAMMAR = _Grammar(
         ("CFimMx", r".*"),
     ),
     long_flags=frozenset({"--help", "--version"}),
+    coded=_perl_coded,
 )
 _RUBY_GRAMMAR = _Grammar(
     inline=frozenset("e"),
@@ -2164,6 +2376,44 @@ _RUBY_GRAMMAR = _Grammar(
         | {"--debug", "--yydebug"}
     ),
 )
+#: node's options that take a value (``node --help``, node 22): ``=VALUE`` or the next word.
+_NODE_LONG_VALUES = frozenset(
+    _words(
+        "--allow-fs-read --allow-fs-write --build-snapshot-config --conditions --cpu-prof-dir "
+        "--cpu-prof-interval --cpu-prof-name --diagnostic-dir --disable-proto "
+        "--disable-warning --dns-result-order --env-file --env-file-if-exists "
+        "--experimental-config-file --experimental-default-type --experimental-sea-config "
+        "--experimental-test-isolation --heap-prof-dir --heap-prof-interval --heap-prof-name "
+        "--heapsnapshot-near-heap-limit --heapsnapshot-signal --icu-data-dir --import "
+        "--input-type --inspect-publish-uid --localstorage-file --max-http-header-size "
+        "--max-old-space-size-percentage --network-family-autoselection-attempt-timeout "
+        "--openssl-config --redirect-warnings --report-filename --report-signal --require "
+        "--secure-heap --secure-heap-min --snapshot-blob --test-concurrency "
+        "--test-coverage-branches --test-coverage-exclude --test-coverage-functions "
+        "--test-coverage-include --test-coverage-lines --test-name-pattern --test-reporter "
+        "--test-reporter-destination --test-shard --test-skip-pattern --test-timeout --title "
+        "--tls-cipher-list --tls-keylog --trace-event-categories --trace-event-file-pattern "
+        "--trace-require-module --unhandled-rejections --use-largepages --v8-pool-size "
+        "--watch-kill-signal --watch-path --experimental-loader --loader"
+    )
+)
+_NODE_GRAMMAR = _Grammar(
+    inline=frozenset("ep"),
+    values=frozenset("Cr"),
+    long_inline=frozenset({"--eval", "--print"}),
+    long_values=_NODE_LONG_VALUES,
+    # node's flags are not listed: a long option outside the value list is read both ways
+    programs=frozenset({"--run"}),
+    underscores=True,
+    coded=_node_coded,
+)
+_PYTHON_GRAMMAR = _Grammar(
+    inline=frozenset("c"),
+    values=frozenset("WX"),
+    module="m",
+    long_values=frozenset({"--check-hash-based-pycs"}),
+    long_flags=frozenset({"--help", "--version", "--help-env", "--help-xoptions", "--help-all"}),
+)
 
 
 @dataclass(frozen=True)
@@ -2174,8 +2424,11 @@ class _Interpreter:
     ``module`` (``python -m mod``) runs ``mod``, judged as a command; ``values`` letters
     take a value; a first plain word is the script, and the interpreter running it is the
     command judged. With none of those it reads its program from stdin: refused.
-    ``grammar`` (1.3.3) reads the options as the interpreter does, where
-    :func:`_interpreter_options_end` and the ``-i`` readers need it.
+
+    Since 1.3.3 the ``grammar`` reads the options as the interpreter does first: inline
+    code in any reading, or no program in its own, refuses. The first reading stays as it
+    was, since it took some attached-only values from the next word (``perl -l FILE``), a
+    refusal no change may lower.
     """
 
     inline: frozenset[str]
@@ -2187,6 +2440,12 @@ class _Interpreter:
 
     def __call__(self, argv: list[str]) -> list[Inner]:
         args = argv[1:]
+        if self.grammar is not None:
+            option = self.grammar.inline_option(args)
+            if option:
+                raise _InlineCode(f"it runs inline code ({option})")
+            if self.grammar.reads_stdin(args):
+                raise _Unanalyzable(f"{_program(argv[0])} reads its program from stdin")
         index = 0
         while index < len(args):
             arg = args[index]
@@ -2226,7 +2485,11 @@ class _Interpreter:
 
 
 _PYTHON = _Interpreter(
-    frozenset("c"), frozenset("WX"), module="m", long_values=frozenset({"--check-hash-based-pycs"})
+    frozenset("c"),
+    frozenset("WX"),
+    module="m",
+    long_values=frozenset({"--check-hash-based-pycs"}),
+    grammar=_PYTHON_GRAMMAR,
 )
 _NODE = _Interpreter(
     frozenset("ep"),
@@ -2235,6 +2498,7 @@ _NODE = _Interpreter(
     frozenset(
         {"--require", "--import", "--loader", "--experimental-loader", "--input-type", "--title"}
     ),
+    grammar=_NODE_GRAMMAR,
 )
 _PERL = _Interpreter(frozenset("eEc"), frozenset("IMmxilF0CdD"), grammar=_PERL_GRAMMAR)
 _RUBY = _Interpreter(frozenset("e"), frozenset("IrCEFKTWx"), grammar=_RUBY_GRAMMAR)
@@ -2470,14 +2734,74 @@ _WRAPPERS: dict[str, _Wrapper] = {
 }
 
 
+def _interpreter_values(
+    reader: _Interpreter,
+    argv: list[str],
+    values: Mapping[str, list[str]],
+    arrays: AbstractSet[str],
+) -> None:
+    """Read an interpreter's words again with the values the line gives its ``$`` words put
+    in (1.3.3), whole and split as an unquoted word is, every word together, since two
+    together may be an option and its value (``X=--import; Y=data:,1; node $X "$Y"``), and
+    ``X=-e1; node $X`` runs inline code. The words as written are the walk's own reading.
+    Raises as the reader does, and refuses a word whose value the shell computes from one
+    the line gives, and a line with more than :data:`_MAX_VARIANTS` readings, rather than
+    read some of them; a value the line does not give is not read, as before."""
+    places: list[tuple[int, list[list[str]]]] = []
+    readings = 1
+    for index, word in enumerate(argv[1:], 1):
+        if "$" not in word:
+            continue
+        given = _with_values(word, values, arrays)
+        if given is None:
+            raise _Unanalyzable("a word takes a value the shell computes")
+        forms: list[list[str]] = []
+        for text in given:
+            for words in ([text], text.split()):
+                if words != [word] and words not in forms:
+                    forms.append(words)
+        if not forms:
+            continue
+        readings *= len(forms)
+        if readings > _MAX_VARIANTS:
+            raise _Unanalyzable("its words take more values than the policy reads")
+        places.append((index, forms))
+    if not places:
+        return
+    for chosen in itertools.product(*(forms for _, forms in places)):
+        words = list(argv)
+        for (index, _), replacement in sorted(
+            zip(places, chosen, strict=True), key=lambda pair: -pair[0][0]
+        ):
+            words[index : index + 1] = replacement
+        reader(words)
+
+
+def _versioned(program: str, stems: tuple[str, ...]) -> str | None:
+    """The stem ``program`` is, or is with a version after it (``python3.12``,
+    ``perl5.34``, ``ruby3.3``), or None."""
+    for stem in stems:
+        if program.startswith(stem):
+            version = program[len(stem) :].replace(".", "")
+            if version == "" or (version.isascii() and version.isdigit()):
+                return stem
+    return None
+
+
+def _is_python(program: str) -> bool:
+    """Whether ``program`` names a Python: ``python``, a versioned one (``python3.12``), and
+    (1.3.3) PyPy (``pypy``, ``pypy3``, ``pypy3.11``), which reads CPython's options."""
+    return _versioned(program, ("python", "pypy")) is not None
+
+
 def _wrapper(program: str) -> _Wrapper | None:
     if program in _SHELLS:
         return _shell
-    if program == "python" or (
-        program.startswith("python") and program[6:].replace(".", "").isdigit()
-    ):
+    if _is_python(program):
         return _PYTHON
-    return _WRAPPERS.get(program)
+    # (1.3.3) a versioned perl, ruby or node (`perl5.34`, `ruby3.3`) reads its own options
+    stem = _versioned(program, ("perl", "ruby", "node"))
+    return _WRAPPERS.get(stem if stem is not None else program)
 
 
 # ------------------------------------------------------------------------------------ git
@@ -9387,9 +9711,10 @@ _WRITERS: dict[str, Callable[[str, list[str]], list[_Destination]]] = {
 def _writer_name(word: str) -> str:
     """A program word as the writer table reads it: its last part at any path (``./cp``,
     ``/opt/homebrew/bin/gcp``), case-folded and without ``.exe``, and (1.3.2) without the
-    ``=`` of zsh's ``=cp``, which runs ``cp`` from the path. Reading more words as a writer
-    only adds checks."""
-    return word.rsplit("/", 1)[-1].casefold().removesuffix(".exe").removeprefix("=")
+    ``=`` of zsh's ``=cp``, which runs ``cp`` from the path, and (1.3.3) a versioned perl
+    or ruby as itself (``perl5.34 -i``). Reading more words as a writer only adds checks."""
+    name = word.rsplit("/", 1)[-1].casefold().removesuffix(".exe").removeprefix("=")
+    return _versioned(name, ("perl", "ruby")) or name
 
 
 #: (1.3.3) The variables of :data:`_WRITER_OPTION_VARIABLES` a writer reads as options in
@@ -9744,7 +10069,8 @@ def _writer_writes(
 
 def _tilde_form(target: str) -> str:
     """``target`` with a leading ``$HOME`` / ``$PWD`` / ``$OLDPWD`` (braced too) written as
-    ``~`` / ``~+`` / ``~-`` (1.3.3), as the read check reads a home."""
+    ``~`` / ``~+`` / ``~-`` (1.3.3), which the write check reads with any value the line
+    gives that variable."""
     homed = _HOME_VARIABLE.sub("~", target, count=1)
     match = _CWD_VARIABLE.match(homed)
     if match is None:
@@ -10268,7 +10594,12 @@ def _glob_tokens(pattern: str, *, shell_syntax: bool) -> list[_GlobToken]:
 
 def _bracket(pattern: str, start: int, *, shell_syntax: bool) -> tuple[_Chars, int] | None:
     """The characters ``[...]`` at ``start`` matches, and the index after it; None when it
-    does not close (then ``[`` is a character)."""
+    does not close (then ``[`` is a character). A class (``[:alpha:]``), an equivalence
+    class or a collating symbol is read as any character, which is never less than it
+    matches; (1.3.3) under ``!`` / ``^`` it then leaves nothing out, where reading it as
+    every character had left nothing in (``[![:punct:]]`` matches ``h``). A word whose
+    brackets the shell reads differently from the text the scanner hands over (a quoted
+    member, ``[v\\]]``) never reaches here: :meth:`_Line._end_word` refuses it."""
     index = start + 1
     negated = index < len(pattern) and (
         pattern[index] == "!" or (shell_syntax and pattern[index] == "^")
@@ -10276,13 +10607,13 @@ def _bracket(pattern: str, start: int, *, shell_syntax: bool) -> tuple[_Chars, i
     index += negated
     first = index
     ranges: list[tuple[int, int]] = []
+    classes = False
     while index < len(pattern) and (pattern[index] != "]" or index == first):
         if pattern.startswith(("[:", "[=", "[."), index):
-            # A class ([:alpha:]), an equivalence class or a collating symbol: read as any
-            # character, which is never less than it matches.
             close = pattern.find(pattern[index + 1] + "]", index + 2)
             if close != -1:
                 ranges.append((0, _MAX_CODE))
+                classes = True
                 index = close + 2
                 continue
         low = ord(pattern[index])
@@ -10298,6 +10629,8 @@ def _bracket(pattern: str, start: int, *, shell_syntax: bool) -> tuple[_Chars, i
         return None
     if not negated:
         return tuple(ranges), index + 1
+    if classes and shell_syntax:
+        return _EVERY, index + 1
     out: _Chars = _EVERY
     for low, high in ranges:
         out = tuple(
@@ -11742,9 +12075,10 @@ class ShellCommandPolicy:
                 and not {_writer_name(write.program), _writer_name(write.operator)} & {"mv", "gmv"}
             ):
                 continue  # (1.3.2) `cp x /dev/null` makes no name inside the null device
-            texts, unknown = _write_texts(write, walk)
+            texts, unknown, hold = _write_texts(write, walk)
             if unknown and not write.writer:
                 texts = []  # a redirection's undecided target is held as before 1.3.2
+            unknown = unknown or hold
             for text in texts:
                 found = self._write_text(text, write, places)
                 if found:
@@ -12054,6 +12388,10 @@ class _Walk:
     make_risky: bool = False
     _places_sorted: bool = field(default=False, repr=False)
     _name_lengths: list[int] | None = field(default=None, repr=False)
+    _may_set: frozenset[str] | None = field(default=None, repr=False)
+    #: (1.3.3) the interpreters' commands with a ``$`` word, read again once the line is
+    #: walked (:meth:`_interpreter_values_again`)
+    _interpreters: list[tuple[_Interpreter, list[str]]] = field(default_factory=list, repr=False)
 
     def next_line(self) -> int:
         """A number for the next line the walk scans (1.2.1)."""
@@ -12065,6 +12403,24 @@ class _Walk:
         name (``DIRSTACK[1]`` is ``DIRSTACK``), ``"*"`` when anything may be set."""
         names = {name.partition("[")[0] for name in self.assigned | self.reset}
         return frozenset(names | ({"*"} if self.reset_all else set()))
+
+    def may_set(self) -> frozenset[str]:
+        """:meth:`changed_names`, and (1.3.3) the variables a command sets after compound
+        words and prefixes (``{ HOME=x; ...; }``, ``then local HOME=x``), which the walk
+        does not record as assignments, and a ``for`` / ``select`` variable; worked out
+        once per walk."""
+        if self._may_set is None:
+            names = set(self.changed_names()) | set(self.values)
+            for argv in self.everything:
+                index = 0
+                while index < len(argv) and (
+                    argv[index] in _COMMAND_PREFIXES or argv[index] in _COMPOUND_WORDS
+                ):
+                    index += 1
+                if index:
+                    names.update(n.partition("[")[0] for n in _assigned_names(argv[index:]))
+            self._may_set = frozenset(names)
+        return self._may_set
 
     def known_argvs(self) -> list[list[str]]:
         """Each command whose program word is a ``$`` value the line surely gives, with that
@@ -12274,7 +12630,39 @@ class _Walk:
             raise _Unanalyzable("it is empty")
         for segment in segments:
             walk.command(segment, 0)
+        walk._interpreter_values_again()
         return walk
+
+    def _interpreter_values_again(self) -> None:
+        """Read each interpreter's ``$`` words again once the whole line is walked (1.3.3),
+        with the values of every assignment in it: those after compound words and prefixes
+        too (``{ X=-e1; }``, ``then X=-e1``, ``f() { local X=-e1; ...}``), which the walk
+        records by name only (:meth:`may_set`), a plain ``${X:=-e1}``'s, and those after
+        the command (a loop runs them first). Raises as :func:`_interpreter_values` does."""
+        if not self._interpreters:
+            return
+        values = {name: list(given) for name, given in self.values.items()}
+        added = False
+        for argv in self.everything:
+            index = 0
+            while index < len(argv) and (
+                argv[index] in _COMMAND_PREFIXES or argv[index] in _COMPOUND_WORDS
+            ):
+                index += 1
+            found = list(_assignments(argv[index:])) if index else []
+            found += [
+                (match.group(1), match.group(2))
+                for word in argv
+                for match in _GIVING_EXPANSION.finditer(word)
+            ]
+            for name, value in found:
+                given = values.setdefault(name, [])
+                if value not in given:
+                    given.append(value)
+                    added = True
+        if added:
+            for reader, argv in self._interpreters:
+                _interpreter_values(reader, argv, values, self.arrays)
 
     def command(
         self,
@@ -12325,6 +12713,7 @@ class _Walk:
         else:
             self.arrays |= unread
         resets = _reset_variables(argv) | _expansion_assignments(argv)
+        _refuse_set_otherwise(argv, unread | resets)
         if _EVERY_VARIABLE in resets:
             self.reset_all = True
             if loose and at is not None:
@@ -12480,6 +12869,10 @@ class _Walk:
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
+            if isinstance(wrapper, _Interpreter):
+                _interpreter_values(wrapper, argv, self.values, self.arrays)
+                if any("$" in word for word in argv[1:]):
+                    self._interpreters.append((wrapper, argv))
             first = inner[0] if inner and isinstance(inner[0], list) else None
             # Counted on the words as written: git's global options are not in `argv` now.
             sliced = first is not None and len(first) < len(raw) and raw[-len(first) :] == first
