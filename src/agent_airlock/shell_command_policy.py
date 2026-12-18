@@ -5725,7 +5725,7 @@ def _loopback_path(word: str) -> str:
         folded in _LOOPBACK_NAMES
         or folded.endswith(".localhost")
         or folded.startswith("127.")
-        or folded in ("0", "0.0.0.0")
+        or folded in ("0", "0.0.0.0")  # nosec B104 - a host scp or rsync names, not a bind address
     )
     if not loopback:
         return ""
