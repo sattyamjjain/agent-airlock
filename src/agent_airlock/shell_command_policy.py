@@ -81,9 +81,17 @@ target checked against ``redirect_deny`` and ``redirect_allow``, whatever ``defa
 ``echo x >/dev/sda`` is denied though ``echo`` is allowed. A target the shell has not
 decided yet (a ``$`` value, a glob, ``~user``) is asked about or denied. ``find``'s write
 actions (``-delete``, ``-fprint``...) need an allow rule that names them, so an allow rule
-for ``find`` does not admit ``find / -delete``. A program that writes to a path in its own
-arguments (``tee``, ``dd of=``, ``cp``) is judged by its rules, not by ``redirect_deny``,
-and a relative target is not resolved against a working directory.
+for ``find`` does not admit ``find / -delete``. Since 1.3.2 the paths a writer names in its
+own arguments go through the same check (CVE-2026-154724's class): the destination of
+``cp``, ``mv``, ``install``, ``ln``, ``rsync`` and ``scp`` (or their ``-t`` directory; for
+rsync and scp only a local one) and each source's name inside it, every file ``tee`` names,
+``dd of=``, the files ``sed -i`` edits, and the directory ``tar -x -C``, ``unzip -d`` and
+``7z x -o`` extract into. Each is read as a file, and as a directory when the command may
+fill it (``mv``, ``ln``, an extraction, a recursive copy, a source the shell names), so
+``mv payload sub/.git`` is denied; ``cp settings.json .vscode/`` is read as the name it
+writes. A target or source given through a ``$`` value is held, as a ``$`` redirection is. A
+relative target, a redirection's too, is also read under each directory the line changes to.
+Other writers (``curl -o``, ``sort -o``, ``perl -i``) are judged by their rules.
 
 Since 0.11.0 ``quantum_vulnerable="ask"`` or ``"deny"`` reads the commands that generate a
 classical (Shor-breakable) key or narrow ssh's key exchange: ``ssh-keygen`` generating a key
@@ -107,15 +115,17 @@ from __future__ import annotations
 
 import bisect
 import fnmatch
+import functools
 import itertools
 import posixpath
 import re
 import shlex
+import string
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
-from typing import Any, Literal
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal, NamedTuple
 from urllib.parse import unquote
 
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
@@ -333,6 +343,8 @@ _FOLLOWED_ENV_VARS = frozenset(
     # systemctl, journalctl and the rest of systemd, and psql, page and edit through these
     # (1.3.1)
     | {"SYSTEMD_PAGER", "SYSTEMD_EDITOR", "PSQL_PAGER", "PSQL_EDITOR"}
+    # BSD install runs it on each file `install -s` installs (1.3.2)
+    | {"STRIPBIN"}
 )
 #: Prompt strings bash and zsh expand each time they print them: ``PS0`` before a command
 #: runs, ``PS4`` before each command ``set -x`` traces, the rest at each prompt (1.3.1).
@@ -1393,12 +1405,24 @@ _OPENSSL_VALUE_OPTIONS: dict[str, frozenset[str]] = {
 @dataclass(frozen=True)
 class _Write:
     """A redirection that writes: its operator, target and the command's program, and
-    (1.2.1, for a read) where in the line it sits (:class:`_Segment`)."""
+    (1.2.1, for a read) where in the line it sits (:class:`_Segment`). ``writer`` (1.3.2):
+    a path a program writes to in its own arguments (:data:`_WRITERS`), read as a file and
+    as a directory; ``operator`` is then the option that names it, or the program.
+    ``joined``, ``dots`` and ``base``: a source's name inside such a destination, as
+    :class:`_Destination` has them. ``elsewhere``: the command runs in a directory the line
+    does not give (``find -execdir``), so a relative target is held. ``directory``: a
+    writer's path is also read as a directory it may fill (``_Destination.directory``)."""
 
     operator: str
     target: str
     program: str
     at: tuple[int, ...] | None = None
+    writer: bool = False
+    joined: bool = False
+    elsewhere: bool = False
+    dots: bool = False
+    base: str = ""
+    directory: bool = True
 
 
 def _undecided(target: str) -> bool:
@@ -1414,6 +1438,127 @@ def _normalized_target(target: str) -> str:
     a leading ``//`` read as ``/``, as Linux reads it."""
     path = posixpath.normpath(target)
     return "/" + path.lstrip("/") if path.startswith("//") else path
+
+
+@functools.lru_cache(maxsize=16)
+def _glob_cuts(deny: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
+    """Each ``deny`` glob cut at every ``/`` once a part before it holds a character other
+    than ``*`` and ``?`` (``*/.git/hooks/*`` at ``*/.git`` and ``*/.git/hooks``,
+    ``.git/modules/*/config`` at ``.git/modules/*`` too; ``*/...`` is never cut at its
+    leading ``*``, which would name every directory), and an absolute glob at ``/`` itself,
+    as ``(cut, case-folded; the rest of the glob; the glob)``."""
+    cuts: list[tuple[str, str, str]] = []
+    for glob in deny:
+        parts = glob.split("/")
+        if glob.startswith("/"):
+            cuts.append(("/", glob[1:], glob))
+        named = False
+        for index, part in enumerate(parts[:-1]):
+            named = named or bool(set(part) - {"*", "?"})
+            if named:
+                cut = "/".join(parts[: index + 1])
+                cuts.append((cut.casefold(), glob[len(cut) :], glob))
+    return tuple(cuts)
+
+
+def _admits_directory(directory: str, allow: tuple[str, ...]) -> bool:
+    """Whether a ``redirect_allow`` glob admits every path beneath ``directory``: it ends in
+    ``*`` (which crosses ``/``) and matches ``directory/`` itself (``.claude/*`` admits
+    ``.claude``; ``.git/hooks/?`` admits no directory)."""
+    return any(
+        admitted.endswith("*") and fnmatch.fnmatchcase(directory.rstrip("/") + "/", admitted)
+        for admitted in allow
+    )
+
+
+def _directory_glob(target: str, deny: tuple[str, ...], allow: tuple[str, ...]) -> str | None:
+    """The ``deny`` glob a writer's destination meets read as a directory (1.3.2): one cut at
+    a ``/`` (:func:`_glob_cuts`) matches ``target`` whatever the case
+    (:func:`_write_forms`), unless an ``allow`` glob admits every path beneath it
+    (:func:`_admits_directory`). So ``mv payload sub/.git`` meets ``*/.git/config`` and
+    ``tar -C ~/.ssh`` meets ``~/.ssh/*``; ``target`` is normalized
+    (:func:`_normalized_target`)."""
+    forms = _write_forms(target)
+    for cut, _rest, glob in _glob_cuts(deny):
+        if any(fnmatch.fnmatchcase(form, cut) for form in forms):
+            return None if _admits_directory(target, allow) else glob
+    return None
+
+
+def _write_forms(target: str) -> tuple[str, ...]:
+    """``target`` as a case-insensitive file system may read it (1.3.2): lower-cased (as
+    1.3.1 matched it) and case-folded after NFC (``.baſhrc`` is ``.bashrc`` on APFS, the
+    Kelvin sign a ``k``), so matching either only adds refusals."""
+    return tuple(dict.fromkeys((target.lower(), unicodedata.normalize("NFC", target).casefold())))
+
+
+class _WritePlaces:
+    """What the redirect check reads once per line (1.3.2): the directories a relative
+    target may sit in (:func:`_working_directories`, worked out on first use) and whether
+    the line's globs match a leading dot (:func:`_dot_globbing`)."""
+
+    def __init__(self, walk: _Walk) -> None:
+        self._walk = walk
+        self._directories: _Directories | None = None
+        self.dots = _dot_globbing(walk)
+
+    @property
+    def directories(self) -> _Directories:
+        if self._directories is None:
+            self._directories = _working_directories(self._walk)
+        return self._directories
+
+
+def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool]:
+    """The texts a write target may have once the shell has run (1.3.2), and whether the
+    shell still decides it: each value the line gives put in (:func:`_with_values`), each
+    brace expansion made, a glob kept as a pattern. A source's name inside a destination
+    is undecided only where its value is not known (``cp "$f" out/`` in no ``for``
+    loop); any other target the shell decides stays undecided, as before 1.3.2, after its
+    known forms are read (``D=.git/hooks; cp x $D/pre-commit`` is denied, and so is
+    ``cp x $HOME/.bashrc``, ``$HOME`` read as a home)."""
+    target = write.target
+    if _INPUT_TARGET in target:
+        return [], True
+    texts = [target]
+    unknown = not write.joined and _undecided(target)
+    if "$" in target:
+        given = _with_values(target, walk.values, walk.arrays)
+        texts = [text for text in given or () if "$" not in text]
+        unknown = unknown or given is None or not texts or _unknown_value(target, walk, write.at)
+        homed = _HOME_VARIABLE.sub("~", target, count=1)
+        if "$" not in homed:
+            texts.append(homed)  # `$HOME/.bashrc`, as the read check reads it
+    made: list[str] = []
+    for text in texts:
+        expansions = _brace_expansions(text) if "{" in text else [text]
+        if expansions is None:
+            unknown = True
+        else:
+            made += expansions
+    return list(dict.fromkeys(made)), unknown
+
+
+def _write_paths(target: str) -> list[str]:
+    """A write target as ``redirect_deny`` matches it (1.3.2): normalized
+    (:func:`_normalized_target`), and as the read check reads a path (:func:`_read_path`:
+    a home written out is ``~``, ``/private/etc`` is ``/etc``, ``~/../..`` climbs from a
+    home two levels below ``/``, and one that climbs out of a home also from ``/root``). A
+    relative path that climbs above the line's directory is read from a home too
+    (``../.bashrc``), and from ``/`` when it climbs three levels or more, as deep as a
+    project in a home directory sits: a line run one or two levels below ``/`` (``/app``)
+    that climbs to ``/`` is not read so (``cp x ../lib/y`` stays a write beside the
+    project)."""
+    paths = [_normalized_target(target), _read_path(target)]
+    homed = _HOME_VARIABLE.sub("~", target, count=1)
+    if homed.startswith("~/") and _normalized_target(homed[2:]).startswith(".."):
+        paths.append(_read_path("/root/" + homed[2:]))  # `~/../etc/x` as root
+    climbed = _climbed(target)
+    if climbed:
+        paths.append(_read_path("~/" + climbed))
+        if _normalized_target(target).startswith("../../.."):
+            paths.append(_read_path("/" + climbed))
+    return list(dict.fromkeys(paths))
 
 
 def _actions(argv: list[str]) -> frozenset[str]:
@@ -1555,17 +1700,75 @@ def _xargs_beside(argv: list[str]) -> list[Inner]:
     return [rest] if rest and (not old or old[0] != rest) else []
 
 
+_FIND_ACTIONS = ("-exec", "-execdir", "-ok", "-okdir")
+#: find's primaries that take a value (GNU findutils 4.10 and BSD find), and ``-fprintf``,
+#: which takes two; ``-newerXY`` takes one too (:func:`_find_values`).
+_FIND_VALUE_TESTS = frozenset(
+    _words(
+        "-name -iname -path -ipath -wholename -iwholename -regex -iregex -lname -ilname "
+        "-newer -anewer -cnewer -Bnewer -perm -type -xtype -user -group -uid -gid -size "
+        "-links -inum -atime -ctime -mtime -Btime -amin -cmin -mmin -Bmin -used -fstype "
+        "-maxdepth -mindepth -samefile -context -printf -fprint -fprint0 -fls -regextype "
+        "-files0-from -flags -xattrname"
+    )
+)
+_FIND_NEWER = re.compile(r"-newer[aBcmt][aBcmt]", re.ASCII)
+
+
+def _find_values(word: str) -> int:
+    """How many words after ``word`` find reads as its values (1.3.2)."""
+    if word == "-fprintf":
+        return 2
+    return 1 if word in _FIND_VALUE_TESTS or _FIND_NEWER.fullmatch(word) else 0
+
+
+def _exec_blocks(argv: list[str], real: bool) -> list[tuple[int, int]] | None:
+    """Where each of find's ``-exec`` / ``-execdir`` / ``-ok`` / ``-okdir`` commands starts
+    (the action word's index) and ends (its ``;`` or ``+``). The first reading ends one at
+    the first ``;`` or ``+``; the ``real`` one (1.3.2) as find does, at a ``;`` or at a
+    ``+`` right after ``{}``, so ``cp -f + .git/hooks/pre-commit ';'`` is one command, and
+    past a test's value (``-name -exec`` names ``-exec``). None when a command has no end
+    in that reading."""
+    blocks: list[tuple[int, int]] = []
+    index = 1
+    while index < len(argv):
+        if real and _find_values(argv[index]):
+            index += 1 + _find_values(argv[index])
+            continue
+        if argv[index] in _FIND_ACTIONS:
+            end = next(
+                (
+                    i
+                    for i in range(index + 1, len(argv))
+                    if argv[i] == ";"
+                    or (argv[i] == "+" and (not real or (i > index + 1 and argv[i - 1] == "{}")))
+                ),
+                None,
+            )
+            if end is None:
+                return None
+            blocks.append((index, end))
+            index = end
+        index += 1
+    return blocks
+
+
 def _find(argv: list[str]) -> list[Inner]:
+    """The commands find runs: as first read, and (1.3.2) beside them, where it differs,
+    as find reads them (:func:`_exec_blocks`), so no verdict drops."""
     inner: list[Inner] = []
     index = 1
     while index < len(argv):
-        if argv[index] in ("-exec", "-execdir", "-ok", "-okdir"):
+        if argv[index] in _FIND_ACTIONS:
             end = next((i for i in range(index + 1, len(argv)) if argv[i] in (";", "+")), None)
             if end is None:
                 raise _Unanalyzable(f"its {argv[index]} has no closing ; or +")
             inner.append(argv[index + 1 : end])
             index = end
         index += 1
+    for start, end in _exec_blocks(argv, real=True) or []:
+        if argv[start + 1 : end] not in inner:
+            inner.append(argv[start + 1 : end])
     return inner
 
 
@@ -3042,6 +3245,16 @@ def _sort(argv: list[str]) -> list[Inner]:
     ]
 
 
+def _install(argv: list[str]) -> list[Inner]:
+    """The program GNU install's ``--strip-program`` names (1.3.2): install runs it on each
+    file it installs with ``-s``. ``--strip`` is its own option, never a prefix of this
+    one; BSD install reads ``STRIPBIN`` instead (:data:`_FOLLOWED_ENV_VARS`)."""
+    found, _ = _read_options(argv[1:], "gmoSt", ("strip-program",), exact=("strip",), shortest=1)
+    return [
+        item for option, value in found if option == "strip-program" for item in _as_program(value)
+    ]
+
+
 def _split(argv: list[str]) -> list[Inner]:
     """The command GNU split's ``--filter`` runs for each piece, a line: split hands it to
     ``$SHELL -c`` with the piece on stdin (1.3.1), so a filter that is a tool reading its
@@ -3916,6 +4129,8 @@ _LAUNCHING_OPTIONS: dict[str, Any] = {
     "sqlite3": _sqlite3,
     **dict.fromkeys(("rpm", "rpmquery", "rpmspec", "rpmbuild", "rpmkeys", "rpmsign"), _rpm),
     **dict.fromkeys(("make", "gmake"), _make),
+    # (1.3.2) the program install strips a binary with
+    **dict.fromkeys(("install", "ginstall"), _install),
 }
 
 #: The programs whose readers 1.3.1 added (for :func:`_tool_name`).
@@ -3924,6 +4139,7 @@ _LAUNCHING_131 = frozenset(
     | {"dpkg", "apt-get", "apt", "apt-cache", "aptitude", "strace", "ltrace", "gdb"}
     | {"gdb-multiarch", "psql", "mysql", "mariadb", "sqlite3", "rpm", "rpmquery", "rpmspec"}
     | {"rpmbuild", "rpmkeys", "rpmsign", "make", "gmake"}
+    | {"install", "ginstall"}  # (1.3.2) read the same way
 )
 
 #: Programs whose 1.3.1 readers leave the command's own words read as before: their lines
@@ -3934,6 +4150,7 @@ _READ_AS_BEFORE = frozenset(
     | {"dpkg", "apt-get", "apt", "apt-cache", "aptitude", "strace", "ltrace", "psql"}
     | {"mysql", "mariadb", "rpm", "rpmquery", "rpmspec", "rpmbuild", "rpmkeys", "rpmsign"}
     | {"make", "gmake"}
+    | {"install", "ginstall"}  # (1.3.2)
 )
 
 #: su and runuser (1.2.0): the walk keeps them leaves, as before (their words keep the
@@ -5021,6 +5238,1221 @@ def _destination(words: list[str]) -> set[int]:
     return {operands[-1]} if len(operands) >= 2 else set()
 
 
+# ------------------------------------------------------------------ writers' destinations
+
+
+class _Destination(NamedTuple):
+    """A path a writer names in its arguments (1.3.2): the option that names it (or the
+    program), the path, ``joined``: a source's name inside a destination directory
+    (``cp evil/.git sub/`` writes ``sub/.git``), judged after the read check, so a line
+    whose source is already a refused read keeps that reason; ``dots``: the name is a
+    pattern whose wildcards match a leading dot (``find -name '*'``); ``base``: the
+    destination a joined name sits in; and ``directory``: the path is also read as a
+    directory the writer may fill with names the line does not show (a recursive copy, a
+    move, a link, an extraction). A plain file copy's names are its sources' and are read
+    as joined names, so ``cp settings.json .vscode/`` is not read as filling ``.vscode``."""
+
+    option: str
+    target: str
+    joined: bool = False
+    dots: bool = False
+    base: str = ""
+    directory: bool = True
+
+
+@dataclass(frozen=True)
+class _Getopt:
+    """A writer's options as one implementation reads them (1.3.2), from its ``--help``
+    (GNU coreutils 9.12, GNU sed 4.9) or man page (macOS, FreeBSD): the short options that
+    take a value (the rest of the cluster, or the next word), those that take only an
+    attached one (GNU sed's ``-i``), the flags, and the long options that take a value
+    (after ``=`` or as the next word), take one only after ``=``, or take none. GNU
+    getopt reads options after operands (``permute``) and any unambiguous prefix of a long
+    one; BSD getopt stops at the first operand and has no long options. ``negatable``:
+    rsync's ``--no-OPTION`` turns off any option, long or one letter (``--no-D``)."""
+
+    values: str = ""
+    flags: str = ""
+    attached: str = ""
+    long_values: tuple[str, ...] = ()
+    long_optional: tuple[str, ...] = ()
+    long_flags: tuple[str, ...] = ()
+    permute: bool = True
+    negatable: bool = False
+
+
+@dataclass
+class _Reading:
+    """What one :class:`_Getopt` reading of a writer's words found: its options with their
+    values, its operands, and whether every word was one it knows. ``loose`` holds every
+    word that may name a path (operands, and values attached to options it does not know),
+    for a reading that met an option it does not know; ``flags`` the options it read as
+    flags (BSD ``install -T`` takes a value where GNU's ``-T`` is a flag)."""
+
+    options: list[tuple[str, str]] = field(default_factory=list)
+    operands: list[str] = field(default_factory=list)
+    known: bool = True
+    loose: list[str] = field(default_factory=list)
+    flags: set[str] = field(default_factory=set)
+
+    def given(self, *names: str) -> list[str]:
+        """The values of the options named (``-t``, ``target-directory``), in order."""
+        return [value for option, value in self.options if option in names]
+
+
+def _writer_long(name: str, table: _Getopt) -> str | None:
+    """The long option ``--name`` spells under ``table``: itself, or the one option it is an
+    unambiguous prefix of, as GNU getopt_long reads it; None when it names none or several
+    (the program then stops with an error, and the reading counts as not known). Under a
+    ``negatable`` table, ``no-`` and any option it knows (``--no-perms``, ``--no-D``) is a
+    flag, as rsync reads it."""
+    names = (*table.long_values, *table.long_optional, *table.long_flags)
+    if name in names:
+        return name
+    matches = [option for option in names if name and option.startswith(name)]
+    if len(matches) == 1:
+        return matches[0]
+    negated = name.removeprefix("no-")
+    if table.negatable and negated != name:
+        letter = len(negated) == 1 and negated in table.flags + table.values
+        if letter or _writer_long(negated, replace(table, negatable=False)) is not None:
+            return name
+    return None
+
+
+def _read_writer(args: list[str], table: _Getopt) -> _Reading:
+    """``args`` as ``table``'s getopt reads them (:class:`_Reading`)."""
+    reading = _Reading()
+    index = 0
+    ended = False
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if ended or word == "-" or not word.startswith("-"):
+            reading.operands.append(word)
+            reading.loose.append(word)
+            ended = ended or not table.permute
+            continue
+        if word == "--":
+            ended = True
+            continue
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            full = _writer_long(name, table)
+            if full is None:
+                reading.known = False
+                if eq:
+                    reading.loose.append(value)
+            elif full in table.long_values:
+                if not eq and index < len(args):
+                    value = args[index]
+                    index += 1
+                elif not eq:
+                    reading.known = False
+                reading.options.append((full, value))
+            elif full in table.long_optional:
+                reading.options.append((full, value))
+            else:
+                reading.known = reading.known and not eq
+                reading.options.append((full, ""))
+                reading.flags.add(full)
+            continue
+        for position, letter in enumerate(word[1:], start=1):
+            rest = word[position + 1 :]
+            if letter in table.attached:
+                reading.options.append((f"-{letter}", rest))
+                break
+            if letter in table.values:
+                if not rest and index < len(args):
+                    rest = args[index]
+                    index += 1
+                elif not rest:
+                    reading.known = False
+                reading.options.append((f"-{letter}", rest))
+                break
+            if letter not in table.flags:
+                reading.known = False
+                if rest:
+                    reading.loose.append(rest)
+                break
+            reading.options.append((f"-{letter}", ""))
+            reading.flags.add(f"-{letter}")
+    return reading
+
+
+def _readings(args: list[str], tables: tuple[_Getopt, ...]) -> list[_Reading]:
+    """The readings of ``args`` under ``tables`` that know every word: each is how one
+    implementation runs the command, and one that meets an option it does not know stops
+    with an error. When none knows every word, all of them, read through their ``loose``
+    words: the policy does not know which program runs, so any word may be the target."""
+    readings = [_read_writer(args, table) for table in tables]
+    return [reading for reading in readings if reading.known] or readings
+
+
+def _copier_table(gnu_values: str, gnu_flags: str, longs: str, bsd: _Getopt) -> tuple[_Getopt, ...]:
+    """A copier's readings: GNU's (every program here takes ``-S`` / ``--suffix``,
+    ``-t`` / ``--target-directory`` and an optional ``--backup``), GNU's again without
+    reordering (``POSIXLY_CORRECT`` set, where the line may not show it: options end at the
+    first operand, so ``cp -u a -S/.git/config`` writes ``-S/.git/config``), and BSD's."""
+    long_values, long_optional, long_flags = (_words(part) for part in longs.split("|"))
+    gnu = _Getopt(
+        values=gnu_values,
+        flags=gnu_flags,
+        long_values=("suffix", "target-directory", *long_values),
+        long_optional=("backup", *long_optional),
+        long_flags=("help", "version", "verbose", "no-target-directory", *long_flags),
+    )
+    return gnu, replace(gnu, permute=False), bsd
+
+
+#: rsync's short flags (samba rsync 3.4 and openrsync, which macOS ships as
+#: ``/usr/bin/rsync``): ``-b`` is ``--backup``; ``-t`` is ``--times``, never a target.
+_RSYNC_FLAGS = "0468AabCcDdEFgHhIiJKkLlmNnOoPpqRrSstUuVvWXxyz"
+
+#: Each copier's readings (1.3.2): GNU coreutils 9.12's ``--help`` and the BSD man page
+#: (macOS, FreeBSD; OpenBSD's letters are a subset). GNU ``install -D`` and ``-T`` are
+#: flags where BSD's take a value; BSD ``cp -S`` is a flag where GNU's takes one.
+_COPIER_READINGS: dict[str, tuple[_Getopt, ...]] = {
+    "cp": _copier_table(
+        "St",
+        "abdfiHlLnPpRrsTuvxZ",
+        "no-preserve sparse | preserve reflink update context | archive attributes-only "
+        "copy-contents debug dereference force interactive link no-clobber no-dereference "
+        "one-file-system parents recursive remove-destination strip-trailing-slashes "
+        "symbolic-link keep-directory-symlink",
+        _Getopt(flags="acfHiLlNnPpRrSsvXx", permute=False),
+    ),
+    "mv": _copier_table(
+        "St",
+        "bfinTuvZ",
+        " | update | context debug exchange force interactive no-clobber no-copy "
+        "strip-trailing-slashes",
+        _Getopt(flags="fhinv", permute=False),
+    ),
+    "install": _copier_table(
+        "gmoSt",
+        "bcCdDpsTvZ",
+        "group mode owner strip-program | context | compare debug directory preserve-context "
+        "preserve-timestamps strip",
+        _Getopt(values="BDfghlMmoT", flags="bCcdpSsUv", permute=False),
+    ),
+    "ln": _copier_table(
+        "St",
+        "bdFfiLnPrsTv",
+        " | | directory force interactive logical no-dereference physical relative symbolic",
+        _Getopt(flags="FfhiLnPsvw", permute=False),
+    ),
+    "scp": (
+        _Getopt(values=_SCP_VALUE_LETTERS, flags="346ABCOpqRrsTvt"),
+        _Getopt(values=_SCP_VALUE_LETTERS, flags="346ABCOpqRrsTvt", permute=False),
+    ),
+    "rsync": (
+        _Getopt(
+            values=_RSYNC_VALUE_LETTERS,
+            flags=_RSYNC_FLAGS,
+            negatable=True,
+            long_values=_words(
+                "address backup-dir block-size bwlimit cc checksum-choice checksum-seed chmod "
+                "chown compare-dest compress-choice compress-level config contimeout copy-as "
+                "copy-dest debug dparam early-input exclude exclude-from files-from filter "
+                "groupmap iconv include include-from info link-dest log-file log-file-format "
+                "log-format max-alloc max-delete max-size min-size modify-window "
+                "only-write-batch out-format outbuf partial-dir password-file port protocol "
+                "read-batch remote-option rsh rsync-path skip-compress sockopts stderr "
+                "stop-after stop-at suffix temp-dir timeout usermap write-batch zc zl"
+            ),
+            long_flags=_words(
+                "8-bit-output acls append append-verify archive atimes backup blocking-io "
+                "cache checksum compress copy-devices copy-dirlinks copy-links "
+                "copy-unsafe-links crtimes cvs-exclude daemon del delay-updates delete "
+                "delete-after delete-before delete-delay delete-during delete-excluded "
+                "delete-missing-args devices dirs dry-run executability existing "
+                "extended-attributes fake-super force from0 fsync fuzzy group hard-links help "
+                "human-readable i-d i-r ignore-errors ignore-existing ignore-missing-args "
+                "ignore-non-existing ignore-times implied-dirs inc-recursive inplace ipv4 ipv6 "
+                "itemize-changes keep-dirlinks links list-only mkpath msgs2stderr munge-links "
+                "no-cache no-detach no-implied-dirs no-motd no-super numeric-ids "
+                "old-args old-d old-dirs omit-dir-times omit-link-times one-file-system "
+                "open-noatime owner partial perms preallocate progress protect-args "
+                "prune-empty-dirs quiet recursive relative remove-source-files safe-links "
+                "secluded-args size-only sparse specials stats super times trust-sender "
+                "update verbose version whole-file write-devices xattrs"
+            ),
+        ),
+    ),
+}
+for _gnu in ("cp", "mv", "install", "ln"):
+    _COPIER_READINGS["g" + _gnu] = _COPIER_READINGS[_gnu]
+_COPIER_READINGS["openrsync"] = _COPIER_READINGS["rsync"]
+#: macOS's ditto (``ditto -h``): ``ditto [options] src ... dst``, with only long options
+#: taking a value (``--outBom`` writes its file).
+_COPIER_READINGS["ditto"] = (
+    _Getopt(
+        flags="cjkvVXxz",
+        long_values=("arch", "bom", "lang", "outBom", "zlibCompressionLevel"),
+        long_flags=_words(
+            "acl clone extattr hfsCompression keepParent noacl noclone noextattr "
+            "nocache nohfsCompression nopreserveHFSCompression noqtn norsrc password "
+            "persistRootless preserveHFSCompression qtn rsrc sequesterRsrc help"
+        ),
+    ),
+)
+#: tee's readings (1.3.2): GNU coreutils 9.12 and BSD.
+_TEE_READINGS = (
+    _Getopt(
+        flags="aip",
+        long_optional=("output-error",),
+        long_flags=("append", "ignore-interrupts", "help", "version"),
+    ),
+    _Getopt(flags="ai", permute=False),
+)
+#: sed's readings (1.3.2): GNU sed 4.9 (``-i[SUFFIX]``, ``--in-place[=SUFFIX]``) and BSD
+#: (``-i extension`` and ``-I extension``, the extension a word of its own when not attached:
+#: ``sed -i 's/a/b/' f`` takes the script as the extension there).
+_SED_READINGS = (
+    _Getopt(
+        values="efl",
+        attached="i",
+        flags="bEnrsuz",
+        long_values=("expression", "file", "line-length"),
+        long_optional=("in-place",),
+        long_flags=_words(
+            "binary debug follow-symlinks help null-data zero-terminated posix quiet silent "
+            "regexp-extended sandbox separate unbuffered version"
+        ),
+    ),
+    _Getopt(values="efiI", flags="EHalnru", permute=False),
+)
+#: Where a value the shell or a wrapper gives decides the path (1.3.2): ``xargs`` input
+#: after a writer's words, ``UNZIP=`` options, find's ``{}`` with no ``-name``. A write
+#: holding it is held, whatever values the line gives.
+_INPUT_TARGET = "${input}"
+
+
+def _remote_operand(word: str) -> bool:
+    """Whether rsync or scp reads ``word`` as another host's path: ``rsync://`` / ``scp://``,
+    or a ``:`` before the first ``/`` (``host:path``, ``host::module``), whose host part the
+    line decides (a ``$`` there may hold a ``/``, making it a local path)."""
+    if word.casefold().startswith(("rsync://", "scp://")):
+        return True
+    head, _slash, _ = word.partition("/")
+    host, colon, _ = head.partition(":")
+    return bool(colon) and bool(host) and not _undecided(host)
+
+
+def _source_names(sources: list[str], whole: bool, contents: bool) -> list[str]:
+    """The names a copier gives its sources inside a destination directory: each source's
+    last part (``evil/.git`` copied into ``sub/`` is ``sub/.git``), or with ``whole``
+    (``cp --parents``, ``rsync -R``) its whole relative path, and for rsync also the part
+    after a ``/./``, a trailing ``/`` included. ``contents``: without ``whole``, a source
+    ending in ``/`` gives its contents (rsync), which the policy does not read. A name the
+    shell decides (``$``, a glob, a brace) is kept: the redirect check reads its values
+    and patterns, and holds what it cannot read."""
+    names: list[str] = []
+    for source in sources:
+        path = source.partition(":")[2] if _remote_operand(source) else source
+        if whole:
+            names += [part.strip("/") for part in (path, path.partition("/./")[2]) if part]
+        elif not (contents and source.endswith("/")):
+            names.append(posixpath.basename(path.rstrip("/")))
+    return [name for name in dict.fromkeys(names) if name and name not in (".", "..")]
+
+
+def _copier_writes(program: str, args: list[str], *, posix: bool = False) -> list[_Destination]:
+    """Where cp, mv, install, ln, rsync, scp and ditto write, under each reading of their
+    options (:func:`_readings`): the ``-t`` / ``--target-directory`` values (coreutils'
+    only: rsync's ``-t`` is ``--times``), else (``install -d``) every operand, else the last
+    of two or more operands (of one, for ``ln``: a link named after it, here), and inside
+    it each source's name (:func:`_source_names`) unless the destination is that source's
+    backup (:func:`_backup_of`); then what :func:`_side_writes` adds. A reading that meets
+    an option it does not know counts every word as a target. rsync and scp write only a
+    local destination, a loopback host's included (:func:`_loopback_path`). ``posix``:
+    the line sets ``POSIXLY_CORRECT``, so rsync and ditto stop reading options at the
+    first operand too."""
+    writes: list[_Destination] = []
+    synced = program in ("rsync", "openrsync")
+    remote = synced or program == "scp"
+    tables = _COPIER_READINGS[program]
+    if posix:
+        tables += tuple(replace(table, permute=False) for table in tables if table.permute)
+    for reading in _readings(args, tables):
+        filling = _fills_directories(program, reading)
+        given = [] if remote else reading.given("-t", "target-directory")
+        sources: list[str] = []
+        names: list[str] = []
+        if not reading.known:
+            targets = [*reading.loose, *given]
+        else:
+            targets, sources = _copier_targets(program, reading, given)
+            whole = reading.given("-R", "relative") if synced else reading.given("parents")
+            if program == "ditto":
+                whole = []
+            flat = {"-T", "no-target-directory"} & reading.flags and not remote
+            if not flat:  # ditto too: a file source lands inside the directory (1.3.2)
+                names = _source_names(sources, bool(whole) and program != "scp", synced)
+            # a name the shell or find decides is not read whole: the directory is
+            filling = filling or any(_undecided(name) for name in names)
+        if remote:
+            local = [_loopback_path(target) for target in targets if _remote_operand(target)]
+            targets = [target for target in targets if not _remote_operand(target)]
+            targets += [path for path in local if path]
+        joined = [
+            _Destination(
+                program,
+                posixpath.join(target, name),
+                joined=True,
+                base=target,
+                directory=filling,
+            )
+            for target in targets
+            if not _undecided(target)
+            for name in names
+            if given or target.endswith("/") or not _backup_of(target, name)
+        ]
+        writes += [_Destination(program, target, directory=filling) for target in targets]
+        writes += joined
+        written = [*targets, *(write.target for write in joined)]
+        writes += _side_writes(program, reading, targets, written, sources)
+        if program == "scp" and "-t" in reading.flags:
+            # (1.3.2) sink mode, scp's own other end: it writes the names its stdin sends
+            writes.append(_Destination(program, _INPUT_TARGET))
+    return writes
+
+
+#: The options that make a copier copy directories (1.3.2): GNU and BSD cp's and scp's
+#: recursion, rsync's recursion, ``--dirs``, ``--relative`` and ``--mkpath`` (which make
+#: directories) and ``--files-from`` (which implies ``--dirs``), install's ``-d``.
+_FILLING_OPTIONS = frozenset(
+    {"-r", "-R", "-a", "-d", "recursive", "archive", "dirs", "relative", "mkpath"}
+    | {"files-from", "directory"}
+)
+
+
+def _fills_directories(program: str, reading: _Reading) -> bool:
+    """Whether a copier's destination is also read as a directory it may fill with names
+    the line does not show (:attr:`_Destination.directory`): mv, ln and ditto always, a
+    reading with an option it does not know too, and cp, install, rsync and scp with an
+    option of :data:`_FILLING_OPTIONS` (cp's ``-d`` is ``--no-dereference`` and scp has
+    none, but reading them as filling only adds checks)."""
+    if program in ("mv", "gmv", "ln", "gln", "ditto") or not reading.known:
+        return True
+    given = {option for option, _value in reading.options}
+    return bool(given & _FILLING_OPTIONS)
+
+
+#: What a backup's name adds to its file's (1.3.2): ``.bak``, ``.orig``, ``~``, ``.1``,
+#: ``-20261218`` and the like, as people and tools name them.
+_BACKUP_SUFFIX = re.compile(
+    r"(?:[._-]?(?:bak|backup|orig|old|save|sav|prev|bk|copy|tmp)[._-]?[0-9]*|[._-][0-9]{1,14})"
+    r"~?|~",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _backup_of(target: str, name: str) -> bool:
+    """Whether a copier's destination ``target`` is named as a backup of its source ``name``
+    (``cp ~/.bashrc ~/.bashrc.bak``): then it is read as the file it names, not as a
+    directory holding the source's name. A directory so named that already exists is the
+    file system's state, which the policy does not read."""
+    base = posixpath.basename(target).lstrip(".")
+    stem = name.lstrip(".")
+    if not stem or _undecided(name) or not base.casefold().startswith(stem.casefold()):
+        return False
+    return bool(_BACKUP_SUFFIX.fullmatch(base[len(stem) :]))
+
+
+#: Host names and addresses that are this machine (1.3.2): scp and rsync to them write here.
+_LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", "::1"})
+
+
+def _loopback_path(word: str) -> str:
+    """The local path an rsync or scp operand names on a loopback host (1.3.2):
+    ``localhost:.bashrc`` is ``~/.bashrc`` (the remote side starts in the user's home),
+    ``127.0.0.1:/etc/x`` is ``/etc/x``, an rsync daemon module an undecided target;
+    ``""`` for another host."""
+    if word.casefold().startswith(("rsync://", "scp://")):
+        rest = word.partition("://")[2]
+        host, slash, path = rest.partition("/")
+        path = "/" + path if slash else ""
+        daemon = word.casefold().startswith("rsync://")
+    else:
+        bracketed = re.match(r"(?:[^@/]*@)?\[([^]]*)\]:(.*)", word, re.DOTALL)
+        host, path = bracketed.groups() if bracketed else word.partition(":")[::2]
+        daemon = path.startswith(":")
+    host = host.rpartition("@")[2]
+    if host.startswith("["):
+        host = host[1:].partition("]")[0]
+    else:
+        host = host.partition(":")[0] if host.count(":") == 1 else host
+    folded = host.casefold().rstrip(".")
+    loopback = (
+        folded in _LOOPBACK_NAMES
+        or folded.endswith(".localhost")
+        or folded.startswith("127.")
+        or folded in ("0", "0.0.0.0")
+    )
+    if not loopback:
+        return ""
+    if daemon:
+        return _INPUT_TARGET
+    if path.startswith(("/", "~")):
+        return path
+    return posixpath.join("~", path) if path else "~/"
+
+
+def _copier_targets(
+    program: str, reading: _Reading, given: list[str]
+) -> tuple[list[str], list[str]]:
+    """A known reading's destinations and sources (:func:`_copier_writes`)."""
+    operands = reading.operands
+    if given:
+        return given, operands
+    if program in ("install", "ginstall") and reading.given("-d", "directory"):
+        return operands, []
+    if len(operands) == 1 and program in ("ln", "gln"):
+        return [posixpath.basename(operands[0].rstrip("/")) or operands[0]], []
+    if len(operands) >= 2:
+        return operands[-1:], operands[:-1]
+    return [], operands
+
+
+def _side_writes(
+    program: str, reading: _Reading, targets: list[str], written: list[str], sources: list[str]
+) -> list[_Destination]:
+    """What a copier writes besides its destination (1.3.2): a backup of each file it
+    replaces under the suffix given (GNU ``-S`` / ``--suffix``, which alone makes backups;
+    BSD install's ``-B``; rsync's ``--suffix``): ``cp -b -S fig other .git/con`` renames the
+    old ``.git/con`` to ``.git/config``; ``mv --exchange``'s sources, which take the
+    destination's place; BSD ``install -M``'s metalog; ``ditto --outBom``; and rsync's own
+    files (:func:`_rsync_writes`)."""
+    found: list[_Destination] = []
+    suffixes = reading.given("-S", "suffix")
+    if program in ("install", "ginstall"):
+        suffixes += reading.given("-B")
+        found += [_Destination("-M", value, directory=False) for value in reading.given("-M")]
+    if program in ("rsync", "openrsync", "scp"):
+        suffixes = reading.given("suffix")
+    found += [
+        _Destination("--suffix", path + suffix, directory=False)
+        for suffix in suffixes
+        if suffix
+        for path in written
+        if not _undecided(path)
+    ]
+    if "exchange" in reading.flags:
+        found += [_Destination("--exchange", source) for source in sources]
+    found += [_Destination("--outBom", value, directory=False) for value in reading.given("outBom")]
+    if program in ("rsync", "openrsync"):
+        found += _rsync_writes(reading, targets)
+        remote = reading.given("-M", "remote-option")
+        if remote:
+            # (1.3.2) a local copy's receiver is rsync here, reading these as its options
+            other = _read_writer(remote, _COPIER_READINGS["rsync"][0])
+            found += _rsync_writes(other, targets)
+            found += [
+                _Destination("--suffix", path + suffix, directory=False)
+                for suffix in other.given("suffix")
+                if suffix
+                for path in written
+                if not _undecided(path)
+            ]
+            if not other.known:
+                found.append(_Destination("-M", _INPUT_TARGET))
+    return found
+
+
+def _rsync_writes(reading: _Reading, targets: list[str]) -> list[_Destination]:
+    """What rsync writes besides its destination: ``--log-file``, the batch files
+    (``--write-batch FILE`` and ``--only-write-batch FILE`` write FILE and FILE.sh, a
+    script), and the backup, partial and temporary directories, each as written and, when
+    relative, under each local destination (rsync reads them relative to it)."""
+    writes: list[_Destination] = []
+    for option, value in reading.options:
+        name = option if option.startswith("-") else f"--{option}"
+        if option == "log-file":
+            writes.append(_Destination(name, value, directory=False))
+        elif option in ("write-batch", "only-write-batch"):
+            writes += [
+                _Destination(name, value, directory=False),
+                _Destination(name, value + ".sh", directory=False),
+            ]
+        elif option in ("backup-dir", "partial-dir", "temp-dir", "-T"):
+            writes.append(_Destination(name, value))
+            if not value.startswith(("/", "~")):
+                writes += [
+                    _Destination(name, posixpath.join(target, value))
+                    for target in targets
+                    if not _undecided(target)
+                ]
+    return writes
+
+
+def _tee_writes(program: str, args: list[str]) -> list[_Destination]:
+    """Every file tee writes, under GNU's reading and BSD's (:func:`_readings`)."""
+    return [
+        _Destination(program, word, directory=False)
+        for reading in _readings(args, _TEE_READINGS)
+        for word in (reading.operands if reading.known else reading.loose)
+    ]
+
+
+def _dd_writes(_name: str, args: list[str]) -> list[_Destination]:
+    """Every file a ``dd of=`` names."""
+    return [
+        _Destination("of=", word[3:], directory=False) for word in args if word.startswith("of=")
+    ]
+
+
+def _link_writes(_name: str, args: list[str]) -> list[_Destination]:
+    """``link FILE1 FILE2`` writes FILE2 (GNU coreutils and macOS); every word, after an
+    option it does not know."""
+    operands = [word for word in args if word != "--"]
+    if any(word.startswith("-") for word in operands):
+        return [_Destination("link", word, directory=False) for word in operands]
+    return [_Destination("link", operands[-1], directory=False)] if len(operands) >= 2 else []
+
+
+def _sed_backups(file: str, suffix: str) -> list[str]:
+    """The backup ``sed -i SUFFIX`` writes for ``file``: the file and the suffix; and, as
+    GNU sed reads a suffix holding ``*``, the suffix with each ``*`` the file's name, in the
+    file's directory (``-i'.git/hooks/*'`` on ``pre-commit`` writes
+    ``.git/hooks/pre-commit``) and as written."""
+    backups = [file + suffix]
+    if "*" in suffix:
+        named = suffix.replace("*", posixpath.basename(file))
+        backups += [named, posixpath.join(posixpath.dirname(file), named)]
+    return backups
+
+
+def _sed_writes(_name: str, args: list[str]) -> list[_Destination]:
+    """The files ``sed -i`` edits in place: every operand after the script (each operand,
+    with ``-e`` / ``-f``), under GNU's reading and BSD's (``-i`` / ``-I``), and the backup
+    of each under the suffix given (:func:`_sed_backups`). When neither reading knows every
+    word, every word that may name a path, if any could ask for editing in place (a cluster
+    holding ``i`` or ``I``, a prefix of ``--in-place``)."""
+    writes: list[_Destination] = []
+    for reading in _readings(args, _SED_READINGS):
+        if not reading.known:
+            if any(
+                (w.startswith("--") and "in-place".startswith(w[2:].partition("=")[0]))
+                or (w.startswith("-") and not w.startswith("--") and set("iI") & set(w[1:]))
+                for w in args
+            ):
+                writes += [_Destination("-i", word, directory=False) for word in reading.loose]
+                # the backup's suffix is a word no reading places: undecided (1.3.2)
+                writes.append(_Destination("-i", _INPUT_TARGET, directory=False))
+            continue
+        suffixes = reading.given("-i", "-I", "in-place")
+        if not suffixes and not {"-i", "-I", "in-place"} & {o for o, _ in reading.options}:
+            continue
+        scripted = reading.given("-e", "expression", "-f", "file")
+        files = reading.operands if scripted else reading.operands[1:]
+        writes += [_Destination("-i", word, directory=False) for word in files]
+        writes += [
+            _Destination("-i", backup, directory=False)
+            for suffix in suffixes
+            if suffix
+            for word in files
+            if not _undecided(word)
+            for backup in _sed_backups(word, suffix)
+        ]
+    return writes
+
+
+#: GNU tar's options that name a file it writes in any mode: the index of what it did, the
+#: incremental snapshot, the volume-number file.
+_TAR_WRITTEN_FILES = ("index-file", "listed-incremental", "volno-file")
+#: GNU tar's long options that create, add to or change the archive (any unambiguous
+#: prefix), and the letters that do: ``-c``, ``-r``, ``-u``, ``-A``.
+_TAR_ARCHIVE_WRITES = ("create", "append", "update", "catenate", "concatenate", "delete")
+
+
+def _tar_writes(program: str, args: list[str]) -> list[_Destination]:
+    """Where tar writes. Extracting (``-x`` in any cluster, ``--extract``, GNU ``--get``,
+    any prefix): ``.`` and each ``-C`` / ``--directory`` (bsdtar's ``--cd`` too), each
+    relative one taken from the one before, as tar changes directory, and in each the text
+    a renaming (GNU ``--transform`` / ``--xform``, bsdtar ``-s``) puts in a member's name.
+    Creating, adding to or changing an archive (``-c``, ``-r``, ``-u``, ``-A``,
+    ``--delete``): the ``-f`` / ``--file`` archive, and a renaming's text as if extracted
+    here. In any mode: ``--index-file``, ``-g`` / ``--listed-incremental`` and
+    ``--volno-file``. Read as GNU tar reads its short options and as bsdtar does (``tar``
+    may be either), the old style included (``tar xfC p.tar dir``: the first word's
+    letters take the next words in order)."""
+    gnu = program in ("gtar", "gnutar")
+    letters = (
+        (_TAR_VALUE_LETTERS,)
+        if gnu
+        else (_BSDTAR_VALUE_LETTERS,)
+        if program == "bsdtar"
+        else (_TAR_VALUE_LETTERS, _BSDTAR_VALUE_LETTERS)
+    )
+    writes: list[_Destination] = []
+    for values in letters:
+        gnu = values == _TAR_VALUE_LETTERS
+        # an unreadable bsdtar -s is refused by bsdtar, a flag to GNU tar: `tar -xsf a.tar`;
+        # bsdtar's -W takes a value too (1.3.2)
+        dashed = _tar_dashed(args, values if gnu else values + "W")
+        writes += _tar_reading(dashed, values, gnu, program == "bsdtar")
+    return writes
+
+
+def _tar_dashed(args: list[str], values: str) -> list[str]:
+    """tar's words with an old-style first word (``xfC p.tar dir``) dashed, each letter
+    that takes a value followed by the next word."""
+    words = list(args)
+    if words and not words[0].startswith("-"):
+        rest = words[1:]
+        dashed: list[str] = []
+        for letter in words[0]:
+            dashed.append(f"-{letter}")
+            if letter in values and rest:
+                dashed.append(rest.pop(0))
+        words = dashed + rest
+    return words
+
+
+def _tar_reading(words: list[str], values: str, gnu: bool, strict: bool) -> list[_Destination]:
+    """:func:`_tar_writes` under one reading of tar's short options (``values``: GNU's, or
+    bsdtar's); ``strict``: a renaming that cannot be read is an undecided target, else
+    (``tar``, which may be GNU's) none."""
+    extracting = archiving = False
+    directories: list[str] = []
+    top_levels: list[str] = []  # GNU tar's --one-top-level[=DIR], inside the last -C
+    archives: list[str] = []
+    renamings: list[tuple[str, str]] = []
+    writes: list[_Destination] = []
+    index = 0
+    while index < len(words) and words[index] != "--":
+        word = words[index]
+        index += 1
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            long = _long_option(
+                "--" + name,
+                ("directory", "file", "transform", "xform", *_TAR_WRITTEN_FILES),
+                exact=("list", "cd"),  # `--list` is no prefix of --listed-incremental
+            )
+            if name and ("extract".startswith(name) or "get".startswith(name)):
+                extracting = True
+            elif len(name) > 1 and any(w.startswith(name) for w in _TAR_ARCHIVE_WRITES):
+                archiving = True
+            elif name.startswith("one-t") and "one-top-level".startswith(name):
+                # with no DIR, a name taken from the archive's: decided when tar runs
+                top_levels.append(value if eq else _INPUT_TARGET)
+            elif name == "cd" or long is not None:
+                option = "directory" if name == "cd" else long[0] if long else ""
+                if not eq and index < len(words):
+                    value = words[index]
+                    index += 1
+                if option == "directory":
+                    directories.append(value)
+                elif option == "file":
+                    archives.append(value)
+                elif option in ("transform", "xform"):
+                    renamings.append((option, value))
+                else:
+                    writes.append(_Destination(f"--{option}", value, directory=False))
+        elif word.startswith("-") and word != "-":
+            for position, letter in enumerate(word[1:], start=1):
+                extracting = extracting or letter == "x"
+                archiving = archiving or letter in "cruA"
+                if letter == "W" and not gnu:
+                    # (1.3.2) bsdtar's `-W NAME=VALUE` is `--NAME=VALUE`: `-W directory=.git`
+                    value = word[position + 1 :]
+                    if not value and index < len(words):
+                        value = words[index]
+                        index += 1
+                    words.insert(index, "--" + value)
+                    break
+                if letter in values:
+                    value = word[position + 1 :]
+                    if not value and index < len(words):
+                        value = words[index]
+                        index += 1
+                    if letter == "C":
+                        directories.append(value)
+                    elif letter == "f":
+                        archives.append(value)
+                    elif letter == "g" and gnu:
+                        writes.append(_Destination("-g", value, directory=False))
+                    elif letter == "s" and not gnu:
+                        renamings.append(("-s", value))
+                    break
+    if archiving:
+        writes += [
+            _Destination("-f", archive, directory=False) for archive in archives if archive != "-"
+        ]
+    places = ["."]
+    if extracting:
+        current = ""
+        for directory in directories:
+            relative = current and not directory.startswith(("/", "~"))
+            current = posixpath.join(current, directory) if relative else directory
+            writes.append(_Destination("-C", current))
+            places.append(current)
+        writes.append(_Destination("-C", "."))
+        for top in top_levels:
+            inside = current and not top.startswith(("/", "~")) and not _undecided(top)
+            writes.append(
+                _Destination("--one-top-level", posixpath.join(current, top) if inside else top)
+            )
+    if extracting or archiving:
+        # (1.3.2) bsdtar also drops a member's leading backslashes, as it does slashes
+        writes += [
+            _Destination(option, posixpath.join(place, name))
+            for option, expression in renamings
+            for piece in _renamed_text(expression, option, strict or option != "-s")
+            for name in dict.fromkeys((piece.lstrip("/"), re.sub(r"^[/\\]+", "", piece)))
+            for place in places
+        ]
+    return writes
+
+
+def _renamed_text(expression: str, option: str, strict: bool) -> list[str]:
+    """The text a tar renaming puts in a member's name (1.3.2): each replacement, cut at
+    its back-references (``&``, ``\\1``), which give the member's own text. An expression
+    that cannot be read gives an undecided name, or (not ``strict``) none."""
+    try:
+        replacements = substitution_replacements(expression, leading_s=option != "-s")
+    except ValueError:
+        return [_INPUT_TARGET] if strict else []
+    pieces = [piece for text in replacements for piece in re.split(r"&|\\[0-9]", text)]
+    return [piece for piece in pieces if piece.strip("/")]
+
+
+def _unzip_writes(_name: str, args: list[str]) -> list[_Destination]:
+    """Each directory ``unzip -d`` names (``-d DIR`` or ``-dDIR``, in any cluster, before or
+    after the archive), and ``.``. ``-:`` lets a member's ``../`` climb out of it, so the
+    member decides: an undecided target."""
+    writes = [_Destination("-d", ".")]
+    for index, word in enumerate(args):
+        if word.startswith("-") and not word.startswith("--") and "d" in word[1:]:
+            value = word[word.index("d", 1) + 1 :]
+            if not value and index + 1 < len(args):
+                value = args[index + 1]
+            writes.append(_Destination("-d", value))
+        if word.startswith("-") and not word.startswith("--") and ":" in word[1:]:
+            writes.append(_Destination("-:", _INPUT_TARGET))
+    return writes
+
+
+def _sevenzip_writes(_name: str, args: list[str]) -> list[_Destination]:
+    """Where 7-Zip writes. ``x`` and ``e`` extract into each ``-o`` value (attached only;
+    7-Zip reads its switches whatever the case, and anywhere before ``--``) and ``.``;
+    ``-spf`` keeps a member's absolute path, so the member decides: an undecided target.
+    ``a``, ``u``, ``d`` and ``rn`` write the archive, named as given and with the ``.7z``
+    7-Zip adds to a name with no extension."""
+    switches: list[str] = []
+    operands: list[str] = []
+    ended = False
+    for word in args:
+        if not ended and word == "--":
+            ended = True
+        elif not ended and word.startswith("-") and len(word) > 1:
+            switches.append(word)
+        else:
+            operands.append(word)
+    command = operands[0].casefold() if operands else ""
+    if command in ("a", "u", "d", "rn") and len(operands) > 1:
+        named = [
+            word.partition("!")[2]
+            for word in switches
+            if word[1:2].casefold() == "u" and word.partition("!")[2]
+        ]  # (1.3.2) `-u...!NAME` writes the updated archive as NAME too
+        return [
+            _Destination(command, name, directory=False)
+            for archive in (operands[1], *named)
+            for name in (archive, archive + ".7z")
+        ]
+    if command not in ("x", "e"):
+        return []
+    writes = [_Destination("-o", ".")]
+    writes += [_Destination("-o", word[2:]) for word in switches if word[1] in "oO" and word[2:]]
+    if any(word[1:4].casefold() == "spf" for word in switches):
+        writes.append(_Destination("-spf", _INPUT_TARGET))
+    return writes
+
+
+#: ssh's ``-o`` settings that name files it appends to (1.3.2): the host keys it accepts.
+_SSH_WRITTEN_SETTINGS = frozenset({"userknownhostsfile"})
+#: The writers read only by what :func:`_ssh_writes` finds (no copier reading).
+_SSH_ONLY = frozenset({"ssh", "slogin", "sftp"})
+
+
+def _ssh_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files ssh, scp or sftp append to (1.3.2): ssh's ``-E`` log, and each file a
+    ``-o UserKnownHostsFile`` names (``%d`` is the home; any other ``%`` token is
+    undecided). Sockets (``-S``, ``ControlPath``) hold no text, so they are not read."""
+    reader = "ssh" if program in ("ssh", "slogin") else program
+    found = _ssh_found([program, *args], reader)
+    writes: list[_Destination] = []
+    for option, value in found:
+        if option == "-E" and reader == "ssh":
+            writes.append(_Destination("-E", value, directory=False))
+        line = _ssh_config_line(value) if option == "-o" else None
+        if line is None or line[0] not in _SSH_WRITTEN_SETTINGS:
+            continue
+        for word in _ssh_words(line[1].lstrip(_SSH_WHITESPACE + "=")) or [_INPUT_TARGET]:
+            path = word.replace("%d", "~")
+            target = _INPUT_TARGET if "%" in path else path
+            writes.append(_Destination("-o", target, directory=False))
+    return writes
+
+
+def _scp_writes(program: str, args: list[str]) -> list[_Destination]:
+    """Where scp writes: as a copier (:func:`_copier_writes`) and through its ssh options
+    (:func:`_ssh_writes`)."""
+    return _copier_writes(program, args) + _ssh_writes(program, args)
+
+
+#: The programs whose own arguments name a file or directory they write (1.3.2), by the
+#: name :func:`_writer_name` reads, each with its reader: ``(program, args)`` to the
+#: :class:`_Destination` list that goes to the redirect check, read as a file and as a
+#: directory. GNU's ``g``-prefixed names (Homebrew, the BSDs) read as GNU's.
+_WRITERS: dict[str, Callable[[str, list[str]], list[_Destination]]] = {
+    **dict.fromkeys(_COPIER_READINGS, _copier_writes),
+    "scp": _scp_writes,
+    **dict.fromkeys(("ssh", "slogin", "sftp"), _ssh_writes),
+    **dict.fromkeys(("tee", "gtee"), _tee_writes),
+    **dict.fromkeys(("dd", "gdd"), _dd_writes),
+    **dict.fromkeys(("link", "glink"), _link_writes),
+    **dict.fromkeys(("sed", "gsed"), _sed_writes),
+    **dict.fromkeys(("tar", "gtar", "gnutar", "bsdtar"), _tar_writes),
+    **dict.fromkeys(("unzip", "bsdunzip"), _unzip_writes),
+    **dict.fromkeys(("7z", "7za", "7zz", "7zr"), _sevenzip_writes),
+}
+
+
+def _writer_name(word: str) -> str:
+    """A program word as the writer table reads it: its last part at any path (``./cp``,
+    ``/opt/homebrew/bin/gcp``), case-folded and without ``.exe``, and (1.3.2) without the
+    ``=`` of zsh's ``=cp``, which runs ``cp`` from the path. Reading more words as a writer
+    only adds checks."""
+    return word.rsplit("/", 1)[-1].casefold().removesuffix(".exe").removeprefix("=")
+
+
+#: Variables whose value a writer reads as more options or as the suffix of the backups
+#: it makes (1.3.2): set in the line, they may name any target, so they add an undecided
+#: one.
+_WRITER_OPTION_VARIABLES = {
+    "unzip": frozenset({"UNZIP", "UNZIPOPT"}),
+    "bsdunzip": frozenset({"UNZIP", "UNZIPOPT"}),
+    **dict.fromkeys(("tar", "gtar", "gnutar"), frozenset({"TAR_OPTIONS", "TAPE"})),
+    "bsdtar": frozenset({"TAPE"}),
+    **dict.fromkeys(
+        ("cp", "gcp", "mv", "gmv", "ln", "gln", "install", "ginstall"),
+        frozenset({"SIMPLE_BACKUP_SUFFIX"}),
+    ),
+}
+
+
+def _coreutils_argvs(argv: list[str]) -> list[list[str]]:
+    """The commands a multi-call ``coreutils`` runs (1.3.2): GNU's ``--coreutils-prog=cp``,
+    its ``--coreutils-prog-shebang=cp`` (read with the script word and without), and
+    uutils' ``coreutils cp ...``; ``argv`` itself for any other program."""
+    if _writer_name(argv[0]) != "coreutils" or len(argv) < 2:
+        return [argv]
+    name, eq, value = argv[1].partition("=")
+    if eq and name == "--coreutils-prog":
+        return [[value, *argv[2:]]]
+    if eq and name == "--coreutils-prog-shebang":
+        return [[value, *argv[2:]], [value, *argv[3:]]]
+    return [argv[1:]] if not argv[1].startswith("-") else [argv]
+
+
+def _tilde_set(word: str, changed: AbstractSet[str]) -> bool:
+    """Whether ``word`` is a ``~+`` (``$PWD``), ``~-`` (``$OLDPWD``) or ``~N`` (the
+    directory stack) form whose variable the line may set (``changed``), so the shell may
+    make it an option: ``PWD=of=.git/config; dd if=x ~+`` (1.3.2)."""
+    match = re.match(r"~([+-]?)([0-9]*)(?:/|$)", word)
+    if match is None or not (match.group(1) or match.group(2)):
+        return False
+    name = "DIRSTACK" if match.group(2) else "PWD" if match.group(1) == "+" else "OLDPWD"
+    return bool({name, "*"} & changed)
+
+
+#: A ``$`` word that is a path the system gives (``$HOME/notes.txt``, ``"$PWD"/bin``): it
+#: names no option and splits into no words, so it holds no writer's destination (1.3.2).
+_PATH_VALUED = re.compile(r"\$(?:\{(?:HOME|PWD)\}|(?:HOME|PWD)\b)(?:/[^$`]*)?")
+
+
+def _writer_writes(
+    argv: list[str],
+    extended: bool,
+    assigned: AbstractSet[str],
+    marker: str | None = None,
+    named: tuple[str, ...] | None = None,
+    dollar: AbstractSet[str] = frozenset(),
+    changed: AbstractSet[str] = frozenset(),
+) -> list[_Destination]:
+    """The paths a writer command (:data:`_WRITERS`) writes to (:class:`_Destination`), or
+    none; a multi-call ``coreutils`` is read as the program it runs
+    (:func:`_coreutils_argvs`). Words ``xargs`` adds after them (``extended``), a path
+    holding the ``marker`` find or xargs puts its input in place of,
+    :data:`_WRITER_OPTION_VARIABLES` set in the line, and (1.3.2) any word the shell
+    decides (``dollar``; the shell may make it an option or several words: ``mv $X``) but a
+    :data:`_PATH_VALUED` one, and a ``~+`` / ``~-`` / ``~N`` word whose variable the line
+    may set (:func:`_tilde_set`), each make an undecided target. ``changed``: the names
+    the line sets or may set to a value it does not show (``"*"``: any); with ``HOME`` or
+    ``PWD`` among them a :data:`_PATH_VALUED` word is held too, and with
+    ``POSIXLY_CORRECT`` rsync and ditto are also read without reordering. A source's name
+    that is find's ``{}`` is each name pattern find's tests give it (``named``,
+    :func:`_find_names`, whose wildcards match a leading dot), else not read."""
+    writes: list[_Destination] = []
+    paths_given = not {"HOME", "PWD", "*"} & changed
+    for command in _coreutils_argvs(argv):
+        program = _writer_name(command[0])
+        reader = _WRITERS.get(program)
+        if reader is None:
+            continue
+        if program in ("rsync", "openrsync", "ditto") and "POSIXLY_CORRECT" in changed:
+            writes += _copier_writes(program, command[1:], posix=True)
+        else:
+            writes += reader(program, command[1:])
+        if (
+            # ssh's own words are read only where it spells `-E` or UserKnownHostsFile:
+            # a `$` word or xargs input there is a host or a command far more often
+            program not in _SSH_ONLY
+            and (
+                extended
+                or any(
+                    word in dollar and not (paths_given and _PATH_VALUED.fullmatch(word))
+                    for word in command[1:]
+                )
+            )
+            or _WRITER_OPTION_VARIABLES.get(program, frozenset()) & assigned
+            or any(_tilde_set(word, changed) for word in command[1:])
+        ):
+            writes.append(_Destination(program, _INPUT_TARGET))
+    if marker:
+        writes = [found for write in writes for found in _with_marker(write, marker, named)]
+    return list(dict.fromkeys(writes))
+
+
+def _with_marker(
+    write: _Destination, marker: str, named: tuple[str, ...] | None
+) -> list[_Destination]:
+    """``write`` with find's or xargs' input put in (:func:`_writer_writes`): a source's name
+    that is the input is each of find's name patterns, or, when its tests name none, the
+    destination read as a directory (``find . -type f -exec cp {} out/ +`` meets only rules
+    on ``out``'s contents); any other path holding it is undecided."""
+    if marker not in write.target:
+        return [write]
+    head, _slash, name = write.target.rpartition("/")
+    if write.joined and name == marker and marker not in head:
+        if named is None:  # (1.3.2) a name not given: the destination, as a directory
+            return [_Destination(write.option, write.base, directory=True)]
+        return [
+            write._replace(target=posixpath.join(head, pattern), dots=True) for pattern in named
+        ]
+    if write.joined:
+        return []
+    return [write._replace(target=_INPUT_TARGET)]
+
+
+def _path_name(pattern: str) -> list[str]:
+    """The name patterns of the paths find's ``-path`` / ``-wholename`` ``pattern`` matches
+    (1.3.2): what follows its last ``/``, and, when a wildcard after that ``/`` may stand
+    for a ``/`` too (find's ``*``, ``?`` and ``[...]`` do), ``*`` and what follows the last
+    wildcard: ``*/.git`` names ``.git``, ``*git`` names ``*git``, ``./.gi*`` names
+    ``.gi*``."""
+    slash = pattern.rfind("/")
+    wild = max(pattern.rfind("*"), pattern.rfind("?"), pattern.rfind("]"))
+    names = [pattern[slash + 1 :]]
+    if wild > slash:
+        names.append("*" + pattern[wild + 1 :])
+    return names
+
+
+def _find_unescaped(pattern: str) -> str:
+    """A find name pattern with its backslash escapes undone as find's fnmatch undoes them
+    (1.3.2): ``\\.git`` and ``.gi\\t`` match ``.git``; an escaped wildcard stays any one
+    character (``?``), which matches the literal too."""
+    return re.sub(r"\\(.)", lambda m: "?" if m.group(1) in "*?[]\\" else m.group(1), pattern)
+
+
+#: Characters a find ``-regex`` matches as themselves, read back from its end (1.3.2).
+_REGEX_LITERAL = frozenset(string.ascii_letters + string.digits + "-_~,@%:=")
+
+
+def _regex_name(regex: str) -> str:
+    """The name pattern of the paths find's ``-regex`` matches (1.3.2; it matches the whole
+    path): the literal text after its last ``/``, read back from the end (``\\.`` is a
+    dot), with ``*`` before it when a special character ends that text first:
+    ``.*/\\.git`` names ``.git``, ``.*\\.py`` names ``*.py``."""
+    name: list[str] = []
+    index = len(regex) - 1
+    while index >= 0:
+        char = regex[index]
+        escaped = index > 0 and regex[index - 1] == "\\"
+        if char == "/":
+            return "".join(reversed(name))
+        if escaped and char in "./-_":
+            name.append(char)
+            index -= 2
+            continue
+        if escaped or char not in _REGEX_LITERAL:
+            return "*" + "".join(reversed(name))
+        name.append(char)
+        index -= 1
+    return "".join(reversed(name))
+
+
+_FIND_NAME_TESTS: dict[str, Callable[[str], list[str]]] = {
+    **dict.fromkeys(("-name", "-iname"), lambda value: [_find_unescaped(value)]),
+    **dict.fromkeys(
+        ("-path", "-ipath", "-wholename", "-iwholename"),
+        lambda value: _path_name(_find_unescaped(value)),
+    ),
+    **dict.fromkeys(("-regex", "-iregex"), lambda value: [_regex_name(value)]),
+}
+
+
+#: The names a find action's paths have (:func:`_find_names`): None when its tests name none.
+_Named = tuple[str, ...] | None
+
+
+def _find_names(argv: list[str]) -> dict[tuple[str, ...], _Named]:
+    """The name patterns find gives the paths it hands each ``-exec``-style command (1.3.2),
+    keyed by the command's words, under each reading of where the commands end
+    (:func:`_exec_blocks`): those of the name tests (:data:`_FIND_NAME_TESTS`) in the
+    action's own ``-and`` chain, the one before it after the last ``-o`` or ``,`` of its
+    group, and in the chains of the groups around it, since a test after the action or in
+    another branch does not hold for the paths it gets. A negated test (``!``, ``-not``)
+    names nothing and leaves the rest of the chain; a group names what its branches name
+    when each does, and any name (``*``) when only some do (``\\( -name x -o -true \\)``).
+    None for an action whose chain names nothing (``find . -type f -exec cp {} out/ +``):
+    the policy does not read a name it is not given. A pattern of only ``*`` names
+    nothing."""
+    named: dict[tuple[str, ...], _Named] = {}
+    for real in (True, False):
+        blocks = _exec_blocks(argv, real) or []
+        for start, names in _chain_names(argv, blocks).items():
+            end = next(stop for begin, stop in blocks if begin == start)
+            key = tuple(argv[start + 1 : end])
+            before = named.get(key)
+            if names is None:
+                named.setdefault(key, None)
+            else:
+                named[key] = tuple(dict.fromkeys((*(before or ()), *names)))
+    return named
+
+
+def _chain_names(argv: list[str], blocks: list[tuple[int, int]]) -> dict[int, _Named]:
+    """For each action of ``blocks``, by where it starts, the names its chain gives
+    (:func:`_find_names`). A constraint is a tuple of names, or ``("*",)`` for a group only
+    some of whose branches name."""
+    ends = dict(blocks)
+    # one level per open group: the branches closed so far and the chain now
+    levels: list[tuple[list[list[tuple[str, ...]]], list[tuple[str, ...]]]] = [([], [])]
+    found: dict[int, _Named] = {}
+    negated = False
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        branches, chain = levels[-1]
+        if word in ("!", "-not"):
+            negated = not negated
+            index += 1
+            continue
+        if word == "(":
+            levels.append(([], []))
+            levels[-1][0].append([("!",)] if negated else [])  # a negated group: no names
+            negated = False
+            index += 1
+            continue
+        if word == ")" and len(levels) > 1:
+            closed, last = levels.pop()
+            dropped = closed.pop(0) == [("!",)]
+            group = [*closed, last]
+            named = [any(c != ("*",) for c in branch) for branch in group]
+            if not dropped and any(named):
+                outer = levels[-1][1]
+                if all(named):
+                    outer.append(tuple(n for branch in group for c in branch for n in c))
+                else:
+                    outer.append(("*",))
+            index += 1
+            continue
+        if word in ("-o", "-or", ","):
+            branches.append(chain)
+            levels[-1] = (branches, [])
+            index += 1
+            continue
+        if index in ends:
+            every = [c for _closed, level in levels for c in level]
+            names = [n for c in every for n in c if n.strip("*") or n == "*" and c == ("*",)]
+            found[index] = tuple(dict.fromkeys(names)) or None
+            index = ends[index] + 1
+            negated = False
+            continue
+        taken = _find_values(word)
+        if word in _FIND_NAME_TESTS and index + 1 < len(argv) and not negated:
+            given = tuple(n for n in _FIND_NAME_TESTS[word](argv[index + 1]) if n.strip("*"))
+            if given:
+                chain.append(given)
+        negated = False
+        index += 1 + taken
+    return found
+
+
+def _find_elsewhere(argv: list[str]) -> list[list[str]]:
+    """The commands find's ``-execdir`` and ``-okdir`` run, in each reading of where they
+    end (:func:`_exec_blocks`): each in the directory of the path it matched, which the
+    line does not give (1.3.2)."""
+    found: list[list[str]] = []
+    for real in (False, True):
+        for start, end in _exec_blocks(argv, real) or []:
+            if argv[start] in ("-execdir", "-okdir") and argv[start + 1 : end] not in found:
+                found.append(argv[start + 1 : end])
+    return found
+
+
+def _operand_values(
+    argv: list[str],
+    values: Mapping[str, list[str]],
+    arrays: AbstractSet[str],
+    dollar: AbstractSet[str],
+) -> list[list[str]]:
+    """``argv`` with each ``$`` word after the program put in with the values the line gives
+    it, as one word and split as an unquoted word is (1.3.2: ``X=-t.git/hooks; cp "$X"
+    evil`` writes into ``.git/hooks``); none when the line gives no such word a value. At
+    most :data:`_MAX_VARIANTS` forms of each; a word with no value stays as written, and
+    holds the destination (:func:`_writer_writes`)."""
+    choices: list[list[tuple[str, bool]]] = []
+    for word in argv[1:]:
+        put = [
+            form
+            for form in (_with_values(word, values, arrays) or [] if word in dollar else [])
+            if "$" not in form
+        ]
+        choices.append([(form, True) for form in put] or [(word, False)])
+    if not any(given for forms in choices for _form, given in forms):
+        return []
+    found: list[list[str]] = []
+    for chosen in itertools.islice(itertools.product(*choices), _MAX_VARIANTS):
+        found.append([argv[0], *(form for form, _given in chosen)])
+        found.append(
+            [
+                argv[0],
+                *(piece for form, given in chosen for piece in (form.split() if given else [form])),
+            ]
+        )
+    return found
+
+
+def _program_values(
+    argv: list[str], values: Mapping[str, list[str]], arrays: AbstractSet[str]
+) -> list[list[str]]:
+    """``argv`` with a ``$`` program word replaced by each value the line gives it, split as
+    an unquoted word is (1.3.2: ``X=cp; cd .git/hooks && $X a pre-commit`` writes through
+    ``cp``, here, where the line's directory is known)."""
+    if not argv or "$" not in argv[0]:
+        return []
+    forms = _with_values(argv[0], values, arrays) or []
+    return [form.split() + argv[1:] for form in forms if "$" not in form and form.split()]
+
+
 def _pattern_operand(words: list[str], letters: frozenset[str], longs: frozenset[str]) -> set[int]:
     """The index of a grep's pattern operand: its first operand, when every option it is
     given, before or after the operands (both greps read options anywhere), is a flag they
@@ -5790,6 +7222,51 @@ def _url_variants(words: list[str], walk: _Walk) -> list[list[str] | None]:
     return out
 
 
+def _braced_argvs(argv: list[str], globbed: AbstractSet[str]) -> list[list[str]] | None:
+    """``argv`` as the shell makes its unquoted brace words (1.3.2: each word that changes
+    is its expansions, in order), when that changes it; None past
+    :data:`_MAX_EXPANSIONS` (the walk then holds a writer's target). A word past
+    :data:`_MAX_GLOB` stays as written, a brace word the write check holds."""
+    if not any(word in globbed and "{" in word for word in argv):
+        return []
+    out: list[str] = []
+    for word in argv:
+        forms = (
+            _ordered_expansions(word, [_MAX_EXPANSIONS])
+            if word in globbed and "{" in word and len(word) <= _MAX_GLOB
+            else [word]
+        )
+        if forms is None:
+            return None
+        out += forms
+    return [out] if out != argv else []
+
+
+def _ordered_expansions(word: str, budget: list[int]) -> list[str] | None:
+    """``word``'s brace expansions in the order bash gives them as words (1.3.2), or None
+    past ``budget`` (:data:`_MAX_EXPANSIONS` forms in all)."""
+    found = _first_brace(word)
+    if found is None:
+        budget[0] -= 1
+        return [word] if budget[0] >= 0 else None
+    start, end, alternatives = found
+    out: list[str] = []
+    for alternative in alternatives:
+        forms = _ordered_expansions(word[:start] + alternative + word[end + 1 :], budget)
+        if forms is None:
+            return None
+        out += forms
+    return out
+
+
+def _array_program(argv: list[str], arrays: AbstractSet[str]) -> bool:
+    """Whether ``argv``'s program word expands an array the line gives (1.3.2): its values
+    are not read, so the program and its words are not known."""
+    if not argv or "$" not in argv[0]:
+        return False
+    return any(name in arrays for name in re.findall(r"\$\{?#?!?([A-Za-z_][A-Za-z0-9_]*)", argv[0]))
+
+
 def _brace_words(argv: list[str], globbed: AbstractSet[str]) -> list[str] | None:
     """``argv`` with each word the shell brace-expands that holds a URL made into its
     expansions (``http://169.254.169.25{4,}/`` names ``169.254.169.254``); None past
@@ -6016,6 +7493,12 @@ class ShellCommandPolicy:
     _proc: bool = field(default=False, init=False, repr=False, compare=False)
     _denied: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
     _allowed: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
+    _write_lower: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
+    _write_folded: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
+    _write_allowed: re.Pattern[str] = field(default=_NOTHING, init=False, repr=False, compare=False)
+    _literal_allow: frozenset[str] = field(
+        default=frozenset(), init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         """Parse the rules and check the settings.
@@ -6050,6 +7533,14 @@ class ShellCommandPolicy:
             self, "_denied", _one_pattern(glob.casefold() for glob in self.read_deny)
         )
         object.__setattr__(self, "_allowed", _one_pattern(self.read_allow))
+        # (1.3.2) the redirect check's globs, each matched in one call
+        lower = _one_pattern(glob.lower() for glob in self.redirect_deny)
+        object.__setattr__(self, "_write_lower", lower)
+        folded = _one_pattern(glob.casefold() for glob in self.redirect_deny)
+        object.__setattr__(self, "_write_folded", folded)
+        object.__setattr__(self, "_write_allowed", _one_pattern(self.redirect_allow))
+        literal = frozenset(g for g in self.redirect_allow if not _GLOB & set(g))
+        object.__setattr__(self, "_literal_allow", literal)
         if self.git_remotes is not None:
             remotes = self.git_remotes
             if isinstance(remotes, str) or not all(isinstance(item, str) for item in remotes):
@@ -6192,7 +7683,8 @@ class ShellCommandPolicy:
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
         """Deny rules, then where the command writes, then what it reads and the URLs it
-        names (0.21.0), then ``git_remotes``, then ``quantum_vulnerable``'s deny,
+        names (0.21.0), then the source names a writer puts in its destination (1.3.2), then
+        ``git_remotes``, then ``quantum_vulnerable``'s deny,
         then ask rules, then the innermost commands (:meth:`_worst`), then what is held
         (an undecided target, an unread script, an undecided read or host, an internal URL
         under ``internal_urls="ask"``, ``quantum_vulnerable``'s ask)."""
@@ -6211,6 +7703,11 @@ class ShellCommandPolicy:
         url_denied, url_held = self._urls(walk, argument)
         if url_denied is not None:
             return url_denied
+        # (1.3.2) a source's name inside a writer's destination: after the reads, so a line
+        # whose source is a refused read keeps that reason (`cp -rt /tmp ~/.ssh`)
+        joined = self._redirect(walk, argument, joined=True)
+        if joined is not None and joined.verdict == "deny":
+            return joined
         remote = self._git_remote(walk, argument)
         if remote is not None:
             return remote
@@ -6229,7 +7726,7 @@ class ShellCommandPolicy:
         # ask rule in the policy), else denied.
         held = [
             d
-            for d in (redirect, self._script(walk, argument), read_held, url_held)
+            for d in (redirect, self._script(walk, argument), read_held, url_held, joined)
             if d is not None
         ]
         if held and decision.verdict != "deny":
@@ -6650,44 +8147,168 @@ class ShellCommandPolicy:
             (p for c in walk.everything if (p := rule.matched_program(c)) is not None), None
         )
 
-    def _redirect(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
+    def _redirect(
+        self, walk: _Walk, argument: str, joined: bool = False
+    ) -> ShellCommandDecision | None:
         """The verdict the line's writes come to, or None when none is refused or asked
         about: a target ``redirect_deny`` names and ``redirect_allow`` does not is denied;
-        a target the shell decides when it runs is asked about with an ask rule in the
-        policy, else denied. Nothing is checked when ``redirect_deny`` is empty."""
+        a redirection target the shell decides when it runs is asked about with an ask rule
+        in the policy, else denied. Since 1.3.2 the paths writers name in their arguments
+        (``_Write.writer``) are read here too, each also as a directory
+        (:func:`_directory_glob`), and an undecided one is held as an undecided read is
+        (:meth:`_held`). Every target is read in each form the line gives it
+        (:func:`_write_texts`: values put in, braces made, a glob as a pattern) and at each
+        place (:func:`_write_paths`; a relative one under every directory the line changes
+        to, :func:`_working_directories`), and a relative one is held when the line runs it
+        in a directory it does not give (``cd "$D"``, ``find -execdir``). ``joined`` picks
+        the pass over a source's name inside a writer's destination
+        (:class:`_Destination`), which :meth:`_judge` runs after the read check. Nothing is
+        checked when ``redirect_deny`` is empty."""
         if not self.redirect_deny:
             return None
+        places = _WritePlaces(walk)
         undecided: _Write | None = None
+        held: _Write | None = None  # (1.3.2) held as an undecided read is
         for write in walk.writes:
-            if _undecided(write.target):
+            if write.joined != joined:
+                continue
+            if (
+                joined
+                and write.base in self._literal_allow
+                and not {_writer_name(write.program), _writer_name(write.operator)} & {"mv", "gmv"}
+            ):
+                continue  # (1.3.2) `cp x /dev/null` makes no name inside the null device
+            texts, unknown = _write_texts(write, walk)
+            if unknown and not write.writer:
+                texts = []  # a redirection's undecided target is held as before 1.3.2
+            for text in texts:
+                found = self._write_text(text, write, places)
+                if found:
+                    return ShellCommandDecision(
+                        "deny",
+                        argument,
+                        write.program,
+                        f"redirect {found}",
+                        "the command writes to a path it may not write",
+                    )
+                if found == "":
+                    held = held or write
+            if unknown and (write.writer or joined):
+                held = held or write
+            elif unknown:
                 undecided = undecided or write
-                continue
-            target = _normalized_target(write.target)
-            if any(fnmatch.fnmatchcase(target, glob) for glob in self.redirect_allow):
-                continue
-            # Whatever the case: macOS and Windows write ~/.ZSHRC to ~/.zshrc. The allow globs
-            # above keep their case, since folding them would admit more.
-            folded = target.lower()
-            glob = next(
-                (g for g in self.redirect_deny if fnmatch.fnmatchcase(folded, g.lower())), None
-            )
-            if glob is not None:
-                return ShellCommandDecision(
-                    "deny",
+        found_held = []
+        if undecided is not None:
+            found_held.append(
+                ShellCommandDecision(
+                    "ask" if self._rules["ask"] else "deny",
                     argument,
-                    write.program,
-                    f"redirect {glob}",
-                    "the command writes to a path it may not write",
+                    undecided.program,
+                    "redirect (undecided target)",
+                    "a redirection target is not known until the shell runs it",
                 )
-        if undecided is None:
+            )
+        if held is not None:
+            # (1.3.2) asked about when the policy can ask, as an undecided read is
+            found_held.append(
+                self._held(
+                    argument,
+                    held.program,
+                    "redirect (undecided target)",
+                    "a path the command writes is not known until the shell runs it",
+                )
+            )
+        return max(found_held, key=lambda d: _RANK[d.verdict]) if found_held else None
+
+    def _write_text(self, text: str, write: _Write, places: _WritePlaces) -> str | None:
+        """The ``redirect_deny`` glob one form of a write target meets (:meth:`_write_glob`,
+        or for a glob :meth:`_glob_written`) at any place it may be, ``""`` when it is
+        relative to a directory the line does not give, else None (1.3.2)."""
+        relative = not text.startswith(("/", "~"))
+        here = [text]
+        if relative:
+            here += [f"{directory}/{text}" for directory in places.directories]
+        dots = write.dots or places.dots
+        held = False
+        for place in here:
+            for path in _write_paths(place):
+                if _EXPANDING & set(path):
+                    found = self._glob_written(path, write, dots)
+                else:
+                    found = self._write_glob(path, write.writer and write.directory)
+                if found:
+                    return found
+                held = held or found == ""  # a glob past _MAX_GLOB
+        if held or (relative and (write.elsewhere or places.directories.undecided)):
+            return ""
+        return None
+
+    def _write_glob(self, target: str, writer: bool) -> str | None:
+        """The ``redirect_deny`` glob a normalized write target meets, or None: as a file,
+        unless a ``redirect_allow`` glob admits it, and (1.3.2) for a writer's path also as
+        a directory it may write into (:func:`_directory_glob`)."""
+        glob = None
+        if not self._write_allowed.match(target):
+            # Whatever the case: macOS and Windows write ~/.ZSHRC to ~/.zshrc. The allow
+            # globs above keep their case, since folding them would admit more. (1.3.2)
+            # Folded too, after NFC: APFS reads `.baſhrc` as `.bashrc`.
+            lower, *folded = _write_forms(target)
+            if self._write_lower.match(lower) or any(
+                self._write_folded.match(form) for form in folded
+            ):
+                glob = next(
+                    g
+                    for g in self.redirect_deny
+                    if fnmatch.fnmatchcase(lower, g.lower())
+                    or any(fnmatch.fnmatchcase(form, g.casefold()) for form in folded)
+                )
+        if glob is None and writer:
+            # `mv payload sub/.git`, `tar -xf p.tar -C ~/.ssh`
+            glob = _directory_glob(target, self.redirect_deny, self.redirect_allow)
+        return glob
+
+    def _glob_written(self, path: str, write: _Write, dots: bool) -> str | None:
+        """The ``redirect_deny`` glob some expansion of the shell glob ``path`` meets
+        (:func:`_globs_meet`), as a file and for a writer as a directory (the cuts of
+        :func:`_glob_cuts`), unless a ``redirect_allow`` glob holds every expansion
+        (1.3.2); ``""`` past :data:`_MAX_GLOB`. A name that starts with a wildcard names no
+        dot file (bash's ``*`` skips a leading dot), so it is read only with ``dots``: a
+        destination so named stays held (``sed -i s/a/b/ *.py`` is asked about, not refused
+        for a ``sitecustomize.py`` it might edit), and a source's name lands in a destination
+        read already (``cp -r src/* dist/`` is not refused). With ``dots`` such a name stands
+        only for the dot files it matches (:func:`_dot_names`): ``find . -name '*.py' -exec
+        cp {} out/ ';'`` meets ``.git`` rules, not ``sitecustomize.py``."""
+        if len(path) > _MAX_GLOB:
+            return ""
+        head, slash, name = path.rstrip("/").rpartition("/")
+        if name[:1] in ("*", "?", "["):
+            if not dots:
+                return None
+            return next(
+                (
+                    found
+                    for dotted in _dot_names(name)
+                    if (found := self._glob_written(head + slash + dotted, write, dots))
+                ),
+                None,
+            )
+        if any(_glob_within(path, allowed) for allowed in self.redirect_allow):
             return None
-        return ShellCommandDecision(
-            "ask" if self._rules["ask"] else "deny",
-            argument,
-            undecided.program,
-            "redirect (undecided target)",
-            "a redirection target is not known until the shell runs it",
+        folded = unicodedata.normalize("NFC", path).casefold()
+        glob = next(
+            (g for g in self.redirect_deny if _globs_meet(folded, g.casefold(), dots=dots)),
+            None,
         )
+        if glob is None and write.writer and write.directory:
+            glob = next(
+                (
+                    g
+                    for cut, _, g in _glob_cuts(self.redirect_deny)
+                    if _globs_meet(folded, cut, dots=dots)
+                ),
+                None,
+            )
+        return glob
 
     def _worst(
         self, walk: _Walk, argument: str, *, ask: tuple[_Rule, str] | None
@@ -6820,6 +8441,9 @@ class _Walk:
     lenient_vars: bool = False
     sure: dict[str, dict[tuple[int, ...], tuple[int, ...]]] = field(default_factory=dict)
     line_count: int = 0
+    #: (1.3.2) While a ``find`` command's own commands are walked: the name its ``-name``
+    #: gives each path it puts where ``{}`` is (:func:`_find_names`).
+    find_named: tuple[str, ...] | None = None
     #: :meth:`known_argvs`, worked out once the walk is done (1.3.0).
     _known: list[list[str]] | None = field(default=None, repr=False)
     #: (1.3.0, for :meth:`known_argvs`) where each name is assigned, and where a command
@@ -6848,6 +8472,12 @@ class _Walk:
         """A number for the next line the walk scans (1.2.1)."""
         self.line_count += 1
         return self.line_count
+
+    def changed_names(self) -> frozenset[str]:
+        """The variables the line sets, or may set to a value it does not show (1.3.2), by
+        name (``DIRSTACK[1]`` is ``DIRSTACK``), ``"*"`` when anything may be set."""
+        names = {name.partition("[")[0] for name in self.assigned | self.reset}
+        return frozenset(names | ({"*"} if self.reset_all else set()))
 
     def known_argvs(self) -> list[list[str]]:
         """Each command whose program word is a ``$`` value the line surely gives, with that
@@ -7190,6 +8820,50 @@ class _Walk:
                     self.reset_all_places.setdefault(scope, []).append(at)
             new_reader = program in _NEW_READERS or other_shell
             self.writes += [_Write(option, target, program) for option, target in found.writes]
+            # (1.3.2) where a writer writes in its own arguments: `cp x .git/hooks/pre-commit`,
+            # and through each program a `$` word may be (`X=cp; cd .git/hooks && $X a b`)
+            braced = _braced_argvs(argv, self.globbed)
+            commands = [
+                argv,
+                *_program_values(argv, self.values, self.arrays),
+                *_operand_values(argv, self.values, self.arrays, self.dollar),
+                *(braced or ()),
+            ]
+            if any(
+                _writer_name(part[0]) in _WRITERS
+                for command in commands
+                for part in _coreutils_argvs(command)
+                if part
+            ):
+                if braced is None:  # more brace forms than the walk reads
+                    self.writes.append(_Write(program, _INPUT_TARGET, program, at, writer=True))
+                changed = self.changed_names()  # worked out for writers only: it is O(line)
+                self.writes += [
+                    _Write(
+                        found.option,
+                        found.target,
+                        program,
+                        at,
+                        writer=True,
+                        joined=found.joined,
+                        dots=found.dots,
+                        base=found.base,
+                        directory=found.directory,
+                    )
+                    for command in commands
+                    for found in _writer_writes(
+                        command,
+                        extended,
+                        self.assigned,
+                        marker,
+                        self.find_named,
+                        self.dollar,
+                        changed,
+                    )
+                ]
+            if _array_program(argv, self.arrays):
+                # (1.3.2) `X=(cp a); "${X[@]}" b`: a program the line's array gives, unread
+                self.writes.append(_Write(program, _INPUT_TARGET, program, at, writer=True))
             self.everything.append(argv)
             self.everything_at.append(at)
             self.extended.append(extended)
@@ -7240,18 +8914,35 @@ class _Walk:
         elif at is not None and program in ("trap", "alias"):
             within = (at, True, at)
         own_ids = {id(line) for line in own_lines}  # (1.3.1) a set: `any(...)` was quadratic
+        # (1.3.2) find's -name pattern names what {} is; -execdir runs elsewhere
+        kind = _wrapper(program) if program else None
+        finding = kind is _find or program == "gfind"
+        named = self.find_named
+        names_for = _find_names(argv) if finding else {}
+        if finding or kind is _xargs or program == "gxargs":
+            self.find_named = None  # an xargs marker is stdin's now
+        elsewhere = _find_elsewhere(argv) if finding else []
         for items, appended in ((inner, appends), (launched, False)):
             for item in items:
                 if isinstance(item, str) and marker and marker in item:
                     raise _Unanalyzable(
                         "the line its shell runs holds the input find or xargs puts in it"
                     )
+                if finding:  # (1.3.2) the names this action's own chain gives {}
+                    from_find = isinstance(item, list) and items is inner
+                    self.find_named = names_for.get(tuple(item)) if from_find else None
                 own = id(item) in own_ids
                 placed = within if own else None
                 beside = beside_walk or (new_reader and own)
                 pieces = _segments(item, self, placed, beside) if isinstance(item, str) else [item]
+                start = len(self.writes)
                 for segment in pieces:
                     self.command(segment, depth + 1, feeds, appended, marker, at, scope, beside)
+                if item in elsewhere:
+                    self.writes[start:] = [
+                        replace(write, elsewhere=True) for write in self.writes[start:]
+                    ]
+        self.find_named = named
 
 
 #: A program name a refusal may show; anything else (a path such as ``.env`` run as the
@@ -7405,16 +9096,88 @@ def _handed_paths_unknown(walk: _Walk) -> bool:
 
 def _dot_globbing(walk: _Walk) -> bool:
     """Whether the line may change how its globs expand: a ``GLOBIGNORE`` it sets (bash then
-    matches dot files), or a word naming ``dotglob``, ``globstar``, ``extglob`` or zsh's
+    matches dot files) or (1.3.2) a ``BASHOPTS`` it sets or may set (a bash it starts reads
+    its options from it), or a word naming ``dotglob``, ``globstar``, ``extglob`` or zsh's
     ``GLOB_DOTS`` (``shopt -s dotglob``, ``setopt globdots``; any case, underscores
     dropped). Every glob in such a line is held unless it is denied outright."""
-    if "GLOBIGNORE" in walk.assigned:
+    if {"GLOBIGNORE", "BASHOPTS"} & (walk.assigned | walk.reset):
+        return True
+    if any(_zsh_glob_dots(argv) for argv in walk.raw):
         return True
     return any(
         any(option in folded for option in ("dotglob", "globdots", "globstar", "extglob"))
         for argv in walk.raw
         for folded in (word.lower().replace("_", "") for word in argv)
     )
+
+
+def _dot_names(name: str) -> list[str]:
+    """The dot-file names a glob ``name`` that starts with a wildcard matches, as globs that
+    start with the dot (1.3.2): each leading wildcard that can match the dot does, those
+    before it matching nothing (``*`` alone may), so ``*.py`` is ``.*.py``, ``..py`` and
+    ``.py``, ``*?git`` and ``*[.]git`` give ``.git``, and a bracket that holds the dot, a
+    range or class with it, or a negation, takes it. Each is no wildcard-led name, so
+    :meth:`ShellCommandPolicy._glob_written` reads it whole."""
+    found: list[str] = []
+    index = 0
+    while index < len(name):
+        char = name[index]
+        if char == "*":
+            found += ["." + name[index:], "." + name[index + 1 :]]
+            index += 1
+            continue
+        if char == ".":
+            found.append(name[index:])
+        elif char == "?":
+            found.append("." + name[index + 1 :])
+        elif char == "[":
+            close = _bracket_end(name, index)
+            if close != -1 and _bracket_takes_dot(name[index + 1 : close]):
+                found.append("." + name[close + 1 :])
+        break
+    return [dotted for dotted in dict.fromkeys(found) if dotted not in (".", "..")]
+
+
+def _bracket_end(name: str, start: int) -> int:
+    """Where the bracket expression opened at ``start`` closes, or -1."""
+    index = start + 1
+    if name[index : index + 1] in ("!", "^"):
+        index += 1
+    if name[index : index + 1] == "]":
+        index += 1
+    while index < len(name):
+        if name.startswith("[:", index):
+            close = name.find(":]", index + 2)
+            index = close + 2 if close != -1 else index + 1
+        elif name[index] == "]":
+            return index
+        else:
+            index += 1
+    return -1
+
+
+def _bracket_takes_dot(content: str) -> bool:
+    """Whether a bracket expression's ``content`` may match ``.``: a negation (read as
+    taking it), the dot, a class that holds it, or a range across it."""
+    if content[:1] in ("!", "^") or "." in content:
+        return True
+    if any(f"[:{name}:]" in content for name in ("punct", "graph", "print")):
+        return True
+    return any(
+        content[i + 1] == "-" and content[i] <= "." <= content[i + 2]
+        for i in range(len(content) - 2)
+    )
+
+
+def _zsh_glob_dots(argv: list[str]) -> bool:
+    """Whether ``argv`` may set zsh's ``GLOB_DOTS`` by its letter (1.3.2): ``-4`` (or ``+4``)
+    in an option word of zsh, ``set`` or ``setopt`` (``zsh -4 -c ...``, ``set -4``)."""
+    if not argv:
+        return False
+    name = _writer_name(argv[0])
+    if not (name.startswith("zsh") or name in ("set", "setopt", "unsetopt")):
+        return False
+    return any(word[:1] in ("-", "+") and word[:2] != "--" and "4" in word for word in argv[1:])
 
 
 def _climbed(text: str) -> str | None:
