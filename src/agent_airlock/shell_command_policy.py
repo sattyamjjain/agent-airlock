@@ -91,7 +91,14 @@ fill it (``mv``, ``ln``, an extraction, a recursive copy, a source the shell nam
 ``mv payload sub/.git`` is denied; ``cp settings.json .vscode/`` is read as the name it
 writes. A target or source given through a ``$`` value is held, as a ``$`` redirection is. A
 relative target, a redirection's too, is also read under each directory the line changes to.
-Other writers (``curl -o``, ``sort -o``, ``perl -i``) are judged by their rules.
+Since 1.3.3 more writers' paths are read (``curl -o``, ``wget -O``, ``sort -o``, ``uniq``,
+``perl -i`` / ``ruby -i``, ``patch``, ``split``, ``csplit``, ``base64``, ``iconv``,
+``truncate``, ``sponge``, ``xxd``, openssl's ``-out``, ``ssh-keygen -f``, the compressors),
+after every check 1.3.2 made (:attr:`_Write.late`); a link the line makes and then writes
+through is followed (:func:`_links_made`, :func:`_through_links`); ssh's control and
+forwarded sockets are writes; a glob before ``--`` that may expand to an option's name is
+held (:func:`_planted_globs`); and the programs of :data:`_RUNNERS` and ``script`` have the
+command they run walked beside them, a bare shell they would start refused.
 
 Since 1.3.2 ``redirect_deny`` also holds the git metadata a nested repository runs from: a
 ``.git`` file (its ``gitdir:`` line sends git elsewhere), ``commondir`` and
@@ -490,6 +497,9 @@ class _Line:
     #: its body is scanned as commands, which bash never runs
     body_heredoc: bool = False
     dollar: set[str] = field(default_factory=set)
+    #: (1.3.3) the words of ``dollar`` the shell may split into several: an unquoted ``$``,
+    #: or a quoted ``$@`` / ``${NAME[@]}``.
+    split: set[str] = field(default_factory=set)
     globbed: set[str] = field(default_factory=set)
     decoded: dict[str, str] = field(default_factory=dict)
     #: Every text bash or zsh can give a word ``decoded`` maps (1.2.0): one spelling can hold
@@ -506,6 +516,7 @@ class _Line:
     #: Whether zsh reads such a word differently from bash anywhere on the line.
     zsh_differs: bool = False
     _word_dollar: bool = field(default=False, repr=False)
+    _word_split: bool = field(default=False, repr=False)
     _word_globbed: bool = field(default=False, repr=False)
     _quoted: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
 
@@ -559,6 +570,8 @@ class _Line:
         self.tokens.append((emitted, False))
         if self._word_dollar and (not self.mode or not readings or "$" in emitted):
             self.dollar.add(emitted)
+            if self._word_split:
+                self.split.add(emitted)
         if self._word_globbed:
             self.globbed.add(emitted)
         if readings:
@@ -572,7 +585,7 @@ class _Line:
                     self.plain.add(text)
         elif "$" in text:
             self.plain.add(text)
-        self._word_dollar = self._word_globbed = False
+        self._word_dollar = self._word_split = self._word_globbed = False
         self._quoted = []
 
     def _glued_parenthesis(self, text: str, line: str, index: int) -> None:
@@ -674,7 +687,7 @@ class _Line:
             self._quoted.append(("$" + text, text, text))
             return end
         if char == "$":
-            self.expands = self._word_dollar = True
+            self.expands = self._word_dollar = self._word_split = True
         elif char in _EXPANDING:
             self._word_globbed = True
         word.append(char)
@@ -694,6 +707,9 @@ class _Line:
                 raise _Unanalyzable(_SUBSTITUTION)
             if char == "$":
                 self.expands = self._word_dollar = True
+                # (1.3.3) `"$@"` and `"${A[@]}"` are as many words as there are values
+                close = line.find("}", index) if line.startswith("${", index) else index + 1
+                self._word_split = self._word_split or "@" in line[index + 1 : close + 1]
             word.append(char)
             index += 1
         raise _Unanalyzable("it has an unclosed quote")
@@ -855,6 +871,7 @@ def _segments(
     if walk is not None:
         walk.expands = walk.expands or scanned.expands
         walk.dollar |= scanned.dollar
+        walk.split |= scanned.split
         walk.globbed |= scanned.globbed
         walk.decoded.update(scanned.decoded)
         for written, texts in scanned.meanings.items():
@@ -1447,7 +1464,9 @@ class _Write:
     ``joined``, ``dots`` and ``base``: a source's name inside such a destination, as
     :class:`_Destination` has them. ``elsewhere``: the command runs in a directory the line
     does not give (``find -execdir``), so a relative target is held. ``directory``: a
-    writer's path is also read as a directory it may fill (``_Destination.directory``)."""
+    writer's path is also read as a directory it may fill (``_Destination.directory``).
+    ``late`` (1.3.3): a 1.3.3 writer's path, judged after the checks 1.3.2 made
+    (``_Destination.late``)."""
 
     operator: str
     target: str
@@ -1459,6 +1478,7 @@ class _Write:
     dots: bool = False
     base: str = ""
     directory: bool = True
+    late: bool = False
 
 
 def _undecided(target: str) -> bool:
@@ -1528,6 +1548,61 @@ def _write_forms(target: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((target.lower(), unicodedata.normalize("NFC", target).casefold())))
 
 
+#: Where firejail looks for a profile before /etc/firejail (firejail(1), FILES).
+_FIREJAIL_CONFIGS = ("~/.config/firejail", "/root/.config/firejail")
+#: (1.3.3) The files valgrind reads options from before its command line (the valgrind
+#: manual, "Setting Default Options"): ``~/.valgrindrc`` and ``./.valgrindrc``, matched by
+#: name in any directory, since the line may run valgrind in any of them.
+_VALGRIND_CONFIG = ".valgrindrc"
+#: (1.3.3) Variables a runner reads as more options (the valgrind manual: VALGRIND_OPTS).
+_RUNNER_OPTION_VARIABLES = {"valgrind": frozenset({"VALGRIND_OPTS"})}
+
+
+def _option_variables_set(walk: _Walk) -> str | None:
+    """A writer or runner the line runs whose option variables (:data:`_WRITER_OPTION_VARIABLES`,
+    :data:`_RUNNER_OPTION_VARIABLES`) the line sets or may set, by name (1.3.3). A sourced
+    file is not counted (``"*"``): it is a file the line does not show."""
+    names: frozenset[str] | None = None
+    for argv in walk.everything:
+        program = _writer_name(argv[0]) if argv else ""
+        table = _WRITER_OPTION_VARIABLES.get(program) or _RUNNER_OPTION_VARIABLES.get(program)
+        if table:
+            names = walk.changed_names() if names is None else names
+            if table & names:
+                return program
+    return None
+
+
+def _reads_firejail_profiles(walk: _Walk) -> bool:
+    """Whether the line runs firejail without ``--noprofile`` (1.3.3): it then reads the
+    profile named for the program, or ``default.profile``, and their ``.local`` files from
+    ``~/.config/firejail`` first, which the line may have written."""
+    for argv in walk.everything:
+        if argv and _tool_name(argv[0]) == "firejail":
+            reading = _RUNNERS["firejail"].parse(argv[1:])
+            if reading is None or "--noprofile" not in {o for o, _ in reading.options}:
+                return True
+    return False
+
+
+def _in_valgrind_config(path: str) -> bool:
+    """Whether a write target is a valgrind options file (1.3.3); a name a source takes
+    inside a writer's directory is read as its own target (``_Destination.joined``)."""
+    return posixpath.basename(path.rstrip("/")) == _VALGRIND_CONFIG
+
+
+def _in_firejail_config(path: str, write: _Write) -> bool:
+    """Whether a write target is a firejail profile directory or inside one, or (a
+    writer's directory) one it may fill with it."""
+    folded = path.rstrip("/")
+    for config in _FIREJAIL_CONFIGS:
+        if folded == config or folded.startswith(config + "/"):
+            return True
+        if write.writer and write.directory and config.startswith(folded + "/"):
+            return True
+    return False
+
+
 class _WritePlaces:
     """What the redirect check reads once per line (1.3.2): the directories a relative
     target may sit in (:func:`_working_directories`, worked out on first use) and whether
@@ -1536,13 +1611,55 @@ class _WritePlaces:
     def __init__(self, walk: _Walk) -> None:
         self._walk = walk
         self._directories: _Directories | None = None
+        self._links: list[_Link] | None = None
+        self._link_index: _LinkIndex | None = None
+        self.link_paths_left = _MAX_LINK_PATHS
         self.dots = _dot_globbing(walk)
+        self.firejail = _reads_firejail_profiles(walk)
+        self.valgrind = any(argv and _tool_name(argv[0]) == "valgrind" for argv in walk.everything)
 
     @property
     def directories(self) -> _Directories:
         if self._directories is None:
             self._directories = _working_directories(self._walk)
         return self._directories
+
+    @property
+    def links(self) -> list[_Link]:
+        """The links the line makes (1.3.3, ``_Walk.links``), normalized, each relative one
+        also under every directory the line changes to, as a relative target is read."""
+        if self._links is None:
+            made = self._walk.links
+            joined = [
+                _Link(
+                    f"{directory}/{link.name}",
+                    tuple(
+                        to if to.startswith(("/", "~")) else f"{directory}/{to}" for to in link.to
+                    ),
+                    link.carried,
+                    _normalized_target(f"{directory}/{link.source}") if link.source else "",
+                    link.at,
+                )
+                for link in made
+                if not link.name.startswith(("/", "~"))
+                for directory in (self.directories if made else ())
+            ]
+            self._links = [
+                link._replace(name=_normalized_target(link.name)) for link in [*made, *joined]
+            ]
+        return self._links
+
+    @property
+    def link_index(self) -> _LinkIndex:
+        """:attr:`links` as a :class:`_LinkIndex`, built once for the line."""
+        if self._link_index is None:
+            archives = sum(
+                1
+                for argv in self._walk.everything
+                if argv and _tool_name(argv[0]) in _ARCHIVE_PROGRAMS
+            )
+            self._link_index = _LinkIndex(self.links, archives)
+        return self._link_index
 
 
 def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool]:
@@ -1955,6 +2072,100 @@ def _script_operand(argv: list[str]) -> str | None:
     return None
 
 
+class _Cluster(NamedTuple):
+    """What one ``-xyz`` word of an interpreter does (:meth:`_Grammar.cluster`)."""
+
+    inline: str  # the inline-code option it holds, or ""
+    module: bool  # it names a module, which ends the options
+    words: int  # how many words it takes, itself included
+
+
+@dataclass(frozen=True)
+class _Grammar:
+    """An interpreter's options as the interpreter reads them (1.3.3), for reading where
+    ``perl -i`` and ``ruby -i`` write and where an interpreter's options end.
+
+    ``inline`` letters run their value as code. ``values`` letters take the rest of their
+    word or, with none, the next word. ``attached`` letters take only text in their own
+    word, as much as their pattern matches, and the word's later letters are options again;
+    every other letter is a flag. ``long_values`` take ``=VALUE`` or the next word and
+    ``long_flags`` take none. Spellings from ``perl -h`` (5.34) and ``ruby --help`` (4.0).
+    """
+
+    inline: frozenset[str]
+    values: frozenset[str] = frozenset()
+    attached: tuple[tuple[str, re.Pattern[str]], ...] = ()
+    module: str | None = None
+    long_values: frozenset[str] = frozenset()
+    long_flags: frozenset[str] = frozenset()
+
+    def long_name(self, word: str) -> str:
+        return word.split("=", 1)[0]
+
+    def cluster(self, word: str) -> _Cluster:
+        """Read one ``-xyz`` word letter by letter, as the interpreter does."""
+        attached = dict(self.attached)
+        position = 1
+        while position < len(word):
+            letter = word[position]
+            if letter in self.inline:
+                return _Cluster(f"-{letter}", False, 1)
+            if letter == self.module:
+                return _Cluster("", True, 1)
+            rest = word[position + 1 :]
+            if letter in self.values:
+                return _Cluster("", False, 1 if rest else 2)
+            pattern = attached.get(letter)
+            match = pattern.match(rest) if pattern is not None else None
+            position += 1 + (match.end() if match is not None else 0)
+        return _Cluster("", False, 1)
+
+
+def _patterns(*pairs: tuple[str, str]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    """``(letters, regex)`` pairs as :attr:`_Grammar.attached` holds them."""
+    return tuple(
+        (letter, re.compile(pattern, re.DOTALL)) for letters, pattern in pairs for letter in letters
+    )
+
+
+_PERL_GRAMMAR = _Grammar(
+    inline=frozenset("eEc"),
+    values=frozenset("I"),
+    # -0xHHH or octal, -l octal, -d[t][:MOD], -V[:NAME]; -D's letters depend on how perl was
+    # built, so only its digits are taken and a later letter counts; the rest take the word
+    attached=_patterns(
+        ("0", r"[xX][0-9A-Fa-f]*|[0-7]*"),
+        ("l", r"[0-7]*"),
+        ("d", r"t?(?::.*)?"),
+        ("V", r"(?::.*)?"),
+        ("D", r"[0-9]*"),
+        ("CFimMx", r".*"),
+    ),
+    long_flags=frozenset({"--help", "--version"}),
+)
+_RUBY_GRAMMAR = _Grammar(
+    inline=frozenset("e"),
+    # -X DIR is -C DIR (ruby.c reads both; `ruby -h` lists only -C)
+    values=frozenset("CEIrX"),
+    # -0 octal, -W digit or :CATEGORY, -K one character, -T digits (older rubies)
+    attached=_patterns(
+        ("0", r"[0-7]*"),
+        ("W", r":.*|[0-7]?"),
+        ("K", r".?"),
+        ("T", r"[0-9]*"),
+        ("Fix", r".*"),
+    ),
+    long_values=frozenset(
+        {"--backtrace-limit", "--crash-report", "--disable", "--dump", "--enable", "--parser"}
+        | {"--encoding", "--external-encoding", "--internal-encoding"}
+    ),
+    long_flags=frozenset(
+        {"--jit", "--yjit", "--zjit", "--copyright", "--help", "--verbose", "--version"}
+        | {"--debug", "--yydebug"}
+    ),
+)
+
+
 @dataclass(frozen=True)
 class _Interpreter:
     """How one interpreter's command line names its program.
@@ -1963,6 +2174,8 @@ class _Interpreter:
     ``module`` (``python -m mod``) runs ``mod``, judged as a command; ``values`` letters
     take a value; a first plain word is the script, and the interpreter running it is the
     command judged. With none of those it reads its program from stdin: refused.
+    ``grammar`` (1.3.3) reads the options as the interpreter does, where
+    :func:`_interpreter_options_end` and the ``-i`` readers need it.
     """
 
     inline: frozenset[str]
@@ -1970,6 +2183,7 @@ class _Interpreter:
     long_inline: frozenset[str] = frozenset()
     long_values: frozenset[str] = frozenset()
     module: str | None = None
+    grammar: _Grammar | None = None
 
     def __call__(self, argv: list[str]) -> list[Inner]:
         args = argv[1:]
@@ -2022,8 +2236,8 @@ _NODE = _Interpreter(
         {"--require", "--import", "--loader", "--experimental-loader", "--input-type", "--title"}
     ),
 )
-_PERL = _Interpreter(frozenset("eEc"), frozenset("IMmxilF0CdD"))
-_RUBY = _Interpreter(frozenset("e"), frozenset("IrCEFKTWx"))
+_PERL = _Interpreter(frozenset("eEc"), frozenset("IMmxilF0CdD"), grammar=_PERL_GRAMMAR)
+_RUBY = _Interpreter(frozenset("e"), frozenset("IrCEFKTWx"), grammar=_RUBY_GRAMMAR)
 
 
 def _sudo(argv: list[str]) -> list[Inner]:
@@ -2741,10 +2955,13 @@ def _zip(argv: list[str]) -> list[Inner]:
 @dataclass
 class _Found:
     """What one command's options launch (lines or argvs), and the files they name to
-    write, each as ``(option, target)`` for the redirect check."""
+    write, each as ``(option, target)`` for the redirect check; ``filled`` (1.3.3), the
+    directories the command's writes may land in that no word of it names (a sandbox's
+    bind source, its private home), read as a writer's destination is."""
 
     launched: list[Inner] = field(default_factory=list)
     writes: list[tuple[str, str]] = field(default_factory=list)
+    filled: list[tuple[str, str]] = field(default_factory=list)
 
 
 #: Per subcommand: its short options that take a value (so a cluster reads as git's
@@ -3469,14 +3686,27 @@ _STDIN_RUNNERS = frozenset(
 )
 
 
+#: Other names a tool is installed under (1.3.3): Debian's valgrind wrapper runs
+#: ``valgrind.bin``.
+_TOOL_ALIASES = {"valgrind.bin": "valgrind"}
+
+
 def _tool_name(word: str) -> str:
     """A program's name for the 1.3.1 tool checks: :func:`_program`'s, or the base name of
     a path outside the system directories (``/usr/lib/postgresql/16/bin/psql``), since
-    reading such a path as the tool only adds refusals."""
+    reading such a path as the tool only adds refusals; and (1.3.3) without the ``=`` of
+    zsh's ``=sort``, which runs ``sort`` from the path, and with :data:`_TOOL_ALIASES` read
+    as the tool."""
     program = _program(word)
+    if program.startswith("=") and len(program) > 1 and "/" not in program:
+        program = program[1:]
+    program = _TOOL_ALIASES.get(program, program)
     if "/" in program:
         base = program.rsplit("/", 1)[1]
+        base = _TOOL_ALIASES.get(base, base)
         if base in _STDIN_TOOLS or base in _RC_FILE_TOOLS or base in _LAUNCHING_131:
+            return base
+        if base in _RUNNER_PROGRAMS:  # (1.3.3)
             return base
     return program
 
@@ -4647,7 +4877,9 @@ def _normalized(argv: list[str]) -> tuple[list[str], _Found]:
         return words, _Found([*launched, *found.launched], found.writes)
     program = _program(argv[0])
     reader = _LAUNCHING_OPTIONS.get(program)
-    if reader is None and _tool_name(argv[0]) in _LAUNCHING_131:
+    if reader is None and (
+        _tool_name(argv[0]) in _LAUNCHING_131 or _tool_name(argv[0]) in _RUNNER_PROGRAMS
+    ):
         reader = _LAUNCHING_OPTIONS[_tool_name(argv[0])]  # (1.3.1) a tool at another path
     if reader is None and program not in _SHELLS and _is_shell(program):
         reader = _other_shell  # (1.2.1) ksh93, rbash, bash5.2 ...
@@ -5286,7 +5518,11 @@ class _Destination(NamedTuple):
     destination a joined name sits in; and ``directory``: the path is also read as a
     directory the writer may fill with names the line does not show (a recursive copy, a
     move, a link, an extraction). A plain file copy's names are its sources' and are read
-    as joined names, so ``cp settings.json .vscode/`` is not read as filling ``.vscode``."""
+    as joined names, so ``cp settings.json .vscode/`` is not read as filling ``.vscode``.
+    ``late`` (1.3.3): a path of a program 1.3.2 did not read (:data:`_DESTINATIONS_ONLY`),
+    judged after every check 1.3.2 made (:meth:`ShellCommandPolicy._judge`), so a line one
+    of them refuses keeps that reason (``curl -s $X`` its URL check); a refusal it brings
+    is a deny all the same."""
 
     option: str
     target: str
@@ -5294,6 +5530,7 @@ class _Destination(NamedTuple):
     dots: bool = False
     base: str = ""
     directory: bool = True
+    late: bool = False
 
 
 @dataclass(frozen=True)
@@ -5321,8 +5558,9 @@ class _Getopt:
 class _Reading:
     """What one :class:`_Getopt` reading of a writer's words found: its options with their
     values, its operands, and whether every word was one it knows. ``loose`` holds every
-    word that may name a path (operands, and values attached to options it does not know),
-    for a reading that met an option it does not know; ``flags`` the options it read as
+    word that may name a path (operands, values attached to options it does not know, and
+    since 1.3.3 the values of options it knows: ``sort -y0 -o FILE``), for a reading that met
+    an option it does not know; ``flags`` the options it read as
     flags (BSD ``install -T`` takes a value where GNU's ``-T`` is a flag)."""
 
     options: list[tuple[str, str]] = field(default_factory=list)
@@ -5379,6 +5617,8 @@ def _read_writer(args: list[str], table: _Getopt) -> _Reading:
                 reading.known = False
                 if eq:
                     reading.loose.append(value)
+                if "$" in name:  # (1.3.3) the shell names the option: `"--$X"`
+                    reading.loose.append(_INPUT_TARGET)
             elif full in table.long_values:
                 if not eq and index < len(args):
                     value = args[index]
@@ -5386,8 +5626,10 @@ def _read_writer(args: list[str], table: _Getopt) -> _Reading:
                 elif not eq:
                     reading.known = False
                 reading.options.append((full, value))
+                reading.loose.append(value)
             elif full in table.long_optional:
                 reading.options.append((full, value))
+                reading.loose += [value] if eq else []
             else:
                 reading.known = reading.known and not eq
                 reading.options.append((full, ""))
@@ -5397,6 +5639,7 @@ def _read_writer(args: list[str], table: _Getopt) -> _Reading:
             rest = word[position + 1 :]
             if letter in table.attached:
                 reading.options.append((f"-{letter}", rest))
+                reading.loose += [rest] if rest else []
                 break
             if letter in table.values:
                 if not rest and index < len(args):
@@ -5405,11 +5648,14 @@ def _read_writer(args: list[str], table: _Getopt) -> _Reading:
                 elif not rest:
                     reading.known = False
                 reading.options.append((f"-{letter}", rest))
+                reading.loose.append(rest)
                 break
             if letter not in table.flags:
                 reading.known = False
                 if rest:
                     reading.loose.append(rest)
+                if letter == "$":  # (1.3.3) the shell names the option: `"-$X"`, `-s$X`
+                    reading.loose.append(_INPUT_TARGET)
                 break
             reading.options.append((f"-{letter}", ""))
             reading.flags.add(f"-{letter}")
@@ -5533,6 +5779,891 @@ _COPIER_READINGS["ditto"] = (
         ),
     ),
 )
+# ---------------------------------------------- programs that run a command (1.3.3)
+#
+# ``unshare cp x .git/config`` ran a copy the walk never followed: a program that runs the
+# command its words name was a leaf, so a policy that admits it (``default="allow"``)
+# admitted what it ran, and where that wrote. Each program here is read with the options
+# its help shows (util-linux 2.41, bubblewrap 0.12, firejail 0.9.74, systemd 257, polkit,
+# the Debian 13 packages of the others, and macOS for caffeinate, arch and sandbox-exec),
+# and the command it runs is walked beside it: the program stays a leaf an allow rule
+# must name, so this only adds refusals.
+
+
+class _RunnerReading(NamedTuple):
+    """Where a runner's command starts in its arguments, and the options before it, each
+    as ``(name, value)``: ``-x`` for a letter, the long name without dashes, or the word
+    itself for a runner that compares words whole."""
+
+    start: int
+    options: list[tuple[str, str]]
+
+
+_Parser = Callable[[list[str]], "_RunnerReading | None"]
+
+
+def _runner_getopt(table: _Getopt) -> _Parser:
+    """A runner's options as ``table``'s getopt reads them up to the first operand (each
+    runner here stops there: GNU's ``+`` or BSD's getopt). An option the table does not
+    know, or one missing its value, gives no reading."""
+
+    def parse(args: list[str]) -> _RunnerReading | None:
+        found: list[tuple[str, str]] = []
+        index = 0
+        while index < len(args):
+            word = args[index]
+            if word == "--":
+                return _RunnerReading(index + 1, found)
+            if word == "-" or not word.startswith("-"):
+                return _RunnerReading(index, found)
+            index += 1
+            if word.startswith("--"):
+                name, eq, value = word[2:].partition("=")
+                full = _writer_long(name, table)
+                if full is None:
+                    return None
+                if full in table.long_values and not eq:
+                    if index >= len(args):
+                        return None
+                    value, index = args[index], index + 1
+                elif eq and full not in table.long_values + table.long_optional:
+                    return None
+                found.append((full, value))
+                continue
+            for position, letter in enumerate(word[1:], start=1):
+                rest = word[position + 1 :]
+                if letter in table.attached:
+                    found.append((f"-{letter}", rest))
+                    break
+                if letter in table.values:
+                    if not rest:
+                        if index >= len(args):
+                            return None
+                        rest, index = args[index], index + 1
+                    found.append((f"-{letter}", rest))
+                    break
+                if letter not in table.flags:
+                    return None
+                found.append((f"-{letter}", ""))
+        return _RunnerReading(index, found)
+
+    return parse
+
+
+def _runner_exact(
+    arity: Mapping[str, int],
+    *,
+    equals: Iterable[str] = (),
+    single: bool = False,
+    known: Iterable[str] = (),
+) -> _Parser:
+    """A runner that compares each option word whole (bwrap, pkexec, firejail, arch):
+    ``arity`` gives how many words follow each, ``equals`` the options written
+    ``--name=value``, ``known`` (1.3.3) the options written as one word, with or without
+    ``=value`` (firejail's), and ``single`` reads any other ``-`` word as one option.
+    ``--`` ends the options. A word it does not know, or a missing value, gives no
+    reading."""
+    with_equals = frozenset(equals)
+    one_word = frozenset(known)
+
+    def parse(args: list[str]) -> _RunnerReading | None:
+        found: list[tuple[str, str]] = []
+        index = 0
+        while index < len(args):
+            word = args[index]
+            if word == "--":
+                return _RunnerReading(index + 1, found)
+            if word == "-" or not word.startswith("-"):
+                return _RunnerReading(index, found)
+            name, eq, value = word.partition("=")
+            if word in arity:
+                count = arity[word]
+                if index + count >= len(args):
+                    return None
+                found.append((word, " ".join(args[index + 1 : index + 1 + count])))
+                index += 1 + count
+            elif (eq and name in with_equals) or name in one_word or single:
+                found.append((name, value))
+                index += 1
+            else:
+                return None
+        return _RunnerReading(index, found)
+
+    return parse
+
+
+def _getopt(
+    values: str = "",
+    flags: str = "",
+    attached: str = "",
+    long_values: str = "",
+    long_optional: str = "",
+    long_flags: str = "",
+) -> _Parser:
+    """A runner's getopt reading, from its option letters and long names."""
+    return _runner_getopt(
+        _Getopt(
+            values=values,
+            flags=flags,
+            attached=attached,
+            long_values=_words(long_values),
+            long_optional=_words(long_optional),
+            long_flags=_words(long_flags),
+            permute=False,
+        )
+    )
+
+
+@dataclass(frozen=True)
+class _Runner:
+    """How one program that runs a command reads its words (1.3.3). ``parse`` reads its
+    options; ``lead``, words before them that are no option (setarch's ARCH); ``operands``,
+    the operands before the command (a lock file, a CPU mask, a user, a time); ``number``,
+    a first operand skipped when it is a number (chrt's priority); ``idle``, options after
+    which it runs nothing (``-p PID``); ``directory``, options naming where the command runs;
+    ``home``, run in the target user's home unless ``--keep-cwd`` (pkexec); ``shell``,
+    words after the operands that make the next word a line a shell runs (``flock FILE -c
+    LINE``); ``opens``, options that start a shell reading the terminal, and
+    ``unreadable``, options whose effect the policy cannot see (both refused); ``env``,
+    options whose ``NAME=VALUE`` the command gets; ``joined``, options with which it runs
+    its words joined as a line; ``writes``, options naming a file it writes; ``expands``,
+    it expands ``$`` in the command's words itself (systemd-run, refused); ``properties``,
+    options setting unit properties, refused when one runs a program or sets the
+    environment; ``modes``, first operands that run nothing (``torsocks on``); ``bare``,
+    with no command it starts a shell that reads stdin or the terminal (``unshare -r``),
+    refused as ``chroot`` with none is; ``places``, what its options make the command's
+    paths mean (a sandbox's binds and private home), from its options and the words after
+    them; ``programs``, options naming a program it runs besides the command (fakeroot's
+    ``--faked``), walked as a command of its own."""
+
+    parse: _Parser
+    lead: int = 0
+    operands: int = 0
+    number: bool = False
+    idle: frozenset[str] = frozenset()
+    directory: frozenset[str] = frozenset()
+    home: bool = False
+    shell: frozenset[str] = frozenset()
+    opens: frozenset[str] = frozenset()
+    unreadable: frozenset[str] = frozenset()
+    env: frozenset[str] = frozenset()
+    joined: frozenset[str] = frozenset()
+    writes: frozenset[str] = frozenset()
+    expands: bool = False
+    properties: frozenset[str] = frozenset()
+    modes: frozenset[str] = frozenset()
+    bare: bool = False
+    places: Callable[[list[tuple[str, str]], list[str]], _Found] | None = None
+    programs: frozenset[str] = frozenset()
+
+
+def _names(text: str) -> frozenset[str]:
+    return frozenset(_words(text))
+
+
+#: bwrap's binds the command may write through, and what each of the others writes.
+_BWRAP_BINDS = _names("--bind --bind-try --dev-bind --dev-bind-try")
+_BWRAP_MADE = _names("--file --dir --chmod --lock-file")
+
+
+def _same_place(source: str, place: str) -> bool:
+    """Whether a bwrap bind puts ``source`` where it is (``--bind "$PWD" "$PWD"``): the same
+    absolute path, or the same home or working-directory value. bwrap reads a relative
+    place from the sandbox's root, so ``--bind . .`` moves the directory."""
+    source, place = source.rstrip("/") or "/", place.rstrip("/") or "/"
+    return source == place and (
+        source.startswith(("/", "~/")) or source == "~" or bool(_PATH_VALUED.fullmatch(source))
+    )
+
+
+def _bwrap_places(options: list[tuple[str, str]], _rest: list[str]) -> _Found:
+    """Where bwrap's command writes (1.3.3): a writable bind's source, read as a directory
+    the command may fill unless the bind keeps it in place (the command's own paths are
+    read as written too), both directories of an ``--overlay``, an undecided one for
+    ``--bind-fd``, and the host path of each file or directory it makes (``--file``,
+    ``--dir``, ``--chmod``, ``--lock-file``) under a writable bind. A ``--symlink`` beside a
+    writable bind is refused: a link the sandbox makes can lead its writes anywhere the
+    binds reach."""
+    found = _Found()
+    binds: list[tuple[str, str]] = []
+    for option, value in options:
+        words = value.split(" ")
+        if option in _BWRAP_BINDS:
+            binds.append((words[0], words[-1]))
+            if not _same_place(words[0], words[-1]):
+                found.filled.append((option, _runner_target(words[0])))
+        elif option == "--overlay":
+            found.filled += [(option, _runner_target(word)) for word in words[:2]]
+        elif option == "--bind-fd":
+            found.filled.append((option, _INPUT_TARGET))
+    if binds and any(option == "--symlink" for option, _ in options):
+        raise _Unanalyzable("bwrap makes a link beside a writable bind")
+    for option, value in options:
+        if option not in _BWRAP_MADE:
+            continue
+        path = value.split(" ")[-1]
+        for source, place in binds:
+            root = place.rstrip("/")
+            if path == place or path.startswith(root + "/"):
+                found.writes.append(
+                    (option, _runner_target(source.rstrip("/") + path[len(root) :]))
+                )
+    return found
+
+
+#: firejail's options that name a directory the command's writes land in (``--bind=A,B``:
+#: writes to B land in A), and the profiles it reads from a file (system ones excepted).
+#: firejail's options, firejail(1) 0.9.74, and --shell (removed in 0.9.72; read as before).
+_FIREJAIL_OPTIONS = _names(
+    "-? -c --allow-debuggers --allusers --apparmor --apparmor.print --appimage --bandwidth "
+    "--bind --blacklist --build --caps --caps.drop --caps.keep --caps.print --cat --chroot "
+    "--cpu --cpu.print --dbus-log --dbus-system --dbus-system.broadcast --dbus-system.call "
+    "--dbus-system.log --dbus-system.own --dbus-system.see --dbus-system.talk --dbus-user "
+    "--dbus-user.broadcast --dbus-user.call --dbus-user.log --dbus-user.own --dbus-user.see "
+    "--dbus-user.talk --debug --debug-blacklists --debug-caps --debug-errnos "
+    "--debug-protocols --debug-syscalls --debug-syscalls32 --debug-whitelists --defaultgw "
+    "--deterministic-exit-code --deterministic-shutdown --disable-mnt --dns --dns.print "
+    "--dnstrace --env --fs.print --get --help --hostname --hosts-file --icmptrace "
+    "--ids-check --ids-init --ignore --include --interface --ip --ip6 --ipc-namespace "
+    "--iprange --join --join-filesystem --join-network --join-or-start --keep-config-pulse "
+    "--keep-dev-ntsync --keep-dev-shm --keep-fd --keep-shell-rc --keep-var-tmp "
+    "--landlock.enforce --landlock.fs.execute --landlock.fs.makedev --landlock.fs.makeipc "
+    "--landlock.fs.read --landlock.fs.write --list --ls --mac --machine-id "
+    "--memory-deny-write-execute --mkdir --mkfile --mtu --name --net --net.print "
+    "--netfilter --netfilter.print --netfilter6 --netfilter6.print --netlock --netmask "
+    "--netns --netstats --nettrace --nice --no3d --noautopulse --noblacklist --nodbus "
+    "--nodvd --noexec --nogroups --noinput --nonewprivs --noprinters --noprofile --noroot "
+    "--nosound --notpm --notv --nou2f --novideo --nowhitelist --oom --output "
+    "--output-stderr --private --private-bin --private-cache --private-cwd --private-dev "
+    "--private-etc --private-home --private-opt --private-srv --private-tmp --profile "
+    "--profile.print --protocol --protocol.print --put --quiet --read-only --read-write "
+    "--restrict-namespaces --rlimit-as --rlimit-cpu --rlimit-fsize --rlimit-nofile "
+    "--rlimit-nproc --rlimit-sigpending --rmenv --scan --seccomp --seccomp-error-action "
+    "--seccomp.block-secondary --seccomp.drop --seccomp.keep --seccomp.print --shell "
+    "--shutdown --snitrace --tab --timeout --tmpfs --top --trace --tracelog --tree "
+    "--version --veth-name --whitelist --writable-etc --writable-run-user --writable-var "
+    "--writable-var-log --x11 --xephyr-screen"
+)
+_FIREJAIL_FILLED = _names("--private --chroot --bind")
+_FIREJAIL_PROFILES = _names("--profile --include")
+_FIREJAIL_JOINS = _names("--join --join-filesystem --join-or-start")
+
+
+def _firejail_places(options: list[tuple[str, str]], rest: list[str]) -> _Found:
+    """Where firejail's command writes (1.3.3): ``--private=DIR`` (its home),
+    ``--chroot=DIR`` and a ``--bind`` source as directories it may fill, ``--mkdir`` /
+    ``--mkfile`` / ``--build=FILE``, ``--put``'s destination (held: the sandbox it names may
+    map it anywhere) and ``--get``'s file in the working directory. Joining another sandbox
+    and a profile read from a file are refused: their mounts are not in the line."""
+    found = _Found()
+    for option, value in options:
+        if option in _FIREJAIL_JOINS:
+            raise _Unanalyzable("firejail runs the command in a sandbox the line does not give")
+        if option in _FIREJAIL_PROFILES and (
+            "/" in value.lstrip(":") or not value.startswith(":") or "$" in value
+        ):
+            if not value.startswith("/etc/firejail/") or ".." in value or "$" in value:
+                raise _Unanalyzable("firejail reads a profile the policy cannot see")
+        if option in _FIREJAIL_FILLED and value:
+            found.filled.append((option, _runner_target(value.split(",")[0])))
+        elif option in ("--mkdir", "--mkfile", "--build") and value:
+            found.writes.append((option, _runner_target(value)))
+        elif option == "--put":
+            found.writes += [(option, _runner_target(w)) for w in rest[1:2]]
+            found.writes.append((option, _INPUT_TARGET))
+        elif option == "--get":
+            found.writes += [(option, _runner_target(posixpath.basename(w))) for w in rest[:1]]
+    return found
+
+
+_BWRAP_ARITY = (
+    dict.fromkeys(
+        _words(
+            "--help --version --unshare-all --share-net --unshare-user --unshare-user-try "
+            "--unshare-ipc --unshare-pid --unshare-net --unshare-uts --unshare-cgroup "
+            "--unshare-cgroup-try --disable-userns --assert-userns-disabled --clearenv "
+            "--new-session --die-with-parent --as-pid-1 --level-prefix "
+            "--not-a-security-boundary"
+        ),
+        0,
+    )
+    | dict.fromkeys(
+        _words(
+            "--args --argv0 --userns --userns2 --pidns --uid --gid --hostname --chdir "
+            "--unsetenv --lock-file --sync-fd --remount-ro --overlay-src --tmp-overlay "
+            "--ro-overlay --exec-label --file-label --proc --dev --tmpfs --mqueue --dir "
+            "--seccomp --add-seccomp-fd --block-fd --userns-block-fd --info-fd "
+            "--json-status-fd --cap-add --cap-drop --perms --size"
+        ),
+        1,
+    )
+    | dict.fromkeys(
+        _words(
+            "--bind --bind-try --dev-bind --dev-bind-try --ro-bind --ro-bind-try --bind-fd "
+            "--ro-bind-fd --bind-data --ro-bind-data --file --symlink --chmod --setenv"
+        ),
+        2,
+    )
+    | {"--overlay": 3}
+)
+
+_SETARCH = _Runner(
+    _getopt(
+        flags="hVv3BFILRSTXZ",
+        long_optional="show",
+        long_flags="32bit fdpic-funcptrs short-inode addr-compat-layout addr-no-randomize "
+        "whole-seconds sticky-timeouts read-implies-exec mmap-page-zero 3gb 4gb uname-2.6 "
+        "verbose list help version",
+    ),
+    idle=_names("list show -h help -V version"),
+    bare=True,  # "The default program is /bin/sh."
+)
+
+#: The runners 1.3.3 reads, by program name.
+_RUNNERS: dict[str, _Runner] = {
+    # caffeinate(8), macOS: "dimsut:w:"
+    "caffeinate": _Runner(_getopt(values="tw", flags="dimsu")),
+    # flock(1), util-linux: "+sexnoFuw:E:hV?"; FILE, then the command or `-c LINE`
+    "flock": _Runner(
+        _getopt(
+            values="wE",
+            flags="sexnoFuhV",
+            long_values="timeout conflict-exit-code",
+            long_flags="shared exclusive unlock nonblock nonblocking nb close no-fork fcntl "
+            "verbose help version",
+        ),
+        operands=1,
+        shell=_names("-c --command"),  # nosec B604 - option names flock reads, not a call
+    ),
+    # unshare(1), util-linux: "+fhVmuinpCTUrR:w:S:G:cl:"
+    "unshare": _Runner(
+        _getopt(
+            values="RwSGl",
+            flags="fhVmuinpCTUrc",
+            long_values="load-interp propagation root wd setuid setgid map-user map-group "
+            "map-users map-groups setgroups monotonic boottime",
+            long_optional="mount uts ipc net pid user cgroup time mount-proc mount-binfmt "
+            "kill-child",
+            long_flags="map-root-user map-current-user map-auto fork keep-caps help version",
+        ),
+        directory=_names("-R root -w wd"),
+        idle=_names("-h help -V version"),
+        bare=True,  # "If program is not given, then runs ${SHELL}"
+    ),
+    # nsenter(1), util-linux: "+ahVt:m::u::i::n::N:p::C::U::T::S:G:r::w::W::ecFZ"
+    "nsenter": _Runner(
+        _getopt(
+            values="tNSG",
+            attached="muinpCUTrwW",
+            flags="ahVecFZ",
+            long_values="target net-socket setuid setgid",
+            long_optional="mount uts ipc net pid cgroup user time root wd wdns",
+            long_flags="all user-parent preserve-credentials keep-caps env no-fork "
+            "join-cgroup follow-context help version",
+        ),
+        directory=_names("-r root -w wd -W wdns"),
+        idle=_names("-h help -V version"),
+        bare=True,
+    ),
+    # taskset(1), util-linux: "+apchV"; MASK, then the command (none with -p)
+    "taskset": _Runner(
+        _getopt(flags="apchV", long_flags="all-tasks pid cpu-list help version"),
+        operands=1,
+        idle=_names("-p pid -h help -V version"),
+    ),
+    # chrt(1), util-linux: "+abdD:fiphmoP:T:rRvV"; PRIORITY (a number), then the command
+    "chrt": _Runner(
+        _getopt(
+            values="DPT",
+            flags="abdfiphmoRrvV",
+            long_values="sched-runtime sched-period sched-deadline",
+            long_flags="batch deadline fifo idle other rr reset-on-fork all-tasks max pid "
+            "verbose help version",
+        ),
+        number=True,
+        idle=_names("-p pid -m max -h help -V version"),
+    ),
+    # prlimit(1), util-linux: "+c::d::e::f::i::l::m::n::q::r::s::t::u::v::x::y::p:o:vVh"
+    "prlimit": _Runner(
+        _getopt(
+            values="po",
+            attached="cdefilmnqrstuvxy",
+            flags="hV",
+            long_values="pid output",
+            long_optional="core data nice fsize sigpending memlock rss nofile msgqueue rtprio "
+            "stack cpu nproc as locks rttime",
+            long_flags="noheadings raw verbose help version",
+        ),
+        idle=_names("-p pid -h help -V version"),
+    ),
+    # setpriv(1), util-linux: "+dhV" and long options
+    "setpriv": _Runner(
+        _getopt(
+            flags="dhV",
+            long_values="ambient-caps inh-caps bounding-set ruid euid rgid egid reuid regid "
+            "groups securebits pdeathsig ptracer selinux-label apparmor-profile "
+            "landlock-access landlock-rule seccomp-filter",
+            long_flags="dump nnp no-new-privs clear-groups keep-groups init-groups reset-env "
+            "help version",
+        ),
+        idle=_names("-d dump -h help -V version"),
+    ),
+    # setarch(8), util-linux: ARCH, then "+hVv3BFILRSTXZ"; its architecture names take none
+    "setarch": replace(_SETARCH, lead=1),
+    **dict.fromkeys(("linux32", "linux64", "i386", "x86_64", "uname26"), _SETARCH),
+    # numactl(8), numactl 2.0, its usage's options
+    "numactl": _Runner(
+        _getopt(
+            values="iwpPCNmLoMISf",
+            flags="ablsHtuTdD",
+            long_values="interleave weighted-interleave preferred preferred-many physcpubind "
+            "cpunodebind membind length offset shmmode shmid shm file cpubind",
+            long_flags="all balancing localalloc show hardware cpu-compress version strict "
+            "huge touch dump dump-nodes",
+        ),
+        idle=_names("-s show -H hardware version"),
+    ),
+    # cpulimit(1), cpulimit 3.1: "p:e:P:l:c:s:bfqkmrvzh"
+    "cpulimit": _Runner(
+        _getopt(
+            values="pePlcs",
+            flags="bfqkmrvzh",
+            long_values="pid exe path limit cpu signal",
+            long_flags="background foreground quiet kill restore monitor-forks verbose lazy help",
+        ),
+        idle=_names("-p pid -e exe -P path -h help"),
+    ),
+    # sshpass(1): "+f:d:p:P:he::Vv"
+    "sshpass": _Runner(_getopt(values="fdpP", attached="e", flags="hVv")),
+    # cgexec(1), libcgroup: "+g:shbr" and --sticky
+    "cgexec": _Runner(_getopt(values="g", flags="shbr", long_flags="sticky help")),
+    # ssh-agent(1), OpenSSH: "cDdksE:a:O:P:t:"; -a names the socket it creates
+    "ssh-agent": _Runner(
+        _getopt(values="EaOPt", flags="cDdks"),
+        idle=_names("-k -D -d"),
+        writes=_names("-a"),
+    ),
+    # sandbox-exec(1), macOS: "f:n:p:D:"
+    "sandbox-exec": _Runner(_getopt(values="fnpD")),
+    # xvfb-run(1), Debian: "+ae:f:hn:lp:s:w:"; -e and -f name files it writes
+    "xvfb-run": _Runner(
+        _getopt(
+            values="efnpsw",
+            flags="ahl",
+            long_values="error-file auth-file server-num xauth-protocol server-args wait",
+            long_flags="auto-servernum help listen-tcp",
+        ),
+        writes=_names("-e error-file -f auth-file"),
+    ),
+    # fakeroot(1): "l:f:i:s:ub:vh"; -s names the file it saves its state to
+    "fakeroot": _Runner(
+        _getopt(
+            values="lfisb",
+            flags="uvh",
+            long_values="lib faked fd-base",
+            long_flags="unknown-is-real version help",
+        ),
+        writes=_names("-s"),
+        # (1.3.3) --faked names the daemon it starts; -l / --lib a library every program
+        # the command runs loads
+        programs=_names("faked"),
+        unreadable=_names("-l lib"),
+        idle=_names("-v version -h help"),
+        bare=True,  # "fakeroot ... [--] [command]": $SHELL when none is given
+    ),
+    # gosu, su-exec, s6-setuidgid: USER, then the command
+    **dict.fromkeys(("gosu", "su-exec", "s6-setuidgid"), _Runner(_runner_exact({}), operands=1)),
+    # eatmydata, nocache ("n:"), unbuffer, catchsegv: the command after their few options
+    "eatmydata": _Runner(_runner_exact({})),
+    "nocache": _Runner(_getopt(values="n")),
+    "unbuffer": _Runner(_runner_exact({"-p": 0})),
+    "catchsegv": _Runner(_runner_exact({})),
+    # proxychains(1), proxychains4: "-q", "-f FILE"
+    **dict.fromkeys(("proxychains", "proxychains4"), _Runner(_runner_exact({"-q": 0, "-f": 1}))),
+    # torsocks(1): a shell script that reads these words in order; --shell opens a shell
+    "torsocks": _Runner(
+        _runner_exact(
+            dict.fromkeys(_words("-u --user -p --pass -a --address -P --port"), 1)
+            | dict.fromkeys(
+                _words("-d --debug -i --isolate -6 --ipv6 -h --help --version --shell"), 0
+            )
+        ),
+        opens=_names("--shell"),
+        idle=_names("-h --help --version"),
+        modes=_names("on off show sh"),
+    ),
+    # faketime(1): its switches, TIMESTAMP, then the command
+    "faketime": _Runner(
+        _runner_exact(
+            dict.fromkeys(_words("-m -f --exclude-monotonic --disable-shm"), 0)
+            | dict.fromkeys(_words("-p --date-prog"), 1)
+        ),
+        operands=1,
+        programs=_names("--date-prog"),  # (1.3.3) the date program it runs
+    ),
+    # dbus-run-session(1): --config-file=, --dbus-daemon=, then the command
+    "dbus-run-session": _Runner(
+        _runner_exact({"--help": 0, "--version": 0}, equals=("--config-file", "--dbus-daemon")),
+        # (1.3.3) the daemon it starts, and a bus configuration that names programs to run
+        programs=_names("--dbus-daemon"),
+        unreadable=_names("--config-file"),
+        idle=_names("--help --version"),
+    ),
+    # dbus-launch(1)
+    "dbus-launch": _Runner(
+        _runner_exact(
+            dict.fromkeys(
+                _words(
+                    "--version --help --sh-syntax --csh-syntax --auto-syntax --binary-syntax "
+                    "--close-stderr --exit-with-session --exit-with-x11"
+                ),
+                0,
+            ),
+            equals=("--autolaunch", "--config-file"),
+        ),
+        idle=_names("--help --version"),
+    ),
+    # pkexec(1), polkit 126: words compared whole; the command runs in the target user's
+    # home unless --keep-cwd
+    "pkexec": _Runner(
+        _runner_exact(
+            dict.fromkeys(_words("--user -u"), 1)
+            | dict.fromkeys(_words("--keep-cwd --version --help --disable-internal-agent"), 0)
+        ),
+        home=True,
+        idle=_names("--version --help"),
+        bare=True,  # "If no PROGRAM is given, the default shell will be run"
+    ),
+    # arch(1), macOS: -arch NAME, -d NAME, -e NAME=VALUE; -c, -h, -32, -64, -ARCHNAME
+    "arch": _Runner(
+        _runner_exact({"-arch": 1, "-d": 1, "-e": 1}, single=True),
+        env=_names("-e"),
+        idle=_names("-h"),
+    ),
+    # valgrind(1), 3.24: each option one word (`--tool=memcheck`); --log-file, --xml-file
+    # and (1.3.3) each tool's output file name files it writes, and --vgdb-prefix the
+    # FIFOs its gdbserver makes
+    "valgrind": _Runner(
+        _runner_exact({}, single=True),
+        writes=_names(
+            "--log-file --xml-file --xtree-memory-file --xtree-leak-file --cachegrind-out-file "
+            "--callgrind-out-file --massif-out-file --dhat-out-file --bb-out-file --pc-out-file"
+        ),
+        places=lambda options, _rest: _Found(
+            writes=[
+                (o, _runner_target(v + "-from-vgdb-to-vgdb"))
+                for o, v in options
+                if o == "--vgdb-prefix"
+            ]
+        ),
+        idle=_names("-h --help --help-debug --help-dyn-options --version"),
+    ),
+    # bwrap(1), bubblewrap 0.12: words compared whole, each with its count of values;
+    # --args reads more of them from a file descriptor
+    "bwrap": _Runner(
+        _runner_exact(_BWRAP_ARITY),
+        places=_bwrap_places,
+        directory=_names("--chdir"),
+        env=_names("--setenv"),
+        unreadable=_names("--args"),
+        idle=_names("--help --version"),
+    ),
+    # firejail(1), 0.9.74: each option one word (`--private=DIR`); --shell=PROGRAM (not
+    # none) and -c run the words joined, as a line; --output and the like write files;
+    # an option the man page does not list is refused (the removed --overlay family puts
+    # writes elsewhere)
+    "firejail": _Runner(
+        _runner_exact({}, known=_FIREJAIL_OPTIONS),
+        joined=_names("-c --shell"),
+        directory=_names("--private-cwd"),
+        env=_names("--env"),
+        writes=_names("--output --output-stderr --trace --dbus-log"),
+        places=_firejail_places,
+        # what it prints and runs nothing for; any other option with no program starts a shell
+        idle=_names(
+            "--list --tree --top --version --help --netstats --ls --get --put --shutdown --cat "
+            "--debug-caps --debug-errnos --debug-syscalls --debug-protocols"
+        ),
+        bare=True,
+    ),
+    # systemd-run(1), systemd 257
+    "systemd-run": _Runner(
+        _getopt(
+            values="HMupE",
+            flags="hrdtPqGS",
+            long_values="host machine unit property description slice expand-environment "
+            "service-type uid gid nice working-directory setenv json background "
+            "path-property socket-property timer-property on-active on-boot on-startup "
+            "on-unit-active on-unit-inactive on-calendar",
+            long_flags="help version no-ask-password user system scope slice-inherit "
+            "no-block remain-after-exit wait send-sighup same-dir pty pipe quiet collect "
+            "shell ignore-failure on-timezone-change on-clock-change",
+        ),
+        directory=_names("working-directory"),
+        opens=_names("-S shell"),
+        env=_names("-E setenv"),
+        expands=True,
+        properties=_names("-p property path-property socket-property timer-property"),
+        idle=_names("-h help version"),
+    ),
+}
+
+
+def _in_directory(directory: str, command: list[str]) -> str:
+    """``command`` as a line run after ``cd`` into ``directory`` (1.3.3): its relative
+    writes are read there. A ``$`` in the directory is left live, so an undecided one holds
+    them, as ``cd "$D"`` does; a home (``~USER``) is read as the shell reads it."""
+    if directory.startswith("~") and "/" not in directory and _SAFE_USER.fullmatch(directory[1:]):
+        place = directory
+    elif "$" in directory:
+        place = '"' + "".join("\\" + c if c in '"\\`' else c for c in directory) + '"'
+    else:
+        place = shlex.quote(directory)
+    return f"cd -- {place} && {shlex.join(command)}"
+
+
+_SAFE_USER = re.compile(r"[A-Za-z0-9_.-]*", re.ASCII)
+#: systemd unit properties that run a program or set its environment (``ExecStartPre=``,
+#: ``Environment=``, ``EnvironmentFile=``), read case-folded.
+_RUNNING_PROPERTIES = ("exec", "environment")
+#: systemd-run properties (1.3.3) that only limit, schedule or describe the command
+#: (systemd.resource-control(5), systemd.exec(5), systemd.service(5), systemd.kill(5),
+#: systemd.timer(5), systemd.path(5)): names no path the command writes through, no program,
+#: no environment and no other view of the file system. Read case-folded. Any other
+#: property is refused, but ``StandardOutput=`` / ``StandardError=`` (a ``file:``,
+#: ``append:`` or ``truncate:`` path is a write) and ``WorkingDirectory=`` (read as a
+#: directory the command runs in): ``BindPaths=``, ``RootDirectory=`` or ``StandardInput=``
+#: would change what the walked command's paths mean or what it reads.
+_QUIET_PROPERTIES = frozenset(
+    _words(
+        "cpuaccounting cpuweight startupcpuweight cpuquota cpuquotaperiodsec allowedcpus "
+        "startupallowedcpus allowedmemorynodes startupallowedmemorynodes cpushares "
+        "startupcpushares memoryaccounting memorymin memorylow startupmemorylow memoryhigh "
+        "startupmemoryhigh memorymax startupmemorymax memoryswapmax startupmemoryswapmax "
+        "memoryzswapmax startupmemoryzswapmax memoryzswapwriteback memorylimit "
+        "memorypressurewatch memorypressurethresholdsec tasksaccounting tasksmax ioaccounting "
+        "ioweight startupioweight blockioaccounting blockioweight startupblockioweight "
+        "managedoomswap managedoommemorypressure managedoommemorypressurelimit "
+        "managedoompreference coredumpreceive nice cpuschedulingpolicy cpuschedulingpriority "
+        "cpuschedulingresetonfork cpuaffinity numapolicy numamask ioschedulingclass "
+        "ioschedulingpriority oomscoreadjust oompolicy timerslacknsec personality "
+        "limitcpu limitfsize limitdata limitstack limitcore limitrss limitnofile limitas "
+        "limitnproc limitmemlock limitlocks limitsigpending limitmsgqueue limitnice "
+        "limitrtprio limitrttime umask user group supplementarygroups dynamicuser "
+        "nonewprivileges privatenetwork privatetmp privatedevices privateipc privateusers "
+        "privatepids protectsystem protecthome protectkerneltunables protectkernelmodules "
+        "protectkernellogs protectcontrolgroups protectclock protecthostname protectproc "
+        "procsubset restrictrealtime restrictsuidsgid restrictnamespaces "
+        "restrictaddressfamilies restrictfilesystems memorydenywriteexecute lockpersonality "
+        "systemcallfilter systemcallarchitectures systemcallerrornumber systemcalllog "
+        "capabilityboundingset ambientcapabilities removeipc keyringmode devicepolicy "
+        "deviceallow ipaddressallow ipaddressdeny readonlypaths inaccessiblepaths "
+        "readwritepaths execpaths noexecpaths description documentation runtimemaxsec "
+        "runtimerandomizedextrasec timeoutsec timeoutstartsec timeoutstopsec timeoutabortsec "
+        "timeoutstartfailuremode timeoutstopfailuremode watchdogsec watchdogsignal restart "
+        "restartsec restartsteps restartmaxdelaysec restartmode restartpreventexitstatus "
+        "restartforceexitstatus remainafterexit type killmode killsignal restartkillsignal "
+        "sendsighup sendsigkill finalkillsignal successexitstatus collectmode "
+        "startlimitburst startlimitintervalsec startlimitaction failureaction successaction "
+        "jobtimeoutsec jobrunningtimeoutsec oncalendar onactivesec onbootsec onstartupsec "
+        "onunitactivesec onunitinactivesec accuracysec randomizeddelaysec fixedrandomdelay "
+        "persistent wakesystem remainafterelapse pathexists pathexistsglob pathchanged "
+        "pathmodified directorynotempty"
+    )
+)
+#: systemd specifiers a ``StandardOutput=file:`` path may hold that name one place.
+_SYSTEMD_SPECIFIERS = {
+    "%": ("%",),
+    "h": ("~", "/root"),
+    "T": ("/tmp",),  # nosec B108 - a path read, never one opened
+    "V": ("/var/tmp",),  # nosec B108 - a path read, never one opened
+}
+
+
+def _systemd_paths(path: str) -> list[str]:
+    """``path`` with systemd's specifiers put in (1.3.3): ``%h`` as either home, ``%T``,
+    ``%V`` and ``%%``; any other one is decided only when the unit runs, and so is a path
+    with more readings than :data:`_MAX_VARIANTS`, so the path is undecided."""
+    paths = [""]
+    index = 0
+    while index < len(path):
+        char = path[index]
+        if char != "%":
+            paths = [p + char for p in paths]
+            index += 1
+            continue
+        token = path[index + 1 : index + 2]
+        if token not in _SYSTEMD_SPECIFIERS:
+            return [_INPUT_TARGET]
+        if len(paths) * len(_SYSTEMD_SPECIFIERS[token]) > _MAX_VARIANTS:
+            return [_INPUT_TARGET]
+        paths = [p + each for p in paths for each in _SYSTEMD_SPECIFIERS[token]]
+        index += 2
+    return paths
+
+
+def _property_effects(name: str, value: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """The writes and working directories a systemd-run property names (1.3.3), or
+    :class:`_Unanalyzable` for one :data:`_QUIET_PROPERTIES` does not list. A
+    ``WorkingDirectory=-DIR`` (no error when DIR is missing) also gives ``""``: the unit's
+    own directory, where it runs when DIR is missing."""
+    key, _eq, setting = value.partition("=")
+    key = key.strip().casefold()
+    setting = setting.strip()
+    if key.startswith(_RUNNING_PROPERTIES):
+        raise _Unanalyzable(f"{_label(name)} sets a property that runs a program")
+    if key in ("standardoutput", "standarderror"):
+        kind, colon, path = setting.partition(":")
+        if colon and kind.casefold() in ("file", "append", "truncate"):
+            return [("-p", each) for each in _systemd_paths(path)], []
+        return [], []
+    if key == "workingdirectory":
+        if not setting:
+            return [], []
+        optional = [""] if setting.startswith("-") else []
+        return [], [*_systemd_paths(setting.removeprefix("-")), *optional]
+    if key not in _QUIET_PROPERTIES:
+        raise _Unanalyzable(f"{_label(name)} sets a property the policy does not read")
+    return [], []
+
+
+def _runner_target(value: str) -> str:
+    """A runner's write target: valgrind's ``%q{VAR}`` names an environment variable."""
+    return _INPUT_TARGET if "%q{" in value or "$" in value else value
+
+
+def _run_command(argv: list[str]) -> _Found:
+    """What a :data:`_RUNNERS` program runs and writes (1.3.3): its command as an argv,
+    again after a ``cd`` into a directory an option names, a line ``-c`` or ``--shell``
+    hands a shell, and the files its options write. An option it does not know is
+    refused: a guess could take the command for a value."""
+    name = _tool_name(argv[0])
+    runner = _RUNNERS[name]
+    args = argv[1:]
+    if runner.lead and args and not args[0].startswith("-"):
+        args = args[runner.lead :]
+    reading = runner.parse(args)
+    if reading is None:
+        raise _Unanalyzable(f"{_label(name)} is given an option the policy does not know")
+    options = reading.options
+    names = {option for option, _ in options}
+    if names & runner.unreadable:
+        raise _Unanalyzable(f"{_label(name)} reads options the policy cannot see")
+    if names & runner.opens:
+        raise _Unanalyzable(f"{_label(name)} starts a shell that reads the terminal")
+    property_writes: list[tuple[str, str]] = []
+    property_places: list[str] = []
+    for option, value in options:
+        if option in runner.properties:
+            writes, places = _property_effects(name, value)
+            property_writes += writes
+            property_places += places
+    found = _Found(writes=[(o, _runner_target(v)) for o, v in options if o in runner.writes])
+    found.launched += [i for o, v in options if o in runner.programs for i in _as_program(v)]
+    found.writes += property_writes
+    rest = args[reading.start :][runner.operands :]
+    if runner.places is not None:
+        placed = runner.places(options, rest)
+        found.writes += placed.writes
+        found.filled += placed.filled
+    if runner.number and rest and _ascii_digits(rest[0]):
+        rest = rest[1:]
+    if rest and rest[0] in runner.shell:
+        found.launched += rest[1:2]
+        return found
+    if runner.bare and not rest and not names & runner.idle:
+        raise _Unanalyzable(f"{_label(name)} with no command starts a shell that reads stdin")
+    if not rest or names & runner.idle or (rest[0] in runner.modes and len(rest) == 1):
+        return found
+    expanding = [v.casefold() for o, v in options if o == "expand-environment"]
+    if runner.expands and any("$" in word for word in rest):
+        if not expanding or expanding[-1] not in ("no", "false", "0", "off"):
+            raise _Unanalyzable(f"{_label(name)} expands variables in the command it runs")
+    assignments = [
+        "=".join(v.split(" ", 1)) if o == "--setenv" else v
+        for o, v in options
+        if o in runner.env and "=" in ("=".join(v.split(" ", 1)) if o == "--setenv" else v)
+    ]
+    found.launched.append([*assignments, *rest])
+    own_place = "" in property_places  # `WorkingDirectory=-DIR` with DIR missing
+    property_places = [place for place in property_places if place]
+    places = [v for o, v in options if o in runner.directory and v] + property_places
+    if runner.home and "--keep-cwd" not in names:
+        users = [v for o, v in options if o in ("--user", "-u")]
+        places.append(f"~{users[-1]}" if users else "/root")
+    if name == "systemd-run" and (
+        own_place
+        or not (names & {"scope", "-d", "same-dir", "working-directory"} or property_places)
+    ):
+        places.append("~" if "user" in names else "/")  # a service's own working directory
+    found.launched += [_in_directory(place, rest) for place in places]
+    for option, value in options:
+        if option in runner.joined and not (option == "--shell" and value == "none"):
+            found.launched.append(" ".join(rest))
+    return found
+
+
+_LAUNCHING_OPTIONS.update(dict.fromkeys(_RUNNERS, _run_command))
+
+#: script's readings (1.3.3): util-linux 2.41 (``script [options] [file]``, the command in
+#: ``-c``, the logs in ``-B`` / ``-I`` / ``-O`` / ``-T`` / ``-t[FILE]``) and BSD
+#: (``script [-aeFkqr] [-t time] [file [command ...]]``; ``-p`` and ``-T`` play a file back).
+_SCRIPT_READINGS = (
+    _Getopt(
+        values="BcEIOoTm",
+        attached="t",
+        flags="aefqVh",
+        long_values=_words(
+            "command echo log-in log-out log-io log-timing logging-format output-limit"
+        ),
+        long_optional=("timing",),
+        long_flags=_words("append flush force quiet version help"),
+    ),
+    _Getopt(values="tT", flags="adeFfkpqr", permute=False),
+)
+#: util-linux script's options that name a file it writes.
+_SCRIPT_LOGS = frozenset(_words("-B -I -O -T log-in log-out log-io log-timing -t timing"))
+#: The util-linux script logs that take the place of the typescript operand.
+_SCRIPT_REPLACING = frozenset(_words("-B -I -O log-in log-out log-io"))
+
+
+def _script_runs(argv: list[str]) -> _Found:
+    """What ``script`` runs and writes (1.3.3) under util-linux's reading and BSD's: the
+    line ``-c`` hands a shell, BSD's command after the file, and the typescript and logs it
+    writes (``typescript`` when no file is named). An option neither reading knows is
+    refused, and so is a reading with no command, in which script starts a shell that
+    reads stdin or the terminal (``echo LINE | script -q /dev/null``)."""
+    gnu, bsd = (_read_writer(argv[1:], table) for table in _SCRIPT_READINGS)
+    if not (gnu.known or bsd.known):
+        raise _Unanalyzable("script is given an option the policy does not know")
+    gnu_names = {option for option, _value in gnu.options}
+    bsd_names = {option for option, _value in bsd.options}
+    if (
+        gnu.known
+        and not gnu_names & {"-c", "command", "-V", "version", "-h", "help"}
+        and len(gnu.operands) <= 1
+    ) or (bsd.known and not bsd_names & {"-p", "-T"} and len(bsd.operands) <= 1):
+        raise _Unanalyzable("script with no command starts a shell that reads stdin")
+    found = _Found()
+    if gnu.known:
+        found.launched += gnu.given("-c", "command")
+        found.writes += [(o, v) for o, v in gnu.options if o in _SCRIPT_LOGS and v]
+        # the file operand is the typescript unless -B, -I or -O names the logs (script.c:
+        # "default if no --log-* specified"); a timing log (-T, -t) replaces nothing
+        if gnu.operands or not gnu_names & _SCRIPT_REPLACING:
+            found.writes.append(("script", (gnu.operands or ["typescript"])[0]))
+    if bsd.known and not {"-p", "-T"} & {option for option, _ in bsd.options}:
+        found.writes.append(("script", (bsd.operands or ["typescript"])[0]))
+        if len(bsd.operands) > 1:
+            found.launched.append(bsd.operands[1:])
+    return found
+
+
+_LAUNCHING_OPTIONS["script"] = _script_runs
+#: The programs whose command is walked beside them (1.3.3).
+_RUNNER_PROGRAMS = frozenset(_RUNNERS) | {"script"}
+
+
 #: tee's readings (1.3.2): GNU coreutils 9.12 and BSD.
 _TEE_READINGS = (
     _Getopt(
@@ -5600,7 +6731,9 @@ def _copier_writes(program: str, args: list[str], *, posix: bool = False) -> lis
     only: rsync's ``-t`` is ``--times``), else (``install -d``) every operand, else the last
     of two or more operands (of one, for ``ln``: a link named after it, here), and inside
     it each source's name (:func:`_source_names`) unless the destination is that source's
-    backup (:func:`_backup_of`); then what :func:`_side_writes` adds. A reading that meets
+    backup (:func:`_backup_of`) and the command fills no directory (1.3.3: ``cp -r .git
+    .git.bak`` writes ``.git.bak/.git`` when that directory exists); then what
+    :func:`_side_writes` adds. A reading that meets
     an option it does not know counts every word as a target. rsync and scp write only a
     local destination, a loopback host's included (:func:`_loopback_path`). ``posix``:
     the line sets ``POSIXLY_CORRECT``, so rsync and ditto stop reading options at the
@@ -5643,7 +6776,8 @@ def _copier_writes(program: str, args: list[str], *, posix: bool = False) -> lis
             for target in targets
             if not _undecided(target)
             for name in names
-            if given or target.endswith("/") or not _backup_of(target, name)
+            # (1.3.3) a backup-named directory that exists takes the name inside it too
+            if given or target.endswith("/") or filling or not _backup_of(target, name)
         ]
         writes += [_Destination(program, target, directory=filling) for target in targets]
         writes += joined
@@ -5687,9 +6821,10 @@ _BACKUP_SUFFIX = re.compile(
 
 def _backup_of(target: str, name: str) -> bool:
     """Whether a copier's destination ``target`` is named as a backup of its source ``name``
-    (``cp ~/.bashrc ~/.bashrc.bak``): then it is read as the file it names, not as a
-    directory holding the source's name. A directory so named that already exists is the
-    file system's state, which the policy does not read."""
+    (``cp ~/.bashrc ~/.bashrc.bak``): then a plain copy is read as the file it names, not
+    as a directory holding the source's name. A command that may fill a directory
+    (:func:`_fills_directories`: ``cp -r``, ``mv``) still is (1.3.3), since a directory so
+    named may already exist."""
     base = posixpath.basename(target).lstrip(".")
     stem = name.lstrip(".")
     if not stem or _undecided(name) or not base.casefold().startswith(stem.casefold()):
@@ -5846,6 +6981,268 @@ def _link_writes(_name: str, args: list[str]) -> list[_Destination]:
     if any(word.startswith("-") for word in operands):
         return [_Destination("link", word, directory=False) for word in operands]
     return [_Destination("link", operands[-1], directory=False)] if len(operands) >= 2 else []
+
+
+#: cp's options that make links in place of copies (GNU's and BSD's ``-s`` / ``-l``).
+_CP_LINKING = frozenset({"-s", "-l", "symbolic-link", "link"})
+#: How many links in a row a path is followed through (1.3.3, :func:`_through_links`).
+_MAX_LINK_STEPS = 4
+
+
+class _Link(NamedTuple):
+    """A link a command in the line makes (1.3.3, :func:`_links_made`): its ``name``, the
+    paths a write to it or below it reaches (``to``), ``carried``: a cp or mv that makes
+    a link only when its ``source`` is one the line made (``mv h g``), and ``at``: the
+    command's place, whose own writes make the name rather than write through it
+    (``ln -sf /usr/local/bin/python3 ~/bin/python``)."""
+
+    name: str
+    to: tuple[str, ...]
+    carried: bool = False
+    source: str = ""
+    at: tuple[int, ...] | None = None
+
+
+def _link_to(name: str, source: str) -> tuple[str, ...]:
+    """Where a link named ``name`` to ``source`` leads (1.3.3): ``source`` from the working
+    directory (a hard link, ``ln -r``, ``cp -l``) and, when relative, from the link's own
+    directory too, as a symbolic link resolves it (``ln -s ../.git/hooks sub/h``)."""
+    if source.startswith(("/", "~")):
+        return (source,)
+    return tuple(dict.fromkeys((source, posixpath.join(posixpath.dirname(name), source))))
+
+
+#: Copiers that carry a link to a new name as cp and mv do (``rsync -a h g``, ditto), read by
+#: :func:`_links_made`; pax and cpio by :func:`_carried_links`.
+_LINK_SYNCERS = ("rsync", "openrsync", "ditto")
+
+
+def _links_made(argv: list[str]) -> list[_Link]:
+    """The links one command makes (1.3.3): ``ln`` and ``link``, ``cp -s`` / ``cp -l``
+    (:data:`_CP_LINKING`), and a cp, mv, rsync or ditto that carries a link the line made
+    to a new name (``_Link.carried``). Each name is read as given and, with one source and no ``-t``,
+    also inside the destination, which may be a directory (``ln -s .git/hooks h`` where
+    ``h`` exists makes ``h/hooks``). A reading that meets an option it does not know
+    names no link: its words are all write targets already (:func:`_copier_writes`)."""
+    found: list[_Link] = []
+    for command in _coreutils_argvs(argv):
+        program = _writer_name(command[0]) if command else ""
+        if program in ("link", "glink"):
+            operands = [word for word in command[1:] if word != "--"]
+            if len(operands) == 2 and not any(word.startswith("-") for word in operands):
+                found.append(_Link(operands[1], _link_to(operands[1], operands[0])))
+            continue
+        if program not in ("ln", "gln", "cp", "gcp", "mv", "gmv", *_LINK_SYNCERS):
+            continue
+        for reading in _readings(command[1:], _COPIER_READINGS[program]):
+            if not reading.known:
+                continue
+            given = reading.given("-t", "target-directory")
+            operands = reading.operands
+            if given:
+                destinations, sources = given, operands
+            elif len(operands) == 1 and program in ("ln", "gln"):
+                destinations, sources = ["."], operands
+            elif len(operands) >= 2:
+                destinations, sources = operands[-1:], operands[:-1]
+            else:
+                continue
+            options = {option for option, _value in reading.options}
+            # rsync's `-l` copies a link as a link: it makes none of its own (1.3.3)
+            linking = options & _CP_LINKING and program not in _LINK_SYNCERS
+            carried = program not in ("ln", "gln") and not linking
+            for destination in destinations:
+                for source in sources:
+                    if carried and _EXPANDING & set(source):
+                        # (1.3.3) a glob or brace source may name any link the line makes
+                        # (`cp -a h* g/`): one carried into the destination leads anywhere
+                        found.append(_Link(destination, (_INPUT_TARGET,), True, _ANY_LINK))
+                        continue
+                    names = [posixpath.join(destination, posixpath.basename(source.rstrip("/")))]
+                    if len(sources) == 1 and not given and destination != ".":
+                        names.append(destination)
+                    found += [
+                        _Link(name, _link_to(name, source), carried, _normalized_target(source))
+                        for name in names
+                    ]
+    return found
+
+
+#: (1.3.3) Programs that copy a link as a link into a directory they fill from names the
+#: line does not show (``cpio -p``, ``pax -rw``: a name read from stdin), and those that
+#: unpack an archive that may hold one (``zip -y z h && unzip z -d g``, ``cpio -i``, ``pax
+#: -r``): read by :func:`_carried_links`.
+_LINK_COPIERS = frozenset({"pax", "cpio", "gcpio", "bsdcpio"})
+_LINK_UNPACKERS = frozenset(
+    {"tar", "gtar", "gnutar", "bsdtar", "unzip", "bsdunzip", "7z", "7za", "7zr", "7zz", "ditto"}
+)
+#: The programs that make or unpack an archive (:class:`_LinkIndex`): a line that unpacks one
+#: carries a link only when it runs two of them.
+_ARCHIVE_PROGRAMS = _LINK_COPIERS | _LINK_UNPACKERS | {"zip", "jar"}
+#: A carried link's source when any link the line makes may be carried (copiers), or only
+#: when the line also runs two archive programs (unpackers): no shell word holds a NUL.
+_ANY_LINK = "\0any"
+_ARCHIVED_LINK = "\0archived"
+
+
+def _copies_names(argv: list[str]) -> bool:
+    """Whether cpio or pax copies files it is named (copy-pass, ``-r -w``), in any reading."""
+    if _writer_name(argv[0]) == "pax":
+        for table in _PAX_READINGS:
+            reading = _read_writer(argv[1:], table)
+            options = {option for option, _value in reading.options}
+            if not reading.known or {"-r", "-w"} <= options:
+                return True
+        return False
+    readings = _readings(argv[1:], _CPIO_READINGS)
+    return any(
+        not reading.known or {o for o, _v in reading.options} & {"-p", "pass-through"}
+        for reading in readings
+    )
+
+
+def _carried_links(
+    commands: list[list[str]], destinations: list[_Destination], at: tuple[int, ...] | None
+) -> list[_Link]:
+    """The links a copier or unpacker (:data:`_LINK_COPIERS`, :data:`_LINK_UNPACKERS`) may
+    carry into each directory it fills (1.3.3): its sources are not read, so a write below
+    one leads to an undecided place, which holds it, when the line makes a link. cpio's
+    copy-pass and pax's copy mode count as copiers, their other modes as unpackers."""
+    parts = [part for command in commands for part in _coreutils_argvs(command) if part]
+    names = {_writer_name(part[0]) for part in parts}
+    copying = any(_copies_names(part) for part in parts if _writer_name(part[0]) in _LINK_COPIERS)
+    source = _ANY_LINK if copying else _ARCHIVED_LINK if names & _ARCHIVE_PROGRAMS else ""
+    if not source:
+        return []
+    return [
+        _Link(found.target, (_INPUT_TARGET,), True, source, at)
+        for found in destinations
+        if found.directory and found.target != _INPUT_TARGET
+    ]
+
+
+#: The most paths a line's writes are read at through the links it makes (1.3.3), all its
+#: writes together: past it a write that leads through a link is held. Links sharing a name
+#: fan out (``ln -s x/0 x; ln -s x/1 x; ...``), and each path read costs the deny globs.
+_MAX_LINK_PATHS = 512
+
+
+def _link_parts(path: str) -> list[str]:
+    """``path``'s parts, normalized, each case-folded, since a link named ``H`` is ``h``
+    on a case-insensitive file system (macOS), as ``redirect_deny`` reads a path."""
+    return [part.casefold() for part in _normalized_target(path).split("/")]
+
+
+def _index_parts(parts: list[str], absolute: bool) -> list[str]:
+    """``parts`` as :class:`_LinkIndex` keys them (1.3.3): without the empty and ``.``
+    parts, which name the directory itself, and led by a ``/`` part for an absolute path,
+    so ``/srv/h`` and ``srv/h`` stay apart."""
+    return (["/"] if absolute else []) + [part for part in parts if part not in ("", ".")]
+
+
+class _LinkNode:
+    """One part of a link name in :class:`_LinkIndex`."""
+
+    __slots__ = ("children", "reached", "to", "waiting")
+
+    def __init__(self) -> None:
+        self.children: dict[str, _LinkNode] = {}
+        self.reached = False
+        self.to: list[tuple[str, tuple[int, ...] | None]] = []
+        self.waiting: list[_Link] = []
+
+
+class _LinkIndex:
+    """The links a line makes (1.3.3), as a tree of their names' parts: a path is read
+    through them in one walk down its parts, however many links there are. A link carried
+    by cp or mv counts only when its source is a counted link's name or a directory holding
+    one (``mv h g``, ``mv d e`` after ``ln -s ../.git/hooks d/h``), worked out once for the
+    line, so a chain of moves is followed in linear time."""
+
+    def __init__(self, links: list[_Link], archives: int = 0) -> None:
+        self._root = _LinkNode()
+        queue = [link for link in links if not link.carried]
+        made = bool(queue)  # a copier or an unpacker carries a link only if the line makes one
+        for link in links:
+            if link.source == _ANY_LINK:
+                queue += [link] if made else []
+            elif link.source == _ARCHIVED_LINK:
+                queue += [link] if made and archives > 1 else []
+            elif link.carried:
+                source = _index_parts(_link_parts(link.source), link.source.startswith("/"))
+                if source:
+                    self._node(source).waiting.append(link)
+                elif made:  # (1.3.3) the working directory itself (`cp -a . g`) holds them
+                    queue.append(link)
+        while queue:
+            link = queue.pop()
+            node = self._root
+            # a name that is the directory itself (`.`) leaves the root: every relative path
+            # is below it
+            for part in _index_parts(_link_parts(link.name), link.name.startswith("/")):
+                node = node.children.setdefault(part, _LinkNode())
+                if not node.reached:
+                    node.reached = True
+                    queue += node.waiting
+                    node.waiting = []
+            node.to += [(to, link.at) for to in link.to]
+
+    def _node(self, parts: list[str]) -> _LinkNode:
+        node = self._root
+        for part in parts:
+            node = node.children.setdefault(part, _LinkNode())
+        return node
+
+    def leads(self, path: str, at: tuple[int, ...] | None) -> list[str]:
+        """Where each link whose name ``path`` is, or lies below, leads it, the rest of
+        ``path`` put after it; a link the command at ``at`` makes is skipped."""
+        parts = _index_parts(path.split("/"), path.startswith("/"))
+        node = self._root
+        found: list[str] = []
+        if node.to and not path.startswith(("/", "~")):
+            found += [to + "/" + path for to, made_at in node.to if at is None or made_at != at]
+        for index, part in enumerate(parts):
+            child = node.children.get(part.casefold())
+            if child is None:
+                break
+            node = child
+            if node.to:
+                rest = "".join("/" + each for each in parts[index + 1 :])
+                found += [to + rest for to, made_at in node.to if at is None or made_at != at]
+        return found
+
+
+def _through_links(
+    paths: list[str], index: _LinkIndex, at: tuple[int, ...] | None, limit: int
+) -> list[str]:
+    """Each of ``paths`` again as the links the line makes lead it (1.3.3): a path that is a
+    link's name, or lies below it, read with the name replaced by where the link leads
+    (``h/pre-commit`` after ``ln -s .git/hooks h`` is ``.git/hooks/pre-commit``), names
+    compared in any case, through up to :data:`_MAX_LINK_STEPS` links in a row. A chain
+    longer than that, or more than ``limit`` new paths, adds an undecided path, which holds
+    the write. Whether the link is made before the write is not read: reading
+    it in any order only adds checks. A link the command at ``at`` makes is not read for
+    that command's own writes."""
+    seen = dict.fromkeys(_normalized_target(path) for path in paths)
+    current = list(seen)
+    for step in range(_MAX_LINK_STEPS + 1):
+        reached: dict[str, None] = {}
+        for path in current:
+            for each in index.leads(path, at):
+                target = _normalized_target(each)
+                if target not in seen:
+                    reached[target] = None
+                if len(seen) + len(reached) - len(paths) > limit:
+                    seen[_INPUT_TARGET] = None
+                    return [path for path in seen if path not in paths]
+        current = list(reached)
+        if not current:
+            break
+        if step == _MAX_LINK_STEPS:
+            seen[_INPUT_TARGET] = None
+            break
+        seen.update(reached)
+    return [path for path in seen if path not in paths]
 
 
 def _sed_backups(file: str, suffix: str) -> list[str]:
@@ -6115,13 +7512,171 @@ _SSH_WRITTEN_SETTINGS = frozenset({"userknownhostsfile"})
 _SSH_ONLY = frozenset({"ssh", "slogin", "sftp"})
 
 
+#: The ControlMaster values with which ssh creates no control socket (1.3.3; OpenSSH
+#: compares in any case; any other value, ``true`` and ``autoask`` included, makes it a
+#: master or stops ssh).
+_SSH_NOT_MASTERS = frozenset({"no", "false"})
+#: ControlPath tokens the line decides (1.3.3): the host, as given and resolved, and the
+#: host key alias; and the remote user. Any other is the system's (a hash, a uid, the local
+#: user or host), read as a placeholder.
+_SSH_HOST_TOKENS = frozenset("hn")
+
+
+@dataclass(frozen=True)
+class _SshNames:
+    """What ssh puts in for a socket path's tokens (1.3.3): ``%h`` / ``%n`` the host,
+    ``%k`` the HostKeyAlias (ssh_config(5): the alias, else the host), ``%r`` the remote
+    user and ``%j`` the ProxyJump."""
+
+    host: str
+    user: str = ""
+    key: str = ""
+    jump: str = ""
+
+
+def _ssh_socket(path: str, names: _SshNames) -> str:
+    """A ControlPath or forwarded socket as ssh expands it (1.3.3): ``%d`` the home, ``%h``
+    / ``%n`` the host and ``%k`` its key alias (or undecided), ``%r`` the remote user, ``%j``
+    the ProxyJump (empty with none), ``%%`` a ``%``; any other token is the system's, read
+    as ``x``. A ``${NAME}`` stays, so the path is undecided."""
+    host, user, jump = names.host, names.user, names.jump
+    out: list[str] = []
+    index = 0
+    while index < len(path):
+        char = path[index]
+        token = path[index + 1 : index + 2]
+        if char != "%" or not token:  # nosec B105 - an ssh_config token, not a password
+            out.append(char)
+            index += 1
+            continue
+        if token == "%":  # nosec B105 - an ssh_config token, not a password
+            out.append("%")
+        elif token == "d":  # nosec B105 - an ssh_config token, not a password
+            out.append("~")
+        elif token in _SSH_HOST_TOKENS:
+            out.append(host or _INPUT_TARGET)
+        elif token == "k":  # nosec B105 - an ssh_config token, not a password
+            out.append(names.key or host or _INPUT_TARGET)
+        elif token == "r":  # nosec B105 - an ssh_config token, not a password
+            out.append(user or "x")
+        elif token == "j":  # nosec B105 - an ssh_config token, not a password
+            out.append(jump)
+        else:
+            out.append("x")
+        index += 2
+    return "".join(out)
+
+
+def _ssh_destination(args: list[str], found: list[tuple[str, str]]) -> list[_SshNames]:
+    """What ssh's words put in for a socket's tokens (1.3.3), every combination: the hosts
+    (the first operand after its options, ``user@host`` or ``ssh://user@host:port``, and
+    each ``-o HostName``), the remote users (the operand's, each ``-l`` and each ``-o
+    User``), and for ``%k`` each ``-o HostKeyAlias`` beside the host. Past
+    :data:`_MAX_VARIANTS` combinations, one undecided name."""
+    at = _read_options(args, _SSH_VALUE_LETTERS, permute=False)[1]
+    word = args[at] if at < len(args) else ""
+    word = word.removeprefix("ssh://").split("/", 1)[0]
+    user, _, host = word.rpartition("@")
+    host = host.split(":", 1)[0] if not host.startswith("[") else host
+    hosts, users, keys = [host], [user], [""]
+    users += [value for option, value in found if option == "-l"]
+    for option, value in found:
+        line = _ssh_config_line(value) if option == "-o" else None
+        if line is None or line[0] not in ("hostname", "user", "hostkeyalias"):
+            continue
+        given = (_ssh_words(line[1].lstrip(_SSH_WHITESPACE + "=")) or [_INPUT_TARGET])[:1]
+        {"hostname": hosts, "user": users, "hostkeyalias": keys}[line[0]].extend(given)
+    hosts, users, keys = (list(dict.fromkeys(each)) for each in (hosts, users, keys))
+    if len(hosts) * len(users) * len(keys) > _MAX_VARIANTS:
+        return [_SshNames(_INPUT_TARGET, _INPUT_TARGET, _INPUT_TARGET)]
+    return [_SshNames(h, u, k) for h in hosts for u in users for k in keys]
+
+
+def _ssh_sockets(
+    program: str, args: list[str], found: list[tuple[str, str]], flags: AbstractSet[str]
+) -> list[str]:
+    """The Unix sockets ssh's words make it create (1.3.3): the control socket (ssh's
+    ``-S``, or ``ControlPath``) when ``-M`` or a ControlMaster setting makes it a master,
+    and each local socket ssh's ``-L`` / ``-D`` or a ``LocalForward`` / ``DynamicForward``
+    names (a first field holding a ``/``: ``ssh -G -D /tmp/s`` reads a socket, though the
+    manual gives ``-D`` a port only). scp's and sftp's ``-S`` names a program, not a
+    socket. Settings from a configuration file (``~/.ssh/config``, ``-F``) are not read."""
+    master = "-M" in flags and program == "ssh"
+    paths: list[str] = []
+    forwarded: list[str] = []
+    jumps: list[str] = []
+    for option, value in found:
+        if option == "-S" and program == "ssh":
+            paths.append(value)
+        elif option in ("-L", "-D") and program == "ssh":
+            forwarded += _ssh_forward_paths(value)
+        elif option == "-J":
+            jumps.append(value)
+        line = _ssh_config_line(value) if option == "-o" else None
+        if line is None:
+            continue
+        name, text = line[0], line[1].lstrip(_SSH_WHITESPACE + "=")
+        words = _ssh_words(text) or [_INPUT_TARGET]
+        if name == "controlmaster":
+            master = master or words[0].casefold() not in _SSH_NOT_MASTERS
+        elif name == "controlpath":
+            paths += words[:1]
+        elif name in ("localforward", "dynamicforward"):
+            forwarded += _ssh_forward_paths(words[0])
+        elif name == "proxyjump":
+            jumps += words[:1]
+    named = _ssh_destination(args, found) if program == "ssh" else [_SshNames("")]
+    jump = jumps[0] if jumps else ""  # ssh keeps the first value it is given
+    expanded = [path for path in paths if path != "none"] if master else []
+    return list(
+        dict.fromkeys(
+            _ssh_socket(path, replace(names, jump=jump))
+            for path in [*expanded, *forwarded]
+            for names in named
+        )
+    )
+
+
+def _ssh_forward_paths(text: str) -> list[str]:
+    """The local socket an ssh forward's first field names (1.3.3), as OpenSSH's
+    ``parse_fwd_field`` reads it: a ``[...]`` field as written, any other with each
+    backslash dropped and the character after it kept (``\\.git/x`` is ``.git/x``), up to
+    the first unescaped ``:``; and that field as written too. Only a field holding a ``/``
+    names a socket; one ssh refuses names none. Leading white space is skipped, as
+    ``parse_forward`` skips it."""
+    text = text.lstrip(" \t\n\v\f\r")
+    raw = text.split(":", 1)[0]
+    paths = [raw] if "/" in raw else []
+    if text.startswith("["):
+        end = text.find("]")
+        if end > 0 and text[end + 1 : end + 2] in (":", "") and "/" in text[1:end]:
+            paths.append(text[1:end])
+        return paths
+    field: list[str] = []
+    index = 0
+    while index < len(text) and text[index] != ":":
+        if text[index] == "\\":
+            if index + 1 == len(text):
+                return paths  # ssh refuses a field ending in a backslash
+            index += 1
+        field.append(text[index])
+        index += 1
+    read = "".join(field)
+    return list(dict.fromkeys([*paths, read])) if "/" in read else paths
+
+
 def _ssh_writes(program: str, args: list[str]) -> list[_Destination]:
     """The files ssh, scp or sftp append to (1.3.2): ssh's ``-E`` log, and each file a
     ``-o UserKnownHostsFile`` names (``%d`` is the home; any other ``%`` token is
-    undecided). Sockets (``-S``, ``ControlPath``) hold no text, so they are not read."""
+    undecided); and (1.3.3) the sockets ssh creates (:func:`_ssh_sockets`)."""
     reader = "ssh" if program in ("ssh", "slogin") else program
-    found = _ssh_found([program, *args], reader)
-    writes: list[_Destination] = []
+    seen: list[str] = []
+    found = _ssh_found([program, *args], reader, seen)
+    flags = {f"-{c}" for word in seen if word[:1] == "-" and word[1:2] != "-" for c in word[1:]}
+    writes = [
+        _Destination("-S", socket, directory=False)
+        for socket in _ssh_sockets(reader, args, found, flags)
+    ]
     for option, value in found:
         if option == "-E" and reader == "ssh":
             writes.append(_Destination("-E", value, directory=False))
@@ -6141,6 +7696,1674 @@ def _scp_writes(program: str, args: list[str]) -> list[_Destination]:
     return _copier_writes(program, args) + _ssh_writes(program, args)
 
 
+# ------------------------------------------------ more programs that write (1.3.3)
+#
+# Each reads its words with the options its help on a box shows (GNU coreutils 9.x,
+# util-linux, GNU patch 2.8, curl 8.9 and later, GNU Wget 1.25, OpenSSH 9, OpenSSL 3, xz 5.4,
+# zstd 1.5, lz4 1.9, brotli 1.1, Vim's xxd, moreutils, and the macOS and FreeBSD man pages),
+# and names the files it writes. A ``$`` word counts only where a destination is read: one
+# the reading takes as input is not held (as ssh's are not), since these programs read far
+# more than they write; one the line gives a value is put in, as for every writer.
+
+
+def _files(option: str, values: Iterable[str]) -> list[_Destination]:
+    """The files ``values`` name, but ``-`` (standard input or output) and nothing."""
+    return [
+        _Destination(option, value, directory=False) for value in values if value not in ("", "-")
+    ]
+
+
+def _led(program: str, words: Iterable[str]) -> list[_Destination]:
+    """An undecided destination when a word read where an option may be begins with ``$``:
+    the shell decides it, and may make it an option (``"$X"`` as ``-o.bashrc``)."""
+    if any(word.startswith("$") for word in words):
+        return [_Destination(program, _INPUT_TARGET, directory=False)]
+    return []
+
+
+def _could_spell(args: list[str], names: AbstractSet[str]) -> bool:
+    """Whether a word of ``args`` could spell one of ``names`` (``-o``, ``output``): a
+    cluster holding its letter, or a prefix of its long name."""
+    letters = {name[1] for name in names if len(name) == 2 and name[0] == "-"}
+    longs = [name for name in names if not name.startswith("-")]
+    for word in args:
+        if word.startswith("--"):
+            head = word[2:].partition("=")[0]
+            if head and any(name.startswith(head) for name in longs):
+                return True
+        elif word.startswith("-") and letters & set(word[1:]):
+            return True
+    return False
+
+
+def _option_files(
+    program: str, args: list[str], tables: tuple[_Getopt, ...], writing: AbstractSet[str]
+) -> list[_Destination]:
+    """The files the ``writing`` options name (``sort -o``, ``iconv -o``) under each reading
+    of ``args``; when no reading knows every word, every word that may name a path, if a
+    word could spell one of them (:func:`_could_spell`)."""
+    writes: list[_Destination] = []
+    for reading in _readings(args, tables):
+        writes += _led(program, reading.operands)
+        if reading.known:
+            writes += _files(program, (v for o, v in reading.options if o in writing))
+        elif _could_spell(args, writing) or _INPUT_TARGET in reading.loose:
+            writes += _files(program, reading.loose)
+    return writes
+
+
+def _widened(program: str, readings: list[_Reading]) -> list[_Destination]:
+    """Every word that may name a path, for a reading that met an option it does not know."""
+    return [w for reading in readings if not reading.known for w in _files(program, reading.loose)]
+
+
+#: sort's readings: GNU coreutils 9.12 (``-T`` a directory it fills with temporary files;
+#: ``-y VALUE``, ignored, as Solaris took it) with the BSD extras, reordering and not.
+_SORT_TABLE = _Getopt(
+    values="koStTy",
+    flags="bCcdfghiMmnRrsuVz",
+    long_values=_words(
+        "batch-size buffer-size compress-program field-separator files0-from key output "
+        "parallel random-source sort temporary-directory"
+    ),
+    long_optional=("check",),
+    long_flags=_words(
+        "debug dictionary-order general-numeric-sort heapsort help human-numeric-sort "
+        "ignore-case ignore-leading-blanks ignore-nonprinting merge mergesort mmap month-sort "
+        "numeric-sort qsort radixsort random-sort reverse stable unique version version-sort "
+        "zero-terminated"
+    ),
+)
+# GNU sort gives a word after `-y` that is not a number back to option parsing (1.3.3):
+# `sort -y -o FILE` writes FILE, so `-y` is also read as taking only an attached value
+_SORT_READINGS = (
+    _SORT_TABLE,
+    replace(_SORT_TABLE, permute=False),
+    replace(_SORT_TABLE, values="koStT", attached="y"),
+)
+
+
+_SORT_OBSOLETE_KEY = re.compile(r"[+-][0-9]", re.ASCII)
+
+
+def _sort_writes(program: str, args: list[str]) -> list[_Destination]:
+    """``sort -o FILE``, and ``-T DIR`` read as a directory it fills; and (1.3.3) the same
+    again with the obsolete ``+POS1 [-POS2]`` keys taken out, as GNU sort reads them as keys
+    and goes on reading options (``sort +0 -1 -o FILE``)."""
+    lists = [args]
+    if any(word[:1] == "+" and _SORT_OBSOLETE_KEY.match(word) for word in args):
+        lists.append([word for word in args if not _SORT_OBSOLETE_KEY.match(word)])
+    writes: list[_Destination] = []
+    for words in lists:
+        writes += _option_files(program, words, _SORT_READINGS, {"-o", "output"})
+        for reading in _readings(words, _SORT_READINGS):
+            directories = reading.given("-T", "temporary-directory") if reading.known else []
+            writes += [_Destination("-T", d) for d in directories if d]
+    return writes
+
+
+#: uniq's readings: GNU coreutils 9.12 (the obsolete ``-N``, digits) and BSD.
+_UNIQ_READINGS = (
+    _Getopt(
+        values="fsw",
+        flags="cdDiuz0123456789",
+        long_values=_words("skip-fields skip-chars check-chars"),
+        long_optional=_words("all-repeated group"),
+        long_flags=_words("count repeated ignore-case unique zero-terminated help version"),
+    ),
+    _Getopt(values="fs", flags="cdDiu0123456789", permute=False),
+)
+
+
+def _uniq_writes(program: str, args: list[str]) -> list[_Destination]:
+    """``uniq INPUT OUTPUT`` writes OUTPUT."""
+    readings = _readings(args, _UNIQ_READINGS)
+    writes = _widened(program, readings)
+    for reading in readings:
+        writes += _led(program, reading.operands)
+        if reading.known and len(reading.operands) > 1:
+            writes += _files("uniq", reading.operands[1:2])
+    return writes
+
+
+def _inplace_suffix(grammar: _Grammar, word: str) -> str | None:
+    """The suffix an interpreter's ``-i[SUFFIX]`` in the cluster ``word`` gives, or None
+    when the cluster holds no ``-i`` (read letter by letter, as :meth:`_Grammar.cluster`)."""
+    attached = dict(grammar.attached)
+    position = 1
+    while position < len(word):
+        letter = word[position]
+        if letter == "i":
+            return word[position + 1 :]
+        if letter in grammar.inline or letter == grammar.module or letter in grammar.values:
+            return None
+        pattern = attached.get(letter)
+        match = pattern.match(word[position + 1 :]) if pattern is not None else None
+        position += 1 + (match.end() if match is not None else 0)
+    return None
+
+
+#: The letters that make perl or ruby change directory before the script runs (1.3.3):
+#: perl ``-xDIR``; ruby ``-C DIR`` and ``-xDIR``.
+_CHDIR_LETTERS = {"perl": frozenset("x"), "ruby": frozenset("CxX")}
+
+
+def _inplace_directory(grammar: _Grammar, letters: AbstractSet[str], word: str, after: str) -> str:
+    """The directory the cluster ``word`` makes the interpreter change to, ``""`` for none:
+    a ``letters`` option's attached value, or the next word (``after``) for one that takes a
+    value; read letter by letter, as :meth:`_Grammar.cluster` reads it."""
+    attached = dict(grammar.attached)
+    position = 1
+    while position < len(word):
+        letter = word[position]
+        rest = word[position + 1 :]
+        if letter in letters:
+            return rest or (after if letter in grammar.values else "")
+        if letter == "i" or letter in grammar.inline or letter in grammar.values:
+            return ""
+        if letter == grammar.module:
+            return ""
+        pattern = attached.get(letter)
+        match = pattern.match(rest) if pattern is not None else None
+        position += 1 + (match.end() if match is not None else 0)
+    return ""
+
+
+def _perl_backups(file: str, suffix: str) -> list[str]:
+    """The backup perl's ``-i SUFFIX`` writes for ``file``: the file and the suffix, and,
+    with a ``*``, the suffix with each ``*`` the file's name, as written and as its base
+    name in the file's directory and in the current one (``-i'old/*'``)."""
+    backups = _sed_backups(file, suffix)
+    if "*" in suffix:
+        backups.append(suffix.replace("*", file))
+    return backups
+
+
+def _interpreter_inplace(program: str, args: list[str]) -> list[_Destination]:
+    """The files ``perl -i`` or ``ruby -i`` edits in place (1.3.3): each operand after the
+    script, every operand where the options run inline code, and each one's backup under
+    the suffix given."""
+    kind = "perl" if program.startswith("perl") else "ruby"
+    grammar = _PERL_GRAMMAR if kind == "perl" else _RUBY_GRAMMAR
+    suffixes: list[str] = []
+    directories: list[str] = []
+    inline = False
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word == "--" or word == "-" or not word.startswith("-"):
+            index += word == "--"
+            break
+        if word.startswith("--"):
+            takes = grammar.long_name(word) in grammar.long_values and "=" not in word
+            index += 2 if takes else 1
+            continue
+        suffix = _inplace_suffix(grammar, word)
+        if suffix is not None:
+            suffixes.append(suffix)
+        after = args[index + 1] if index + 1 < len(args) else ""
+        directory = _inplace_directory(grammar, _CHDIR_LETTERS[kind], word, after)
+        directories += [directory] if directory else []
+        cluster = grammar.cluster(word)
+        inline = inline or bool(cluster.inline)
+        code_next = cluster.inline and word.endswith(cluster.inline[1])
+        index += 2 if code_next else cluster.words
+    if not suffixes:
+        return []
+    files = args[index:] if inline else args[index + 1 :]
+    suffixes = list(dict.fromkeys(suffixes))
+    if (1 + 2 * len(directories)) * len(suffixes) > _MAX_VARIANTS:
+        # every pairing grows with the line, cubed (each perl and ruby keep the last
+        # `-i`, so this is a line no one writes): held, not read
+        return _files("-i", files) + [_Destination("-i", _INPUT_TARGET, directory=False)]
+    # each file also where `-xDIR` / ruby's `-C DIR` takes the interpreter first (1.3.3);
+    # ruby changes to each `-C` in turn, so `-C .git -C hooks` is `.git/hooks`
+    chained: list[str] = []
+    for directory in directories:
+        chained.append(_joined_to(chained[-1], directory) if chained else directory)
+    places = [
+        *files,
+        *(
+            _joined_to(d, f)
+            for d in dict.fromkeys(directories + chained)
+            for f in files
+            if f != "-"
+        ),
+    ]
+    writes = _files("-i", places)
+    for suffix in filter(None, suffixes):
+        for file in places:
+            if file != "-" and not _undecided(file):
+                writes += _files("-i", _perl_backups(file, suffix))
+    return writes
+
+
+#: patch's readings: GNU patch 2.8 and BSD (macOS, FreeBSD).
+_PATCH_READINGS = (
+    _Getopt(
+        values="BDdFgioprVxYz",
+        flags="bcEefltNnRsTuvZ",
+        long_values=_words(
+            "basename-prefix debug directory fuzz get ifdef input output prefix quoting-style "
+            "read-only reject-file reject-format strip suffix version-control"
+        ),
+        long_optional=("merge",),
+        long_flags=_words(
+            "backup backup-if-mismatch batch binary context dry-run ed follow-symlinks force "
+            "forward help ignore-whitespace no-backup-if-mismatch normal posix quiet "
+            "remove-empty-files reverse set-time set-utc silent unified verbose version"
+        ),
+    ),
+    _Getopt(
+        values="BDdFioprVxz",
+        flags="bCcEefltNnRsuv",
+        long_values=_words(
+            "directory fuzz ifdef input output prefix reject-file strip suffix version-control"
+        ),
+        long_flags=_words(
+            "backup batch check context dry-run ed force forward help ignore-whitespace normal "
+            "posix quiet remove-empty-files reverse silent unified verbose version"
+        ),
+    ),
+)
+
+
+def _patch_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files patch writes that its words name (1.3.3): ORIGFILE, ``-o``, ``-r`` (and
+    the ``.rej`` and ``.orig`` beside the file), the backup ``-B PREFIX`` / ``-z SUFFIX``
+    give it, and, for the files the patch itself names (not read), the directory a ``-B``
+    prefix holding a ``/`` puts their backups in. A ``-Y`` prefix holding a ``/`` is
+    undecided. Each relative to ``-d DIR``, which is read as a directory patch fills when
+    no ORIGFILE names the one file it changes (``patch -d .git/hooks -p0 < x.diff``)."""
+    readings = _readings(args, _PATCH_READINGS)
+    writes = _widened(program, readings)
+    for reading in (r for r in readings if r.known):
+        writes += _led(program, reading.operands)
+        directory = (reading.given("-d", "directory") or [""])[-1]
+        files = reading.operands[:1] + reading.given("-o", "output")
+        if directory and not reading.operands:
+            writes.append(_Destination("-d", directory))
+        names = [*files, *reading.given("-r", "reject-file")]
+        names += [file + ".rej" for file in files] + [file + ".orig" for file in files]
+        names += [file + s for s in reading.given("-z", "suffix") for file in files]
+        for prefix in reading.given("-B", "prefix"):
+            names += [prefix + file for file in files]
+            if "/" in prefix:
+                writes.append(_Destination("-B", posixpath.dirname(prefix) or "/"))
+        for prefix in reading.given("-Y", "basename-prefix"):
+            if "/" in prefix:
+                names.append(_INPUT_TARGET)
+            names += [
+                posixpath.join(posixpath.dirname(file), prefix + posixpath.basename(file))
+                for file in files
+            ]
+        writes += _files(program, (_joined_to(directory, name) for name in names))
+    return writes
+
+
+#: cpio's readings (1.3.3): libarchive's bsdcpio 3.7 (macOS ``man cpio``; BSD getopt, which
+#: stops at the first operand) and GNU cpio 2.15 (``cpio --help``).
+_CPIO_READINGS = (
+    _Getopt(
+        values="CEFfHIOR",
+        flags="067AaBcdhiJjLlmnoprtuVvyZz",
+        long_values=_words("file format owner passphrase"),
+        long_flags=_words(
+            "null pwb binary make-directories help extract insecure xz link lrzip lz4 zstd "
+            "lzma lzop preserve-modification-time numeric-uid-gid no-preserve-owner create "
+            "pass-through preserve-owner quiet list unconditional dot verbose version"
+        ),
+        permute=False,
+    ),
+    _Getopt(
+        values="CDEFHIMORW",
+        flags="0aAbBcdfilLmnoprsStuvV",
+        long_values=_words(
+            "block-size directory file format io-size message owner pattern-file "
+            "rename-batch-file rsh-command warning"
+        ),
+        long_flags=_words(
+            "absolute-filenames append create dereference device-independent dot extract "
+            "force-local help ignore-devno link list make-directories no-absolute-filenames "
+            "no-preserve-owner nonmatching null numeric-uid-gid only-verify-crc pass-through "
+            "preserve-modification-time quiet rename renumber-inodes reproducible "
+            "reset-access-time sparse swap swap-bytes swap-halfwords to-stdout "
+            "unconditional usage verbose version"
+        ),
+    ),
+)
+#: cpio's options that write no file in copy-in mode.
+_CPIO_LISTING = frozenset({"-t", "list", "to-stdout", "only-verify-crc"})
+
+
+def _cpio_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files cpio writes (1.3.3): in copy-out (``-o``) the archive ``-F`` / ``-O`` /
+    ``--file`` names; in copy-pass (``-p``) the directory its operand names, filled with
+    the names it reads from stdin; in copy-in (``-i``) the working directory, or GNU's
+    ``-D`` / ``--directory``, filled with the archive's members. GNU cpio writes a member
+    at its absolute path unless ``--no-absolute-filenames`` is given, and bsdcpio with
+    ``--insecure``: undecided, as are the names ``-r`` / ``--rename`` /
+    ``--rename-batch-file`` take from outside the line. An option no reading knows widens
+    to every word, and holds."""
+    paired = [(table, _read_writer(args, table)) for table in _CPIO_READINGS]
+    known = [(table, reading) for table, reading in paired if reading.known]
+    if not known:
+        return _widened(program, [r for _t, r in paired]) + [_Destination(program, _INPUT_TARGET)]
+    writes: list[_Destination] = []
+    for table, reading in known:
+        gnu = table is _CPIO_READINGS[1]
+        names = {option for option, _value in reading.options}
+        directory = (reading.given("-D", "directory") or [""])[-1] if gnu else ""
+        writes += _led(program, reading.operands)
+        if names & {"-o", "create"}:
+            files = reading.given("-F", "-O", "file")
+            writes += _files(program, [*files, *(_joined_to(directory, f) for f in files)])
+            continue
+        if names & {"-p", "pass-through"}:
+            writes += [
+                _Destination(program, _joined_to(directory, operand))
+                for operand in reading.operands[-1:]
+            ]
+        elif names & {"-i", "extract"} and not names & _CPIO_LISTING:
+            writes.append(_Destination(program, directory or "."))
+            if ("no-absolute-filenames" not in names) if gnu else ("insecure" in names):
+                writes.append(_Destination(program, _INPUT_TARGET))
+        if names & {"-r", "rename", "rename-batch-file"}:
+            writes.append(_Destination(program, _INPUT_TARGET))
+    return writes
+
+
+#: pax's readings (1.3.3): macOS and FreeBSD pax (``man pax``), BSD getopt, and the same
+#: letters under glibc's getopt, which Linux pax (MirBSD's) uses: an option after an
+#: operand still counts (``pax -w f -f .git/x``). A letter only Linux pax has (``-M``,
+#: ``-J``) is unknown to both, and holds.
+_PAX_READINGS = tuple(
+    _Getopt(values="bBEfGopsTUx", flags="0acdDHijklLnOPrtuvwXYzZ", permute=permute)
+    for permute in (False, True)
+)
+
+
+def _pax_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files pax writes (1.3.3): in write mode (``-w``) the archive ``-f`` names; in
+    copy mode (``-r -w``) the directory its last operand names, filled; in read mode (``-r``)
+    the working directory, filled with the archive's members, which pax writes at their
+    absolute paths too: undecided, as are the names ``-s`` and ``-i`` rename. An option it
+    does not know widens to every word, and holds; each of :data:`_PAX_READINGS` adds
+    its writes."""
+    writes: list[_Destination] = []
+    for table in _PAX_READINGS:
+        reading = _read_writer(args, table)
+        if not reading.known:
+            writes += _files(program, reading.loose) + [_Destination(program, _INPUT_TARGET)]
+            continue
+        names = {option for option, _value in reading.options}
+        writes += _led(program, reading.operands)
+        if "-r" in names and "-w" in names:
+            writes += [_Destination(program, operand) for operand in reading.operands[-1:]]
+        elif "-w" in names:
+            writes += _files(program, reading.given("-f"))
+        elif "-r" in names:
+            writes += [_Destination(program, "."), _Destination(program, _INPUT_TARGET)]
+        if "-r" in names and names & {"-s", "-i"}:
+            writes.append(_Destination(program, _INPUT_TARGET))
+    return writes
+
+
+def _joined_to(directory: str, path: str) -> str:
+    """``path`` as a program that changes into ``directory`` first opens it."""
+    if not directory or not path or path.startswith(("/", "~")) or path == _INPUT_TARGET:
+        return path
+    return posixpath.join(directory, path)
+
+
+#: split's readings: GNU coreutils 9.12 (the obsolete ``-N``, digits) and BSD.
+_SPLIT_READINGS = (
+    _Getopt(
+        values="abClnt",
+        flags="deux0123456789",
+        long_values=_words(
+            "additional-suffix bytes filter line-bytes lines number separator suffix-length"
+        ),
+        long_optional=_words("hex-suffixes numeric-suffixes"),
+        long_flags=_words("elide-empty-files help unbuffered verbose version"),
+    ),
+    _Getopt(values="ablnp", flags="d", permute=False),
+)
+#: One character of a split or csplit suffix, as a glob, and the most a suffix is read for.
+_SUFFIX_CHAR = "[a-z0-9]"
+_MAX_SUFFIX = 16
+
+
+def _pieces(option: str, prefix: str, suffixes: list[str]) -> list[_Destination]:
+    """The pieces a splitter writes: ``prefix`` and each suffix pattern, read as the names
+    a glob makes (:meth:`ShellCommandPolicy._glob_written`) in the prefix's directory."""
+    return [
+        _Destination(option, prefix + suffix, joined=True, directory=False) for suffix in suffixes
+    ]
+
+
+def _split_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The pieces split writes (1.3.3): PREFIX (``x``) and every suffix of the width
+    ``-a`` gives (2, widened by GNU as the pieces run out), letters or digits, with
+    ``--additional-suffix``."""
+    readings = _readings(args, _SPLIT_READINGS)
+    writes = _widened(program, readings)
+    for reading in readings:
+        writes += _led(program, reading.operands)
+        prefix = reading.operands[1] if len(reading.operands) > 1 else "x"
+        lengths = reading.given("-a", "suffix-length")
+        given = lengths[-1] if lengths else ""
+        width = int(given) if _ascii_digits(given) and int(given) <= _MAX_SUFFIX else 0
+        widths = [width] if width else [2, 4, 6, 8] if not lengths else []
+        suffixes = [_SUFFIX_CHAR * n for n in widths] or ["*"]
+        extras = reading.given("additional-suffix") or [""]
+        writes += _pieces(program, prefix, [s + extra for s in suffixes for extra in extras])
+    return writes
+
+
+#: csplit's readings: GNU coreutils 9.12 and BSD.
+_CSPLIT_READINGS = (
+    _Getopt(
+        values="bfn",
+        flags="kqsz",
+        long_values=_words("digits prefix suffix-format"),
+        long_flags=_words(
+            "elide-empty-files help keep-files quiet silent suppress-matched version"
+        ),
+    ),
+    _Getopt(values="fn", flags="ks", permute=False),
+)
+#: A printf conversion csplit's ``-b`` format may hold, with its width.
+_PRINTF_NUMBER = re.compile(r"%[-#0 +']*([0-9]*)(?:\.[0-9]+)?[diouxX]")
+
+
+def _csplit_suffix(match: re.Match[str]) -> str:
+    width = match.group(1)
+    if width and _ascii_digits(width) and int(width) <= _MAX_SUFFIX:
+        return "[0-9a-fA-F]" * int(width) + "*"
+    return "*"
+
+
+def _csplit_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The pieces csplit writes (1.3.3): PREFIX (``xx``) and a number of ``-n`` digits (2),
+    or the ``-b`` format with its number read as a glob."""
+    readings = _readings(args, _CSPLIT_READINGS)
+    writes = _widened(program, readings)
+    for reading in readings:
+        writes += _led(program, reading.operands)
+        prefix = (reading.given("-f", "prefix") or ["xx"])[-1]
+        formats = reading.given("-b", "suffix-format")
+        digits = (reading.given("-n", "digits") or ["2"])[-1]
+        if formats:
+            suffix = _PRINTF_NUMBER.sub(_csplit_suffix, formats[-1].replace("%%", "\x00"))
+            suffix = suffix.replace("\x00", "%")
+        elif _ascii_digits(digits) and int(digits) <= _MAX_SUFFIX:
+            suffix = "[0-9]" * int(digits)
+        else:
+            suffix = "*"
+        writes += _pieces(program, prefix, [suffix])
+    return writes
+
+
+#: base64's readings: GNU coreutils 9.12 (no output option) and macOS / FreeBSD (``-o``).
+_BASE64_READINGS = (
+    _Getopt(
+        values="w",
+        flags="di",
+        long_values=("wrap",),
+        long_flags=_words("decode ignore-garbage help version"),
+    ),
+    _Getopt(
+        values="bio",
+        flags="Ddh",
+        long_values=_words("break input output"),
+        long_flags=_words("decode help"),
+    ),
+)
+#: iconv's readings: glibc's (``-o``) and GNU libiconv's or BSD's (none).
+_ICONV_READINGS = (
+    _Getopt(
+        values="fto",
+        flags="clsV?",
+        long_values=_words("from-code output to-code"),
+        long_flags=_words("help list silent usage verbose version"),
+    ),
+    _Getopt(
+        values="ft",
+        flags="cls",
+        long_values=_words("from-code to-code"),
+        long_flags=_words("help list silent version"),
+        long_optional=_words("byte-subst unicode-subst widechar-subst"),
+    ),
+)
+
+
+def _base64_writes(program: str, args: list[str]) -> list[_Destination]:
+    return _option_files(program, args, _BASE64_READINGS, {"-o", "output"})
+
+
+def _iconv_writes(program: str, args: list[str]) -> list[_Destination]:
+    return _option_files(program, args, _ICONV_READINGS, {"-o", "output"})
+
+
+#: truncate's readings (GNU coreutils 9.12, BSD) and sponge's (moreutils).
+_TRUNCATE_READINGS = (
+    _Getopt(
+        values="rs",
+        flags="co",
+        long_values=_words("reference size"),
+        long_flags=_words("io-blocks help no-create version"),
+    ),
+    _Getopt(values="rs", flags="c", permute=False),
+)
+_SPONGE_READINGS = (_Getopt(flags="a", permute=False),)
+
+
+def _operand_files(tables: tuple[_Getopt, ...]) -> Callable[[str, list[str]], list[_Destination]]:
+    """A writer whose every operand is a file it writes (truncate, sponge)."""
+
+    def writes(program: str, args: list[str]) -> list[_Destination]:
+        readings = _readings(args, tables)
+        found = _widened(program, readings)
+        return found + [w for r in readings if r.known for w in _files(program, r.operands)]
+
+    return writes
+
+
+#: xxd's options (Vim's xxd 2024) by letter: those that take a value, each with the rest of
+#: its long spelling (``-c8``, ``-cols 8``), and the flags. xxd matches an option by its
+#: first two characters and takes the next word as the value when the rest is empty or
+#: begins with the long spelling; ``--NAME`` is read as ``-NAME``.
+_XXD_VALUES = {"c": "ols", "g": "roupsize", "l": "en", "n": "ame", "o": "ffset", "s": "eek"}
+_XXD_FLAGS = frozenset("abCdEehiprRtuv")
+
+
+def _xxd_outfiles(args: list[str]) -> set[int] | None:
+    """The places in ``args`` xxd's OUTFILE may be, under each reading of a value whose
+    spelling is not certain (``-gr``: ``-g`` with ``r``, or ``-group`` and the next word),
+    or None when a word is no option xxd has."""
+    found: dict[int, set[int] | None] = {}
+    for index in range(len(args), -1, -1):
+        word = args[index] if index < len(args) else ""
+        option = word[1:] if word.startswith("--") and len(word) > 2 else word
+        if index == len(args):
+            places: set[int] | None = set()
+        elif word == "--":
+            places = {index + 2} if index + 2 < len(args) else set()
+        elif option == "-" or not option.startswith("-"):
+            places = {index + 1} if index + 1 < len(args) else set()
+        else:
+            letter, rest = option[1], option[2:]
+            tail = _XXD_VALUES.get(letter)
+            after = found.get(index + 1, set())
+            beyond = found.get(index + 2, set())
+            if letter == "c" and rest.startswith("apitalize"):
+                places = after
+            elif tail is not None and not rest:
+                places = beyond
+            elif tail is not None and (
+                rest[0] in (tail[0], "k") if letter == "s" else rest[0] == tail[0]
+            ):
+                places = None if after is None or beyond is None else after | beyond
+            elif tail is not None or letter in _XXD_FLAGS:
+                places = after if letter != "R" or rest else beyond
+            else:
+                places = None
+        found[index] = places
+    return found[0]
+
+
+def _xxd_writes(program: str, args: list[str]) -> list[_Destination]:
+    """``xxd [options] [infile [outfile]]`` writes OUTFILE (patched in place with ``-r``).
+    A word that is no option xxd has widens to every word."""
+    places = _xxd_outfiles(args)
+    if any(word.startswith("$") for word in args):
+        return _files(program, args) + _led(program, ["$"])
+    if places is None:
+        return _files(program, args)
+    return _files(program, (args[i] for i in sorted(places)))
+
+
+#: OpenSSL 3's options, in any command, that name a file it writes (``-out``,
+#: ``-keyout``, the TLS key log ...), and ``-outdir``, a directory ``ca`` fills. ``srp``
+#: rewrites its ``-srpvfile`` and writes ``.attr`` and ``.old`` files beside it (3.0.15).
+_OPENSSL_WRITTEN = frozenset(
+    _words(
+        "cacertsout certout certsout chainout extracertsout keylogfile keyout msgfile out "
+        "outpubkey reqout respout rspout sess_out signer writerand CAserial"
+    )
+)
+
+
+def _openssl_writes(_program: str, args: list[str]) -> list[_Destination]:
+    """Each file an OpenSSL option names for writing, in ``-name VALUE``, ``-name=VALUE``
+    and ``--name`` spellings. Every word is read where an option could be, so a value that
+    looks like one adds a destination, never hides one. A ``$`` word is not held (an
+    algorithm, a subject or a pass phrase far more often; the quantum tests pin
+    ``openssl genpkey -algorithm ML-DSA-65 $OPTS`` to the quantum check)."""
+    writes: list[_Destination] = []
+    for index, word in enumerate(args):
+        if not word.startswith("-") or word in ("-", "--"):
+            continue
+        name, eq, value = word.removeprefix("-").removeprefix("-").partition("=")
+        if not eq:
+            value = args[index + 1] if index + 1 < len(args) else ""
+        if name in _OPENSSL_WRITTEN:
+            writes += _files(f"-{name}", [value])
+        elif name == "CA" and value and not value.startswith("-"):
+            # (1.3.3) x509 updates the CA's serial file, named from it with no -CAserial
+            writes += _files("-CA", [posixpath.splitext(value)[0] + ".srl"])
+        elif name == "outdir" and value:
+            writes.append(_Destination("-outdir", value))
+        elif name == "srpvfile":
+            writes += _files("-srpvfile", [value, value + ".attr", value + ".old"])
+    return writes
+
+
+#: ssh-keygen's options that take a value (OpenSSH 9), read by BSD getopt.
+_SSH_KEYGEN_READINGS = (
+    _Getopt(values="abCDEFfIMmNnOPRrstVwYZz", flags="ABcegHhiKkLloQqpUuvy", permute=False),
+)
+#: ssh-keygen's modes that write no key file: they print, or read the file.
+_SSH_KEYGEN_READS = frozenset({"-l", "-y", "-B", "-e", "-i", "-D", "-Q", "-L", "-r", "-F"})
+#: ssh-keygen's modes that rewrite ``-f``'s key, which ``main()`` runs before ``-e``,
+#: ``-i``, ``-y`` and ``-r`` (OpenSSH 10): ``-y -p`` changes the passphrase.
+_SSH_KEYGEN_REWRITES = frozenset({"-p", "-c"})
+
+
+def _ssh_keygen_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files ssh-keygen writes (1.3.3): ``-f FILE`` with ``.pub`` and ``.old`` beside
+    it in a mode that writes one (generating, ``-p``, ``-c``, ``-R``, ``-H``, ``-k``), the
+    certificate ``-s`` signs
+    (``KEY-cert.pub``), each ``-Y sign`` signature (``FILE.sig``), ``-M``'s output, and the
+    host keys ``-A`` makes under the prefix ``-f`` gives. ``-K`` names its files from the
+    authenticator: undecided. ``$`` paths are dropped (:data:`_DECIDED_ONLY`), and so
+    is bare ``-A`` (``/etc/ssh``): the quantum tests pin those lines to its check. The files
+    it writes when no ``-f`` names one (``~/.ssh/id_*``, which it asks for at a prompt, and
+    ``~/.ssh/known_hosts``) are not read, as ssh's own known-hosts file is not
+    (:func:`_ssh_writes`)."""
+    readings = _readings(args, _SSH_KEYGEN_READINGS)
+    writes = _widened(program, readings)
+    for reading in (r for r in readings if r.known):
+        modes = {option for option, _ in reading.options}
+        files = reading.given("-f")
+        if "-K" in modes:
+            writes.append(_Destination("-K", _INPUT_TARGET, directory=False))
+        if "-A" in modes and files:  # bare, `/etc/ssh`: the quantum tests pin `ssh-keygen -A`
+            writes.append(_Destination("-A", files[-1].rstrip("/") + "/etc/ssh"))
+        for value in reading.given("-O"):  # (1.3.3) moduli screening's checkpoint file
+            if value.casefold().startswith("checkpoint="):
+                writes += _files("-O", [value.partition("=")[2]])
+        if "-M" in modes:
+            writes += _files("-M", reading.operands[-1:])
+        elif "-Y" in modes:
+            if reading.given("-Y")[-1] == "sign":
+                writes += _files("-Y", (f + ".sig" for f in reading.operands if f != "-"))
+        elif "-s" in modes and "-k" not in modes:
+            writes += _files("-s", (f.removesuffix(".pub") + "-cert.pub" for f in reading.operands))
+        elif "-H" in modes and "-F" in modes:
+            pass  # `-F host -H` prints the hashed lines
+        elif (
+            "-R" in modes
+            or "-H" in modes
+            or modes & _SSH_KEYGEN_REWRITES
+            or not modes & (_SSH_KEYGEN_READS | {"-A"})
+        ):
+            writes += _files("-f", (f + end for f in files for end in ("", ".pub", ".old")))
+    return writes
+
+
+#: The options the compressors share, by meaning (short and long spellings).
+_PACK_STDOUT = frozenset(_words("-c stdout to-stdout"))
+_PACK_ONLY_READS = frozenset(_words("-t test -l list"))
+_PACK_UNPACK = frozenset(_words("-d decompress uncompress"))
+_PACK_PACK = frozenset(_words("-z compress"))
+_PACK_SUFFIX = frozenset(_words("-S suffix"))
+
+
+@dataclass(frozen=True)
+class _Packer:
+    """How one compressor names what it writes (1.3.3): its readings, the suffix it adds
+    (``.gz``), the suffixes it takes off when it decompresses (``.tgz`` gives ``.tar``,
+    compared in any case), whether the program decompresses by default (``gunzip``), the
+    name it gives a file with no suffix it knows (bzip2's ``.out``), and whether a second
+    operand is the output (lz4). Where a program's letters mean something else: the
+    options that make it decompress or compress, the ones naming the suffix, the ones
+    that change the suffix it adds (pigz ``-z`` is ``.zz``), a directory its outputs go in
+    (lzop ``-p``), options whose output name the archive gives (lzop ``-x``), numbered
+    volumes (lzip ``-S``), and whether ``-o FILE`` may also write ``FILE`` and its suffix
+    (lzip, from stdin)."""
+
+    readings: Callable[[list[str]], list[_Reading]]
+    suffix: str
+    strips: tuple[tuple[str, str], ...]
+    unpacks: bool = False
+    fallback: str = ""
+    pair: bool = False
+    unpacking: frozenset[str] = _PACK_UNPACK
+    packs: frozenset[str] = _PACK_PACK
+    suffixes: frozenset[str] = _PACK_SUFFIX
+    forms: tuple[tuple[frozenset[str], str], ...] = ()
+    path: frozenset[str] = frozenset()
+    held: frozenset[str] = frozenset()
+    volumes: frozenset[str] = frozenset()
+    output_suffixed: bool = False
+
+
+_PACK_RECURSIVE = frozenset(_words("-r recursive"))
+_PACK_OUTPUT = frozenset(_words("-o output"))
+_PACK_DIRECTORIES = frozenset(_words("output-dir-flat output-dir-mirror"))
+#: Options whose value names more files to work on, or a name the archive gives back.
+_PACK_HELD = frozenset(_words("files files0 filelist -N name"))
+#: zstd's ``--format`` values, with the suffix each writes.
+_PACK_FORMATS = {"gzip": ".gz", "xz": ".xz", "lzma": ".lzma", "lz4": ".lz4", "zstd": ".zst"}
+
+
+def _getopt_readings(*tables: _Getopt) -> Callable[[list[str]], list[_Reading]]:
+    return lambda args: _readings(args, tables)
+
+
+def _cluster_reading(
+    args: list[str],
+    *,
+    next_word: str,
+    numeric: str,
+    flags: str,
+    long_next: AbstractSet[str] = frozenset(),
+    long_flags: AbstractSet[str] = frozenset(),
+    equals: bool = False,
+) -> list[_Reading]:
+    """How zstd, lz4 and brotli read their words (1.3.3): a cluster's digits are a level,
+    a ``numeric`` letter takes the digits after it (``-T0``, ``-B4``), a ``next_word``
+    letter takes the next word while the cluster's later letters are options again (zstd's
+    ``-of NAME`` is ``-o NAME -f``), or with ``equals`` the rest of the cluster after an
+    ``=`` (zstd's ``NEXT_FIELD``: ``-o=NAME``); ``--name=value`` is a value, and
+    ``long_next`` names take the next word. Options are read after operands too."""
+    reading = _Reading()
+    index = 0
+    ended = False
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if ended or word == "-" or not word.startswith("-"):
+            reading.operands.append(word)
+            reading.loose.append(word)
+            continue
+        if word == "--":
+            ended = True
+            continue
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            if not eq and name in long_next:
+                value = args[index] if index < len(args) else ""
+                index += 1
+                reading.known = reading.known and index <= len(args)
+            elif not eq and name not in long_flags:
+                reading.known = False
+            reading.options.append((name, value))
+            reading.loose += [value] if eq else []
+            continue
+        position = 1
+        while position < len(word):
+            letter = word[position]
+            position += 1
+            if _ascii_digits(letter) or letter in numeric:
+                while position < len(word) and (
+                    _ascii_digits(word[position]) or word[position] in "KkMmGgiB"
+                ):
+                    position += 1
+                reading.options.append((f"-{letter}", ""))
+            elif letter in next_word and equals and word[position : position + 1] == "=":
+                reading.options.append((f"-{letter}", word[position + 1 :]))
+                reading.loose.append(word[position + 1 :])
+                position = len(word)
+            elif letter in next_word:
+                reading.options.append((f"-{letter}", args[index] if index < len(args) else ""))
+                reading.known = reading.known and index < len(args)
+                reading.loose += args[index : index + 1]
+                index += 1
+            elif letter in flags:
+                reading.options.append((f"-{letter}", ""))
+            else:
+                reading.known = False
+                break
+    return [reading]
+
+
+def _zstd_readings(args: list[str]) -> list[_Reading]:
+    return _cluster_reading(
+        args,
+        next_word="oD",
+        numeric="beiBTMLP",
+        flags="cCdfhHklqrSttuvVz",
+        long_next=frozenset(_words("filelist output-dir-flat output-dir-mirror trace")),
+        equals=True,
+        long_flags=frozenset(
+            _words(
+                "adapt asyncio auto-threads best check compress content-size decompress "
+                "exclude-compressed fast force help keep list long mmap-dict no-asyncio "
+                "no-check no-content-size no-dictID no-mmap-dict no-pass-through no-progress "
+                "no-row-match-finder no-sparse pass-through progress quiet rm rsyncable "
+                "show-default-cparams single-thread sparse stdout test train ultra uncompress "
+                "verbose version"
+            )
+        ),
+    )
+
+
+def _lz4_readings(args: list[str]) -> list[_Reading]:
+    return _cluster_reading(
+        args,
+        next_word="D",
+        numeric="BbeiT",
+        flags="cdfhHklmqrtvVz",
+        long_flags=frozenset(
+            _words(
+                "best compress content-size decompress favor-decSpeed force frame-crc help "
+                "keep list multiple no-content-size no-frame-crc no-sparse quiet rm sparse "
+                "stdout test to-stdout uncompress verbose version"
+            )
+        ),
+    )
+
+
+def _brotli_readings(args: list[str]) -> list[_Reading]:
+    return _cluster_reading(
+        args,
+        next_word="oqwDS",
+        numeric="",
+        flags="cdfhjknstvVZ",
+        long_flags=frozenset(
+            _words(
+                "best decompress force help keep no-copy-stat rm squash stdout test verbose version"
+            )
+        ),
+    )
+
+
+_GZIP_TABLE = _Getopt(
+    values="S",
+    flags="acdfhklLnNqrtvV123456789",
+    long_values=("suffix",),
+    long_flags=_words(
+        "ascii best decompress fast force help keep license list name no-name quiet "
+        "recursive rsyncable stdout synchronous test to-stdout uncompress verbose version"
+    ),
+)
+_BZIP2_TABLE = _Getopt(
+    flags="cdfhkLqstvVz123456789",
+    long_flags=_words(
+        "best compress decompress fast force help keep license quiet repetitive-best "
+        "repetitive-fast small stdout test verbose version"
+    ),
+)
+_XZ_TABLE = _Getopt(
+    values="CFMST",
+    flags="cdefhHklqQtvVz0123456789",
+    long_values=_words(
+        "block-list block-size check flush-timeout format memlimit memlimit-compress "
+        "memlimit-decompress memlimit-mt-decompress suffix threads"
+    ),
+    long_optional=_words(
+        "arm arm64 armthumb delta files files0 ia64 lzma1 lzma2 powerpc riscv sparc x86"
+    ),
+    long_flags=_words(
+        "compress decompress extreme force help ignore-check info-memory keep list long-help "
+        "no-adjust no-sparse no-warn quiet robot single-stream stdout test to-stdout "
+        "uncompress verbose version"
+    ),
+)
+_COMPRESS_TABLE = _Getopt(values="b", flags="cdfhkrvV")
+#: GNU gzip's (in any case) and FreeBSD's, which macOS ships and which also takes off
+#: the bzip2, lzip, xz and zstd suffixes.
+_GZIP_STRIPS = (
+    (".gz", ""),
+    ("-gz", ""),
+    (".z", ""),
+    ("-z", ""),
+    ("_z", ""),
+    (".tgz", ".tar"),
+    (".taz", ".tar"),
+    (".bz2", ""),
+    (".tbz2", ".tar"),
+    (".tbz", ".tar"),
+    (".lz", ""),
+    (".xz", ""),
+    (".zst", ""),
+)
+_BZIP2_STRIPS = (
+    (".bz2", ""),
+    (".bz", ""),
+    (".tbz2", ".tar"),
+    (".tbz", ".tar"),
+    (".tz2", ".tar"),  # lbzip2
+)
+_XZ_STRIPS = ((".xz", ""), (".txz", ".tar"), (".lzma", ""), (".tlz", ".tar"), (".lz", ""))
+#: zstd 1.5.6's, with the formats it reads built in.
+_ZSTD_STRIPS = (
+    (".zst", ""),
+    (".zstd", ""),
+    (".tzst", ".tar"),
+    (".gz", ""),
+    (".tgz", ".tar"),
+    (".xz", ""),
+    (".txz", ".tar"),
+    (".lzma", ""),
+    (".lz4", ""),
+    (".tlz4", ".tar"),
+)
+#: pigz 2.8's ``compressed_suffix()``.
+_PIGZ_STRIPS = (
+    (".zip", ""),
+    (".tgz", ".tar"),
+    (".gz", ""),
+    ("-gz", ""),
+    (".zz", ""),
+    ("-zz", ""),
+    (".z", ""),
+    ("-z", ""),
+    ("_z", ""),
+)
+_LZIP_STRIPS = ((".lz", ""), (".tlz", ".tar"))
+_LZOP_STRIPS = ((".lzo", ""), (".tzo", ".tar"))
+#: pigz 2.8 (its ``option()``: a long name only whole, its value the next word).
+_PIGZ_TABLE = _Getopt(
+    values="AbCIJpS",
+    flags="cdfFhHikKlLmMnNOqrRtTUvVYz0123456789",
+    long_values=_words("alias blocksize comment iterations maxsplits processes suffix"),
+    long_flags=_words(
+        "best decompress fast first force help huffman independent keep license list name "
+        "no-name no-time oneblock quiet recursive rle rsyncable silent stdout synchronous "
+        "test time to-stdout uncompress verbose version zip zlib"
+    ),
+)
+#: pbzip2 1.1.13 (``-b#``, ``-m#``, ``-p#``, ``-S#`` attached).
+_PBZIP2_TABLE = _Getopt(
+    attached="bmpS",
+    flags="cdfhklqrtvVz123456789",
+    long_optional=("ignore-trailing-garbage",),
+    long_flags=_words(
+        "best compress decompress fast force help keep loadavg quiet read stdout test verbose"
+    ),
+)
+#: lbzip2 2.5.
+_LBZIP2_TABLE = _Getopt(
+    values="n",
+    flags="cdfhkLqsStuvVz123456789",
+    long_flags=_words(
+        "best compress decompress exponential fast force help keep license quiet "
+        "repetitive-best repetitive-fast sequential small stdout test verbose version"
+    ),
+)
+#: lzip 1.26 and clzip; plzip 1.13 (``-B``, ``-n``); lunzip 1.15 (``-u``).
+_LZIP_TABLE = _Getopt(
+    values="bBmnosSu",
+    flags="0123456789acdfFhklqtvV",
+    long_values=_words(
+        "buffer-size data-size dictionary-size in-slots match-length member-size out-slots "
+        "output threads volume-size"
+    ),
+    long_flags=_words(
+        "best check-lib decompress empty-error fast force help keep list loose-trailing "
+        "marking-error quiet recompress stdout test trailing-error verbose version"
+    ),
+)
+#: lzop 1.04 (``-p[DIR]``, ``--path=DIR``).
+_LZOP_TABLE = _Getopt(
+    values="oS",
+    attached="p",
+    flags="0123456789cCdfFhHIklLnNPqtUvVx",
+    long_values=_words("output suffix"),
+    long_optional=_words("filter ls path"),
+    long_flags=_words(
+        "best checksum color crc32 decompress delete extract fast force help ignore-warn info "
+        "keep license list mono name no-checksum no-color no-mode no-name no-stdin no-time "
+        "no-warn quiet silent stdout sysinfo test to-stdout uncompress unlink verbose version"
+    ),
+)
+
+_GZIP = _Packer(
+    _getopt_readings(_GZIP_TABLE, replace(_GZIP_TABLE, permute=False)), ".gz", _GZIP_STRIPS
+)
+_BZIP2 = _Packer(_getopt_readings(_BZIP2_TABLE), ".bz2", _BZIP2_STRIPS, fallback=".out")
+_XZ = _Packer(_getopt_readings(_XZ_TABLE), ".xz", _XZ_STRIPS)
+_COMPRESS = _Packer(
+    _getopt_readings(_COMPRESS_TABLE, replace(_COMPRESS_TABLE, permute=False)),
+    ".Z",
+    ((".Z", ""),),
+)
+_PIGZ = _Packer(
+    _getopt_readings(_PIGZ_TABLE),
+    ".gz",
+    _PIGZ_STRIPS,
+    packs=frozenset(),
+    forms=((frozenset(_words("-K zip")), ".zip"), (frozenset(_words("-z zlib")), ".zz")),
+)
+_PBZIP2 = _Packer(
+    _getopt_readings(_PBZIP2_TABLE), ".bz2", _BZIP2_STRIPS, fallback=".out", suffixes=frozenset()
+)
+_LBZIP2 = _Packer(
+    _getopt_readings(_LBZIP2_TABLE), ".bz2", _BZIP2_STRIPS, fallback=".out", suffixes=frozenset()
+)
+_LZIP = _Packer(
+    _getopt_readings(_LZIP_TABLE),
+    ".lz",
+    _LZIP_STRIPS,
+    fallback=".out",
+    suffixes=frozenset(),
+    volumes=frozenset(_words("-S volume-size")),
+    output_suffixed=True,
+)
+#: The compressors (1.3.3), by program name: each ``un`` name decompresses by default.
+_PACKERS: dict[str, _Packer] = {
+    "gzip": _GZIP,
+    "gunzip": replace(_GZIP, unpacks=True),
+    "bzip2": _BZIP2,
+    "bunzip2": replace(_BZIP2, unpacks=True),
+    "xz": _XZ,
+    "unxz": replace(_XZ, unpacks=True),
+    "lzma": replace(_XZ, suffix=".lzma"),
+    "unlzma": replace(_XZ, suffix=".lzma", unpacks=True),
+    "zstd": _Packer(_zstd_readings, ".zst", _ZSTD_STRIPS),
+    "zstdmt": _Packer(_zstd_readings, ".zst", _ZSTD_STRIPS),
+    "unzstd": _Packer(_zstd_readings, ".zst", _ZSTD_STRIPS, unpacks=True),
+    "compress": _COMPRESS,
+    "uncompress": replace(_COMPRESS, unpacks=True),
+    "lz4": _Packer(_lz4_readings, ".lz4", ((".lz4", ""),), pair=True),
+    "unlz4": _Packer(_lz4_readings, ".lz4", ((".lz4", ""),), unpacks=True, pair=True),
+    "brotli": _Packer(_brotli_readings, ".br", ((".br", ""),)),
+    "pigz": _PIGZ,
+    "unpigz": replace(_PIGZ, unpacks=True),
+    "pbzip2": _PBZIP2,
+    "pbunzip2": replace(_PBZIP2, unpacks=True),
+    "lbzip2": _LBZIP2,
+    "lbunzip2": replace(_LBZIP2, unpacks=True),
+    "lzip": _LZIP,
+    "plzip": _LZIP,
+    "clzip": _LZIP,
+    "lunzip": replace(_LZIP, unpacks=True),
+    "lzop": _Packer(
+        _getopt_readings(_LZOP_TABLE),
+        ".lzo",
+        _LZOP_STRIPS,
+        unpacking=_PACK_UNPACK | {"-x", "extract"},
+        path=frozenset(_words("-p path")),
+        held=frozenset(_words("-x extract -P")),
+    ),
+}
+
+
+def _same_text(one: str, other: str) -> bool:
+    """Whether two texts are the same in any case (GNU gzip lowercases a name's end)."""
+    return one.casefold() == other.casefold()
+
+
+def _unpacked(packer: _Packer, file: str, suffixes: list[str]) -> list[str]:
+    """The name a decompressor gives ``file``: without the suffix it knows (``-S``'s too),
+    or the fallback; none when it knows no suffix there (it then refuses the file). A glob
+    that may end in a suffix it does not spell (``.bash*`` matches ``.bashrc.gz``) also
+    gives each name a match can lose a suffix to: its literal head with ``*``, and each
+    prefix of that head."""
+    names: list[str] = []
+    for suffix, replacement in [*((s, "") for s in suffixes), *packer.strips]:
+        if suffix and len(file) > len(suffix) and _same_text(file[-len(suffix) :], suffix):
+            names = [file[: -len(suffix)] + replacement]
+            break
+    else:
+        names = [file + packer.fallback] if packer.fallback else []
+    wild = next((i for i, char in enumerate(file) if char in _GLOB), -1)
+    if wild >= 0:
+        head = file[:wild]
+        names += [head + "*", *(head[:end] for end in range(1, len(head) + 1))]
+    return list(dict.fromkeys(name for name in names if name))
+
+
+def _packer_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files a compressor writes (1.3.3): each operand with its suffix added, or taken
+    off when it decompresses; nothing for an operand with ``-c``, ``-t`` or ``-l``; ``-o``
+    and ``--output-dir-*`` where it has them (a directory it fills); lz4's second operand;
+    a ``-r`` operand read as a directory it fills; and an undecided one for a name the
+    archive gives (``gunzip -N``) or a list of files read from a file."""
+    packer = _PACKERS[program]
+    readings = packer.readings(args)
+    writes = _widened(program, readings)
+    for reading in readings:
+        writes += _led(program, reading.operands)
+        options = {option for option, _ in reading.options}
+        outputs = reading.given(*_PACK_OUTPUT)
+        writes += _files("-o", outputs)
+        if packer.output_suffixed:  # lzip -o FILE from stdin writes FILE.lz
+            writes += _files("-o", [o + packer.suffix for o in outputs if o != "-"])
+        if options & packer.volumes:  # FILE00001.lz, ...
+            writes += [_Destination("-S", o + "*", joined=True) for o in outputs if o != "-"]
+        writes += [_Destination(o, v) for o, v in reading.options if o in _PACK_DIRECTORIES and v]
+        writes += _files("--trace", reading.given("trace"))
+        if "train" in options and not outputs:
+            writes += _files("--train", ["dictionary"])
+        if options & (_PACK_HELD | packer.held):
+            writes.append(_Destination(program, _INPUT_TARGET, directory=False))
+        if outputs or options & (_PACK_STDOUT | _PACK_ONLY_READS):
+            continue
+        unpack = bool(options & packer.unpacking) or (packer.unpacks and not options & packer.packs)
+        suffixes = reading.given(*packer.suffixes)
+        formats = [_PACK_FORMATS.get(f.casefold(), "") for f in reading.given("format", "-F")]
+        formats += [suffix for names, suffix in packer.forms if options & names]
+        places = reading.given(*packer.path)[-1:]
+        operands = [f for f in reading.operands if f != "-"]
+        if options & _PACK_RECURSIVE:
+            writes += [_Destination("-r", f) for f in operands]
+        if packer.pair and len(operands) == 2 and not options & {"-m", "multiple", "-r"}:
+            writes += _files(program, operands[1:])
+            continue
+        for file in operands:
+            if unpack:
+                named = _unpacked(packer, file, suffixes)
+            else:
+                named = [file + s for s in [*suffixes, *formats] if s] or [file + packer.suffix]
+                named += [file + "*" for _ in options & packer.volumes][:1]
+            if places:  # lzop -p DIR: each output in DIR (-p alone, the working directory)
+                named = [posixpath.join(places[0], posixpath.basename(n)) for n in named]
+            # a name made from a glob operand is read as the names it can make, as a source's
+            # name inside a copy's destination is (`gzip *.log` writes `*.log.gz`)
+            writes += [_Destination(program, n, joined=True, directory=False) for n in named]
+    return writes
+
+
+#: curl's options (curl 8.9 ``--help all``, and those 8.10 to 8.17 added): those that take
+#: a value, short and long, and the rest. curl reads a long option only whole (no prefixes,
+#: no ``=VALUE``: both stop it with an error), takes its value from the next word, a short
+#: one's from the rest of its cluster or the next word, and ``--no-NAME`` for each flag.
+_CURL_SHORT_VALUES = frozenset("AbCcDdEeFHhKmoPQrTtUuwXxYyz")
+_CURL_SHORT_FLAGS = frozenset("#:0123456aBfGgIiJjkLlMNnOpqRSsVvZ")
+_CURL_LONG_VALUES = frozenset(
+    _words(
+        "abstract-unix-socket alt-svc aws-sigv4 cacert capath cert cert-type ciphers config "
+        "connect-timeout connect-to continue-at cookie cookie-jar create-file-mode crlfile "
+        "curves data data-ascii data-binary data-raw data-urlencode delegation dns-interface "
+        "dns-ipv4-addr dns-ipv6-addr dns-servers doh-url dump-header ech egd-file engine "
+        "etag-compare etag-save expect100-timeout form form-string ftp-account "
+        "ftp-alternative-to-user ftp-method ftp-port ftp-ssl-ccc-mode "
+        "happy-eyeballs-timeout-ms haproxy-clientip header hostpubmd5 hostpubsha256 hsts "
+        "interface ip-tos ipfs-gateway json keepalive-cnt keepalive-time key key-type "
+        "knownhosts krb libcurl limit-rate local-port login-options mail-auth mail-from "
+        "mail-rcpt max-filesize max-redirs max-time netrc-file noproxy oauth2-bearer output "
+        "output-dir parallel-max parallel-max-host pass pinnedpubkey preproxy proto "
+        "proto-default proto-redir proxy proxy-cacert proxy-capath proxy-cert "
+        "proxy-cert-type proxy-ciphers proxy-crlfile proxy-header proxy-key proxy-key-type "
+        "proxy-pass proxy-pinnedpubkey proxy-service-name proxy-tls13-ciphers "
+        "proxy-tlsauthtype proxy-tlspassword proxy-tlsuser proxy-user pubkey quote "
+        "random-file range rate referer request request-target resolve retry retry-delay "
+        "retry-max-time sasl-authzid service-name sigalgs socks4 socks4a socks5 "
+        "socks5-gssapi-service socks5-hostname speed-limit speed-time ssl-sessions stderr "
+        "telnet-option tftp-blksize time-cond tls-max tls13-ciphers tlsauthtype tlspassword "
+        "tlsuser trace trace-ascii trace-config unix-socket upload-file upload-flags url "
+        "url-query user user-agent variable vlan-priority write-out"
+    )
+)
+_CURL_LONG_FLAGS = frozenset(
+    _words(
+        "anyauth append basic ca-native cert-status compressed compressed-ssh create-dirs "
+        "crlf digest disable disable-eprt disable-epsv disallow-username-in-url "
+        "doh-cert-status doh-insecure fail fail-early fail-with-body false-start follow "
+        "form-escape ftp-create-dirs ftp-pasv ftp-pret ftp-skip-pasv-ip ftp-ssl-ccc "
+        "ftp-ssl-control get globoff haproxy-protocol head help http0 http1 http2 "
+        "http2-prior-knowledge http3 http3-only ignore-content-length include insecure ipv4 "
+        "ipv6 junk-session-cookies list-only location location-trusted "
+        "mail-rcpt-allowfails manual metalink mptcp negotiate netrc netrc-optional next "
+        "no-alpn no-buffer no-clobber no-keepalive no-npn no-progress-meter no-sessionid "
+        "ntlm ntlm-wb out-null parallel parallel-immediate path-as-is post301 post302 "
+        "post303 progress-bar proxy-anyauth proxy-basic proxy-ca-native proxy-digest "
+        "proxy-http2 proxy-insecure proxy-negotiate proxy-ntlm proxy-ssl-allow-beast "
+        "proxy-ssl-auto-client-cert proxy-tlsv1 proxy1 proxytunnel raw remote-header-name "
+        "remote-name remote-name-all remote-time remove-on-error retry-all-errors "
+        "retry-connrefused sasl-ir show-error silent skip-existing socks5-basic "
+        "socks5-gssapi socks5-gssapi-nec ssl ssl-allow-beast ssl-auto-client-cert "
+        "ssl-no-revoke ssl-reqd ssl-revoke-best-effort sslv2 sslv3 styled-output "
+        "suppress-connect-headers tcp-fastopen tcp-nodelay tftp-no-options tls-earlydata "
+        "tlsv1 tlsv1.0 tlsv1.1 tlsv1.2 tlsv1.3 tr-encoding trace-ids trace-time use-ascii "
+        "verbose version xattr"
+    )
+)
+#: curl's short options by long name, for the options a destination is read from.
+_CURL_LONG_OF = {
+    "-o": "output",
+    "-O": "remote-name",
+    "-D": "dump-header",
+    "-c": "cookie-jar",
+    "-w": "write-out",
+    "-K": "config",
+    "-J": "remote-header-name",
+    "-g": "globoff",
+    "-T": "upload-file",
+    "-:": "next",
+}
+#: curl's options whose value is a file it writes (``-`` standard output, ``%`` standard
+#: error): headers, cookies, traces, the ETag, HSTS and alt-svc caches, the libcurl source
+#: and the TLS session cache.
+_CURL_WRITTEN = frozenset(
+    _words(
+        "dump-header cookie-jar trace trace-ascii stderr etag-save hsts alt-svc libcurl "
+        "ssl-sessions"
+    )
+)
+#: A ``-w`` format's ``%output{FILE}`` (curl 8.3), ``>>`` appending.
+_CURL_OUTPUT_FORMAT = re.compile(r"%output\{(?:>>)?([^}]*)\}")
+#: The most names a curl URL glob is read for (``{a,b}``, ``[1-100]``); past it, held.
+_CURL_MAX_GLOB = 256
+
+
+class _CurlReading(NamedTuple):
+    options: list[tuple[str, str]]
+    urls: list[str]
+    known: bool
+    loose: list[str]
+
+
+def _curl_reading(args: list[str]) -> _CurlReading:
+    """curl's words as curl reads them (:data:`_CURL_LONG_VALUES`): options by their long
+    name, the URLs (operands and ``--url`` values), whether every option was one it knows,
+    and every word that may name a path, for one that was not."""
+    options: list[tuple[str, str]] = []
+    urls: list[str] = []
+    loose: list[str] = []
+    known = True
+    index = 0
+    ended = False
+    while index < len(args):
+        word = args[index]
+        index += 1
+        if ended or word == "-" or not word.startswith("-"):
+            urls.append(word)
+            loose.append(word)
+            continue
+        if word == "--":
+            ended = True
+            continue
+        if word.startswith("--"):
+            name = word[2:]
+            if name in _CURL_LONG_VALUES:
+                value = args[index] if index < len(args) else ""
+                known = known and index < len(args)
+                loose += args[index : index + 1]
+                index += 1
+                options.append((name, value))
+                if name == "url":
+                    urls.append(value)
+            elif name in _CURL_LONG_FLAGS or name.removeprefix("no-") in _CURL_LONG_FLAGS:
+                options.append((name, ""))
+            else:
+                known = False  # an unknown name, `--name=value`, or `--expand-NAME`
+                options.append((name, ""))
+            continue
+        for position, letter in enumerate(word[1:], start=1):
+            name = _CURL_LONG_OF.get(f"-{letter}", f"-{letter}")
+            if letter in _CURL_SHORT_VALUES:
+                value = word[position + 1 :]
+                if not value:
+                    value = args[index] if index < len(args) else ""
+                    known = known and index < len(args)
+                    index += 1
+                options.append((name, value))
+                loose.append(value)
+                break
+            if letter not in _CURL_SHORT_FLAGS:
+                known = False
+                loose.append(word[position + 1 :])
+                break
+            options.append((name, ""))
+    return _CurlReading(options, urls, known, [word for word in loose if word])
+
+
+def _curl_globbed(url: str) -> list[str] | None:
+    """The URLs curl's glob in ``url`` makes (``{a,b}`` sets, ``[1-3]`` / ``[a-c]``
+    ranges with a ``:step``; a backslash keeps the next character), or None past
+    :data:`_CURL_MAX_GLOB`. A pattern it cannot read is read as written."""
+    parts: list[list[str]] = []
+    literal: list[str] = []
+    index = 0
+    while index < len(url):
+        char = url[index]
+        if char == "\\" and index + 1 < len(url):
+            literal.append(url[index + 1])
+            index += 2
+            continue
+        end = url.find("}" if char == "{" else "]", index)
+        if char not in "{[" or end == -1:
+            literal.append(char)
+            index += 1
+            continue
+        body = url[index + 1 : end]
+        choices = body.split(",") if char == "{" else _curl_range(body)
+        if choices is None:
+            literal.append(url[index : end + 1])
+        else:
+            parts += [["".join(literal)], choices]
+            literal = []
+        index = end + 1
+    parts.append(["".join(literal)])
+    count = 1
+    for choices in parts:
+        count *= max(len(choices), 1)
+        if count > _CURL_MAX_GLOB:
+            return None
+    return ["".join(pieces) for pieces in itertools.product(*parts)]
+
+
+def _curl_range(body: str) -> list[str] | None:
+    """The names a curl ``[FIRST-LAST:STEP]`` range makes, or None when ``body`` is no
+    range (an IPv6 address)."""
+    span, _colon, step_text = body.partition(":")
+    first, dash, last = span.partition("-")
+    step = int(step_text) if _ascii_digits(step_text) and int(step_text) > 0 else 1
+    if not dash:
+        return None
+    if _ascii_digits(first) and _ascii_digits(last):
+        low, high = int(first), int(last)
+        width = len(first) if first.startswith("0") else 0
+        if high - low > _CURL_MAX_GLOB * step:
+            return [str(low).zfill(width)] * (_CURL_MAX_GLOB + 1)
+        return [str(n).zfill(width) for n in range(low, high + 1, step)]
+    if len(first) == len(last) == 1 and first.isascii() and last.isascii():
+        return [chr(n) for n in range(ord(first), ord(last) + 1, step)]
+    return None
+
+
+def _url_name(url: str) -> str:
+    """The last part of a URL's path, as curl ``-O`` names the file: no query, no fragment,
+    not decoded; empty when the path ends in ``/`` or has none."""
+    rest = url.split("://", 1)[1] if "://" in url else url
+    path = rest.split("#", 1)[0].split("?", 1)[0]
+    return path.rpartition("/")[2] if "/" in path else ""
+
+
+def _file_url_path(url: str, scheme_default: str) -> list[str] | None:
+    """The paths a ``file:`` URL may name, as curl 8.9 reads it, or None for another URL:
+    the scheme in any case, with or without ``//`` (``file:/x``, ``FILE:///x``,
+    ``file://localhost/x``, extra slashes), a URL with no scheme when ``--proto-default``
+    is ``file``, the path percent-decoded. curl takes ``localhost`` and ``127.0.0.1`` as
+    the host; the path after any host is read (curl refuses another host, so reading it
+    can only refuse more), and a path that is not absolute is read as written. A URL with
+    no scheme is also read as curl reads it, after ``file://``, so its first part is the
+    host (``localhost/etc/x`` names ``/etc/x``). curl drops a query and a fragment
+    (``file:///x/.bashrc#y`` writes ``/x/.bashrc``): each form is read without them too."""
+    if url[:5].casefold() == "file:":
+        forms = [url[5:]]
+    elif "://" not in url and scheme_default == "file":
+        forms = [url, "//" + url]
+    else:
+        return None
+    forms += [cut for form in forms if (cut := form.split("#", 1)[0].split("?", 1)[0]) != form]
+    paths = []
+    for rest in forms:
+        if rest.startswith("//"):
+            _authority, slash, path = rest[2:].partition("/")
+            rest = slash + path if slash else rest
+        paths.append(unquote("/" + rest.lstrip("/")) if rest.startswith("/") else unquote(rest))
+    return paths
+
+
+def _curl_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files curl writes that its words name (1.3.3): ``-o`` / ``--output``; each URL's
+    last part with ``-O`` / ``--remote-name-all``, from every name its glob makes; both
+    joined with each ``--output-dir`` (and bare, with ``--next``); the files
+    :data:`_CURL_WRITTEN` options and a ``-w %output{FILE}`` name; and the path of a
+    ``file:`` URL that ``-T`` uploads to. Undecided: ``-o`` with a ``#N`` glob reference,
+    ``-J`` (the server names the file), a ``$`` URL named by ``-O``, ``-K`` / ``--config``
+    (options from a file), any ``--expand-`` option, a ``-w @FILE`` format, and a URL past
+    :data:`_CURL_MAX_GLOB`. An option curl does not know widens to every word."""
+    reading = _curl_reading(args)
+    writes: list[_Destination] = _led(program, reading.urls)
+    if not reading.known:
+        writes += _files(program, reading.loose)
+        writes += [_Destination(program, _INPUT_TARGET, directory=False)]
+    given = {name for name, _ in reading.options}
+    values = {name: [v for n, v in reading.options if n == name] for name in given}
+    directories = values.get("output-dir", []) + ([""] if "next" in given else [])
+    directories = list(dict.fromkeys(directories)) or [""]
+
+    def placed(name: str) -> list[str]:
+        # curl 8.9 joins the two whatever the name is (`--output-dir od -o /x` is od/x);
+        # an absolute name is read as written too
+        joined = [f"{d}/{name}" if d else name for d in directories]
+        return joined + ([name] if name.startswith(("/", "~")) else [])
+
+    for output in values.get("output", []):
+        held = "#" in output and not given & {"globoff", "-g"}
+        writes += _files("-o", [_INPUT_TARGET] if held else placed(output))
+    if given & {"remote-name", "remote-name-all"}:
+        if "remote-header-name" in given:
+            writes.append(_Destination("-J", _INPUT_TARGET, directory=False))
+        budget = _MAX_GLOB  # names times directories, over every URL
+        for url in reading.urls:
+            names = [url] if "globoff" in given else _curl_globbed(url)
+            if names is not None and len(names) * len(directories) > budget:
+                names = None  # held: each pairing is a target the line makes
+            budget -= len(names or ()) * len(directories)
+            if names is None or "$" in url:
+                writes.append(_Destination("-O", _INPUT_TARGET, directory=False))
+                continue
+            for name in filter(None, map(_url_name, names)):
+                writes += _files("-O", placed(name))
+    for name in _CURL_WRITTEN & given:
+        writes += _files(f"--{name}", (v for v in values[name] if v != "%"))
+    for text in values.get("write-out", []):
+        if text.startswith("@"):
+            writes.append(_Destination("-w", _INPUT_TARGET, directory=False))
+        writes += _files("-w", _CURL_OUTPUT_FORMAT.findall(text))
+    if "config" in given or any(name.startswith("expand-") for name in given):
+        writes.append(_Destination(program, _INPUT_TARGET, directory=False))
+    uploads = values.get("upload-file", [])
+    defaulted = [v.casefold() for v in values.get("proto-default", [])]
+    for url in reading.urls if uploads else []:
+        if _file_url_path(url, (defaulted or [""])[-1]) is None:
+            continue
+        made = [url] if "globoff" in given else _curl_globbed(url)
+        if made is None:
+            writes.append(_Destination("-T", _INPUT_TARGET, directory=False))
+            continue
+        paths = [p for m in made for p in _file_url_path(m, (defaulted or [""])[-1]) or () if p]
+        names = [
+            p + posixpath.basename(u) if p.endswith("/") else p for p in paths for u in uploads
+        ]
+        writes += _files("-T", names)
+    return writes
+
+
+#: GNU Wget 1.25's options (``wget --help``): the short ones that take a value (``-n``
+#: takes ``v``, ``c``, ``d``, ``H`` or ``p``: ``-nv``), the flags, and the long ones that
+#: take a value. Every other long option is a boolean, which takes an optional ``=on`` /
+#: ``=off`` and has a ``no-`` form (``--no-quiet``).
+_WGET_BOOLEANS = _words(
+    "adjust-extension ask-password auth-no-challenge background backup-converted cache "
+    "check-certificate content-disposition content-on-error continue convert-file-only "
+    "convert-links cookies delete-after directories dns-cache follow-ftp force-directories "
+    "force-html ftps-clear-data-connection ftps-fallback-to-ftp ftps-implicit ftps-resume-ssl "
+    "glob host-directories hsts http-keep-alive https-only if-modified-since ignore-case "
+    "ignore-length inet4-only inet6-only iri keep-session-cookies mirror netrc parent "
+    "passive-ftp page-requisites preserve-permissions protocol-directories proxy quiet "
+    "random-wait recursive relative remove-listing retr-symlinks retry-connrefused "
+    "retry-on-host-error save-headers server-response show-progress span-hosts spider "
+    "strict-comments timestamping trust-server-names unlink use-server-timestamps verbose "
+    "warc-cdx warc-compression warc-digests warc-keep-log xattr clobber"
+)
+_WGET_TABLE = _Getopt(
+    values="aABDeilnoOPQRtTUwX",
+    flags="46bcdEFhHkKLmNpqrSvVx",
+    long_values=_words(
+        "accept accept-regex append-output backups base bind-address body-data body-file "
+        "ca-certificate ca-directory certificate certificate-type ciphers compression "
+        "config connect-timeout crl-file cut-dirs default-page directory-prefix dns-timeout domains "
+        "exclude-directories exclude-domains execute follow-tags ftp-password ftp-user header "
+        "hsts-file http-password http-user ignore-tags include-directories input-file level "
+        "limit-rate load-cookies local-encoding max-redirect method output-document "
+        "output-file password pinnedpubkey post-data post-file prefer-family private-key "
+        "private-key-type progress proxy-password proxy-user quota random-file read-timeout "
+        "referer regex-type reject reject-regex rejected-log remote-encoding report-speed "
+        "restrict-file-names retry-on-http-error save-cookies secure-protocol start-pos "
+        "timeout tries use-askpass user user-agent wait waitretry warc-dedup warc-file "
+        "warc-header warc-max-size warc-tempdir"
+    ),
+    long_optional=(*_WGET_BOOLEANS, *(f"no-{name}" for name in _WGET_BOOLEANS)),
+    long_flags=("help", "version", "no-config"),
+)
+#: A boolean's value that turns it off (``--recursive=off``).
+_WGET_OFF = frozenset({"off", "0", "no", "false"})
+#: Wget's options by meaning, short and long, as :func:`_read_writer` names them.
+_WGET_OUTPUT = frozenset({"-O", "output-document"})
+_WGET_LOGS = frozenset({"-o", "output-file", "-a", "append-output"})
+_WGET_FILES = frozenset({"save-cookies", "hsts-file", "rejected-log"})
+_WGET_PREFIX = frozenset({"-P", "directory-prefix"})
+#: Options that make Wget name its files from what it fetches, or read more URLs.
+_WGET_NAMING = frozenset(
+    {"-r", "recursive", "-m", "mirror", "-p", "page-requisites", "-x", "force-directories"}
+    | {"content-disposition", "trust-server-names", "-i", "input-file", "config", "-B", "base"}
+    | {"protocol-directories", "default-page", "-E", "adjust-extension"}
+)
+#: The wgetrc commands ``-e`` gives that name files Wget writes, by Wget's spelling of the
+#: name (case, ``_`` and ``-`` dropped), and those that make it name its files otherwise.
+_WGETRC_WRITES = {
+    "outputdocument": "-O",
+    "logfile": "-o",
+    "dirprefix": "-P",
+    "savecookies": "save-cookies",
+    "hstsfile": "hsts-file",
+    "rejectedlog": "rejected-log",
+    "warcfile": "warc-file",
+    "warctempdir": "warc-tempdir",
+}
+_WGETRC_NAMING = frozenset(
+    _words(
+        "recursive mirror pagerequisites dirstruct contentdisposition trustservernames input "
+        "base defaultpage adjustextension restrictfilenames addhostdir cutdirs "
+        "protocoldirectories useaskpass"
+    )
+)
+_WARC_SUFFIXES = (".warc.gz", ".warc", ".cdx", "-meta.warc.gz", "-00000.warc.gz")
+
+
+def _wgetrc_name(text: str) -> str:
+    return text.strip().casefold().replace("_", "").replace("-", "")
+
+
+def _wget_url_names(url: str, restrict: list[str]) -> list[str]:
+    """The names Wget gives a URL's file: the last part of its path decoded, with ``/``
+    kept escaped, with and without an FTP ``;type=`` and its query (``?`` or, for Windows
+    names, ``@``), or
+    ``index.html`` for none; lower or upper case as ``--restrict-file-names`` says."""
+    rest = url.split("://", 1)[1] if "://" in url else url
+    rest = rest.split("#", 1)[0]
+    path, question, query = rest.partition("?")
+    raw = path.rpartition("/")[2] if "/" in path else ""
+    # an FTP URL's `;type=i` is cut off before the name is made (1.3.3); read for any URL
+    raws = {raw, raw.partition(";")[0]}
+    names = []
+    for name in {form for each in raws for form in (each, unquote(each).replace("/", "%2F"))}:
+        name = name or "index.html"
+        names += [name, *(name + mark + query for mark in "?@" if question)]
+    modes = ",".join(restrict).casefold()
+    names += [n.casefold() for n in names] if "lowercase" in modes else []
+    names += [n.upper() for n in names] if "uppercase" in modes else []
+    return names
+
+
+def _wget_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The files Wget writes that its words name (1.3.3): ``-O``, the logs ``-o`` / ``-a``,
+    ``--save-cookies``, ``--hsts-file``, ``--rejected-log``, the WARC files, and without
+    ``-O`` each URL's file (:func:`_wget_url_names`) under each ``-P`` prefix; the same
+    settings given as ``-e`` wgetrc commands. Undecided: a URL holding a ``$`` or an FTP
+    wildcard, and any option or wgetrc command that makes Wget name files from what it
+    fetches (:data:`_WGET_NAMING`, :data:`_WGETRC_NAMING`)."""
+    reading = _read_writer(args, _WGET_TABLE)
+    if not reading.known:
+        return _files(program, reading.loose) + [_Destination(program, _INPUT_TARGET)]
+    led = _led(program, reading.operands)
+    settings: list[tuple[str, str]] = list(reading.options)
+    for command in reading.given("-e", "execute"):
+        name, eq, value = command.partition("=")
+        name = _wgetrc_name(name)
+        if name in _WGETRC_NAMING or not eq:
+            settings.append(("-r", ""))
+        elif name in _WGETRC_WRITES:
+            settings.append((_WGETRC_WRITES[name], value.strip()))
+    given: set[str] = set()
+    for name, value in settings:
+        if name in _WGET_TABLE.long_optional:
+            on = value.casefold() not in _WGET_OFF
+            name, on = (name[3:], not on) if name.startswith("no-") else (name, on)
+            if not on:
+                continue
+        given.add(name)
+    values = {name: [v for n, v in settings if n == name] for name in given}
+    writes: list[_Destination] = led
+    for name in (_WGET_LOGS | _WGET_FILES) & given:
+        writes += _files(name if name.startswith("-") else f"--{name}", values[name])
+    writes += [
+        _Destination("--warc-file", f + suffix, directory=False)
+        for f in values.get("warc-file", [])
+        for suffix in _WARC_SUFFIXES
+    ]
+    writes += [_Destination("--warc-tempdir", d) for d in values.get("warc-tempdir", []) if d]
+    outputs = [v for name in _WGET_OUTPUT & given for v in values[name]]
+    writes += _files("-O", outputs)
+    if _WGET_NAMING & given:
+        writes.append(_Destination(program, _INPUT_TARGET))
+    if outputs:
+        return writes
+    prefixes = [p for name in _WGET_PREFIX & given for p in values[name]] or [""]
+    restrict = values.get("restrict-file-names", [])
+    for url in reading.operands:
+        wildcard = url.casefold().startswith("ftp") and _UNDECIDED_TARGET & set(url) - {"$"}
+        if "$" in url or wildcard:
+            writes.append(_Destination(program, _INPUT_TARGET, directory=False))
+            continue
+        writes += _files(
+            program,
+            (
+                posixpath.join(p, n) if p else n
+                for p in prefixes
+                for n in _wget_url_names(url, restrict)
+            ),
+        )
+    return writes
+
+
+#: The writers 1.3.3 reads (:data:`_WRITERS`). A ``$`` word of theirs is undecided only where
+#: it may become an option or several words (unquoted, ``_Line.split``) or where a reader
+#: takes it as a destination or an operand: their option values hold text far more often
+#: than paths (``curl -H "Authorization: Bearer $TOKEN"``), as ssh's words do.
+_NEW_WRITERS: dict[str, Callable[[str, list[str]], list[_Destination]]] = {
+    "curl": _curl_writes,
+    **dict.fromkeys(("wget",), _wget_writes),
+    **dict.fromkeys(("sort", "gsort"), _sort_writes),
+    **dict.fromkeys(("uniq", "guniq"), _uniq_writes),
+    **dict.fromkeys(("perl", "ruby"), _interpreter_inplace),
+    **dict.fromkeys(("patch", "gpatch"), _patch_writes),
+    **dict.fromkeys(("split", "gsplit"), _split_writes),
+    **dict.fromkeys(("csplit", "gcsplit"), _csplit_writes),
+    **dict.fromkeys(("base64", "gbase64"), _base64_writes),
+    **dict.fromkeys(("iconv", "giconv"), _iconv_writes),
+    **dict.fromkeys(("truncate", "gtruncate"), _operand_files(_TRUNCATE_READINGS)),
+    "sponge": _operand_files(_SPONGE_READINGS),
+    "xxd": _xxd_writes,
+    "openssl": _openssl_writes,
+    "ssh-keygen": _ssh_keygen_writes,
+    **dict.fromkeys(_PACKERS, _packer_writes),
+    **dict.fromkeys(("cpio", "gcpio", "bsdcpio"), _cpio_writes),
+    "pax": _pax_writes,
+}
+_DESTINATIONS_ONLY = frozenset(_NEW_WRITERS)
+#: Writers whose ``$`` words and xargs input are not held (:func:`_writer_writes`), only the
+#: destinations they read: ssh's (1.3.2) and, since 1.3.3, ssh-keygen's and openssl's,
+#: whose words the quantum check reads (``ssh-keygen -t mldsa44-ed25519 "$X" -f k``).
+_UNHELD_WORDS = _SSH_ONLY | {"ssh-keygen", "openssl"}
+#: Writers whose ``$`` paths are not read at all (1.3.3), but openssl's ``$HOME`` /
+#: ``$PWD`` / ``$OLDPWD`` ones, read as ``~`` / ``~+`` / ``~-``; a glob or tilde form is read:
+#: the quantum tests pin ``ssh-keygen -t mldsa44-ed25519 -f "$HOME/.ssh/id"``, ``-K``, a
+#: find ``{}`` and ``openssl genpkey -algorithm ML-DSA-65 -out "$KEY"`` to the quantum
+#: check, and the files they write hold keys and certificates, not text the line gives.
+_DECIDED_ONLY = frozenset({"ssh-keygen", "openssl"})
+
+
 #: The programs whose own arguments name a file or directory they write (1.3.2), by the
 #: name :func:`_writer_name` reads, each with its reader: ``(program, args)`` to the
 #: :class:`_Destination` list that goes to the redirect check, read as a file and as a
@@ -6156,6 +9379,8 @@ _WRITERS: dict[str, Callable[[str, list[str]], list[_Destination]]] = {
     **dict.fromkeys(("tar", "gtar", "gnutar", "bsdtar"), _tar_writes),
     **dict.fromkeys(("unzip", "bsdunzip"), _unzip_writes),
     **dict.fromkeys(("7z", "7za", "7zz", "7zr"), _sevenzip_writes),
+    # (1.3.3) programs that write a file their words name
+    **_NEW_WRITERS,
 }
 
 
@@ -6167,6 +9392,18 @@ def _writer_name(word: str) -> str:
     return word.rsplit("/", 1)[-1].casefold().removesuffix(".exe").removeprefix("=")
 
 
+#: (1.3.3) The variables of :data:`_WRITER_OPTION_VARIABLES` a writer reads as options in
+#: front of its own (``gzip(1)``'s GZIP, ``xz(1)``'s XZ_OPT, GNU tar's TAR_OPTIONS).
+_OPTION_LIST_VARIABLES = {
+    **dict.fromkeys(("unzip", "bsdunzip"), ("UNZIP", "UNZIPOPT")),
+    **dict.fromkeys(("tar", "gtar", "gnutar"), ("TAR_OPTIONS",)),
+    **dict.fromkeys(("gzip", "gunzip"), ("GZIP",)),
+    **dict.fromkeys(("bzip2", "bunzip2"), ("BZIP2", "BZIP")),
+    **dict.fromkeys(("pigz", "unpigz"), ("GZIP", "PIGZ")),
+    "lzop": ("LZOP",),
+    **dict.fromkeys(("lbzip2", "lbunzip2"), ("LBZIP2", "BZIP2", "BZIP")),
+    **dict.fromkeys(("xz", "unxz", "lzma", "unlzma"), ("XZ_OPT", "XZ_DEFAULTS")),
+}
 #: Variables whose value a writer reads as more options or as the suffix of the backups
 #: it makes (1.3.2): set in the line, they may name any target, so they add an undecided
 #: one.
@@ -6179,6 +9416,26 @@ _WRITER_OPTION_VARIABLES = {
         ("cp", "gcp", "mv", "gmv", "ln", "gln", "install", "ginstall"),
         frozenset({"SIMPLE_BACKUP_SUFFIX"}),
     ),
+    # (1.3.3) settings and option lists the programs read from their environment
+    "curl": frozenset({"CURL_HOME", "XDG_CONFIG_HOME"}),
+    "wget": frozenset({"WGETRC", "SYSTEM_WGETRC", "XDG_CONFIG_HOME"}),
+    **dict.fromkeys(("gzip", "gunzip"), frozenset({"GZIP"})),
+    **dict.fromkeys(("bzip2", "bunzip2"), frozenset({"BZIP2", "BZIP"})),
+    # pigz(1) 2.8: GZIP, then PIGZ; lzop(1): LZOP; lbzip2(1): LBZIP2, BZIP2, BZIP
+    **dict.fromkeys(("pigz", "unpigz"), frozenset({"GZIP", "PIGZ"})),
+    "lzop": frozenset({"LZOP"}),
+    **dict.fromkeys(("lbzip2", "lbunzip2"), frozenset({"LBZIP2", "BZIP2", "BZIP"})),
+    **dict.fromkeys(("xz", "unxz", "lzma", "unlzma"), frozenset({"XZ_OPT", "XZ_DEFAULTS"})),
+    **dict.fromkeys(("zstd", "zstdmt", "unzstd"), frozenset({"ZSTD_CLEVEL", "ZSTD_NBTHREADS"})),
+    **dict.fromkeys(
+        ("patch", "gpatch"),
+        frozenset(
+            {"SIMPLE_BACKUP_SUFFIX", "PATCH_VERSION_CONTROL", "VERSION_CONTROL", "POSIXLY_CORRECT"}
+        ),
+    ),
+    **dict.fromkeys(("perl",), frozenset({"PERL5OPT"})),
+    **dict.fromkeys(("ruby",), frozenset({"RUBYOPT"})),
+    "openssl": frozenset({"OPENSSL_CONF"}),
 }
 
 
@@ -6212,6 +9469,201 @@ def _tilde_set(word: str, changed: AbstractSet[str]) -> bool:
 _PATH_VALUED = re.compile(r"\$(?:\{(?:HOME|PWD)\}|(?:HOME|PWD)\b)(?:/[^$`]*)?")
 
 
+#: (1.3.3) Writers and launchers an option may make run a program, read a configuration or
+#: a list of files, or write where no path shows: a glob that may expand to a file named like
+#: an option (``touch -- '--checkpoint-action=exec=sh x'`` then ``tar cf a.tar *``) holds
+#: the command (:func:`_planted_globs`). scp, ssh, sftp, ssh-keygen and dd are not read
+#: (the quantum tests pin ``scp *.txt host:`` and ``ssh-keygen ... *`` to its check).
+_PLANTED_HELD = frozenset(
+    {"curl", "wget", "sed", "gsed", "sort", "gsort", "split", "gsplit", "patch", "gpatch"}
+    | {"tar", "gtar", "gnutar", "bsdtar", "rsync", "openrsync", "install", "ginstall"}
+    | {"perl", "ruby", "openssl", "unzip", "bsdunzip", "7z", "7za", "7zr", "7zz"}
+    | {"gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "lzma", "unlzma", "zstd"}
+    | {"zstdmt", "unzstd", "compress", "uncompress", "lz4", "unlz4", "brotli"}
+    | {"pigz", "unpigz", "pbzip2", "pbunzip2", "lbzip2", "lbunzip2", "lzip", "plzip"}
+    | {"clzip", "lunzip", "lzop", "python", "python3", "node", "nodejs"}
+    | {"zip", "cpio", "gcpio", "sdiff", "gsdiff", "diff3", "gdiff3", "dpkg", "rpm"}
+    | {"rpmbuild", "rpmkeys", "rpmquery", "rpmsign", "rpmspec", "apt", "apt-get"}
+    | {"apt-cache", "aptitude", "strace", "ltrace", "psql", "mysql", "mariadb", "man"}
+    | {"tcpdump", "make", "gmake", "gdb", "gdb-multiarch", "sqlite3", "tree"}
+    | {*_VIM_PROGRAMS, "ex", "vimdiff", "gvimdiff"}
+)
+#: (1.3.3) Writers whose options only name a path (``cp -t DIR``, ``ln -S SUFFIX``, ``base64
+#: -o FILE``): a glob that may expand to an option holds them only where the path such an
+#: option could carry meets ``redirect_deny`` (:func:`_planted_values`), so ``cp *.py dist/``
+#: stays allowed and ``cp * dist/`` (a file ``-t.git``) is held.
+_PLANTED_PATHS = frozenset(
+    {"cp", "gcp", "mv", "gmv", "ln", "gln", "link", "glink", "ditto", "tee", "gtee"}
+    | {"uniq", "guniq", "base64", "gbase64", "iconv", "giconv", "truncate", "gtruncate"}
+    | {"sponge", "xxd", "csplit", "gcsplit"}
+)
+#: Programs that also read a ``+`` word as an option (vim's ``+{command}``).
+_PLUS_OPTIONS = frozenset({*_VIM_PROGRAMS, "ex", "vimdiff", "gvimdiff"})
+#: Programs for which ``--`` does not end the options: Info-ZIP unzip 6.00 reads a word
+#: after it that starts with ``-`` as an option still.
+_NO_OPTION_END = frozenset({"unzip"})
+
+
+def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, list[str]] | None:
+    """The program of ``argv`` (1.3.3) and each glob before ``--`` that may expand to a word
+    it reads as an option: unquoted (``globbed``) and able to match a name that starts with
+    ``-`` (or ``+`` for vim), as a name led by a wildcard can (bash's ``*`` skips only a
+    leading dot). ``./*`` and ``-- *`` expand to no option, but ``--`` ends nothing for
+    :data:`_NO_OPTION_END` programs. A glob longer than :data:`_MAX_GLOB` is kept, unread.
+    None when there is none, or the program is in neither :data:`_PLANTED_HELD` nor
+    :data:`_PLANTED_PATHS` and is no interpreter (``python3.12`` is one)."""
+    for part in _coreutils_argvs(argv):
+        program = _writer_name(part[0]) if part else ""
+        reader = _wrapper(program)
+        if (
+            program not in _PLANTED_HELD
+            and program not in _PLANTED_PATHS
+            and not isinstance(reader, _Interpreter)
+        ):
+            continue
+        shapes = ("-*", "+*") if program in _PLUS_OPTIONS else ("-*",)
+        end = (
+            1 + _interpreter_options_end(reader, part[1:], globbed)
+            if isinstance(reader, _Interpreter)
+            else len(part)
+        )
+        found: list[str] = []
+        for index, word in enumerate(part[1:end], 1):
+            if (
+                word == "--"
+                and program not in _NO_OPTION_END
+                and not isinstance(reader, _Interpreter)  # its end is `end`, read above
+                and _double_dash_ends(program, part[1 : index + 1])
+            ):
+                break
+            if word not in globbed:
+                continue
+            # bash makes a brace word's words first (`{*,}` is `*`): each is read as a glob,
+            # and one past the expansions read is kept whole, which _planted_values holds
+            forms = _brace_expansions(word) if "{" in word else [word]
+            if forms is not None and len(forms) > 1:
+                forms = [form for form in forms if form != word]
+            found += (
+                [word]
+                if forms is None
+                else [
+                    form
+                    for form in forms
+                    if len(form) > _MAX_GLOB
+                    or any(_globs_meet(form, shape, dots=True) for shape in shapes)
+                ]
+            )
+        if found:
+            return program, found
+    return None
+
+
+#: The option tables :func:`_double_dash_ends` reads, beside :data:`_COPIER_READINGS` and
+#: :data:`_PACKERS`.
+_OPTION_END_TABLES: dict[str, tuple[_Getopt, ...]] = {
+    **dict.fromkeys(("sort", "gsort"), _SORT_READINGS),
+    **dict.fromkeys(("uniq", "guniq"), _UNIQ_READINGS),
+    **dict.fromkeys(("patch", "gpatch"), _PATCH_READINGS),
+    **dict.fromkeys(("cpio", "gcpio"), _CPIO_READINGS),
+    "pax": _PAX_READINGS,
+    **dict.fromkeys(("split", "gsplit"), _SPLIT_READINGS),
+    **dict.fromkeys(("csplit", "gcsplit"), _CSPLIT_READINGS),
+    **dict.fromkeys(("iconv", "giconv"), _ICONV_READINGS),
+    **dict.fromkeys(("truncate", "gtruncate"), _TRUNCATE_READINGS),
+    "sponge": _SPONGE_READINGS,
+    **dict.fromkeys(("tee", "gtee"), _TEE_READINGS),
+    **dict.fromkeys(("sed", "gsed"), _SED_READINGS),
+}
+
+
+def _double_dash_ends(program: str, args: list[str]) -> bool:
+    """Whether the ``--`` that ends ``args`` surely ends ``program``'s options (1.3.3): in
+    every reading the policy has of the program, no option takes it as its value (``sort
+    -o -- *`` writes to a file named ``--`` and reads the glob as options). With no
+    reading, only when the word before it is no option word that could take a value."""
+    if program in _COPIER_READINGS:
+        readings = _readings(args, _COPIER_READINGS[program])
+    elif program in _PACKERS:
+        readings = _PACKERS[program].readings(args)
+    elif program in _OPTION_END_TABLES:
+        readings = _readings(args, _OPTION_END_TABLES[program])
+    else:
+        before = args[-2] if len(args) > 1 else ""
+        valued = before.startswith("--") and "=" in before
+        return not before.startswith("-") or before in ("-", "--") or valued
+    return all(
+        reading.known and all(value != "--" for _option, value in reading.options)
+        for reading in readings
+    )
+
+
+def _interpreter_options_end(
+    reader: _Interpreter, args: list[str], globbed: AbstractSet[str]
+) -> int:
+    """How many of an interpreter's words may still be its options (1.3.3): the words
+    before its script, a ``-``, a ``--`` or a module's name, read with the interpreter's
+    own grammar where it has one (perl's ``-i`` takes no next word) and with the first
+    reading's value letters where not. A word an option may take as its value is read past
+    (a value or inline letter ending a word, a long option with no ``=`` unless the
+    interpreter lists it as a flag); a word the shell may make into other words (a glob, a
+    ``$``, a brace or a substitution) ends nothing. A glob after the end is the program's
+    argument: ``python3 script.py *.txt``."""
+    grammar = reader.grammar
+    takes = (
+        grammar.inline | grammar.values if grammar is not None else reader.inline | reader.values
+    )
+    flags = grammar.long_flags if grammar is not None else frozenset()
+    index = 0
+    while index < len(args):
+        word = args[index]
+        if word in globbed or any(char in word for char in "$`{"):
+            return len(args)
+        if word == "--":
+            return index + 1
+        if word == "-" or not word.startswith("-"):
+            return index
+        if word.startswith("--"):
+            name = grammar.long_name(word) if grammar is not None else word.split("=", 1)[0]
+            index += 1 if "=" in word or name in flags else 2
+            continue
+        if reader.module is not None:
+            letters = word[1:]
+            for position, letter in enumerate(letters):
+                if letter == reader.module:
+                    return index + (1 if letters[position + 1 :] else 2)
+                if letter in takes:
+                    break
+        index += 2 if word[-1] in takes else 1
+    return len(args)
+
+
+def _planted_values(glob: str) -> list[str] | None:
+    """The paths an option a ``glob`` may expand to could carry (1.3.3): the value is the
+    rest of a name the glob matches, so it ends as the glob's literal tail does (``*`` and
+    that tail, read with dots) or is a part of that tail; None (held) when a wildcard comes
+    after a ``/``, where the value may hold a whole path, or past :data:`_MAX_GLOB`."""
+    if "{" in glob or len(glob) > _MAX_GLOB:
+        return None  # a brace word with more expansions than are read, or one too long
+    # the last wildcard, a bracket expression counted as one that ends at its `]`
+    last = -1
+    index = 0
+    while index < len(glob):
+        if glob[index] == "[":
+            close = _bracket_end(glob, index)
+            if close == -1:
+                return None  # an unclosed bracket: read as held
+            last = index = close
+        elif glob[index] in "*?":
+            last = index
+        index += 1
+    if last < 0:
+        return []
+    tail = glob[last + 1 :]
+    if "/" in glob[: last + 1] or "[" in tail or "]" in tail:
+        return None
+    return list(dict.fromkeys(["*" + tail, tail, *(tail[i:] for i in range(1, len(tail)))]))
+
+
 def _writer_writes(
     argv: list[str],
     extended: bool,
@@ -6220,6 +9672,8 @@ def _writer_writes(
     named: tuple[str, ...] | None = None,
     dollar: AbstractSet[str] = frozenset(),
     changed: AbstractSet[str] = frozenset(),
+    split: AbstractSet[str] = frozenset(),
+    values: Mapping[str, list[str]] | None = None,
 ) -> list[_Destination]:
     """The paths a writer command (:data:`_WRITERS`) writes to (:class:`_Destination`), or
     none; a multi-call ``coreutils`` is read as the program it runs
@@ -6233,7 +9687,12 @@ def _writer_writes(
     ``PWD`` among them a :data:`_PATH_VALUED` word is held too, and with
     ``POSIXLY_CORRECT`` rsync and ditto are also read without reordering. A source's name
     that is find's ``{}`` is each name pattern find's tests give it (``named``,
-    :func:`_find_names`, whose wildcards match a leading dot), else not read."""
+    :func:`_find_names`, whose wildcards match a leading dot), else not read. For a
+    1.3.3 writer (:data:`_DESTINATIONS_ONLY`) only a ``$`` word that may split (``split``,
+    unquoted) holds the command; its reader holds the rest where it reads them. (1.3.3) An
+    option list a variable gives (:data:`_OPTION_LIST_VARIABLES`) with a value the line
+    shows (``values``) is read again in front of the words, as the program reads it; the
+    command stays held."""
     writes: list[_Destination] = []
     paths_given = not {"HOME", "PWD", "*"} & changed
     for command in _coreutils_argvs(argv):
@@ -6241,28 +9700,57 @@ def _writer_writes(
         reader = _WRITERS.get(program)
         if reader is None:
             continue
+        found: list[_Destination] = []
         if program in ("rsync", "openrsync", "ditto") and "POSIXLY_CORRECT" in changed:
-            writes += _copier_writes(program, command[1:], posix=True)
+            found += _copier_writes(program, command[1:], posix=True)
         else:
-            writes += reader(program, command[1:])
+            found += reader(program, command[1:])
+        for name in _OPTION_LIST_VARIABLES.get(program, ()):
+            for value in (values or {}).get(name, [])[:_MAX_VARIANTS]:
+                if "$" not in value:  # a value the line shows: `XZ_OPT='-S rc' xz -k f`
+                    found += reader(program, [*value.split(), *command[1:]])
         if (
             # ssh's own words are read only where it spells `-E` or UserKnownHostsFile:
-            # a `$` word or xargs input there is a host or a command far more often
-            program not in _SSH_ONLY
+            # a `$` word or xargs input there is a host or a command far more often; (1.3.3)
+            # ssh-keygen's and openssl's are key types, subjects and pass phrases
+            program not in _UNHELD_WORDS
             and (
                 extended
                 or any(
-                    word in dollar and not (paths_given and _PATH_VALUED.fullmatch(word))
+                    word in (split if program in _DESTINATIONS_ONLY else dollar)
+                    and not (paths_given and _PATH_VALUED.fullmatch(word))
                     for word in command[1:]
                 )
             )
             or _WRITER_OPTION_VARIABLES.get(program, frozenset()) & assigned
             or any(_tilde_set(word, changed) for word in command[1:])
         ):
-            writes.append(_Destination(program, _INPUT_TARGET))
-    if marker:
-        writes = [found for write in writes for found in _with_marker(write, marker, named)]
+            found.append(_Destination(program, _INPUT_TARGET))
+        if marker:
+            found = [each for write in found for each in _with_marker(write, marker, named)]
+        if program in _DECIDED_ONLY:
+            # a `$` value is the quantum check's to judge; a glob or tilde form stays read,
+            # and so does openssl's home or working directory written as a variable, read
+            # as its tilde form (`base64 -d -out "$HOME/.bashrc"` writes text the line
+            # gives; ssh-keygen writes a new key, and a quantum test pins its `$HOME`)
+            if program == "openssl":
+                found = [write._replace(target=_tilde_form(write.target)) for write in found]
+            found = [write for write in found if "$" not in write.target]
+        if program in _DESTINATIONS_ONLY:
+            found = [write._replace(late=True) for write in found]
+        writes += found
     return list(dict.fromkeys(writes))
+
+
+def _tilde_form(target: str) -> str:
+    """``target`` with a leading ``$HOME`` / ``$PWD`` / ``$OLDPWD`` (braced too) written as
+    ``~`` / ``~+`` / ``~-`` (1.3.3), as the read check reads a home."""
+    homed = _HOME_VARIABLE.sub("~", target, count=1)
+    match = _CWD_VARIABLE.match(homed)
+    if match is None:
+        return homed
+    tilde = "~+" if (match.group(1) or match.group(2)) == "PWD" else "~-"
+    return tilde + homed[match.end() :]
 
 
 def _with_marker(
@@ -6277,7 +9765,7 @@ def _with_marker(
     head, _slash, name = write.target.rpartition("/")
     if write.joined and name == marker and marker not in head:
         if named is None:  # (1.3.2) a name not given: the destination, as a directory
-            return [_Destination(write.option, write.base, directory=True)]
+            return [_Destination(write.option, write.base, directory=True, late=write.late)]
         return [
             write._replace(target=posixpath.join(head, pattern), dots=True) for pattern in named
         ]
@@ -7723,7 +11211,9 @@ class ShellCommandPolicy:
         ``git_remotes``, then ``quantum_vulnerable``'s deny,
         then ask rules, then the innermost commands (:meth:`_worst`), then what is held
         (an undecided target, an unread script, an undecided read or host, an internal URL
-        under ``internal_urls="ask"``, ``quantum_vulnerable``'s ask)."""
+        under ``internal_urls="ask"``, a glob that may expand to an option, the paths of the
+        writers 1.3.3 reads, ``quantum_vulnerable``'s ask). A deny among what is held is
+        still a deny: it is applied whenever the verdict is not one already."""
         for rule in self._rules["deny"]:
             hit = self._first_match(rule, walk)
             if hit is not None:
@@ -7762,7 +11252,15 @@ class ShellCommandPolicy:
         # ask rule in the policy), else denied.
         held = [
             d
-            for d in (redirect, self._script(walk, argument), read_held, url_held, joined)
+            for d in (
+                redirect,
+                self._script(walk, argument),
+                read_held,
+                url_held,
+                joined,
+                self._planted(walk, argument),
+                self._redirect(walk, argument, late=True),
+            )
             if d is not None
         ]
         if held and decision.verdict != "deny":
@@ -7771,6 +11269,34 @@ class ShellCommandPolicy:
         if quantum is not None and decision.verdict == "allow":
             return quantum
         return decision
+
+    def _planted(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:
+        """A glob that may expand to a file named like an option (1.3.3,
+        :func:`_planted_globs`): held for a program such an option may make run code or read
+        a list (:data:`_PLANTED_HELD`), and for one whose options only name a path
+        (:data:`_PLANTED_PATHS`) where a path such an option could carry
+        (:func:`_planted_values`) meets ``redirect_deny``. Off with ``redirect_deny=()``."""
+        if not self.redirect_deny or not walk.planted:
+            return None
+        places = _WritePlaces(walk)
+        for program, glob, at, values_only in walk.planted:
+            values = _planted_values(glob) if values_only else None
+            if values is not None:
+                writes = [
+                    _Write(program, value, program, at, writer=True, joined=True, dots=True)
+                    for value in values
+                ]
+                if all(self._write_text(w.target, w, places) is None for w in writes):
+                    continue
+            fix = "" if program in _NO_OPTION_END else ", or put `--` before the glob"
+            return self._held(
+                argument,
+                program,
+                "option (undecided glob)",
+                f"a glob before `--` may expand to a file named like an option of "
+                f"{_label(program)}: write `./*` for `*`{fix}",
+            )
+        return None
 
     def _held(self, argument: str, program: str, rule: str, detail: str) -> ShellCommandDecision:
         """What a read or host the shell decides only when it runs gets: asked about when
@@ -8184,7 +11710,7 @@ class ShellCommandPolicy:
         )
 
     def _redirect(
-        self, walk: _Walk, argument: str, joined: bool = False
+        self, walk: _Walk, argument: str, joined: bool = False, late: bool = False
     ) -> ShellCommandDecision | None:
         """The verdict the line's writes come to, or None when none is refused or asked
         about: a target ``redirect_deny`` names and ``redirect_allow`` does not is denied;
@@ -8198,7 +11724,9 @@ class ShellCommandPolicy:
         to, :func:`_working_directories`), and a relative one is held when the line runs it
         in a directory it does not give (``cd "$D"``, ``find -execdir``). ``joined`` picks
         the pass over a source's name inside a writer's destination
-        (:class:`_Destination`), which :meth:`_judge` runs after the read check. Nothing is
+        (:class:`_Destination`), which :meth:`_judge` runs after the read check, and
+        ``late`` (1.3.3) the pass over the paths of the programs 1.3.2 did not read, joined
+        or not (``_Destination.late``), which it runs with what it holds. Nothing is
         checked when ``redirect_deny`` is empty."""
         if not self.redirect_deny:
             return None
@@ -8206,7 +11734,7 @@ class ShellCommandPolicy:
         undecided: _Write | None = None
         held: _Write | None = None  # (1.3.2) held as an undecided read is
         for write in walk.writes:
-            if write.joined != joined:
+            if write.late != late or (not late and write.joined != joined):
                 continue
             if (
                 joined
@@ -8233,6 +11761,9 @@ class ShellCommandPolicy:
                 held = held or write
             elif unknown:
                 undecided = undecided or write
+        program = _option_variables_set(walk) if late else None
+        if program is not None:
+            held = held or _Write(program, _INPUT_TARGET, program, writer=True, late=True)
         found_held = []
         if undecided is not None:
             found_held.append(
@@ -8264,10 +11795,22 @@ class ShellCommandPolicy:
         here = [text]
         if relative:
             here += [f"{directory}/{text}" for directory in places.directories]
-        dots = write.dots or places.dots
         held = False
+        if places.links:
+            # (1.3.3) a link the line makes: `ln -s .git/hooks h && cp x h/pre-commit`
+            through = _through_links(here, places.link_index, write.at, places.link_paths_left)
+            places.link_paths_left = max(0, places.link_paths_left - len(through))
+            held = any("$" in path for path in through)
+            here += [path for path in through if "$" not in path]
+        dots = write.dots or places.dots
         for place in here:
             for path in _write_paths(place):
+                # (1.3.3) a profile firejail, or options valgrind, reads unasked: held, and
+                # still read against the deny list (`cp -r x ~` may fill `~/.ssh` too)
+                if places.firejail and _in_firejail_config(path, write):
+                    held = True
+                if places.valgrind and _in_valgrind_config(path):
+                    held = True
                 if _EXPANDING & set(path):
                     found = self._glob_written(path, write, dots)
                 else:
@@ -8436,6 +11979,14 @@ class _Walk:
     #: decides: those with a ``$``, and those it expands against the file system (0.21.0).
     reads: list[_Write] = field(default_factory=list)
     dollar: set[str] = field(default_factory=set)
+    #: (1.3.3) the words holding a ``$`` the shell may split into several (unquoted, or
+    #: ``"$@"``): a writer reads them as options it cannot see.
+    split: set[str] = field(default_factory=set)
+    #: (1.3.3) the links the line makes (:func:`_links_made`), which a write may go through
+    links: list[_Link] = field(default_factory=list)
+    #: (1.3.3) a glob that may expand to an option of a writer or launcher:
+    #: ``(program, glob, place, values only)`` (:func:`_planted_globs`).
+    planted: list[tuple[str, str, tuple[int, ...] | None, bool]] = field(default_factory=list)
     globbed: set[str] = field(default_factory=set)
     #: Words holding a ``$'...'`` or ``$"..."`` string, with the text bash gives them, and
     #: the variables the line gives an array (``NAME=(...)``), whose values it does not read.
@@ -8811,13 +12362,16 @@ class _Walk:
             other_shell = program not in _SHELLS and _is_shell(program)
             # (1.3.1) the readers added in 1.3.1 leave their command's words read as before,
             # so a glob after `sort --compress-program` is still read as the files it names
+            # (1.3.3) a runner's command is walked beside it, and runs on the line's stdin
+            runner = _tool_name(argv[0]) in _RUNNER_PROGRAMS
             walked_beside = (
                 program in _WALKED_BESIDE
                 or other_shell
+                or runner
                 or program in _READ_AS_BEFORE
                 or _tool_name(argv[0]) in _READ_AS_BEFORE
             )
-            if not (program in _WALKED_BESIDE or other_shell):
+            if not (program in _WALKED_BESIDE or other_shell or runner):
                 # (1.3.1) a command an option or a PAGER= starts reads what the program
                 # feeds it: `sort --compress-program=sqlite3`, `PAGER=sqlite3 git log`
                 for item in launched:
@@ -8854,8 +12408,12 @@ class _Walk:
                 self.reset_all = True
                 if loose and at is not None:
                     self.reset_all_places.setdefault(scope, []).append(at)
-            new_reader = program in _NEW_READERS or other_shell
+            new_reader = program in _NEW_READERS or other_shell or runner
             self.writes += [_Write(option, target, program) for option, target in found.writes]
+            self.writes += [
+                _Write(option, target, program, writer=True, late=True)
+                for option, target in found.filled
+            ]
             # (1.3.2) where a writer writes in its own arguments: `cp x .git/hooks/pre-commit`,
             # and through each program a `$` word may be (`X=cp; cd .git/hooks && $X a b`)
             braced = _braced_argvs(argv, self.globbed)
@@ -8874,6 +12432,21 @@ class _Walk:
                 if braced is None:  # more brace forms than the walk reads
                     self.writes.append(_Write(program, _INPUT_TARGET, program, at, writer=True))
                 changed = self.changed_names()  # worked out for writers only: it is O(line)
+                destinations = [
+                    found
+                    for command in commands
+                    for found in _writer_writes(
+                        command,
+                        extended,
+                        self.assigned,
+                        marker,
+                        self.find_named,
+                        self.dollar,
+                        changed,
+                        self.split,
+                        self.values,
+                    )
+                ]
                 self.writes += [
                     _Write(
                         found.option,
@@ -8885,17 +12458,19 @@ class _Walk:
                         dots=found.dots,
                         base=found.base,
                         directory=found.directory,
+                        late=found.late,
                     )
-                    for command in commands
-                    for found in _writer_writes(
-                        command,
-                        extended,
-                        self.assigned,
-                        marker,
-                        self.find_named,
-                        self.dollar,
-                        changed,
-                    )
+                    for found in destinations
+                ]
+                self.links += _carried_links(commands, destinations, at)
+            self.links += [
+                link._replace(at=at) for command in commands for link in _links_made(command)
+            ]
+            planted = _planted_globs(argv, self.globbed)
+            if planted is not None:
+                held_program, globs = planted
+                self.planted += [
+                    (held_program, glob, at, held_program in _PLANTED_PATHS) for glob in globs
                 ]
             if _array_program(argv, self.arrays):
                 # (1.3.2) `X=(cp a); "${X[@]}" b`: a program the line's array gives, unread
@@ -9182,8 +12757,8 @@ def _bracket_end(name: str, start: int) -> int:
     if name[index : index + 1] == "]":
         index += 1
     while index < len(name):
-        if name.startswith("[:", index):
-            close = name.find(":]", index + 2)
+        if name.startswith(("[:", "[=", "[."), index):
+            close = name.find(name[index + 1] + "]", index + 2)
             index = close + 2 if close != -1 else index + 1
         elif name[index] == "]":
             return index

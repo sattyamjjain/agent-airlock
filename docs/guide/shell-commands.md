@@ -79,6 +79,7 @@ Wrappers are followed to the command they launch, and both are judged:
 | `SYSTEMD_PAGER=`, `SYSTEMD_EDITOR=` in front of a command (1.3.1) | the program the variable names |
 | `PAGER=`, `MANPAGER=`, `BROWSER=`, `EDITOR=`, `VISUAL=` in front of a command | the program the variable names |
 | the time program (`/usr/bin/time`) and `toybox`; `eval`, the line `trap` sets and the text `alias` defines; `rbash`, `ksh93`, `bash5.2` and the other shells below (1.2.1) | what they run, walked beside them: they are still commands judged by their own rules |
+| `unshare`, `nsenter`, `flock`, `taskset`, `chrt`, `prlimit`, `setpriv`, `setarch` (and `linux32`, `linux64`), `numactl`, `cpulimit`, `cgexec`, `caffeinate`, `arch`, `sandbox-exec`, `bwrap`, `firejail`, `systemd-run`, `pkexec`, `fakeroot`, `faketime`, `torsocks`, `proxychains`, `sshpass`, `ssh-agent`, `xvfb-run`, `dbus-run-session`, `dbus-launch`, `valgrind`, `gosu`, `su-exec`, `s6-setuidgid`, `eatmydata`, `nocache`, `unbuffer`, `catchsegv`; `script -c` and BSD `script FILE COMMAND` (1.3.3) | the command they run, walked beside them, again in a directory an option names (`unshare -w`, `bwrap --chdir`, `systemd-run -p WorkingDirectory=`, and for a path written with systemd's leading `-` also where the command runs when that directory is missing); the files their options write (`script`'s typescript, `valgrind --log-file` and its other output files, `firejail --dbus-log`, `systemd-run -p StandardOutput=file:`) are write targets, and so are the places `bwrap` and `firejail` bind or make writable (`bwrap --bind .git /x`, `firejail --private=DIR`, `--mkfile`, `--put`, `--get`). A write into `~/.config/firejail`, where firejail looks for a profile first, is held on a line that runs firejail without `--noprofile`. A program an option starts (`fakeroot --faked`, `dbus-run-session --dbus-daemon`, `faketime --date-prog`) is judged as a command. An option a program's table does not know is refused, and so are a library or config file an option loads (`fakeroot -l`, `dbus-run-session --config-file`, a `firejail --profile` outside `/etc/firejail`), `firejail --join`, a `bwrap --symlink` beside a writable bind and a `systemd-run -p` property that is neither one of these nor a resource limit, a sandboxing setting or a timer |
 
 `su` and `runuser` (1.2.0) are read as util-linux reads them: `-c`, `--command`,
 `--session-command` or a `-c` among the shell arguments after the user name
@@ -185,7 +186,8 @@ git.
 A copier's destination is also read with each source's name in it (`cp -r evil/.git sub/`
 writes `sub/.git`), a glob or brace in that name as the names it can match
 (`cp -r evil/.gi? sub/`; a name that starts with a wildcard matches no dot file unless the
-line turns on dot globbing, and then stands only for the dot files it matches), the
+line turns on dot globbing, and then stands only for the dot files it matches, a bracket
+read to its end through `[:class:]`, `[=c=]` and `[.c.]` alike), the
 patterns of `find`'s name tests as the name `{}` stands for (`-name`, `-iname`, `-path`,
 `-wholename`, the literal end of a `-regex`, read with find's escapes, its wildcards
 matching a leading dot), and a tar renaming's text (`--transform`, bsdtar `-s`, GNU's
@@ -225,6 +227,76 @@ or `find -exec` hands over) is asked about when the policy can ask, with an `ask
 denied system paths, `~/.ssh/*` and the shell start files are under them (`cp x ~/` writes
 `~/x` and is allowed), and so is `mv x /dev/null`, `coreutils mv` included, which replaces
 the device (`cp x /dev/null` writes into it and is allowed).
+
+Since 1.3.3 more programs' own paths are read the same way: `curl -o`, `-O` (the URL's
+last path segment), `--output-dir` and an upload to a `file:` URL (`-T`; a loopback host
+such as `127.0.0.1` is this machine, under `--proto-default file` a URL with no scheme
+is read both as a path and as a host and path, and the path is read with and without the
+query and fragment curl drops), `wget -O`, `-P`,
+`-o`, `-a` and the file a plain `wget URL` saves (an FTP URL's `;type=` ending read both
+with and without it), `sort -o` (GNU sort reads a word after `-y` that is not all digits
+as an option again), `uniq`'s output operand, `perl -i` and `ruby -i` (also in
+the directory `perl -x`, `ruby -C` or `ruby -X` names, a second `-C` read inside the
+first), `patch`
+(its file, `-o` and `-d`), the prefix
+`split` and `csplit` write under (`split -l 10 in ~/.bash` may write `~/.bashrc`),
+`base64 -o`, `iconv -o`, `truncate`, `sponge`, `xxd`'s output, openssl's `-out` and the
+like (and the serial file a `-CA` certificate names, and `srp -srpvfile` with the `.attr`
+and `.old` files beside it), `ssh-keygen -f` and
+`-O checkpoint=`, what gzip, bzip2, xz, zstd, lz4, pigz, pbzip2, lbzip2, the lzip
+family and lzop write (`-o`, lzop's `-p` directory, and the file beside each input under
+every suffix the program takes off, in any case, so `gunzip .git/hooks/pre-commit.GZ` is
+refused), and what `cpio` and `pax` write: the archive (`cpio -o -F`, `pax -w -f`), the
+directory a copy fills (`cpio -p`, `pax -rw`) and the one an extraction fills, whose
+members may also sit at absolute paths, so `cpio -i` without `--no-absolute-filenames`,
+`pax -r` and a renaming (`pax -s`, `cpio -r`) are held. pax's options are read both as BSD
+pax reads them, before its operands, and as a pax that reads them anywhere does. A name the server, the archive or
+the shell decides (`curl -OJ`, `wget -r`,
+`lzop -x`, `sort -o "$OUT"`), and an option word the shell finishes (`patch "-$X"`), is
+held, except a `$` path of ssh-keygen, and one of openssl other than a `$HOME/...` or
+`$PWD/...` path, which are left to the quantum check that reads their words; a reading
+too large to finish (many `-i` suffixes by many directories, a `curl -O` URL's names by
+many output directories) is held too. Every one of these is judged after the URL and
+quantum checks, so `curl -o x http://169.254.169.254/` still meets its URL rule. ssh's
+control socket (`-S` or `ControlPath`, with `-M` or a `ControlMaster` setting other than
+`no` on the line, its `%` tokens put in, `%k` and `%r` from the `HostKeyAlias` and `User`
+the line gives) and a local socket `-L`, `-D`, `LocalForward` or `DynamicForward` names
+(with the backslashes and leading spaces ssh drops taken out) are write targets too. An
+option list a writer reads from its environment, set on the line (`GZIP`, `BZIP2`,
+`XZ_OPT`, pigz's `PIGZ`, `LZOP`, `LBZIP2`, `UNZIP`, `OPENSSL_CONF`, valgrind's
+`VALGRIND_OPTS` and the like), holds the command; where the line gives such a list a
+value it shows, for unzip and the compressors, the value is read as options
+before the command's own instead (`GZIP='-S rc' gzip -k ~/.bash` writes `~/.bashrc` and is
+refused). A `.valgrindrc` the line writes where a valgrind it runs reads one holds it too.
+
+A link the line makes is followed when the line then writes through it:
+`ln -s .git/hooks h && cp evil h/pre-commit` writes `.git/hooks/pre-commit` and is refused,
+as are a hard link, `link`, `cp -s` and `cp -l`, and a `mv`, `cp -P`, `rsync` or `ditto`
+that carries such a link to a new name, through up to four links in a row, whatever order
+the line makes them in. A copy of the working directory (`cp -a . g`) carries every link
+the line made in it, and a glob source (`cp -a h* g/`) may carry any of them, so a write
+below the copy is refused or held. A link to a path the shell decides holds a write through it, and
+so does a line that makes more link paths than the policy follows. A write into a copy
+that `cpio -p`, `pax -rw` or an archive packed and unpacked on the line makes after a link
+is held too, since the copy may carry the link. A destination named as a
+backup of its source is read as a directory too when the command may fill one, since such a
+directory may exist (`cp -r evil/.git .git.bak` then writes `.git.bak/.git`), so
+`mv ~/.bashrc ~/.bashrc.bak` is refused.
+
+A glob before `--` may expand to a file named like an option: an agent that can create
+files can plant `./-t.git`, and `cp * x` then copies into `.git`. Since 1.3.3 such a glob is
+held (rule `option (undecided glob)`), asked about when the policy can ask and denied when it
+cannot, for the writers and for the programs whose options run a command (tar, rsync, sed,
+sort, zip, the compressors, vim, make, gdb, dpkg, apt and others), and for cp, mv, ln, tee
+and the 1.3.3 writers that take only paths when a name the glob may expand to meets
+`redirect_deny`. A brace word is read as the words bash makes before it globs them
+(`cp {*,} dist/` is `cp * dist/`), and an interpreter's glob only before its script:
+`python3 *` is held, `python3 script.py *.txt` is not. A `--` that is an option's value
+ends nothing (`sort -o -- *`, `python3 -W -- *`), and a glob too long for the policy to
+read is held. Write `./*` for `*`, or put `--`
+before the glob: `cp ./* dist/`, `tar czf a.tgz -- *` and `cp *.py dist/` are allowed.
+Info-ZIP's `unzip` reads a word after `--` that starts with `-` as an option still, so
+`unzip -- *` is held too: write `./*`. It is off with `redirect_deny=()`.
 `PAGER=cat man ls` needs `cat` allowed. sed, awk, man, tcpdump and vim run commands from
 their scripts or options in the same way, and are read for them:
 
@@ -275,7 +347,8 @@ their scripts or options in the same way, and are read for them:
   `ssh`), when another program's option or pager starts them on its data
   (`sort --compress-program=sqlite3`), and when `xargs` or `find -exec` puts its input
   where they read commands (`xargs -I{} sqlite3 :memory: {}`). One of these tools at a path
-  outside the system directories (`/usr/lib/postgresql/16/bin/psql`) is read as the tool. A value with a shell expansion (`"$Q"`, `"$1"`) there is
+  outside the system directories (`/usr/lib/postgresql/16/bin/psql`) is read as the tool, and
+  since 1.3.3 so is zsh's `=sort`, which runs `sort` from the path. A value with a shell expansion (`"$Q"`, `"$1"`) there is
   refused, since the policy cannot read it; gdb's own `$sp` is no shell text;
 - A prompt string that holds a command substitution (`PS4='$(...)'`, also `PS0` to
   `PS3`) is refused like `PROMPT_COMMAND=`: bash runs it each time it prints the prompt,
@@ -310,9 +383,10 @@ What the policy cannot follow is refused, whatever the rules say:
   rules like any other command;
 - inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e`;
 - a shell or interpreter with no program to read but stdin or a terminal: `sh` in a pipe,
-  `bash -s`, `sudo -i`, `doas -s`, `chroot` with no command, and since 1.2.1 `su`,
+  `bash -s`, `sudo -i`, `doas -s`, `chroot` with no command, since 1.2.1 `su`,
   `runuser`, `newgrp` and `sg` opening a shell on a line with a pipe or an input
-  redirection;
+  redirection, and since 1.3.3 `unshare`, `nsenter`, `setarch`, `pkexec`, `firejail`,
+  `fakeroot` and `script` with no command;
 - since 1.2.1, shell text `find -exec` or `xargs -I` (`-i`, `--replace`, any option
   order) puts its input into: a word after `-c`, `--command` or `--session-command`
   (`su root -c x{}`), a word with shell syntax around the input (`sh -c 'cat {}'`), or the
@@ -643,13 +717,11 @@ decision the shell and install tests make, no line got a verdict less strict tha
 Still not read: an argument a command expands into a program at run time (a `$` command
 word, `$(...)` aside, which is refused), a git config at a path with no git name, which
 `git init --separate-git-dir` or an existing `gitdir:` line points to, a path a writer
-other than those above names (`curl -o`, `wget -O`, `sort -o`, `perl -i`, `patch`), the
-paths an archive's members or a copied directory's contents take inside the destination
-(a tar renaming's own text aside), a symbolic link the line makes and then writes
-through,
+other than those above names, the paths an archive's members or a copied directory's
+contents take inside the destination (a tar renaming's own text aside), a link that was
+there before the line ran,
 keys piped into a plain `vim`, a remote command `ssh` hands its server (a bare
-`{}` there included), a shell or wrapper the policy does not know by name (`unshare`,
-`nsenter` or `script` opening `$SHELL` with no shell named), the text `. FILE` or `source
+`{}` there included), a wrapper the policy does not know by name, the text `. FILE` or `source
 FILE` runs (judged as the command itself, unlike `sh FILE`), how nushell, elvish and xonsh
 name a program to run (`^rm`, `e:rm`, `![rm]`, read as POSIX words), a program named in
 another case on a case-insensitive file
@@ -854,22 +926,26 @@ command.
 - A wrapper not in the table is judged as the command itself. Only `deny` and `ask` rules
   look past it.
 - A program that writes to a path in its own arguments and is not one of the writers read
-  since 1.3.2 (`curl -o`, `wget -O`, `sort -o`, `perl -i`, `patch`) is judged by its
-  rules, not by `redirect_deny`: deny those programs if where they write matters. Of the
-  writers it reads, the paths an archive's members or a copied directory's contents take
-  inside the destination are not read, nor the name a source takes there when a value
-  from outside the line decides it. Nor are: a glob that matches a file the agent planted
-  with an option's name (`touch ./-t.git` then `cp * x`); a writer behind a wrapper the
-  policy does not know; a destination named like a backup of its source that is already a
-  directory (`cp -r evil/.git .git.bak` where `.git.bak` exists writes
-  `.git.bak/.git`); what earlier calls left in place; a
-  socket ssh opens (`-S`, `ControlPath`); a `$` word of `ssh`; and, as 1.2.0 says, a deny
-  rule against a program word the shell makes (`{rm,-rf} /tmp/x`, zsh's `=rm`).
+  since 1.3.2 and 1.3.3 is judged by its rules, not by `redirect_deny`: deny those
+  programs if where they write matters. Of the writers it reads, the paths an archive's
+  members or a copied directory's contents take inside the destination are not read, nor
+  the name a source takes there when a value from outside the line decides it. Nor are:
+  a `$` path of ssh-keygen (`ssh-keygen -f "$K"`), one of openssl other than `$HOME` or
+  `$PWD`, and bare `ssh-keygen -A`, which the quantum check reads instead; an option-named
+  glob in the words of a program that is neither a writer nor one whose options run a command
+  (`rm *`), or of scp, ssh, ssh-keygen, dd and find (curl's glob after `--` is held, as
+  the policy keeps no table of curl's options: write `./*`); a `ControlMaster` that an ssh config
+  file sets (only one on the line makes `ControlPath` a write); a file list (`tar -T`,
+  `rsync --files-from`); what earlier calls left in place, links included, and a
+  `.valgrindrc` or a firejail profile in `~/.config/firejail` among them (firejail's
+  `--profile=:NAME` is looked up there too); a `$` word of
+  `ssh`; and, as 1.2.0 says, a deny rule against a program word the shell makes
+  (`{rm,-rf} /tmp/x`, zsh's `=rm`).
 - A relative target is read as written and under each directory the line changes to, and
   held under one it cannot follow (`cd "$D"`), but not under the shell's own: a climb of
   one or two levels (`> ../../etc/passwd` from `/app`) is judged as written, and a
-  symbolic link is not followed (`ln -s .git/hooks h && cp evil h/pre-commit`,
-  `> link-to-a-device`). `redirect_allow` is case-sensitive. The system paths are Linux's;
+  link the line did not make is not followed (`> link-to-a-device`, a link an earlier
+  call made). `redirect_allow` is case-sensitive. The system paths are Linux's;
   macOS's `/private/etc`, `/private/var` and `/private/tmp` are read as `/etc`, `/var` and
   `/tmp`.
 - With `default="allow"`, a command no rule names is allowed: `find / -delete` included.
