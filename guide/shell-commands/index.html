@@ -7621,7 +7621,7 @@ since <code>env</code> is harmless on its own.</p>
 </tr>
 <tr>
 <td>denied by where it writes</td>
-<td>a redirection to a device or system path (<code>cat /dev/zero &gt; /dev/sda</code>, <code>ls &gt; /etc/cron.d/x</code>) or to a file git or a coding agent runs from (<code>git diff --output=.git/hooks/pre-commit</code>), the <code>redirect_deny</code> default (below)</td>
+<td>a redirection to a device or system path (<code>cat /dev/zero &gt; /dev/sda</code>, <code>ls &gt; /etc/cron.d/x</code>) or to a file git or a coding agent runs from (<code>git diff --output=.git/hooks/pre-commit</code>), or a file a writer such as <code>cp</code>, <code>tee</code> or <code>dd of=</code> names (1.3.2), the <code>redirect_deny</code> default (below)</td>
 </tr>
 <tr>
 <td>denied by what it reads</td>
@@ -7805,7 +7805,77 @@ directory: <code>.git/hooks/*</code>, <code>.git/config</code> (<code>core.hooks
 agent-config list (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>,
 <code>~/.gitconfig</code>). Until then <code>allow=("git *",)</code> admitted
 <code>git diff --output=.git/hooks/pre-commit main</code> and <code>git format-patch -o .git/hooks HEAD~1</code>,
-and with <code>echo</code> allowed, <code>echo x &gt; .mcp.json</code> was written.
+and with <code>echo</code> allowed, <code>echo x &gt; .mcp.json</code> was written.</p>
+<p>Since 1.3.2 the policy reads where a program writes in its own arguments, as it reads a
+redirection: the destination of <code>cp</code>, <code>mv</code>, <code>install</code>, <code>ln</code>, <code>link</code>, <code>ditto</code>, <code>rsync</code> and
+<code>scp</code> (or their <code>-t</code> directory), every file <code>tee</code> names, <code>dd of=</code>, the files <code>sed -i</code>
+edits, the directory <code>tar -C</code>, <code>unzip -d</code> and <code>7z -o</code> extract into, the archive <code>tar -c</code>
+or <code>7z a</code> writes, and the second files some options write: a backup (<code>cp -b -S SUFFIX</code>,
+<code>install -B</code>, <code>rsync --suffix</code>, <code>sed -i SUFFIX</code>), <code>install -M</code>, rsync's <code>--log-file</code> and
+batch files, and the file <code>mv --exchange</code> swaps. Each is read under GNU's and BSD's option
+readings, and under GNU's with <code>POSIXLY_CORRECT</code> set; an option no reading knows makes
+every word a possible destination. The program <code>install --strip-program</code> or BSD
+install's <code>STRIPBIN</code> names is judged by its own rules, as <code>PAGER=</code> is. Until then
+<code>allow=("cp *",)</code> admitted <code>cp evil.cfg sub/.git/config</code>, though
+<code>&gt; sub/.git/config</code> was denied. Agentica's CVE-2026-154724 is this class: a sandboxed
+agent plants a nested repository whose <code>core.fsmonitor</code> names a command, and the host's
+next <code>git status</code> runs it. A destination is read as a file, and also as a directory when
+the command may fill it with names the line does not show: <code>mv</code>, <code>ln</code> and <code>ditto</code>, a
+recursive or archive copy (<code>cp -r</code>, <code>rsync -a</code>) and an extraction (<code>tar -C</code>, <code>unzip -d</code>).
+So <code>mv payload sub/.git</code>, <code>cp -r payload ~/</code> and <code>tar -xf p.tar -C ~/.ssh</code> are refused
+too, while a plain copy of named files is read by the names it gives
+(<code>cp settings.json .vscode/</code> writes <code>.vscode/settings.json</code> and is allowed; a glob or
+<code>find</code>'s <code>{}</code> with no name test among the sources reads it as a directory again, so
+<code>cp *.json .vscode/</code> is refused), and a destination named as a backup of its source is
+read as that file (<code>cp ~/.bashrc ~/.bashrc.bak</code>). <code>install -m 755 tool /usr/local/bin/tool</code> needs
+<code>redirect_allow</code>, as <code>&gt; /usr/local/bin/tool</code> did. <code>redirect_deny</code> also holds a <code>.git</code> file (its <code>gitdir:</code>
+line sends git to another directory), a submodule's config and hooks under
+<code>.git/modules/</code>, each <code>config.worktree</code> and <code>commondir</code> (which sends git to another
+common directory), and the system <code>gitconfig</code> of a Homebrew, Linuxbrew, MacPorts or conda
+git.</p>
+<p>A copier's destination is also read with each source's name in it (<code>cp -r evil/.git sub/</code>
+writes <code>sub/.git</code>), a glob or brace in that name as the names it can match
+(<code>cp -r evil/.gi? sub/</code>; a name that starts with a wildcard matches no dot file unless the
+line turns on dot globbing, and then stands only for the dot files it matches), the
+patterns of <code>find</code>'s name tests as the name <code>{}</code> stands for (<code>-name</code>, <code>-iname</code>, <code>-path</code>,
+<code>-wholename</code>, the literal end of a <code>-regex</code>, read with find's escapes, its wildcards
+matching a leading dot), and a tar renaming's text (<code>--transform</code>, bsdtar <code>-s</code>, GNU's
+<code>\L</code> and <code>\U</code> case escapes included) as part of each member's path. Only the tests in
+the action's own chain of <code>-and</code> tests count: one in another <code>-o</code> branch, after the action
+or under <code>!</code> / <code>-not</code> does not, and a group counts only when each of its branches names
+something. With no such test the destination is read as a directory, so
+<code>find . -type f -exec cp {} .claude/ +</code> is refused. <code>find</code> ends an <code>-exec</code> command at <code>;</code> or at <code>{}</code> followed by
+<code>+</code>, so a <code>+</code> anywhere else is one of its arguments (<code>-exec cp -f + .git/hooks/pre-commit
+';'</code>). A value the line gives a variable is put in, as one word and split as an unquoted
+word is (<code>X=-t.git/hooks; cp "$X" evil</code>), and a writer's word the shell decides holds the
+command, since the shell may make it an option or several words (<code>mv $X</code>, <code>tee "$LOG"</code>,
+<code>for f in *.txt; do cp "$f" backup/; done</code>: an unknown name copied into a directory may be
+<code>.git</code> there). A <code>$HOME/...</code> or <code>$PWD/...</code> word is no option, and is read as the path it
+names for the deny list (<code>cp x "$HOME/.bashrc"</code> is denied), but its target stays one the
+shell decides, as <code>&gt; "$HOME/log"</code> always was. <code>ditto</code> copies a file source into the directory it names, and <code>scp -t</code>
+writes the names its other end sends; both are read so. The words are read as the shell
+makes them: brace words expanded in order (<code>cp {-t,.git/hooks} evil</code> is
+<code>cp -t .git/hooks evil</code>), zsh's <code>=cp</code> as <code>cp</code>, and <code>~+</code> / <code>~-</code> held when the line sets
+<code>PWD</code> or <code>OLDPWD</code>; a program an array gives (<code>"${X[@]}" .git/hooks/pre-commit</code>) is held.
+Also read: BSD sed's <code>-H</code> flag before <code>-i</code>'s suffix, bsdtar's <code>-W NAME=VALUE</code> and the
+leading backslash it drops from a member's name, 7-Zip's <code>-u...!NAME</code> (the archive it
+writes as <code>NAME</code>), a local <code>rsync -M</code> (the receiver's own options), <code>TAPE</code> set before tar,
+scp and rsync to a loopback host (<code>scp evil localhost:.bashrc</code> writes <code>~/.bashrc</code>), and
+the files ssh, scp and sftp append to: ssh's <code>-E</code> log and a
+<code>-o UserKnownHostsFile=</code> file, where the line spells them (a <code>$</code> word of ssh names a host
+or a remote command far more often, so it does not hold the line). A relative
+path, a redirection's too, is read under each directory the line changes to
+(<code>cd sub/.git &amp;&amp; cp x config</code>), and held when the line changes to one it cannot follow
+(<code>cd "$D"</code>, <code>find -execdir</code>), as a read there is. A path is read as the read check reads
+it: <code>$HOME</code> and <code>/home/NAME</code> as a home, <code>/private/etc</code> as <code>/etc</code>, and a climb out of a
+home (<code>~/../../etc/x</code>) or of three levels or more (<code>../../../etc/x</code>) from <code>/</code>. A path the
+shell decides when it runs (<code>sed -i s/a/b/ *.py</code>, <code>cp x "$D"</code>, <code>unzip -:</code>, what <code>xargs</code>
+or <code>find -exec</code> hands over) is asked about when the policy can ask, with an <code>ask</code> rule or
+<code>default="ask"</code>, and denied when it cannot. Filling the root or the home directory itself
+(<code>cp -r payload ~/</code>, <code>rsync -a payload/ /</code>, <code>tar -xf p.tar -C ~</code>) is refused, since the
+denied system paths, <code>~/.ssh/*</code> and the shell start files are under them (<code>cp x ~/</code> writes
+<code>~/x</code> and is allowed), and so is <code>mv x /dev/null</code>, <code>coreutils mv</code> included, which replaces
+the device (<code>cp x /dev/null</code> writes into it and is allowed).
 <code>PAGER=cat man ls</code> needs <code>cat</code> allowed. sed, awk, man, tcpdump and vim run commands from
 their scripts or options in the same way, and are read for them:</p>
 <ul>
@@ -8037,8 +8107,10 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
 <li>A glob or brace expansion the shell performs is read as every path it can name: <code>cat
   ~/.aws/cred*</code>, <code>cat .e*</code>, <code>cat {a,.env}</code> and <code>cat /proc/*/environ</code> are denied, <code>cat
   src/*.py</code> is not. The shell's dot rule holds (<code>*.env</code> does not name <code>.env</code>) unless the
-  line may turn on dot-file globbing: a <code>GLOBIGNORE</code> it sets, or a word naming <code>dotglob</code> or
-  zsh's <code>GLOB_DOTS</code> (<code>shopt -s dotglob</code>, <code>setopt globdots</code>). A glob ending in a <code>*</code> is
+  line may turn on dot-file globbing: a <code>GLOBIGNORE</code> it sets, a word naming <code>dotglob</code> or
+  zsh's <code>GLOB_DOTS</code> (<code>shopt -s dotglob</code>, <code>setopt globdots</code>), or (1.3.2) a <code>BASHOPTS</code> it
+  sets or may set (a bash it starts reads it) and zsh's letter for <code>GLOB_DOTS</code>, <code>-4</code>, given
+  to <code>zsh</code>, <code>set</code> or <code>setopt</code>. A glob ending in a <code>*</code> is
   counted against a suffix-only entry such as <code>*.env</code> only when its own text, not the <code>*</code>,
   makes part of the suffix: <code>cat config/*.e*</code> and <code>cat config.*</code> (<code>config.env</code>) are
   denied, <code>cat docs/*</code> and <code>cat src/foo*</code> are not; <code>cat *.en[v]</code> and <code>cat *.en?</code> end in
@@ -8201,8 +8273,13 @@ stands.</p>
 under five policies, 38,000 lines an independent review generated under seven, and every
 decision the shell and install tests make, no line got a verdict less strict than before.</p>
 <p>Still not read: an argument a command expands into a program at run time (a <code>$</code> command
-word, <code>$(...)</code> aside, which is refused), what a program writes to a path in its own
-arguments, keys piped into a plain <code>vim</code>, a remote command <code>ssh</code> hands its server (a bare
+word, <code>$(...)</code> aside, which is refused), a git config at a path with no git name, which
+<code>git init --separate-git-dir</code> or an existing <code>gitdir:</code> line points to, a path a writer
+other than those above names (<code>curl -o</code>, <code>wget -O</code>, <code>sort -o</code>, <code>perl -i</code>, <code>patch</code>), the
+paths an archive's members or a copied directory's contents take inside the destination
+(a tar renaming's own text aside), a symbolic link the line makes and then writes
+through,
+keys piped into a plain <code>vim</code>, a remote command <code>ssh</code> hands its server (a bare
 <code>{}</code> there included), a shell or wrapper the policy does not know by name (<code>unshare</code>,
 <code>nsenter</code> or <code>script</code> opening <code>$SHELL</code> with no shell named), the text <code>. FILE</code> or <code>source
 FILE</code> runs (judged as the command itself, unlike <code>sh FILE</code>), how nushell, elvish and xonsh
@@ -8405,13 +8482,13 @@ algorithm, never the other arguments: <code>ssh-keygen generates a classical rsa
 </tr>
 <tr>
 <td><code>redirect_deny</code></td>
-<td><code>/dev/*</code>, <code>/etc/*</code>, <code>/boot/*</code>, <code>/sys/*</code>, <code>/proc/*</code>, <code>/bin/*</code>, <code>/sbin/*</code>, <code>/usr/*</code>, <code>/lib/*</code>, <code>/lib64/*</code>, <code>/var/spool/cron/*</code>, <code>~/.ssh/*</code> and <code>.ssh/*</code> anywhere, <code>~/.bashrc</code>, <code>~/.bash_profile</code>, <code>~/.profile</code>, <code>~/.zshrc</code>, and the places <code>SafePath</code> refuses because they start a program again (shell start files, cron, launchd, systemd, <code>authorized_keys</code>, Python startup hooks) or a coding agent, an IDE or git runs from (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>, <code>~/.gitconfig</code>, <code>.git/hooks/*</code>, <code>.git/config</code>, <code>.husky/*</code>), in any directory</td>
-<td>globs (<code>*</code> crosses <code>/</code>, matched whatever the case) of paths a redirection may not write; <code>()</code> turns the redirection check off</td>
+<td><code>/dev/*</code>, <code>/etc/*</code>, <code>/boot/*</code>, <code>/sys/*</code>, <code>/proc/*</code>, <code>/bin/*</code>, <code>/sbin/*</code>, <code>/usr/*</code>, <code>/lib/*</code>, <code>/lib64/*</code>, <code>/var/spool/cron/*</code>, <code>~/.ssh/*</code> and <code>.ssh/*</code> anywhere, <code>~/.bashrc</code>, <code>~/.bash_profile</code>, <code>~/.profile</code>, <code>~/.zshrc</code>, and the places <code>SafePath</code> refuses because they start a program again (shell start files, cron, launchd, systemd, <code>authorized_keys</code>, Python startup hooks) or a coding agent, an IDE or git runs from (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>, <code>~/.gitconfig</code>, <code>.git/hooks/*</code>, <code>.git/config</code>, <code>.husky/*</code>), and since 1.3.2 <code>.git</code>, <code>.git/commondir</code>, <code>.git/config.worktree</code>, and a submodule's or worktree's <code>config</code>, <code>hooks/*</code>, <code>commondir</code> and <code>config.worktree</code> under <code>.git/modules/</code> and <code>.git/worktrees/</code>, in any directory, and the <code>etc/gitconfig</code> of Homebrew, Linuxbrew, MacPorts and conda</td>
+<td>globs (<code>*</code> crosses <code>/</code>, matched whatever the case) of paths a redirection, or (1.3.2) a writer's argument, may not write; a writer's path is also read as a directory; <code>()</code> turns the check off</td>
 </tr>
 <tr>
 <td><code>redirect_allow</code></td>
 <td><code>/dev/null</code>, <code>/dev/stdout</code>, <code>/dev/stderr</code>, <code>/dev/tty</code>, <code>/dev/fd/*</code></td>
-<td>globs under <code>redirect_deny</code> a redirection may still write</td>
+<td>globs under <code>redirect_deny</code> a redirection or a writer may still write</td>
 </tr>
 <tr>
 <td><code>git_remotes</code></td>
@@ -8460,13 +8537,25 @@ command.</p>
   (<code>python *</code>) admits any script it runs.</li>
 <li>A wrapper not in the table is judged as the command itself. Only <code>deny</code> and <code>ask</code> rules
   look past it.</li>
-<li>A program that writes to a path in its own arguments (<code>tee</code>, <code>dd of=</code>, <code>cp</code>, <code>install</code>,
-  <code>sed -i</code>) is judged by its rules, not by <code>redirect_deny</code>: deny those programs if where
-  they write matters.</li>
-<li>A relative redirection target is not resolved against a working directory, and a
-  symbolic link is not followed: <code>&gt; ../../etc/passwd</code> and <code>&gt; link-to-a-device</code> are judged
-  as written. <code>redirect_allow</code> is case-sensitive. The system paths are Linux's: on macOS,
-  where <code>/etc</code> is <code>/private/etc</code>, add the paths you need to <code>redirect_deny</code>.</li>
+<li>A program that writes to a path in its own arguments and is not one of the writers read
+  since 1.3.2 (<code>curl -o</code>, <code>wget -O</code>, <code>sort -o</code>, <code>perl -i</code>, <code>patch</code>) is judged by its
+  rules, not by <code>redirect_deny</code>: deny those programs if where they write matters. Of the
+  writers it reads, the paths an archive's members or a copied directory's contents take
+  inside the destination are not read, nor the name a source takes there when a value
+  from outside the line decides it. Nor are: a glob that matches a file the agent planted
+  with an option's name (<code>touch ./-t.git</code> then <code>cp * x</code>); a writer behind a wrapper the
+  policy does not know; a destination named like a backup of its source that is already a
+  directory (<code>cp -r evil/.git .git.bak</code> where <code>.git.bak</code> exists writes
+  <code>.git.bak/.git</code>); what earlier calls left in place; a
+  socket ssh opens (<code>-S</code>, <code>ControlPath</code>); a <code>$</code> word of <code>ssh</code>; and, as 1.2.0 says, a deny
+  rule against a program word the shell makes (<code>{rm,-rf} /tmp/x</code>, zsh's <code>=rm</code>).</li>
+<li>A relative target is read as written and under each directory the line changes to, and
+  held under one it cannot follow (<code>cd "$D"</code>), but not under the shell's own: a climb of
+  one or two levels (<code>&gt; ../../etc/passwd</code> from <code>/app</code>) is judged as written, and a
+  symbolic link is not followed (<code>ln -s .git/hooks h &amp;&amp; cp evil h/pre-commit</code>,
+  <code>&gt; link-to-a-device</code>). <code>redirect_allow</code> is case-sensitive. The system paths are Linux's;
+  macOS's <code>/private/etc</code>, <code>/private/var</code> and <code>/private/tmp</code> are read as <code>/etc</code>, <code>/var</code> and
+  <code>/tmp</code>.</li>
 <li>With <code>default="allow"</code>, a command no rule names is allowed: <code>find / -delete</code> included.
   Add <code>find -delete</code> to <code>deny</code> in a deny-list policy.</li>
 <li>What a program reads without naming it: <code>gh auth token</code>, <code>aws configure
