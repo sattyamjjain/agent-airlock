@@ -11,6 +11,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.2] - 2026-12-18
+
+A patch release: shell rules read where a writer such as `cp`, `tee` or `dd` writes, as they
+read a redirection. The change only adds refusals: a differential against 1.3.1 found no
+verdict lowered. Some ordinary lines are now asked about or denied; Changed lists them.
+
+### Fixed
+
+- `ShellCommandPolicy` checks where `cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `tee`,
+  `dd of=`, `sed -i`, `tar -C`, `unzip -d` and `7z -o` write against `redirect_deny`
+  and `redirect_allow`, as it checks a redirection, reading each destination as a file,
+  and as a directory when the command may fill it. 1.3.1 judged them by their rules only,
+  so `allow=("cp *", "tee *")` admitted `cp evil.cfg sub/.git/config` and `tee ~/.bashrc`.
+  Agentica's CVE-2026-154724 is the class. `install` into `/usr/local/bin` now needs
+  `redirect_allow`, as a redirection there did.
+- `redirect_deny` also holds a `.git` file, `.git/modules/*/config`,
+  `.git/modules/*/hooks/*` and `.git/config.worktree`.
+- The reviews of this change added more of the same: backups and other files an option
+  names (`cp -S`, `install -B`, `rsync --suffix`, `--write-batch`), GNU, BSD and
+  `POSIXLY_CORRECT` option readings, tar's archive and renamings, `link`, `ditto`,
+  `coreutils cp` and zsh's `=cp`, brace words, a source's name inside its destination and
+  find's name tests as `{}`, scp and rsync to a loopback host, ssh's `-E` and
+  `UserKnownHostsFile`, `commondir`, a worktree's or submodule's `config.worktree`, and
+  the system `gitconfig` of a Homebrew, MacPorts or conda git. The shell guide lists them
+  all.
+
+### Changed
+
+- Stricter under an allow rule for the writer or `default="allow"` (with the preset's
+  `default="ask"` and no such rule, these lines were asked about already): a writer's path
+  given through a variable (`tee "$LOG"`, `mv "$tmp" "$out"`,
+  `for f in *.txt; do cp "$f" backup/; done`) or a glob (`sed -i s/a/b/ *.py`), and a
+  relative write after `cd "$D"`, are asked about when the policy can ask, else denied, as
+  `> "$LOG"` already was. Filling `/` or `~` itself (`cp -r payload ~/`), `mv x /dev/null`
+  and a glob copied into a guarded directory (`cp *.json .vscode/`) are denied.
+
+### Documentation
+
+- The shell guide describes the writers' destinations and the git metadata it guards.
+
 ## [1.3.1] - 2026-12-17
 
 A patch release: shell rules that follow the program an option starts, and refuse prompt
