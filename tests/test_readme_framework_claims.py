@@ -63,6 +63,57 @@ _ADAPTER_SHIPPED_MODULES: tuple[tuple[str, str], ...] = (
 )
 
 
+# The one source for every framework count and list (W1 of the Q1 2027 programme): each
+# framework the package has an adapter for, the name every outward surface must use for
+# it, and its modules. The README's "Adapter-shipped (N) modules for M frameworks" and
+# Performance row, the Complete Examples table, the skill and the marketplace listing are
+# all checked against it (TestOneFrameworkSource), so a new adapter that moves one count
+# and not the others fails.
+_FRAMEWORKS: dict[str, tuple[str, ...]] = {
+    "LangChain": ("integrations/langchain.py",),
+    "LangGraph": ("integrations/langgraph.py", "integrations/langgraph_toolnode_compat.py"),
+    "OpenAI Agents": ("integrations/openai_guardrails.py", "integrations/openai_agents.py"),
+    "Anthropic": ("integrations/anthropic.py",),
+    "Claude Agent SDK": ("integrations/anthropic_claude_agent_sdk.py",),
+    "smolagents": ("integrations/smolagents_wrapper.py",),
+    "Gemini 3": ("integrations/gemini3_tool_shape_adapter.py",),
+    "GPT-5.5": ("integrations/gpt5_5_tool_shape_adapter.py",),
+    "PydanticAI": ("integrations/pydantic_ai.py", "integrations/pydantic_ai_approvals.py"),
+    "CrewAI": ("integrations/crewai.py",),
+    "Google ADK": ("integrations/google_adk.py", "integrations/google_adk_plugin.py"),
+    "Strands": ("integrations/strands_agents.py",),
+    "Agent Framework": ("integrations/microsoft_agent_framework.py",),
+    "Haystack": ("integrations/haystack.py",),
+    "Semantic Kernel": ("integrations/semantic_kernel.py",),
+    "Agno": ("integrations/agno.py",),
+    "DSPy": ("integrations/dspy.py",),
+    "LlamaIndex": ("integrations/llamaindex.py",),
+    "FastMCP": ("mcp/__init__.py",),
+}
+
+# Every other module in integrations/ and why it is no framework adapter: a module added
+# there is either a framework's (above) or listed here, so none goes uncounted.
+_NOT_FRAMEWORK_ADAPTERS: dict[str, str] = {
+    "__init__.py": "package",
+    "_agents_sdk.py": "resolves the OpenAI Agents SDK for its two adapters",
+    "_claude_sdk_tools.py": "helper of the Claude Agent SDK adapter",
+    "_engine_hooks.py": "shared by the hook and middleware adapters",
+    "_tool_proxy.py": "shared by the tool-walking adapters",
+    "agent_commerce_caps.py": "spend caps, a policy helper",
+    "cisco_ide_scanner_bridge.py": "a scanner bridge",
+    "claude_auto_memory.py": "a memory read/write guard",
+    "claude_managed_agents.py": "a user-invoked approval gate that wraps no tool",
+    "claude_task_budget.py": "a task-budget helper",
+    "cloudflare_mesh_probe.py": "a deployment probe",
+    "lc_040_fixture_migration.py": "a LangChain fixture migration helper",
+    "litellm_guardrail.py": "a gateway plug-in (the doors), not an agent framework",
+    "log_redaction.py": "a logging filter",
+    "managed_agents_outcomes_guard.py": "a rubric guard",
+    "model_armor.py": "a user-invoked scanner that wraps no tool",
+    "model_tier.py": "model-tier classification",
+}
+
+
 # Frameworks whose only integration path is `examples/<name>_integration.py`.
 # AutoGen left in 0.15.0: Microsoft moved it to maintenance in favour of Agent Framework,
 # which has an adapter (integrations/microsoft_agent_framework.py).
@@ -152,3 +203,57 @@ class TestReadmeFrameworkClaims:
         assert "Framework integrations** | 10 |" not in text, (
             "README still carries the stale '10' framework-integrations claim"
         )
+
+
+class TestOneFrameworkSource:
+    """Every framework count and list on an outward surface comes from ``_FRAMEWORKS``."""
+
+    def test_the_table_and_the_module_list_agree(self) -> None:
+        listed = {module for modules in _FRAMEWORKS.values() for module in modules}
+        shipped = {module for module, _ in _ADAPTER_SHIPPED_MODULES}
+        assert listed == shipped, listed ^ shipped
+
+    def test_every_integrations_module_is_counted_or_excused(self) -> None:
+        on_disk = {p.name for p in (_REPO / "src" / "agent_airlock" / "integrations").glob("*.py")}
+        counted = {
+            Path(module).name
+            for modules in _FRAMEWORKS.values()
+            for module in modules
+            if module.startswith("integrations/")
+        }
+        excused = set(_NOT_FRAMEWORK_ADAPTERS)
+        assert not counted & excused, counted & excused
+        assert on_disk == counted | excused, (
+            f"uncounted: {sorted(on_disk - counted - excused)}; "
+            f"gone: {sorted((counted | excused) - on_disk)}"
+        )
+
+    def test_the_readme_counts(self) -> None:
+        text = _readme_text()
+        modules = sum(len(m) for m in _FRAMEWORKS.values())
+        assert f"**Adapter-shipped ({modules})** modules for {len(_FRAMEWORKS)} frameworks" in text
+        assert f"| **Framework integrations** | {len(_FRAMEWORKS)} |" in text
+
+    def test_the_readme_examples_table_has_a_row_for_each(self) -> None:
+        text = _readme_text()
+        start = text.index("| Framework | Path | Surface |")
+        rows = [
+            line.split("|")[1].strip()
+            for line in text[start:].split("\n\n", 1)[0].splitlines()[2:]
+            if line.startswith("|")
+        ]
+        assert len(rows) == len(_FRAMEWORKS), rows
+        for name in _FRAMEWORKS:
+            assert any(name.split()[0] in row for row in rows), f"no examples row for {name}"
+
+    @pytest.mark.parametrize(
+        "surface",
+        [
+            "plugins/agent-airlock/skills/airlock/SKILL.md",
+            "docs/distribution/listing.json",
+        ],
+    )
+    def test_each_surface_names_every_framework(self, surface: str) -> None:
+        text = " ".join((_REPO / surface).read_text(encoding="utf-8").split())
+        missing = [name for name in _FRAMEWORKS if name not in text]
+        assert not missing, f"{surface} does not name {missing}"

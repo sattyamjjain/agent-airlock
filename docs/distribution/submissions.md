@@ -12,6 +12,11 @@ correction already landed on `scadastrangelove/awesome-ai-security-tools` (on #1
 through issue #238, opened by the maintainer and closed), and the repository has gated its
 own copy since 0.10.29 (`test_self_description_makes_no_unqualified_deny_by_default_claim`).
 
+Since 0.20.0 (2026-12-12) `default_deny` is on by default, so a `SecurityPolicy` with an
+empty allowlist refuses every tool. The comments below, posted on 2026-12-09, describe the
+release they were written against. The correction still holds for the library as a whole:
+`@Airlock()` with no policy checks no tool name.
+
 | List | Where | State | Action |
 | --- | --- | --- | --- |
 | `corca-ai/awesome-llm-security` | `## Tools` | PR #240 open since 2026-06-22; line corrected and comment posted 2026-12-09 | Wait for review |
