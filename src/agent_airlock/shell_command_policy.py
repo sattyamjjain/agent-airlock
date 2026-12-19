@@ -2590,7 +2590,9 @@ _GIT_SYSTEM_CONFIGS = (
 #: the case (``*`` crosses ``/``) against the target after ``posixpath.normpath``. Until
 #: 0.10.36 the persistence group was five names under ``~``: ``~/.zprofile`` and
 #: ``/root/.bashrc`` were written. Until 0.10.41 the agent-config group was missing, so
-#: ``git diff --output=.git/hooks/pre-commit`` and ``> .mcp.json`` were written.
+#: ``git diff --output=.git/hooks/pre-commit`` and ``> .mcp.json`` were written. Since
+#: 1.3.5 the agent-config group holds the other door hosts' hook, plugin and MCP files too
+#: (``tee .codex/hooks.json`` was written), and a removal is checked against this list.
 _DEFAULT_REDIRECT_DENY: tuple[str, ...] = tuple(
     dict.fromkeys(
         (
@@ -2679,7 +2681,12 @@ class _Write:
     does not give (``find -execdir``), so a relative target is held. ``directory``: a
     writer's path is also read as a directory it may fill (``_Destination.directory``).
     ``late`` (1.3.3): a 1.3.3 writer's path, judged after the checks 1.3.2 made
-    (``_Destination.late``)."""
+    (``_Destination.late``). ``quiet`` (1.3.5): a removed path, read against
+    ``redirect_deny`` in each form the line gives it but never held (``_Destination.quiet``);
+    ``anywhere`` (1.3.5): a name pattern find gives a path it hands a remover
+    (``_Destination.anywhere``). ``added`` (1.3.5): a write of find's own actions
+    (``-delete``, ``-fprint`` ...), which 1.3.4 did not read: judged after the others, as a
+    removal is, so it spends none of the link budget they were read with."""
 
     operator: str
     target: str
@@ -2692,6 +2699,9 @@ class _Write:
     base: str = ""
     directory: bool = True
     late: bool = False
+    quiet: bool = False
+    anywhere: bool = False
+    added: bool = False
 
 
 def _undecided(target: str) -> bool:
@@ -2730,6 +2740,45 @@ def _glob_cuts(deny: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
     return tuple(cuts)
 
 
+def _plain_directory(glob: str) -> str | None:
+    """The plain name of a directory ``glob`` holds whole at any depth (1.3.5):
+    ``authorized_keys`` for ``authorized_keys/*`` and ``*/authorized_keys/*`` (sshd's
+    ``/etc/ssh/authorized_keys/%u`` layout), case-folded; None for any other glob, a dot
+    directory's or one a fixed path leads to included."""
+    parts = glob.split("/")
+    if parts[0] == "*":
+        parts = parts[1:]
+    if len(parts) != 2 or parts[1] != "*":
+        return None
+    name = parts[0]
+    if not name or name[0] in (".", "~") or _EXPANDING & set(name):
+        return None
+    return name.casefold()
+
+
+@functools.lru_cache(maxsize=64)
+def _plain_directory_globs(deny: tuple[str, ...]) -> frozenset[str]:
+    """The globs of ``deny`` that hold a plain-named directory whole (1.3.5)."""
+    return frozenset(glob for glob in deny if _plain_directory(glob) is not None)
+
+
+def _swept_past(path: str, glob: str) -> bool:
+    """Whether the removed shell glob ``path`` (case-folded) reaches the directory ``glob``
+    holds whole at any depth (:func:`_plain_directory`) only through a part that starts with
+    a wildcard (1.3.5). Such a part sweeps the directories there, as a wildcard-led name
+    sweeps files (:meth:`ShellCommandPolicy._glob_written`): ``rm -f */*.o`` and ``rm -rf
+    packages/*/node_modules`` are not read as reaching an ``authorized_keys/`` directory,
+    while ``rm -f */authorized_keys/x`` and ``rm -f authorized_k*/x`` are."""
+    name = _plain_directory(glob)
+    if name is None:
+        return False
+    return not any(
+        part[:1] not in ("*", "?", "[") and _globs_meet(part, name)
+        for part in path.split("/")
+        if part
+    )
+
+
 def _admits_directory(directory: str, allow: tuple[str, ...]) -> bool:
     """Whether a ``redirect_allow`` glob admits every path beneath ``directory``: it ends in
     ``*`` (which crosses ``/``) and matches ``directory/`` itself (``.claude/*`` admits
@@ -2748,10 +2797,20 @@ def _directory_glob(target: str, deny: tuple[str, ...], allow: tuple[str, ...]) 
     ``tar -C ~/.ssh`` meets ``~/.ssh/*``; ``target`` is normalized
     (:func:`_normalized_target`)."""
     forms = _write_forms(target)
+    if not any(_cuts_pattern(deny).match(form) for form in forms):
+        return None  # (1.3.5) one compiled match per form: a removal reads every operand
     for cut, _rest, glob in _glob_cuts(deny):
         if any(fnmatch.fnmatchcase(form, cut) for form in forms):
             return None if _admits_directory(target, allow) else glob
     return None
+
+
+@functools.lru_cache(maxsize=16)
+def _cuts_pattern(deny: tuple[str, ...]) -> re.Pattern[str]:
+    """Every cut of ``deny`` (:func:`_glob_cuts`) as one pattern, as :func:`fnmatch.fnmatchcase`
+    reads each, so a target that meets none is passed over in one match (1.3.5)."""
+    cuts = dict.fromkeys(cut for cut, _rest, _glob in _glob_cuts(deny))
+    return re.compile("|".join(f"(?:{fnmatch.translate(cut)})" for cut in cuts) or "(?!)")
 
 
 def _write_forms(target: str) -> tuple[str, ...]:
@@ -2829,6 +2888,7 @@ class _WritePlaces:
         self._links: list[_Link] | None = None
         self._link_index: _LinkIndex | None = None
         self.link_paths_left = _MAX_LINK_PATHS
+        self.names: dict[str, str | None] = {}  # (1.3.5) find's names, each read once
         self.dots = _dot_globbing(walk)
         self.firejail = _reads_firejail_profiles(walk)
         self.valgrind = any(argv and _tool_name(argv[0]) == "valgrind" for argv in walk.everything)
@@ -2877,7 +2937,18 @@ class _WritePlaces:
         return self._link_index
 
 
-def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool, bool]:
+def _judged_once(writes: list[_Write]) -> list[_Write]:
+    """``writes`` in the order :meth:`ShellCommandPolicy._redirect` judges them (1.3.5): the
+    writes 1.3.4 read first, in their order, then each removal and each write of find's own
+    actions (``_Write.added``) once: ``find . -name a -exec rm {} + -name b -exec rm {} +``
+    gives each ``rm`` both names, and reading them again for each was quadratic in the
+    line."""
+    first = [write for write in writes if not (write.quiet or write.added)]
+    last = dict.fromkeys(write for write in writes if write.quiet or write.added)
+    return [*first, *last]
+
+
+def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool, bool, bool]:
     """The texts a write target may have once the shell has run (1.3.2), and whether the
     shell still decides it: each value the line gives put in (:func:`_with_values`), each
     brace expansion made, a glob kept as a pattern. A source's name inside a destination
@@ -2887,10 +2958,17 @@ def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool, bool]:
     ``cp x $HOME/.bashrc``, ``$HOME`` read as a home). Since 1.3.3 a ``~`` form whose
     variable the line sets is read the same way, and the third value says to hold it once
     its texts are read (its ``~`` reading stays, so nothing a home reading refused is
-    held instead)."""
+    held instead). A removed path (``quiet``, 1.3.5) is also read with each value the
+    shell decides as a plain name (:data:`_UNDECIDED_VALUE`), so what the line spells
+    around it still counts: ``rm ".github/hooks/$f"`` and ``rm "$D/.codex/hooks.json"``
+    meet their globs whatever ``$f`` and ``$D`` are, while ``rm "$f"`` meets none; and with
+    each such value empty, as an unset one is (``rm ".codex/hooks.json$x"``), but where
+    that leaves no path or makes an absolute one of a relative word (``rm -rf "$d"/*``
+    stays as rm's rules read it). The fourth value says a removed word has brace forms
+    that were not all read (:func:`_brace_glob` gives none): its write is then held."""
     target = write.target
     if _INPUT_TARGET in target:
-        return [], True, False
+        return [], True, False, False
     texts = [target]
     unknown = not write.joined and _undecided(target)
     if "$" in target:
@@ -2900,6 +2978,15 @@ def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool, bool]:
         homed = _HOME_VARIABLE.sub("~", target, count=1)
         if "$" not in homed:
             texts.append(homed)  # `$HOME/.bashrc`, as the read check reads it
+        if write.quiet:
+            undecided = [text for text in (*(given or ()), target, homed) if "$" in text]
+            texts += [_UNDECIDED_VALUE.sub("x", text) for text in undecided]
+            texts += [
+                empty
+                for text in undecided
+                if (empty := _UNDECIDED_VALUE.sub("", text)).strip("/")
+                and (text.startswith("/") or not empty.startswith("/"))
+            ]
     tilde = _TILDE.match(target)
     name = _TILDE_VARIABLES[tilde.group(1)] if tilde is not None else ""
     hold = False
@@ -2910,13 +2997,66 @@ def _write_texts(write: _Write, walk: _Walk) -> tuple[list[str], bool, bool]:
         texts += [text for text in given or () if "$" not in text]
         hold = given is None or not walk.sure_of(name, write.at)
     made: list[str] = []
+    lost = False  # (1.3.5) a removed word's brace forms not all read
     for text in texts:
         expansions = _brace_expansions(text) if "{" in text else [text]
         if expansions is None:
             unknown = True
+            globbed = _brace_glob(text) if write.quiet else None
+            if globbed is not None:  # (1.3.5) `rm -f log{1..100}.txt`: as `log*.txt`
+                made.append(globbed)
+            else:
+                lost = lost or write.quiet  # `find {.codex,x{1..300}} -delete`
         else:
             made += expansions
-    return list(dict.fromkeys(made)), unknown, hold
+    return list(dict.fromkeys(made)), unknown, hold, lost
+
+
+def _brace_glob(word: str) -> str | None:
+    """``word`` with each brace group bash expands read as ``*`` (1.3.5), for a removed path
+    with more forms than the walk makes (:data:`_MAX_EXPANSIONS`): None when an alternative
+    could name a dot file or reach another directory (it starts with ``.``, or holds ``/``,
+    ``$`` or another group), which ``*`` would not stand for, and when an empty one starts a
+    part of the path and is followed by a ``.``, a ``/``, another group or nothing:
+    ``{,x}.codex`` makes ``.codex``, which ``*.codex`` does not stand for, and ``a/{,x}/b``
+    makes ``a//b``, which ``a/*/b`` does not (``.git/{,x}config`` is read as
+    ``.git/*config``)."""
+    while (found := _first_brace(word)) is not None:
+        start, end, alternatives = found
+        if any(
+            alternative.startswith(".") or set(alternative) & {"/", "$", "{", "}"}
+            for alternative in alternatives
+        ):
+            return None
+        if (
+            "" in alternatives
+            and (start == 0 or word[start - 1] == "/")
+            and word[end + 1 : end + 2] in ("", ".", "/", "{")
+        ):
+            return None
+        word = word[:start] + "*" + word[end + 1 :]
+    return word
+
+
+def _brace_removals_read(
+    commands: list[list[str]], argv: list[str], globbed: AbstractSet[str]
+) -> bool:
+    """Whether a command whose brace words make more forms than the walk reads needs no
+    hold (1.3.5): its only writers are removers, which read each such word as a glob
+    (:func:`_brace_glob`, ``rm -f frame_{001..120}.png``), and every such word reads so."""
+    writers = {
+        _writer_name(part[0])
+        for command in commands
+        for part in _coreutils_argvs(command)
+        if part and _writer_name(part[0]) in _WRITERS
+    }
+    if not writers or not writers <= _REMOVERS or "{" in argv[0]:
+        return False
+    return all(
+        _brace_glob(word) is not None
+        for word in argv[1:]
+        if word in globbed and "{" in word and _brace_expansions(word) is None
+    )
 
 
 def _write_paths(target: str) -> list[str]:
@@ -7730,11 +7870,26 @@ _SECRET_FILE_PATTERNS = (
     *("*.keychain", "*.keychain-db", "/etc/shadow", "/proc/*/environ"),
 )
 #: The ``AGENT_CONFIG_DENY_PATTERNS`` files that hold secrets: an MCP server's launch
-#: command carries its environment, tokens included. Hooks, tasks and git settings are not
-#: secrets and stay readable.
+#: command carries its environment, tokens included. Since 1.3.5 also the files Codex,
+#: Gemini CLI, OpenCode, Kilo Code, Kiro, Droid, Copilot CLI, Amp, Junie, Warp, Cline, goose
+#: and Zed keep theirs in, where
+#: the name sits under a dot-led directory: a project's own ``opencode.json`` or
+#: ``kilo.json`` stays readable, since ``cat *`` would meet it. Hooks, plugins, tasks and
+#: git settings are not secrets and stay readable.
 _SECRET_AGENT_CONFIG = (
     *(".mcp.json", ".claude.json", ".claude/settings.json", ".claude/settings.local.json"),
     *(".cursor/mcp.json", ".vscode/mcp.json"),
+    *(".codex/config.toml", ".gemini/settings.json", ".junie/mcp/mcp.json", ".warp/.mcp.json"),
+    *(".cline/data/settings/cline_mcp_settings.json", ".config/goose/config.yaml"),
+    *(".config/zed/settings.json", ".zed/settings.json"),
+    *(".opencode/opencode.json", ".opencode/opencode.jsonc", ".config/opencode/opencode.json"),
+    *(".config/opencode/opencode.jsonc", ".kilo/kilo.json", ".kilo/kilo.jsonc"),
+    *(".kilo/opencode.jsonc", ".config/kilo/kilo.json", ".config/kilo/kilo.jsonc"),
+    *(".config/kilo/opencode.jsonc", ".config/kilo/config.json"),
+    # (Copilot CLI's project file, .github/mcp.json, is committed without credentials, as
+    # its docs ask, and `rg foo .github` would meet it: held from writes only)
+    *(".kiro/settings/mcp.json", ".factory/mcp.json", ".copilot/mcp-config.json"),
+    *(".amp/settings.json", ".config/amp/settings.json"),
 )
 _DEFAULT_READ_DENY: tuple[str, ...] = tuple(
     dict.fromkeys(
@@ -7823,6 +7978,9 @@ _DEFAULTING = re.compile(r":?[-=+?]")
 _MAX_VALUE_DEPTH = 3
 #: A ``$NAME`` or ``${NAME}`` in a word.
 _VARIABLE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+#: (1.3.5) A ``$`` expansion in a removed path: a name, braced text, a substitution or a
+#: special parameter, each read as the plain name ``x`` (:func:`_write_texts`).
+_UNDECIDED_VALUE = re.compile(r"\$(?:\{[^}]*\}|\([^)]*\)\)?|[A-Za-z_]\w*|[0-9@*#?$!-])")
 #: The variable each tilde form reads: ``~`` HOME, ``~+`` PWD, ``~-`` OLDPWD.
 _TILDE = re.compile(r"^~([+-]?)(?=/|$)")
 _TILDE_VARIABLES = {"": "HOME", "+": "PWD", "-": "OLDPWD"}
@@ -8247,7 +8405,11 @@ class _Destination(NamedTuple):
     ``late`` (1.3.3): a path of a program 1.3.2 did not read (:data:`_DESTINATIONS_ONLY`),
     judged after every check 1.3.2 made (:meth:`ShellCommandPolicy._judge`), so a line one
     of them refuses keeps that reason (``curl -s $X`` its URL check); a refusal it brings
-    is a deny all the same."""
+    is a deny all the same. ``quiet`` (1.3.5): a path a remover (:data:`_REMOVERS`) removes,
+    read in each form the line gives it and never held: an undecided one stays as it was
+    (``rm -f "$tmp"``), since removing a file the list does not name writes nothing.
+    ``anywhere`` (1.3.5): ``target`` is a name pattern of find's, the last part of a path
+    at any depth below where find starts (:meth:`ShellCommandPolicy._name_written`)."""
 
     option: str
     target: str
@@ -8256,6 +8418,8 @@ class _Destination(NamedTuple):
     base: str = ""
     directory: bool = True
     late: bool = False
+    quiet: bool = False
+    anywhere: bool = False
 
 
 @dataclass(frozen=True)
@@ -9506,6 +9670,22 @@ def _copier_writes(program: str, args: list[str], *, posix: bool = False) -> lis
         ]
         writes += [_Destination(program, target, directory=filling) for target in targets]
         writes += joined
+        if program in ("mv", "gmv") or (synced and "remove-source-files" in reading.flags):
+            # (1.3.5) a source it moves away is removed, read as a remover's path is:
+            # `mv .codex/hooks.json /tmp/x`, and never held (`mv src/*.py lib/`); a source
+            # on a loopback host is a local path (`localhost:.codex/hooks.json`). Judged in
+            # the late pass, so a refused read of the source keeps that reason.
+            moved = [
+                _loopback_path(source)
+                if remote and (_remote_operand(source) or _BRACKETED_HOST.match(source))
+                else source
+                for source in sources
+            ]
+            writes += [
+                _Destination(program, source, quiet=True, late=True)
+                for source in moved
+                if source and source != _INPUT_TARGET
+            ]
         written = [*targets, *(write.target for write in joined)]
         writes += _side_writes(program, reading, targets, written, sources)
         if program == "scp" and "-t" in reading.flags:
@@ -9559,6 +9739,10 @@ def _backup_of(target: str, name: str) -> bool:
 
 #: Host names and addresses that are this machine (1.3.2): scp and rsync to them write here.
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain", "ip6-localhost", "::1"})
+#: An rsync or scp operand on a bracketed IPv6 host (``[::1]:path``, ``user@[::1]:path``),
+#: which :func:`_remote_operand` reads as a local glob; read as remote only for a source
+#: it removes (1.3.5): a destination keeps 1.3.4's reading, an undecided target.
+_BRACKETED_HOST = re.compile(r"(?:[^@/]*@)?\[[^]/]*\]:")
 
 
 def _loopback_path(word: str) -> str:
@@ -12462,11 +12646,65 @@ _NEW_WRITERS: dict[str, Callable[[str, list[str]], list[_Destination]]] = {
     "pax": _pax_writes,
     "sysopen": _sysopen_writes,
 }
+#: (1.3.5) Programs that remove the paths their operands name, each with its readings: rm
+#: (GNU coreutils 9.12, and the BSD ``rm [-f | -i] [-dIPRrvWx]``), unlink (GNU's ``--help``
+#: and ``--version``, BSD's ``unlink [--] file``) and GNU shred, which overwrites its files
+#: and with ``-u`` / ``--remove`` removes them. A removed path is read as a write to it
+#: and to what it holds, so ``rm .codex/hooks.json`` and ``rm -r .kiro`` meet
+#: ``redirect_deny`` as ``tee .codex/hooks.json`` does; it is never held (``quiet``).
+_REMOVER_READINGS = {
+    "rm": (
+        _Getopt(
+            flags="dfiIrRv",
+            long_optional=("interactive", "preserve-root"),
+            long_flags=_words(
+                "dir force help no-preserve-root one-file-system recursive verbose version"
+            ),
+        ),
+        _Getopt(flags="dfiIPRrvWx", permute=False),
+    ),
+    "unlink": (_Getopt(long_flags=_words("help version")), _Getopt(permute=False)),
+    "shred": (
+        _Getopt(
+            values="ns",
+            flags="fuvxz",
+            long_values=_words("iterations random-source size"),
+            long_optional=("remove",),
+            long_flags=_words("exact force help verbose version zero"),
+        ),
+    ),
+}
+_REMOVERS = frozenset({*_REMOVER_READINGS, *(f"g{name}" for name in _REMOVER_READINGS)})
+
+
+def _remover_writes(program: str, args: list[str]) -> list[_Destination]:
+    """The paths a remover (:data:`_REMOVERS`) removes (1.3.5), each read as a file and as a
+    directory whose contents go with it, and never held (``quiet``): every word under a
+    reading that meets an option it does not know, else every operand but ``-`` and the
+    root, which GNU rm keeps without ``--no-preserve-root`` and BSD rm always keeps ("It is
+    an error to attempt to remove the files /, . or ..")."""
+    readings = _readings(args, _REMOVER_READINGS[program.removeprefix("g")])
+    words = [
+        word
+        for reading in readings
+        for word in (reading.operands if reading.known else reading.loose)
+        if word not in ("", "-", _INPUT_TARGET)
+        and not (reading.known and _is_root(word) and "no-preserve-root" not in reading.flags)
+    ]
+    return [_Destination(program, word, quiet=True) for word in dict.fromkeys(words)]
+
+
+def _is_root(word: str) -> bool:
+    """Whether ``word`` names ``/`` itself (``/``, ``//``, ``/./``, ``/..``)."""
+    return word.startswith("/") and not posixpath.normpath(word).lstrip("/")
+
+
+_NEW_WRITERS.update(dict.fromkeys(_REMOVERS, _remover_writes))
 _DESTINATIONS_ONLY = frozenset(_NEW_WRITERS)
 #: Writers whose ``$`` words and xargs input are not held (:func:`_writer_writes`), only the
 #: destinations they read: ssh's (1.3.2) and, since 1.3.3, ssh-keygen's and openssl's,
 #: whose words the quantum check reads (``ssh-keygen -t mldsa44-ed25519 "$X" -f k``).
-_UNHELD_WORDS = _SSH_ONLY | {"ssh-keygen", "openssl"}
+_UNHELD_WORDS = _SSH_ONLY | {"ssh-keygen", "openssl"} | _REMOVERS
 #: Writers whose ``$`` paths are not read at all (1.3.3), but openssl's ``$HOME`` /
 #: ``$PWD`` / ``$OLDPWD`` ones, read as ``~`` / ``~+`` / ``~-``; a glob or tilde form is read:
 #: the quantum tests pin ``ssh-keygen -t mldsa44-ed25519 -f "$HOME/.ssh/id"``, ``-K``, a
@@ -12922,6 +13160,7 @@ def _writer_writes(
     changed: AbstractSet[str] = frozenset(),
     split: AbstractSet[str] = frozenset(),
     values: Mapping[str, list[str]] | None = None,
+    starts: tuple[str, ...] | None = None,
 ) -> list[_Destination]:
     """The paths a writer command (:data:`_WRITERS`) writes to (:class:`_Destination`), or
     none; a multi-call ``coreutils`` is read as the program it runs
@@ -12940,7 +13179,9 @@ def _writer_writes(
     unquoted) holds the command; its reader holds the rest where it reads them. (1.3.3) An
     option list a variable gives (:data:`_OPTION_LIST_VARIABLES`) with a value the line
     shows (``values``) is read again in front of the words, as the program reads it; the
-    command stays held."""
+    command stays held. (1.3.5) A remover's xargs input is held (``ls | xargs rm``), and
+    find's ``{}`` read as where find starts (``starts``) and as each name it gives
+    (:func:`_with_marker`)."""
     writes: list[_Destination] = []
     paths_given = not {"HOME", "PWD", "*"} & changed
     for command in _coreutils_argvs(argv):
@@ -12972,10 +13213,11 @@ def _writer_writes(
             )
             or _WRITER_OPTION_VARIABLES.get(program, frozenset()) & assigned
             or any(_tilde_set(word, changed) for word in command[1:])
+            or (extended and program in _REMOVERS)
         ):
             found.append(_Destination(program, _INPUT_TARGET))
         if marker:
-            found = [each for write in found for each in _with_marker(write, marker, named)]
+            found = [each for write in found for each in _with_marker(write, marker, named, starts)]
         if program in _DECIDED_ONLY:
             # a `$` value is the quantum check's to judge; a glob or tilde form stays read,
             # and so does openssl's home or working directory written as a variable, read
@@ -13003,14 +13245,30 @@ def _tilde_form(target: str) -> str:
 
 
 def _with_marker(
-    write: _Destination, marker: str, named: tuple[str, ...] | None
+    write: _Destination,
+    marker: str,
+    named: tuple[str, ...] | None,
+    starts: tuple[str, ...] | None = None,
 ) -> list[_Destination]:
     """``write`` with find's or xargs' input put in (:func:`_writer_writes`): a source's name
     that is the input is each of find's name patterns, or, when its tests name none, the
     destination read as a directory (``find . -type f -exec cp {} out/ +`` meets only rules
-    on ``out``'s contents); any other path holding it is undecided."""
+    on ``out``'s contents); any other path holding it is undecided. (1.3.5) A path find
+    hands a remover is read as each directory find starts in and, anywhere below, as each
+    name its tests give (``find . -name hooks.json -exec rm {} +``); xargs' input, or the
+    input inside a longer word, is held."""
     if marker not in write.target:
         return [write]
+    if write.quiet:
+        if write.target != marker or starts is None:
+            return [write._replace(target=_INPUT_TARGET, quiet=False)]
+        return [
+            *(_Destination(write.option, start, quiet=True) for start in starts),
+            *(
+                _Destination(write.option, pattern, quiet=True, anywhere=True)
+                for pattern in named or ()
+            ),
+        ]
     head, _slash, name = write.target.rpartition("/")
     if write.joined and name == marker and marker not in head:
         if named is None:  # (1.3.2) a name not given: the destination, as a directory
@@ -13167,6 +13425,142 @@ def _chain_names(argv: list[str], blocks: list[tuple[int, int]]) -> dict[int, _N
         negated = False
         index += 1 + taken
     return found
+
+
+#: find's options before its start paths (1.3.5): GNU findutils 4.10's ``-H -L -P -D
+#: debugopts -Olevel --``, each a word of its own, and BSD find's getopt string
+#: ``HLPEXdsxf:`` (``-f path``, the path attached or the next word).
+_FIND_LEADING = frozenset({"-H", "-L", "-P"})
+_BSD_FIND_FLAGS = frozenset("HLPEXdsx")
+
+
+def _find_starts(argv: list[str]) -> tuple[str, ...] | None:
+    """The paths find starts in (1.3.5), under GNU's reading of its leading options and
+    BSD's (:func:`_gnu_find_starts`, :func:`_bsd_find_starts`), together: the words after
+    them up to the first word of its expression (:func:`_expression_start`); ``.`` when a
+    reading names none, as GNU find reads it. None when find reads its starts from a file
+    (``-files0-from``), or BSD's reading cannot tell."""
+    if any(word.startswith("-files0-from") for word in argv[1:]):
+        return None
+    gnu = _gnu_find_starts(argv)
+    bsd = _bsd_find_starts(argv)
+    if bsd is None:
+        return None
+    return tuple(dict.fromkeys((*gnu, *bsd)))
+
+
+def _expression_start(word: str) -> bool:
+    """Whether ``word`` starts find's expression in every reading, so no start path follows
+    it: one that starts with ``-`` but a lone ``-``, or ``(``, or ``!``. A lone ``-`` is a
+    path to GNU find and bfs, and a leading ``,`` or ``)`` to GNU and BSD find
+    (findutils' ``looks_like_expression``; macOS ``find , .codex -delete`` removes
+    ``.codex``), so those are read as starts, and so is what follows them."""
+    return (word.startswith("-") and word != "-") or word in ("(", "!")
+
+
+def _find_operands(argv: list[str], index: int) -> list[str]:
+    """The start paths from ``index`` up to find's expression."""
+    starts: list[str] = []
+    while index < len(argv) and not _expression_start(argv[index]):
+        starts.append(argv[index])
+        index += 1
+    return starts
+
+
+def _gnu_find_starts(argv: list[str]) -> list[str]:
+    """GNU find's start paths: its leading options are whole words (``-H``, ``-L``, ``-P``,
+    ``-D debugopts``, ``-Olevel``), ``--`` ends them (findutils' ``process_leading_options``),
+    and ``.`` is read when none is named."""
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        if word in _FIND_LEADING or (word.startswith("-O") and len(word) > 2):
+            index += 1
+        elif word == "-D":
+            index += 2
+        elif word == "--":
+            index += 1
+            break
+        else:
+            break
+    return _find_operands(argv, index) or ["."]
+
+
+def _bsd_find_starts(argv: list[str]) -> list[str] | None:
+    """BSD find's start paths, read with getopt (macOS ``find(1)``): flag clusters
+    (``-sx``, ``-HL``), ``-f path`` with the path attached (``-f.codex``) or the next word,
+    ``--`` ending the options; then the operands up to the expression. None for a cluster
+    holding a letter BSD find does not take, which GNU's reading covers or find refuses."""
+    starts: list[str] = []
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        if word == "--":
+            index += 1
+            break
+        if not word.startswith("-") or word == "-":
+            break
+        taken = 1
+        for position, char in enumerate(word[1:], 1):
+            if char == "f":
+                if word[position + 1 :]:
+                    starts.append(word[position + 1 :])
+                elif index + 1 < len(argv):
+                    starts.append(argv[index + 1])
+                    taken = 2
+                else:
+                    return None
+                break
+            if char not in _BSD_FIND_FLAGS:
+                # GNU's -D / -O, or the expression: BSD's getopt refuses it, or it ends
+                return starts or ["."]
+        index += taken
+    return starts + _find_operands(argv, index) or ["."]
+
+
+#: find's actions that write the file their value names (GNU findutils 4.10).
+_FIND_FILE_ACTIONS = frozenset({"-fprint", "-fprint0", "-fprintf", "-fls"})
+
+
+def _find_action_writes(argv: list[str]) -> list[_Destination]:
+    """What find's own actions write (1.3.5): the file ``-fprint`` / ``-fprint0`` /
+    ``-fprintf`` / ``-fls`` names, and each path ``-delete`` removes, read as a remover's
+    ``{}`` is (:func:`_with_marker`): find's start directories and, anywhere below, the
+    names its tests give in the action's own chain (:func:`_chain_names`), but ``/``. Words
+    inside an ``-exec`` command or a test's value are not find's actions. Starts find reads
+    from a file hold the removal."""
+    blocks = _exec_blocks(argv, True) or []
+    ends = dict(blocks)
+    deletes: list[int] = []
+    writes: list[_Destination] = []
+    index = 1
+    while index < len(argv):
+        word = argv[index]
+        if index in ends:
+            index = ends[index] + 1
+            continue
+        if word in _FIND_FILE_ACTIONS and index + 1 < len(argv):
+            writes.append(_Destination(word, argv[index + 1], directory=False))
+        elif word == "-delete":
+            deletes.append(index)
+        index += 1 + _find_values(word)
+    if not deletes:
+        return writes
+    starts = _find_starts(argv)
+    if starts is None:
+        return [*writes, _Destination("-delete", _INPUT_TARGET)]
+    named = _chain_names(argv, sorted([*blocks, *((at, at) for at in deletes)]))
+    # a root start is not read, as rm keeps `/`: the write-action tests pin `find / -delete`
+    # to the policy's own rules
+    writes += [
+        _Destination("-delete", start, quiet=True) for start in starts if not _is_root(start)
+    ]
+    writes += [
+        _Destination("-delete", name, quiet=True, anywhere=True)
+        for at in deletes
+        for name in named.get(at) or ()
+    ]
+    return list(dict.fromkeys(writes))
 
 
 def _find_elsewhere(argv: list[str]) -> list[list[str]]:
@@ -13486,6 +13880,13 @@ def _meet(left: _Chars, right: _Chars) -> _Chars:
     )
 
 
+@functools.lru_cache(maxsize=2048)
+def _deny_tokens(glob: str) -> tuple[_GlobToken, ...]:
+    """A deny glob's tokens (:func:`_glob_tokens`), kept (1.3.5): a policy's globs, their
+    cuts and parts are few and read for every word."""
+    return tuple(_glob_tokens(glob, shell_syntax=False))
+
+
 def _glob_tokens(pattern: str, *, shell_syntax: bool) -> list[_GlobToken]:
     """``pattern`` as tokens; ``shell_syntax`` reads ``[^...]`` as negated and keeps ``/`` out of
     every wildcard, as a shell's file name expansion does."""
@@ -13565,12 +13966,34 @@ def _bracket(pattern: str, start: int, *, shell_syntax: bool) -> tuple[_Chars, i
     return out, index + 1
 
 
+@functools.lru_cache(maxsize=16)
+def _name_parts(
+    deny: tuple[str, ...], allow: tuple[str, ...]
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The globs of ``deny`` a find name is read against (1.3.5,
+    :meth:`ShellCommandPolicy._name_written`), each with its parts a name may meet,
+    case-folded: its last part and each directory that starts with a dot, none that starts
+    with a wildcard; an absolute glob, one under a home, one with no such part and one an
+    ``allow`` glob holds whole are left out. Worked out once per policy, not per name."""
+    found: list[tuple[str, tuple[str, ...]]] = []
+    for glob in deny:
+        if glob.startswith(("/", "~")):
+            continue
+        *directories, last = glob.split("/")
+        parts = [last, *(part for part in directories if part.startswith("."))]
+        parts = [part.casefold() for part in parts if part[:1] not in ("*", "?", "[")]
+        if not parts or any(_glob_within(glob, allowed) for allowed in allow):
+            continue
+        found.append((glob, tuple(dict.fromkeys(parts))))
+    return tuple(found)
+
+
 def _globs_meet(shell_glob: str, deny_glob: str, *, dots: bool = False) -> bool:
     """Whether some path matches both ``shell_glob`` (expanded by a shell) and
     ``deny_glob`` (an :mod:`fnmatch` glob). ``dots``: the shell's wildcards match a leading
     dot (bash's ``dotglob``, a ``GLOBIGNORE``, zsh's ``GLOB_DOTS``)."""
     word = _glob_tokens(shell_glob, shell_syntax=True)
-    deny = _glob_tokens(deny_glob, shell_syntax=False)
+    deny = _deny_tokens(deny_glob)
     # Whether each word token's name starts with a wildcard: then its first character is
     # never a dot.
     led: list[bool] = []
@@ -14989,7 +15412,10 @@ class ShellCommandPolicy:
         places = _WritePlaces(walk)
         undecided: _Write | None = None
         held: _Write | None = None  # (1.3.2) held as an undecided read is
-        for write in walk.writes:
+        # (1.3.5) a removal, or a write of find's actions, after every other write, so it
+        # never spends the link budget those writes were read with in 1.3.4
+        # (`_through_links`), and each only once (`_judged_once`)
+        for write in _judged_once(walk.writes):
             if write.late != late or (not late and write.joined != joined):
                 continue
             if (
@@ -14998,10 +15424,12 @@ class ShellCommandPolicy:
                 and not {_writer_name(write.program), _writer_name(write.operator)} & {"mv", "gmv"}
             ):
                 continue  # (1.3.2) `cp x /dev/null` makes no name inside the null device
-            texts, unknown, hold = _write_texts(write, walk)
+            texts, unknown, hold, lost = _write_texts(write, walk)
             if unknown and not write.writer:
                 texts = []  # a redirection's undecided target is held as before 1.3.2
-            unknown = unknown or hold
+            # (1.3.5) a removal is held only where its forms were not all read: the walk's
+            # hold for brace words covers a remover's own words, not find's starts and names
+            unknown = ((unknown or hold) and not write.quiet) or lost
             for text in texts:
                 found = self._write_text(text, write, places)
                 if found:
@@ -15047,18 +15475,33 @@ class ShellCommandPolicy:
     def _write_text(self, text: str, write: _Write, places: _WritePlaces) -> str | None:
         """The ``redirect_deny`` glob one form of a write target meets (:meth:`_write_glob`,
         or for a glob :meth:`_glob_written`) at any place it may be, ``""`` when it is
-        relative to a directory the line does not give, else None (1.3.2)."""
+        relative to a directory the line does not give, else None (1.3.2). A removal
+        (``quiet``, 1.3.5) gets ``""`` only when a reading ran past its budget (a glob past
+        :data:`_MAX_GLOB`, links past :data:`_MAX_LINK_PATHS` or :data:`_MAX_LINK_STEPS`):
+        what the line gives is then not all read."""
+        if write.anywhere:
+            if text not in places.names:  # (1.3.5) once per line: a name is read anywhere
+                places.names[text] = self._name_written(text)
+            return places.names[text]
         relative = not text.startswith(("/", "~"))
         here = [text]
         if relative:
             here += [f"{directory}/{text}" for directory in places.directories]
         held = False
+        spent = False  # (1.3.5) a reading ran past its budget
         if places.links:
             # (1.3.3) a link the line makes: `ln -s .git/hooks h && cp x h/pre-commit`
             through = _through_links(here, places.link_index, write.at, places.link_paths_left)
             places.link_paths_left = max(0, places.link_paths_left - len(through))
             held = any("$" in path for path in through)
-            here += [path for path in through if "$" not in path]
+            spent = _INPUT_TARGET in through
+            # (1.3.5) a link to `$PWD/...` or `$HOME/...` read as `~+/...` or `~/...`, as a
+            # write target is (`_tilde_form`); a write through it is still held
+            here += [
+                tilde
+                for path in through
+                if "$" not in (tilde := _tilde_form(path) if "$" in path else path)
+            ]
         dots = write.dots or places.dots
         for place in here:
             for path in _write_paths(place):
@@ -15074,9 +15517,38 @@ class ShellCommandPolicy:
                     found = self._write_glob(path, write.writer and write.directory)
                 if found:
                     return found
-                held = held or found == ""  # a glob past _MAX_GLOB
+                if found == "":  # a glob past _MAX_GLOB
+                    held = spent = True
+        if write.quiet:
+            # (1.3.5) held through a link the shell decides (`ln -s "$D" h && rm h/x`)
+            return "" if spent or held else None
         if held or (relative and (write.elsewhere or places.directories.undecided)):
             return ""
+        return None
+
+    def _name_written(self, pattern: str) -> str | None:
+        """The ``redirect_deny`` glob a name find's test ``pattern`` gives a path it hands a
+        remover meets (1.3.5): any relative glob may sit below where find starts, so the
+        name is read against the glob's last part and each of its directories that starts
+        with a dot (``-name hooks.json``, ``-name .codex``). A name that starts with a
+        wildcard (``-name '*.json'``) is a sweep, read only through where find starts, as
+        ``rm -r build`` is; so is a part that starts with one (``*.pth``) or a plain-named
+        directory (``data``, ``hooks``), which names no held file on its own. An absolute
+        glob, or one under a home, is read only through the starts too, and one a
+        ``redirect_allow`` glob holds whole is skipped. Find's wildcards match a leading
+        dot. ``""`` past :data:`_MAX_GLOB`, which holds the removal."""
+        if pattern[:1] in ("*", "?", "["):
+            return None
+        if len(pattern) > _MAX_GLOB:
+            return ""
+        folded = unicodedata.normalize("NFC", pattern).casefold()
+        met: dict[str, bool] = {}  # many globs share a part (`hooks.json`)
+        for glob, parts in _name_parts(self.redirect_deny, self.redirect_allow):
+            for part in parts:
+                if part not in met:
+                    met[part] = _globs_meet(folded, part, dots=True)
+                if met[part]:
+                    return glob
         return None
 
     def _write_glob(self, target: str, writer: bool) -> str | None:
@@ -15118,6 +15590,12 @@ class ShellCommandPolicy:
             return ""
         head, slash, name = path.rstrip("/").rpartition("/")
         if name[:1] in ("*", "?", "["):
+            holding = self._holding(head or slash, dots) if write.quiet else ()
+            if holding:
+                # (1.3.5) `rm .codex/*` sweeps a held directory: read whole against the
+                # globs that hold it; a sweep of another directory (`rm *.json`,
+                # `rm dist/*.json`) is read as `rm -r dist` is, but for its dot files
+                return self._swept(path, holding, dots)
             if not dots:
                 return None
             return next(
@@ -15131,20 +15609,59 @@ class ShellCommandPolicy:
         if any(_glob_within(path, allowed) for allowed in self.redirect_allow):
             return None
         folded = unicodedata.normalize("NFC", path).casefold()
+        deny = self.redirect_deny
+        if write.quiet:  # (1.3.5) a wildcard-led directory part sweeps, as a name does
+            past = {g for g in _plain_directory_globs(deny) if _swept_past(folded, g)}
+            deny = tuple(g for g in deny if g not in past) if past else deny
         glob = next(
-            (g for g in self.redirect_deny if _globs_meet(folded, g.casefold(), dots=dots)),
+            (g for g in deny if _globs_meet(folded, g.casefold(), dots=dots)),
             None,
         )
         if glob is None and write.writer and write.directory:
             glob = next(
-                (
-                    g
-                    for cut, _, g in _glob_cuts(self.redirect_deny)
-                    if _globs_meet(folded, cut, dots=dots)
-                ),
+                (g for cut, _, g in _glob_cuts(deny) if _globs_meet(folded, cut, dots=dots)),
                 None,
             )
         return glob
+
+    def _holding(self, head: str, dots: bool) -> tuple[str, ...]:
+        """The ``redirect_deny`` globs with a path below ``head`` (1.3.5): those cut at a
+        ``/`` (:func:`_glob_cuts`) where ``head`` meets the cut, ``head`` being the
+        directory a removal's wildcard-led glob sweeps (``/`` for ``/*``, ``""`` for one
+        in the line's own directory, which is read only for its dot files: a plain listed
+        name there, ``opencode.json``, would refuse ``rm -f *.json``); none when a
+        ``redirect_allow`` glob admits every path below it."""
+        if not head:
+            return ()
+        cuts = _glob_cuts(self.redirect_deny)
+        if _EXPANDING & set(head):
+            folded = unicodedata.normalize("NFC", head).casefold()
+            held = (g for cut, _, g in cuts if _globs_meet(folded, cut, dots=dots))
+        else:
+            if _admits_directory(head, self.redirect_allow):
+                return ()
+            forms = _write_forms(_normalized_target(head))
+            held = (
+                g for cut, _, g in cuts if any(fnmatch.fnmatchcase(form, cut) for form in forms)
+            )
+        return tuple(dict.fromkeys(held))
+
+    def _swept(self, path: str, holding: tuple[str, ...], dots: bool) -> str | None:
+        """The glob of ``holding`` the removed shell glob ``path`` meets (1.3.5), as a file
+        or as a directory it may remove (the glob's own cuts), unless a ``redirect_allow``
+        glob holds every expansion."""
+        if not holding or any(_glob_within(path, allowed) for allowed in self.redirect_allow):
+            return None
+        folded = unicodedata.normalize("NFC", path).casefold()
+        past = {g for g in _plain_directory_globs(holding) if _swept_past(folded, g)}
+        holding = tuple(g for g in holding if g not in past)
+        found = next((g for g in holding if _globs_meet(folded, g.casefold(), dots=dots)), None)
+        if found is None:
+            found = next(
+                (g for cut, _, g in _glob_cuts(holding) if _globs_meet(folded, cut, dots=dots)),
+                None,
+            )
+        return found
 
     def _worst(
         self, walk: _Walk, argument: str, *, ask: tuple[_Rule, str] | None
@@ -15303,6 +15820,8 @@ class _Walk:
     #: (1.3.2) While a ``find`` command's own commands are walked: the name its ``-name``
     #: gives each path it puts where ``{}`` is (:func:`_find_names`).
     find_named: tuple[str, ...] | None = None
+    #: (1.3.5) and where it starts (:func:`_find_starts`); None for xargs' input
+    find_starts: tuple[str, ...] | None = None
     #: :meth:`known_argvs`, worked out once the walk is done (1.3.0).
     _known: list[list[str]] | None = field(default=None, repr=False)
     #: (1.3.0, for :meth:`known_argvs`) where each name is assigned, and where a command
@@ -16022,7 +16541,8 @@ class _Walk:
                 for part in _coreutils_argvs(command)
                 if part
             ):
-                if braced is None:  # more brace forms than the walk reads
+                if braced is None and not _brace_removals_read(commands, argv, self.globbed):
+                    # more brace forms than the walk reads
                     self.writes.append(_Write(program, _INPUT_TARGET, program, at, writer=True))
                 changed = self.changed_names()  # worked out for writers only: it is O(line)
                 destinations = [
@@ -16038,6 +16558,7 @@ class _Walk:
                         changed,
                         self.split,
                         self.values,
+                        self.find_starts,
                     )
                 ]
                 self.writes += [
@@ -16052,6 +16573,8 @@ class _Walk:
                         base=found.base,
                         directory=found.directory,
                         late=found.late,
+                        quiet=found.quiet,
+                        anywhere=found.anywhere,
                     )
                     for found in destinations
                 ]
@@ -16073,6 +16596,35 @@ class _Walk:
                         for found in sqlite_writes
                     ]
                     self.reads += [_Write("sqlite3", path, program, at) for path in sqlite_reads]
+            # (1.3.5) find's own removal and file actions: `find .codex -delete`,
+            # `find . -fprint .codex/hooks.json`
+            self.writes += [
+                _Write(
+                    found.option,
+                    found.target,
+                    program,
+                    at,
+                    writer=True,
+                    directory=found.directory,
+                    late=True,
+                    quiet=found.quiet,
+                    anywhere=found.anywhere,
+                    added=True,
+                )
+                for command in commands
+                if command and _tool_name(command[0]) in ("find", "gfind")
+                for found in _find_action_writes(command)
+            ]
+            # (1.3.5) find run by xargs, or given the input find or xargs puts in its words:
+            # its starts and actions come from that input (`echo .codex -delete | xargs
+            # find`, `xargs -I{} find {} -delete`, `find . -exec find {} -delete ';'`), so
+            # what it may remove is held
+            if (extended or (marker and any(marker in word for word in argv[1:]))) and any(
+                command and _tool_name(command[0]) in ("find", "gfind") for command in commands
+            ):
+                self.writes.append(
+                    _Write(program, _INPUT_TARGET, program, at, writer=True, late=True, added=True)
+                )
             # (1.3.4) `python3 -m zipfile -e a.zip DIR`: a Python module that extracts
             self.writes += [
                 _Write(
@@ -16168,10 +16720,11 @@ class _Walk:
         # (1.3.2) find's -name pattern names what {} is; -execdir runs elsewhere
         kind = _wrapper(program) if program else None
         finding = kind is _find or program == "gfind"
-        named = self.find_named
+        named, starts = self.find_named, self.find_starts
         names_for = _find_names(argv) if finding else {}
         if finding or kind is _xargs or program == "gxargs":
             self.find_named = None  # an xargs marker is stdin's now
+            self.find_starts = _find_starts(argv) if finding else None
         elsewhere = _find_elsewhere(argv) if finding else []
         for items, appended in ((inner, appends), (launched, False)):
             for item in items:
@@ -16193,7 +16746,7 @@ class _Walk:
                     self.writes[start:] = [
                         replace(write, elsewhere=True) for write in self.writes[start:]
                     ]
-        self.find_named = named
+        self.find_named, self.find_starts = named, starts
 
 
 #: A program name a refusal may show; anything else (a path such as ``.env`` run as the

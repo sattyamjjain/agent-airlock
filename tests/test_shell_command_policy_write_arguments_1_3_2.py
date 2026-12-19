@@ -673,7 +673,7 @@ class TestTheThirdRound:
         "command",
         [
             # a plain copy is read by the names it gives, not as filling the directory
-            "cp settings.json .vscode/",
+            "cp extensions.json .vscode/",
             "cp CLAUDE.md .claude/",
             "cp starship.toml ~/.config/",
             "cp x /opt/",
@@ -699,6 +699,7 @@ class TestTheThirdRound:
         "command",
         [
             "cp ~/.zshrc dotfiles/",  # as `cat ~/.zshrc > dotfiles/.zshrc` is
+            "cp settings.json .vscode/",  # allowed until 1.3.4; 1.3.5 holds the file
             "cp *.json .vscode/",  # the glob may name settings.json
             "find . -type f -exec cp {} .claude/ +",  # find names no file
         ],

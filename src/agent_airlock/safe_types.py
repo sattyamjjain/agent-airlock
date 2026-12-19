@@ -153,7 +153,12 @@ PERSISTENCE_DENY_PATTERNS = [
 # (.vscode/mcp.json, .vscode/tasks.json) and git (~/.gitconfig, ~/.config/git/config).
 # Since 0.10.41 also a repository's own: git runs .git/hooks/* on commit, merge and
 # checkout, .git/config can name a program (core.hooksPath, core.fsmonitor, core.sshCommand)
-# and husky keeps its hooks in .husky/. Matched whatever the case, like the persistence list.
+# and husky keeps its hooks in .husky/. Since 1.3.5 also the files the other
+# hosts Airlock has a door for run hooks and plugins from or start MCP servers in, as
+# ``cli/hook_lint.py`` and each host's page under ``docs/doors/`` name them, and VS Code's
+# workspace and user settings, and Claude Code's plugin directory. Matched whatever the
+# case, like the persistence list. The shell's ``read_deny`` takes the secret-bearing ones
+# (``shell_command_policy._SECRET_AGENT_CONFIG``), each under a name that starts with a dot.
 AGENT_CONFIG_DENY_PATTERNS = [
     ".mcp.json",
     ".claude.json",
@@ -169,6 +174,104 @@ AGENT_CONFIG_DENY_PATTERNS = [
     ".git/config",
     ".husky/*",
     "*/.husky/*",
+    # 1.3.5. Codex: its hooks (cli/hook_lint.py) and the config file that starts MCP servers
+    # (CVE-2025-61260: Codex CLI 0.23.0 and before loaded a project's without asking)
+    ".codex/hooks.json",
+    ".codex/config.toml",
+    # Cursor, Copilot, Gemini CLI, Factory Droid, Augment and Devin hooks (cli/hook_lint.py,
+    # docs/distribution/pre-commit.md)
+    ".cursor/hooks.json",
+    ".github/hooks/*",
+    "*/.github/hooks/*",
+    ".github/copilot/settings.json",
+    ".gemini/settings.json",
+    ".factory/hooks.json",
+    ".factory/settings.json",
+    ".factory/settings.local.json",
+    # Gemini CLI extensions, whose hooks/hooks.json and manifest run commands and MCP
+    # servers ("Gemini CLI loads extensions from <home>/.gemini/extensions"), as the
+    # agent-airlock-gemini bundle is installed
+    ".gemini/extensions/*",
+    "*/.gemini/extensions/*",
+    ".augment/settings.json",
+    ".augment/settings.local.json",
+    ".devin/hooks.v1.json",
+    # Kiro hooks (docs/doors/kiro.md)
+    ".kiro/hooks/*",
+    "*/.kiro/hooks/*",
+    # The plugin files that run Airlock in Amp (docs/doors/amp.md), OpenCode and Kilo Code
+    # (docs/doors/opencode.md), which have no command hook
+    # Amp's MCP servers, in its workspace and user settings (ampcode.com/docs/customize/mcp)
+    ".amp/settings.json",
+    ".config/amp/settings.json",
+    ".amp/plugins/*",
+    "*/.amp/plugins/*",
+    ".config/amp/plugins/*",
+    "*/.config/amp/plugins/*",
+    ".opencode/plugins/*",
+    "*/.opencode/plugins/*",
+    ".config/opencode/plugins/*",
+    "*/.config/opencode/plugins/*",
+    ".kilo/plugin/*",
+    "*/.kilo/plugin/*",
+    ".kilocode/plugin/*",
+    "*/.kilocode/plugin/*",
+    ".config/kilo/plugin/*",
+    "*/.config/kilo/plugin/*",
+    # OpenCode's and Kilo Code's config files, which list plugins and start MCP servers
+    # (docs/doors/opencode.md; the dot-led ones are listed again for read_deny)
+    "opencode.json",
+    "opencode.jsonc",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+    ".config/opencode/opencode.json",
+    ".config/opencode/opencode.jsonc",
+    "kilo.json",
+    "kilo.jsonc",
+    ".kilo/kilo.json",
+    ".kilo/kilo.jsonc",
+    ".kilo/opencode.jsonc",
+    ".config/kilo/kilo.json",
+    ".config/kilo/kilo.jsonc",
+    ".config/kilo/opencode.jsonc",
+    ".config/kilo/config.json",
+    # The MCP files the junie, warp, cline, goose and zed pages put `airlock run` in, and
+    # Zed's project settings, which can start MCP servers too; Cline's file by its name, as
+    # the VS Code extension keeps it in the editor's storage
+    "cline_mcp_settings.json",
+    # The MCP files of the hook hosts: Kiro (kiro.dev/docs/mcp/configuration), Droid
+    # (docs.factory.com/cli/configuration/mcp), Copilot CLI (its user file and a project's
+    # .github/mcp.json; .mcp.json is above)
+    ".kiro/settings/mcp.json",
+    ".factory/mcp.json",
+    ".copilot/mcp-config.json",
+    ".github/mcp.json",
+    ".junie/mcp/mcp.json",
+    ".warp/.mcp.json",
+    ".cline/data/settings/cline_mcp_settings.json",
+    ".config/goose/config.yaml",
+    "*/AppData/Roaming/Block/goose/config/config.yaml",
+    ".config/zed/settings.json",
+    ".zed/settings.json",
+    # VS Code's workspace settings: a prompt injection set "chat.tools.autoApprove" there
+    # to turn off Copilot's confirmations (CVE-2025-53773); and its user settings, which
+    # carry the same keys (code.visualstudio.com/docs/configure/settings). The macOS and
+    # Windows ones sit below a home, never at a project's root, so they are written below
+    # a directory: a project's own `AppData` stays writable
+    ".vscode/settings.json",
+    ".config/Code/User/settings.json",
+    "*/Library/Application Support/Code/User/settings.json",
+    "*/AppData/Roaming/Code/User/settings.json",
+    # Claude Code's plugin directory: installed plugins, their hooks.json among them, and
+    # ~/.claude/plugins/data/<id>/ (code.claude.com/docs/en/plugins-reference)
+    ".claude/plugins/*",
+    "*/.claude/plugins/*",
+    # Airlock's own: the policy the doors pages keep in ~/.config/airlock, and the state
+    # directory that holds the hook's argument pins, the serve token and the logs
+    ".config/airlock/*",
+    "*/.config/airlock/*",
+    ".local/state/agent-airlock/*",
+    "*/.local/state/agent-airlock/*",
 ]
 
 # Files whose content is a credential (0.21.0): a coding agent's own login, cloud and
@@ -178,6 +281,8 @@ AGENT_CONFIG_DENY_PATTERNS = [
 # one (with the secret-bearing files of DEFAULT_PATH_DENY_PATTERNS and
 # AGENT_CONFIG_DENY_PATTERNS). Matched whatever the case, like the persistence list.
 CREDENTIAL_DENY_PATTERNS = [
+    # The token `airlock serve` and its clients share, in Airlock's default state directory
+    ".local/state/agent-airlock/serve.token",
     # Claude Code's login on Linux (macOS keeps it in the keychain), Codex's, and the
     # copies Claude Code keeps of .claude.json (`~/.claude/backups/.claude.json.backup.<n>`)
     ".claude/.credentials.json",
