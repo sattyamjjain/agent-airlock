@@ -38,6 +38,16 @@ TCP goes through `java.net.http.HttpClient` (HTTP/1.1, no proxy, no redirects); 
 socket (`unix:/path`) through a `StandardProtocolFamily.UNIX` socket channel. `timeout`
 (default 5 seconds) is a deadline for the whole check.
 
+Install it from Maven Central (use the agent-airlock release's version):
+
+```xml
+<dependency>
+  <groupId>io.github.sattyamjjain</groupId>
+  <artifactId>agent-airlock-client</artifactId>
+  <version>X.Y.Z</version>
+</dependency>
+```
+
 Build and test (the tests start `airlock serve` from this checkout; `AIRLOCK_PYTHON` names
 an interpreter with agent-airlock installed, default `../../.venv/bin/python`, else
 `python3`):

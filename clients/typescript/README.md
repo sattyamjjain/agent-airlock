@@ -12,6 +12,10 @@ model can read, and the arguments the checks passed on.
 It fails closed: no server, a refused token, a timeout or an answer that is not a verdict
 all come back as a `deny`. No runtime dependencies; Node 18 or later.
 
+```sh
+npm install @agent-airlock/client
+```
+
 ```ts
 import { AirlockClient } from "@agent-airlock/client";
 

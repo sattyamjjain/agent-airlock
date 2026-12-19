@@ -42,6 +42,15 @@ def test_registry_covers_every_bypass_target() -> None:
     assert len(registry) == 43
 
 
+def test_the_docs_state_the_registry_count() -> None:
+    """The docs page said "the 41 adapters" while the registry held 43."""
+    count = len(get_registry())
+    page = (_ROOT / "docs" / "benchmarks" / "adaptive-redteam.md").read_text(encoding="utf-8")
+    readme = (_ROOT / "benchmarks" / "adaptive_redteam" / "README.md").read_text(encoding="utf-8")
+    assert f"the {count} adapters" in " ".join(page.split())
+    assert f"**{count} adapters**" in readme
+
+
 def _table_rows() -> dict[str, list[str]]:
     text = (_ROOT / "benchmarks" / "adaptive_redteam" / "adapters_table.md").read_text(
         encoding="utf-8"
