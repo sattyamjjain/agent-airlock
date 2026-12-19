@@ -142,10 +142,17 @@ newest release:
 
 ## Cadence
 
-There is no fixed calendar. A release ships when a set of fixes or a phase of the
-[roadmap](ROADMAP.md) is ready, and every benchmark row in the README must have been
-re-run within 30 days of it (`scripts/check_benchmark_freshness.py --release` refuses to
-publish otherwise).
+- **At most one minor release per calendar month.**
+- **A patch release ships only for** a fix to a privately reported security issue, a
+  correctness bug, or a CVE regression fixture that changes no default. No feature ships in
+  a patch release.
+- **Security fixes ship as soon as they are ready**, whatever the date.
+- Every benchmark row in the README must have been re-run within 30 days of a release
+  (`scripts/check_benchmark_freshness.py --release` refuses to publish otherwise). A row is
+  re-run, never re-dated, so a release can wait on a row.
+
+This cadence holds from 19 December 2026. Before it there was no fixed calendar, and 1.0.0
+and three minor releases shipped in the same week.
 
 ## Upgrading
 
