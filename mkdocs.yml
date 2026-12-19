@@ -277,6 +277,7 @@ nav:
     - LlamaIndex: integrations/llamaindex.md
   - CLI:
     - Check: cli/check.md
+    - Doctor: cli/doctor.md
     - Red team: cli/red-team.md
     - Scan skills: cli/scan-skills.md
     - Quarantine: cli/quarantine.md
