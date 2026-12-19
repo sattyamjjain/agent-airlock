@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from agent_airlock.doors.ext_mcp import ProtobufError, decode_request, decode_result
-from agent_airlock.doors.wire import DoorInputError, read_json
+from agent_airlock.doors.wire import DoorInputError, number_problem, read_json
 from agent_airlock.policy_file import (
     PolicyFileError,
     PolicyFileInternalError,
@@ -50,6 +51,20 @@ _POLICY_KEYS = st.sampled_from(
         "network",
     ]
 )
+
+
+def _every_reader_agrees(value: object) -> bool:
+    """Whether every reader reads every number in ``value``, as ``json.dumps`` spells it,
+    as the same value: past 2^53 only a double's exact value is."""
+    if isinstance(value, dict):
+        return all(_every_reader_agrees(item) for item in value.values())
+    if isinstance(value, list):
+        return all(_every_reader_agrees(item) for item in value)
+    if isinstance(value, bool) or not isinstance(value, int | float) or abs(value) <= 2**53:
+        return True
+    if isinstance(value, int):
+        return abs(value) < 2**1024 and float(value) == value
+    return Decimal(repr(value)) == Decimal(value)
 
 
 def _varint(value: int) -> bytes:
@@ -90,7 +105,9 @@ class TestTheDoorJsonReader:
 
     @given(_JSON)
     def test_json_round_trips(self, value: object) -> None:
-        assert read_json(json.dumps(value)) == value
+        read = read_json(json.dumps(value))
+        assert read == value
+        assert (number_problem(read) is None) is _every_reader_agrees(value)
 
 
 class TestTheExtMcpDecoder:

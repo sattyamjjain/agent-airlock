@@ -38,6 +38,7 @@ a tool.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import tempfile
@@ -333,10 +334,19 @@ def _baseline_value(role: str | None, spec: Mapping[str, Any], plain: Baseline) 
         return spec["const"]
     kinds = _kinds(spec) - {"null"}
     kind = next(iter(kinds)) if len(kinds) == 1 else ("string" if "string" in kinds else None)
+    minimum = spec.get("minimum")
+    if isinstance(minimum, bool) or not isinstance(minimum, int | float):
+        minimum = None
+    elif isinstance(minimum, float) and not math.isfinite(minimum):
+        minimum = None  # no number meets an infinite bound; one past -inf is any number
     if kind == "integer":
-        return max(1, int(spec.get("minimum", 1)))
+        return _read_alike_from(max(1, math.ceil(minimum if minimum is not None else 1)))
     if kind == "number":
-        return float(spec.get("minimum", 1.0))
+        if minimum is None:
+            return 1.0
+        if math.fabs(minimum) < _EXACT_DOUBLE_INTEGERS:
+            return float(minimum)
+        return _read_alike_from(math.ceil(minimum))
     if kind == "boolean":
         return False
     if kind == "array":
@@ -344,6 +354,25 @@ def _baseline_value(role: str | None, spec: Mapping[str, Any], plain: Baseline) 
     if kind == "object":
         return {}
     return {"path": plain.path, "url": plain.url, "command": plain.command}.get(role or "", "probe")
+
+
+#: Past this, a door reads an integer only when a double holds it exactly (``doors.wire``).
+_EXACT_DOUBLE_INTEGERS = 2**53
+
+
+def _read_alike_from(lowest: int) -> int:
+    """The smallest integer from ``lowest`` on that every reader reads as one value (the
+    doors refuse any other): ``lowest`` itself within 2^53, else the first a double holds
+    exactly. Past a double's range there is none, and ``lowest`` is returned (refused)."""
+    if -_EXACT_DOUBLE_INTEGERS <= lowest <= _EXACT_DOUBLE_INTEGERS:
+        return lowest
+    try:
+        double = float(lowest)
+    except OverflowError:
+        return lowest
+    if double < lowest:
+        double = math.nextafter(double, math.inf)
+    return int(double) if math.isfinite(double) else lowest
 
 
 def _properties(schema: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
