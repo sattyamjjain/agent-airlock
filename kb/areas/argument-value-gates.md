@@ -346,7 +346,14 @@ out: they reach internal addresses as routine work.
   `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath` arguments (step 7) and nothing else.
 - In `SafePath` the persistence and agent-config patterns match whatever the case. The
   older patterns stay case-sensitive, or `SYSTEM` would refuse a file named `system`.
-  Trailing dots and spaces on each path component are dropped before matching.
+  Trailing dots and spaces on each path component are dropped before matching, and since
+  1.3.5 `SafePath`, `FilesystemPolicy` and the shell's `read_deny` / `redirect_deny` also
+  match the spellings a file system opens as the same file: separators collapsed and `.`
+  dropped (`_collapsed`), an NTFS stream suffix dropped (`filesystem._windows_form`), and
+  each 8.3 short name read as each listed name it may stand for (`short_name_forms`, at most
+  `_MAX_SHORT_FORMS` spellings; past it the path is refused, `SHORT_NAME_LIMIT`). A shell
+  line or argv holding a NUL character is refused as unanalyzable (bash drops it).
+  ([why private first](../decisions/2026-12-19-path-spellings-135-advisory-scope.md))
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot
