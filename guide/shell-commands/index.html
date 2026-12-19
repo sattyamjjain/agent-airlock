@@ -7947,7 +7947,10 @@ sort, zip, the compressors, vim, make, gdb, dpkg, apt and others), and for cp, m
 and the 1.3.3 writers that take only paths when a name the glob may expand to meets
 <code>redirect_deny</code>. A brace word is read as the words bash makes before it globs them
 (<code>cp {*,} dist/</code> is <code>cp * dist/</code>), and an interpreter's glob only before its script:
-<code>python3 *</code> is held, <code>python3 script.py *.txt</code> is not. A <code>--</code> that is an option's value
+<code>python3 *</code> is held, <code>python3 script.py *.txt</code> is not. Since 1.3.4 a glob a <code>for</code> or
+<code>select</code> loop or an assignment hands an interpreter's options is held the same way:
+<code>for f in *.js; do node "$f"; done</code> and <code>X=*.js; node $X</code> are <code>node *.js</code>, and
+<code>for f in ./*.js</code> is allowed. A <code>--</code> that is an option's value
 ends nothing (<code>sort -o -- *</code>, <code>python3 -W -- *</code>), and a glob too long for the policy to
 read is held. Write <code>./*</code> for <code>*</code>, or put <code>--</code>
 before the glob: <code>cp ./* dist/</code>, <code>tar czf a.tgz -- *</code> and <code>cp *.py dist/</code> are allowed.
