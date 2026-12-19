@@ -1154,7 +1154,14 @@ budgets are operational controls.
   A new door host's file joins the list, and its MCP file `_SECRET_AGENT_CONFIG` too
   (`tests/test_agent_config_door_hosts_1_3_5.py` fails until it does). It and
   `FilesystemPolicy` also match the path with each component's trailing dots and spaces
-  dropped (`filesystem._fold_trailing_dots`). `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath`
+  dropped (`filesystem._fold_trailing_dots`), and since 1.3.5 in every spelling a file
+  system opens as the same file: `safe_types._opened_forms` (separators collapsed, `.`
+  dropped, `filesystem._windows_form` dropping an NTFS stream suffix, and
+  `filesystem.short_name_forms` reading each 8.3 short name as each listed name it may
+  stand for; past `_MAX_SHORT_FORMS` the path is refused as `SHORT_NAME_LIMIT`); the shell's
+  read and write checks read the same forms within the line's budget, and
+  `shell_command_policy._holds_nul` refuses a line or argv holding a NUL character.
+  `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath`
   arguments (step 7); step 3 reads only `FilesystemPolicy.deny_patterns`, empty by default.
 - **Preset surfaces** (0.13.0). Every `@preset` declares
   `surface=` (`call`, `output`, `manifest`, `spawn`, `transport`, `config`, `policy`) and
