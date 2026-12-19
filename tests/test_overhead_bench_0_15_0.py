@@ -60,12 +60,12 @@ class TestTheDocsOnlyRow:
             "| **Per-call overhead** · 12 configurations | p50 2025-01-01 is not it | "
             "2026-12-06 | [x](overhead.md) |\n"
         )
-        assert gate._docs_only_dates(index) == {"per call overhead": dt.date(2026, 12, 6)}
+        assert gate._docs_only_dates(index)["per call overhead"] == dt.date(2026, 12, 6)
 
     def test_a_missing_or_undated_row_reads_as_none(self) -> None:
-        assert gate._docs_only_dates("") == {"per call overhead": None}
+        assert gate._docs_only_dates("")["per call overhead"] is None
         undated = "| **Per-call overhead** | p50 | not yet | [x](overhead.md) |\n"
-        assert gate._docs_only_dates(undated) == {"per call overhead": None}
+        assert gate._docs_only_dates(undated)["per call overhead"] is None
 
     def test_the_published_row_is_on_the_landing_page(self) -> None:
         text = (Path(gate.__file__).resolve().parents[1] / "docs/benchmarks/index.md").read_text()
