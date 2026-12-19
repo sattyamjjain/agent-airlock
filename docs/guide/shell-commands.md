@@ -183,6 +183,15 @@ line sends git to another directory), a submodule's config and hooks under
 common directory), and the system `gitconfig` of a Homebrew, Linuxbrew, MacPorts or conda
 git.
 
+Since 1.3.4 these are read as writes too: the output file of `python -m json`,
+`json.tool` and `uu` (`python3 -m uu -d enc .git/hooks/pre-commit`); zsh's `sysopen` with
+`-w`, `-a` or an `-o` flag that creates or truncates; and sqlite3's database file and the
+files its dot commands write (`.output`, `.once`, `.save`, `.backup`, `.clone`, `.session
+... changeset`, `.open` with any options), each read after the `.cd` commands before it, in
+the order sqlite3 runs its arguments and `-cmd` options (`sqlite3 db '.cd .git/hooks'
+'.output pre-commit'` writes `.git/hooks/pre-commit`). The files sqlite3's `.import` reads
+are read by the read check the same way.
+
 A copier's destination is also read with each source's name in it (`cp -r evil/.git sub/`
 writes `sub/.git`), a glob or brace in that name as the names it can match
 (`cp -r evil/.gi? sub/`; a name that starts with a wildcard matches no dot file unless the
@@ -388,7 +397,14 @@ What the policy cannot follow is refused, whatever the rules say:
   `screen`, `parallel`, or a shell named later in a command the policy does not follow,
   such as `docker exec c sh -c`), and in a comment. Single-quoted text is text, as it is
   to the shell, so `` grep '`' a.txt `` and `` sed -n '/`/p' a.txt `` are judged by the
-  rules like any other command;
+  rules like any other command. Since 1.3.4 a value a builtin evaluates again counts too,
+  single-quoted or not, when it holds a substitution or is a value the line does not show:
+  a value arithmetic reads (`X='a[$(cmd)]'; (( X ))`, `let`, an array subscript,
+  `typeset -i`, the arithmetic options of zsh's `sysread`, `sysseek` and `zsystem flock`),
+  `${X@P}`, `${!X}`, a subscript `unset` reads, a `compgen -W` word list, and a quoted
+  compound value after `declare`, `typeset` or `readonly` (``declare -a d='(`cmd`)'``);
+  bash 5.3's `${ cmd; }` and `${| cmd; }` are command substitution. bash's `compgen -C` and
+  zsh's `emulate -c` and `zstyle -e`, which run their text, are refused;
 - inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e`, since 1.3.3 read
   with each interpreter's own option grammar (attached and separate values, bundles and
   long options as the interpreter reads them: `perl -le 'print 1'`, `ruby --disable gems -e
@@ -399,12 +415,26 @@ What the policy cannot follow is refused, whatever the rules say:
   is a `data:` URL (after any spaces a URL parser drops) are inline code too. An option
   given by a `$` word is read with each value the line assigns it, inside compound
   commands, loops and functions too, several `$` words together; a line with more
-  combinations than the policy reads is refused;
+  combinations than the policy reads is refused. Since 1.3.4 a word the shell gives when
+  the line runs is read too: `$_`, a positional parameter (from `set --`, a function's or a
+  `-c` line's arguments) and a variable `read`, `printf -v`, a nameref or a sourced file sets
+  are refused where the line's words may make them an option (`true -e1; node $_`); an unset
+  variable is empty (`node $NOPE -e1` runs `node -e1`), and so is one the line sets without
+  exporting it, in the shell `bash -c` starts; a computed form of a special or positional
+  parameter (`node ${1:+-p} 41+1`) and an `IFS` set by arithmetic or a subscript are
+  refused. A word `nullglob`, zsh's `NULL_GLOB` (also turned on by `setopt -m`) or bash's
+  `{,}` may remove before an option is held (`shopt -s nullglob; node x* -p 1`).
+  `python -m timeit`, `code`, `asyncio`, `pdb`, `_pyrepl` and `idlelib -c` are inline code,
+  and `runpy`, `trace --module` and the profilers' `-m` are judged as the module they run;
 - a shell or interpreter with no program to read but stdin or a terminal: `sh` in a pipe,
   `bash -s`, `sudo -i`, `doas -s`, `chroot` with no command, since 1.2.1 `su`,
   `runuser`, `newgrp` and `sg` opening a shell on a line with a pipe or an input
   redirection, and since 1.3.3 `unshare`, `nsenter`, `setarch`, `pkexec`, `firejail`,
-  `fakeroot` and `script` with no command;
+  `fakeroot` and `script` with no command, and since 1.3.4 an interpreter given
+  `/dev/stdin`, `/dev/fd/N` or `/proc/*/fd/N` as its script or a preload (spelled any way
+  `.` and `source` read, or through a link the line makes: `ln -s /dev d; node d/stdin`),
+  an interpreter whose script word may be empty (`node $NOPE`), `python -i`, and the
+  profilers, `trace`, `doctest` and `pickle` under `python -m` given `-` or a descriptor;
 - since 1.2.1, shell text `find -exec` or `xargs -I` (`-i`, `--replace`, any option
   order) puts its input into: a word after `-c`, `--command` or `--session-command`
   (`su root -c x{}`), a word with shell syntax around the input (`sh -c 'cat {}'`), or the
@@ -414,7 +444,15 @@ What the policy cannot follow is refused, whatever the rules say:
 - since 1.2.1, `.` or `source` of stdin or another descriptor (`/dev/stdin`, `/dev/fd/N`,
   `/proc/*/fd/N`, however the path is spelled, after `--`, through a relative path or a
   value the line gives): it runs what that holds; and a `mapfile -C` callback is walked as
-  a line;
+  a line (since 1.3.4 whatever options come before `-C`). Since 1.3.4 a function the line
+  defines is followed under each name it gets (zsh's `function f g { ... }`), one named
+  like a builtin (`function exec`) included;
+- since 1.3.4, text put into a table the shell runs from: zsh's `functions`, `aliases` and
+  their sibling tables, bash's `BASH_ALIASES` and `BASH_CMDS`, zsh's `commands`, `nameddirs`,
+  `userdirs` and `options`, and zsh's `mapfile` (whose elements are files:
+  `mapfile[NAME]=TEXT` writes NAME); `hash -p` and `hash NAME=PATH`, which set the program a
+  name runs;
+- since 1.3.4, a line whose brackets, expansions or subscripts nest past a budget;
 - an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;
 - setting a variable that changes which program runs or how it loads (`PATH`,
@@ -425,7 +463,13 @@ What the policy cannot follow is refused, whatever the rules say:
   `readonly`, or with a bare name after one of them (`export GIT_SSH_COMMAND`), and since
   1.3.3 as a `for` or `select` loop's variable, through `read`, `printf -v`, `mapfile` or
   `getopts`, by `${NAME:=WORD}`, and through such a setter whose variable a `$` value
-  names (`for PATH in /tmp/x; do ls; done`);
+  names (`for PATH in /tmp/x; do ls; done`), and since 1.3.4 through arithmetic (`let
+  PATH=1`) and more of the zsh builtins that store a result in a variable they name
+  (`zformat -f` and `-a`, `pcre_match -v` and `-a`, `zselect -a` and `-A`, `syserror -e`,
+  `zgetattr`, `zlistattr`). Since 1.3.4
+  `STTY` is one of them (zsh runs `stty` with its value as a command line before a command
+  whose environment sets it), and so are the shell's own load paths (`path`, `fpath`,
+  `module_path`, `BASH_LOADABLES_PATH`);
 - `ssh`, `scp` or `sftp -F` with a config file other than `/dev/null` or `none`, which can
   set ProxyCommand; `ssh -I` and `-o PKCS11Provider=` / `SecurityKeyProvider=`, which load a
   library; an old-style `tar` first word holding `I` or `F` (`tar xIf p a.tar`), whose
@@ -950,7 +994,7 @@ command.
 - A wrapper not in the table is judged as the command itself. Only `deny` and `ask` rules
   look past it.
 - A program that writes to a path in its own arguments and is not one of the writers read
-  since 1.3.2 and 1.3.3 is judged by its rules, not by `redirect_deny`: deny those
+  since 1.3.2, 1.3.3 and 1.3.4 is judged by its rules, not by `redirect_deny`: deny those
   programs if where they write matters. Of the writers it reads, the paths an archive's
   members or a copied directory's contents take inside the destination are not read, nor
   the name a source takes there when a value from outside the line decides it. Nor are:
