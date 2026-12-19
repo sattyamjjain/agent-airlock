@@ -102,6 +102,11 @@ DOCS_ONLY_BENCHMARKS: dict[str, tuple[str, str]] = {
         "Per-call overhead",
         "python -m benchmarks.overhead --write  (free; minutes on one host)",
     ),
+    "vs. agent governance toolkit": (
+        "vs. Agent Governance Toolkit",
+        "python -m benchmarks.vs_agt run/render --write  (free; needs the pinned toolkit"
+        " environment, benchmarks/vs_agt/RESULTS.md)",
+    ),
 }
 
 #: The three shapes a freshness marker takes in the README.

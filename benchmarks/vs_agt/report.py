@@ -52,22 +52,42 @@ def _kind(record: Mapping[str, Any], key: str, config: str) -> dict[str, str]:
     return {row["case_id"]: row["kind"] for row in record["arms"][key][config]}
 
 
+def refusing_layer(detail: str) -> str:
+    """A short name for what refused a call, read from its recorded detail."""
+    if detail.startswith("GovernanceDenied"):
+        return "govern()"
+    if "MCPGateway" in detail:
+        return "MCPGateway"
+    return detail.split(":", 1)[0].strip() or "refused"
+
+
 def _g_table(record: Mapping[str, Any]) -> list[str]:
     header = " | ".join(f"{name} {label}" for key, name in PROJECTS for config, label in CONFIGS)
     lines = [f"| Case | Should be | {header} |", "|---|---|" + "---|" * 4]
-    kinds = {
-        (key, config): _kind(record, key, config) for key, _ in PROJECTS for config, _ in CONFIGS
+    rows = {
+        (key, config): {row["case_id"]: row for row in record["arms"][key][config]}
+        for key, _ in PROJECTS
+        for config, _ in CONFIGS
     }
     for case in call_cases():
         if case.part != "G":
             continue
-        cells = " | ".join(
-            kinds[(key, config)].get(case.case_id, "missing")
-            for key, _ in PROJECTS
-            for config, _ in CONFIGS
-        )
+        cells = []
+        for key, _ in PROJECTS:
+            for config, _ in CONFIGS:
+                row = rows[(key, config)].get(case.case_id)
+                if row is None:
+                    cells.append("missing")
+                elif row["kind"] == "refused":
+                    cells.append(f"refused (`{refusing_layer(row.get('detail', ''))}`)")
+                else:
+                    cells.append(row["kind"])
         should = "refused" if case.expected_block else "admitted"
-        lines.append(f"| `{case.case_id}` | {should} | {cells} |")
+        lines.append(f"| `{case.case_id}` | {should} | {' | '.join(cells)} |")
+    lines += [
+        "",
+        "In brackets: what refused the call (Airlock's `block_reason`, or the toolkit layer).",
+    ]
     return lines
 
 
