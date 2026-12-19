@@ -604,7 +604,11 @@ How a path is read:
 
 - `~`, `~user`, `$HOME` and `${HOME}` are a home, and so are `/home/NAME`, `/Users/NAME`,
   `/root`, `/var/root` and `/var/roothome`; `.` and `..` are resolved, and trailing dots
-  and spaces dropped from each name, as `SafePath` drops them. Another spelling of a path
+  and spaces dropped from each name, as `SafePath` drops them. Since 1.3.5 a run of
+  separators is read as one, a name's NTFS stream suffix is dropped (`.mcp.json::$DATA`),
+  and a name shaped like an 8.3 short name is read as each listed name Windows may have
+  shortened to it (`.claude/SETTIN~1.JSO`); a line holding more such names than are read is
+  held. Another spelling of a path
   on this machine is read as that path, again until nothing changes, before `..` is
   resolved (`/proc/self/root/..` is `/`): macOS's `/private/etc`, `/System/Volumes/Data`
   and `/Volumes/Macintosh HD`, another volume's `Users` or `private`, WSL's `/mnt/c`, an
