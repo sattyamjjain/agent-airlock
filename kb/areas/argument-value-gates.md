@@ -56,7 +56,10 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   `default` says, and `find -delete` needs an allow rule naming it
   ([why](../decisions/2026-11-14-shell-write-targets-checked.md)). The default deny list
   covers system paths, every persistence pattern and, since 0.10.41, every agent-config
-  pattern, `.git/hooks/*`, `.git/config` and `.husky/*` among them, and since 1.3.2 git's
+  pattern, `.git/hooks/*`, `.git/config` and `.husky/*` among them, since 1.3.5 the hook,
+  plugin and MCP files the door hosts' docs name, VS Code's settings and Airlock's own
+  policy and state directories
+  ([why](../decisions/2026-12-19-door-host-files-held.md)), and since 1.3.2 git's
   metadata (`.git`, `commondir`, `config.worktree`, a submodule's or worktree's config and
   hooks) and the Homebrew, Linuxbrew, MacPorts and conda system `gitconfig`. Since 1.3.2
   the paths writers name in their arguments (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`,
@@ -65,7 +68,7 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   command may fill it with names the line does not show (mv, ln, ditto, an extraction, a
   recursive or archive copy, a glob or unnamed `find` `{}` source; the root and a home
   included). A plain copy of named files is read by those names (`cp x ~/` and
-  `cp settings.json .vscode/` are allowed), and a backup named after its source as that
+  `cp extensions.json .vscode/` are allowed), and a backup named after its source as that
   file; a redirection stays file-only. Brace words, zsh's `=cp` and loopback scp / rsync
   targets are read for writers only: deny rules keep 1.2.0's reading of a word the shell
   makes. ssh's `-E` and `UserKnownHostsFile` are read where the line spells them, and
@@ -345,7 +348,29 @@ out: they reach internal addresses as routine work.
   older patterns stay case-sensitive, or `SYSTEM` would refuse a file named `system`.
   Trailing dots and spaces on each path component are dropped before matching.
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
-  `~/.config/git/config` were added that way.
+  `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
+  the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot
+  CLI, VS Code and Claude Code's plugin directory, and a new door host's file joins them.
+- Trap: an agent-config entry with a directory in it starts with a dot, or with `*/` when
+  its first directory has a plain name (`*/AppData/...`): the writers' check cuts entries
+  at each `/`, and an unanchored `AppData/...` held `cp -r assets AppData/` in a project.
+  Every `_SECRET_AGENT_CONFIG` entry starts with a dot: a plain name in `read_deny` met
+  `cat *` (goose's Windows path broke 73 tests). So a project's root `opencode.json` and
+  `kilo.json` are held from writes but stay readable, and the home-only files are read
+  only below a directory.
+- Since 1.3.5 a removal is a write: `rm`, `unlink`, `shred`, mv's source, `rsync
+  --remove-source-files` and `find -delete` meet `redirect_deny`, but a removed path the
+  line does not give is never held (`rm -f "$tmp"` stays allowed) unless it was not read
+  whole (a budget, brace forms, a link the shell decides, a find xargs feeds); a value the
+  shell decides is read as `x` and as empty; a sweep (`rm dist/*.json`, `find . -name
+  '*.json'`, `rm -f */*.o`) is refused only when it meets a listed path inside a held
+  directory, never through a plain-named directory it does not spell, and in the line's own
+  directory only for dot files; removals are judged after every other write, each once;
+  and rm's `/` is read only with `--no-preserve-root`
+  ([why](../decisions/2026-12-19-removals-read-as-writes.md)).
+- Instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules`), `.envrc` and
+  `devcontainer.json` stay out of the list
+  ([why](../decisions/2026-12-19-door-host-files-held.md)).
 - The `.pth` deny is scoped to `site-packages` and `dist-packages`, so model checkpoints
   such as `resnet50.pth` stay allowed. `sitecustomize.py` and `usercustomize.py` are denied
   (CVE-2026-120338).

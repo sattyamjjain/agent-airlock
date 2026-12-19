@@ -56,7 +56,8 @@ the call on any non-zero exit, a missing `airlock` included.
 ## Gemini CLI
 
 Install the extension in `plugins/agent-airlock-gemini` (for example
-`gemini extensions link plugins/agent-airlock-gemini` from a clone). Gemini runs hooks
+`gemini extensions link plugins/agent-airlock-gemini` from a clone); an installed extension
+lives under `~/.gemini/extensions`. Gemini runs hooks
 with a reduced environment; if `AIRLOCK_SERVE_URL` does not reach the hook, the client's
 default (`http://127.0.0.1:8765`, token from the default state directory) is what it uses.
 

@@ -359,7 +359,27 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
   `.mcp.json`, `~/.claude.json`, `.claude/settings.json`, `.claude/settings.local.json`,
   `.cursor/mcp.json`, `.vscode/mcp.json`, `.vscode/tasks.json`, `~/.gitconfig` and
   `~/.config/git/config`, and since 0.10.41 a repository's `.git/hooks/*`, `.git/config` and
-  husky's `.husky/*`. `ShellCommandPolicy`'s `redirect_deny` default holds this list too.
+  husky's `.husky/*`, and since 1.3.5 the hook, plugin and MCP files of the other hosts
+  Airlock has a door for: `.codex/hooks.json`, `.codex/config.toml`, `.cursor/hooks.json`,
+  `.github/hooks/*`, `.github/copilot/settings.json`, `.github/mcp.json`,
+  `~/.copilot/mcp-config.json`, `.gemini/settings.json`, `~/.gemini/extensions/*`, Droid's
+  `.factory/hooks.json`, `.factory/settings.json`, `.factory/settings.local.json` and
+  `.factory/mcp.json`, Augment's `.augment/settings.json` and `.augment/settings.local.json`,
+  `.devin/hooks.v1.json`, `.kiro/hooks/*` and `.kiro/settings/mcp.json`, Amp's
+  `.amp/settings.json` and `~/.config/amp/settings.json`, the plugin directories of Amp,
+  OpenCode and Kilo Code (`.amp/plugins/*`, `.opencode/plugins/*`, `.kilo/plugin/*`,
+  `.kilocode/plugin/*` and `~/.config/amp/plugins/*`, `~/.config/opencode/plugins/*`,
+  `~/.config/kilo/plugin/*`), OpenCode's and Kilo Code's config files (`opencode.json`,
+  `opencode.jsonc`, `kilo.json`, `kilo.jsonc` in any directory, and
+  `~/.config/kilo/config.json`), Claude Code's `~/.claude/plugins/*`,
+  `.junie/mcp/mcp.json`, `.warp/.mcp.json`, Cline's `cline_mcp_settings.json` in any
+  directory, goose's `~/.config/goose/config.yaml` and its Windows copy under
+  `AppData/Roaming/Block/goose`, and Zed's `~/.config/zed/settings.json` and
+  `.zed/settings.json`; VS Code's `.vscode/settings.json` (CVE-2025-53773) and its user
+  settings (`~/.config/Code/User/settings.json`, and the macOS and Windows ones below a
+  home); and Airlock's own `~/.config/airlock/*` and `~/.local/state/agent-airlock/*`.
+  `ShellCommandPolicy`'s `redirect_deny` default holds this list too, and since 1.3.5 it
+  refuses removing one of these files as it refuses writing it.
 - `CREDENTIAL_DENY_PATTERNS` (0.21.0, `agent_airlock.safe_types`): files whose content is a
   credential. Claude Code's `.claude/.credentials.json` and its `.claude.json.*` backups,
   Codex's `.codex/auth.json`, the
@@ -367,7 +387,8 @@ system files. Since 0.10.30 the defaults also hold two lists you can import on t
   `.docker/config.json`, the GitHub CLI's `.config/gh/hosts.yml`, git's
   `.git-credentials` and `.config/git/credentials`, `.netrc`, `.npmrc`, `.pypirc`, Cargo's
   and RubyGems' credentials, `.gnupg`, `/etc/gshadow`, `/etc/master.passwd`, and the `/etc/shadow-` and
-  `/etc/gshadow-` backups.
+  `/etc/gshadow-` backups, and since 1.3.5 `airlock serve`'s
+  `~/.local/state/agent-airlock/serve.token`.
   `ShellCommandPolicy`'s `read_deny` default holds this list, with the secret-bearing
   entries of the two lists above and of `DEFAULT_PATH_DENY_PATTERNS`.
 

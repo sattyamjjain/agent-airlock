@@ -602,7 +602,10 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      whatever `default` is (the default list is system paths plus every
      `safe_types.PERSISTENCE_DENY_PATTERNS` entry, matched whatever the case since 0.10.36,
      and since 0.10.41 every `AGENT_CONFIG_DENY_PATTERNS` one, `.git/hooks/*`, `.git/config`
-     and `.husky/*` among them, and since 1.3.2 `_GIT_METADATA`, each through
+     and `.husky/*` among them (1.3.5 added the door hosts' hook, plugin and MCP files, VS
+     Code's settings and Airlock's own directories, so `mv x .github/` is refused as a
+     directory it may fill), and
+     since 1.3.2 `_GIT_METADATA`, each through
      `_anywhere`, and `_GIT_SYSTEM_CONFIGS`, listed whole: `*/etc/gitconfig` would cut
      at `*/etc` and refuse every project `etc/`), an
      undecided one, `$` / glob / brace / `~user`, asked about
@@ -819,6 +822,54 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      the line's; `_sysopen_writes` and `_PYTHON_CLIS` `uu` / `json` add writers. Nested
      expansions, keys and subscripts are read within a work budget of `4 * len(word) + 4096`
      characters, refused past it, and `((` counts its parentheses
+     Since 1.3.5 a removal is read as a write: `_REMOVERS` (rm, unlink, shred and their `g`
+     names, `_REMOVER_READINGS`, GNU's and BSD's getopt) are `_NEW_WRITERS` whose paths are
+     `quiet` `_Destination`s, and so are mv's sources and `rsync --remove-source-files`'s
+     (`_copier_writes`, `late`, a loopback source through `_loopback_path`) and what find's
+     `-delete` removes (`_find_action_writes`, which also reads `-fprint*` / `-fls` files as
+     writes; a root start is skipped, since the write-action tests pin `find / -delete`). A
+     quiet write is read against `redirect_deny` in every form the line gives it but never
+     held for a value the shell decides (`_redirect`), so `rm -f "$tmp"` stays allowed; the
+     removers are in `_UNHELD_WORDS` for the same reason. It is held only where it was
+     not read whole (`_write_text` returns `""` for a quiet write only then: a glob past
+     `_MAX_GLOB`, `_INPUT_TARGET` from `_through_links`, a link whose target holds a `$`;
+     `_write_texts`' fourth value, `lost`, for brace forms `_brace_glob` cannot read, which
+     the walk's brace hold misses for find's starts and names). `_judged_once` puts quiet
+     writes and find's action writes (`_Write.added`) after the others and each only once,
+     so they never spend the link budget the other writes were read with in 1.3.4 (the
+     round-2 and round-3 fail-open reviews each found that lowering a deny) and a name find
+     gives every remover in its chain is read once (reading it per remover was quadratic:
+     300 `-name n -exec rm {} +` pairs ran past two minutes); `_name_written` reads the
+     globs `_name_parts` works out once per policy, each find name once per line
+     (`_WritePlaces.names`), holds one past `_MAX_GLOB`, and `_globs_meet` keeps a deny
+     glob's tokens (`_deny_tokens`). `_write_texts` reads a quiet `$` value as the plain
+     name `x` and as empty (`_UNDECIDED_VALUE`: `rm ".github/hooks/$f"` and `rm
+     ".codex/hooks.json$x"` are refused, `rm "$f"` is not; no empty reading that leaves no
+     path or makes a relative word absolute, so `rm -rf "$d"/*` keeps rm's verdict) and a
+     brace word past `_MAX_EXPANSIONS` as a glob (`_brace_glob`, None for an empty or
+     dot-led alternative; the walk's blanket hold is skipped when every writer is a remover,
+     `_brace_removals_read`). A quiet glob whose name starts with a wildcard is read whole
+     against the globs whose cuts its directory meets (`_holding`, `_swept`: `rm .codex/*`
+     refused, `rm .github/*.md` not), else only for its dot files under dot globbing, the
+     line's own directory included (`rm -f *.json` beside an `opencode.json` is a
+     documented limit). A wildcard-led directory part does not reach a plain-named directory
+     a glob holds whole anywhere (`_plain_directory`, `_swept_past`: only sshd's
+     `authorized_keys/*` and `*/authorized_keys/*`) unless the path spells it, so `rm -f
+     */*.o` stays allowed, as 1.3.4 left it. find's `{}` given to a remover (`_with_marker`,
+     `_Walk.find_starts` from `_find_starts`: GNU's and BSD's leading options together; a
+     lone `-` and a leading `,` or `)` are starts, `_expression_start`; None for
+     `-files0-from`) is read as find's start directories and, with `anywhere`, as each name
+     test that starts with no wildcard meeting a relative deny glob's last part or a
+     dot-led directory (`_name_written`); xargs input to a remover is held (`_INPUT_TARGET`,
+     not quiet), and so is a find that xargs runs or that holds the input marker in its
+     words (an `added` `_INPUT_TARGET` write). A link to `$PWD/...` / `$HOME/...` is read
+     through `_tilde_form`. An rsync or scp source on a bracketed host (`[::1]:`,
+     `_BRACKETED_HOST`) is read as remote only where it is removed: a destination keeps
+     1.3.4's undecided reading. rm keeps `/` unless the reading carries
+     `--no-preserve-root` (`_is_root`), as GNU and BSD rm do; a pinned `sh -c 'rm -rf /'`
+     verdict depends on it. `_directory_glob` first tries `_cuts_pattern`, every cut as one
+     compiled pattern: reading each removed operand cut by cut made `rm` with 20,000
+     operands ten times slower
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from
@@ -1093,7 +1144,15 @@ budgets are operational controls.
   call.
 - **Path deny lists.** In `SafePathValidator` only the entries of `PERSISTENCE_DENY_PATTERNS`
   and `AGENT_CONFIG_DENY_PATTERNS` match whatever the case (`_CASELESS_PATTERNS`); the older
-  ones stay case-sensitive, or `SYSTEM` would refuse a file named `system`. It and
+  ones stay case-sensitive, or `SYSTEM` would refuse a file named `system`. An
+  `AGENT_CONFIG_DENY_PATTERNS` entry with a directory in it starts with a dot, or with `*/`
+  when its first directory has a plain name (`*/AppData/...`, `*/Library/Application
+  Support/...`): the writers' check cuts an entry at each `/`, and a cut at a plain name
+  held a project's own directory of that name (`cp -r assets AppData/`). A
+  `_SECRET_AGENT_CONFIG` entry starts with a dot: `read_deny` meets globs with globs, and a
+  plain-named entry met `cat *` (goose's Windows path there broke 73 tests).
+  A new door host's file joins the list, and its MCP file `_SECRET_AGENT_CONFIG` too
+  (`tests/test_agent_config_door_hosts_1_3_5.py` fails until it does). It and
   `FilesystemPolicy` also match the path with each component's trailing dots and spaces
   dropped (`filesystem._fold_trailing_dots`). `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath`
   arguments (step 7); step 3 reads only `FilesystemPolicy.deny_patterns`, empty by default.

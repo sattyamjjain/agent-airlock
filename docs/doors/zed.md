@@ -8,7 +8,8 @@ start each local server through [`airlock run`](mcp-run.md). Read on 8 December 
 
 ## Install
 
-In Zed's `settings.json` (`zed: open settings file`), the custom server entry under
+In Zed's `settings.json` (`zed: open settings file`; `~/.config/zed/settings.json`,
+[configuring Zed](https://zed.dev/docs/configuring-zed)), the custom server entry under
 `context_servers`, with `command` and `args` wrapped:
 
 ```json
