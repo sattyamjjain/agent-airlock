@@ -12738,6 +12738,7 @@ def _shifting_words(
         return [], []
     args = argv[1:]
     vanishing: list[str] = []
+    named: set[str] = set()  # each name's glob values are added once (a long line repeats it)
     for index, word in enumerate(args[: _interpreter_options_end(reader, args, globbed)]):
         if index == len(args) - 1:
             break
@@ -12745,10 +12746,12 @@ def _shifting_words(
             vanishing.append(word)
             continue
         for match in _RUN_TIME_EXPANSION.finditer(word):
+            name = _expansion_parts(match)[0]
+            if name in named:
+                continue
+            named.add(name)
             vanishing += [
-                value
-                for value in values.get(_expansion_parts(match)[0], [])
-                if any(char in value for char in "*?[")
+                value for value in values.get(name, []) if any(char in value for char in "*?[")
             ]
     patterns = {word for word in args if _PATTERN_SYNTAX.search(word)}
     end = _interpreter_options_end(reader, args, {*globbed, *patterns})

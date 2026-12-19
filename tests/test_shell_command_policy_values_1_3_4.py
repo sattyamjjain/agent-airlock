@@ -16,6 +16,7 @@ import pytest
 
 from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import ShellCommandPolicy
+from tests._coverage_state import coverage_active
 
 ALLOW = shell_command_defaults(default="allow")["shell_policy"]
 OPEN = ShellCommandPolicy(default="allow")
@@ -50,11 +51,15 @@ def _held(command: str) -> None:
     assert OPEN.decide(command).verdict == "deny", command
 
 
+#: Coverage's instrumentation inflates each call several-fold (tests/_coverage_state.py).
+_SLOWDOWN = 6.0 if coverage_active() else 1.0
+
+
 def _quick(command: str, verdict: str, seconds: float = 5) -> None:
     start = time.perf_counter()
     decision = OPEN.decide(command)
     assert decision.verdict == verdict, decision
-    assert time.perf_counter() - start < seconds
+    assert time.perf_counter() - start < seconds * _SLOWDOWN
 
 
 class TestFunctionBodies:

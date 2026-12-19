@@ -14,6 +14,10 @@ import pytest
 
 from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import ShellCommandPolicy
+from tests._coverage_state import coverage_active
+
+#: Coverage's instrumentation inflates each call several-fold (tests/_coverage_state.py).
+_SLOWDOWN = 6.0 if coverage_active() else 1.0
 
 ALLOW = shell_command_defaults(default="allow")["shell_policy"]
 OPEN = ShellCommandPolicy(default="allow")
@@ -137,7 +141,7 @@ class TestRunTimeValues:
         calls = "; ".join(['node "$1"'] * 2000)
         decision = OPEN.decide(f"set -- {words}; {calls}")
         assert decision.verdict == "allow", decision
-        assert time.perf_counter() - start < 5
+        assert time.perf_counter() - start < 5 * _SLOWDOWN
 
 
 class TestSpelledOptions:
@@ -203,10 +207,10 @@ class TestUnsetWords:
         start = time.perf_counter()
         decision = OPEN.decide("node " + " ".join(["$X"] * 1300) + " -e1")
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
-        assert time.perf_counter() - start < 5
+        assert time.perf_counter() - start < 5 * _SLOWDOWN
 
     def test_many_unset_words_without_code_are_allowed_quickly(self) -> None:
         start = time.perf_counter()
         decision = OPEN.decide("node " + " ".join(["$X"] * 1300))
         assert decision.verdict == "allow", decision
-        assert time.perf_counter() - start < 5
+        assert time.perf_counter() - start < 5 * _SLOWDOWN
