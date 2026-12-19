@@ -7810,6 +7810,62 @@ agent-config list (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <
 <code>~/.gitconfig</code>). Until then <code>allow=("git *",)</code> admitted
 <code>git diff --output=.git/hooks/pre-commit main</code> and <code>git format-patch -o .git/hooks HEAD~1</code>,
 and with <code>echo</code> allowed, <code>echo x &gt; .mcp.json</code> was written.</p>
+<p>Since 1.3.5 the list also holds the hook and MCP files of the other hosts Airlock has a
+door for: Codex's <code>.codex/hooks.json</code> and <code>.codex/config.toml</code>, Cursor's
+<code>.cursor/hooks.json</code>, Copilot's <code>.github/hooks/*</code>, <code>.github/copilot/settings.json</code> and
+<code>.github/mcp.json</code> and Copilot CLI's <code>~/.copilot/mcp-config.json</code>, Gemini CLI's
+<code>.gemini/settings.json</code> and the extensions it loads from <code>~/.gemini/extensions</code>, Droid's
+and Augment's hooks and settings files and Droid's <code>.factory/mcp.json</code>, Devin's
+<code>.devin/hooks.v1.json</code>, Kiro's <code>.kiro/hooks/*</code> and <code>.kiro/settings/mcp.json</code>, Amp's
+<code>.amp/settings.json</code> and <code>~/.config/amp/settings.json</code>, the plugin directories Amp,
+OpenCode and Kilo Code run Airlock from (<code>.amp/plugins/*</code>, <code>.opencode/plugins/*</code>,
+<code>.kilo/plugin/*</code>, <code>.kilocode/plugin/*</code> and their copies under <code>~/.config</code>), OpenCode's
+and Kilo Code's config files (<code>opencode.json</code>, <code>kilo.json</code> and the rest), Claude Code's
+plugin directory <code>~/.claude/plugins</code>, and the MCP files of Junie, Warp, Cline (in any
+directory, since its VS Code extension keeps one too), goose (<code>~/.config/goose/config.yaml</code>,
+and <code>%APPDATA%\Block\goose\config\config.yaml</code> on Windows) and Zed. It also holds VS
+Code's <code>.vscode/settings.json</code>, where <code>"chat.tools.autoApprove": true</code> turns off Copilot's
+confirmations (CVE-2025-53773), VS Code's user settings on Linux, macOS and Windows, and
+Airlock's own policy and state directories (<code>~/.config/airlock</code>,
+<code>~/.local/state/agent-airlock</code>). Until then <code>allow=("tee *",)</code> admitted
+<code>tee .codex/hooks.json</code>, so an agent could rewrite the hook that runs Airlock. A command
+that may fill one of these directories is refused as well: <code>mv dependabot.yml .github/</code>
+and <code>cp -r workflows .github/</code> are denied, and naming the target
+(<code>mv dependabot.yml .github/dependabot.yml</code>, <code>cp -r workflows .github/workflows</code>) is not.</p>
+<p>Since 1.3.5 a removal is read as a write: the files <code>rm</code>, <code>unlink</code> and <code>shred</code> name (read
+with GNU's and BSD's options), a source <code>mv</code> moves away, what <code>rsync
+--remove-source-files</code> sends (from a loopback host too, <code>[::1]:</code> included) and what <code>find
+-delete</code> removes.
+So <code>rm .codex/hooks.json</code>, <code>unlink .devin/hooks.v1.json</code>, <code>mv .cursor/hooks.json /tmp/x</code>
+and <code>rm -r .kiro</code> are refused, and so is <code>rm .claude/settings.json</code>, which 1.3.3 held from
+writes. A glob whose name starts with a wildcard is read whole when it sweeps a directory
+a listed path sits below (<code>rm .codex/*</code> is refused, <code>rm .github/*.md</code> is not), and
+elsewhere, the line's own directory included, only for the dot files it matches under dot
+globbing. A directory part that starts with a wildcard is read the same way: <code>rm -f
+*/.codex/hooks.json</code> is refused, while <code>rm -f */*.o</code> and <code>rm -rf packages/*/node_modules</code>
+are not read as reaching an <code>authorized_keys/</code> directory, which the list holds anywhere for
+sshd's per-user layout. A word with more brace forms than the policy makes is read as a
+glob (<code>rm -f frame_{001..120}.png</code>), unless an alternative may name a dot file or is
+empty (<code>{,x}.codex</code> makes <code>.codex</code>). find's <code>{}</code> and <code>-delete</code> are read as each directory
+find starts in, under GNU's and BSD's readings of its leading options (a lone <code>-</code>, or a
+leading <code>,</code> or <code>)</code>, is a start to one of them), and, anywhere below, as each name its tests
+give that does not start with a wildcard, against a listed file's name or a dot directory
+(<code>find . -name hooks.json -exec rm {} +</code>, <code>find . -name .codex -exec rm -r {} +</code>). A
+value the shell decides is read as a plain name and as empty, so what the line spells
+around it still counts (<code>rm ".github/hooks/$f"</code> and <code>rm ".codex/hooks.json$x"</code> are
+refused), while a path the line does not give is not held, since removing a file the list
+does not name writes nothing: <code>rm -f "$tmp"</code> is allowed as before, and an empty value is
+not read where it would make a relative word absolute (<code>rm -rf "$d"/*</code> is judged by rm's
+rules). A link the line makes to <code>$PWD/...</code> or <code>$HOME/...</code> is read as one to <code>~+/...</code> or
+<code>~/...</code>. What the policy cannot read whole is held: the paths xargs hands a remover (<code>ls
+*.tmp | xargs rm</code> is asked about), a find xargs runs or hands its input to (<code>echo .codex
+-delete | xargs find</code>, <code>xargs -I{} find {} -delete</code>), starts find reads from a file
+(<code>-files0-from</code>), find's starts and names with more brace forms than the policy makes, a
+glob or find name longer than 1,024 characters, a link whose target the shell decides and
+a chain of links past the policy's budget. rm's <code>/</code> is read only with
+<code>--no-preserve-root</code>: GNU rm keeps it otherwise, and BSD rm always does; <code>find / -delete</code>
+is judged by the policy's rules. The file find's <code>-fprint</code>, <code>-fprint0</code>, <code>-fprintf</code> and
+<code>-fls</code> write is read as a write too.</p>
 <p>Since 1.3.2 the policy reads where a program writes in its own arguments, as it reads a
 redirection: the destination of <code>cp</code>, <code>mv</code>, <code>install</code>, <code>ln</code>, <code>link</code>, <code>ditto</code>, <code>rsync</code> and
 <code>scp</code> (or their <code>-t</code> directory), every file <code>tee</code> names, <code>dd of=</code>, the files <code>sed -i</code>
@@ -7828,7 +7884,7 @@ the command may fill it with names the line does not show: <code>mv</code>, <cod
 recursive or archive copy (<code>cp -r</code>, <code>rsync -a</code>) and an extraction (<code>tar -C</code>, <code>unzip -d</code>).
 So <code>mv payload sub/.git</code>, <code>cp -r payload ~/</code> and <code>tar -xf p.tar -C ~/.ssh</code> are refused
 too, while a plain copy of named files is read by the names it gives
-(<code>cp settings.json .vscode/</code> writes <code>.vscode/settings.json</code> and is allowed; a glob or
+(<code>cp extensions.json .vscode/</code> writes <code>.vscode/extensions.json</code> and is allowed; a glob or
 <code>find</code>'s <code>{}</code> with no name test among the sources reads it as a directory again, so
 <code>cp *.json .vscode/</code> is refused), and a destination named as a backup of its source is
 read as that file (<code>cp ~/.bashrc ~/.bashrc.bak</code>). <code>install -m 755 tool /usr/local/bin/tool</code> needs
@@ -8154,14 +8210,21 @@ say; no approver is asked.</p>
   <code>SafePath</code>'s <code>DEFAULT_PATH_DENY_PATTERNS</code> whose content is a secret;</li>
 <li>the agent configuration that carries secrets: <code>.mcp.json</code>, <code>.claude.json</code>,
   <code>.claude/settings.json</code>, <code>.claude/settings.local.json</code>, <code>.cursor/mcp.json</code>,
-  <code>.vscode/mcp.json</code> (an MCP server's entry holds its environment, tokens included);</li>
+  <code>.vscode/mcp.json</code>, and since 1.3.5 <code>.codex/config.toml</code>, <code>.gemini/settings.json</code>,
+  OpenCode's and Kilo Code's config files under <code>.opencode</code>, <code>.kilo</code> and <code>~/.config</code>,
+  Amp's settings, <code>.kiro/settings/mcp.json</code>, <code>.factory/mcp.json</code>,
+  <code>~/.copilot/mcp-config.json</code>, and the MCP files of Junie, Warp, Cline, goose and Zed (an
+  MCP server's entry holds its environment, tokens included). Copilot CLI's
+  <code>.github/mcp.json</code>, which its docs ask to keep free of credentials, is held from writes
+  only, so <code>rg foo .github</code> still reads;</li>
 <li><code>safe_types.CREDENTIAL_DENY_PATTERNS</code>, which <code>SafePath</code> refuses too since 0.21.0: Claude
   Code's <code>.claude/.credentials.json</code> and the copies it keeps of <code>.claude.json</code>
   (<code>.claude.json.*</code>, <code>~/.claude/backups/</code>), Codex's <code>.codex/auth.json</code>, <code>.config/gcloud</code>,
   <code>.azure</code>, <code>.kube/config</code>, <code>.docker/config.json</code>, <code>.config/gh/hosts.yml</code>,
   <code>.git-credentials</code>, <code>.config/git/credentials</code>, <code>.netrc</code>, <code>.npmrc</code>, <code>.pypirc</code>, Cargo's and
   RubyGems' credentials, <code>.gnupg</code>, <code>/etc/gshadow</code>, <code>/etc/master.passwd</code> and the
-  <code>/etc/shadow-</code> / <code>/etc/gshadow-</code> backups;</li>
+  <code>/etc/shadow-</code> / <code>/etc/gshadow-</code> backups, and since 1.3.5 the token <code>airlock serve</code>
+  keeps in its state directory (<code>~/.local/state/agent-airlock/serve.token</code>);</li>
 <li><code>~</code>, <code>/</code>, <code>/home</code> and <code>/Users</code>: a reader given one (<code>rg -uuu key ~</code>, <code>grep -r key /</code>,
   <code>tar czf - ~</code>) reads every file below it.</li>
 </ul>
@@ -8621,8 +8684,8 @@ algorithm, never the other arguments: <code>ssh-keygen generates a classical rsa
 </tr>
 <tr>
 <td><code>redirect_deny</code></td>
-<td><code>/dev/*</code>, <code>/etc/*</code>, <code>/boot/*</code>, <code>/sys/*</code>, <code>/proc/*</code>, <code>/bin/*</code>, <code>/sbin/*</code>, <code>/usr/*</code>, <code>/lib/*</code>, <code>/lib64/*</code>, <code>/var/spool/cron/*</code>, <code>~/.ssh/*</code> and <code>.ssh/*</code> anywhere, <code>~/.bashrc</code>, <code>~/.bash_profile</code>, <code>~/.profile</code>, <code>~/.zshrc</code>, and the places <code>SafePath</code> refuses because they start a program again (shell start files, cron, launchd, systemd, <code>authorized_keys</code>, Python startup hooks) or a coding agent, an IDE or git runs from (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>, <code>~/.gitconfig</code>, <code>.git/hooks/*</code>, <code>.git/config</code>, <code>.husky/*</code>), and since 1.3.2 <code>.git</code>, <code>.git/commondir</code>, <code>.git/config.worktree</code>, and a submodule's or worktree's <code>config</code>, <code>hooks/*</code>, <code>commondir</code> and <code>config.worktree</code> under <code>.git/modules/</code> and <code>.git/worktrees/</code>, in any directory, and the <code>etc/gitconfig</code> of Homebrew, Linuxbrew, MacPorts and conda</td>
-<td>globs (<code>*</code> crosses <code>/</code>, matched whatever the case) of paths a redirection, or (1.3.2) a writer's argument, may not write; a writer's path is also read as a directory; <code>()</code> turns the check off</td>
+<td><code>/dev/*</code>, <code>/etc/*</code>, <code>/boot/*</code>, <code>/sys/*</code>, <code>/proc/*</code>, <code>/bin/*</code>, <code>/sbin/*</code>, <code>/usr/*</code>, <code>/lib/*</code>, <code>/lib64/*</code>, <code>/var/spool/cron/*</code>, <code>~/.ssh/*</code> and <code>.ssh/*</code> anywhere, <code>~/.bashrc</code>, <code>~/.bash_profile</code>, <code>~/.profile</code>, <code>~/.zshrc</code>, and the places <code>SafePath</code> refuses because they start a program again (shell start files, cron, launchd, systemd, <code>authorized_keys</code>, Python startup hooks) or a coding agent, an IDE or git runs from (<code>.mcp.json</code>, <code>.claude/settings.json</code>, <code>.vscode/tasks.json</code>, <code>~/.gitconfig</code>, <code>.git/hooks/*</code>, <code>.git/config</code>, <code>.husky/*</code>, and since 1.3.5 the hook, plugin and MCP files of the other door hosts, VS Code's workspace and user settings and Airlock's own policy and state directories), and since 1.3.2 <code>.git</code>, <code>.git/commondir</code>, <code>.git/config.worktree</code>, and a submodule's or worktree's <code>config</code>, <code>hooks/*</code>, <code>commondir</code> and <code>config.worktree</code> under <code>.git/modules/</code> and <code>.git/worktrees/</code>, in any directory, and the <code>etc/gitconfig</code> of Homebrew, Linuxbrew, MacPorts and conda</td>
+<td>globs (<code>*</code> crosses <code>/</code>, matched whatever the case) of paths a redirection, or (1.3.2) a writer's argument, may not write, nor (1.3.5) a remover remove; a writer's path is also read as a directory; <code>()</code> turns the check off</td>
 </tr>
 <tr>
 <td><code>redirect_allow</code></td>
@@ -8672,6 +8735,35 @@ command.</p>
   whatever it names. Only the command line is read. <code>git_remotes</code> trusts that <code>origin</code>
   is what the repository says it is, and <code>git -C other-repo push origin</code> pushes to that
   repository's <code>origin</code>.</li>
+<li>Files that steer an agent or start a program without being a hook or MCP file:
+  instruction files (<code>AGENTS.md</code>, <code>CLAUDE.md</code>, <code>.cursor/rules</code>), <code>.envrc</code>, and
+  <code>.devcontainer/devcontainer.json</code>. Add them to <code>redirect_deny</code> if your agents should
+  not write them.</li>
+<li>A read of OpenCode's or Kilo Code's config file at a project's root (<code>cat opencode.json</code>,
+  <code>cat kilo.json</code>): <code>read_deny</code> would meet it in <code>cat *</code>, so only the copies under
+  <code>.opencode</code>, <code>.kilo</code> and <code>~/.config</code> are refused. Writes to all of them are refused.</li>
+<li>goose's config on Windows and VS Code's user settings on macOS and Windows are read
+  only below a directory (<code>~/AppData/...</code>, <code>C:\Users\u\AppData\...</code>), never at the
+  line's own directory: they sit below a home, and <code>read_deny</code> does not hold them, since
+  <code>cat *</code> would meet a glob led by a plain name.</li>
+<li>A removal the policy cannot place: a directory above a held one (<code>rm -r ../project</code>,
+  <code>rm -r /Users</code>, <code>find . -type f -exec rm {} +</code>, <code>rsync --remove-source-files . /tmp/x</code>);
+  a glob whose name starts with a wildcard, read only for its dot files, in the line's own
+  directory or one no listed path sits below (<code>rm -f *.json</code> beside an <code>opencode.json</code>,
+  <code>rm sub/?pencode.json</code>);
+  a find name test that starts with a wildcard or names a plain directory, read as a sweep
+  of where find starts (<code>find . -name '*.json' -exec rm {} +</code>, <code>find . -name hooks -exec
+  rm -r {} +</code>); a file find names only through a directory the list holds whole
+  (<code>find . -name airlock.json -exec rm {} +</code> for <code>.github/hooks/airlock.json</code>) or only by
+  <code>-path</code> or <code>-regex</code>; a removal after a <code>cd</code> the shell decides (<code>cd "$D"</code>, <code>cd .c*</code>); a
+  value the line gives in a way the policy does not follow (a positional parameter, an
+  array, <code>${F/x/y}</code>, <code>printf -v</code>, <code>read</code>, a nested loop), or past the number of
+  directory changes or of a name's values the policy follows; programs that remove a file
+  as they go (<code>gzip</code>, <code>xz</code>, <code>zstd --rm</code>, <code>tar --remove-files</code>, <code>zip -m</code>, <code>7z -sdel</code>, <code>rename</code>,
+  <code>trash</code>, <code>parallel rm</code>); git's own working-tree commands (<code>git rm</code>, <code>git mv</code>,
+  <code>git checkout --</code>, <code>git restore</code>, <code>git clean</code>, <code>git stash</code>); and a change of a file's
+  mode or owner (<code>chmod</code>, <code>chown</code>, <code>chattr</code>).</li>
+<li>Codex's and Copilot's installed plugins, whose directories their docs do not name.</li>
 <li>What a program does with its input. An <code>allow</code> rule for an interpreter
   (<code>python *</code>) admits any script it runs.</li>
 <li>A wrapper not in the table is judged as the command itself. Only <code>deny</code> and <code>ask</code> rules

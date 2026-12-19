@@ -7618,7 +7618,8 @@ install <code>agent-airlock-copilot</code>. Its hook calls <code>airlock</code> 
 the call on any non-zero exit, a missing <code>airlock</code> included.</p>
 <h2 id="gemini-cli">Gemini CLI<a class="headerlink" href="#gemini-cli" title="Permanent link">&para;</a></h2>
 <p>Install the extension in <code>plugins/agent-airlock-gemini</code> (for example
-<code>gemini extensions link plugins/agent-airlock-gemini</code> from a clone). Gemini runs hooks
+<code>gemini extensions link plugins/agent-airlock-gemini</code> from a clone); an installed extension
+lives under <code>~/.gemini/extensions</code>. Gemini runs hooks
 with a reduced environment; if <code>AIRLOCK_SERVE_URL</code> does not reach the hook, the client's
 default (<code>http://127.0.0.1:8765</code>, token from the default state directory) is what it uses.</p>
 <h2 id="opencode-and-kilo-code">OpenCode and Kilo Code<a class="headerlink" href="#opencode-and-kilo-code" title="Permanent link">&para;</a></h2>
