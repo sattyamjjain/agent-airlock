@@ -7880,7 +7880,10 @@ or <code>find -exec</code> hands over) is asked about when the policy can ask, w
 (<code>cp -r payload ~/</code>, <code>rsync -a payload/ /</code>, <code>tar -xf p.tar -C ~</code>) is refused, since the
 denied system paths, <code>~/.ssh/*</code> and the shell start files are under them (<code>cp x ~/</code> writes
 <code>~/x</code> and is allowed), and so is <code>mv x /dev/null</code>, <code>coreutils mv</code> included, which replaces
-the device (<code>cp x /dev/null</code> writes into it and is allowed).</p>
+the device (<code>cp x /dev/null</code> writes into it and is allowed). Since 1.3.3 a <code>~</code> target is
+read with each value the line gives <code>HOME</code>, anywhere on the line, compound commands and
+loops included, as the read check reads it (<code>HOME=.git; cp payload ~/config</code> is refused),
+and held where that value is not sure at the write, as a <code>$HOME/...</code> target is.</p>
 <p>Since 1.3.3 more programs' own paths are read the same way: <code>curl -o</code>, <code>-O</code> (the URL's
 last path segment), <code>--output-dir</code> and an upload to a <code>file:</code> URL (<code>-T</code>; a loopback host
 such as <code>127.0.0.1</code> is this machine, under <code>--proto-default file</code> a URL with no scheme
@@ -7920,7 +7923,9 @@ option list a writer reads from its environment, set on the line (<code>GZIP</co
 <code>VALGRIND_OPTS</code> and the like), holds the command; where the line gives such a list a
 value it shows, for unzip and the compressors, the value is read as options
 before the command's own instead (<code>GZIP='-S rc' gzip -k ~/.bash</code> writes <code>~/.bashrc</code> and is
-refused). A <code>.valgrindrc</code> the line writes where a valgrind it runs reads one holds it too.</p>
+refused). Such a list set anywhere on the line, inside a compound command or a function
+too, holds the command. A <code>.valgrindrc</code> the line writes where a valgrind it runs reads one
+holds it too.</p>
 <p>A link the line makes is followed when the line then writes through it:
 <code>ln -s .git/hooks h &amp;&amp; cp evil h/pre-commit</code> writes <code>.git/hooks/pre-commit</code> and is refused,
 as are a hard link, <code>link</code>, <code>cp -s</code> and <code>cp -l</code>, and a <code>mv</code>, <code>cp -P</code>, <code>rsync</code> or <code>ditto</code>
@@ -8030,7 +8035,17 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   such as <code>docker exec c sh -c</code>), and in a comment. Single-quoted text is text, as it is
   to the shell, so <code>grep '`' a.txt</code> and <code>sed -n '/`/p' a.txt</code> are judged by the
   rules like any other command;</li>
-<li>inline code: <code>python -c</code>, <code>node -e</code>, <code>perl -e</code> and <code>-c</code>, <code>ruby -e</code>;</li>
+<li>inline code: <code>python -c</code>, <code>node -e</code>, <code>perl -e</code> and <code>-c</code>, <code>ruby -e</code>, since 1.3.3 read
+  with each interpreter's own option grammar (attached and separate values, bundles and
+  long options as the interpreter reads them: <code>perl -le 'print 1'</code>, <code>ruby --disable gems -e
+  1</code> and <code>node --stack-size 100 -e 1</code> are refused), also when a version follows the name
+  (<code>perl5.34</code>, <code>ruby3.3</code>, <code>node22</code>) and for PyPy. A perl <code>-M</code>, <code>-m</code> or <code>-d:</code> argument that
+  is more than a module name with <code>=</code> arguments, a <code>-F</code> pattern that leaves its quotes,
+  interpolates or holds a code group, and a node <code>-r</code>, <code>--import</code> or <code>--loader</code> value that
+  is a <code>data:</code> URL (after any spaces a URL parser drops) are inline code too. An option
+  given by a <code>$</code> word is read with each value the line assigns it, inside compound
+  commands, loops and functions too, several <code>$</code> words together; a line with more
+  combinations than the policy reads is refused;</li>
 <li>a shell or interpreter with no program to read but stdin or a terminal: <code>sh</code> in a pipe,
   <code>bash -s</code>, <code>sudo -i</code>, <code>doas -s</code>, <code>chroot</code> with no command, since 1.2.1 <code>su</code>,
   <code>runuser</code>, <code>newgrp</code> and <code>sg</code> opening a shell on a line with a pipe or an input
@@ -8053,7 +8068,10 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   <code>RSYNC_CONNECT_PROG</code>, <code>RSYNC_SHELL</code>, <code>TAR_OPTIONS</code>, <code>ZIPOPT</code>, <code>ZIP</code> and <code>SSH_ASKPASS</code>, and
   since 0.10.40 <code>MANOPT</code>, <code>LESSOPEN</code> and <code>LESSCLOSE</code>), as <code>NAME=value cmd</code> or through <code>env</code>,
   and since 0.18.3 as <code>NAME+=value</code>, through <code>export</code>, <code>declare</code>, <code>typeset</code>, <code>local</code> or
-  <code>readonly</code>, or with a bare name after one of them (<code>export GIT_SSH_COMMAND</code>);</li>
+  <code>readonly</code>, or with a bare name after one of them (<code>export GIT_SSH_COMMAND</code>), and since
+  1.3.3 as a <code>for</code> or <code>select</code> loop's variable, through <code>read</code>, <code>printf -v</code>, <code>mapfile</code> or
+  <code>getopts</code>, by <code>${NAME:=WORD}</code>, and through such a setter whose variable a <code>$</code> value
+  names (<code>for PATH in /tmp/x; do ls; done</code>);</li>
 <li><code>ssh</code>, <code>scp</code> or <code>sftp -F</code> with a config file other than <code>/dev/null</code> or <code>none</code>, which can
   set ProxyCommand; <code>ssh -I</code> and <code>-o PKCS11Provider=</code> / <code>SecurityKeyProvider=</code>, which load a
   library; an old-style <code>tar</code> first word holding <code>I</code> or <code>F</code> (<code>tar xIf p a.tar</code>), whose
@@ -8188,7 +8206,10 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   counted against a suffix-only entry such as <code>*.env</code> only when its own text, not the <code>*</code>,
   makes part of the suffix: <code>cat config/*.e*</code> and <code>cat config.*</code> (<code>config.env</code>) are
   denied, <code>cat docs/*</code> and <code>cat src/foo*</code> are not; <code>cat *.en[v]</code> and <code>cat *.en?</code> end in
-  text and are denied. A relative glob is never read as the home (<code>cat *</code> may name a file
+  text and are denied. Since 1.3.3 a bracket that negates a character class
+(<code>.en[![:punct:]]</code>) is read as matching any character, and a bracket with a quoted, escaped
+or <code>$</code> member (<code>.en[v\]]</code>) makes the line unreadable, so it is denied. A relative glob is
+never read as the home (<code>cat *</code> may name a file
   called <code>~</code>). A word with more than 64 brace expansions, or a glob
   longer than 1,024 characters, or more than 4,096 characters of glob in one line, is asked
   about when the policy can ask (an <code>ask</code> rule or <code>default="ask"</code>), else denied. An extended glob or a zsh glob qualifier (<code>@(.env)</code>,
