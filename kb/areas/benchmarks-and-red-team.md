@@ -42,8 +42,12 @@ block-coverage bound over invented attack-success rates
 - **Competitor numbers only where the comparison was run.** The comparison with
   Microsoft's Agent Governance Toolkit is published whatever it shows, and its page leads
   with what the toolkit does better
-  ([why](../decisions/2026-12-19-agt-comparison-published-whatever-it-shows.md)). Until it
-  runs, the only head-to-head is Docker MCP Gateway; LlamaFirewall and Invariant are "scope-claimed, not re-run". The gateway
+  ([why](../decisions/2026-12-19-agt-comparison-published-whatever-it-shows.md)). It runs
+  in `benchmarks/vs_agt/` (first run 2026-12-19), pre-registered: corpus, configurations
+  and scoring rule committed before the toolkit runs, and never changed afterwards without
+  a note beside the original in `RESULTS.md`. The toolkit runs only in a throwaway
+  environment from the hash-pinned `requirements-agt.txt`; CI never installs it. The other
+  head-to-head is Docker MCP Gateway; LlamaFirewall and Invariant are "scope-claimed, not re-run". The gateway
   result is worded as "a different layer", because that gateway never claims to check
   argument types ([why](../decisions/2026-12-05-competitor-numbers-only-where-run.md)).
 - **The harness zeros are not injection resistance.** Every page that quotes the harness row
