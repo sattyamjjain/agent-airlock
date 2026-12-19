@@ -32,4 +32,4 @@ a policy is refused unless `--stateless-ok` says you know; use
 | --- | --- |
 | 0 | allow |
 | 1 | deny or ask |
-| 2 | the request, the policy or the command line could not be read (`{"error": ...}` on stderr): over 1 MiB, a repeated key, `NaN`, nesting past 32 levels, not an `airlock.check/v1` request |
+| 2 | the request, the policy or the command line could not be read (`{"error": ...}` on stderr): over 1 MiB, a repeated key, `NaN`, a number past a double's range or an integer longer than 4,300 digits, nesting past 32 levels, not an `airlock.check/v1` request |
