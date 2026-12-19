@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.4] - 2026-12-19
+
+A patch release: shell rules read more of the values the shell gives a command, and more of
+the files some programs write. The change only adds refusals: a differential against 1.3.3
+(3.4 million decisions under ten policies) found no verdict lowered. Some ordinary lines are now
+asked about or denied; Changed says which kinds.
+
+### Fixed
+
+- A glob a `for` or `select` loop or an assignment hands an interpreter's options
+  (`for f in *.js; do node "$f"; done`, `X=*.js; node $X`) is held as `node *.js` has been
+  since 1.3.3 (rule `option (undecided glob)`); `./*.js` still admits it.
+- `ShellCommandPolicy` reads more of the values the shell gives an interpreter's options
+  and its program, the names some builtins assign and the files some programs write, in
+  more of the ways the shell and the programs read them.
+- A line whose brackets, expansions or subscripts nest deeply is read in time that grows
+  with its length; past a nesting budget it is refused as `unanalyzable`.
+
+### Changed
+
+- Stricter under an allow rule for the program or `default="allow"`: more lines whose
+  meaning depends on values the shell decides only when it runs are denied as
+  `unanalyzable`, a line that sets one more variable that changes what a command runs is
+  denied, and some lines whose words a shell option the line sets may change, or that run
+  a program writing files beside its inputs, are asked about. Where the policy's
+  `default` is `"ask"` with no rule naming them, the lines now asked about were asked about
+  before, and the lines now denied were asked about.
+
 ## [1.3.3] - 2026-12-19
 
 A patch release: shell rules read where more programs write, and what the runner programs
