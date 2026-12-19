@@ -39,8 +39,11 @@ block-coverage bound over invented attack-success rates
   hidden-character cue itself.
 - **Anything not pre-registered says so.** The 0/400 benign re-run on the 0.10.38 wheel was
   not pre-registered, and the README sentence carries that label.
-- **Competitor numbers only where the comparison was run.** The only head-to-head is Docker
-  MCP Gateway; LlamaFirewall and Invariant are "scope-claimed, not re-run". The gateway
+- **Competitor numbers only where the comparison was run.** The comparison with
+  Microsoft's Agent Governance Toolkit is published whatever it shows, and its page leads
+  with what the toolkit does better
+  ([why](../decisions/2026-12-19-agt-comparison-published-whatever-it-shows.md)). Until it
+  runs, the only head-to-head is Docker MCP Gateway; LlamaFirewall and Invariant are "scope-claimed, not re-run". The gateway
   result is worded as "a different layer", because that gateway never claims to check
   argument types ([why](../decisions/2026-12-05-competitor-numbers-only-where-run.md)).
 - **The harness zeros are not injection resistance.** Every page that quotes the harness row
@@ -126,6 +129,13 @@ own plan quota, not API credit. Ask him before starting one
   trusted-project entry.
 - The runner forwards the environment. An exported Anthropic key bills API credit.
 - `cursor-agent` is installed but not logged in; it is reported as "measured nothing".
+
+### Runs on his quota or credit, and red-team campaigns
+
+Until 31 March 2027 Claude starts none of them: no harness run, no paid API run, no
+red-team campaign. Each is prepared as one command with a cost or quota estimate and parked
+for Sattyam. Deterministic work with no model in the loop goes ahead
+([why](../decisions/2026-12-19-no-quota-paid-or-red-team-runs.md)).
 
 ### Paid API runs
 
