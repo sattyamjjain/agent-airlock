@@ -8242,7 +8242,11 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
 <ul>
 <li><code>~</code>, <code>~user</code>, <code>$HOME</code> and <code>${HOME}</code> are a home, and so are <code>/home/NAME</code>, <code>/Users/NAME</code>,
   <code>/root</code>, <code>/var/root</code> and <code>/var/roothome</code>; <code>.</code> and <code>..</code> are resolved, and trailing dots
-  and spaces dropped from each name, as <code>SafePath</code> drops them. Another spelling of a path
+  and spaces dropped from each name, as <code>SafePath</code> drops them. Since 1.3.5 a run of
+  separators is read as one, a name's NTFS stream suffix is dropped (<code>.mcp.json::$DATA</code>),
+  and a name shaped like an 8.3 short name is read as each listed name Windows may have
+  shortened to it (<code>.claude/SETTIN~1.JSO</code>); a line holding more such names than are read is
+  held. Another spelling of a path
   on this machine is read as that path, again until nothing changes, before <code>..</code> is
   resolved (<code>/proc/self/root/..</code> is <code>/</code>): macOS's <code>/private/etc</code>, <code>/System/Volumes/Data</code>
   and <code>/Volumes/Macintosh HD</code>, another volume's <code>Users</code> or <code>private</code>, WSL's <code>/mnt/c</code>, an
