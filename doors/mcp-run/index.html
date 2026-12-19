@@ -7511,19 +7511,27 @@ message between the two.</p>
 <td>Decided as <code>airlock check</code> decides a call: the policy, every gate, strict types against the listed schema. A refusal is answered to the client as a tool result with <code>isError: true</code> and the refusal's fix hints, and never reaches the server. A key the schema does not name is stripped, or refused under <code>unknown_args = "block"</code>. A tool no listing showed is refused. Each retry is checked again.</td>
 </tr>
 <tr>
-<td><code>tools/call</code> result</td>
-<td>Masked as <code>@Airlock</code> masks a tool's result (secrets, personal data).</td>
+<td>A server's answer</td>
+<td>Every string in its <code>result</code> or <code>error</code> is masked as <code>@Airlock</code> masks a tool's result (secrets, personal data), except the tools a listing returns (checked by the rows above), the listing's cursor and the handshake's <code>protocolVersion</code> and <code>capabilities</code>. An answer the proxy cannot read, or one with both or neither of <code>result</code> and <code>error</code>, is withheld: a <code>tools/call</code> gets an error result and any other request a JSON-RPC error.</td>
+</tr>
+<tr>
+<td>A client message without an <code>id</code></td>
+<td>Forwarded only when its method is a <code>notifications/</code> method; any other (a <code>tools/call</code> included) is dropped and audited as <code>request_without_id</code>.</td>
 </tr>
 <tr>
 <td>Anything else</td>
-<td>Forwarded as parsed: <code>initialize</code>, notifications, the server's own requests and the client's answers.</td>
+<td>Forwarded as parsed: <code>initialize</code>, the client's notifications and answers, and the server's own requests and notifications. A server's log messages (<code>notifications/message</code>) are masked; its other requests and notifications pass as sent.</td>
 </tr>
 </tbody>
 </table>
 <p>Every line is parsed strictly before it is passed on: not UTF-8, not JSON, a repeated key,
 <code>NaN</code>, a batch (MCP took batching out in 2025-06-18), nesting past 64 levels or a line over
 32 MiB is refused with a JSON-RPC parse error and never forwarded; a server line that does
-not parse is dropped. What is forwarded is re-serialised from what was checked.</p>
+not parse is dropped. What is forwarded is re-serialised from what was checked.
+Numbers are read as the <a href="../decision-api/#numbers">decision API</a> reads them: a number past a
+double's range or an integer longer than 4,300 digits does not parse, a client's number
+from 2^53 on whose re-serialised spelling is not its double's exact value is refused, and
+<code>NaN</code> or <code>Infinity</code> is never written.</p>
 <p>An escalation (<code>escalate_tools</code>) is refused unless the policy names an <code>approver</code>: the
 proxy has no person to ask. Each <code>airlock run</code> process is one run (<code>session_id</code>
 <code>mcp-run:&lt;id&gt;</code>), so per-run budgets and sequence rules count that connection alone.</p>

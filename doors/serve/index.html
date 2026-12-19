@@ -7529,7 +7529,7 @@ local processes and web pages, not the agent.</p>
 </tr>
 <tr>
 <td>A request smuggles or hides its body</td>
-<td><code>Content-Length</code> is required (411), a chunked body is refused (411), the body is at most 1 MiB (413) and <code>application/json</code> (415), and it is parsed strictly: a repeated key, <code>NaN</code> or nesting past 32 levels is 400.</td>
+<td><code>Content-Length</code> is required (411), a chunked body is refused (411), the body is at most 1 MiB (413) and <code>application/json</code> (415), and it is parsed strictly: a repeated key, <code>NaN</code>, a number past a double's range, an integer longer than 4,300 digits or nesting past 32 levels is 400.</td>
 </tr>
 <tr>
 <td>A slow or stalled client</td>

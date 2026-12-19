@@ -2244,6 +2244,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#x-airlock-role-and-limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7463,6 +7474,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#x-airlock-role-and-limits" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7577,6 +7599,24 @@ A keyword it cannot enforce (<code>uniqueItems</code>, <code>not</code>, <code>i
 dropped, and so is a <code>$ref</code> outside the document, which would make a lookup fetch a URL.
 A property whose name cannot be a Python parameter (<code>-A</code>, <code>target-org</code>) keeps its name:
 policies name it as the schema does.</p>
+<p>Since 1.3.6 <code>const</code> and <code>enum</code> compare the JSON values the tool receives (<code>enum: [1]</code>
+does not admit <code>true</code>, <code>const: 0</code> does not admit <code>false</code>), and a <code>const</code> or <code>enum</code> on the
+arguments object itself applies. A keyword in a schema with no <code>type</code> applies to the JSON
+kinds it governs (<code>maximum</code> to numbers, <code>maxLength</code> to strings), and a nested optional
+property admits <code>null</code> only where its schema does. An object with two keys equal under
+casefold (<code>path</code> and <code>Path</code>) is refused at any depth. A door reading JSON refuses nesting
+past 32 levels (64 for <code>airlock run</code>); an in-process adapter refuses an argument nested
+more than 512 levels deep, on every Python.</p>
+<h3 id="numbers">Numbers<a class="headerlink" href="#numbers" title="Permanent link">&para;</a></h3>
+<p>A door decides a number only where every reader reads the same value (1.3.6). An integer
+below 2^53 passes, and so does a number whose decimal value is that of its double's
+shortest spelling (<code>0.1</code>, <code>19.99</code>, <code>2.5e-8</code>, <code>-0</code>). From 2^53 on, a number must be a
+double's exact value (<code>9007199254740992</code>, <code>1e22</code>). Any other number is refused as
+<code>number_reading</code> (<code>airlock check</code> exits 1): <code>1.0000000000000001</code>, <code>9007199254740993</code> and
+<code>1e23</code> each read as one value in Python's <code>Decimal</code> or Java's <code>BigDecimal</code> and as another
+in JavaScript or a <code>double</code>. A number past a double's range (<code>1e400</code>) or an integer longer
+than 4,300 digits is unreadable input (<code>airlock check</code> exits 2). Send a number whose exact
+digits matter as a string.</p>
 <h3 id="x-airlock-role-and-limits"><code>x-airlock</code>: role and limits<a class="headerlink" href="#x-airlock-role-and-limits" title="Permanent link">&para;</a></h3>
 <p><code>x-airlock</code> on a top-level property is an object (0.17.0): <code>role</code> (as <code>x-airlock-role</code>),
 <code>max_bytes</code> (the argument's UTF-8 JSON encoding may not be longer) and <code>allow_hosts</code> (a URL
