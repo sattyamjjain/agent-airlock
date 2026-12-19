@@ -7482,6 +7482,10 @@
 
 
 <h1 id="net-client">.NET client<a class="headerlink" href="#net-client" title="Permanent link">&para;</a></h1>
+<p>Status: maintenance. Since 19 December 2026 this client gets fixes and moves with the wire
+schema (<code>airlock.check/v1</code> and <code>airlock.verdict/v1</code>); it gets no new features. It still
+takes every release's version. The <a href="../typescript/">TypeScript client</a> is the one in active
+development.</p>
 <p><code>AgentAirlock.Client</code> (in <code>clients/dotnet/</code>) asks a running
 <a href="../../doors/serve/"><code>airlock serve</code></a> whether a tool call may run, from .NET 8 or later. It
 has no package dependencies: <code>HttpClient</code> speaks HTTP/1.1 over TCP and, through a
