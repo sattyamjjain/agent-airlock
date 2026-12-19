@@ -1,5 +1,9 @@
 # TypeScript client
 
+Status: active. This is the client in active development. The Go, Rust, Java and .NET
+clients are in maintenance since 19 December 2026: they get fixes and move with the wire
+schema, and get no new features.
+
 `@agent-airlock/client` (in `clients/typescript/`) asks a running
 [`airlock serve`](../doors/serve.md) whether a tool call may run, from TypeScript, and
 guards Vercel AI SDK and OpenAI Agents SDK tools with it. Its types are generated from the Python package's
