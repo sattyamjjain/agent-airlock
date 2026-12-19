@@ -6,11 +6,17 @@ turns the schema into a keyword-only signature whose annotations carry the schem
 constraints, so ``@Airlock``'s strict validation and ghost-argument step check the call as
 they check a Python tool:
 
-- ``type`` (one or a list), ``enum`` and ``const`` (as ``Literal``), string ``minLength`` /
+- ``type`` (one or a list), ``enum`` and ``const`` (compared as JSON values, so ``1`` is
+  not ``true``, with the keywords beside them applied too; at the root, to the arguments
+  object as they are sent on, :meth:`ToolContract.admits`), string ``minLength`` /
   ``maxLength`` / ``pattern``, numeric ``minimum`` / ``maximum`` / ``exclusiveMinimum`` /
   ``exclusiveMaximum``, array ``items`` / ``minItems`` / ``maxItems``, nested objects with
   ``properties`` / ``required`` / ``additionalProperties`` (a generated pydantic model),
-  ``anyOf`` / ``oneOf`` (a union), and local ``$ref`` into ``$defs`` / ``definitions``;
+  ``anyOf`` / ``oneOf`` (a union), and local ``$ref`` into ``$defs`` / ``definitions``.
+  With no ``type``, each of those keywords applies to the JSON kinds it governs, as JSON
+  Schema reads it (a ``maximum`` to numbers only), and a value of another kind passes it;
+- a nested property that is not required may be left out but not sent as ``null`` unless
+  its schema admits ``null``;
 - a property name that is not a Python identifier (Grep's ``-A``) gets a parameter name of
   its own, mapped back when the call's arguments are reported;
 - ``x-airlock-role`` on a top-level property declares its role (``roles.py``);
@@ -34,13 +40,15 @@ import hashlib
 import inspect
 import json
 import keyword
+import math
 import re
 import types
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field
-from typing import Annotated, Any, Literal, Union
+from fractions import Fraction
+from typing import Annotated, Any, Union
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, create_model
 
 from .._url_host import UnreadableURL, http_host
 from ..exceptions import AirlockError
@@ -112,6 +120,27 @@ _ENFORCED = frozenset(
     }
 )
 
+#: Keywords that constrain one JSON kind; with no ``type`` beside them they apply to that
+#: kind's values and every other kind passes them (``_Builder._untyped``).
+_KIND_KEYWORDS = frozenset(
+    {
+        "minLength",
+        "maxLength",
+        "pattern",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "items",
+        "minItems",
+        "maxItems",
+        "required",
+        "additionalProperties",
+    }
+)
+#: The JSON kinds a schema with no ``type`` admits (``number`` takes integers too).
+_EVERY_KIND = ("number", "string", "array", "object", "boolean", "null")
+
 _SCALARS: dict[str, Any] = {
     "string": str,
     "integer": int,
@@ -165,13 +194,8 @@ class _Builder:
         if "$ref" in schema:
             self._no_siblings(schema, "$ref", where)
             return self._ref(schema["$ref"], where, depth)
-        if "const" in schema:
-            return Literal[schema["const"]]
-        if "enum" in schema:
-            values = schema["enum"]
-            if not isinstance(values, list) or not values:
-                raise ContractError(f"{self.tool}: {where}.enum must be a non-empty array")
-            return Literal[tuple(values)]
+        if "const" in schema or "enum" in schema:
+            return self._listed(schema, where, depth)
         for combinator in ("anyOf", "oneOf"):
             if combinator in schema:
                 if not self._no_siblings(schema, combinator, where):
@@ -195,7 +219,30 @@ class _Builder:
             return self._typed(schema, declared, where, depth)
         if "properties" in schema:
             return self._typed(schema, "object", where, depth)
+        if _KIND_KEYWORDS & schema.keys():
+            return self._untyped(schema, where, depth)
         return Any
+
+    def _untyped(self, schema: Mapping[str, Any], where: str, depth: int) -> Any:
+        """A schema with kind keywords and no ``type``: any JSON value, each kind held to
+        the keywords that govern it (a ``maximum`` to a number, a ``maxLength`` to a
+        string), as JSON Schema reads them."""
+        return Union[  # noqa: UP007 - built from a runtime tuple
+            tuple(self._typed(schema, kind, where, depth) for kind in _EVERY_KIND)
+        ]
+
+    def _listed(self, schema: Mapping[str, Any], where: str, depth: int) -> Any:
+        """``const`` and ``enum``: the value must equal a listed one as JSON values are equal
+        (:func:`_json_equal`), and the keywords beside them (``type``, bounds, lengths,
+        ``pattern``, ...) apply too.
+
+        Raises:
+            ContractError: An ``enum`` that is not a non-empty array.
+        """
+        listed = _Listed.of(self.tool, where, schema)
+        rest = {k: v for k, v in schema.items() if k not in ("const", "enum")}
+        base = self.annotation(rest, where, depth) if rest else Any
+        return Annotated[base, AfterValidator(listed.admit)]
 
     def _no_siblings(self, schema: Mapping[str, Any], keyword_: str, where: str) -> bool:
         """Whether ``keyword_`` stands alone among the keywords the contract enforces.
@@ -358,9 +405,11 @@ class _Builder:
         for key, sub in properties.items():
             name = _python_name(str(key), taken)
             annotation = self.annotation(sub, f"{where}.{key}", depth + 1)
+            # A property that is not required may be left out (its default, never validated
+            # and never dumped: ``_plain`` dumps only what was set), but a ``null`` sent for
+            # it is held to its schema like any other value.
             default = ... if key in required else None
-            optional = Union[annotation, None]  # type: ignore[valid-type]  # noqa: UP007
-            fields[name] = (annotation if key in required else optional, Field(default, alias=key))
+            fields[name] = (annotation, Field(default, alias=key))
         self.models += 1
         config = ConfigDict(
             extra="allow" if open_ended else "forbid", strict=True, populate_by_name=False
@@ -409,6 +458,8 @@ class ToolContract:
         digest: SHA-256 of the canonical schema, so a cache can key on it.
         extras: The model ``**extra`` is validated against, or None.
         limits: Property name to its ``x-airlock`` limits (``max_bytes``, ``allow_hosts``).
+        listed: The root's ``const`` / ``enum``, which the whole arguments object must match
+            (:meth:`admits`), or None.
     """
 
     name: str
@@ -417,6 +468,12 @@ class ToolContract:
     digest: str
     extras: type[BaseModel] | None = None
     limits: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    listed: _Listed | None = None
+
+    def admits(self, arguments: Mapping[str, Any]) -> bool:
+        """Whether ``arguments`` (as they are sent on: :meth:`to_wire`) match the root's
+        ``const`` / ``enum``; True when the schema lists none."""
+        return self.listed is None or self.listed.holds(arguments)
 
     def limit_violations(self, arguments: Mapping[str, Any]) -> list[str]:
         """What breaks an ``x-airlock`` limit in ``arguments``, one line each (empty: none).
@@ -430,7 +487,14 @@ class ToolContract:
             value = arguments[name]
             cap = limits.get("max_bytes")
             if cap is not None:
-                size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+                try:
+                    size = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+                except UnicodeEncodeError:  # a lone surrogate: no reader reads it one way
+                    problems.append(f"argument {name!r} holds text that is not valid Unicode")
+                    continue
+                except (TypeError, ValueError, RecursionError):
+                    problems.append(f"argument {name!r} cannot be written as JSON")
+                    continue
                 if size > cap:
                     problems.append(f"argument {name!r} is {size} bytes; the tool allows {cap}")
             hosts = limits.get("allow_hosts")
@@ -514,6 +578,9 @@ class ToolContract:
         if not isinstance(properties, Mapping) or not isinstance(required, list):
             raise ContractError(f"{name}: properties must be an object and required an array")
         _required_declared(name, "(root)", properties, required)
+        listed = (
+            _Listed.of(name, "(root)", schema) if "const" in schema or "enum" in schema else None
+        )
         roles: dict[str, str] = {}
         limits: dict[str, Mapping[str, Any]] = {}
         parameters: list[inspect.Parameter] = []
@@ -529,10 +596,11 @@ class ToolContract:
                 if found:
                     limits[key] = types.MappingProxyType(found)
             if not _own_parameter(key):
-                optional = Union[annotation, None]  # type: ignore[valid-type]  # noqa: UP007
+                # Left out, an optional one takes a default that is never validated; a
+                # ``null`` sent for it is held to its schema, as for a parameter of its own.
                 field_name = _python_name(key, taken)
                 spec = Field(..., alias=key) if key in required else Field(None, alias=key)
-                others[field_name] = (annotation if key in required else optional, spec)
+                others[field_name] = (annotation, spec)
                 continue
             taken.add(key)
             parameters.append(
@@ -564,6 +632,7 @@ class ToolContract:
             digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             extras=extras,
             limits=types.MappingProxyType(limits),
+            listed=listed,
         )
 
 
@@ -720,6 +789,93 @@ def _refuse_unreached_segments(
                 stack += [(child, True) for child in value.values()]
             else:
                 stack.append((value, True))
+
+
+def _json_equal(left: Any, right: Any) -> bool:
+    """Whether two JSON values are equal as JSON Schema compares them: a boolean equals only
+    a boolean (Python's ``True == 1`` does not count), numbers by value (``1`` and
+    ``1.0``), and arrays and objects member by member."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) and left is right
+    if isinstance(left, int | float) and isinstance(right, int | float):
+        return left == right
+    if isinstance(left, str) or isinstance(right, str):
+        return isinstance(left, str) and isinstance(right, str) and left == right
+    if left is None or right is None:
+        return left is None and right is None
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(
+            _json_equal(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list | tuple) and isinstance(right, list | tuple):
+        return len(left) == len(right) and all(map(_json_equal, left, right))
+    return False
+
+
+def _json_key(value: Any) -> Hashable:
+    """A hashable key for ``value`` that equals another value's exactly when
+    :func:`_json_equal` holds between them, so a value is looked up among listed ones in
+    one step: kinds are tagged (``true`` is not ``1``), numbers are exact (``1`` is ``1.0``,
+    ``2**53 + 1`` is not ``2.0**53``), arrays are tuples and objects frozen sets of their
+    members. A value :func:`_json_equal` finds equal to nothing (``NaN``, a ``Decimal``)
+    gets a key of its own."""
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, int | float):
+        if isinstance(value, float) and not math.isfinite(value):
+            return ("number", value) if not math.isnan(value) else object()
+        return ("number", Fraction(value) if isinstance(value, float) else int(value))
+    if isinstance(value, str):
+        return ("string", value)
+    if value is None:
+        return ("null",)
+    if isinstance(value, Mapping):
+        return ("object", frozenset((key, _json_key(item)) for key, item in value.items()))
+    if isinstance(value, list | tuple):
+        return ("array", tuple(_json_key(item) for item in value))
+    return object()
+
+
+@dataclass(frozen=True)
+class _Listed:
+    """A schema's ``const`` and ``enum``: a value must equal one value of each (as JSON
+    values are equal, :func:`_json_equal`), looked up by :func:`_json_key`, so checking an
+    array of n values against n listed ones takes linear time."""
+
+    choices: tuple[frozenset[Hashable], ...]
+
+    @classmethod
+    def of(cls, tool: str, where: str, schema: Mapping[str, Any]) -> _Listed:
+        """The ``const`` / ``enum`` of ``schema``.
+
+        Raises:
+            ContractError: An ``enum`` that is not a non-empty array.
+        """
+        choices: list[frozenset[Hashable]] = []
+        if "const" in schema:
+            choices.append(frozenset({_json_key(schema["const"])}))
+        if "enum" in schema:
+            values = schema["enum"]
+            if not isinstance(values, list) or not values:
+                raise ContractError(f"{tool}: {where}.enum must be a non-empty array")
+            choices.append(frozenset(_json_key(item) for item in values))
+        return cls(tuple(choices))
+
+    def holds(self, value: Any) -> bool:
+        """Whether ``value`` (JSON data) equals a listed value of each list."""
+        key = _json_key(value)
+        return all(key in listed for listed in self.choices)
+
+    def admit(self, value: Any) -> Any:
+        """The validator: ``value`` read as the JSON it is sent on as (a generated model
+        as its members, :func:`_plain`).
+
+        Raises:
+            ValueError: It is not a listed value.
+        """
+        if not self.holds(_plain(value)):
+            raise ValueError("the value is not one the schema lists")
+        return value
 
 
 def _check_extension(tool: str, where: str, extension: Any, role: Any) -> None:

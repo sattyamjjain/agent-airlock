@@ -9,6 +9,13 @@ answered, record the answer as a decision and delete the question here.
   Discussions #635 and #636 are open; `ADOPTERS.md` lists nobody. Since 2026-12-13 neither
   holds back 1.0 ([why](decisions/2026-12-13-1-0-ships-after-0-21-2.md)). Ask: Sattyam Jain.
   Raised 2026-12-06 by Sattyam Jain.
+- **Should `airlock run` mask a server's own requests and notifications?** Since 1.3.6 it
+  masks every answer and a server's log messages (`notifications/message`). A server's
+  requests (`sampling/createMessage`, `elicitation/create`, `roots/list`) and its other
+  notifications (progress, list changes) pass as sent, so a secret a server writes there
+  reaches the client. Masking them changes what the client shows a person and what a
+  sampling request hands the model. Ask: Sattyam Jain. Raised 2026-12-19 by the 1.3.6
+  release.
 
 ## Waiting on others
 

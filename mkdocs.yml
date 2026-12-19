@@ -118,6 +118,7 @@ nav:
     - Policy files: guide/policy-file.md
     - Call guards: guide/guards.md
     - Shadow mode: guide/shadow-mode.md
+    - Scan, then enforce: guide/scan-then-enforce.md
     - Argument roles: guide/argument-roles.md
     - PII Masking: guide/sanitization.md
     - E2B Sandbox: guide/sandbox.md
@@ -249,6 +250,7 @@ nav:
     - Overview: benchmarks/index.md
     - Cross-tool block rate: benchmarks/blockrate.md
     - Per-call overhead: benchmarks/overhead.md
+    - Benign-call cost: benchmarks/benign-cost.md
     - Guard-suite corpus: benchmarks/full-corpus.md
     - Multi-harness prompt injection: benchmarks/injection-multi-harness.md
     - Native MCP gateway head-to-head: benchmarks/vs-native-mcp-gateway.md

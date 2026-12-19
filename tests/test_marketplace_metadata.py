@@ -544,6 +544,41 @@ def test_distribution_test_counts_match_the_badge() -> None:
     )
 
 
+def _badge_version() -> str:
+    """The release the README TEST-BADGE names (``**vX.Y.Z**``)."""
+    block = re.search(
+        r"<!-- TEST-BADGE-START -->(.*?)<!-- TEST-BADGE-END -->",
+        README.read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
+    assert block, "README TEST-BADGE block missing"
+    m = re.search(r"\*\*v(\d+\.\d+\.\d+)\*\*", block.group(1))
+    assert m, "could not parse the TEST-BADGE version"
+    return m.group(1)
+
+
+def test_distribution_test_count_versions_match_the_badge() -> None:
+    """A release named beside a test count in ``docs/distribution/*.md`` must be the one
+    the TEST-BADGE names. The count itself was gated, but README-WEDGE.md said "As of
+    v1.3.2 it is 24,008" two releases after the badge moved to v1.3.4, since the parity
+    test reads numbers only. Both spellings the drafts use are read: ``(vX.Y.Z = N)`` and
+    ``As of vX.Y.Z it is N``, across a blockquote's line break."""
+    version = _badge_version()
+    label_re = re.compile(r"v(\d+\.\d+\.\d+)(?:\s*=\s*|[\s>]*it\s+is\s+)\**\d{1,3}(?:,\d{3})+")
+    offenders: list[str] = []
+    seen = 0
+    for md in sorted(DIST_DIR.glob("*.md")):
+        for m in label_re.finditer(md.read_text(encoding="utf-8")):
+            seen += 1
+            if m.group(1) != version:
+                offenders.append(f"{md.relative_to(REPO_ROOT)}: v{m.group(1)} != v{version}")
+    assert seen, "no versioned test count found in docs/distribution; the pattern is stale"
+    assert not offenders, (
+        f"a test count in docs/distribution names another release than the badge "
+        f"(v{version}):\n" + "\n".join(offenders)
+    )
+
+
 def test_proof_point_test_count_matches_the_badge() -> None:
     """The marketplace test-count proof point must equal the README TEST-BADGE value.
 
