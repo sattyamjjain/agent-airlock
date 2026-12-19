@@ -1140,6 +1140,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../explanation/vs-agent-governance-toolkit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Beside Agent Governance Toolkit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../security/hardening/" class="md-nav__link">
         
   
@@ -5281,6 +5309,34 @@
   
   
     <li class="md-nav__item">
+      <a href="vs-agent-governance-toolkit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Governance Toolkit head-to-head
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="mcp-gateway-payload-gap/" class="md-nav__link">
         
   
@@ -7589,6 +7645,12 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 <td>2026-12-06</td>
 <td><a href="overhead/">Per-call overhead</a></td>
 </tr>
+<tr>
+<td><strong>vs. Agent Governance Toolkit</strong> · 225 calls, 13 scenarios, pre-registered</td>
+<td>Strict settings: Airlock refused 12/12 malformed calls and 106/106 block-rate attacks, the toolkit 2/12 and 100/106 (its tool allowlist refused every over-privileged choice, none of the 6 injected arguments); 0 benign calls refused by either (0/3, 0/104). Identity, delegation, Cedar and approval scenarios: 11/11 as expected on both; Rego not run on either. Quick starts: 1/12 and 0/12. Per-call overhead not measured (<code>n=0</code>, host load 19.8)</td>
+<td>2026-12-19</td>
+<td><a href="vs-agent-governance-toolkit/">Agent Governance Toolkit head-to-head</a></td>
+</tr>
 </tbody>
 </table>
 <p>The <strong>Last re-run</strong> column is the same date the freshness gate reads out of <code>README.md</code>,
@@ -7605,6 +7667,9 @@ the README, the build fails rather than publishing two different dates for one r
   and why the benign control is the only reason the injected column means anything.</li>
 <li><a href="vs-native-mcp-gateway/">Native MCP gateway head-to-head</a> — airlock against Docker's
   MCP Gateway on the same malformed payloads.</li>
+<li><a href="vs-agent-governance-toolkit/">Agent Governance Toolkit head-to-head</a> — airlock and
+  Microsoft's toolkit on one pre-registered corpus, with a capability matrix; what the
+  toolkit does better is on <a href="../explanation/vs-agent-governance-toolkit/">Airlock beside Agent Governance Toolkit</a>.</li>
 <li><a href="mcp-gateway-payload-gap/">MCP gateway payload gap</a> — what the gateway comparison
   does and does not establish.</li>
 </ul>
