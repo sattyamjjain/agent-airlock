@@ -91,8 +91,10 @@ a pin guard, checks its own tool definitions on every `tools/list` and `tools/ca
 ## Agent frameworks
 
 Adapters exist for LangChain and LangGraph, the OpenAI Agents SDK, the Anthropic Messages
-API and the Claude Agent SDK, Google ADK, PydanticAI, CrewAI and smolagents. Each wraps the
-framework's tools so the same checks run on the framework's call path. See
+API and the Claude Agent SDK, smolagents, the Gemini 3 and GPT-5.5 tool shapes, PydanticAI,
+CrewAI, Google ADK, Strands Agents, Microsoft Agent Framework, Agno, DSPy, LlamaIndex,
+Haystack, Semantic Kernel and FastMCP. Each checks the framework's tool calls on the
+framework's own call path: some wrap the tools, others hook or filter every call. See
 `docs/integrations/` in the repository for the entry point of each.
 
 ## Read a refusal
@@ -130,11 +132,11 @@ The `airlock` command ships with the package:
 | `airlock doctor` | Scan a codebase for unguarded tools and unsafe patterns |
 | `airlock scan-tools` | Check MCP tool declarations (types, contracts, poisoning cues); SARIF output |
 | `airlock explain` | Suggest least-privilege policy changes |
-| `airlock policy coverage` | Find tools admitted only because an allowlist is empty |
+| `airlock policy coverage` | Find tools a policy admits only by a catch-all (`"*"`, or an empty allowlist under `default_deny=False`) |
 | `airlock audit summarize` | Summarize an audit log for a periodic review |
 | `airlock conformance export` | Export an evidence bundle (EU AI Act Art. 12, or `--profile aiuc-1`) |
 | `airlock serve` | Decide tool calls for hooks, gateways and other languages (loopback or a Unix socket) |
-| `airlock hook --host <agent>` | A coding agent's pre-tool-use hook (Claude Code, Codex, Copilot, Cursor, Gemini CLI) |
+| `airlock hook --host <agent>` | A coding agent's pre-tool-use hook (`claude-code`, `codex`, `copilot`, `cursor`, `gemini`, `amp`, `augment`, `devin`, `droid`, `kilo`, `kiro`, `opencode`), or Docker MCP Gateway's interceptor (`docker-mcp`) |
 | `airlock check` | Decide one tool call: an `airlock.check/v1` request in, a verdict out |
 
 `airlock --help` lists every command.

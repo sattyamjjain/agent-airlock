@@ -122,6 +122,10 @@ class TestTheListingCopy:
         assert f"MCP {PROTOCOL_VERSION}" in bullets
 
     def test_it_does_not_claim_docker_or_local_sandbox_dispatch(self) -> None:
+        """AutoGen has no adapter (its example left in 0.15.0). LlamaIndex was checked here
+        too while it was example-only; it has had an adapter since 0.18.0
+        (``integrations/llamaindex.py``), and ``TestOneFrameworkSource`` now requires the
+        listing to name it."""
         text = LISTING.read_text(encoding="utf-8")
         assert "E2B, Docker, or local" not in text
-        assert "AutoGen" not in text and "LlamaIndex" not in text
+        assert "AutoGen" not in text

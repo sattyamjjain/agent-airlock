@@ -10,11 +10,11 @@ PRE-LAUNCH evidence, not runtime outputs.
 | `bandit.txt` | `bandit -r src/agent_airlock/` | All source | **0 issues** across High / Medium / Low |
 | `pip-audit-core.json` | `pip-audit` | Runtime deps only (pydantic, structlog + transitives) | **0 known CVEs** |
 
-SBOM generation is a CI responsibility (to be added to `publish.yml` by a
-maintainer with `workflow` scope) — the local `cyclonedx-py environment`
-output is dominated by the maintainer's anaconda install and isn't
-meaningful. See the outstanding CI-snippet note in PR #18 for the
-recommended job.
+At this snapshot there was no SBOM: the local `cyclonedx-py environment`
+output was dominated by the maintainer's anaconda install and was not
+meaningful. Since 0.12.1 `publish.yml` builds a CycloneDX SBOM of the
+wheel installed in a fresh virtual environment and attaches it, with
+`SHA256SUMS`, to each GitHub release.
 
 ## Regenerating
 
@@ -38,7 +38,8 @@ stack, so it's the tool of record here.
 ## Why a global-env pip-audit?
 
 The `pip-audit.json` full-env report is kept as context, not as a
-launch-blocker. `agent-airlock` itself only ships with two runtime deps
-(`pydantic`, `structlog`) — those are what users actually install, and
-the core audit above covers them. The full-env report picks up every
+launch-blocker. At this snapshot `agent-airlock` shipped two runtime deps
+(`pydantic`, `structlog`), and the core audit above covers them. Since
+0.8.59 structlog is the `[logging]` extra, and the installed core depends
+only on Pydantic. The full-env report picks up every
 data-science package on the maintainer's laptop, which is noise.

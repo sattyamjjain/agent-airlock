@@ -1,6 +1,6 @@
 # Framework Compatibility Guide
 
-Agent-Airlock is designed to work seamlessly with all major AI agent frameworks in 2026. This guide covers integration patterns, the critical "Golden Rule" for decorator ordering, and links to comprehensive examples.
+Agent-Airlock works with the agent frameworks the README's framework section lists. This guide covers integration patterns, the critical "Golden Rule" for decorator ordering, and links to comprehensive examples.
 
 > **See also:** Full working examples in [`examples/`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/README.md)
 
@@ -514,15 +514,23 @@ def execute_code(python_code: str) -> str:
 |-----------|---------|--------|-------------------|
 | LangChain | 0.3+ | ✅ Full | `@tool` → `@Airlock` |
 | LangGraph | 1.x | ✅ Full | `@tool` → `@Airlock` |
-| CrewAI | 0.50+ | ✅ Full | `@tool()` → `@Airlock` |
-| OpenAI Agents SDK | 0.7+ | ✅ Full | `@function_tool` → `@Airlock` |
-| PydanticAI | 0.3+ | ✅ Full | `@agent.tool_plain` → `@Airlock` |
-| LlamaIndex | 0.14.26+ | ✅ Full | `AirlockLlamaIndexTools.wrap_tools(tools)` (`[llama-index]`) |
+| CrewAI | 1.14.4+ (`[crewai]`) | ✅ Full | `@tool()` → `@Airlock` |
+| OpenAI Agents SDK | 0.24.0+ (`[openai-agents]`) | ✅ Full | `@function_tool` → `@Airlock` |
+| PydanticAI | 2.80.0+ (`[pydantic-ai]`) | ✅ Full | `@agent.tool_plain` → `@Airlock` |
+| LlamaIndex | 0.14.26+ (`[llama-index]`) | ✅ Full | `AirlockLlamaIndexTools.wrap_tools(tools)` |
 | smolagents | 1.x | ✅ Full | `@tool` → `@Airlock` |
 | Anthropic Claude | 0.40+ | ✅ Full | `@Airlock` → schema dict |
-| FastMCP | 2.x–4.x | ✅ Full | `@mcp.tool` → `@Airlock` or `@secure_tool` |
+| FastMCP | 2.0+ (`[mcp]`) | ✅ Full | `@mcp.tool` → `@Airlock` or `@secure_tool` |
 | Claude Tools | - | ✅ Full | Standard decorator pattern |
 | OpenAI Functions | - | ✅ Full | Schema generated correctly |
+| Claude Agent SDK | 0.1.58+ (`[claude-agent]`) | ✅ Full | `wrap_tools(tools)`, `wrap_agent(agent)` |
+| Google ADK | 2.0+ (`[google-adk]`) | ✅ Full | `wrap_agent(agent, policy)` |
+| Strands Agents | 1.65+ (`[strands]`) | ✅ Full | `Agent(hooks=[AirlockStrandsHooks(policy)])` |
+| Microsoft Agent Framework | 1.26+ (`[agent-framework]`) | ✅ Full | `middleware=[AirlockFunctionMiddleware(policy)]` |
+| Agno | 3.3.1+ (`[agno]`) | ✅ Full | `tool_hooks=[AirlockAgnoHook(policy)]` |
+| DSPy | 3.5+ (`[dspy]`) | ✅ Full | `AirlockDSPyTools(policy).wrap_tools(tools)` |
+| Haystack | 3.5+ (`[haystack]`) | ✅ Full | `Agent` hooks |
+| Semantic Kernel | 1.47+ (`[semantic-kernel]`) | ✅ Full | `AirlockKernelFilter(policy).register(kernel)` |
 
 ---
 

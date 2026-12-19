@@ -74,7 +74,7 @@ rest is opt-in.
 | Layer | What it covers |
 |---|---|
 | **Validate** | Pydantic V2 strict mode · ghost-argument stripping · self-healing `fix_hints` |
-| **Authorize** | RBAC · token-bucket rate limits · time windows · per-model-tier cost budgets · capability gating |
+| **Authorize** | RBAC · rate limits · time windows · per-model-tier cost budgets · capability gating · [Cedar, Rego, CEL](docs/guide/external-policies.md) |
 | **Isolate** | Filesystem path validation · network egress control (host and path-prefix allowlists) · sandboxed execution (`sandbox=True` runs on E2B; Docker, Modal and local backends are called directly) |
 | **Sanitize** | PII and secret masking, including opt-in Indic PII and exact values you hold (`known_secrets`) · output truncation · JSON-Lines audit log |
 | **MCP guards** | Per-CVE guards for stdio injection, OAuth, DNS rebinding, SSRF, eval-RCE, read-only SQL, code-sandbox host-bridge, WebSocket origin and task lifecycle — tracking MCP spec revision `2026-07-28` |
@@ -205,8 +205,7 @@ Known gaps: [`ROADMAP.md`](ROADMAP.md).
 
 ## Framework support
 
-**Adapter-shipped** means a module in the package handles the framework's glue (signature
-preservation, tool-registry rewrites, request shapes, approvals).
+**Adapter-shipped** means a module in the package handles the framework's glue.
 
 **Adapter-shipped (23)** modules for 19 frameworks: LangChain (`integrations/langchain.py`),
 LangGraph (`integrations/langgraph.py` at the ToolNode, `integrations/langgraph_toolnode_compat.py`),
@@ -227,31 +226,35 @@ Semantic Kernel (`integrations/semantic_kernel.py`),
 FastMCP (`agent_airlock/mcp/`).
 
 <details>
-<summary><b>Every framework: adapter, doc and runnable example</b></summary>
+<summary><b>Every framework: doc or example</b></summary>
 
 ### Complete Examples
 
 | Framework | Path | Surface |
 |-----------|------|---------|
-| LangChain | [adapter](./src/agent_airlock/integrations/langchain.py) · [example](./examples/langchain_integration.py) | @tool, AgentExecutor |
-| LangGraph | [adapter](./src/agent_airlock/integrations/langgraph.py) · [example](./examples/langgraph_integration.py) | StateGraph, ToolNode |
-| OpenAI Agents | [adapter](./src/agent_airlock/integrations/openai_guardrails.py) · [example](./examples/openai_agents_sdk_integration.py) | Handoffs, manager pattern |
-| Anthropic API | [adapter](./src/agent_airlock/integrations/anthropic.py) · [example](./examples/anthropic_integration.py) | Direct Messages API |
-| Claude Agent SDK | [adapter](./src/agent_airlock/integrations/anthropic_claude_agent_sdk.py) · [doc](./docs/integrations/anthropic-claude-agent-sdk.md) | `wrap_tools(tools, policy=...)` for `@tool`s, `wrap_agent(agent, policy=...)` |
-| smolagents | [adapter](./src/agent_airlock/integrations/smolagents_wrapper.py) · [example](./examples/smolagents_integration.py) | CodeAgent, E2B |
-| Gemini 3 | [adapter](./src/agent_airlock/integrations/gemini3_tool_shape_adapter.py) | `function_call` carrier + `thought_signature` redaction |
+| LangChain | [example](./examples/langchain_integration.py) | @tool, AgentExecutor |
+| LangGraph | [example](./examples/langgraph_integration.py) | StateGraph, ToolNode |
+| OpenAI Agents | [example](./examples/openai_agents_sdk_integration.py) | Handoffs, manager pattern |
+| Anthropic API | [example](./examples/anthropic_integration.py) | Messages API |
+| Claude Agent SDK | [doc](./docs/integrations/anthropic-claude-agent-sdk.md) | `wrap_tools`, `wrap_agent` |
+| smolagents | [example](./examples/smolagents_integration.py) | CodeAgent, E2B |
+| Gemini 3 | [adapter](./src/agent_airlock/integrations/gemini3_tool_shape_adapter.py) | `function_call` carrier |
 | GPT-5.5 | [adapter](./src/agent_airlock/integrations/gpt5_5_tool_shape_adapter.py) | `gpt_5_5_spud_agent_defaults` preset |
-| FastMCP | [adapter](./src/agent_airlock/mcp/__init__.py) · [example](./examples/fastmcp_integration.py) | `@secure_tool` decorator |
-| PydanticAI | [adapter](./src/agent_airlock/integrations/pydantic_ai.py) · [doc](./docs/integrations/pydantic-ai.md) · [example](./examples/pydanticai_integration.py) | `wrap_agent(agent, policy=...)` |
-| CrewAI | [adapter](./src/agent_airlock/integrations/crewai.py) · [doc](./docs/integrations/crewai.md) · [example](./examples/crewai_integration.py) | `wrap_crew(crew, policy=...)` + task-level tool overrides |
-| Google ADK | [adapter](./src/agent_airlock/integrations/google_adk.py) · [doc](./docs/integrations/google-adk.md) · [example](./examples/google_adk_integration.py) | `wrap_agent(agent, policy)` + `tool_context` relaxation |
-| Strands | [doc](./docs/integrations/strands-agents.md) | hooks |
-| Agent Framework | [doc](./docs/integrations/microsoft-agent-framework.md) | middleware |
-| LlamaIndex | [doc](./docs/integrations/llamaindex.md) | `wrap_tools(tools)` |
+| FastMCP | [example](./examples/fastmcp_integration.py) | `@secure_tool` decorator |
+| PydanticAI | [doc](./docs/integrations/pydantic-ai.md) · [example](./examples/pydanticai_integration.py) | `wrap_agent(agent, policy=...)` |
+| CrewAI | [doc](./docs/integrations/crewai.md) · [example](./examples/crewai_integration.py) | `wrap_crew(crew, policy=...)` |
+| Google ADK | [doc](./docs/integrations/google-adk.md) · [example](./examples/google_adk_integration.py) | `wrap_agent(agent, policy)` |
+| Strands | [doc](./docs/integrations/strands-agents.md) · [example](./examples/strands_agents_integration.py) | hooks |
+| Agent Framework | [doc](./docs/integrations/microsoft-agent-framework.md) · [example](./examples/microsoft_agent_framework_integration.py) | middleware |
+| LlamaIndex | [doc](./docs/integrations/llamaindex.md) · [example](./examples/llamaindex_integration.py) | `wrap_tools(tools)` |
+| Agno | [doc](./docs/integrations/agno.md) · [example](./examples/agno_integration.py) | tool hook |
+| DSPy | [doc](./docs/integrations/dspy.md) · [example](./examples/dspy_integration.py) | `wrap_tools(tools)` |
+| Haystack | [doc](./docs/integrations/haystack.md) · [example](./examples/haystack_integration.py) | `Agent` hooks |
+| Semantic Kernel | [doc](./docs/integrations/semantic-kernel.md) · [example](./examples/semantic_kernel_integration.py) | kernel filter |
 
 </details>
 
-Decorator-ordering rules per framework: [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
+Decorator order: [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
 ## Security coverage
 
@@ -313,7 +316,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 | Metric | Value | | Detail |
 |---|---|---|---|
 | **Policy decision** | ~3µs p50 | | the policy or guard check alone (block-rate run), not a whole `@Airlock` call |
-| **Framework integrations** | 15 | | [see above](#framework-support) |
+| **Framework integrations** | 19 | | [see above](#framework-support) |
 | **Core dependencies** | 0 | | beyond Pydantic; everything else is an opt-in extra |
 
 ## How numbers are reported here
