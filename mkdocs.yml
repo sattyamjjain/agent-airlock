@@ -118,6 +118,7 @@ nav:
     - Policy files: guide/policy-file.md
     - Call guards: guide/guards.md
     - Shadow mode: guide/shadow-mode.md
+    - Scan, then enforce: guide/scan-then-enforce.md
     - Argument roles: guide/argument-roles.md
     - PII Masking: guide/sanitization.md
     - E2B Sandbox: guide/sandbox.md

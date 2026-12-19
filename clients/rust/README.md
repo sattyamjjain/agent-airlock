@@ -33,9 +33,10 @@ supported. The token is `with_token`, else the first token in `with_token_file`
 state directory), read on each check. A token file must not be a symlink and must have
 mode 0600, or be root's and writable by no one else.
 
-```toml
-[dependencies]
-agent-airlock-client = { git = "https://github.com/sattyamjjain/agent-airlock" }
+Install it from crates.io:
+
+```sh
+cargo add agent-airlock-client
 ```
 
 The tests start a real `airlock serve` from the repository (`$AIRLOCK_PYTHON`, default the

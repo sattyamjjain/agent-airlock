@@ -34,6 +34,12 @@ if (!verdict.IsAllowed)
 Unix sockets (`unix:/path`) both go through `HttpClient` over HTTP/1.1, with no proxy and no
 redirects; `Timeout` (default 5 seconds) is a deadline for the whole check.
 
+Install it from NuGet:
+
+```sh
+dotnet add package AgentAirlock.Client
+```
+
 Build and test with a .NET 8 SDK (the tests start `airlock serve` from this checkout;
 `AIRLOCK_PYTHON` names an interpreter with agent-airlock installed):
 

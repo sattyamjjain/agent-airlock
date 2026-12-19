@@ -1,9 +1,8 @@
 # NVD MCP-CVE watcher — GitHub Actions workflow (sample)
 #
-# This file is a SAMPLE. A maintainer with GitHub `workflow` scope on
-# the repo needs to copy this into `.github/workflows/nvd-mcp-watch.yml`.
-# The bot that landed docs/launch/ couldn't push under
-# `.github/workflows/` (lacks `workflow` scope).
+# This file is a SAMPLE kept for the record. It was never copied into
+# `.github/workflows/`: the repository's CVE watcher is
+# `.github/workflows/cve-watcher.yml`, which runs `scripts/cve_watcher.py`.
 #
 # What it does:
 #   - Runs on a daily cron

@@ -22,6 +22,13 @@ answered, record the answer as a decision and delete the question here.
   check that runs only after a policy allows, which its tutorial 36 calls non-deterministic
   defense in depth; the example does not use it. On 2026-12-19 GitHub showed 6,674 stars for the toolkit and 25 for Airlock.
   Ask: Sattyam Jain. Raised 2026-12-19 by Sattyam Jain.
+- **Should `airlock run` mask a server's own requests and notifications?** Since 1.3.6 it
+  masks every answer and a server's log messages (`notifications/message`). A server's
+  requests (`sampling/createMessage`, `elicitation/create`, `roots/list`) and its other
+  notifications (progress, list changes) pass as sent, so a secret a server writes there
+  reaches the client. Masking them changes what the client shows a person and what a
+  sampling request hands the model. Ask: Sattyam Jain. Raised 2026-12-19 by the 1.3.6
+  release.
 
 ## Waiting on others
 

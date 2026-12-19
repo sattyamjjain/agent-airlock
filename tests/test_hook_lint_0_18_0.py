@@ -464,6 +464,31 @@ class TestCopilot:
         assert _rules(self._entry(timeoutSec=25)) == ["copilot-timeout"]
         assert _rules(self._entry(timeout=20)) == ["copilot-timeout"]  # the alias
 
+    @pytest.mark.parametrize("timeout", [2147484, 9007199254740993, 1e23])
+    def test_a_timeout_past_a_javascript_timer_is_a_finding(self, timeout: float) -> None:
+        assert _rules(self._entry(timeoutSec=timeout)) == ["copilot-timeout"]
+        assert _rules(self._entry(timeoutSec=2147483)) == []
+
+    def test_a_timeout_past_a_double_is_a_finding(self) -> None:
+        text = '{"version": 1, "hooks": {"preToolUse": [{"type": "command", '
+        text += '"bash": "airlock-hook --host copilot", "timeoutSec": 1e400}]}}'
+        result = lint_config(json.loads(text))
+        assert [finding.rule for finding in result.findings] == ["copilot-timeout"]
+
+    @pytest.mark.parametrize("timeout", [10**309, 10**400])
+    def test_an_integer_timeout_past_a_double_is_a_finding(self, timeout: int) -> None:
+        assert _rules(self._entry(timeoutSec=timeout)) == ["copilot-timeout"]
+
+    def test_an_integer_timeout_past_a_double_in_a_file_is_a_finding(self, tmp_path: Path) -> None:
+        path = tmp_path / "hooks.json"
+        path.write_text(
+            '{"version": 1, "hooks": {"preToolUse": [{"type": "command", '
+            '"bash": "airlock-hook --host copilot", "timeoutSec": 1' + "0" * 400 + "}]}}"
+        )
+        result = lint_file(path)
+        assert result.error is None
+        assert [finding.rule for finding in result.findings] == ["copilot-timeout"]
+
     def test_a_stated_deadline_is_read(self) -> None:
         command = "airlock-hook --host copilot --timeout 10"
         assert _rules(self._entry(command, timeoutSec=20)) == []
@@ -722,6 +747,9 @@ class TestKiro:
 
     def test_the_timeout_must_outlast_airlocks_deadline(self) -> None:
         assert _rules(_kiro(timeout=20)) == ["kiro-timeout"]
+        assert _rules(_kiro(timeout=3_000_000)) == ["kiro-timeout"]
+        assert _rules(_kiro(timeout=10**400)) == ["kiro-timeout"]
+        assert _rules(_kiro(timeout=-(10**400))) == ["kiro-timeout"]
         assert _rules(_kiro(timeout=30)) == []
         assert _rules(_kiro(timeout=0)) == []  # no timeout
         assert _rules(_kiro("airlock-hook --host kiro --timeout 5", timeout=10)) == []
