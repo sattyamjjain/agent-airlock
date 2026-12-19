@@ -109,6 +109,7 @@ nav:
     - Architecture: explanation/architecture.md
     - Threat model: explanation/threat-model.md
     - Where Airlock fits: explanation/where-airlock-fits.md
+    - Beside Agent Governance Toolkit: explanation/vs-agent-governance-toolkit.md
     - Hardening guide: security/hardening.md
     - FAQ: faq.md
   - User Guide:
@@ -254,6 +255,7 @@ nav:
     - Guard-suite corpus: benchmarks/full-corpus.md
     - Multi-harness prompt injection: benchmarks/injection-multi-harness.md
     - Native MCP gateway head-to-head: benchmarks/vs-native-mcp-gateway.md
+    - Agent Governance Toolkit head-to-head: benchmarks/vs-agent-governance-toolkit.md
     - MCP gateway payload gap: benchmarks/mcp-gateway-payload-gap.md
     - "Tool poisoning: MCPTox": benchmarks/mcptox.md
     - fix_hints recovery: benchmarks/fix-hints-recovery.md

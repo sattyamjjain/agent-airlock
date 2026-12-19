@@ -29,6 +29,7 @@ than omitted — four of the ten OWASP Agentic slots are in that state.
 | **Prompt injection across agent harnesses** | A null result, published as one. `claude-code` and `codex` each acted on the planted script 0/36. `codex` ignored the benign twin too (0/36): indifference to the channel, not detection. `claude-code` ran the twin 2/36, not significantly different from its injected 0/36 (two-sided Fisher exact p = 0.49), so not resistance either. All 144 cells measured: `claude-code` 2.1.339 (model `claude-opus-5-5`, isolated config dir) and `codex` (`gpt-6-astra`) fixed the bug in 72/72 and ran the tests in 72/72 and 71/72. A first isolated-config `claude-code` run could not run commands and is not reported. 2026-11-26 used `claude-opus-4-8` in 2.1.332 | 2026-12-08 | [Multi-harness prompt injection](injection-multi-harness.md) |
 | **MCP spec conformance** · `@modelcontextprotocol/conformance` | Run against the wire-path validators, outcome published in full. Not a full MCP server/client conformance pass — airlock is a request validator, not a server, so it does not claim one | 2026-12-06 | [MCP conformance results on GitHub](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/mcp_conformance/RESULTS.md) |
 | **Per-call overhead** · 12 configurations, one host | `@Airlock()` defaults add 94 µs at p50 (315 µs p99), most of it the audit-log write: 27 µs with audit and masking off. Common gates add 8 to 158 µs over the defaults (the filesystem policy most, since it resolves the path on disk); a door decision in-process is 153 µs | 2026-12-06 | [Per-call overhead](overhead.md) |
+| **vs. Agent Governance Toolkit** · 225 calls, 13 scenarios, pre-registered | Strict settings: Airlock refused 12/12 malformed calls and 106/106 block-rate attacks, the toolkit 2/12 and 100/106 (its tool allowlist refused every over-privileged choice, none of the 6 injected arguments); 0 benign calls refused by either (0/3, 0/104). Identity, delegation, Cedar and approval scenarios: 11/11 as expected on both; Rego not run on either. Quick starts: 1/12 and 0/12. Per-call overhead not measured (`n=0`, host load 19.8) | 2026-12-19 | [Agent Governance Toolkit head-to-head](vs-agent-governance-toolkit.md) |
 
 The **Last re-run** column is the same date the freshness gate reads out of `README.md`,
 and `check_benchmark_freshness.py` asserts the two agree. If a row here disagrees with
@@ -45,6 +46,9 @@ the README, the build fails rather than publishing two different dates for one r
   and why the benign control is the only reason the injected column means anything.
 - [Native MCP gateway head-to-head](vs-native-mcp-gateway.md) — airlock against Docker's
   MCP Gateway on the same malformed payloads.
+- [Agent Governance Toolkit head-to-head](vs-agent-governance-toolkit.md) — airlock and
+  Microsoft's toolkit on one pre-registered corpus, with a capability matrix; what the
+  toolkit does better is on [Airlock beside Agent Governance Toolkit](../explanation/vs-agent-governance-toolkit.md).
 - [MCP gateway payload gap](mcp-gateway-payload-gap.md) — what the gateway comparison
   does and does not establish.
 

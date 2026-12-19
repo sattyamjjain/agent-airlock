@@ -9,6 +9,19 @@ answered, record the answer as a decision and delete the question here.
   Discussions #635 and #636 are open; `ADOPTERS.md` lists nobody. Since 2026-12-13 neither
   holds back 1.0 ([why](decisions/2026-12-13-1-0-ships-after-0-21-2.md)). Ask: Sattyam Jain.
   Raised 2026-12-06 by Sattyam Jain.
+- **Should Airlock ship its argument contract as a plug-in for Microsoft's Agent Governance
+  Toolkit, as well as standing alone?** The 2026-12-19 run (`benchmarks/vs_agt/RESULTS.md`,
+  toolkit core 5.0.0) found a tie on the toolkit's ground, 11 of 11 scenarios on both
+  (identity, signed identity, delegation, Cedar, approval; Rego run on neither). Under each
+  project's strictest documented setting Airlock refused 12/12 malformed calls and 106/106
+  block-rate attacks against the toolkit's 2/12 and 100/106, and neither refused a benign
+  call. The toolkit documents an extension point: `agent_os.policies.PolicyEvaluator.
+  add_backend()` (its tutorial 08 at v5.0.0), consulted only when no YAML rule matches.
+  `examples/agt_policy_backend.py` (120 lines) runs Airlock's contract there and made 6/6
+  decisions as expected. `govern()`, the toolkit's quick-start API, takes an `advisory=`
+  check that runs only after a policy allows, which its tutorial 36 calls non-deterministic
+  defense in depth; the example does not use it. On 2026-12-19 GitHub showed 6,674 stars for the toolkit and 25 for Airlock.
+  Ask: Sattyam Jain. Raised 2026-12-19 by Sattyam Jain.
 - **Should `airlock run` mask a server's own requests and notifications?** Since 1.3.6 it
   masks every answer and a server's log messages (`notifications/message`). A server's
   requests (`sampling/createMessage`, `elicitation/create`, `roots/list`) and its other
