@@ -7400,11 +7400,11 @@ PRE-LAUNCH evidence, not runtime outputs.</p>
 </tr>
 </tbody>
 </table>
-<p>SBOM generation is a CI responsibility (to be added to <code>publish.yml</code> by a
-maintainer with <code>workflow</code> scope) — the local <code>cyclonedx-py environment</code>
-output is dominated by the maintainer's anaconda install and isn't
-meaningful. See the outstanding CI-snippet note in PR #18 for the
-recommended job.</p>
+<p>At this snapshot there was no SBOM: the local <code>cyclonedx-py environment</code>
+output was dominated by the maintainer's anaconda install and was not
+meaningful. Since 0.12.1 <code>publish.yml</code> builds a CycloneDX SBOM of the
+wheel installed in a fresh virtual environment and attaches it, with
+<code>SHA256SUMS</code>, to each GitHub release.</p>
 <h2 id="regenerating">Regenerating<a class="headerlink" href="#regenerating" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># bandit</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>bandit<span class="w"> </span>-r<span class="w"> </span>src/agent_airlock/<span class="w"> </span>-f<span class="w"> </span>txt<span class="w"> </span>-o<span class="w"> </span>docs/launch/security-artifacts/bandit.txt
@@ -7421,9 +7421,10 @@ laptop). <code>pip-audit</code> uses the PyPA-canonical OSV DB and runs without 
 stack, so it's the tool of record here.</p>
 <h2 id="why-a-global-env-pip-audit">Why a global-env pip-audit?<a class="headerlink" href="#why-a-global-env-pip-audit" title="Permanent link">&para;</a></h2>
 <p>The <code>pip-audit.json</code> full-env report is kept as context, not as a
-launch-blocker. <code>agent-airlock</code> itself only ships with two runtime deps
-(<code>pydantic</code>, <code>structlog</code>) — those are what users actually install, and
-the core audit above covers them. The full-env report picks up every
+launch-blocker. At this snapshot <code>agent-airlock</code> shipped two runtime deps
+(<code>pydantic</code>, <code>structlog</code>), and the core audit above covers them. Since
+0.8.59 structlog is the <code>[logging]</code> extra, and the installed core depends
+only on Pydantic. The full-env report picks up every
 data-science package on the maintainer's laptop, which is noise.</p>
 
 

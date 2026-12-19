@@ -7472,6 +7472,10 @@ on by default, tool allowlists and the guards are opt-in, and only
 correction already landed on <code>scadastrangelove/awesome-ai-security-tools</code> (on #154, and
 through issue #238, opened by the maintainer and closed), and the repository has gated its
 own copy since 0.10.29 (<code>test_self_description_makes_no_unqualified_deny_by_default_claim</code>).</p>
+<p>Since 0.20.0 (2026-12-12) <code>default_deny</code> is on by default, so a <code>SecurityPolicy</code> with an
+empty allowlist refuses every tool. The comments below, posted on 2026-12-09, describe the
+release they were written against. The correction still holds for the library as a whole:
+<code>@Airlock()</code> with no policy checks no tool name.</p>
 <table>
 <thead>
 <tr>

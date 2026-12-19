@@ -8507,7 +8507,7 @@
 
 
 <h1 id="framework-compatibility-guide">Framework Compatibility Guide<a class="headerlink" href="#framework-compatibility-guide" title="Permanent link">&para;</a></h1>
-<p>Agent-Airlock is designed to work seamlessly with all major AI agent frameworks in 2026. This guide covers integration patterns, the critical "Golden Rule" for decorator ordering, and links to comprehensive examples.</p>
+<p>Agent-Airlock works with the agent frameworks the README's framework section lists. This guide covers integration patterns, the critical "Golden Rule" for decorator ordering, and links to comprehensive examples.</p>
 <blockquote>
 <p><strong>See also:</strong> Full working examples in <a href="https://github.com/sattyamjjain/agent-airlock/blob/main/examples/README.md"><code>examples/</code></a></p>
 </blockquote>
@@ -8955,27 +8955,27 @@ still works; its refusal reaches the model as a normal result rather than an err
 </tr>
 <tr>
 <td>CrewAI</td>
-<td>0.50+</td>
+<td>1.14.4+ (<code>[crewai]</code>)</td>
 <td>✅ Full</td>
 <td><code>@tool()</code> → <code>@Airlock</code></td>
 </tr>
 <tr>
 <td>OpenAI Agents SDK</td>
-<td>0.7+</td>
+<td>0.24.0+ (<code>[openai-agents]</code>)</td>
 <td>✅ Full</td>
 <td><code>@function_tool</code> → <code>@Airlock</code></td>
 </tr>
 <tr>
 <td>PydanticAI</td>
-<td>0.3+</td>
+<td>2.80.0+ (<code>[pydantic-ai]</code>)</td>
 <td>✅ Full</td>
 <td><code>@agent.tool_plain</code> → <code>@Airlock</code></td>
 </tr>
 <tr>
 <td>LlamaIndex</td>
-<td>0.14.26+</td>
+<td>0.14.26+ (<code>[llama-index]</code>)</td>
 <td>✅ Full</td>
-<td><code>AirlockLlamaIndexTools.wrap_tools(tools)</code> (<code>[llama-index]</code>)</td>
+<td><code>AirlockLlamaIndexTools.wrap_tools(tools)</code></td>
 </tr>
 <tr>
 <td>smolagents</td>
@@ -8991,7 +8991,7 @@ still works; its refusal reaches the model as a normal result rather than an err
 </tr>
 <tr>
 <td>FastMCP</td>
-<td>2.x–4.x</td>
+<td>2.0+ (<code>[mcp]</code>)</td>
 <td>✅ Full</td>
 <td><code>@mcp.tool</code> → <code>@Airlock</code> or <code>@secure_tool</code></td>
 </tr>
@@ -9006,6 +9006,54 @@ still works; its refusal reaches the model as a normal result rather than an err
 <td>-</td>
 <td>✅ Full</td>
 <td>Schema generated correctly</td>
+</tr>
+<tr>
+<td>Claude Agent SDK</td>
+<td>0.1.58+ (<code>[claude-agent]</code>)</td>
+<td>✅ Full</td>
+<td><code>wrap_tools(tools)</code>, <code>wrap_agent(agent)</code></td>
+</tr>
+<tr>
+<td>Google ADK</td>
+<td>2.0+ (<code>[google-adk]</code>)</td>
+<td>✅ Full</td>
+<td><code>wrap_agent(agent, policy)</code></td>
+</tr>
+<tr>
+<td>Strands Agents</td>
+<td>1.65+ (<code>[strands]</code>)</td>
+<td>✅ Full</td>
+<td><code>Agent(hooks=[AirlockStrandsHooks(policy)])</code></td>
+</tr>
+<tr>
+<td>Microsoft Agent Framework</td>
+<td>1.26+ (<code>[agent-framework]</code>)</td>
+<td>✅ Full</td>
+<td><code>middleware=[AirlockFunctionMiddleware(policy)]</code></td>
+</tr>
+<tr>
+<td>Agno</td>
+<td>3.3.1+ (<code>[agno]</code>)</td>
+<td>✅ Full</td>
+<td><code>tool_hooks=[AirlockAgnoHook(policy)]</code></td>
+</tr>
+<tr>
+<td>DSPy</td>
+<td>3.5+ (<code>[dspy]</code>)</td>
+<td>✅ Full</td>
+<td><code>AirlockDSPyTools(policy).wrap_tools(tools)</code></td>
+</tr>
+<tr>
+<td>Haystack</td>
+<td>3.5+ (<code>[haystack]</code>)</td>
+<td>✅ Full</td>
+<td><code>Agent</code> hooks</td>
+</tr>
+<tr>
+<td>Semantic Kernel</td>
+<td>1.47+ (<code>[semantic-kernel]</code>)</td>
+<td>✅ Full</td>
+<td><code>AirlockKernelFilter(policy).register(kernel)</code></td>
 </tr>
 </tbody>
 </table>

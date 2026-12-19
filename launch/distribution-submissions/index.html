@@ -7412,7 +7412,7 @@
 
 
 <h1 id="distribution-submissions-ready-to-paste-entries">Distribution submissions — ready-to-paste entries<a class="headerlink" href="#distribution-submissions-ready-to-paste-entries" title="Permanent link">&para;</a></h1>
-<p><strong>Status: superseded. <a href="../../distribution/submissions/"><code>docs/distribution/submissions.md</code></a> tracks every list and pull request as of 2026-12-09.</strong> This page is the 2026-09-15 pass, kept for the record. Several bullets below call the library deny-by-default, which is not how it ships (allowlists are opt-in; <code>SecurityPolicy(default_deny=True)</code> turns deny-by-default on), so do not paste them.
+<p><strong>Status: superseded. <a href="../../distribution/submissions/"><code>docs/distribution/submissions.md</code></a> tracks every list and pull request as of 2026-12-09.</strong> This page is the 2026-09-15 pass, kept for the record. As drafted, three bullets below called the library deny-by-default; on 2026-12-19 they were changed to name the <code>SecurityPolicy</code>, which is deny-by-default since 0.20.0 (its empty allowlist refuses every tool), while <code>@Airlock()</code> with no policy checks no tool name. Since this pass, <code>pyproject.toml</code>, the GitHub description and the README lead with "A type-checker and contract layer". Do not paste anything from this page.
 Every row below was re-checked against the live repository on that date: existence,
 the exact current section heading, and whatever the list requires of a contribution.
 Three of the six rows this file used to carry no longer resolve to a place that would
@@ -7437,15 +7437,14 @@ removed rows were removed <em>because</em> the list had formalised exactly this 
 could go in the server directories — but the library itself belongs in the security/tooling
 lists.</p>
 <h2 id="the-canonical-entry-paste-this">The canonical entry (paste this)<a class="headerlink" href="#the-canonical-entry-paste-this" title="Permanent link">&para;</a></h2>
-<p>Positioning now matches <code>pyproject.toml</code>, the GitHub repo description and the README hero,
-which all lead with the contract layer rather than the type-checker. Before this pass the
-bullet below still said "A type-checker for AI tool calls" while every other surface had
-moved on.</p>
+<p>Positioning follows the README hero ("An in-process contract layer for AI agent tool
+calls"). <code>pyproject.toml</code> and the GitHub repo description name both: "A type-checker and
+contract layer for AI agent tool calls".</p>
 <p><strong>One-liner (awesome-list bullet format):</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) - An in-process contract layer for AI agent tool calls: in-process argument validation, ghost-argument stripping, and self-healing retries for MCP servers and agent frameworks. Ships CVE-targeted guards with a reproducible block-rate benchmark. (Python, Apache-2.0)
 </code></pre></div>
 <p><strong>Shorter variant (for terse lists):</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) - Deny-by-default, in-process contract layer for MCP and agent tool calls (per-argument validation, ghost-arg stripping, self-healing retries). Python, Apache-2.0.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) - In-process contract layer for MCP and agent tool calls (per-argument validation, ghost-arg stripping, self-healing retries). Python, Apache-2.0. Its <span class="sb">`SecurityPolicy`</span> is deny-by-default.
 </code></pre></div>
 <p><strong>Plain description (for forms / "about" fields):</strong></p>
 <blockquote>
@@ -7505,13 +7504,13 @@ known MCP CVE classes — with a reproducible block-rate benchmark. Apache-2.0, 
 <h3 id="per-list-bullet-exact">Per-list bullet, exact<a class="headerlink" href="#per-list-bullet-exact" title="Permanent link">&para;</a></h3>
 <p>Each of these already matches its target list's in-file format. Paste as-is.</p>
 <p><strong><code>punkpeye/awesome-mcp-devtools</code> → <code>## Libraries</code></strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">sattyamjjain/agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) 🐍 - Deny-by-default contract layer for MCP tool calls: per-argument validation, ghost-argument stripping, and self-healing retries, in-process.
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">sattyamjjain/agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) 🐍 - Contract layer for MCP tool calls with a deny-by-default <span class="sb">`SecurityPolicy`</span>: per-argument validation, ghost-argument stripping, and self-healing retries, in-process.
 </code></pre></div>
 <p><strong><code>corca-ai/awesome-llm-security</code> → <code>## Tools</code></strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">-</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>): an in-process contract layer for AI agent tool calls, validating arguments in-process with ghost-argument stripping, strict Pydantic types, and self-healing retries.
 </code></pre></div>
 <p><strong><code>ottosulin/awesome-ai-security</code> → <code>### MCP Security</code></strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">*</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) - <span class="ge">_Deny-by-default contract layer for MCP and agent tool calls: per-argument validation, ghost-argument stripping, self-healing retries, and CVE-targeted guards._</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">*</span><span class="w"> </span>[<span class="nt">agent-airlock</span>](<span class="na">https://github.com/sattyamjjain/agent-airlock</span>) - <span class="ge">_Contract layer for MCP and agent tool calls with a deny-by-default `SecurityPolicy`: per-argument validation, ghost-argument stripping, self-healing retries, and CVE-targeted guards._</span>
 </code></pre></div>
 <p><strong><code>Puliczek/awesome-mcp-security</code> → <code>## 🧑‍🚀 Tools and code</code></strong> (newest on top; substitute the submission date)</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">-</span><span class="w"> </span>(DD.MM.YYYY) [agent-airlock by sattyamjjain] (https://github.com/sattyamjjain/agent-airlock)
