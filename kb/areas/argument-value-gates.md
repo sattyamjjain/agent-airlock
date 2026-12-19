@@ -94,7 +94,13 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   reading too large to finish is held, never cut short
   ([why](../decisions/2026-12-19-writer-limits-closed-as-hardening.md)).
 - A shell given a script file asks or denies; an interpreter is judged as itself
-  ([why](../decisions/2026-11-28-shell-script-files-ask-or-deny.md)).
+  ([why](../decisions/2026-11-28-shell-script-files-ask-or-deny.md)). Since 1.3.3 inline
+  code is found with each interpreter's own option grammar (perl, ruby, node, python,
+  versioned names and PyPy), the old reading kept beside it; a `$` option word is read with
+  each value the line assigns it. Those fixes, with the `~` write target after the line sets
+  `HOME`, negated and quoted bracket members, and the other setters of refused variables,
+  went through a private advisory
+  ([why](../decisions/2026-12-19-shell-readings-private-advisory.md)).
 - Options that name a program are followed
   ([why](../decisions/2026-11-30-shell-follows-program-naming-options.md)), and so are git
   subcommand options, sed and awk scripts, pagers, vim and tar containment

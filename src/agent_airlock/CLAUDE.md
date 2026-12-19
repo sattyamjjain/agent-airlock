@@ -755,10 +755,21 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      table each; an unknown option refuses; `bare` ones refuse with no command, as `script`
      does, `_script_runs`). `_ssh_sockets` adds control and forwarded sockets; `_backup_of`
      no longer drops the directory reading for a filling command. `_Interpreter.grammar`
-     (`_Grammar`, perl and ruby) reads their options as they do, for where `-i` writes and
-     where `_interpreter_options_end` stops. A `_Packer` names what it strips (`unpacking`,
-     `suffixes`, `forms`, compared by `_same_text`, case-folded: folding only adds names),
-     lzop's `-p` directory (`path`) and
+     (`_Grammar`, perl / ruby / node / python) finds inline code in every reading of the
+     options first; the old reading stays, since it refused some lines the grammar would not.
+     perl's `-M` / `-m` / `-d:` and `-F` values and a node `data:` preload are inline code
+     (`_Cluster`). `_interpreter_values` reads a `$` option word with each value the line
+     assigns it, several words together (past `_MAX_VARIANTS` combinations refused), and
+     `_Walk._interpreter_values_again` reads it again after the walk with the values set in
+     compound commands, loops, functions and by `_GIVING_EXPANSION`. `_versioned` reads
+     `perl5.34`, `ruby3.3`, `node22` and PyPy as the interpreter. A `~` write target is read
+     with each value the line gives `HOME` (`_tilde_set`, `may_set()`), held where it is not
+     sure. `_bracket` reads a class under negation as any character, and `_Line` refuses a
+     quoted, escaped or `$` bracket member. `_refuse_set_otherwise` refuses a loop, `read`,
+     `printf -v`, `mapfile`, `getopts` or `${NAME:=WORD}` that sets a refused variable, and
+     `_option_variables_set` holds a writer whose option variable the line may set anywhere.
+     A `_Packer` names what it strips (`unpacking`, `suffixes`, `forms`, compared by
+     `_same_text`, case-folded: folding only adds names), lzop's `-p` directory (`path`) and
      lzip's volumes; `_through_links` stops at `_MAX_LINK_PATHS` new paths and holds the
      write past it (a 200-link line took minutes before). An unknown option word holding `$`
      puts `_INPUT_TARGET` in `reading.loose`, which holds every destination. A `_Runner` may

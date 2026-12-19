@@ -226,7 +226,10 @@ or `find -exec` hands over) is asked about when the policy can ask, with an `ask
 (`cp -r payload ~/`, `rsync -a payload/ /`, `tar -xf p.tar -C ~`) is refused, since the
 denied system paths, `~/.ssh/*` and the shell start files are under them (`cp x ~/` writes
 `~/x` and is allowed), and so is `mv x /dev/null`, `coreutils mv` included, which replaces
-the device (`cp x /dev/null` writes into it and is allowed).
+the device (`cp x /dev/null` writes into it and is allowed). Since 1.3.3 a `~` target is
+read with each value the line gives `HOME`, anywhere on the line, compound commands and
+loops included, as the read check reads it (`HOME=.git; cp payload ~/config` is refused),
+and held where that value is not sure at the write, as a `$HOME/...` target is.
 
 Since 1.3.3 more programs' own paths are read the same way: `curl -o`, `-O` (the URL's
 last path segment), `--output-dir` and an upload to a `file:` URL (`-T`; a loopback host
@@ -267,7 +270,9 @@ option list a writer reads from its environment, set on the line (`GZIP`, `BZIP2
 `VALGRIND_OPTS` and the like), holds the command; where the line gives such a list a
 value it shows, for unzip and the compressors, the value is read as options
 before the command's own instead (`GZIP='-S rc' gzip -k ~/.bash` writes `~/.bashrc` and is
-refused). A `.valgrindrc` the line writes where a valgrind it runs reads one holds it too.
+refused). Such a list set anywhere on the line, inside a compound command or a function
+too, holds the command. A `.valgrindrc` the line writes where a valgrind it runs reads one
+holds it too.
 
 A link the line makes is followed when the line then writes through it:
 `ln -s .git/hooks h && cp evil h/pre-commit` writes `.git/hooks/pre-commit` and is refused,
@@ -381,7 +386,17 @@ What the policy cannot follow is refused, whatever the rules say:
   such as `docker exec c sh -c`), and in a comment. Single-quoted text is text, as it is
   to the shell, so `` grep '`' a.txt `` and `` sed -n '/`/p' a.txt `` are judged by the
   rules like any other command;
-- inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e`;
+- inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e`, since 1.3.3 read
+  with each interpreter's own option grammar (attached and separate values, bundles and
+  long options as the interpreter reads them: `perl -le 'print 1'`, `ruby --disable gems -e
+  1` and `node --stack-size 100 -e 1` are refused), also when a version follows the name
+  (`perl5.34`, `ruby3.3`, `node22`) and for PyPy. A perl `-M`, `-m` or `-d:` argument that
+  is more than a module name with `=` arguments, a `-F` pattern that leaves its quotes,
+  interpolates or holds a code group, and a node `-r`, `--import` or `--loader` value that
+  is a `data:` URL (after any spaces a URL parser drops) are inline code too. An option
+  given by a `$` word is read with each value the line assigns it, inside compound
+  commands, loops and functions too, several `$` words together; a line with more
+  combinations than the policy reads is refused;
 - a shell or interpreter with no program to read but stdin or a terminal: `sh` in a pipe,
   `bash -s`, `sudo -i`, `doas -s`, `chroot` with no command, since 1.2.1 `su`,
   `runuser`, `newgrp` and `sg` opening a shell on a line with a pipe or an input
@@ -404,7 +419,10 @@ What the policy cannot follow is refused, whatever the rules say:
   `RSYNC_CONNECT_PROG`, `RSYNC_SHELL`, `TAR_OPTIONS`, `ZIPOPT`, `ZIP` and `SSH_ASKPASS`, and
   since 0.10.40 `MANOPT`, `LESSOPEN` and `LESSCLOSE`), as `NAME=value cmd` or through `env`,
   and since 0.18.3 as `NAME+=value`, through `export`, `declare`, `typeset`, `local` or
-  `readonly`, or with a bare name after one of them (`export GIT_SSH_COMMAND`);
+  `readonly`, or with a bare name after one of them (`export GIT_SSH_COMMAND`), and since
+  1.3.3 as a `for` or `select` loop's variable, through `read`, `printf -v`, `mapfile` or
+  `getopts`, by `${NAME:=WORD}`, and through such a setter whose variable a `$` value
+  names (`for PATH in /tmp/x; do ls; done`);
 - `ssh`, `scp` or `sftp -F` with a config file other than `/dev/null` or `none`, which can
   set ProxyCommand; `ssh -I` and `-o PKCS11Provider=` / `SecurityKeyProvider=`, which load a
   library; an old-style `tar` first word holding `I` or `F` (`tar xIf p a.tar`), whose
@@ -547,7 +565,10 @@ How a path is read:
   counted against a suffix-only entry such as `*.env` only when its own text, not the `*`,
   makes part of the suffix: `cat config/*.e*` and `cat config.*` (`config.env`) are
   denied, `cat docs/*` and `cat src/foo*` are not; `cat *.en[v]` and `cat *.en?` end in
-  text and are denied. A relative glob is never read as the home (`cat *` may name a file
+  text and are denied. Since 1.3.3 a bracket that negates a character class
+(`.en[![:punct:]]`) is read as matching any character, and a bracket with a quoted, escaped
+or `$` member (`.en[v\]]`) makes the line unreadable, so it is denied. A relative glob is
+never read as the home (`cat *` may name a file
   called `~`). A word with more than 64 brace expansions, or a glob
   longer than 1,024 characters, or more than 4,096 characters of glob in one line, is asked
   about when the policy can ask (an `ask` rule or `default="ask"`), else denied. An extended glob or a zsh glob qualifier (`@(.env)`,
