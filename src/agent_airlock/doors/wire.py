@@ -16,10 +16,12 @@ without regard to case (Go's ``encoding/json`` into a struct) reads them as one.
 from __future__ import annotations
 
 import dataclasses
+import decimal
 import json
 import logging
 import math
 import os
+import re
 import sys
 from collections.abc import Callable, Collection, Mapping
 from decimal import Decimal
@@ -114,16 +116,70 @@ def _spelled_float(text: str) -> float:
     return value
 
 
+_JSON_NUMBER = re.compile(r"-?([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?")
+
+
+def _past_decimal_exponents(text: str) -> bool:
+    """Whether the C ``decimal`` module (libmpdec) refuses to read ``text`` because of its
+    exponent, decided here so every build reads alike: a Python built without libmpdec
+    falls back to ``_pydecimal``, which reads any exponent (CPython 3.15 no longer bundles
+    libmpdec). libmpdec refuses an adjusted exponent past ``MAX_EMAX`` or an exponent below
+    ``MIN_ETINY``."""
+    found = _JSON_NUMBER.fullmatch(text)
+    if found is None or found.group(3) is None:
+        return False
+    whole, fraction, written = found.group(1), found.group(2) or "", found.group(3)
+    magnitude = written.lstrip("+-").lstrip("0") or "0"
+    if len(magnitude) > 20:  # past both limits, whatever the digits
+        return True
+    exponent = (-1 if written.startswith("-") else 1) * int(magnitude) - len(fraction)
+    digits = len((whole + fraction).lstrip("0")) or 1
+    return exponent + digits - 1 > decimal.MAX_EMAX or exponent < decimal.MIN_ETINY
+
+
+#: More significant digits than any double's exact decimal value has (at most 767).
+_MAX_SIGNIFICANT_DIGITS = 800
+
+
+def _significand(text: str) -> tuple[str, int] | None:
+    """``text`` as its significant digits and exponent (``"125", -2`` for ``1.250``), so
+    ``Decimal`` reads a short spelling of the same value: ``_pydecimal`` converts a long
+    one with ``int()``, which raises past Python's 4,300-digit limit where libmpdec reads
+    it. None for a spelling that is not a JSON number."""
+    found = _JSON_NUMBER.fullmatch(text)
+    if found is None:
+        return None
+    whole, fraction, written = found.group(1), found.group(2) or "", found.group(3) or "0"
+    magnitude = written.lstrip("+-").lstrip("0") or "0"
+    if len(magnitude) > 20:
+        return None  # refused by _past_decimal_exponents before this is asked
+    exponent = (-1 if written.startswith("-") else 1) * int(magnitude) - len(fraction)
+    digits = (whole + fraction).lstrip("0")
+    significant = digits.rstrip("0")
+    return significant or "0", exponent + len(digits) - len(significant)
+
+
 def _spelling_problem(text: str, value: float) -> str | None:
     """Below 2^53 the spelling must be the shortest one of its double (``0.1``), so it falls
     on the same side of a bound as the double does; from 2^53 on it must be the double's
     exact value, and so must ``repr`` of it, which is what a door writes when it sends
-    changed arguments on (``1e22``, not ``1e23``)."""
+    changed arguments on (``1e22``, not ``1e23``). Decided alike with or without
+    libmpdec."""
+    if _past_decimal_exponents(text):
+        return _TOO_PRECISE
+    below = abs(value) < _EXACT_DOUBLE_INTEGERS
+    found = _significand(text)
+    if found is None:
+        return _TOO_PRECISE
+    digits, exponent = found
+    if len(digits) > _MAX_SIGNIFICANT_DIGITS:  # no double's value has this many digits
+        return _TOO_PRECISE if below else _PAST_2_53
     try:
-        if abs(value) < _EXACT_DOUBLE_INTEGERS:
-            return None if Decimal(text) == Decimal(repr(value)) else _TOO_PRECISE
+        spelled = Decimal(f"{'-' if text.startswith('-') else ''}{digits}e{exponent}")
+        if below:
+            return None if spelled == Decimal(repr(value)) else _TOO_PRECISE
         exact = Decimal(value)
-        if Decimal(text) == exact and Decimal(repr(value)) == exact:
+        if spelled == exact and Decimal(repr(value)) == exact:
             return None
     except ArithmeticError:  # an exponent past what Decimal reads
         return _TOO_PRECISE

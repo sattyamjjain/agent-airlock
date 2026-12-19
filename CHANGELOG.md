@@ -33,7 +33,8 @@ refused and passed no answer 1.3.5 withheld.
 - Every door (`airlock check`, `serve`, `hook`, `run` and the in-process adapters) refuses
   an argument number past 2^53 that a double does not hold exactly, and one past a
   double's range, as `number_reading`: the tool and the policy could otherwise read two
-  different values. Ordinary decimals, `-0` and integers up to 2^53 pass as before.
+  different values. Ordinary decimals, `-0` and integers up to 2^53 pass as before, and a
+  CPython built without libmpdec reads them as one built with it does.
 - An object with two keys equal under casefold is refused at any depth, and an argument
   nested more than 512 levels deep is refused on every Python (from 3.14 `json` writes
   what 3.13 could not).

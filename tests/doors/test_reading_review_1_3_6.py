@@ -13,6 +13,7 @@ from __future__ import annotations
 import inspect
 import json
 import math
+import sys
 import time
 from collections.abc import Callable
 from decimal import Decimal
@@ -301,6 +302,87 @@ class TestNumberReadingNeverRaises:
         assert past.decision == "deny"
         assert past.rule_id == "number_reading"
         assert "levels deep" in (past.reason or "")
+
+
+class TestEveryDecimalBuildReadsAlike:
+    """A CPython built without libmpdec (CI's 3.15.3) reads ``decimal`` through
+    ``_pydecimal``, which reads exponents the C module refuses; the reader states the C
+    module's limits itself, so the verdict does not depend on the build."""
+
+    # Each spelling the C module refuses, beside its nearest neighbour that it reads.
+    REFUSED = [
+        "0e99999999999999999999",
+        "0e1000000000000000000",
+        "10e999999999999999999",
+        "123.45e999999999999999998",
+        "0.00e1000000000000000002",
+        "1e-1999999999999999998",
+        "0e-1999999999999999998",
+        "1.5e-1999999999999999997",
+        "1e-" + "9" * 30,
+    ]
+    READ = [
+        "0e999999999999999999",
+        "0.1e1000000000000000000",
+        "0.00e1000000000000000001",
+        "1e-1999999999999999997",
+        "1e" + "0" * 5000 + "5",
+        "1e400",
+        "2.5e-8",
+    ]
+
+    @pytest.mark.parametrize("spelling", REFUSED + READ)
+    def test_the_stated_limits_are_the_c_modules(self, spelling: str) -> None:
+        import decimal
+
+        from agent_airlock.doors.wire import _past_decimal_exponents
+
+        c_module = sys.modules.get("_decimal")
+        if c_module is not None and decimal.Decimal is c_module.Decimal:
+            try:
+                decimal.Decimal(spelling)
+                c_refuses = False
+            except decimal.InvalidOperation:
+                c_refuses = True
+            assert c_refuses == (spelling in self.REFUSED)
+        assert _past_decimal_exponents(spelling) == (spelling in self.REFUSED)
+
+    @pytest.mark.parametrize("spelling", REFUSED)
+    def test_the_pure_python_module_refuses_them_too(
+        self, spelling: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import _pydecimal
+
+        from agent_airlock.doors import wire
+
+        monkeypatch.setattr(wire, "Decimal", _pydecimal.Decimal)
+        try:
+            read = wire.read_json('{"x": ' + spelling + "}")
+        except wire.DoorInputError:
+            return  # past a double's range: unreadable input, refused before any check
+        assert number_problem(read) is not None
+
+    LONG = [
+        "1e" + "0" * 5000 + "5",
+        "1." + "0" * 5000,
+        "0." + "1" * 4400,
+        "1" + "0" * 20 + "." + "0" * 5000 + "e-3",
+        "-2.5" + "0" * 6000 + "e-0" + "0" * 4999 + "8",
+    ]
+
+    @pytest.mark.parametrize("spelling", LONG)
+    def test_a_long_spelling_reads_alike_without_libmpdec(
+        self, spelling: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # ``_pydecimal`` reads a spelling with ``int()``, which raises past 4,300 digits.
+        import _pydecimal
+
+        from agent_airlock.doors import wire
+
+        text = '{"x": ' + spelling + "}"
+        with_libmpdec = number_problem(wire.read_json(text))
+        monkeypatch.setattr(wire, "Decimal", _pydecimal.Decimal)
+        assert number_problem(wire.read_json(text)) == with_libmpdec
 
 
 class TestEveryEngineKeepsItsSettings:
