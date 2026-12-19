@@ -34,7 +34,9 @@ refused and passed no answer 1.3.5 withheld.
   an argument number past 2^53 that a double does not hold exactly, and one past a
   double's range, as `number_reading`: the tool and the policy could otherwise read two
   different values. Ordinary decimals, `-0` and integers up to 2^53 pass as before.
-- An object with two keys equal under casefold is refused at any depth.
+- An object with two keys equal under casefold is refused at any depth, and an argument
+  nested more than 512 levels deep is refused on every Python (from 3.14 `json` writes
+  what 3.13 could not).
 - A schema's `const` and `enum` are compared as the JSON values the tool receives, in
   linear time, beside other keywords and at the root; keywords without a `type` apply to
   the kinds they govern; a nested optional property no longer admits a `null` its schema

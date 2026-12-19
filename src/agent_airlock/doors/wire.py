@@ -29,7 +29,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from .._nesting import nesting_exceeds
+from .._nesting import MAX_ENCODE_DEPTH, encode_problem, nesting_exceeds
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
 
@@ -134,6 +134,7 @@ _NOT_FINITE = "a number that is not finite"
 _NOT_A_JSON_NUMBER = "a number of a kind JSON does not carry"
 _SELF_CONTAINING = "a value that contains itself"
 _UNWALKABLE = "a value that cannot be read"
+_TOO_DEEP = f"a value nested more than {MAX_ENCODE_DEPTH} levels deep"
 _KEY_NOT_TEXT = "an object key that is not a string"
 _CASE_VARIANT_KEYS = "an object with two keys that differ only in case"
 
@@ -151,8 +152,9 @@ def number_problem(value: Any) -> str | None:
     spelling ``json`` sends it on with. An integer past 2^53 must be one a double holds; a
     number of another kind (``Decimal``, ``Fraction``, ``complex``) is refused, since
     writers spell it differently, and so is a value that contains itself or cannot be
-    walked. Sets and other collections, models and dataclasses are walked like arrays and
-    objects. Never raises."""
+    walked, and so is one nested more than ``_nesting.MAX_ENCODE_DEPTH`` levels deep. Sets
+    and other collections, models and dataclasses are walked like arrays and objects. Never
+    raises."""
     found = _first_problem(value, keys=False)
     return None if found is None else found[1]
 
@@ -166,7 +168,12 @@ def argument_problem(value: Any) -> ArgumentProblem | None:
 
 def _first_problem(value: Any, *, keys: bool) -> ArgumentProblem | None:
     try:
-        return _walk(value, keys=keys)
+        found = _walk(value, keys=keys)
+        if found is None and encode_problem(value, max_values=sys.maxsize) is not None:
+            # Too deep to write the same way on every Python: from 3.14 ``json`` writes
+            # what 3.13 refused with RecursionError (``_nesting``).
+            return ("value", _TOO_DEEP)
+        return found
     except Exception:  # noqa: BLE001 - a value whose parts cannot be read is not decided
         return ("value", _UNWALKABLE)
 

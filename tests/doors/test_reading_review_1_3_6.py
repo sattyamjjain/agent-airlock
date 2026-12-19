@@ -278,6 +278,30 @@ class TestNumberReadingNeverRaises:
         )
         assert _check(gate.engine, schema, {"x": deep}).decision == "deny"
 
+    def test_every_python_refuses_at_the_same_depth(self, tmp_path: Path) -> None:
+        # From 3.14 ``json`` writes values 3.13 refused with RecursionError, so the
+        # limit is explicit (``_nesting.MAX_ENCODE_DEPTH``), not the interpreter's.
+        from agent_airlock._nesting import MAX_ENCODE_DEPTH
+
+        def nested(levels: int) -> Any:
+            value: Any = 1
+            for _ in range(levels):
+                value = [value]
+            return value
+
+        gate = ToolCallGate(
+            SecurityPolicy(allowed_tools=["*"]),
+            host="test",
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
+        )
+        # {"x": ...} is one level, so x may hold MAX_ENCODE_DEPTH - 1.
+        at_limit = _check(gate.engine, {"type": "object"}, {"x": nested(MAX_ENCODE_DEPTH - 1)})
+        assert at_limit.decision == "allow"
+        past = _check(gate.engine, {"type": "object"}, {"x": nested(MAX_ENCODE_DEPTH)})
+        assert past.decision == "deny"
+        assert past.rule_id == "number_reading"
+        assert "levels deep" in (past.reason or "")
+
 
 class TestEveryEngineKeepsItsSettings:
     def test_a_sibling_without_deferral_keeps_every_other_setting(self, tmp_path: Path) -> None:
