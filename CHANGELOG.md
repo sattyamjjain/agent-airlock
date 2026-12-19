@@ -11,6 +11,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.6] - 2026-12-19
+
+A patch release: the door decision engine, its tool contracts and `airlock run` read a
+call's numbers, object keys, listed values and JSON-RPC messages the way the tool and the
+client will read them, and refuse or withhold what two readers could read differently. A
+differential against 1.3.5 over 72,738 checks allowed no call 1.3.5 refused, except 37
+whose schemas 1.3.5 could not read and refused whole; jsonschema 4.26.0 (Draft 2020-12)
+accepts the arguments forwarded for each of the 37, and for all 12,772 calls 1.3.6 allows.
+Through `airlock run`, 16,722 client lines and 15,000 server lines forwarded nothing 1.3.5
+refused and passed no answer 1.3.5 withheld.
+
+### Added
+
+- `benchmarks/benign_cost` replays AgentDojo's and AgentDyn's benign ground-truth calls
+  through each preset with no model and publishes the share refused per suite, a
+  deterministic bound (docs row "Benign-call cost", first run 2026-12-19).
+
+### Fixed
+
+- Every door (`airlock check`, `serve`, `hook`, `run` and the in-process adapters) refuses
+  an argument number past 2^53 that a double does not hold exactly, and one past a
+  double's range, as `number_reading`: the tool and the policy could otherwise read two
+  different values. Ordinary decimals, `-0` and integers up to 2^53 pass as before, and a
+  CPython built without libmpdec reads them as one built with it does.
+- An object with two keys equal under casefold is refused at any depth, and an argument
+  nested more than 512 levels deep is refused on every Python (from 3.14 `json` writes
+  what 3.13 could not).
+- A schema's `const` and `enum` are compared as the JSON values the tool receives, in
+  linear time, beside other keywords and at the root; keywords without a `type` apply to
+  the kinds they govern; a nested optional property no longer admits a `null` its schema
+  excludes.
+- `airlock run` reads every JSON-RPC message shape a client or server can send, never
+  writes NaN or Infinity, masks the strings of a server's answers (the tools it lists pass
+  as sent), and withholds an answer it cannot read.
+- `airlock hook-lint` reports a hook timeout past a double as a finding, and
+  `airlock red-team` picks baseline numbers every reader reads alike.
+
+### Changed
+
+- A tool listing whose schema puts `const` or `enum` beside other keywords is now read
+  instead of being refused whole.
+- Through `airlock run`, a server's handshake and ping answers are masked except the
+  protocol version and capabilities, and an answer whose id matches no request in flight
+  (including `7.0` for a request sent as `7`) is withheld.
+
 ## [1.3.5] - 2026-12-19
 
 A patch release: the path deny lists hold the hook, plugin and MCP files of every host

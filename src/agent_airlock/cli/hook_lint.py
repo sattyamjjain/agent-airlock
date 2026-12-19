@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import shlex
 import sys
@@ -107,6 +108,9 @@ PRE_TOOL_EVENTS: dict[str, frozenset[str]] = {
 COPILOT_DEFAULT_TIMEOUT_SEC = 30.0
 #: Kiro's ``timeout`` when an entry sets none (https://kiro.dev/docs/hooks/: "default: 60").
 KIRO_DEFAULT_TIMEOUT_SEC = 60.0
+#: The longest delay a JavaScript timer holds (2^31 - 1 ms); Node fires a timer set past it
+#: at once, so a host that arms one with a longer hook timeout times the hook out at once.
+LONGEST_TIMER_SEC = 2_147_483.647
 
 #: Hosts that block only on exit status 2 (and run the call on any other exit or a crash),
 #: by the name a finding uses: their docs pages under docs/doors/ say so.
@@ -162,12 +166,13 @@ _RULE_TEXT = {
     "copilot-timeout": (
         "Copilot runs the call when a hook times out; the timeout here ({timeout:g} s) must "
         "be longer than Airlock's own deadline ({deadline:g} s{why}), so Airlock refuses "
-        "first."
+        "first, and at most {longest:.3f} s, past which a JavaScript timer fires at once."
     ),
     "kiro-timeout": (
         "Kiro's documentation does not say what a hook that times out does to the call; the "
         "timeout here ({timeout:g} s) must be 0 (none) or longer than Airlock's own deadline "
-        "({deadline:g} s{why}), so Airlock answers first."
+        "({deadline:g} s{why}), so Airlock answers first, and at most {longest:.3f} s, past "
+        "which a JavaScript timer fires at once."
     ),
     "hooks-disabled": "{why}",
     "not-pre-tool-event": (
@@ -1161,7 +1166,10 @@ def _timeout(
         raw = handler.get(key, raw)
     if isinstance(raw, bool) or not isinstance(raw, int | float):
         raise HookConfigError(f"{where}: {keys[0]} is not a number")
-    return float(raw)
+    try:
+        return float(raw)
+    except OverflowError:  # an integer past a double's range: past every bound there is
+        return math.inf if raw > 0 else -math.inf
 
 
 def _host_findings(
@@ -1192,8 +1200,17 @@ def _host_findings(
         default = COPILOT_DEFAULT_TIMEOUT_SEC if host == "copilot" else KIRO_DEFAULT_TIMEOUT_SEC
         timeout = _timeout(handler, keys, default, location)
         deadline, why = _hook_deadline(handler, reading.invocation)
-        if timeout <= deadline and not (host == "kiro" and timeout == 0):
-            found.append(finding(f"{host}-timeout", timeout=timeout, deadline=deadline, why=why))
+        short = timeout <= deadline and not (host == "kiro" and timeout == 0)
+        if short or not timeout <= LONGEST_TIMER_SEC:
+            found.append(
+                finding(
+                    f"{host}-timeout",
+                    timeout=timeout,
+                    deadline=deadline,
+                    why=why,
+                    longest=LONGEST_TIMER_SEC,
+                )
+            )
     if walked is not None:
         exit_2 = host in _EXIT_2_HOSTS
         if not _fails_closed(walked, exit_2=exit_2):
@@ -1413,7 +1430,7 @@ def lint_file(path: str | Path, *, allow_none: bool = False) -> LintResult:
     except OSError as exc:
         return LintResult(name, error=f"cannot read the file ({exc.strerror or exc})")
     try:
-        document = read_json(raw)
+        document = read_json(raw, numbers="as_sent")
     except DoorInputError as exc:
         return LintResult(name, error=str(exc))
     return lint_config(document, source=name, allow_none=allow_none)

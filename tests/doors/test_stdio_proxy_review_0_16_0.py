@@ -112,7 +112,7 @@ class TestMasking:
         error = {"code": -32000, "message": f"failed with {SECRET}", "data": {"key": SECRET}}
         assert SECRET not in json.dumps(_answer(proxy, {"jsonrpc": "2.0", "id": 7, "error": error}))
 
-    def test_a_task_result_and_an_unknown_answer_are_masked(self, tmp_path: Path) -> None:
+    def test_a_task_result_is_masked_and_an_unknown_answer_withheld(self, tmp_path: Path) -> None:
         proxy = _proxy(tmp_path)
         proxy.from_client(
             _b({"jsonrpc": "2.0", "id": 9, "method": "tasks/result", "params": {"taskId": "t"}})
@@ -121,9 +121,7 @@ class TestMasking:
         assert SECRET not in json.dumps(
             _answer(proxy, {"jsonrpc": "2.0", "id": 9, "result": result})
         )
-        assert SECRET not in json.dumps(
-            _answer(proxy, {"jsonrpc": "2.0", "id": 99, "result": result})
-        )
+        assert proxy.from_server(_b({"jsonrpc": "2.0", "id": 99, "result": result})) == []
 
     def test_a_logging_notification_is_masked(self, tmp_path: Path) -> None:
         note = {"jsonrpc": "2.0", "method": "notifications/message",
