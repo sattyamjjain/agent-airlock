@@ -88,7 +88,8 @@ sidecar" stays true of the decorator, not of the doors.
 - `Host` and `Origin` are checked; an Origin nobody configured is refused, since only a
   browser sends one.
 - The body needs `Content-Length` (no chunked bodies), at most 1 MiB, strict JSON (no
-  repeated key, no `NaN`, depth 32). A stalled socket is dropped after 5 s.
+  repeated key, no `NaN`, no number past a double's range or integer past 4,300 digits,
+  depth 32). A stalled socket is dropped after 5 s.
 - At capacity or past the decision deadline the answer is 503. Clients treat any non-200 as
   deny.
 - SIGHUP and a changed file reload the policy, including its `[airlock]` table. Before the
@@ -191,7 +192,12 @@ A line handler between an MCP client and a stdio server it starts, after the std
 command guard, with `Popen(shell=False)`. Lines are parsed strictly and re-serialised, so
 the server reads exactly what was checked. Batches are refused. A `tools/call` is decided
 against the `inputSchema` the server listed; a tool no listing showed is refused. Tool
-definitions are pinned on first listing (`--pins tofu`), and results are masked.
+definitions are pinned on first listing (`--pins tofu`). Every string of a server's
+answers is masked, bar the listed tools, the listing's cursor and the handshake's
+`protocolVersion` and `capabilities`; an answer it cannot read is withheld, and a client
+message without an `id` goes on only when its method is a `notifications/` one. A
+server's own requests and notifications other than log messages pass as sent: whether
+to mask them is an open question for Sattyam.
 `--container` runs the server with no network, read-only, all capabilities dropped, as
 user 65534. MCP Apps rules arrived in 0.17.0. The package check before launch is
 [package install checks](package-install-checks.md).
