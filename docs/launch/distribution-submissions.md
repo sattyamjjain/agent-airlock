@@ -31,10 +31,9 @@ lists.
 
 ## The canonical entry (paste this)
 
-Positioning now matches `pyproject.toml`, the GitHub repo description and the README hero,
-which all lead with the contract layer rather than the type-checker. Before this pass the
-bullet below still said "A type-checker for AI tool calls" while every other surface had
-moved on.
+Positioning follows the README hero ("An in-process contract layer for AI agent tool
+calls"). `pyproject.toml` and the GitHub repo description name both: "A type-checker and
+contract layer for AI agent tool calls".
 
 **One-liner (awesome-list bullet format):**
 
