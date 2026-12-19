@@ -19,14 +19,20 @@ language: it reads the messages.
   checked against the tool-definition pins (``--pins tofu``, the default: the first
   listing, with its pages, is pinned, and a later listing that changes a tool's
   description or schema, or adds a tool, has that tool dropped from the listing and
-  refused). Every other answer (a ``tools/call`` or ``tasks/result`` result, an error, a
-  resource read) is masked as ``@Airlock`` masks a tool's result, and so is a logging
-  notification's data. A line from the server that does not parse is dropped; when its
-  request can be named, the client is answered with an error for it.
-* Every other message (``initialize``, notifications, the server's own requests and the
-  client's answers to them) is forwarded as parsed. A client request whose id is neither
-  a string nor an integer, or is still in flight, is refused: a reply could not be
-  matched to it.
+  refused). Every string of every other member of every answer (a ``tools/call`` or
+  ``tasks/result`` result, an error, a resource read, whatever its shape, and members MCP
+  does not define) is masked as ``@Airlock`` masks a tool's result, and so is a logging
+  notification's data; only the listed tools, a listing's cursor and an ``initialize``
+  result's ``protocolVersion`` and ``capabilities`` pass as sent. An answer that carries
+  both a result and an error, or neither, or a ``tools/list`` or UI read whose result is
+  not an object, is withheld. A line from the server that does not parse, a number past a
+  double's range included, is dropped; when its request can be named, the client is
+  answered with an error for it.
+* Every other message (notifications, the server's own requests and the client's answers
+  to them) is forwarded as parsed. A client request whose id is neither a string nor an
+  integer, or is still in flight, is refused: a reply could not be matched to it. A
+  request without an id is dropped unless its method is a ``notifications/`` one: MCP's
+  clients send nothing else without one, and no refusal could be answered to it.
 * A failure inside the proxy refuses the message it was handling and answers its id; it
   never ends the session.
 
@@ -54,7 +60,7 @@ from .._nesting import nesting_exceeds
 from ..audit import AuditLogger
 from ..self_heal import refusal_text
 from .engine import DecisionEngine
-from .wire import DoorInputError, _no_constant, _no_repeats
+from .wire import DoorInputError, strict_loads
 
 logger = structlog.get_logger("agent-airlock.doors.stdio_proxy")
 
@@ -83,14 +89,15 @@ class _Unreadable(ValueError):
 
 
 def _parse(line: bytes) -> dict[str, Any]:
+    """One line, strictly. Every line is re-serialised before the other side reads it, so
+    its numbers are read as ``forwarded`` (``wire.NumberReading``): a number past a double's
+    range is unreadable, never written on as ``Infinity``, which is not JSON."""
     try:
-        value = json.loads(
-            line.decode("utf-8"), object_pairs_hook=_no_repeats, parse_constant=_no_constant
-        )
+        value = strict_loads(line.decode("utf-8"), numbers="forwarded")
     except UnicodeDecodeError as exc:
         raise _Unreadable("not UTF-8") from exc
     except DoorInputError as exc:
-        raise _Unreadable(str(exc)) from exc
+        raise _Unreadable(f"unreadable: {exc}") from exc
     except (json.JSONDecodeError, ValueError) as exc:
         raise _Unreadable(f"not JSON: {exc}") from exc
     except RecursionError as exc:
@@ -105,11 +112,13 @@ def _parse(line: bytes) -> dict[str, Any]:
 
 
 def _line(message: Mapping[str, Any]) -> bytes:
+    """``message`` as one line of JSON. ``NaN`` and the infinities raise ``ValueError``
+    rather than being written as tokens no JSON reader takes."""
     try:
-        text = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
+        text = json.dumps(message, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
         return text.encode("utf-8") + b"\n"
     except UnicodeEncodeError:  # a lone surrogate from a \ud800 escape: keep it escaped
-        return json.dumps(message, separators=(",", ":")).encode("ascii") + b"\n"
+        return json.dumps(message, separators=(",", ":"), allow_nan=False).encode("ascii") + b"\n"
 
 
 def _id_key(request_id: Any) -> str | None:
@@ -122,29 +131,124 @@ def _id_key(request_id: Any) -> str | None:
     return None
 
 
-_ID_IN_TEXT = re.compile(rb'"id"\s*:\s*("(?:[^"\\]|\\.){0,256}"|-?\d{1,20})')
+#: How much of a line the proxy reads to route one it cannot parse whole.
+_HEAD_BYTES = 65536
+#: A JSON string (one left open runs to the end of the head, so each byte is read once:
+#: a pattern that needed the closing quote searched to the end again from every quote) or
+#: a structural character.
+_TOKEN = re.compile(rb'"(?:[^"\\]|\\.)*"?|[{}\[\]:,]')
+_INTEGER_ID = re.compile(rb"-?(?:0|[1-9][0-9]{0,18})")
+_NO_ID = object()
 
 
-def _recovered_id(raw: bytes, *, answer_only: bool = False) -> Any:
-    """The id of a line the strict reader refused, read leniently, else None. With
-    ``answer_only`` (a server line), a line that may be the server's own request has none:
-    its id is the server's, not one the client is waiting on."""
-    if answer_only and b'"method"' in raw[:65536]:
+def _lenient_int(text: str) -> int | None:
+    """An integer as Python reads it, None past the digit limit (never an id)."""
+    if len(text) - text.startswith("-") > 4300:
         return None
     try:
-        value = json.loads(raw.decode("utf-8", "replace"))
-    except (ValueError, RecursionError):
-        match = _ID_IN_TEXT.search(raw[:65536])
-        if match is None:
-            return None
-        try:
-            value = {"id": json.loads(match.group(1))}
-        except ValueError:
-            return None
-    if not isinstance(value, dict):
+        return int(text)
+    except ValueError:
         return None
-    found = value.get("id")
-    return found if _id_key(found) is not None else None
+
+
+def _top_level(head: bytes) -> tuple[Any, frozenset[str]]:
+    """The top-level keys of a JSON object read from its first bytes, and its ``id`` when
+    exactly one is there and it is a string or an integer: for a line the proxy cannot parse
+    whole. A nested ``"id"`` is never read as the message's own."""
+    if not head.lstrip().startswith(b"{"):
+        return None, frozenset()
+    keys: set[str] = set()
+    ids: list[Any] = []
+    depth = 0
+    key_at: bytes | None = None  # a top-level string that a ':' would make a key
+    value_from: int | None = None  # where the value of an "id" key starts
+    for match in _TOKEN.finditer(head):
+        token = match.group()
+        if value_from is not None:
+            ids.append(_id_value(head[value_from : match.start()].strip(), token))
+            value_from = None
+        if token == b":":
+            key = _string(key_at) if key_at is not None and depth == 1 else None
+            if key is not None:
+                keys.add(key)
+                if key == "id":
+                    value_from = match.end()
+            key_at = None
+            continue
+        key_at = token if token[:1] == b'"' and depth == 1 else None
+        if token in (b"{", b"["):
+            depth += 1
+        elif token in (b"}", b"]"):
+            depth -= 1
+            if depth <= 0:
+                break
+    found = ids[0] if len(ids) == 1 else _NO_ID
+    return (None if found is _NO_ID else found), frozenset(keys)
+
+
+def _string(token: bytes) -> str | None:
+    try:
+        value = json.loads(token)
+    except ValueError:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _id_value(literal: bytes, token: bytes) -> Any:
+    """An id's value: ``literal`` (the text before the next token) or that token."""
+    if literal:
+        if token in (b",", b"}") and _INTEGER_ID.fullmatch(literal):
+            return int(literal)
+        return _NO_ID
+    found = _string(token) if token[:1] == b'"' else None
+    return _NO_ID if found is None else found
+
+
+def _shape(raw: bytes) -> tuple[str, Any]:
+    """What a line the proxy will not pass on is, read as leniently as Python's json reads
+    it, else from its first bytes: ``"request"``, ``"notification"``, ``"answer"`` or
+    ``"unknown"``, with its id when it has one MCP allows (an unknown line's too). Ids are
+    counted separately in each direction, so where a refusal goes depends on which one the
+    line is."""
+    try:
+        value: Any = json.loads(raw.decode("utf-8", "replace"), parse_int=_lenient_int)
+    except (ValueError, RecursionError):
+        found, keys = _top_level(raw[:_HEAD_BYTES])
+    else:
+        if not isinstance(value, dict):
+            return "unknown", None
+        found, keys = value.get("id"), frozenset(value)
+    request_id = found if _id_key(found) is not None else None
+    if "method" in keys:
+        return ("request" if "id" in keys else "notification"), request_id
+    if "result" in keys or "error" in keys:
+        return "answer", request_id
+    return "unknown", request_id
+
+
+def _answer_id(raw: bytes) -> Any:
+    """The id of a server line the proxy refused, when the line is an answer: a line that
+    may be the server's own request names the server's id, not one the client waits on. A
+    line with an id and no method can only answer the request that id names, so one with
+    neither a result nor an error (or with them past the bytes read) answers it too."""
+    kind, request_id = _shape(raw)
+    return request_id if kind in ("answer", "unknown") else None
+
+
+def _client_refusal(raw: bytes, text: str) -> tuple[list[bytes], list[bytes]]:
+    """Where the refusal of a client line goes: a request's to the client under its id; an
+    answer's to the server, whose request it answered (the client never asked it); a
+    notification's nowhere. ``(to_server, to_client)``."""
+    kind, request_id = _shape(raw)
+    if kind == "answer":
+        if request_id is None:
+            return [], []
+        return [
+            _error(request_id, _INTERNAL_ERROR, f"{text}; the client's answer was withheld")
+        ], []
+    if kind == "notification":
+        return [], []
+    return [], [_error(request_id if kind == "request" else None, _PARSE_ERROR, text)]
 
 
 def _error(request_id: Any, code: int, message: str) -> bytes:
@@ -238,8 +342,16 @@ _LIST, _CALL, _ANSWER, _PASS, _UI = "list", "call", "answer", "pass", "ui"
 MCP_APP_MIME = "text/html;profile=mcp-app"
 _CSP_KEYS = ("connectDomains", "resourceDomains", "frameDomains", "baseUriDomains")
 _FROM_CLIENT, _FROM_SERVER = "the client's message", "the server's message"
-#: Requests whose answer is passed on unmasked (the protocol's own handshake).
-_UNMASKED_METHODS = frozenset({"initialize", "ping"})
+#: The protocol's own requests, whose answers keep the members below unmasked.
+_HANDSHAKE_METHODS = frozenset({"initialize", "ping"})
+#: The members of a result passed on unmasked, by kind: a listing's tools, which the pins
+#: hold and the checks read, and the server's own cursor; the handshake's protocol version
+#: and capabilities, which the client reads to agree the session. Every other member of
+#: every answer is masked.
+_UNMASKED_MEMBERS: dict[str, tuple[str, ...]] = {
+    _LIST: ("tools", "nextCursor"),
+    _PASS: ("protocolVersion", "capabilities"),
+}
 
 
 @dataclass
@@ -295,8 +407,7 @@ class StdioProxy:
             message = _parse(raw)
         except _Unreadable as exc:
             logger.warning("mcp_run_client_line_refused", reason=str(exc))
-            request_id = _recovered_id(raw)
-            return [], [_error(request_id, _PARSE_ERROR, f"airlock: the message is {exc}")]
+            return _client_refusal(raw, f"airlock: the message is {exc}")
         try:
             return self._from_client(message)
         except Exception as exc:  # noqa: BLE001 - a failure refuses this message, never the session
@@ -307,7 +418,19 @@ class StdioProxy:
         if not isinstance(method, str):
             return [_line(message)], []  # the client's answer to a server request
         if "id" not in message:
-            return [_line(message)], []  # a notification
+            if method.startswith("notifications/"):
+                return [_line(message)], []  # a notification
+            # MCP's clients send only notifications without an id (every one under
+            # "notifications/"); a request without one would run with no answer owed, so
+            # no refusal could be sent for it: dropped, and audited.
+            logger.warning("mcp_run_client_request_without_id", call=method == "tools/call")
+            self._audit(
+                "<no id>",
+                "AIRLOCK_BLOCK: a request without an id was dropped: only notifications are "
+                "sent without one",
+                "request_without_id",
+            )
+            return [], []
         request_id = message["id"]
         key = _id_key(request_id)
         if key is None:
@@ -336,7 +459,7 @@ class StdioProxy:
         ):
             entry = (_UI, str(params["uri"]), request_id)
         else:
-            kind = _PASS if method in _UNMASKED_METHODS else _ANSWER
+            kind = _PASS if method in _HANDSHAKE_METHODS else _ANSWER
             entry = (kind, method, request_id)
         with self._lock:
             self._pending[key] = entry
@@ -400,7 +523,7 @@ class StdioProxy:
         try:
             message = _parse(raw)
         except _Unreadable as exc:
-            return self._dropped(_recovered_id(raw, answer_only=True), str(exc))
+            return self._dropped(_answer_id(raw), str(exc))
         try:
             return self._from_server(message)
         except Exception as exc:  # noqa: BLE001 - a failure withholds this message only
@@ -408,7 +531,7 @@ class StdioProxy:
 
     def server_line_too_long(self, head: bytes) -> list[bytes]:
         """A server line over the size limit was dropped: answer its request if named."""
-        return self._dropped(_recovered_id(head, answer_only=True), f"over {MAX_LINE_BYTES} bytes")
+        return self._dropped(_answer_id(head), f"over {MAX_LINE_BYTES} bytes")
 
     def _dropped(self, request_id: Any, why: str) -> list[bytes]:
         key = _id_key(request_id)
@@ -417,6 +540,87 @@ class StdioProxy:
         logger.error("mcp_run_server_line_dropped", reason=why, answered=entry is not None)
         if entry is None:
             return []
+        return self._answered_for(entry, why)
+
+    def _from_server(self, message: dict[str, Any]) -> list[bytes]:
+        answers = "result" in message or "error" in message
+        if "method" in message:
+            if answers:
+                return self._dropped(message.get("id"), "both a request and an answer")
+            noted = self._notification(message)
+            return [] if noted is None else [_line(noted)]
+        key = _id_key(message.get("id"))
+        with self._lock:
+            entry = self._pending.pop(key, None) if key else None
+        if entry is None:
+            # No request in flight has this id (a float id such as 3.0, a second answer, an
+            # id never asked): the checks for its request would not run, so it is withheld.
+            logger.error("mcp_run_server_answer_unmatched", readable_id=key is not None)
+            return []
+        kind, detail = entry[0], entry[1]
+        if ("result" in message) == ("error" in message):
+            # JSON-RPC's answer carries exactly one of the two: which one a client reads
+            # is its own choice, so neither is passed on.
+            return self._withheld(entry, "an answer with both a result and an error, or neither")
+        result = message.get("result")
+        if kind in (_LIST, _UI) and "result" in message and not isinstance(result, Mapping):
+            return self._withheld(entry, "a result that is not an object")
+        tool = str(detail) if kind == _CALL else f"mcp:{detail or 'answer'}"
+        if kind in _UNMASKED_MEMBERS and isinstance(result, Mapping):
+            unmasked = _UNMASKED_MEMBERS[kind]
+            kept = {k: result[k] for k in unmasked if k in result}
+            rest = {k: v for k, v in result.items() if k not in unmasked}
+            others = self._masked_members({**message, "result": rest}, tool)
+            if others is None:
+                return self._withheld(entry, "an answer that could not be masked")
+            if kind == _LIST:
+                kept["tools"] = self._listed(result, bool(detail))["tools"]
+            return [_line({**others, "result": {**others["result"], **kept}})]
+        masked = self._masked_members(message, tool)
+        if masked is None:
+            return self._withheld(entry, "an answer that could not be masked")
+        if kind == _UI and "result" in masked:
+            problem = self._ui_problem(masked["result"])
+            if problem is not None:
+                text = f"AIRLOCK_BLOCK: UI resource {str(detail)[:200]} was refused: {problem}"
+                self._audit("<resources/read>", text, "ui_resource_refused")
+                return [_error(message.get("id"), _INVALID_REQUEST, text)]
+        return [_line(masked)]
+
+    def _masked_members(
+        self, message: Mapping[str, Any], tool: str, kept: tuple[str, ...] = ("jsonrpc", "id")
+    ) -> dict[str, Any] | None:
+        """``message`` with every string in every member but ``kept`` masked, whatever its
+        shape (a result or an error that is a string, a list, or a member MCP does not
+        define), or None when it cannot be masked. The members are masked as one object, so
+        a string is masked without being cut to ``max_output_chars``."""
+        config = self.engine.config
+        if not config.sanitize_output:
+            return dict(message)
+        from ..core import OutputUnreadableError, _sanitize_tool_output
+
+        members = {k: v for k, v in message.items() if k not in kept}
+        try:
+            masked, _, _, _ = _sanitize_tool_output(members, config, tool)
+        except OutputUnreadableError as exc:
+            why = str(exc)
+        else:
+            if isinstance(masked, Mapping) and set(masked) == set(members):
+                return {**{k: message[k] for k in kept if k in message}, **masked}
+            why = "the masked message is not the message's shape"
+        self._audit(
+            tool, f"AIRLOCK_BLOCK: {why}", "output_withheld", block_reason="output_unreadable"
+        )
+        return None
+
+    def _withheld(self, entry: tuple[str, Any, Any], why: str) -> list[bytes]:
+        """A server answer the proxy read but will not pass on: logged, and answered."""
+        logger.error("mcp_run_server_answer_withheld", reason=why)
+        return self._answered_for(entry, why)
+
+    def _answered_for(self, entry: tuple[str, Any, Any], why: str) -> list[bytes]:
+        """The answer to the request ``entry`` names, in place of a server answer the
+        proxy will not pass on: a call's as a refused tool result, any other's as an error."""
         text = f"AIRLOCK_BLOCK: the server's answer was {why}, so it was withheld"
         if entry[0] == _CALL:
             self._audit(
@@ -425,44 +629,14 @@ class StdioProxy:
             return [_refused(entry[2], text)]
         return [_error(entry[2], _INTERNAL_ERROR, f"airlock: {text[len('AIRLOCK_BLOCK: ') :]}")]
 
-    def _from_server(self, message: dict[str, Any]) -> list[bytes]:
-        answers = "result" in message or "error" in message
-        if "method" in message:
-            if answers:
-                return self._dropped(message.get("id"), "both a request and an answer")
-            return [_line(self._notification(message))]
-        key = _id_key(message.get("id"))
-        with self._lock:
-            entry = self._pending.pop(key, None) if key else None
-        kind, detail = (entry[0], entry[1]) if entry else (_ANSWER, None)
-        if kind == _PASS:
-            return [_line(message)]
-        if kind == _LIST:
-            result = message.get("result")
-            if isinstance(result, Mapping):
-                return [_line({**message, "result": self._listed(result, bool(detail))})]
-            return [_line(message)]
-        if kind == _UI and isinstance(message.get("result"), Mapping):
-            problem = self._ui_problem(message["result"])
-            if problem is not None:
-                text = f"AIRLOCK_BLOCK: UI resource {str(detail)[:200]} was refused: {problem}"
-                self._audit("<resources/read>", text, "ui_resource_refused")
-                return [_error(message.get("id"), _INVALID_REQUEST, text)]
-            return [_line(message)]
-        tool = str(detail) if kind == _CALL else f"mcp:{detail or 'answer'}"
-        masked = dict(message)
-        if isinstance(message.get("result"), Mapping):
-            masked["result"] = self._masked(message["result"], tool)
-        if isinstance(message.get("error"), Mapping):
-            masked["error"] = self._masked_error(message["error"], tool)
-        return [_line(masked)]
-
-    def _notification(self, message: dict[str, Any]) -> dict[str, Any]:
-        """A logging notification's data is masked: it often carries a tool's output."""
-        params = message.get("params")
-        if message.get("method") != "notifications/message" or not isinstance(params, Mapping):
+    def _notification(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        """A logging notification is masked, whatever the shape of its members: it often
+        carries a tool's output. None: it could not be masked, and is dropped."""
+        if message.get("method") != "notifications/message":
             return message
-        return {**message, "params": self._masked(params, "mcp:notifications/message")}
+        return self._masked_members(
+            message, "mcp:notifications/message", kept=("jsonrpc", "method")
+        )
 
     def _listed(self, result: Mapping[str, Any], continued: bool) -> Mapping[str, Any]:
         """Record each listed tool's schema; hold the listing to the pins."""
@@ -567,31 +741,6 @@ class StdioProxy:
         except OSError as exc:  # the pins hold for this run; the next one pins afresh
             logger.error("mcp_run_pins_unsaved", path=str(self.pin_file.path), error=str(exc))
 
-    def _masked(self, result: Mapping[str, Any], tool: str) -> Mapping[str, Any]:
-        config = self.engine.config
-        if not config.sanitize_output:
-            return result
-        from ..core import OutputUnreadableError, _sanitize_tool_output
-
-        try:
-            masked, _, _, _ = _sanitize_tool_output(dict(result), config, tool)
-        except OutputUnreadableError as exc:
-            masked = None
-            why = str(exc)
-        else:
-            why = "the masked result is not an object"
-        if isinstance(masked, Mapping):
-            return masked
-        text = f"AIRLOCK_BLOCK: {why}"
-        self._audit(tool, text, "output_withheld", block_reason="output_unreadable")
-        return {"content": [{"type": "text", "text": text}], "isError": True}
-
-    def _masked_error(self, error: Mapping[str, Any], tool: str) -> Mapping[str, Any]:
-        masked = self._masked(error, tool)
-        if masked.get("isError") is True and "code" not in masked:
-            return {"code": _INTERNAL_ERROR, "message": "airlock: the error was withheld"}
-        return masked
-
     def _failed(self, message: Mapping[str, Any], exc: Exception, what: str) -> list[bytes]:
         """A failure inside the proxy: the message's request is answered, never left open."""
         logger.error(
@@ -679,13 +828,15 @@ def pump(
     for line in _lines(source, limit):
         if isinstance(line, TooLong):
             logger.warning("mcp_run_line_too_long", limit=limit)
+            forward: list[bytes] = []
             if too_long is not None:
                 replies = too_long(line.head)
             else:
-                request_id = _recovered_id(line.head)
-                replies = [
-                    _error(request_id, _PARSE_ERROR, f"airlock: a message over {limit} bytes")
-                ]
+                forward, replies = _client_refusal(
+                    line.head, f"airlock: a message over {limit} bytes"
+                )
+            for out in forward:
+                to_server(out)
             for out in replies:
                 to_client(out)
             continue
