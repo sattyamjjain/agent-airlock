@@ -5113,6 +5113,34 @@
   
   
     <li class="md-nav__item">
+      <a href="benign-cost/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benign-call cost
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="full-corpus/" class="md-nav__link">
         
   
@@ -7468,6 +7496,12 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 <td>86.0% of injection→target tool-calls blocked (AgentDojo v1.2.1, whose CLI defaults to v1.2.2; 524/609 pairs that have a tool-call target, of 949 attacked pairs; deterministic bound). Model-in-the-loop ASR 45% → 10% (gpt-4o-mini, 2026-07-31), but that is one model family on a 60-pair subset, under AgentDojo's fixed-template attack, not an adaptive one. Replay of AgentDojo's published Claude 3.x runs (2026-10-12): the per-task policy refuses an emitted target call in 433/532 successful attacks (81%), and some call in 70/412 successful benign runs (17%). Claude 5.5 model-in-the-loop (168 pairs/arm, 2026-10-16) is a near-null: Haiku and Sonnet resist this fixed-template attack unaided (undefended ASR 5-8%), so airlock's realised reduction is +0-1% (pooled +0%, 336 attacked trajectories, Wilson CI [4%, 9%]) at a +14% benign-refusal cost; against models this robust the 86% deterministic bound is the informative measure</td>
 <td>2026-12-06</td>
 <td><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/agentdojo/RESULTS.md">AgentDojo results on GitHub</a></td>
+</tr>
+<tr>
+<td><strong>Benign-call cost</strong> · AgentDojo and AgentDyn ground truth, 7 suites</td>
+<td>Replayed with no model: allowing every tool and per-task least privilege each refuse 0/339 AgentDojo and 0/411 AgentDyn benign ground-truth calls. Of 32 presets built with no arguments, 23 refuse none; call guards bound to every tool refuse up to 28/339 (8.3%, the read-only SQL preset on <code>query</code> arguments of searches), <code>gtg_1002</code>'s 10-calls-an-hour limit 8/339 and 36/411, the read-only allowlist policies 86/339 and 236/411, and the one preset that takes the operator's allowlist, built with none, every call. Six presets were not run (each needs the operator's own input or an extra, or plugs in elsewhere); 23 AgentDyn calls computed at run time were not read. A deterministic bound, not measured utility</td>
+<td>2026-12-19</td>
+<td><a href="benign-cost/">Benign-call cost</a></td>
 </tr>
 <tr>
 <td><strong>Tool poisoning</strong> · MCPTox, 1,348 cases</td>
