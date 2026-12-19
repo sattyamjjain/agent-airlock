@@ -11,6 +11,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.5] - 2026-12-19
+
+A patch release: the path deny lists hold the hook, plugin and MCP files of every host
+Airlock has a door for, the shell policy reads a removal as a write, and the path checks read
+a path in more of the spellings a file system opens as the same file. Each change only adds
+refusals: two differentials against 1.3.4, of 406,470 and 380,833 decisions, found no
+verdict lowered. Some ordinary lines are now asked about or denied; Changed says which
+kinds.
+
+### Fixed
+
+- `SafePath` and the shell policy's `redirect_deny` refuse the hook, plugin and MCP files
+  of every door host (Codex, Cursor, Copilot, Gemini CLI, Droid, Augment, Devin, Kiro, Amp,
+  OpenCode, Kilo Code, Junie, Warp, Cline, goose, Zed), VS Code's workspace and user
+  settings and Airlock's own policy and state directories. 1.3.3 held Claude Code's hook
+  files but none of these, so `allow=("tee *",)` admitted `tee .codex/hooks.json`.
+- `read_deny` holds the MCP files that carry a server's environment (`.codex/config.toml`,
+  `.gemini/settings.json`, Junie's, Warp's, Cline's and goose's), as it has held `.mcp.json`
+  since 0.21.0.
+- The shell policy reads a removal as a write: the files `rm`, `unlink` and `shred` name, a
+  source `mv` moves away, what `rsync --remove-source-files` sends and what `find -delete`
+  removes meet `redirect_deny` (`rm .codex/hooks.json`, `mv .cursor/hooks.json /tmp/x`).
+  find's `-fprint`, `-fprint0`, `-fprintf` and `-fls` files are read as writes.
+- `SafePath`, `FilesystemPolicy` and the shell policy read a path in more of the spellings
+  a file system opens as the same file.
+- A shell line holding a character that no shell passes on as written is refused as
+  `unanalyzable`.
+
+### Changed
+
+- `cp settings.json .vscode/` is denied (it writes `.vscode/settings.json`), and so is a
+  command that may fill one of the listed directories (`mv dependabot.yml .github/`,
+  `cp -r workflows .github/`), as `cp -r rules .cursor/` has been since 1.3.2. Naming the
+  target (`mv dependabot.yml .github/dependabot.yml`) is allowed.
+- Removing a directory that holds a listed file is denied (`rm -r .github`, `rm -rf .git`),
+  and so are `rm .codex/*` and `rm -f .github/*.json`; under the allow-everything preset
+  the paths xargs hands a remover or a find are asked about (`ls *.tmp | xargs rm`,
+  `ls | xargs find`).
+- `read_deny` refuses `cat .codex/config.toml`, `cat .gemini/settings.json`,
+  `git add .codex/config.toml` and a recursive read of those directories. Hook and plugin
+  files stay readable.
+- `SafePath` and `FilesystemPolicy` refuse, and the shell policy asks about, a path that
+  holds more spellings than the check reads, and a few file names that may be another
+  spelling of a listed name are refused.
+- The digest of every `SecurityPolicy` with a default shell policy moves, since the default
+  `redirect_deny` and `read_deny` grew (as in 0.10.41).
+
+### Documentation
+
+- The shell-commands guide lists the door hosts' files, the removal reading and what it does
+  not see; the API page lists the new `AGENT_CONFIG_DENY_PATTERNS` entries; the Gemini and
+  Zed door pages say where each host keeps the files the lists hold.
+
 ## [1.3.4] - 2026-12-19
 
 A patch release: shell rules read more of the values the shell gives a command, and more of
