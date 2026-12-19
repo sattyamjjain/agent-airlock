@@ -23,13 +23,18 @@ message between the two.
 | The server command | Checked by the stdio command guard before anything starts: a bare launcher name (`uvx`, `npx`, `node`, `python3`, ...; `--allow-binary` adds one), no shell metacharacters, no inline-code flags such as `python -c`. A refused command never starts (exit 2). |
 | `tools/list` result | Each tool's `inputSchema` becomes its contract. The first full listing is pinned (`--pins tofu`, the default); a later listing that changes a tool's description or schema, or adds a tool, has that tool dropped, and calls to it are refused. Pins persist per server command in the state directory (`--pin-file` moves them). |
 | `tools/call` | Decided as `airlock check` decides a call: the policy, every gate, strict types against the listed schema. A refusal is answered to the client as a tool result with `isError: true` and the refusal's fix hints, and never reaches the server. A key the schema does not name is stripped, or refused under `unknown_args = "block"`. A tool no listing showed is refused. Each retry is checked again. |
-| `tools/call` result | Masked as `@Airlock` masks a tool's result (secrets, personal data). |
-| Anything else | Forwarded as parsed: `initialize`, notifications, the server's own requests and the client's answers. |
+| A server's answer | Every string in its `result` or `error` is masked as `@Airlock` masks a tool's result (secrets, personal data), except the tools a listing returns (checked by the rows above), the listing's cursor and the handshake's `protocolVersion` and `capabilities`. An answer the proxy cannot read, or one with both or neither of `result` and `error`, is withheld: a `tools/call` gets an error result and any other request a JSON-RPC error. |
+| A client message without an `id` | Forwarded only when its method is a `notifications/` method; any other (a `tools/call` included) is dropped and audited as `request_without_id`. |
+| Anything else | Forwarded as parsed: `initialize`, the client's notifications and answers, and the server's own requests and notifications. A server's log messages (`notifications/message`) are masked; its other requests and notifications pass as sent. |
 
 Every line is parsed strictly before it is passed on: not UTF-8, not JSON, a repeated key,
 `NaN`, a batch (MCP took batching out in 2025-06-18), nesting past 64 levels or a line over
 32 MiB is refused with a JSON-RPC parse error and never forwarded; a server line that does
 not parse is dropped. What is forwarded is re-serialised from what was checked.
+Numbers are read as the [decision API](decision-api.md#numbers) reads them: a number past a
+double's range or an integer longer than 4,300 digits does not parse, a client's number
+from 2^53 on whose re-serialised spelling is not its double's exact value is refused, and
+`NaN` or `Infinity` is never written.
 
 An escalation (`escalate_tools`) is refused unless the policy names an `approver`: the
 proxy has no person to ask. Each `airlock run` process is one run (`session_id`
