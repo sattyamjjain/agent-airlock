@@ -7837,6 +7837,14 @@ line sends git to another directory), a submodule's config and hooks under
 <code>.git/modules/</code>, each <code>config.worktree</code> and <code>commondir</code> (which sends git to another
 common directory), and the system <code>gitconfig</code> of a Homebrew, Linuxbrew, MacPorts or conda
 git.</p>
+<p>Since 1.3.4 these are read as writes too: the output file of <code>python -m json</code>,
+<code>json.tool</code> and <code>uu</code> (<code>python3 -m uu -d enc .git/hooks/pre-commit</code>); zsh's <code>sysopen</code> with
+<code>-w</code>, <code>-a</code> or an <code>-o</code> flag that creates or truncates; and sqlite3's database file and the
+files its dot commands write (<code>.output</code>, <code>.once</code>, <code>.save</code>, <code>.backup</code>, <code>.clone</code>, <code>.session
+... changeset</code>, <code>.open</code> with any options), each read after the <code>.cd</code> commands before it, in
+the order sqlite3 runs its arguments and <code>-cmd</code> options (<code>sqlite3 db '.cd .git/hooks'
+'.output pre-commit'</code> writes <code>.git/hooks/pre-commit</code>). The files sqlite3's <code>.import</code> reads
+are read by the read check the same way.</p>
 <p>A copier's destination is also read with each source's name in it (<code>cp -r evil/.git sub/</code>
 writes <code>sub/.git</code>), a glob or brace in that name as the names it can match
 (<code>cp -r evil/.gi? sub/</code>; a name that starts with a wildcard matches no dot file unless the
@@ -8037,7 +8045,14 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   <code>screen</code>, <code>parallel</code>, or a shell named later in a command the policy does not follow,
   such as <code>docker exec c sh -c</code>), and in a comment. Single-quoted text is text, as it is
   to the shell, so <code>grep '`' a.txt</code> and <code>sed -n '/`/p' a.txt</code> are judged by the
-  rules like any other command;</li>
+  rules like any other command. Since 1.3.4 a value a builtin evaluates again counts too,
+  single-quoted or not, when it holds a substitution or is a value the line does not show:
+  a value arithmetic reads (<code>X='a[$(cmd)]'; (( X ))</code>, <code>let</code>, an array subscript,
+  <code>typeset -i</code>, the arithmetic options of zsh's <code>sysread</code>, <code>sysseek</code> and <code>zsystem flock</code>),
+  <code>${X@P}</code>, <code>${!X}</code>, a subscript <code>unset</code> reads, a <code>compgen -W</code> word list, and a quoted
+  compound value after <code>declare</code>, <code>typeset</code> or <code>readonly</code> (<code>declare -a d='(`cmd`)'</code>);
+  bash 5.3's <code>${ cmd; }</code> and <code>${| cmd; }</code> are command substitution. bash's <code>compgen -C</code> and
+  zsh's <code>emulate -c</code> and <code>zstyle -e</code>, which run their text, are refused;</li>
 <li>inline code: <code>python -c</code>, <code>node -e</code>, <code>perl -e</code> and <code>-c</code>, <code>ruby -e</code>, since 1.3.3 read
   with each interpreter's own option grammar (attached and separate values, bundles and
   long options as the interpreter reads them: <code>perl -le 'print 1'</code>, <code>ruby --disable gems -e
@@ -8048,12 +8063,26 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   is a <code>data:</code> URL (after any spaces a URL parser drops) are inline code too. An option
   given by a <code>$</code> word is read with each value the line assigns it, inside compound
   commands, loops and functions too, several <code>$</code> words together; a line with more
-  combinations than the policy reads is refused;</li>
+  combinations than the policy reads is refused. Since 1.3.4 a word the shell gives when
+  the line runs is read too: <code>$_</code>, a positional parameter (from <code>set --</code>, a function's or a
+  <code>-c</code> line's arguments) and a variable <code>read</code>, <code>printf -v</code>, a nameref or a sourced file sets
+  are refused where the line's words may make them an option (<code>true -e1; node $_</code>); an unset
+  variable is empty (<code>node $NOPE -e1</code> runs <code>node -e1</code>), and so is one the line sets without
+  exporting it, in the shell <code>bash -c</code> starts; a computed form of a special or positional
+  parameter (<code>node ${1:+-p} 41+1</code>) and an <code>IFS</code> set by arithmetic or a subscript are
+  refused. A word <code>nullglob</code>, zsh's <code>NULL_GLOB</code> (also turned on by <code>setopt -m</code>) or bash's
+  <code>{,}</code> may remove before an option is held (<code>shopt -s nullglob; node x* -p 1</code>).
+  <code>python -m timeit</code>, <code>code</code>, <code>asyncio</code>, <code>pdb</code>, <code>_pyrepl</code> and <code>idlelib -c</code> are inline code,
+  and <code>runpy</code>, <code>trace --module</code> and the profilers' <code>-m</code> are judged as the module they run;</li>
 <li>a shell or interpreter with no program to read but stdin or a terminal: <code>sh</code> in a pipe,
   <code>bash -s</code>, <code>sudo -i</code>, <code>doas -s</code>, <code>chroot</code> with no command, since 1.2.1 <code>su</code>,
   <code>runuser</code>, <code>newgrp</code> and <code>sg</code> opening a shell on a line with a pipe or an input
   redirection, and since 1.3.3 <code>unshare</code>, <code>nsenter</code>, <code>setarch</code>, <code>pkexec</code>, <code>firejail</code>,
-  <code>fakeroot</code> and <code>script</code> with no command;</li>
+  <code>fakeroot</code> and <code>script</code> with no command, and since 1.3.4 an interpreter given
+  <code>/dev/stdin</code>, <code>/dev/fd/N</code> or <code>/proc/*/fd/N</code> as its script or a preload (spelled any way
+  <code>.</code> and <code>source</code> read, or through a link the line makes: <code>ln -s /dev d; node d/stdin</code>),
+  an interpreter whose script word may be empty (<code>node $NOPE</code>), <code>python -i</code>, and the
+  profilers, <code>trace</code>, <code>doctest</code> and <code>pickle</code> under <code>python -m</code> given <code>-</code> or a descriptor;</li>
 <li>since 1.2.1, shell text <code>find -exec</code> or <code>xargs -I</code> (<code>-i</code>, <code>--replace</code>, any option
   order) puts its input into: a word after <code>-c</code>, <code>--command</code> or <code>--session-command</code>
   (<code>su root -c x{}</code>), a word with shell syntax around the input (<code>sh -c 'cat {}'</code>), or the
@@ -8063,7 +8092,15 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
 <li>since 1.2.1, <code>.</code> or <code>source</code> of stdin or another descriptor (<code>/dev/stdin</code>, <code>/dev/fd/N</code>,
   <code>/proc/*/fd/N</code>, however the path is spelled, after <code>--</code>, through a relative path or a
   value the line gives): it runs what that holds; and a <code>mapfile -C</code> callback is walked as
-  a line;</li>
+  a line (since 1.3.4 whatever options come before <code>-C</code>). Since 1.3.4 a function the line
+  defines is followed under each name it gets (zsh's <code>function f g { ... }</code>), one named
+  like a builtin (<code>function exec</code>) included;</li>
+<li>since 1.3.4, text put into a table the shell runs from: zsh's <code>functions</code>, <code>aliases</code> and
+  their sibling tables, bash's <code>BASH_ALIASES</code> and <code>BASH_CMDS</code>, zsh's <code>commands</code>, <code>nameddirs</code>,
+  <code>userdirs</code> and <code>options</code>, and zsh's <code>mapfile</code> (whose elements are files:
+  <code>mapfile[NAME]=TEXT</code> writes NAME); <code>hash -p</code> and <code>hash NAME=PATH</code>, which set the program a
+  name runs;</li>
+<li>since 1.3.4, a line whose brackets, expansions or subscripts nest past a budget;</li>
 <li>an option a wrapper's parser does not know, since guessing could take the command for
   an option's value;</li>
 <li>setting a variable that changes which program runs or how it loads (<code>PATH</code>,
@@ -8074,7 +8111,13 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   <code>readonly</code>, or with a bare name after one of them (<code>export GIT_SSH_COMMAND</code>), and since
   1.3.3 as a <code>for</code> or <code>select</code> loop's variable, through <code>read</code>, <code>printf -v</code>, <code>mapfile</code> or
   <code>getopts</code>, by <code>${NAME:=WORD}</code>, and through such a setter whose variable a <code>$</code> value
-  names (<code>for PATH in /tmp/x; do ls; done</code>);</li>
+  names (<code>for PATH in /tmp/x; do ls; done</code>), and since 1.3.4 through arithmetic (<code>let
+  PATH=1</code>) and more of the zsh builtins that store a result in a variable they name
+  (<code>zformat -f</code> and <code>-a</code>, <code>pcre_match -v</code> and <code>-a</code>, <code>zselect -a</code> and <code>-A</code>, <code>syserror -e</code>,
+  <code>zgetattr</code>, <code>zlistattr</code>). Since 1.3.4
+  <code>STTY</code> is one of them (zsh runs <code>stty</code> with its value as a command line before a command
+  whose environment sets it), and so are the shell's own load paths (<code>path</code>, <code>fpath</code>,
+  <code>module_path</code>, <code>BASH_LOADABLES_PATH</code>);</li>
 <li><code>ssh</code>, <code>scp</code> or <code>sftp -F</code> with a config file other than <code>/dev/null</code> or <code>none</code>, which can
   set ProxyCommand; <code>ssh -I</code> and <code>-o PKCS11Provider=</code> / <code>SecurityKeyProvider=</code>, which load a
   library; an old-style <code>tar</code> first word holding <code>I</code> or <code>F</code> (<code>tar xIf p a.tar</code>), whose
@@ -8634,7 +8677,7 @@ command.</p>
 <li>A wrapper not in the table is judged as the command itself. Only <code>deny</code> and <code>ask</code> rules
   look past it.</li>
 <li>A program that writes to a path in its own arguments and is not one of the writers read
-  since 1.3.2 and 1.3.3 is judged by its rules, not by <code>redirect_deny</code>: deny those
+  since 1.3.2, 1.3.3 and 1.3.4 is judged by its rules, not by <code>redirect_deny</code>: deny those
   programs if where they write matters. Of the writers it reads, the paths an archive's
   members or a copied directory's contents take inside the destination are not read, nor
   the name a source takes there when a value from outside the line decides it. Nor are:
