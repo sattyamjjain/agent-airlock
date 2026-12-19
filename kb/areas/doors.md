@@ -29,7 +29,7 @@ carries the rulings, the reasons and the traps.
 | `airlock run -- <server>` | any stdio MCP server, every `tools/call` checked | 0.16.0 |
 | Gateway plug-ins | Docker MCP Gateway, LiteLLM, IBM ContextForge, agentgateway | 0.16.0 |
 | AuthZEN 1.0 and OWASP ACS v0.1.0 routes on serve | standard decision requests | 0.16.0 |
-| Clients | TypeScript (`@agent-airlock/client`), Go, Rust, Java, .NET | 0.16.0, 0.18.0 |
+| Clients | TypeScript (`@agent-airlock/client`, active), Go, Rust, Java, .NET (maintenance: fixes and wire-schema moves only, [why](../decisions/2026-12-19-clients-in-maintenance.md)) | 0.16.0, 0.18.0 |
 
 Hook hosts (`--host`): `claude-code`, `codex`, `copilot`, `cursor`, `gemini` (0.14.0),
 `docker-mcp` (0.16.0), `kiro`, `droid`, `augment`, `devin` (Devin and Windsurf), `amp`,

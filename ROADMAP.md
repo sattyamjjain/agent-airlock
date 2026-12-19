@@ -16,6 +16,26 @@ statements contradicted the code. The audit listed 45 gaps. This plan closes all
 phase ships. It states no issue counts: the issue tracker is the place to read those.
 Dates are targets for a project with one maintainer, not commitments.
 
+## After 1.0: proof and stability (Q1 2027)
+
+The completeness program below ended at 1.0. From 19 December 2026 to 31 March 2027 the
+project works on proof, stability and adoption instead of breadth: no new door, adapter,
+client, preset, coverage map, CLI subcommand or guard family unless an item here names it, a
+published CVE needs it, or an adopter or outside contributor asks for it in an issue.
+Nothing already shipped is removed. Releases follow the cadence in
+[RELEASES.md](RELEASES.md#cadence), and most of this work ships no package change.
+
+| Item | What it delivers | The check that proves it |
+| --- | --- | --- |
+| Truth pass | Every outward surface no gate reads (plugin and marketplace manifests, client READMEs and registry descriptions, packaging, distribution and launch pages) checked against the code; each claim that had rotted fixed and given a gate | The suite and every claims gate pass; the pull request lists each surface and what now guards it |
+| Cadence and client status | The release cadence stated in `RELEASES.md`; the Go, Java, .NET and Rust clients labelled as in maintenance (fixes and wire-schema moves, no new features) | `make check-docs` and `make check-links` pass |
+| The five parser areas | A property suite and a fuzz harness each for URL and endpoint parsing, the shell command policy, the code-sandbox bridge guard, the read-only SQL guard and path validation; a test of whether every door applies its verdict to the same bytes the tool receives; a page saying where outside review is wanted | Five property suites and five harnesses run in CI; the door test is merged; the page is live |
+| What the presets cost | The share of benign ground-truth tool calls each preset refuses on an outside task suite, as a deterministic bound, or the reason it cannot be computed without a model | A dated row with its freshness entry, or the reason on the [limits page](docs/security/limits.md) |
+| Agent Governance Toolkit comparison | A pre-registered, deterministic comparison with Microsoft's Agent Governance Toolkit: the same corpus through both, per-call overhead on one machine, and a capability matrix; a page that leads with what the toolkit does better | `benchmarks/vs_agt/RESULTS.md` dated and gated like every other benchmark; the page is live |
+| Where Airlock fits | A dated table of what each platform control covers and where it stops, and the case Airlock is for | Every row carries a link and a reviewed date that a check ages |
+| Scan, then enforce | A guide from an agent-audit-kit scan to a policy run in shadow mode, then enforced | The page is live; a fixture test of the exported policy file, once agent-audit-kit ships it |
+| A way in for a second person | Small, scoped `good first issue` issues and a review-wanted pointer in `GOVERNANCE.md` | The issues exist and each fits an evening |
+
 ## The plan
 
 | Phase | Release | What it delivers | Status |
