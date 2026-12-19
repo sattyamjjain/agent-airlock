@@ -9883,6 +9883,33 @@ def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, lis
     return None
 
 
+def _valued_globs(
+    argv: list[str], values: Mapping[str, list[str]], globbed: AbstractSet[str]
+) -> list[str]:
+    """(1.3.4) The globs a ``$`` word among an interpreter's options takes from a value the
+    line gives it (``for f in *.js; do node "$f"; done``, ``X=*.js; node $X``), each read
+    as :func:`_planted_globs` reads ``node *.js``: the shell expands it before the
+    interpreter reads its options, so it may expand to a file named like one."""
+    reader = _wrapper(_writer_name(argv[0])) if argv else None
+    if not isinstance(reader, _Interpreter):
+        return []
+    args = argv[1:]
+    found: list[str] = []
+    for word in args[: _interpreter_options_end(reader, args, globbed)]:
+        for match in _EXPANSION.finditer(word):
+            name = _NAME_START.match(match.group(1) or match.group(2) or "")
+            for value in values.get(name.group(0), []) if name is not None else []:
+                if not any(char in value for char in "*?["):
+                    continue  # no glob: _interpreter_values reads the value itself
+                planted = _planted_globs([argv[0], value], {value, *globbed})
+                found += planted[1] if planted is not None else []
+    return found
+
+
+#: (1.3.4) The name a ``${...}`` expansion starts with.
+_NAME_START = re.compile(r"[A-Za-z_]\w*")
+
+
 #: The option tables :func:`_double_dash_ends` reads, beside :data:`_COPIER_READINGS` and
 #: :data:`_PACKERS`.
 _OPTION_END_TABLES: dict[str, tuple[_Getopt, ...]] = {
@@ -12861,6 +12888,10 @@ class _Walk:
                 self.planted += [
                     (held_program, glob, at, held_program in _PLANTED_PATHS) for glob in globs
                 ]
+            self.planted += [
+                (program, glob, at, False)
+                for glob in _valued_globs(argv, self.values, self.globbed)
+            ]
             if _array_program(argv, self.arrays):
                 # (1.3.2) `X=(cp a); "${X[@]}" b`: a program the line's array gives, unread
                 self.writes.append(_Write(program, _INPUT_TARGET, program, at, writer=True))

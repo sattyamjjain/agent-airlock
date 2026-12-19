@@ -296,7 +296,10 @@ sort, zip, the compressors, vim, make, gdb, dpkg, apt and others), and for cp, m
 and the 1.3.3 writers that take only paths when a name the glob may expand to meets
 `redirect_deny`. A brace word is read as the words bash makes before it globs them
 (`cp {*,} dist/` is `cp * dist/`), and an interpreter's glob only before its script:
-`python3 *` is held, `python3 script.py *.txt` is not. A `--` that is an option's value
+`python3 *` is held, `python3 script.py *.txt` is not. Since 1.3.4 a glob a `for` or
+`select` loop or an assignment hands an interpreter's options is held the same way:
+`for f in *.js; do node "$f"; done` and `X=*.js; node $X` are `node *.js`, and
+`for f in ./*.js` is allowed. A `--` that is an option's value
 ends nothing (`sort -o -- *`, `python3 -W -- *`), and a glob too long for the policy to
 read is held. Write `./*` for `*`, or put `--`
 before the glob: `cp ./* dist/`, `tar czf a.tgz -- *` and `cp *.py dist/` are allowed.

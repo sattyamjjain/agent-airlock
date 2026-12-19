@@ -82,7 +82,8 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   a `$` path of ssh-keygen or openssl is left to the quantum check. A link the line makes
   and writes through is followed, ssh's sockets are writes, a backup-named destination of a
   filling command is a directory too, an option-named glob is held (`./*` and `--` are the
-  way out; `unzip` reads an option after `--`, so only `./*` helps there), and a runner
+  way out; `unzip` reads an option after `--`, so only `./*` helps there; since 1.3.4 also
+  a glob a loop or assignment hands an interpreter's options, `X=*.js; node $X`), and a runner
   (`unshare`, `flock`, `systemd-run`, `script` ...) has its command walked, a bare shell it
   would start refused; `bwrap` / `firejail` binds and made paths are writes, and a program a
   runner option starts is judged as a command. A decompressor's output is read under every

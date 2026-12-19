@@ -750,7 +750,9 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      a `$` target held). `_planted_globs` records an unquoted glob before `--` that may expand
      to an option (`_PLANTED_HELD` programs held on any; `_PLANTED_PATHS` only when a
      `_planted_values` form meets `redirect_deny`), judged by `ShellCommandPolicy._planted`
-     as rule `option (undecided glob)` in the held list. `_RUNNERS` (unshare, flock,
+     as rule `option (undecided glob)` in the held list; since 1.3.4 `_valued_globs` reads
+     a `$` word among an interpreter's options with each glob value the line gives it
+     (`for f in *.js; do node "$f"; done`, `X=*.js; node $X`) the same way. `_RUNNERS` (unshare, flock,
      systemd-run, ...) are `_LAUNCHING_OPTIONS` readers (`_run_command`, a `_Runner` option
      table each; an unknown option refuses; `bare` ones refuse with no command, as `script`
      does, `_script_runs`). `_ssh_sockets` adds control and forwarded sockets; `_backup_of`
