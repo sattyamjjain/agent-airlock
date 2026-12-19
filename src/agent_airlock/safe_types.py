@@ -50,7 +50,7 @@ from pydantic import AfterValidator
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
 from ._url_host import decimal_ipv4, host_spellings, unreadable_spellings, whatwg_ipv4
-from .filesystem import _fold_trailing_dots
+from .filesystem import SHORT_NAME_LIMIT, _fold_trailing_dots, _windows_form, short_name_forms
 
 logger = structlog.get_logger("agent-airlock.safe_types")
 
@@ -763,6 +763,29 @@ class SafeURLValidationError(ValueError):
         super().__init__(message)
 
 
+def _collapsed(path: str) -> str:
+    """``path`` with one ``/`` for each run of separators and no ``.`` component, as a file
+    system opens it: ``.claude//settings.json``, ``.claude/./settings.json`` and
+    ``.claude/settings.json/`` all open ``.claude/settings.json``. ``..`` stays (SafePath
+    refuses it first)."""
+    text = path.replace("\\", "/")
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    return ("/" if text.startswith("/") else "") + "/".join(parts) or "."
+
+
+def _opened_forms(path: str, patterns: tuple[str, ...]) -> tuple[list[str], bool]:
+    """The spellings a deny pattern is matched against (1.3.5): ``path`` as written, with
+    trailing dots and spaces dropped, as :func:`_collapsed` reads it and then as Windows
+    opens it (:func:`~agent_airlock.filesystem._windows_form`: ``.mcp.json::$DATA`` is
+    ``.mcp.json``), and with each 8.3 short name read as each name of ``patterns`` it may
+    stand for (:func:`~agent_airlock.filesystem.short_name_forms`). The flag is False when
+    the path holds more short-name spellings than are read: the others are still given."""
+    opened = _windows_form(_collapsed(path))
+    shorts = short_name_forms(opened, patterns)
+    forms = (path, _fold_trailing_dots(path), _collapsed(path), opened, *(shorts or ()))
+    return list(dict.fromkeys(forms)), shorts is not None
+
+
 class SafePathValidator:
     """Validates paths are safe (no traversal, no secrets).
 
@@ -770,8 +793,12 @@ class SafePathValidator:
     - Contain parent traversal (..)
     - Access the home directory (~)
     - Match deny patterns (secrets, configs, OS persistence, agent config, etc.), as
-      written or with each component's trailing dots and spaces dropped, as Windows opens
-      it (``.ssh./id_rsa``, ``.mcp.json.``, ``.env `` with a trailing space)
+      written or as the file system opens it: each component's trailing dots and spaces
+      dropped, as Windows opens it (``.ssh./id_rsa``, ``.mcp.json.``, ``.env `` with a
+      trailing space), and since 1.3.5 a run of separators read as one, a ``.``
+      component and a trailing separator dropped, a stream suffix dropped
+      (``.mcp.json::$DATA``) and an 8.3 short name read as each listed name it may stand
+      for (``.claude/SETTIN~1.JSO``)
     - Are absolute paths (when not allowed)
     - Escape the root directory (when specified)
 
@@ -854,19 +881,22 @@ class SafePathValidator:
                 path=path_str,
             )
 
-        # Check against deny patterns, as written and as Windows opens it (trailing dots and
-        # spaces dropped from each component: ".ssh./id_rsa" is ".ssh/id_rsa" there). The
-        # refusal names the path as written.
-        folded = _fold_trailing_dots(path_str)
+        # Check against deny patterns, as written and as the file system opens it
+        # (_opened_forms). The refusal names the path as written.
+        forms, complete = _opened_forms(path_str, tuple(self.deny_patterns))
         for pattern in self.deny_patterns:
-            if self._matches_pattern(path_str, pattern) or (
-                folded != path_str and self._matches_pattern(folded, pattern)
-            ):
+            if any(self._matches_pattern(form, pattern) for form in forms):
                 raise SafePathValidationError(
                     f"Path matches denied pattern '{pattern}': {path_str}",
                     path=path_str,
                     pattern=pattern,
                 )
+        if not complete and self.deny_patterns:  # nothing to meet with no pattern
+            raise SafePathValidationError(
+                f"Path holds more {SHORT_NAME_LIMIT} than are checked: {path_str}",
+                path=path_str,
+                pattern=SHORT_NAME_LIMIT,
+            )
 
         # Check within root if specified
         if self.root_dir is not None:
