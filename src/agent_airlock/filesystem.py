@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import errno
 import fnmatch
+import functools
+import itertools
 import os
 import re
 import stat
@@ -115,18 +117,233 @@ def _fold_trailing_dots(path: str) -> str:
     return "".join(parts)
 
 
+#: (1.3.5) What Windows opens as the file or directory itself when a name ends with it: the
+#: unnamed data stream, and a directory's index stream in both spellings (NTFS, "File
+#: Streams (Local File Systems)"). Compared whatever the case, longest first.
+_STREAM_SUFFIXES = (":$i30:$index_allocation", "::$index_allocation", "::$data", ":$data")
+
+
+def _upcase_fold(text: str) -> str:
+    """``text`` case-folded as NTFS compares names (1.3.5): it upper-cases them, and the
+    dotless ``ı`` upper-cases to ``I`` although it case-folds to itself."""
+    return text.casefold().replace("\u0131", "i")
+
+
+def _opened_name(name: str) -> str:
+    """One path component as Windows opens it: without a stream suffix of
+    :data:`_STREAM_SUFFIXES` and without trailing dots and spaces, again until nothing
+    changes (``.mcp.json. ::$DATA`` is ``.mcp.json``). A component made only of them stays.
+    The end moves back without copying the name, so a name of many suffixes is read in
+    linear time (slicing it once per suffix was quadratic)."""
+    end = len(name)
+    while True:
+        before = end
+        for suffix in _STREAM_SUFFIXES:
+            start = end - len(suffix)
+            if start > 0 and name[start - 1] != ":" and _upcase_fold(name[start:end]) == suffix:
+                end = start
+                break
+        stripped = end
+        while stripped and name[stripped - 1] in ". ":
+            stripped -= 1
+        if stripped:
+            end = stripped
+        if end == before:
+            return name[:end]
+
+
+def _windows_form(path: str) -> str:
+    """``path`` as Windows opens it (1.3.5): :func:`_fold_trailing_dots`, and each
+    component's stream suffix dropped too (:func:`_opened_name`). Both separators split."""
+    parts = _SEPARATOR.split(path)
+    for index in range(0, len(parts), 2):
+        parts[index] = _opened_name(parts[index])
+    return "".join(parts)
+
+
+#: (1.3.5) A component Windows may have made as a file's 8.3 short name (NTFS, "Naming
+#: Files, Paths, and Namespaces", short names): up to six characters, ``~`` and a number,
+#: and up to three characters of the extension, as ``SETTIN~1.JSO`` for ``settings.json``.
+_SHORT_NAME = re.compile(r"([^~./\\\s]{1,6})~([0-9]{1,6})(?:\.([^./\\\s]{1,3}))?")
+#: The most spellings :func:`short_name_forms` makes of one path; past it the path is
+#: refused rather than read in part.
+_MAX_SHORT_FORMS = 64
+#: What a refusal names when a path holds more short-name spellings than are read.
+SHORT_NAME_LIMIT = "8.3 short names"
+_WILDCARDS = frozenset("*?[")
+_HEX = frozenset("0123456789abcdef")
+
+
+def _short_text(text: str) -> str:
+    """``text`` as a short name spells it, case-folded: spaces and dots dropped, and a
+    character a short name cannot hold (``+,;=[]``, or outside ASCII) read as ``_``."""
+    return "".join(
+        "_" if char in "+,;=[]" or not char.isascii() else char for char in text if char not in ". "
+    ).casefold()
+
+
+def _stands_for(short: str, name: str) -> bool:
+    """Whether the 8.3 short name ``short`` may be the one Windows made for a long name
+    the component ``name`` of a deny pattern matches. Windows drops the leading dots, takes
+    the extension from after the last dot and the base from before it, dots dropped: the
+    base's first characters (fewer as the number grows, or two and four hex digits, the
+    form Windows uses once a prefix is taken), the extension's first three. A wildcard in
+    ``name`` matches any character there, and may hold a dot: ``.env.*`` stands for
+    ``ENVPRO~1.LOC`` (``.env.production.local``), ``.env*`` for ``ENV~1.LOC`` and ``*.pem``
+    for ``PEM~1`` (``.pem``)."""
+    match = _SHORT_NAME.fullmatch(short)
+    if match is None:
+        return False
+    base, number = _upcase_fold(match.group(1)), match.group(2)
+    extension = _upcase_fold(match.group(3) or "")
+    stem, dot, suffix = name.lstrip(".").rpartition(".")
+    if not dot:
+        stem, suffix = suffix, ""
+    if stem and not set(stem) - {"*"} and suffix:
+        # `*.pem`: the stem may be empty, and `.pem` is the long name `pem`; `*.env*` stands
+        # for `ENVRC~1` (`.envrc`) the same way
+        if _stands_for(short, "." + suffix):
+            return True
+    if dot and not extension:
+        # The long name keeps the pattern's dot past its leading ones, so it has an
+        # extension (Windows drops a trailing dot): `CLAUDE~1` is no `.claude.json.*` name
+        return False
+    head = stem
+    for index, char in enumerate(stem):
+        if char in _WILDCARDS:
+            head = stem[:index]
+            break
+    wild_stem = head != stem
+    wild_suffix = bool(_WILDCARDS & set(suffix))
+    if not (wild_suffix or (wild_stem and not dot)):
+        # the long name's last dot is the pattern's: its extension is fixed
+        if _short_text(suffix)[:3] != extension:
+            return False
+    open_ended = wild_stem or wild_suffix  # a wildcard may hold more of the base
+    if open_ended and not head and (not suffix or wild_suffix):
+        return False  # `*credentials*` fixes no character of a short name: not read
+    head = _short_text(head)
+    width = max(1, 7 - len(number))
+    hashed = len(base) == 6 and set(base[2:]) <= _HEX and head[:2] == base[:2]
+    if open_ended:
+        # The long base starts with `head`, so the short one holds at least as much of it
+        # as fits: `c~1` and `en~1` are no `.claude.json.*` or `.env.*` names
+        fits = len(base) >= min(len(head), width)
+        return hashed or (fits and head[: len(base)] == base[: len(head)])
+    return hashed or base == head[:width]
+
+
+#: Characters :func:`_substitute` tries for a negated bracket.
+_FILLERS = "xyzabcdefghijklmnopqrstuvw0123456789_-"
+
+
+def _substitute(part: str) -> str:
+    """A name the deny glob ``part`` matches, for one that holds wildcards: ``*`` read as
+    nothing, ``?`` as ``x``, a bracket as a character it matches."""
+    out: list[str] = []
+    index = 0
+    while index < len(part):
+        char = part[index]
+        if char == "?":
+            out.append("x")
+        elif char == "[":
+            end = part.find("]", index + 2)
+            if end < 0:
+                out.append(char)
+            else:
+                bracket = part[index : end + 1]
+                out.append(next((c for c in _FILLERS if fnmatch.fnmatchcase(c, bracket)), "x"))
+                index = end
+        elif char != "*":
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
+#: The most components that look like 8.3 short names :func:`short_name_forms` reads in one
+#: path; past it the path is refused, as past :data:`_MAX_SHORT_FORMS` spellings: each is
+#: compared with every name the patterns give, and a path of thousands took seconds.
+_MAX_SHORT_COMPONENTS = 64
+
+
+@functools.lru_cache(maxsize=4096)
+def _short_choices(part: str, named: tuple[str, ...]) -> tuple[str, ...]:
+    """``part`` and each long name of ``named`` the short name ``part`` may stand for. A
+    name ``part`` already matches exactly is left out: the path as written meets it. Only
+    an exact match counts, since the older SafePath patterns and ``FilesystemPolicy`` on
+    POSIX compare case-sensitively, and ``PRODUC~1.ENV`` does not meet ``*.env`` there."""
+    longs = [
+        _substitute(name) if _WILDCARDS & set(name) else name
+        for name in named
+        if not fnmatch.fnmatchcase(part, name) and _stands_for(part, name)
+    ]
+    return (part, *dict.fromkeys(longs))
+
+
+@functools.lru_cache(maxsize=32)
+def _named_parts(patterns: tuple[str, ...]) -> tuple[str, ...]:
+    """Every component the deny ``patterns`` name, a bare ``*`` aside."""
+    parts = dict.fromkeys(
+        part
+        for pattern in patterns
+        for part in re.split(r"[/\\]", pattern)
+        if part and set(part) - {"*", "?"}
+    )
+    return tuple(parts)
+
+
+def short_name_forms(path: str, patterns: tuple[str, ...]) -> list[str] | None:
+    """``path`` with each component that may be an 8.3 short name read as each component
+    of ``patterns`` it may stand for (1.3.5): Windows opens ``.claude\\SETTIN~1.JSO`` as
+    ``.claude\\settings.json`` when that file has the short name. ``[]`` when no component
+    may be one, None past :data:`_MAX_SHORT_FORMS` spellings or
+    :data:`_MAX_SHORT_COMPONENTS` short-name components."""
+    if "~" not in path:
+        return []
+    parts = _SEPARATOR.split(path)
+    choices: list[tuple[str, ...]] = []
+    named = _named_parts(patterns)
+    spellings = 1
+    shorts = 0
+    for index, part in enumerate(parts):
+        if index % 2 or "~" not in part or _SHORT_NAME.fullmatch(part) is None:
+            choices.append((part,))
+            continue
+        shorts += 1
+        if shorts > _MAX_SHORT_COMPONENTS:
+            return None  # stopped here: the rest is never read
+        choices.append(_short_choices(part, named))
+        spellings *= len(choices[-1])
+        if spellings > _MAX_SHORT_FORMS:
+            return None  # stopped here: the rest is never read
+    return ["".join(spelling) for spelling in itertools.product(*choices)][1:]
+
+
 def _matches_deny_pattern(path: Path, patterns: list[str]) -> str | None:
-    """Check if path, or the path Windows would open for it, matches any deny pattern.
+    """Check if path, or the path Windows would open for it, matches any deny pattern:
+    trailing dots and spaces dropped, and since 1.3.5 a stream suffix dropped too
+    (:func:`_windows_form`) and an 8.3 short name read as each name it may stand for
+    (:func:`short_name_forms`); :data:`SHORT_NAME_LIMIT` when no spelling is denied and
+    the path holds more short-name spellings than are read.
 
     Returns:
         The matching pattern if found, None otherwise.
     """
     matched = _matches_deny_pattern_as_written(path, patterns)
-    if matched is None:
-        folded = _fold_trailing_dots(str(path))
-        if folded != str(path):
-            matched = _matches_deny_pattern_as_written(Path(folded), patterns)
-    return matched
+    if matched is not None:
+        return matched
+    written = str(path)
+    opened = _windows_form(written)
+    shorts = short_name_forms(opened, tuple(patterns))
+    # every spelling read before the limit, so a path denied as written is never held
+    for form in dict.fromkeys((_fold_trailing_dots(written), opened, *(shorts or ()))):
+        if form != written:
+            matched = _matches_deny_pattern_as_written(Path(form), patterns)
+            if matched is not None:
+                return matched
+    if shorts is None and patterns:
+        return SHORT_NAME_LIMIT  # more spellings than are read
+    return None
 
 
 def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | None:

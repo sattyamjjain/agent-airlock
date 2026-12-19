@@ -148,7 +148,7 @@ from ._filter_scripts import awk_effects, sed_commands, substitution_replacement
 from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
 from ._url_host import DOTS
-from .filesystem import _fold_trailing_dots
+from .filesystem import _fold_trailing_dots, _windows_form, short_name_forms
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
@@ -2712,6 +2712,27 @@ def _undecided(target: str) -> bool:
     return target.startswith("~") and target != "~" and not target.startswith("~/")
 
 
+def _holds_nul(command: object) -> bool:
+    """Whether a line, or a word of an argv, holds a NUL character (1.3.5), as text or
+    bytes."""
+    if isinstance(command, str):
+        return "\x00" in command
+    if isinstance(command, (bytes, bytearray, memoryview)):
+        return b"\x00" in bytes(command)
+    if isinstance(command, (list, tuple)):
+        return any(
+            _holds_nul(word) for word in command if isinstance(word, (str, bytes, bytearray))
+        )
+    return False
+
+
+def _opened_target(target: str) -> list[str]:
+    """``target`` as Windows opens it (1.3.5), when only its stream suffix holds a ``$``
+    (``'.mcp.json::$DATA'``): read against ``redirect_deny`` though the target is held."""
+    opened = _windows_form(target)
+    return [opened] if "$" in target and "$" not in opened else []
+
+
 def _normalized_target(target: str) -> str:
     """``target`` with ``.`` and ``..`` resolved (``/tmp/../dev/sda`` is ``/dev/sda``) and
     a leading ``//`` read as ``/``, as Linux reads it."""
@@ -2888,6 +2909,7 @@ class _WritePlaces:
         self._links: list[_Link] | None = None
         self._link_index: _LinkIndex | None = None
         self.link_paths_left = _MAX_LINK_PATHS
+        self.spellings_left = _MAX_SPELLING_WORK  # (1.3.5) a write glob's further spellings
         self.names: dict[str, str | None] = {}  # (1.3.5) find's names, each read once
         self.dots = _dot_globbing(walk)
         self.firejail = _reads_firejail_profiles(walk)
@@ -7934,6 +7956,11 @@ _MAX_EXPANSIONS = 64
 _MAX_GLOB = 1024
 #: The glob text one line may have compared with ``read_deny`` in all: past it, held.
 _MAX_GLOB_WORK = 4096
+#: (1.3.5) The text of the further spellings of its globs (the form Windows opens, each 8.3
+#: short name read as a listed name) one line may have compared with ``read_deny``, beside
+#: ``_MAX_GLOB_WORK`` so the glob as written is read as before, and as much again with
+#: ``redirect_deny`` (``_WritePlaces.spellings_left``): past it, held.
+_MAX_SPELLING_WORK = 1024
 _READ_DETAIL = (
     "{program} reads a path the policy keeps from shell commands (credentials, keys, "
     "agent configuration, a process environment, or a home or root directory above them)"
@@ -14815,6 +14842,10 @@ class ShellCommandPolicy:
         reading's does. ``fed`` (1.2.1): the command that runs this one was on a line with a
         pipe or an input redirection, whose stdin this one inherits."""
         try:
+            if _holds_nul(command):
+                # A shell drops the character from a line it reads, and a program's
+                # argument ends at it: the line that runs is not the one written.
+                raise _Unanalyzable("it holds a NUL character")
             walk = _Walk.of(command, stdin_fed=fed)
             decision = self._judge(walk, argument)
             readings = [walk]
@@ -14994,6 +15025,7 @@ class ShellCommandPolicy:
         directories = _working_directories(walk)
         dots = _dot_globbing(walk)
         budget = [_MAX_GLOB_WORK]
+        spellings = [_MAX_SPELLING_WORK]
         held: ShellCommandDecision | None = None
         feeding = any(
             fed and _program(argv[0]) not in _NON_READERS
@@ -15034,7 +15066,14 @@ class ShellCommandPolicy:
                 targets += [("read", w, s, False, where) for w, s in _split_words([text])]
         for program, word, split, pattern, at in targets:
             found = self._word_read(
-                word, walk, directories, split=split, dots=dots, pattern=pattern, budget=budget
+                word,
+                walk,
+                directories,
+                split=split,
+                dots=dots,
+                pattern=pattern,
+                budget=budget,
+                spellings=spellings,
             )
             if (
                 found is None
@@ -15070,6 +15109,7 @@ class ShellCommandPolicy:
         dots: bool = False,
         pattern: bool = False,
         budget: list[int] | None = None,
+        spellings: list[int] | None = None,
     ) -> str | None:
         """The ``read_deny`` glob a path in ``word`` matches; ``""`` when a path in it cannot
         be placed; None when it names no denied path. ``split``: a shell split the word out
@@ -15106,7 +15146,9 @@ class ShellCommandPolicy:
             modes = (False, True) if globbed and unsure else (globbed,)
             for text in expansions:
                 for mode in modes:
-                    found = self._path_read(text, mode, directories, dots=dots, budget=budget)
+                    found = self._path_read(
+                        text, mode, directories, dots=dots, budget=budget, spellings=spellings
+                    )
                     if found == "":
                         held = True
                     elif found is not None:
@@ -15139,6 +15181,7 @@ class ShellCommandPolicy:
         *,
         dots: bool = False,
         budget: list[int] | None = None,
+        spellings: list[int] | None = None,
     ) -> str | None:
         """The ``read_deny`` glob one path (or shell glob) matches, ``""`` when it is
         relative to a directory not known until the line runs (or climbs above the line's
@@ -15172,32 +15215,72 @@ class ShellCommandPolicy:
                     if budget[0] < 0:
                         return ""  # more glob text than the check compares in one line
                 if globbed and _EXPANDING & set(path):
-                    found = self._glob_read(path, dots=dots)
+                    found = self._glob_read(path, dots=dots, spellings=spellings)
                     held = held or dots  # the line changed how globs expand: held
                 else:
                     found = self._literal_read(path)
-                if found is not None:
+                if found:
                     return found
+                # (1.3.5) a form held past the spellings read (`_literal_read`, `_glob_read`)
+                # holds the path, and the places after it are still read: one of them may be
+                # denied (`cd ~/.ssh; cat` a path of many short names)
+                held = held or found == ""
         undecided = directories is None or bool(getattr(directories, "undecided", False))
         return "" if held or (relative and undecided) else None
 
     def _literal_read(self, path: str) -> str | None:
-        for form in dict.fromkeys((path, _fold_trailing_dots(path))):
-            if self._allowed.match(form):
-                continue
-            folded = form.casefold()  # `.ſsh` is `.ssh` on APFS; lower() keeps the ſ
-            if self._denied.match(folded):  # one pass; the loop only names the glob
-                return next(g for g in self.read_deny if fnmatch.fnmatchcase(folded, g.casefold()))
-            holder = next(
-                (d for d in self._holders if folded == d or folded.endswith(f"/{d}")), None
-            )
-            if holder is not None:
-                return f"{holder}/"
-            if self._proc and _PROC_HOLDER.match(folded):
-                return "/proc/*/"
+        # As written, and (1.3.5) as Windows opens it: a stream suffix dropped, an 8.3 short
+        # name read as each listed name it may stand for; past the spellings read, held.
+        # Held past the spellings read only when no spelling is denied.
+        opened = _windows_form(path)
+        shorts = short_name_forms(opened, self.read_deny)
+        for form in dict.fromkeys((path, _fold_trailing_dots(path), opened, *(shorts or ()))):
+            found = self._read_form(form)
+            if found is not None:
+                return found
+        return "" if shorts is None else None
+
+    def _read_form(self, form: str) -> str | None:
+        """:meth:`_literal_read` for one spelling of the path."""
+        if self._allowed.match(form):
+            return None
+        folded = form.casefold()  # `.ſsh` is `.ssh` on APFS; lower() keeps the ſ
+        if self._denied.match(folded):  # one pass; the loop only names the glob
+            return next(g for g in self.read_deny if fnmatch.fnmatchcase(folded, g.casefold()))
+        holder = next((d for d in self._holders if folded == d or folded.endswith(f"/{d}")), None)
+        if holder is not None:
+            return f"{holder}/"
+        if self._proc and _PROC_HOLDER.match(folded):
+            return "/proc/*/"
         return None
 
-    def _glob_read(self, path: str, *, dots: bool = False) -> str | None:
+    def _glob_read(
+        self, path: str, *, dots: bool = False, spellings: list[int] | None = None
+    ) -> str | None:
+        """:meth:`_glob_form_read` for the shell glob ``path`` as written and (1.3.5) as
+        Windows opens it, as :meth:`_literal_read` reads a word: each component's trailing
+        dots, spaces and stream suffix dropped, and each 8.3 short name read as each listed
+        name it may stand for (``cat ~/SSH~1/*``); ``""`` past the spellings read when no
+        spelling is denied. The further spellings are charged to ``spellings`` (the line's
+        ``_MAX_SPELLING_WORK``), never the glob as written; past it, held."""
+        found = self._glob_form_read(path, dots=dots)
+        if found is not None:
+            return found
+        opened = _windows_form(path)
+        shorts = short_name_forms(opened, self.read_deny)
+        for form in dict.fromkeys((opened, *(shorts or ()))):
+            if form == path:
+                continue
+            if spellings is not None:
+                spellings[0] -= len(form)
+                if spellings[0] < 0:
+                    return ""  # more spellings than the check compares in one line
+            found = self._glob_form_read(form, dots=dots)
+            if found is not None:
+                return found
+        return "" if shorts is None else None
+
+    def _glob_form_read(self, path: str, *, dots: bool = False) -> str | None:
         """The ``read_deny`` glob some expansion of the shell glob ``path`` can match, and
         no ``read_allow`` glob holds every expansion of.
 
@@ -15412,6 +15495,7 @@ class ShellCommandPolicy:
         places = _WritePlaces(walk)
         undecided: _Write | None = None
         held: _Write | None = None  # (1.3.2) held as an undecided read is
+        opened: list[tuple[_Write, str]] = []  # (1.3.5) read after every other write
         # (1.3.5) a removal, or a write of find's actions, after every other write, so it
         # never spends the link budget those writes were read with in 1.3.4
         # (`_through_links`), and each only once (`_judged_once`)
@@ -15425,6 +15509,10 @@ class ShellCommandPolicy:
             ):
                 continue  # (1.3.2) `cp x /dev/null` makes no name inside the null device
             texts, unknown, hold, lost = _write_texts(write, walk)
+            if _INPUT_TARGET not in write.target:
+                # (1.3.5) the form Windows opens when only a stream suffix holds the target's
+                # `$` ('.mcp.json::$DATA'), read after the other writes (below)
+                opened += [(write, text) for text in _opened_target(write.target)]
             if unknown and not write.writer:
                 texts = []  # a redirection's undecided target is held as before 1.3.2
             # (1.3.5) a removal is held only where its forms were not all read: the walk's
@@ -15446,6 +15534,27 @@ class ShellCommandPolicy:
                 held = held or write
             elif unknown:
                 undecided = undecided or write
+        for write, text in opened:
+            # (1.3.5) after every write 1.3.4 read, so they never spend the link budget
+            # those were read with (`_through_links`), and within the line's spellings
+            # budget, charged once for each place the text is read at; past it, held
+            places.spellings_left -= len(text) * (
+                1 if text.startswith(("/", "~")) else 1 + len(places.directories)
+            )
+            if places.spellings_left < 0:
+                held = held or write
+                break
+            found = self._write_text(text, write, places)
+            if found:
+                return ShellCommandDecision(
+                    "deny",
+                    argument,
+                    write.program,
+                    f"redirect {found}",
+                    "the command writes to a path it may not write",
+                )
+            if found == "":
+                held = held or write
         program = _option_variables_set(walk) if late else None
         if program is not None:
             held = held or _Write(program, _INPUT_TARGET, program, writer=True, late=True)
@@ -15512,7 +15621,7 @@ class ShellCommandPolicy:
                 if places.valgrind and _in_valgrind_config(path):
                     held = True
                 if _EXPANDING & set(path):
-                    found = self._glob_written(path, write, dots)
+                    found = self._glob_written_forms(path, write, dots, places)
                 else:
                     found = self._write_glob(path, write.writer and write.directory)
                 if found:
@@ -15554,7 +15663,21 @@ class ShellCommandPolicy:
     def _write_glob(self, target: str, writer: bool) -> str | None:
         """The ``redirect_deny`` glob a normalized write target meets, or None: as a file,
         unless a ``redirect_allow`` glob admits it, and (1.3.2) for a writer's path also as
-        a directory it may write into (:func:`_directory_glob`)."""
+        a directory it may write into (:func:`_directory_glob`). Read as written and
+        (1.3.5) as Windows opens it: trailing dots, spaces and a stream suffix dropped
+        (``tee .mcp.json.``), and an 8.3 short name read as each name of ``redirect_deny``
+        it may stand for; ``""`` past the spellings read when no spelling is denied."""
+        opened = _windows_form(target)
+        shorts = short_name_forms(opened, self.redirect_deny)
+        forms = (target, _fold_trailing_dots(target), opened, *(shorts or ()))
+        for form in dict.fromkeys(forms):
+            glob = self._target_glob(form, writer)
+            if glob is not None:
+                return glob
+        return "" if shorts is None else None  # held only when no spelling is denied
+
+    def _target_glob(self, target: str, writer: bool) -> str | None:
+        """:meth:`_write_glob` for one spelling of the target."""
         glob = None
         if not self._write_allowed.match(target):
             # Whatever the case: macOS and Windows write ~/.ZSHRC to ~/.zshrc. The allow
@@ -15574,6 +15697,35 @@ class ShellCommandPolicy:
             # `mv payload sub/.git`, `tar -xf p.tar -C ~/.ssh`
             glob = _directory_glob(target, self.redirect_deny, self.redirect_allow)
         return glob
+
+    def _glob_written_forms(
+        self, path: str, write: _Write, dots: bool, places: _WritePlaces
+    ) -> str | None:
+        """:meth:`_glob_written` for the shell glob ``path`` as written and (1.3.5) as
+        Windows opens it, as :meth:`_write_glob` reads a target: each component's trailing
+        dots, spaces and stream suffix dropped, and each 8.3 short name read as each name of
+        ``redirect_deny`` it may stand for (``cp x .clau?e/SETTIN~1.JSO``); ``""`` when a
+        spelling ran past :data:`_MAX_GLOB` or past the spellings read, and none is
+        denied. The further spellings are charged to ``places.spellings_left``, never the
+        glob as written; past it, held."""
+        found = self._glob_written(path, write, dots)
+        if found:
+            return found
+        held = found == ""
+        opened = _windows_form(path)
+        shorts = short_name_forms(opened, self.redirect_deny)
+        held = held or shorts is None
+        for form in dict.fromkeys((opened, *(shorts or ()))):
+            if form == path:
+                continue
+            places.spellings_left -= len(form)
+            if places.spellings_left < 0:
+                return ""  # more spellings than the check compares in one line
+            found = self._glob_written(form, write, dots)
+            if found:
+                return found
+            held = held or found == ""
+        return "" if held else None
 
     def _glob_written(self, path: str, write: _Write, dots: bool) -> str | None:
         """The ``redirect_deny`` glob some expansion of the shell glob ``path`` meets

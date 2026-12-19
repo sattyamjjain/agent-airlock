@@ -6,8 +6,9 @@ last_verified: 2026-12-12
 
 How a version of agent-airlock gets out: the release PR, the tag, the PyPI publish with its
 attestations, the five client libraries on their registries, Homebrew and conda-forge, and
-the outside listings. Releases ship several times a week, so the checklist is tight and most
-steps are gated.
+the outside listings. Until 31 March 2027 at most one minor ships per calendar month, and a
+patch only for a private advisory fix, a correctness bug or a CVE fixture that changes no
+default. The checklist is tight and most steps are gated.
 
 The step-by-step checklist is in `scripts/CLAUDE.md` (Release checklist, npm, crates.io /
 nuget.org / Maven Central). This page holds who may do what, the rulings behind the steps,
@@ -42,6 +43,12 @@ and the traps.
 
 ## What goes in a release
 
+- **Cadence.** At most one minor release per calendar month. A patch ships only for a
+  private advisory fix, a correctness bug, or a CVE fixture that changes no default; no
+  feature rides a patch. Advisory fixes ship as soon as they are ready. A release blocked
+  on a benchmark row that needs Sattyam's quota is parked for him, never unblocked by
+  re-dating ([why](../decisions/2026-12-19-release-cadence.md)). Do not cut a release to
+  mark progress.
 - **Patch or minor.** A patch fixes bugs and security issues. New public API, a new default
   network call, a new verdict or a new default refusal in a preset makes a minor
   ([why](../decisions/2026-12-11-patch-vs-minor-rule.md)). `RELEASES.md` states the policy.
@@ -129,6 +136,9 @@ cosign.
   ([why](../decisions/2026-12-10-npm-trusted-publisher-direct-publish.md)). npm expires a
   new trusted publisher that publishes nothing within 2 days. The `tar` override stays until
   `@openai/agents-core` moves to tar 8.
+- The Go, Java, .NET and Rust clients are in maintenance: fixes and wire-schema moves, no
+  new features. They still take each release's version and tag
+  ([why](../decisions/2026-12-19-clients-in-maintenance.md)).
 - crates.io and nuget.org use trusted publishing; a nuget.org policy lapses if unused for
   7 days. Maven Central has no trusted publishing, so it uses a user token and a GPG signing
   key by design.
@@ -176,6 +186,8 @@ lower case, so tools can find it.
   ([why](../decisions/2026-12-07-tool-locks-checked-on-3-11.md)). Rehearse a release-only
   tool bump locally before merging it; `actions/download-artifact` runs only in
   `publish.yml`, so no PR exercises its bumps.
+- **OpenSSF Scorecard's Code-Review check stays honest.** No Claude session, bot or second
+  account approves a PR to move it ([why](../decisions/2026-12-19-no-review-theatre.md)).
 - `pip-audit --strict` is blocking. Accepting a finding means an `--ignore-vuln` with a
   reason and a review date. `crewai` stays out of `[all]`
   ([why](../decisions/2026-12-06-crewai-out-of-all-extra.md)).
