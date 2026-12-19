@@ -18,7 +18,7 @@ def write_file(path: str, content: str) -> None: ...
 | Role | What the gates do |
 | --- | --- |
 | `path` | a top-level string is checked as a filesystem path at step 3 whatever its shape, and never read as a URL |
-| `url` | a top-level string is checked as a URL at step 5 whatever its shape, and never read as a path |
+| `url` | a top-level string is checked as a URL at step 5 whatever its shape; step 3 reads it as a path only when it is a `file:` URI |
 | `command` | a shell command by design: step 2.75 does not screen it for shell syntax, and steps 3 and 5 do not read it as a path or URL (a `ShellCommandPolicy`, step 2.77, still reads it) |
 | `free_text` | prose or code: steps 2.7, 2.75, 3 and 5 and adapted call guards skip it; step 2.76 still screens it for secrets |
 | `secret_ok` | may carry a credential: step 2.76 skips it |

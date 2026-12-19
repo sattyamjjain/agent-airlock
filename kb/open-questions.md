@@ -20,7 +20,7 @@ answered, record the answer as a decision and delete the question here.
   `examples/agt_policy_backend.py` (120 lines) runs Airlock's contract there and made 6/6
   decisions as expected. `govern()`, the toolkit's quick-start API, takes an `advisory=`
   check that runs only after a policy allows, which its tutorial 36 calls non-deterministic
-  defense in depth; the example does not use it. The toolkit had 6,674 GitHub stars to Airlock's 25 on 2026-12-19.
+  defense in depth; the example does not use it. On 2026-12-19 GitHub showed 6,674 stars for the toolkit and 25 for Airlock.
   Ask: Sattyam Jain. Raised 2026-12-19 by Sattyam Jain.
 
 ## Waiting on others
