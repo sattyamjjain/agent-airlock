@@ -7,8 +7,15 @@ needs no model call, and its installed core depends only on Pydantic.
 
 ## Who it is for
 
-The maintainer's goal, set on 2026-12-06, is that anyone adopting Airlock finds what they
-need, whatever their stack, language or agent. "Anyone" means individual developers,
+Until 31 March 2027 the goal is proof, stability and adoption before breadth: no new door,
+adapter, client, preset, coverage map, CLI subcommand or guard family unless a programme
+work item names it, a published CVE needs it, or an adopter or outside contributor asks in
+an issue. Nothing shipped is removed
+([why](../decisions/2026-12-19-proof-and-stability-before-breadth.md)). The work is listed
+in `ROADMAP.md` under "After 1.0".
+
+The goal set on 2026-12-06, which the completeness program pursued until 1.0, was that
+anyone adopting Airlock finds what they need, whatever their stack, language or agent. "Anyone" means individual developers,
 coding-agent users (Claude Code, Codex, Cursor, Copilot CLI, Gemini CLI and others),
 framework users in any language, platform teams, and enterprise intake reviewers. It is not
 meant to stay a niche Python package. The program that pursued this is in
@@ -114,9 +121,11 @@ approval UI, no fleet dashboard, no SOC 2 or ISO 27001 for the project
 - **RBI Model Risk Management direction.** Its paragraphs on testing suspension and on
   periodic access review drove the suspension drill and `airlock access-review`.
 
-## Where it stands (as of 2026-12-12)
+## Where it stands (as of 2026-12-19)
 
-- 0.19.3 is the latest release on PyPI (2026-12-12). Clients are on npm, crates.io,
+- 1.3.4 is the latest release on PyPI (2026-12-19). 1.0.0 (2026-12-13) was followed by
+  1.1.0, 1.2.0 and 1.3.0 within three days, which the release cadence of 2026-12-19 now
+  bounds ([why](../decisions/2026-12-19-release-cadence.md)). Clients are on npm, crates.io,
   nuget.org and Maven Central; there is a Homebrew tap, a conda-forge recipe in review, a
   Claude Code plugin (and a skill-only edition submitted to the Claude plugin directory),
   and a signed `airlock serve` image.
