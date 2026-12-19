@@ -157,7 +157,7 @@ def object_argument(value: Any, what: str) -> dict[str, Any]:
         try:
             value = read_json(value)
         except DoorInputError as exc:
-            raise HookInputError(f"{what} is a string that is not a JSON object: {exc}") from exc
+            raise HookInputError(f"{what} is a string that does not read as JSON: {exc}") from exc
     if value is None:
         return {}
     if not isinstance(value, dict):
@@ -184,7 +184,7 @@ def required_object_argument(payload: Mapping[str, Any], key: str) -> dict[str, 
         try:
             value = read_json(value)
         except DoorInputError as exc:
-            raise HookInputError(f"{key} is a string that is not a JSON object: {exc}") from exc
+            raise HookInputError(f"{key} is a string that does not read as JSON: {exc}") from exc
     if value is None:
         raise HookInputError(f"{key} is null, so the call's arguments cannot be read")
     if not isinstance(value, dict):

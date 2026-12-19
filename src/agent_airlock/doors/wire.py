@@ -4,16 +4,30 @@ Every door reads a request a host wrote: ``airlock check`` and ``airlock hook`` 
 stdin, ``airlock serve`` from a request body. :func:`read_json` refuses what a strict
 parser should (more than 1 MiB, a key that repeats, ``NaN`` or an infinity, nesting past
 32 levels) rather than guessing which of two values the host meant.
+
+A number past a double's range (``1e400``) is refused. In a call's arguments a number is
+decided only where every reader reads the same value (:func:`number_problem`): not
+spelled more precisely than its double (``1.0000000000000001``), and past 2^53 a double's
+exact value (``2**60`` and ``1e22``, not ``2**53 + 1`` or ``1e23``). Nor is an object
+whose keys differ only in case (:func:`argument_problem`): a reader that matches keys
+without regard to case (Go's ``encoding/json`` into a struct) reads them as one.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
+import math
 import os
 import sys
+from collections.abc import Callable, Collection, Mapping
+from decimal import Decimal
+from numbers import Number
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel
 
 from .._nesting import nesting_exceeds
 from ..exceptions import AirlockError
@@ -22,11 +36,16 @@ from ..policy import SecurityPolicy
 __all__ = [
     "MAX_INPUT_BYTES",
     "MAX_INPUT_DEPTH",
+    "ArgumentProblem",
     "DoorInputError",
+    "NumberReading",
+    "argument_problem",
+    "number_problem",
     "logs_to_file",
     "logs_to_stderr",
     "read_json",
     "stateful_features",
+    "strict_loads",
 ]
 
 MAX_INPUT_BYTES = 1_048_576
@@ -50,20 +69,256 @@ def _no_constant(name: str) -> Any:
     raise DoorInputError(f"{name} is not a JSON number a door reads")
 
 
-def read_json(raw: bytes | str) -> Any:
-    """Parse ``raw`` strictly.
+def _finite_float(text: str) -> float:
+    """A number with a fraction or an exponent, refused past a double's range."""
+    value = float(text)
+    if not math.isfinite(value):
+        raise DoorInputError("a number is too large to read as a finite number")
+    return value
+
+
+#: Python's own default limit on the digits ``int()`` reads, kept here so the reading stays
+#: linear when an embedding application lifts Python's (``sys.set_int_max_str_digits(0)``).
+_MAX_INT_DIGITS = 4300
+
+
+def _whole_int(text: str) -> int:
+    if len(text) - text.startswith("-") > _MAX_INT_DIGITS:
+        raise DoorInputError("an integer has more digits than a door reads")
+    try:
+        return int(text)
+    except ValueError as exc:  # past Python's integer digit limit
+        raise DoorInputError("an integer has more digits than a door reads") from exc
+
+
+#: Past this, a double cannot hold every integer, so readers that keep integers exact
+#: (Python, Rust) and readers that read every number as a double (JavaScript, Go into
+#: ``any``) can read the same digits as different values.
+_EXACT_DOUBLE_INTEGERS = 2**53
+
+_PAST_2_53 = "a number past 2^53 that a double does not hold exactly"
+_TOO_PRECISE = "a number spelled with more digits than the double it reads as"
+
+
+class _Spelled(float):
+    """A request's number with a fraction or an exponent, read as a double, that remembers
+    whether every reader reads its spelling as that double (:func:`number_problem`)."""
+
+    __slots__ = ("problem",)
+    problem: str | None
+
+
+def _spelled_float(text: str) -> float:
+    value = _Spelled(_finite_float(text))
+    value.problem = _spelling_problem(text, value)
+    return value
+
+
+def _spelling_problem(text: str, value: float) -> str | None:
+    """Below 2^53 the spelling must be the shortest one of its double (``0.1``), so it falls
+    on the same side of a bound as the double does; from 2^53 on it must be the double's
+    exact value, and so must ``repr`` of it, which is what a door writes when it sends
+    changed arguments on (``1e22``, not ``1e23``)."""
+    try:
+        if abs(value) < _EXACT_DOUBLE_INTEGERS:
+            return None if Decimal(text) == Decimal(repr(value)) else _TOO_PRECISE
+        exact = Decimal(value)
+        if Decimal(text) == exact and Decimal(repr(value)) == exact:
+            return None
+    except ArithmeticError:  # an exponent past what Decimal reads
+        return _TOO_PRECISE
+    return _PAST_2_53
+
+
+_NOT_FINITE = "a number that is not finite"
+_NOT_A_JSON_NUMBER = "a number of a kind JSON does not carry"
+_SELF_CONTAINING = "a value that contains itself"
+_UNWALKABLE = "a value that cannot be read"
+_KEY_NOT_TEXT = "an object key that is not a string"
+_CASE_VARIANT_KEYS = "an object with two keys that differ only in case"
+
+#: What :func:`argument_problem` found: ``("number", why)`` for a number readers read as
+#: different values, ``("keys", why)`` for keys a reader may read as one, ``("value",
+#: why)`` for a value that is not JSON at all (one that contains itself, a key that is not a
+#: string, one that cannot be walked).
+ArgumentProblem = tuple[Literal["number", "keys", "value"], str]
+
+
+def number_problem(value: Any) -> str | None:
+    """Why readers of ``value`` (a call's arguments) may read one of its numbers as
+    different values, or None. A number a door parsed is judged by its spelling
+    (:func:`_spelling_problem`); any other float by the ``repr`` of its double, the
+    spelling ``json`` sends it on with. An integer past 2^53 must be one a double holds; a
+    number of another kind (``Decimal``, ``Fraction``, ``complex``) is refused, since
+    writers spell it differently, and so is a value that contains itself or cannot be
+    walked. Sets and other collections, models and dataclasses are walked like arrays and
+    objects. Never raises."""
+    found = _first_problem(value, keys=False)
+    return None if found is None else found[1]
+
+
+def argument_problem(value: Any) -> ArgumentProblem | None:
+    """:func:`number_problem`, and also an object (at any depth) with a key that is not a
+    string or two keys equal under ``str.casefold()``, or None. Never raises; linear in
+    the size of ``value``."""
+    return _first_problem(value, keys=True)
+
+
+def _first_problem(value: Any, *, keys: bool) -> ArgumentProblem | None:
+    try:
+        return _walk(value, keys=keys)
+    except Exception:  # noqa: BLE001 - a value whose parts cannot be read is not decided
+        return ("value", _UNWALKABLE)
+
+
+def _walk(value: Any, *, keys: bool) -> ArgumentProblem | None:
+    """Every part of ``value`` once, depth first and without recursion. A container met
+    again while it is still open contains itself; one met again after it was judged (the
+    same list passed twice) is not judged twice."""
+    stack: list[tuple[Any, bool]] = [(value, False)]
+    open_containers: set[int] = set()
+    judged: set[int] = set()
+    while stack:
+        item, leaving = stack.pop()
+        if leaving:
+            open_containers.discard(id(item))
+            judged.add(id(item))
+            continue
+        if isinstance(item, str | bytes | bool) or item is None:
+            continue
+        if isinstance(item, float):
+            problem = _float_problem(item)
+        elif isinstance(item, int):
+            problem = _PAST_2_53 if not _int_read_alike(item) else None
+        elif isinstance(item, Number):
+            problem = _NOT_A_JSON_NUMBER
+        elif isinstance(item, range):
+            # Its integers lie between its ends: within 2^53 every reader reads them alike;
+            # past it one may not be, and a range is never listed out to find which.
+            ends = (abs(item.start), abs(item.stop))
+            problem = None if max(ends) <= _EXACT_DOUBLE_INTEGERS else _PAST_2_53
+        else:
+            children = _children(item)
+            if children is None:
+                continue
+            ident = id(item)
+            if ident in open_containers:
+                return ("value", _SELF_CONTAINING)
+            if ident in judged:
+                continue
+            if keys and isinstance(item, Mapping):
+                found = _key_problem(item)
+                if found is not None:
+                    return found
+            open_containers.add(ident)
+            stack.append((item, True))
+            stack.extend((child, False) for child in children)
+            continue
+        if problem is not None:
+            return ("number", problem)
+    return None
+
+
+def _children(item: Any) -> list[Any] | None:
+    """The values a container holds, or None for a value that holds none. Any collection
+    is read (a set, a deque, a mapping's view); an iterator or generator is not one, so
+    reading never uses up an argument."""
+    if isinstance(item, Mapping):
+        return list(item.values())
+    if isinstance(item, list | tuple | set | frozenset):
+        return list(item)
+    if isinstance(item, Collection) and not isinstance(item, bytearray | memoryview):
+        return list(item)
+    if isinstance(item, BaseModel):
+        return [field_value for _, field_value in BaseModel.__iter__(item)]
+    if dataclasses.is_dataclass(item) and not isinstance(item, type):
+        return [getattr(item, spec.name) for spec in dataclasses.fields(item)]
+    return None
+
+
+def _key_problem(item: Mapping[Any, Any]) -> ArgumentProblem | None:
+    folded: set[str] = set()
+    for key in item:
+        if not isinstance(key, str):
+            return ("value", _KEY_NOT_TEXT)
+        spelled = key.casefold()
+        if spelled in folded:
+            return ("keys", _CASE_VARIANT_KEYS)
+        folded.add(spelled)
+    return None
+
+
+def _float_problem(item: float) -> str | None:
+    """A float as its own double reads it (``float.__repr__``, what ``json.dumps`` writes),
+    whatever a subclass says its ``repr`` or value is."""
+    if isinstance(item, _Spelled) and hasattr(item, "problem"):
+        return item.problem  # a copy made outside the reader has none: judged below
+    double = float.__float__(item)
+    if not math.isfinite(double):
+        return _NOT_FINITE
+    if math.fabs(double) >= _EXACT_DOUBLE_INTEGERS and Decimal(float.__repr__(double)) != (
+        Decimal(double)
+    ):
+        return _PAST_2_53
+    return None
+
+
+def _int_read_alike(item: int) -> bool:
+    """Whether every reader reads integer ``item`` as one value: within 2^53, or one a
+    double holds exactly."""
+    whole = int.__int__(item)
+    if -_EXACT_DOUBLE_INTEGERS <= whole <= _EXACT_DOUBLE_INTEGERS:
+        return True
+    try:
+        return float(whole) == whole
+    except OverflowError:
+        return False
+
+
+#: How a door parses numbers. ``exact`` (a request it decides): a fraction or exponent past
+#: a double's range is refused and every other one remembers its spelling, which
+#: :func:`number_problem` judges in the call's arguments only, so a schema's bounds are
+#: read as doubles. ``forwarded`` (a message ``airlock run`` re-serialises before the server
+#: reads it): the same, without the spelling, since the server reads ``repr``. ``as_sent``
+#: (a server's own output, a config file): numbers as ``json`` reads them. Every reading
+#: refuses an integer past :data:`_MAX_INT_DIGITS` digits.
+NumberReading = Literal["exact", "forwarded", "as_sent"]
+
+_FLOATS: dict[str, Callable[[str], float]] = {
+    "exact": _spelled_float,
+    "forwarded": _finite_float,
+    "as_sent": float,
+}
+
+
+def strict_loads(text: str, *, numbers: NumberReading = "exact") -> Any:
+    """``json.loads`` with a door's rules: a repeated key, ``NaN`` or an infinity spelled as
+    a word, and the numbers ``numbers`` refuses raise :class:`DoorInputError`. Nesting is
+    the caller's to bound."""
+    return json.loads(
+        text,
+        object_pairs_hook=_no_repeats,
+        parse_constant=_no_constant,
+        parse_float=_FLOATS[numbers],
+        parse_int=_whole_int,
+    )
+
+
+def read_json(raw: bytes | str, *, numbers: NumberReading = "exact") -> Any:
+    """Parse ``raw`` strictly; ``numbers`` says how (:data:`NumberReading`).
 
     Raises:
-        DoorInputError: Too large, not UTF-8, not JSON, a repeated key, a non-finite
-            number, or nested past :data:`MAX_INPUT_DEPTH`.
+        DoorInputError: Too large, not UTF-8, not JSON, a repeated key, ``NaN`` or an
+            infinity, a number ``numbers`` refuses, or nested past :data:`MAX_INPUT_DEPTH`.
     """
-    data = raw.encode("utf-8") if isinstance(raw, str) else raw
+    try:
+        data = raw.encode("utf-8") if isinstance(raw, str) else raw
+    except UnicodeEncodeError as exc:  # a lone surrogate a \ud800 escape left in a string
+        raise DoorInputError("the input is not UTF-8") from exc
     if len(data) > MAX_INPUT_BYTES:
         raise DoorInputError(f"the input is over {MAX_INPUT_BYTES} bytes")
     try:
-        value = json.loads(
-            data.decode("utf-8"), object_pairs_hook=_no_repeats, parse_constant=_no_constant
-        )
+        value = strict_loads(data.decode("utf-8"), numbers=numbers)
     except UnicodeDecodeError as exc:
         raise DoorInputError("the input is not UTF-8") from exc
     except json.JSONDecodeError as exc:

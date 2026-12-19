@@ -48,6 +48,7 @@ from ..roles import ROLES_ATTRIBUTE
 from ..self_heal import AirlockResponse, handle_validation_error
 from .contract import ToolContract
 from .schema import CheckRequest, Verdict
+from .wire import ArgumentProblem, argument_problem
 
 __all__ = ["DecisionEngine", "default_state_dir"]
 
@@ -107,9 +108,35 @@ class _DeferToHost:
 
 
 def _digest(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+    """The SHA-256 of ``value`` as canonical JSON; of a fixed marker for a value JSON cannot
+    write (one that contains itself, keys that cannot be sorted), which is refused anyway."""
+    try:
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    except (TypeError, ValueError, RecursionError):
+        text = "airlock: arguments JSON cannot write"
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+#: How a refusal of arguments readers would read differently is worded, by what was found
+#: (``wire.ArgumentProblem``): the reason (``{problem}`` is what was found, never a value)
+#: and the fix hint.
+_READING_REFUSALS: dict[str, tuple[str, str]] = {
+    "number": (
+        "AIRLOCK_BLOCK: the arguments hold {problem}, which tools that read JSON numbers "
+        "differently would read as different values",
+        "Send the number as the shortest decimal that reads back as the same double, or as "
+        "a string if its exact digits matter",
+    ),
+    "keys": (
+        "AIRLOCK_BLOCK: the arguments hold {problem}, which tools that match keys without "
+        "regard to case would read as one key",
+        "Send each key in one spelling only",
+    ),
+    "value": (
+        "AIRLOCK_BLOCK: the arguments hold {problem}, which cannot be read as JSON",
+        "Send the arguments as plain JSON values",
+    ),
+}
 
 
 class DecisionEngine:
@@ -134,6 +161,10 @@ class DecisionEngine:
             not where its log belongs; an in-process framework adapter keeps it, as
             ``@Airlock`` does.
         state_dir: Overrides :func:`default_state_dir`; the audit log and tool pins live here.
+
+    Every engine refuses arguments that readers of the same JSON would read differently
+    (:func:`.wire.argument_problem`), in-process adapters' too: a tool an adapter hands on
+    may be an MCP server's, whose client writes the values again for another reader.
     """
 
     def __init__(
@@ -367,6 +398,12 @@ class DecisionEngine:
         self._refresh_config()
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
+        problem = argument_problem(request.arguments)
+        if problem is not None:
+            refused = self._unreadable(problem, request_id, input_digest)
+            logger.warning("door_reading_refused", tool=request.tool.name, problem=problem[1])
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
         try:
             contract, wrapped = self._tool(request.tool.name, request.tool.input_schema)
         except Exception as exc:  # noqa: BLE001 - a schema that does not build is refused
@@ -441,6 +478,22 @@ class DecisionEngine:
             self.audit_refusal(request.tool.name, refused, principal=principal)
             return refused
 
+    @staticmethod
+    def _unreadable(problem: ArgumentProblem, request_id: str, input_digest: str) -> Verdict:
+        """The refusal of arguments readers would read differently (rule ``number_reading``)."""
+        reason, hint = _READING_REFUSALS[problem[0]]
+        return Verdict(
+            request_id=request_id,
+            decision="deny",
+            reason=reason.format(problem=problem[1]),
+            fix_hints=[hint],
+            block_reason="validation_error",
+            rule_id="number_reading",
+            policy_layer="contract",
+            retryable=True,
+            input_digest=input_digest,
+        )
+
     def _run(
         self,
         request: CheckRequest,
@@ -480,6 +533,24 @@ class DecisionEngine:
         if refusals or not captured:
             return self._denied(refusals, request_id, input_digest, policy_digest)
         received = contract.to_wire(captured[0]["arguments"])
+        if not contract.admits(received):
+            # The schema's root const / enum, read on the arguments as they are sent on.
+            refused = Verdict(
+                request_id=request_id,
+                decision="deny",
+                reason="AIRLOCK_BLOCK: the call's arguments are not one of the argument "
+                "objects the tool's schema lists",
+                fix_hints=["Send arguments equal to one the tool's schema lists (const / enum)"],
+                block_reason="validation_error",
+                rule_id="contract",
+                policy_layer="contract",
+                retryable=True,
+                policy_digest=policy_digest,
+                input_digest=input_digest,
+            )
+            logger.warning("door_listed_arguments_refused", tool=request.tool.name)
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
         sent = json.loads(json.dumps(request.arguments, default=str))
         return Verdict(
             request_id=request_id,
