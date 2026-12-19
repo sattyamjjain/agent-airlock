@@ -800,7 +800,25 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      destination, and `_LinkIndex` queues a carried link whose source is `.` itself;
      `_tool_name` drops zsh's `=` and reads `_TOOL_ALIASES`. A reading past its budget
      (`_MAX_VARIANTS`, `_MAX_GLOB` names by curl's output directories) holds the write; it
-     is never cut short
+     is never cut short.
+     Since 1.3.4: `_Walk.of` runs, after the segments, `_refuse_descriptor_links` (a word
+     read through a link the line makes toward a descriptor, `_descriptor_tail` for an
+     undecided chain), `_interpreter_values_again`, `_interpreter_run_time_words` (`_RunTime`:
+     `$_`, positionals and run-time setters whose values may come from the line's words;
+     `_may_be_option`, where `_PATTERN_SYNTAX` counts as the shell deciding the word),
+     `_refuse_re_evaluated` (arithmetic, `_math_texts` with `_MODULE_MATH` for zsh/system,
+     subscripts, `${X@P}`, `compgen -W`, quoted compound values) and
+     `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held). An
+     interpreter's script or preload matching `_STDIN_FILE` is refused; `_python_module`
+     follows `runpy`, `trace --module` and the profilers, and `_python_stdin_scripts` refuses
+     `-` or a descriptor as their script. `_dangerous_assignment` refuses `_CODE_TABLES`
+     elements and arrays, `_SHELL_LOADER_VARIABLES` and `STTY` (in `_LAUNCH_ENV_VARS`);
+     `_named_by_command` reads the zsh builtins in `_NAME_PLACES` by their name positions
+     (`_placed_names`), so `strftime '%Y' $EPOCHSECONDS` stays allowed. `_sqlite_files`
+     reads sqlite3's database and dot-command files after each `.cd`, in sqlite3's order and
+     the line's; `_sysopen_writes` and `_PYTHON_CLIS` `uu` / `json` add writers. Nested
+     expansions, keys and subscripts are read within a work budget of `4 * len(word) + 4096`
+     characters, refused past it, and `((` counts its parentheses
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from

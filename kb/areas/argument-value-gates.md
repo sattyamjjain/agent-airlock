@@ -101,7 +101,15 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   each value the line assigns it. Those fixes, with the `~` write target after the line sets
   `HOME`, negated and quoted bracket members, and the other setters of refused variables,
   went through a private advisory
-  ([why](../decisions/2026-12-19-shell-readings-private-advisory.md)).
+  ([why](../decisions/2026-12-19-shell-readings-private-advisory.md)). Since 1.3.4 the words
+  the shell supplies when the line runs are read too (`$_`, positional parameters, run-time
+  setters, unset and unexported variables, words `nullglob` or `{,}` removes), and so are an
+  interpreter reading its program from a descriptor or an empty script word, a substitution
+  a builtin performs from a single-quoted value, the shell's command, function and directory
+  tables, `STTY`, and the setters arithmetic and zsh's builtins give. They went through a
+  private advisory the same way; the `python -m` modules and the sqlite3, `python -m json`
+  / `uu` and `sysopen` writes the release also reads are documented limits it closed, and
+  stayed out of it ([why](../decisions/2026-12-19-shell-134-advisory-scope.md)).
 - Options that name a program are followed
   ([why](../decisions/2026-11-30-shell-follows-program-naming-options.md)), and so are git
   subcommand options, sed and awk scripts, pagers, vim and tar containment
