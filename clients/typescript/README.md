@@ -1,5 +1,9 @@
 # @agent-airlock/client
 
+Status: active. This is the client in active development. The Go, Rust, Java and .NET
+clients are in maintenance since 19 December 2026: they get fixes and move with the wire
+schema, and get no new features.
+
 Ask [agent-airlock](https://github.com/sattyamjjain/agent-airlock) whether an AI agent's
 tool call may run, from TypeScript. The client talks to `airlock serve` (a local decision
 service) and gets back Airlock's verdict: allow, deny or ask, the reason and fix hints a

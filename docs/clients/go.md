@@ -1,5 +1,10 @@
 # Go client
 
+Status: maintenance. Since 19 December 2026 this client gets fixes and moves with the wire
+schema (`airlock.check/v1` and `airlock.verdict/v1`); it gets no new features. It still
+takes every release's version. The [TypeScript client](typescript.md) is the one in active
+development.
+
 The Go module in `clients/go/` (`github.com/sattyamjjain/agent-airlock/clients/go`, package
 `airlock`) asks a running [`airlock serve`](../doors/serve.md) whether a tool call may run.
 It sends an `airlock.check/v1` request to `POST /v1/check` over loopback HTTP or a Unix

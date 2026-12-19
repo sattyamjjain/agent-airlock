@@ -1,5 +1,10 @@
 # Rust client
 
+Status: maintenance. Since 19 December 2026 this client gets fixes and moves with the wire
+schema (`airlock.check/v1` and `airlock.verdict/v1`); it gets no new features. It still
+takes every release's version. The [TypeScript client](typescript.md) is the one in active
+development.
+
 The `agent-airlock-client` crate in `clients/rust/` asks a running
 [`airlock serve`](../doors/serve.md) whether a tool call may run. It sends an
 `airlock.check/v1` request to `POST /v1/check` over loopback HTTP or a Unix socket and reads

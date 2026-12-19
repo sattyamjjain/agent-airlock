@@ -1,5 +1,10 @@
 # Java client
 
+Status: maintenance. Since 19 December 2026 this client gets fixes and moves with the wire
+schema (`airlock.check/v1` and `airlock.verdict/v1`); it gets no new features. It still
+takes every release's version. The [TypeScript client](typescript.md) is the one in active
+development.
+
 `agent-airlock-client` (in `clients/java/`, Maven coordinates
 `io.github.sattyamjjain:agent-airlock-client`) asks a running
 [`airlock serve`](../doors/serve.md) whether a tool call may run, from Java 17 or later. It
