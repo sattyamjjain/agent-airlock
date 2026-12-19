@@ -169,6 +169,11 @@ not the June draft (Id=5089). They say what the linked test shows and does not s
 claim nobody meets the guidance. A testing cadence they suggest is labelled as Airlock's
 suggestion.
 
+**Platform controls** (`docs/explanation/where-airlock-fits.md`) quote four vendors on
+what their controls cover. Each row carries its source link and the day it was read, and
+`tests/test_where_airlock_fits_page.py` fails once a row is more than 92 days old (rows read
+2026-12-19, so from 2027-03-22). Re-read the source and fix the row before moving its date.
+
 **Watching for new standards** is Sattyam's own process. No watch tooling or scheduler is
 built in the repo ([why](../decisions/2026-12-05-no-standards-watch-scheduler.md)).
 News that rests on a single source stays out of the docs.

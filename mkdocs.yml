@@ -108,6 +108,7 @@ nav:
   - Explanation:
     - Architecture: explanation/architecture.md
     - Threat model: explanation/threat-model.md
+    - Where Airlock fits: explanation/where-airlock-fits.md
     - Hardening guide: security/hardening.md
     - FAQ: faq.md
   - User Guide:
