@@ -1098,10 +1098,15 @@ def _unparsable_door(tmp_path: Path, ssrf: bool) -> tuple[DecisionEngine, Path]:
         if ssrf
         else ()
     )
-    engine, work = _door(tmp_path, ["**/.ssh/**"])
+    _, work = _door(tmp_path, [])
+    config = AirlockConfig(
+        filesystem_policy=FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"]),
+        # its own log, whatever AIRLOCK_AUDIT_LOG_PATH names: the tests count its records
+        audit_log_path=tmp_path / "audit.jsonl",
+    )
     engine = DecisionEngine(
         SecurityPolicy(allowed_tools=["*"], guards=guards),
-        config=engine.config,
+        config=config,
         state_dir=tmp_path / "state",
     )
     return engine, work
@@ -1125,7 +1130,13 @@ _UNPARSABLE = [
 ]
 
 
-class TestAFileUriNoParserReadsIsRefusedByName:
+_UNPARSABLE_RULE = {False: "door_error", True: "ssrf:deny_malformed_authority"}
+
+
+class TestAFileUriNoParserReadsIsRefusedAsBefore:
+    """The engine refuses it as 1.3.8's did (``door_error``, or the SSRF guard's rule when one
+    is bound), with one audit record, through the hook and the permission prompt alike."""
+
     @pytest.mark.parametrize("ssrf", [False, True])
     @pytest.mark.parametrize("arguments", _UNPARSABLE)
     def test_the_hook_refuses_it_with_one_record(
@@ -1136,7 +1147,7 @@ class TestAFileUriNoParserReadsIsRefusedByName:
         before = len(_audit_rules(engine))
         answer = decide_hook(engine, HOSTS["claude-code"], payload)
         assert answer.exit_code == 2
-        assert _audit_rules(engine)[before:] == ["door_path_unreadable"]
+        assert _audit_rules(engine)[before:] == [_UNPARSABLE_RULE[ssrf]]
 
     @pytest.mark.parametrize("ssrf", [False, True])
     @pytest.mark.parametrize("arguments", _UNPARSABLE)
@@ -1150,5 +1161,216 @@ class TestAFileUriNoParserReadsIsRefusedByName:
         before = len(_audit_rules(engine))
         answer, why = _screened(engine, "Read", tool_input, "toolu_1", None)
         assert answer["behavior"] == "deny"
+        assert why == f"screen:{_UNPARSABLE_RULE[ssrf]}"
+        assert _audit_rules(engine)[before:] == [_UNPARSABLE_RULE[ssrf]]
+
+    @pytest.mark.parametrize("ssrf", [False, True])
+    @pytest.mark.parametrize(
+        "arguments", [{"x": "\ufefffile://[x"}, {"opts": {"\ufefffile://[]": 1}}]
+    )
+    def test_one_only_the_door_reads_is_refused_by_name(
+        self, tmp_path: Path, arguments: dict[str, Any], ssrf: bool
+    ) -> None:
+        """Led by U+FEFF, which the engine's readers keep, it reaches the door's own reading,
+        which refuses it once the engine has admitted the call."""
+        from agent_airlock.mcp.permission_prompt import _screened
+
+        engine, work = _unparsable_door(tmp_path, ssrf)
+        payload = _mcp({"path": str(work / "ok.txt"), **arguments}, str(work))
+        answer = decide_hook(engine, HOSTS["claude-code"], payload)
+        assert answer.exit_code == 2
+        assert _audit_rules(engine)[-1] == "door_path_unreadable"
+        tool_input = {"file_path": str(work / "ok.txt"), **arguments}
+        prompt, why = _screened(engine, "Read", tool_input, "toolu_1", None)
+        assert prompt["behavior"] == "deny"
         assert why == "screen:door_path_unreadable"
-        assert _audit_rules(engine)[before:] == ["door_path_unreadable"]
+        assert _audit_rules(engine)[-1] == "door_path_unreadable"
+
+
+# ---- the engine decides first: its refusals keep the records they had in 1.3.8 ----
+
+
+@pytest.fixture
+def _stateful_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    work = (tmp_path / "work").resolve()
+    (work / ".ssh").mkdir(parents=True)
+    (work / ".ssh" / "config").write_text("x")
+    (work / "docs").mkdir()
+    (work / "docs" / "a.md").write_text("x")
+    (work / "lnk").symlink_to(work / ".ssh")
+    (work / "home" / ".ssh").mkdir(parents=True)
+    (work / "home" / ".ssh" / "id_rsa").write_text("k")
+    monkeypatch.setenv("HOME", str(work / "home"))
+    monkeypatch.chdir(work)
+    return work
+
+
+def _stateful_engine(
+    tmp_path: Path, work: Path, policy: SecurityPolicy, **config: Any
+) -> DecisionEngine:
+    fs = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"], allow_symlinks=True)
+    return DecisionEngine(
+        policy,
+        config=AirlockConfig(filesystem_policy=fs, **config),
+        state_dir=tmp_path / "state",
+    )
+
+
+def _exit(
+    engine: DecisionEngine,
+    work: Path,
+    tool: str,
+    arguments: dict[str, Any],
+    principal: str | None = None,
+) -> int:
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": arguments,
+        "cwd": str(work),
+        "session_id": "s1",
+    }
+    return decide_hook(engine, HOSTS["claude-code"], payload, principal=principal).exit_code
+
+
+class TestARefusalTheEngineMakesKeepsItsRecords:
+    """A call the engine refuses is refused by the engine, as in 1.3.8, so the refusal
+    reaches its alerts, quarantine, run budget, sequence history and decision log. The
+    door's own readings refuse only a call the engine admits."""
+
+    def test_refusals_reach_the_alerts_and_the_quarantine(
+        self, tmp_path: Path, _stateful_work: Path
+    ) -> None:
+        from agent_airlock.alerts import AlertRouter, AlertRule
+        from agent_airlock.policy_presets import quarantine_defaults
+
+        work = _stateful_work
+        bundle = quarantine_defaults(store_path=str(tmp_path / "q.sqlite"))
+        alerts: list[Any] = []
+        router = AlertRouter(
+            [AlertRule("burst", threshold=2, window_seconds=300, per="agent", quarantine=True)],
+            sink=alerts.append,
+            quarantine=bundle["guard"].store,
+        )
+        engine = _stateful_engine(
+            tmp_path,
+            work,
+            SecurityPolicy(allowed_tools=["*"], guards=bundle.to_guards()),
+            on_blocked=router,
+        )
+        reads = ["~/.ssh/id_rsa", "~/.ssh/id_rsa", str(work / "docs" / "a.md")]
+        exits = [_exit(engine, work, "Read", {"file_path": p}, "agent-1") for p in reads]
+        assert exits == [2, 2, 2]  # the third: the agent is quarantined
+        assert len(alerts) == 1
+
+    @pytest.mark.parametrize(
+        ("tool", "first", "benign"),
+        [
+            ("mcp__r__t", {"path": "lnk/config\n"}, {"path": "docs/a.md"}),
+            ("Read", {"file_path": "~/.ssh/id_rsa"}, {"file_path": "docs/a.md"}),
+        ],
+    )
+    def test_refusals_count_against_the_run_budget(
+        self,
+        tmp_path: Path,
+        _stateful_work: Path,
+        tool: str,
+        first: dict[str, Any],
+        benign: dict[str, Any],
+    ) -> None:
+        from agent_airlock.amplification import AmplificationBudget
+
+        work = _stateful_work
+        policy = SecurityPolicy(
+            allowed_tools=["*"], amplification_budget=AmplificationBudget(max_calls_per_run=2)
+        )
+        engine = _stateful_engine(tmp_path, work, policy)
+        exits = [_exit(engine, work, tool, arguments) for arguments in (first, benign, benign)]
+        assert exits == [2, 0, 2]
+
+    def test_refusals_enter_the_sequence_history(
+        self, tmp_path: Path, _stateful_work: Path
+    ) -> None:
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        work = _stateful_work
+        dag = {
+            "__entry__": ["mcp__r__a", "mcp__r__b"],
+            "mcp__r__a": ["mcp__r__a"],
+            "mcp__r__b": ["mcp__r__b"],
+        }
+        guard = SequenceGuard(mode="declared", dag=dag, session_key_kind="session_id")
+        engine = _stateful_engine(
+            tmp_path, work, SecurityPolicy(allowed_tools=["*"], sequence_guard=guard)
+        )
+        assert _exit(engine, work, "mcp__r__a", {"path": "lnk/config\n"}) == 2
+        assert _exit(engine, work, "mcp__r__b", {"path": "docs/a.md"}) == 2
+
+    def test_refusals_reach_the_decision_log(self, tmp_path: Path, _stateful_work: Path) -> None:
+        import json
+
+        from agent_airlock.conformance.decision_log import DecisionLog
+
+        work = _stateful_work
+        log = tmp_path / "decisions.jsonl"
+        engine = _stateful_engine(
+            tmp_path, work, SecurityPolicy(allowed_tools=["*"]), decision_log=DecisionLog(log)
+        )
+        assert _exit(engine, work, "Read", {"file_path": "~/.ssh/id_rsa"}, "agent-1") == 2
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        assert [entry["decision"] for entry in entries] == ["block"]
+
+
+# ---- a value led by U+FEFF is read as a host that trims it opens it ----
+
+_FEFF_PLACES = {
+    "top data": lambda v: {"data": v},
+    "top list data": lambda v: {"data": [v]},
+    "nested path": lambda v: {"o": {"path": v}},
+    "nested data": lambda v: {"o": {"data": v}},
+    "key": lambda v: {"o": {v: 1}},
+    "name": lambda v: {v: 1},
+}
+
+
+class TestAValueLedByAByteOrderMarkIsReadTrimmed:
+    """The engine's readers trim only Python whitespace, so to them a ``file:`` URI, ``~``
+    path or absolute path led by U+FEFF is no path; a host that trims it opens the path."""
+
+    @pytest.fixture
+    def setup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[DecisionEngine, Path, str]:
+        engine, work = _door(tmp_path, [])
+        home = (tmp_path / "home").resolve()
+        (home / ".ssh").mkdir(parents=True)
+        (home / ".ssh" / "id_rsa").write_text("k")
+        (work / "docs").mkdir()
+        (work / "docs" / "a.md").write_text("x")
+        monkeypatch.setenv("HOME", str(home))
+        return engine, work, str(home / ".ssh" / "id_rsa")
+
+    @pytest.mark.parametrize("place", list(_FEFF_PLACES))
+    @pytest.mark.parametrize("form", ["uri", "home", "absolute", "absolute, both ends"])
+    def test_a_path_outside_the_roots_is_refused(
+        self, setup: tuple[DecisionEngine, Path, str], place: str, form: str
+    ) -> None:
+        engine, work, outside = setup
+        value = {
+            "uri": f"\ufefffile://{outside}",
+            "home": "\ufeff~/.ssh/id_rsa",
+            "absolute": f"\ufeff{outside}",
+            "absolute, both ends": f"\ufeff{outside}\ufeff",
+        }[form]
+        payload = _mcp(_FEFF_PLACES[place](value), str(work))
+        payload["tool_name"] = f"mcp__fs__{form}_{place}".replace(" ", "_").replace(",", "")
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    @pytest.mark.parametrize("place", ["nested data", "key"])
+    def test_a_path_inside_the_roots_is_admitted(
+        self, setup: tuple[DecisionEngine, Path, str], place: str
+    ) -> None:
+        engine, work, _ = setup
+        payload = _mcp(_FEFF_PLACES[place](f"\ufeff{work}/docs/a.md"), str(work))
+        payload["tool_name"] = f"mcp__fs__inside_{place.replace(' ', '_')}"
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
