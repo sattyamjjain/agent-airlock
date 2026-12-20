@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 from ..._log import structlog
 from ...core import _looks_like_path
 from ...exceptions import AirlockError
+from ...filesystem import PathValidationError, validate_path
 from ..engine import DecisionEngine
 from ..pins import PinStore
 from ..schema import CheckRequest, Verdict
@@ -227,6 +228,47 @@ def _relative(value: Any) -> bool:
     return False
 
 
+def _home_led(value: Any) -> bool:
+    return isinstance(value, str) and value.lstrip().startswith("~")
+
+
+def _home_paths(call: HookCall, schema: Mapping[str, Any]) -> list[str]:
+    """(1.3.9) Every ``~`` path among the arguments the check anchors, as written. A tool
+    that does not expand ``~`` (Codex's ``apply_patch`` among them) opens one under the
+    agent's working directory, a relative path; :func:`~agent_airlock.filesystem.validate_path`
+    reads the literal form under the door's own directory, so the door reads it under
+    ``cwd`` itself."""
+    properties = schema.get("properties") or {}
+    found: list[str] = []
+    for key, value in {**call.arguments, **call.derived}.items():
+        sub = properties.get(key)
+        role = sub.get("x-airlock-role") if isinstance(sub, Mapping) else None
+        if key in call.derived:
+            role = "path"
+        if role not in ("path", None):
+            continue
+        for item in value if isinstance(value, list) else [value]:
+            if _home_led(item) and (role == "path" or _looks_like_path(key, item)):
+                found.append(item)
+    return found
+
+
+def _home_path_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
+    return Verdict(
+        request_id=call.tool_call_id or "home-path",
+        decision="deny",
+        reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a path that starts with ~, and read "
+        "as written under the working directory it is refused "
+        f"({problem.violation_type})",
+        fix_hints=["Call the tool with an absolute path."],
+        block_reason="path_violation",
+        rule_id="door_home_path",
+        policy_layer="contract",
+        retryable=True,
+        input_digest="-",
+    )
+
+
 def _anchors(key: str, value: Any, role: Any) -> bool:
     """Whether a top-level argument holds a relative path the check must anchor: one the
     schema calls a path, or, with no role at all, one shaped like a path (as step 3 reads
@@ -360,6 +402,22 @@ def hook_verdict(
                        decision="deny", rule_id=refused.rule_id)  # fmt: skip
         return refused
     arguments, originals = checked
+    homes = _home_paths(call, schema) if engine.checks_paths() else []
+    policy = engine.config.filesystem_policy
+    for home in homes:
+        home_refusal: Verdict | None = None
+        if not (call.cwd and os.path.isabs(call.cwd)):
+            home_refusal = _relative_refusal(call)
+        elif policy is not None:
+            try:
+                validate_path(os.path.join(call.cwd, home), policy)
+            except PathValidationError as problem:
+                home_refusal = _home_path_refusal(call, problem)
+        if home_refusal is not None:
+            engine.audit_refusal(call.tool, home_refusal, principal=principal)
+            logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
+                           decision="deny", rule_id=home_refusal.rule_id)  # fmt: skip
+            return home_refusal
     request = CheckRequest.model_validate(
         {
             "schema": "airlock.check/v1",

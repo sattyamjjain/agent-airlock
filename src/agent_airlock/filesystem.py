@@ -68,7 +68,10 @@ class FilesystemPolicy:
         allow_symlinks: If False, reject paths that resolve through symlinks.
                        SECURITY: Set False to prevent symlink-based escapes.
         deny_patterns: List of glob patterns to deny. Matched against the
-                      resolved path. Supports ** for recursive matching. A pattern
+                      resolved path and, since 1.3.9, the path as written (made
+                      absolute) and the place of each symlink met on the way, so a
+                      link inside a denied directory is refused wherever it points.
+                      Supports ** for recursive matching. A pattern
                       with a dot-led component (``*.env``, ``**/.ssh/**``) is also
                       matched case-folded; one without (``id_rsa``,
                       ``**/secrets/**``) only as written, so on a file system that
@@ -994,8 +997,11 @@ def _validate_form(
         )
 
     # Resolve to absolute path (follows symlinks). (1.3.8) resolved strictly
-    # (_resolve_strictly); a path it cannot resolve is still read by the checks below in
-    # realpath's text, so each of their reasons stands, and is refused last
+    # (_resolve_strictly); a path it cannot resolve is still read by the checks below, so
+    # each of their reasons stands, and is refused last. (1.3.9) They read it as written,
+    # made absolute: ``realpath``'s text past a link the walk could not follow differs
+    # between Python versions (3.12 raised on a link it could not read, 3.13 reads on past
+    # a loop), and so did the reason the refusal gave
     unresolved: _Unresolvable | None = None
     followed: list[str] = []  # (1.3.8) the links the walk read, for the descriptor check
     try:
@@ -1004,7 +1010,7 @@ def _validate_form(
             resolved = Path(_resolve_strictly(str(path), followed))
         except _Unresolvable as exc:
             unresolved = exc
-            resolved = Path(os.path.realpath(path))
+            resolved = Path(absolute)
     except (OSError, ValueError, RecursionError) as e:
         # (1.3.8) fixed text: the operating system's names the path
         text = _UNRESOLVABLE_TEXT[unresolved.kind if unresolved is not None else "unreadable"]
@@ -1059,6 +1065,14 @@ def _validate_form(
                 {"pattern": DESCRIPTOR_FILE},
             )
         matched_pattern = _matches_deny_pattern(resolved, policy.deny_patterns)
+        # (1.3.9) also where the path is written (made absolute, not resolved) and each
+        # link's own place on the way: a link inside a denied directory that points out of
+        # it resolves out of every pattern, while renaming over it or removing it changes
+        # that directory
+        for place in (absolute, *followed):
+            if matched_pattern:
+                break
+            matched_pattern = _matches_deny_pattern(Path(place), policy.deny_patterns)
         if matched_pattern:
             raise PathValidationError(
                 f"Path matches denied pattern: {matched_pattern}",
