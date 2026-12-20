@@ -11,7 +11,9 @@ most 20 jobs run at once across all its repositories, and agent-audit-kit shares
 2026-12-20 (06:30 to 11:45 UTC), in 176 of the 183 minutes an Airlock job was waiting, the
 account already had 18 to 20 jobs running. Each push to a PR started about 42 jobs, the push
 to `main` after a merge ran the same CI again, and the `test` step ran the suite on one of the
-runner's 4 cores (14 to 18 minutes).
+runner's 4 cores (14 to 18 minutes). The volume also spent the repository's hourly API
+allowance for its Actions token: later that day five CodeQL jobs on one PR and the 1.3.9
+release's image attestation failed with "API rate limit exceeded for installation".
 
 He approved three changes, shipped together:
 
