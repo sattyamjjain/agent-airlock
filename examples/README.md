@@ -76,6 +76,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`llamaindex_integration.py`](llamaindex_integration.py) | LlamaIndex | FunctionTool, ReActAgent, QueryEngineTool |
 | [`smolagents_integration.py`](smolagents_integration.py) | smolagents | CodeAgent, @tool decorator, E2B native |
 | [`anthropic_integration.py`](anthropic_integration.py) | Anthropic Claude | Tool schemas, programmatic tool calling |
+| [`anthropic_tool_registry.py`](anthropic_tool_registry.py) | Anthropic Messages API | `ToolRegistry` on hand-written `tool_use` blocks, no API key: masked output, refused tool, mistyped argument |
 | [`strands_agents_integration.py`](strands_agents_integration.py) | AWS Strands Agents | AirlockStrandsHooks, @tool, BeforeToolCallEvent / AfterToolCallEvent |
 | [`semantic_kernel_integration.py`](semantic_kernel_integration.py) | Semantic Kernel | `AirlockKernelFilter`, scripted model (no API key), refused call |
 | [`haystack_integration.py`](haystack_integration.py) | Haystack | `AirlockToolHooks`, `MockChatGenerator` (no API key), refused call |
