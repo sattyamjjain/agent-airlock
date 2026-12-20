@@ -256,6 +256,20 @@ includes the ancestors of a file that does not exist yet, so on macOS a path und
 `/var` (both symlinks into `/private`) is refused whether or not the file exists: pass the
 resolved path.
 
+Since 1.3.7 step 3 also reads a path given as `bytes`, `bytearray` or `memoryview` under a
+path-named argument (as the path it decodes to), a string nested anywhere under a
+path-named argument (`files={"x": ".env"}`), and the names a `**kwargs` call passes
+(`tool(**{".env": 1})`). Bytes under an argument that names no path are content and are
+not read, and a refusal of a path read from bytes names the argument, not the bytes. A deny
+pattern with a dot-led component (`*.env`, `**/.ssh/**`, `*.pem`) and the system patterns
+(`/etc/**`, `/proc/**`) are matched whatever the case, since APFS and NTFS open `.ENV` as
+`.env`, and against the path as a file system opens it: escaped bytes as the bytes they
+stand for (`.\udcc5\udcbfsh` is `.ſsh`, which APFS opens as `.ssh`), the dotless `ı` as
+NTFS compares it, and macOS's `/private`, `/System/Volumes/Data`, `/.nofollow/` and
+`/.resolve/<N>/` as the path they open. A path under `/.vol`, which names a file by its
+volume and inode, is refused while a deny pattern is set. `SafePath` reads the same
+spellings, and an unrooted `SafePath` resolves symbolic links as a rooted one does.
+
 That check is not atomic. `validate_path` checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 `open()` (a directory replaced by a symlink to somewhere outside the root,

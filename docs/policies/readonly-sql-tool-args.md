@@ -58,6 +58,26 @@ string and number functions of the same name and pass.
 String literals, quoted names and comments are told apart from code first, so
 `name = 'a;b -- c'` passes.
 
+Since 1.3.7 a condition that starts a statement of its own is read as a statement field
+reads it. Under a condition name (`where`, `filter`, `condition`, `having` and their
+aliases, `stateFilter` among them), a fragment whose first word starts a statement in
+PostgreSQL, MySQL, SQLite or DuckDB is refused as a statement field refuses it, unless what
+follows makes the word a column: an operator with its operand (`end > 5`,
+`commit IS NULL`). `ROLLBACK`, `COMMIT AND NO CHAIN`, `SET @@session.transaction_read_only = 0`,
+`CHECKPOINT`, `EXPORT DATABASE 'out'` and DuckDB's `INSTALL AND LOAD httpfs` are refused
+(`DENY_WRITE_STATEMENT`); a word the statement's own grammar puts next (`AND NO CHAIN`,
+`AND LOAD`, `VERSION 'v'`) never makes it a column, and `SHOW TABLES` passes as it does in a
+statement field. Orderings (`order_by`, `sort`, `groupBy`) are not read this way, since their
+terms are columns: `ORDER BY end` passes. The reading errs wide: a bare `end`, `begin` or
+`analyze` in a condition is refused, and so is plain text that starts with a statement word
+(`Install guide`, `Reset password requests`).
+
+Since 1.3.7 the keys of a mapping are read as well, because a server that builds `WHERE` or
+`ORDER BY` from a mapping splices its keys in as SQL: under a fragment field as fragments
+(`order_by={"(SELECT pg_read_file('/etc/passwd'))": "asc"}` and
+`where={"1=1; DROP TABLE users; --": 1}` are refused, as the same text is as a string), and
+under a name field as names. A row's keys were already read as names.
+
 **Identifier fields** hold a table, column, schema, view, index or database name
 (`table`, `table_name`, `column`, `columns`, `schema`, `database`, `db`, `view`,
 `index_name`, `column_name`, `schema_name`, `database_name` by default). A fragment check
@@ -217,8 +237,11 @@ dialect reading that saw it. It never repeats the value.
 than skips:
 
 - an unterminated literal, quoted name, block comment, dollar quote or executable comment;
-- a NUL character, a bare carriage return inside a `--` line comment, or a control
-  character after MySQL's `--` (databases end or read these differently);
+- a NUL character or an unpaired surrogate, in every field and in a mapping's keys (since
+  1.3.7), a bare carriage return inside a `--` line comment, or a control character after
+  MySQL's `--` (databases end or read these differently);
+- text whose `str()` differs from the text it holds, and a key whose text cannot be read
+  (since 1.3.7);
 - a comment nested inside a MySQL executable comment;
 - PostgreSQL's `U&"..."` names, which can spell a function with escapes;
 - arguments that are not a mapping, bytes that are not UTF-8, nesting deeper than 32
@@ -250,7 +273,8 @@ wrong dialect or field set raises before the dict comes back.
   too).
 - SQL only. DQL, Cypher, GraphQL, MongoDB filters and Elasticsearch DSL are out of scope.
 - Only the fields you name (and their aliases) are read. A server that builds SQL from
-  other arguments, or from mapping keys outside a row field, is not covered.
+  other arguments, or from the keys of a mapping outside a row, fragment or name field, is
+  not covered.
 - A column definition's `type` is not checked, only its `name`.
 - SQL Server and Oracle quoting are not modelled in SQL text (`[name]` is read only as
   SQLite reads it); a name in an identifier field may use `[...]` under `generic`. MySQL in `ANSI_QUOTES` or `NO_BACKSLASH_ESCAPES` mode, and PostgreSQL with
