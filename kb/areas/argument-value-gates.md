@@ -377,6 +377,13 @@ out: they reach internal addresses as routine work.
   to `/proc/self/fd`). Test path code on 3.12 and 3.13, and on Linux for `/proc`.
   ([why private first](../decisions/2026-12-20-paths-sql-bridge-137-advisory-scope.md))
   ([1.3.8](../decisions/2026-12-20-hosts-paths-138-advisory-scope.md))
+- Since 1.3.9 `FilesystemPolicy.deny_patterns` meet the path as written (made absolute) and
+  the place of each link the walk reads, as well as the resolved path, so with
+  `allow_symlinks=True` a link inside a denied directory is refused wherever it points. The
+  places of one path share one short-name budget. Eight patterns or more are first asked as
+  one compiled expression; keep a new pattern form expressible there or the fast path and the
+  per-pattern match disagree. Windows reads the written and the resolved path only
+  ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot
@@ -433,7 +440,8 @@ out: they reach internal addresses as routine work.
   data sent. The meter is in memory per process; a one-shot door starts every call empty,
   so meter behind a long-running `airlock serve`
   ([why](../decisions/2026-12-06-one-shot-doors-refuse-stateful-policies.md)). A call
-  another gate then refuses still counts, so the budget errs low.
+  another gate then refuses still counts, so the budget errs low. A value the meter cannot
+  measure as UTF-8 is refused as `egress_unreadable`, never raised or skipped.
 - AP2 payments: verifying the mandate is the host's job, and the guard refuses with no
   verifier. A constraint it does not read refuses unless listed in `unchecked_constraints`.
   Spend is kept in memory or in SQLite.
