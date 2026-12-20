@@ -49,7 +49,7 @@ Use `exec`, not the gateway's `http` interceptor: the gateway's HTTP client send
 A `before` interceptor fails every call on the gateway's `--transport streaming`
 (docker/mcp-gateway issue #358); `stdio` and `sse` work.
 
-Measured on 2026-12-06 against the gateway alone, the same corpus went from 0 of 12
+Measured on 2026-12-20 (as on 2026-12-06) against the gateway alone, the same corpus went from 0 of 12
 malformed calls blocked to 11 of 12 with Airlock as the interceptor:
 [the head-to-head](../benchmarks/vs-native-mcp-gateway.md) and
 `benchmarks/vs_gateway/RESULTS.md` say what passed and why.

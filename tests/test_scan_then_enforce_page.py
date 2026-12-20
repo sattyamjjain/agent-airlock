@@ -145,3 +145,64 @@ class TestTheFlow:
         result = search(query="release notes")
         assert isinstance(result, dict)
         assert result["success"] is False
+
+
+_AAK_EXAMPLE = Path(__file__).resolve().parent / "fixtures/agent_audit_kit/starter_policy.toml"
+
+
+@pytest.fixture
+def aak_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """agent-audit-kit's documented export, written owner-only into a tmp cwd."""
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "airlock-policy.toml"
+    shutil.copyfile(_AAK_EXAMPLE, path)
+    path.chmod(0o600)
+    return path
+
+
+class TestTheAgentAuditKitExport:
+    """The starter policy agent-audit-kit's exporter writes (its documented example, vendored
+    in ``tests/fixtures/agent_audit_kit/``): Airlock's own check accepts it, and it refuses the
+    flagged tool and every tool not yet allowed."""
+
+    def test_it_validates_against_the_shipped_schema(self) -> None:
+        schema_file = resources.files("agent_airlock").joinpath("schemas/policy_v1.json")
+        schema = json.loads(schema_file.read_text(encoding="utf-8"))
+        jsonschema.validate(tomllib.loads(_AAK_EXAMPLE.read_text(encoding="utf-8")), schema)
+
+    def test_airlock_policy_check_accepts_it(
+        self, aak_policy: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        assert policy_cli.main(["check", str(aak_policy)]) == 0
+        assert capsys.readouterr().out.startswith(f"OK {aak_policy}")
+
+    def test_it_only_refuses_or_tightens(self, aak_policy: Path) -> None:
+        policy = load_policy_file(aak_policy).policy
+        assert policy.default_deny is True
+        assert list(policy.allowed_tools) == []
+        assert list(policy.denied_tools) == ["search_notes"]
+        assert policy.capability_policy is not None
+        assert {c.name for c in policy.capability_policy.denied} >= {
+            "NETWORK_ARBITRARY",
+            "NETWORK_HTTP",
+            "PROCESS_SHELL",
+        }
+        assert policy.shell_command_policy is not None
+        assert policy.shell_command_policy.default == "deny"
+
+    def test_the_flagged_tool_and_unlisted_tools_are_refused(self, aak_policy: Path) -> None:
+        policy = load_policy_file(aak_policy).policy
+
+        @Airlock(policy=policy)
+        def search_notes(query: str) -> str:
+            return "ran"
+
+        @Airlock(policy=policy)
+        def read_file(path: str) -> str:
+            return "ran"
+
+        for tool in (search_notes, read_file):
+            result = tool("x")
+            assert isinstance(result, dict), tool.__name__
+            assert result["success"] is False
+            assert result["block_reason"] == "policy_violation"

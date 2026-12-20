@@ -26,6 +26,27 @@ so its header reads 0.14.0.
 
 <!-- OVERHEAD-RUNS: newest first; --write inserts below this line -->
 
+### Run 2026-12-20
+
+agent-airlock 1.3.8 · Darwin 27.3.0 on arm64, 10 logical CPUs, Python 3.12.7 (CPython) · 1-minute load average 2.1 at the start and 2.3 at the end · 10,000 timed calls per configuration (5 rounds of 2,000, after 500 warm-up calls each), logging at WARNING · `python -m benchmarks.overhead --calls 2000 --rounds 5 --warmup 500 --write`
+
+| Configuration | Adds | p50 (µs) | p99 (µs) | Overhead at p50 (µs) |
+|---|---|---:|---:|---:|
+| Undecorated function | (baseline) | 0.1 | 0.2 |  |
+| `@Airlock`, audit and masking off | strict validation, ghost arguments | 36.5 | 41.0 | 36.4 |
+| `@Airlock`, audit log off | + output masking | 45.4 | 101.9 | 45.2 |
+| `@Airlock()` defaults | + audit log (a file write per call) | 108.0 | 176.9 | 107.9 |
+| Policy: allowlist and rate limit | + policy check, token bucket | 117.2 | 186.2 | 117.1 |
+| Policy: agent identity required | + identity from the context | 118.4 | 405.0 | 118.2 |
+| Filesystem policy | + path resolved against the roots | 276.0 | 289.3 | 275.9 |
+| Endpoint policy (no DNS) | + URL parsed and checked | 169.3 | 181.6 | 169.2 |
+| Secrets in arguments | + secret and PII detectors over the arguments | 128.8 | 154.9 | 128.7 |
+| Shell syntax in arguments | + metacharacter screen | 130.0 | 140.7 | 129.8 |
+| Shell command policy | + command parsed and matched | 256.2 | 268.6 | 256.1 |
+| Door decision (`DecisionEngine.check`) | + wire request parsed, contract cached | 188.4 | 199.5 | 188.3 |
+| `@Airlock()` defaults, `telemetry="otel"` | + a span and three metrics (SDK, no exporter) | 147.9 | 158.4 | 147.8 |
+
+
 ### Run 2026-12-06
 
 agent-airlock 0.14.0 · Darwin 27.2.0 on arm64, 10 logical CPUs, Python 3.12.7 (CPython) · 1-minute load average 2.8 at the start and 2.5 at the end · 10,000 timed calls per configuration (5 rounds of 2,000, after 500 warm-up calls each), logging at WARNING · `python -m benchmarks.overhead --calls 2000 --rounds 5 --warmup 500 --write`

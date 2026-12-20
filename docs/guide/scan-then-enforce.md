@@ -33,8 +33,13 @@ lists every input.
 agent-audit-kit's [roadmap](https://github.com/sattyamjjain/agent-audit-kit/blob/main/docs/roadmap.md)
 plans an exporter that turns a scan's findings into a starter policy file for Airlock. The
 file only refuses or tightens: deny and restrict entries for what the scan flagged, and an
-empty allowlist for you to fill. It is not released (checked 2026-12-19). Until it is, write the
-file by hand in the same shape. It is a [policy file](policy-file.md), so it validates against
+empty allowlist for you to fill. The exporter is on agent-audit-kit's `main` branch as
+`aak scan . --airlock-policy-out FILE` (commit ff1def80; not in a release yet, checked
+2026-12-20, when v0.7.13 was the latest); its
+[how-to page](https://github.com/sattyamjjain/agent-audit-kit/blob/main/docs/how-to/airlock-starter-policy.md)
+shows an example. That example is held in this repository's tests, which run
+`airlock policy check` on it and check that it refuses the flagged tool and every tool not
+allowed yet. Until a release carries the exporter, write the file by hand in the same shape. It is a [policy file](policy-file.md), so it validates against
 the `policy_v1` schema that `airlock policy check --schema` prints:
 
 ```toml

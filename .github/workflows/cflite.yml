@@ -1,10 +1,12 @@
 name: ClusterFuzzLite
 
 # Fuzzes the parsers that read untrusted bytes, with the Atheris targets in fuzz/: the
-# doors' strict JSON reader, the ext-mcp protobuf decoder, the policy-file loader and
-# output masking. Five minutes on a pull request that touches them; a longer batch weekly.
-# A crash fails the job. tests/fuzz/test_parsers_fuzz.py holds the same properties with
-# Hypothesis, so the default test run checks them too.
+# doors' strict JSON reader, the ext-mcp protobuf decoder, the policy-file loader, output
+# masking, URL and endpoint parsing, the shell command policy, CodeSandboxBridgeGuard,
+# ReadOnlySQLGuard and path validation. Five minutes on a pull request that touches them; a
+# longer batch weekly. A crash fails the job. tests/fuzz/ holds the same properties with
+# Hypothesis (test_parsers_fuzz.py and the test_pbt_*.py suites), so the default test run
+# checks them too.
 on:
   pull_request:
     branches: [main]

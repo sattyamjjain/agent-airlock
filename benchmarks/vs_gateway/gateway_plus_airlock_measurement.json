@@ -10,7 +10,7 @@
     "gateway_product": "Docker AI MCP Gateway",
     "interceptor": "before:exec:airlock hook --host docker-mcp --cwd /srv/data",
     "mcp_protocol_version": "2025-06-18",
-    "measured_utc_date": "2026-12-06",
+    "measured_utc_date": "2026-12-20",
     "pins": "each tool pinned to the inputSchema the echo server lists",
     "policy_file": "benchmarks/vs_gateway/gateway_harness/plus_airlock_policy.toml",
     "transport": "stdio"

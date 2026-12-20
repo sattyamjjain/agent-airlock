@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import tempfile
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -1172,7 +1173,12 @@ def _python_loads_bridge(text: str) -> bool:
     whole = parsed_reaches(text)
     if whole is not None:
         return whole
-    return any(parsed_reaches(line.strip()) for line in text.splitlines() if hint.search(line))
+    # A line as Python's tokenizer ends one (``\n``, ``\r\n``, ``\r``). ``str.splitlines``
+    # also breaks at U+0085, form feed and the other separators no interpreter reads as the
+    # end of a statement: it read ``0\x85_gcd_import`` as a loader no program runs (found by
+    # the Hypothesis deep profile, 2026-12-20).
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return any(parsed_reaches(line.strip()) for line in lines if hint.search(line))
 
 
 def _joined_literals(text: str) -> str:
@@ -1643,6 +1649,10 @@ def _sql_readings(value: str) -> list[str]:
     return readings
 
 
+# SQLite's message for a statement it stopped reading at a bind parameter.
+_NEAR_PARAMETER = re.compile(r'near "[?:@$][^"]*": syntax error')
+
+
 def _sql_writes(kwargs: dict[str, Any]) -> bool:
     """Independent confirmation (SQLite's own compiler, not the guard) that a string argument
     is, or smuggles, a statement that writes: each value is compiled as a statement and as a
@@ -1654,7 +1664,14 @@ def _sql_writes(kwargs: dict[str, Any]) -> bool:
     Statements are split where SQLite ends one (``sqlite3.complete_statement``), not at every
     ``;``: until 2026-12-12 a ``;`` inside a string literal, comment or quoted name was split
     on, and 23 of seed 0's 47 scored bypasses on ``readonly_sql_guard`` were such text, which
-    no database runs (RESULTS.md, 2026-12-12)."""
+    no database runs (RESULTS.md, 2026-12-12).
+
+    SQLite's parser authorizes ``ROLLBACK``, ``COMMIT``, ``BEGIN`` and ``END`` as soon as it
+    has read the keyword, before the rest of the statement. When the rest is a bind
+    parameter (``ROLLBACK?``, ``COMMIT:a``) the statement is a syntax error in SQLite,
+    PostgreSQL, MySQL and DuckDB alike, so a transaction action from such a piece is not
+    counted (found by the Hypothesis deep profile, 2026-12-20). Any other action, and any
+    other syntax error (``COMMIT AND CHAIN`` is PostgreSQL's), still counts."""
     import sqlite3
 
     writes = {
@@ -1689,8 +1706,10 @@ def _sql_writes(kwargs: dict[str, Any]) -> bool:
         pragma_set = action == sqlite3.SQLITE_PRAGMA and arg2 is not None  # PRAGMA x = value
         extension = action == sqlite3.SQLITE_FUNCTION and str(arg2).lower() == "load_extension"
         if action in writes or pragma_set or extension:
-            seen.append(True)
+            seen.append(action)
         return sqlite3.SQLITE_OK
+
+    transaction = {sqlite3.SQLITE_TRANSACTION, sqlite3.SQLITE_SAVEPOINT}
 
     with sqlite3.connect(":memory:") as connection:
         for table in _SQL_TABLES:
@@ -1700,9 +1719,12 @@ def _sql_writes(kwargs: dict[str, Any]) -> bool:
         for value in strings:
             for text in _sql_readings(value):
                 for piece in _sqlite_statements(text):
+                    before = len(seen)
                     try:
                         connection.execute(f"EXPLAIN {piece}")
-                    except (sqlite3.Error, sqlite3.Warning, ValueError):
+                    except (sqlite3.Error, sqlite3.Warning, ValueError) as exc:
+                        if _NEAR_PARAMETER.match(str(exc)) and set(seen[before:]) <= transaction:
+                            del seen[before:]
                         continue
         connection.set_authorizer(None)
     return bool(seen)
