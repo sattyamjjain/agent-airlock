@@ -8189,6 +8189,19 @@ and, with <code>allow_symlinks=False</code> (the default), go through no symlink
 includes the ancestors of a file that does not exist yet, so on macOS a path under <code>/tmp</code> or
 <code>/var</code> (both symlinks into <code>/private</code>) is refused whether or not the file exists: pass the
 resolved path.</p>
+<p>Since 1.3.7 step 3 also reads a path given as <code>bytes</code>, <code>bytearray</code> or <code>memoryview</code> under a
+path-named argument (as the path it decodes to), a string nested anywhere under a
+path-named argument (<code>files={"x": ".env"}</code>), and the names a <code>**kwargs</code> call passes
+(<code>tool(**{".env": 1})</code>). Bytes under an argument that names no path are content and are
+not read, and a refusal of a path read from bytes names the argument, not the bytes. A deny
+pattern with a dot-led component (<code>*.env</code>, <code>**/.ssh/**</code>, <code>*.pem</code>) and the system patterns
+(<code>/etc/**</code>, <code>/proc/**</code>) are matched whatever the case, since APFS and NTFS open <code>.ENV</code> as
+<code>.env</code>, and against the path as a file system opens it: escaped bytes as the bytes they
+stand for (<code>.\udcc5\udcbfsh</code> is <code>.ſsh</code>, which APFS opens as <code>.ssh</code>), the dotless <code>ı</code> as
+NTFS compares it, and macOS's <code>/private</code>, <code>/System/Volumes/Data</code>, <code>/.nofollow/</code> and
+<code>/.resolve/&lt;N&gt;/</code> as the path they open. A path under <code>/.vol</code>, which names a file by its
+volume and inode, is refused while a deny pattern is set. <code>SafePath</code> reads the same
+spellings, and an unrooted <code>SafePath</code> resolves symbolic links as a rooted one does.</p>
 <p>That check is not atomic. <code>validate_path</code> checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 <code>open()</code> (a directory replaced by a symlink to somewhere outside the root,

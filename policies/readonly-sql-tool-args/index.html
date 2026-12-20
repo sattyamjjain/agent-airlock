@@ -7794,6 +7794,24 @@ string and number functions of the same name and pass.</p>
 </table>
 <p>String literals, quoted names and comments are told apart from code first, so
 <code>name = 'a;b -- c'</code> passes.</p>
+<p>Since 1.3.7 a condition that starts a statement of its own is read as a statement field
+reads it. Under a condition name (<code>where</code>, <code>filter</code>, <code>condition</code>, <code>having</code> and their
+aliases, <code>stateFilter</code> among them), a fragment whose first word starts a statement in
+PostgreSQL, MySQL, SQLite or DuckDB is refused as a statement field refuses it, unless what
+follows makes the word a column: an operator with its operand (<code>end &gt; 5</code>,
+<code>commit IS NULL</code>). <code>ROLLBACK</code>, <code>COMMIT AND NO CHAIN</code>, <code>SET @@session.transaction_read_only = 0</code>,
+<code>CHECKPOINT</code>, <code>EXPORT DATABASE 'out'</code> and DuckDB's <code>INSTALL AND LOAD httpfs</code> are refused
+(<code>DENY_WRITE_STATEMENT</code>); a word the statement's own grammar puts next (<code>AND NO CHAIN</code>,
+<code>AND LOAD</code>, <code>VERSION 'v'</code>) never makes it a column, and <code>SHOW TABLES</code> passes as it does in a
+statement field. Orderings (<code>order_by</code>, <code>sort</code>, <code>groupBy</code>) are not read this way, since their
+terms are columns: <code>ORDER BY end</code> passes. The reading errs wide: a bare <code>end</code>, <code>begin</code> or
+<code>analyze</code> in a condition is refused, and so is plain text that starts with a statement word
+(<code>Install guide</code>, <code>Reset password requests</code>).</p>
+<p>Since 1.3.7 the keys of a mapping are read as well, because a server that builds <code>WHERE</code> or
+<code>ORDER BY</code> from a mapping splices its keys in as SQL: under a fragment field as fragments
+(<code>order_by={"(SELECT pg_read_file('/etc/passwd'))": "asc"}</code> and
+<code>where={"1=1; DROP TABLE users; --": 1}</code> are refused, as the same text is as a string), and
+under a name field as names. A row's keys were already read as names.</p>
 <p><strong>Identifier fields</strong> hold a table, column, schema, view, index or database name
 (<code>table</code>, <code>table_name</code>, <code>column</code>, <code>columns</code>, <code>schema</code>, <code>database</code>, <code>db</code>, <code>view</code>,
 <code>index_name</code>, <code>column_name</code>, <code>schema_name</code>, <code>database_name</code> by default). A fragment check
@@ -7938,8 +7956,11 @@ dialect reading that saw it. It never repeats the value.</p>
 than skips:</p>
 <ul>
 <li>an unterminated literal, quoted name, block comment, dollar quote or executable comment;</li>
-<li>a NUL character, a bare carriage return inside a <code>--</code> line comment, or a control
-  character after MySQL's <code>--</code> (databases end or read these differently);</li>
+<li>a NUL character or an unpaired surrogate, in every field and in a mapping's keys (since
+  1.3.7), a bare carriage return inside a <code>--</code> line comment, or a control character after
+  MySQL's <code>--</code> (databases end or read these differently);</li>
+<li>text whose <code>str()</code> differs from the text it holds, and a key whose text cannot be read
+  (since 1.3.7);</li>
 <li>a comment nested inside a MySQL executable comment;</li>
 <li>PostgreSQL's <code>U&amp;"..."</code> names, which can spell a function with escapes;</li>
 <li>arguments that are not a mapping, bytes that are not UTF-8, nesting deeper than 32
@@ -7967,7 +7988,8 @@ wrong dialect or field set raises before the dict comes back.</p>
   too).</li>
 <li>SQL only. DQL, Cypher, GraphQL, MongoDB filters and Elasticsearch DSL are out of scope.</li>
 <li>Only the fields you name (and their aliases) are read. A server that builds SQL from
-  other arguments, or from mapping keys outside a row field, is not covered.</li>
+  other arguments, or from the keys of a mapping outside a row, fragment or name field, is
+  not covered.</li>
 <li>A column definition's <code>type</code> is not checked, only its <code>name</code>.</li>
 <li>SQL Server and Oracle quoting are not modelled in SQL text (<code>[name]</code> is read only as
   SQLite reads it); a name in an identifier field may use <code>[...]</code> under <code>generic</code>. MySQL in <code>ANSI_QUOTES</code> or <code>NO_BACKSLASH_ESCAPES</code> mode, and PostgreSQL with

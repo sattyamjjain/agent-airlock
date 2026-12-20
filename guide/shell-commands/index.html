@@ -8394,7 +8394,13 @@ directories (<code>rg KEY /proc/self</code>), <code>/proc/cpuinfo</code> is not.
   (<code>/proc/&lt;pid&gt;/task/&lt;tid&gt;/root</code>). A path below <code>/proc/&lt;pid&gt;/cwd</code> is relative, and so is one
   below <code>$PWD</code>; <code>$OLDPWD</code> is read as <code>~-</code>. A home is read both two levels below <code>/</code> and
   one (root's <code>/root</code>), so <code>~/../proc/self/environ</code> and <code>~root/..</code> are denied. Names are
-  compared after Unicode case folding, as APFS compares them (<code>.ſsh</code> is <code>.ssh</code>).</li>
+  compared after Unicode case folding, as APFS compares them (<code>.ſsh</code> is <code>.ssh</code>). Since 1.3.7
+  escaped bytes are read as the bytes they stand for, so a folded character spelled as
+  bytes meets the pattern too: <code>$'\xHH'</code> and <code>$'\NNN'</code> words (<code>cat ~/$'.\xc5\xbfsh'/id_rsa</code>)
+  and what <code>printf %b</code> and <code>echo -e</code> print from octal escapes (<code>printf %b '\0056env' | xargs
+  cat</code>); the dotless <code>ı</code> is read as NTFS compares it (<code>.gıt</code> is <code>.git</code>); and macOS's kernel
+  prefixes <code>/.nofollow/</code> and <code>/.resolve/&lt;N&gt;/</code> are read as the path they open
+  (<code>cat /.nofollow/etc/passwd</code> meets a <code>read_deny</code> entry for <code>/etc/*</code>).</li>
 <li>A relative path that climbs above the line's directory is read from <code>/</code> and from a home
   as well: <code>cat ../../../../proc/self/environ</code> and <code>rg KEY ../../../../home</code> are denied. One
   made only of <code>..</code> (<code>rg KEY ..</code>), or that climbs two levels to a bare name (<code>rg KEY

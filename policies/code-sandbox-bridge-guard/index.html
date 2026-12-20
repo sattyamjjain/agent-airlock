@@ -7650,7 +7650,16 @@ reachable is exposed.</p>
   is <code>pyodide.__getattribute__</code>. <code>import sys, pyodide</code>, <code>pyodide.http</code>,
   <code>import_module('json')</code>, <code>import_module(name)</code>, a parameter or keyword argument named
   <code>import_module</code>, <code>from importlib import (import_module, reload)</code>,
-  <code>__all__ = ['import_module']</code> and <code># we use pyodide as the runtime</code> pass.</li>
+  <code>__all__ = ['import_module']</code> and <code># we use pyodide as the runtime</code> pass.
+  Since 1.3.7 such a loader is also refused where code keeps it as a value: a statement of
+  its own (<code>builtins.__import__</code>, which Pyodide hands to JavaScript as the last value), a
+  decorator (<code>@__import__</code>), an operand of <code>not</code> or <code>yield from</code>, a <code>match</code> subject, an
+  f-string or t-string field (<code>f"{(g := __import__)}"</code>, <code>t'{__import__}'.values[0]</code>), a
+  dict key (<code>{__import__: 0}</code>) and a parameter's annotation (<code>def h(a: __import__)</code>). A
+  lookup by name reads the literal name in parentheses, with a string prefix, after a
+  walrus or joined from pieces (<code>getattr(builtins, ('__import__'))</code>,
+  <code>getattr(builtins, '__imp' 'ort__')</code>, <code>object.__getattribute__(builtins, '__import__')</code>),
+  and a code runner given the name as bytes (<code>eval(b'__import__')</code>).</li>
 <li><strong>Deno host API</strong> (refused by default since 0.19.1): the <code>Deno</code> namespace used as anything
   but a read-only member. <code>Deno.version</code>, <code>Deno.build</code>, <code>Deno.errors</code>, <code>Deno.inspect</code> and
   <code>Deno.noColor</code> pass; every other member is refused, <code>Sync</code> and <code>Tls</code> variants, <code>readDir</code>,
@@ -7691,7 +7700,9 @@ reachable is exposed.</p>
   argument, <code>require[...]</code>, <code>Module._load</code> and <code>M['_load']</code>, <code>module.constructor</code>,
   <code>module.__proto__</code>, <code>module.require</code>, <code>Object.getPrototypeOf(module)</code>, <code>} = module</code>, or
   <code>require</code> handed on as a value: <code>const r = require</code>, <code>f(require)</code>, <code>require || 0</code>,
-  <code>c ? require : null</code>). The bare names <code>worker_threads</code>, <code>child_process</code> and <code>dgram</code> pass:
+  <code>c ? require : null</code>, and since 1.3.7 through a class or a value it returns:
+  <code>class A extends require {}</code>, <code>require.prototype.constructor</code>, <code>require.constructor</code>,
+  <code>require.valueOf()</code>, and <code>await</code>, <code>yield</code>, <code>return</code> or <code>throw</code> before <code>require</code>). The bare names <code>worker_threads</code>, <code>child_process</code> and <code>dgram</code> pass:
   they are Python names too (<code>Worker(broker, worker_threads=4)</code>).</li>
 <li>Operator-supplied <code>extra_bridges</code> (each matched as a literal substring).</li>
 </ul>
@@ -7720,7 +7731,8 @@ skipped where the name sits. Every pattern reads a long value in linear time.</p
 <code>UserString</code>, a deque, a mapping's values view, a pydantic model, a dataclass, a named tuple
 and a path. Input the guard cannot
 fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
-object of any other type) is refused (<code>DENY_UNINSPECTABLE</code>), not skipped. Numbers, dates and
+object of any other type, and since 1.3.7 an unpaired surrogate or text whose <code>str()</code> differs
+from the text it holds) is refused (<code>DENY_UNINSPECTABLE</code>), before any other rule, not skipped. Numbers, dates and
 <code>None</code> carry no source and pass.</p>
 <h2 id="quickstart">Quickstart<a class="headerlink" href="#quickstart" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">agent_airlock</span><span class="w"> </span><span class="kn">import</span> <span class="n">CodeSandboxBridgeGuard</span><span class="p">,</span> <span class="n">CodeSandboxBridgeVerdict</span>
@@ -7748,7 +7760,13 @@ see through is a string it cannot screen. Pieces that are all literals
 object reached through a value is out of reach too: a call's result
 (<code>__import__('importlib').import_module</code>), a variable (<code>const g = globalThis;
 g.child_process</code>), a module imported under another name (<code>import pkgutil as p</code>), a
-dictionary key, an f-string field with a format spec. Web APIs every
+dictionary key, an f-string field with a format spec. A literal name is read in the forms
+1.3.7 lists above; one unpacked (<code>eval(*['__import__'])</code>), indexed, formatted or passed
+through a call (<code>eval(str('__import__'))</code>, <code>''.join([...])</code>), <code>compile(source=...)</code> given by
+keyword, and a runner reached through a value or by name (<code>eval.__call__(L)</code>,
+<code>[eval][0](L)</code>, <code>getattr(builtins, 'eval')(L)</code>) are not read. In JavaScript, CommonJS's
+wrapper arguments (<code>arguments[1]</code> is <code>require</code>) and another module's <code>require</code>
+(<code>module.parent.require</code>) are not read either. Web APIs every
 JavaScript runtime has (<code>fetch</code>, <code>WebSocket</code>, <code>Worker</code>) and Pyodide's <code>pyfetch</code> are not
 bridges here; the sandbox's own network permission governs them. Because the <code>Deno</code> rule
 refuses by default, a comment or string in a code argument where the word ends a phrase after
