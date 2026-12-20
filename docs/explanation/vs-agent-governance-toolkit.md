@@ -109,7 +109,7 @@ describes `PolicyEvaluator.add_backend()`: an object with a `name` and an
 Since 1.4.0 Airlock ships one:
 [`AirlockPolicyBackend`](../integrations/agt.md), in the `[agt]` extra, runs Airlock's
 argument contract and policy as a backend of the toolkit's own evaluator, and CI runs it
-through that evaluator and a kernel's `pre_execute`.
+through that evaluator and the toolkit's LangGraph kernel.
 [`examples/agt_policy_backend.py`](https://github.com/sattyamjjain/agent-airlock/blob/main/examples/agt_policy_backend.py)
 makes 6 of 6 decisions as expected with it. The evaluator asks a backend only when no YAML
 rule matches, so a YAML rule that allows a tool by name decides the call before the

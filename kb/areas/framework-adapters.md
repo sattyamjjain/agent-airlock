@@ -61,7 +61,7 @@ The doors themselves (`airlock serve`, hooks, gateways other than LiteLLM, the
 | Semantic Kernel | `semantic_kernel.py` | `[semantic-kernel]`, no | yes |
 | agno, DSPy, LlamaIndex | `agno.py`, `dspy.py`, `llamaindex.py` | own extras, no | yes |
 | LiteLLM proxy | `litellm_guardrail.py` | none (`litellm[proxy]`) | yes |
-| Agent Governance Toolkit (1.4.0) | `agt.py` | `[agt]`, no | yes, its evaluators and a kernel's `pre_execute` |
+| Agent Governance Toolkit (1.4.0) | `agt.py` | `[agt]`, no | yes, its evaluators and its LangGraph kernel |
 
 No real-SDK test in CI, a known limit: the Managed Agents gate (only `tests/live/`, which
 spends API credit), the Gemini 3 and GPT-5.5 payload shape adapters (no SDK; the real shape
@@ -208,18 +208,28 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
 - **Agent Governance Toolkit** ([why it ships](../decisions/2026-12-20-agt-backend-ships.md)).
   Its evaluator asks a backend only when no YAML rule matches, so a YAML allow rule
   switches the argument checks off for that tool; only the first registered backend is
-  ever asked; and once one is registered the YAML default action no longer applies. A
-  kernel's `pre_execute` hands the evaluator only its input's `tool_args` (`{}` when the
-  input uses another key), and none of the toolkit's own framework kernels hands it a tool
-  call's arguments (CrewAI's asks at kickoff with no tool name, which the backend refuses),
-  so the host asks. Contracts are JSON Schemas only: a typed function's validators, format
-  types, roles and `@requires` do not survive the schema. The backend denies a call the
-  gates would change, since the evaluator drops `raw_result`; its deny never rests on
-  `BackendDecision.error`; and it does not read the context's `agent_id`
-  ([open question](../open-questions.md)), which `AsyncPolicyEvaluator`'s executor thread
-  also hides the ambient `AirlockContext` from. `govern()` runs a different engine and
-  never asks it. Not an agent framework, so it is in `_NOT_FRAMEWORK_ADAPTERS`, not the README
-  count, and needs no `_FRAMEWORK_DISTRIBUTIONS` entry (no toolkit object reaches a
+  ever asked; and once one is registered the YAML default action no longer applies. Two
+  kernel methods hand the evaluator a tool call's arguments when the host calls them: a
+  kernel's `pre_execute` (its input's `tool_args` only) and
+  `LangGraphKernel.before_tool_call`, which nothing in the toolkit calls. The toolkit's own
+  integrations do not: a graph the LangGraph kernel wraps asks only about its nodes
+  (refused, and once a YAML rule admits them its `ToolNode` runs tool calls unasked),
+  CrewAI's wrapped crew asks at kickoff with no tool name, the Agent Framework middleware
+  asks per run with no tool name, and the OpenAI Agents run hook hands on `{}`. Contracts
+  are JSON Schemas only, built when the backend is built (an uncompilable `pattern` or a
+  key that is not a string raises then): a function's or a class's validators, format
+  types, roles and `@requires` do not survive a schema. The check reads `oneOf` as `anyOf`
+  and refuses `5.0` for an `integer`; a nested object with no `properties` takes any key.
+  A policy with an `effect_guard` is refused (at build, or per call from a resolver): the
+  backend never runs the tool, so it has no result to store. The backend denies a call the
+  gates would change, since the evaluator drops `raw_result`, and the engine's not-blocked
+  record of that check stays before the refusal; its deny never rests on
+  `BackendDecision.error`; and
+  it does not read the context's `agent_id` ([open question](../open-questions.md)), which
+  `AsyncPolicyEvaluator.evaluate`'s executor thread also hides the ambient `AirlockContext`
+  from (`asyncio.to_thread` with `evaluate_sync` carries it). `govern()` runs a different
+  engine and never asks it. Not an agent framework, so it is in `_NOT_FRAMEWORK_ADAPTERS`, not
+  the README count, and needs no `_FRAMEWORK_DISTRIBUTIONS` entry (no toolkit object reaches a
   guarded tool).
 - **Haystack and Semantic Kernel** are deliberately absent from
   `_arg_walk._FRAMEWORK_DISTRIBUTIONS`: listing them would stop the walk of Haystack

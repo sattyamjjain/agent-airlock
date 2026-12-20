@@ -16,11 +16,11 @@ pip install "agent-airlock[agt]"
 ```
 
 The extra installs `agent-governance-toolkit-core` (5.0.0 or later, below 6.0). Verified on
-5.0.0 in CI through the toolkit's own `PolicyEvaluator`, `AsyncPolicyEvaluator` and a
-kernel's `pre_execute` (`tests/integrations/real_sdk/test_agt.py`); another version gets a
-one-time `UserWarning`. Importing `agent_os` from toolkit core 5.0.0 issues the toolkit's
-own `DeprecationWarning` about the old `agent-os-kernel` package name; tutorial 08 at
-v5.0.0 still imports from `agent_os.policies`.
+5.0.0 in CI through the toolkit's own `PolicyEvaluator` and `AsyncPolicyEvaluator`, and its
+LangGraph kernel with `langgraph` installed (`tests/integrations/real_sdk/test_agt.py`);
+another version gets a one-time `UserWarning`. Importing `agent_os` from toolkit core
+5.0.0 issues the toolkit's own `DeprecationWarning` about the old `agent-os-kernel` package
+name; tutorial 08 at v5.0.0 still imports from `agent_os.policies`.
 
 ## Register it
 
@@ -60,22 +60,40 @@ runs six calls through an evaluator.
 ## Who asks it about a tool call
 
 The host does. Before it runs a tool, it calls `evaluator.evaluate(...)` with the tool's
-name and arguments, or a toolkit kernel's `pre_execute(ctx, {"tool_name": ..., "tool_args":
-...})`, which builds that context and asks the evaluator first.
+name and arguments, as above, or one of two kernel methods that build that context and ask
+the evaluator:
 
-The toolkit's own framework kernels do not hand it a tool call's arguments in 5.0.0, so do
-not count on registering it in one of them:
+- a kernel's `pre_execute(ctx, {"tool_name": ..., "tool_args": ...})`, which hands on
+  only the `tool_args` key of its input (see Limits);
+- `LangGraphKernel.before_tool_call(tool_name, tool_input, ctx)`, which hands on
+  `tool_input` and raises the toolkit's `PolicyViolationError` when the backend refuses.
+  The kernel needs `langgraph` installed.
 
-- `CrewAIKernel`'s wrapped crew asks its evaluator at kickoff with an empty tool name,
-  which this backend refuses, so the crew never starts; its tool calls never reach the
-  evaluator.
+The real-SDK tests call both on 5.0.0. Nothing in the toolkit calls `before_tool_call` for
+a tool call (read from `agent_os/integrations/langgraph_adapter.py` in
+agent-governance-toolkit-core 5.0.0); the host does.
+
+The toolkit's own integrations do not hand the backend a tool call's arguments, measured on
+5.0.0, each with a stand-in for its framework's object where one is needed:
+
+- A graph wrapped with `LangGraphKernel.wrap_graph` asks about each node (`action_type`
+  `node_execution`), which this backend refuses, so the graph does not run. With its nodes
+  admitted by a YAML rule the graph runs, and its `ToolNode` runs each tool call without
+  the evaluator being asked, a call the contract refuses included.
+- `CrewAIKernel.wrap(crew)` asks at kickoff with an empty tool name, which this backend
+  refuses, so the crew never starts; its tool calls never reach the evaluator.
+- The Agent Framework middleware, `GovernancePolicyMiddleware(evaluator=...)`, asks once
+  per agent run with the agent's name and last message (`agent`, `message`, `timestamp`,
+  `stream`, `message_count`) and no tool name, so this backend refuses every run behind
+  it.
 - The OpenAI Agents kernel's `GovernanceRunHooks.on_tool_start` passes the tool object's
   `args` attribute, not the call's arguments: the backend sees `{}`, refuses a tool with a
   required argument and admits one whose arguments are all optional, whatever was sent.
-- The LangGraph kernel's graph wrapping asks about each node (`action_type`
-  `node_execution`), which this backend refuses (read from its source; not run here).
 
-For those frameworks use Airlock's own adapters: [CrewAI](crewai.md),
+Other paths, `CrewAIKernel.as_hooks()` among them, were not measured: check what yours
+hands the evaluator before you rely on it. Airlock's own adapters check each tool call in
+these frameworks: [CrewAI](crewai.md),
+[Microsoft Agent Framework](microsoft-agent-framework.md),
 [OpenAI Agents SDK](openai-agents.md), [LangGraph](langgraph.md).
 
 ## What it reads and checks
@@ -84,26 +102,41 @@ From the evaluator's context it reads three keys:
 
 - `tool_name`, a string of 1 to 256 characters;
 - the arguments, under `tool_args` (the key the toolkit's own integrations write) or
-  `arguments`; when both are present they must be the same, types included (`1`, `1.0`
-  and `true` differ);
+  `arguments`; when both are present they must be the same JSON value, types included
+  (`1`, `1.0` and `true` differ, and so do `0.0` and `-0.0`; a set or bytes is never the
+  same);
 - `action_type`, which, when present, must be `tool_call`.
 
 The call is decided by the same `DecisionEngine` the doors and the
 [Strands](strands-agents.md) and [Agent Framework](microsoft-agent-framework.md) adapters
 run. The contract is the tool's input JSON Schema, checked strictly (types, bounds,
-required keys); a key it does not declare is a ghost argument, and `x-airlock-role` and
-`x-airlock` work as at the [doors](../doors/decision-api.md). As JSON Schema reads it by
-default, `format` is an annotation and is not checked. The policy runs as it does for
-those adapters; the real-SDK tests cover its allowlist, an argument secret guard, an
-escalation and a required caller identity.
+required keys), and `x-airlock-role` and `x-airlock` work as at the
+[doors](../doors/decision-api.md). Two readings differ from JSON Schema's: `oneOf` is read
+as `anyOf`, so a value that matches two members is admitted, and an `integer` refuses
+`5.0`, which JSON Schema admits. As JSON Schema reads it by default, `format` is an
+annotation and is not checked. The policy runs as it does for those adapters; the
+real-SDK tests cover its allowlist, an argument secret guard, an escalation and a required
+caller identity.
 
-A typed Python function is not taken as a contract. A schema made from one drops its
-validators, its format types (`SafePath`, `SafeURL`, `HttpUrl`), its argument roles and its
-`@requires`, and would admit calls the function itself refuses; the backend raises
-`AirlockError` instead. Each contract is read when the backend is built: a keyword the
-check cannot enforce (`uniqueItems`, `not`, ...) raises unless `strict_contracts=False`. A
-`pattern` that cannot be compiled is found at the tool's first call, and every call to that
-tool is refused.
+A key the contract does not declare is a ghost argument at the top level and in a nested
+object that declares `properties`, unless that object sets `additionalProperties: true`.
+A nested object with no `properties` (or `properties: {}`) takes any key, unless it sets
+`additionalProperties: false`.
+
+A contract must be the tool's input JSON Schema. A typed Python function, a class (a
+Pydantic model, a dataclass, a `TypedDict`) or any other callable raises `AirlockError`
+when the backend is built, and the error names what was passed. A schema made from one
+drops its validators, its format types (`SafePath`, `SafeURL`, `HttpUrl`), its argument
+roles and its `@requires`, and would admit calls the function itself refuses. A schema you
+generate from one yourself (`model_json_schema()`) has the same gaps: write the bounds you
+need into it (`pattern`, `maxLength`, `enum`), and give a path or URL argument its role
+(`x-airlock-role: path` or `url`).
+
+Each contract is read and built when the backend is built, as the check builds it for a
+call. A keyword the check cannot enforce (`uniqueItems`, `not`, ...) raises unless
+`strict_contracts=False`. A `pattern` the check cannot compile (a lookahead, say) raises
+`AirlockError` too, and so does a key that is not a string anywhere in the contract: its
+JSON copy would rename it, or drop it beside a string key of the same text.
 
 The answer is the toolkit's `BackendDecision`: `allowed`, `action` (`allow` or `deny`),
 `reason` (for a refusal, Airlock's refusal text with its fix hints; under
@@ -117,23 +150,36 @@ its `PolicyDecision` and drops `raw_result`.
 Each of these is a deny, never an allow, and each has an Airlock audit record:
 
 - a context the backend cannot read: no tool name, no arguments, arguments that are not an
-  object, two different argument sets;
-- an evaluation whose `action_type` is not `tool_call`. The toolkit also asks its evaluator
-  about LangGraph node executions and Bedrock agent invocations; decide those with a YAML
-  rule, which the evaluator reads first;
+  object, two argument sets that are not the same JSON value;
+- an evaluation whose `action_type` is not `tool_call`, such as a LangGraph node execution.
+  A YAML rule decides those, since the evaluator reads its rules first; a rule that admits
+  a graph's nodes leaves the tool calls inside them unchecked unless the host asks about
+  each one;
 - a tool the backend holds no contract for;
 - a call the contract or the policy refuses, and a call the engine did not admit for
-  another reason (an effect guard replaying a call id it has seen);
+  another reason (`door_not_admitted`), such as one a configured honeypot answered;
+- a call whose policy, from a resolver, sets an `effect_guard` (`agt_effect_guard`). A
+  `SecurityPolicy` with one raises `AirlockError` when the backend is built (see Limits);
 - a call whose arguments the checks would change (a stripped ghost argument, a masked
   secret, a rebound path): the evaluator hands a backend's decision on without arguments,
-  so the host would run the call as it was sent. Under `unknown_args=UnknownArgsMode.BLOCK`
-  a ghost argument is refused by name instead. Such a call has two records: the engine's
-  check (not blocked) and the backend's refusal (`agt_arguments_changed`);
+  so the host would run the call as it was sent (`agt_arguments_changed`). Under
+  `unknown_args=UnknownArgsMode.BLOCK` a ghost argument is refused by name instead;
 - an escalation with no approver. Give the policy an `approver` to ask a person inside the
   check; its grant admits the call;
 - any exception inside the check. The deny is `allowed=False` itself, and
   `BackendDecision.error` stays empty, so it does not depend on how an evaluator reads that
   field; `raw_result["error"]` names the exception's type.
+
+Three of these leave a record of the engine's before the backend's own, which is blocked,
+with `policy_layer` `agt` and the rule above; read the backend's record as the decision:
+
+- a call the checks would change: the engine's record of the check, written inside the
+  check before the backend reads the verdict, is not blocked and has `result_preview`
+  `airlock door: checked, not run`. It stays in the log: changing that is a change to the
+  engine, not to this backend;
+- a call a honeypot answered: the honeypot's own record, blocked;
+- a call whose resolved policy sets an `effect_guard`: the engine's refusal of the
+  resolver's answer (`policy_resolver_error`), blocked.
 
 ## When it is asked
 
@@ -158,13 +204,21 @@ real-SDK tests:
   whatever the host wrote there, and Airlock does not take an identity from a request. The
   identity is the backend's `agent_id`, else the `AirlockContext` around the evaluation;
   a policy that needs one (`require_agent_id=True`) refuses without it. The toolkit's
-  `AsyncPolicyEvaluator` runs the backend in an executor thread, where an `AirlockContext`
-  set around the `await` is not seen: give the backend its `agent_id` there.
-- **A kernel hands on only `tool_args`.** A kernel's `pre_execute` reads the call's
-  arguments from the `tool_args` key of its input; input under any other key reaches the
-  evaluator as `tool_args: {}`, and Airlock checks that empty call. A tool with a required
+  `AsyncPolicyEvaluator.evaluate` runs the backend in an executor thread, which does not
+  carry context variables, so an `AirlockContext` set around the `await` is not seen and
+  such a policy refuses. Give the backend its `agent_id`, or call
+  `await asyncio.to_thread(async_evaluator.evaluate_sync, context)`, which copies the
+  caller's context into the thread.
+- **A kernel's `pre_execute` hands on only `tool_args`.** Called by the host with
+  `{"tool_name": ..., "tool_args": ...}`, it asks the evaluator with those arguments; input
+  under any other key reaches the evaluator as `tool_args: {}`, and Airlock checks that
+  empty call. A tool with a required
   argument is refused; a tool whose arguments are all optional is admitted whatever was
   sent. Give a kernel its input under `tool_args`.
+- **No at-most-once dispatch.** An `effect_guard` stores a call's result under its call
+  id and answers a repeat of the id with it. This backend never runs the tool, so it has no
+  result to store: a policy with an `effect_guard` raises `AirlockError` when the backend
+  is built, and a resolver's policy with one refuses the call.
 - **It decides before the tool runs and never sees a result,** so output masking does not
   apply. The toolkit's own `PolicyDecision.audit_entry` keeps a deep copy of the whole
   context (`context_snapshot`), arguments included, unmasked: that is the toolkit's record,

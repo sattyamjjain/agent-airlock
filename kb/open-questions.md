@@ -14,10 +14,10 @@ answered, record the answer as a decision and delete the question here.
   own `agent_id` or the ambient `AirlockContext`, as the in-process adapters do
   ([why](decisions/2026-12-06-door-identity-never-from-the-request.md)). The toolkit's
   kernels build that context themselves from their `ExecutionContext` (the model does not
-  write it), so a policy with `require_agent_id` or role rules needs the host to set an
-  `AirlockContext` around each kernel call. Reading it would make one backend serve many
-  agents, and would trust whatever the host put there. Ask: Sattyam Jain. Raised
-  2026-12-20 by the 1.4.0 AGT backend.
+  write it), so a policy with `require_agent_id` needs the host to set an `AirlockContext`
+  around each kernel call. Reading it would make one backend serve many agents, and would
+  trust whatever the host put there. Ask: Sattyam Jain. Raised 2026-12-20 by the 1.4.0 AGT
+  backend.
 - **Should `airlock run` mask a server's own requests and notifications?** Since 1.3.6 it
   masks every answer and a server's log messages (`notifications/message`). A server's
   requests (`sampling/createMessage`, `elicitation/create`, `roots/list`) and its other

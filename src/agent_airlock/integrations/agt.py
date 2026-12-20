@@ -4,42 +4,52 @@ The toolkit's ``agent_os.policies.PolicyEvaluator`` takes extra policy backends 
 ``add_backend()`` (tutorial 08 at v5.0.0, "The ExternalPolicyBackend Protocol"): an object
 with a ``name`` property and ``evaluate(context) -> BackendDecision``.
 :class:`AirlockPolicyBackend` is one. For each evaluation it reads the tool call in the
-toolkit's context and decides it through :class:`~agent_airlock.doors.engine.DecisionEngine`,
-the decision the doors and the hook adapters run: the tool's contract, its input JSON
-Schema, is checked strictly, a key the contract does not declare is a ghost argument, and
-the policy runs as it does at the doors. The tool never runs here; the backend only says
-allow or deny. A typed Python function is not taken as a contract: its validators, format
-types (``SafePath``, ``HttpUrl``), argument roles and ``@requires`` do not travel through
-a JSON Schema, so a schema made from it would admit calls the function refuses.
+toolkit's context and decides it through
+:class:`~agent_airlock.doors.engine.DecisionEngine`, the decision the doors and the hook
+adapters run: the tool's contract, its input JSON Schema, is checked strictly, a key the
+contract does not declare is a ghost argument (at the top level, and in a nested object that
+declares ``properties``), and the policy runs as it does at the doors. The tool never runs
+here; the backend only says allow or deny. A function or a class is not taken as a contract:
+its validators, format types (``SafePath``, ``HttpUrl``), argument roles and ``@requires``
+do not travel through a JSON Schema, so a schema made from it would admit calls the function
+refuses. Each contract is built when the backend is, as the check builds it, so one the
+check cannot build (a ``pattern`` it cannot compile, a key that is not a string) raises then
+rather than refusing every call. A policy with an ``effect_guard`` is refused too (when
+built, or per call from a resolver): the backend never runs the tool, so it has no result to
+store for a repeated call id.
 
 **What it reads from the context.** ``tool_name``; the arguments under ``tool_args`` (the
 key the toolkit's own integrations write, ``BaseIntegration._build_cedar_context``) or
-``arguments``, and when both are present they must be equal; and ``action_type``, which,
-when present, must be ``tool_call``: the toolkit also asks its evaluator about LangGraph
-node executions and Bedrock agent invocations, which are not tool calls. The context's
-``agent_id`` is not read as the caller: as for the other in-process adapters, the identity
-is the backend's ``agent_id``, else the ``AirlockContext`` around the evaluation.
+``arguments``, and when both are present they must be the same JSON value; and
+``action_type``, which, when present, must be ``tool_call``: the toolkit also asks its
+evaluator about other actions, such as a LangGraph node's execution, which are not tool
+calls. The context's ``agent_id`` is not read as the caller: as for the other in-process
+adapters, the identity is the backend's ``agent_id``, else the ``AirlockContext`` around the
+evaluation.
 
 **Deny by default.** A context the backend cannot read, a tool with no contract, an
 escalation with no approver to ask (the policy's ``approver`` is asked inside the check),
 and any exception are a deny, never an allow. The deny is ``allowed=False`` itself; it does
 not rest on the evaluator reading ``BackendDecision.error``: before the toolkit's #2992 an
-errored backend was skipped and the YAML default action applied. A call whose arguments
-the gates would change (a stripped ghost argument, a masked secret, a rebound path) is
-denied too: the evaluator hands a backend's decision on without its arguments, so the host
-would run the call as it was sent. Each refusal the engine did not audit itself gets an
-audit record of its own.
+errored backend was skipped and the YAML default action applied. A call whose arguments the
+gates would change (a stripped ghost argument, a masked secret, a rebound path) is denied
+too: the evaluator hands a backend's decision on without its arguments, so the host would
+run the call as it was sent. Each refusal the engine did not audit itself gets an audit
+record of its own; for a call whose arguments the engine would change, the engine's own
+record of the check (not blocked) stays before it.
 
 **When it is asked** (read from ``PolicyEvaluator._evaluate_flat`` in
-agent-governance-toolkit-core 5.0.0): only when no YAML rule matches the context. A
-matching rule whose action is ``allow`` or ``audit`` admits the call without this backend
-seeing it. The first registered backend's decision is final, so a backend registered
-after another is never asked, and once a backend is registered the YAML document's default
-action no longer applies to a call that reaches it. The host asks: none of the toolkit's
-own framework kernels hands the evaluator a tool call's arguments (CrewAI's asks at kickoff
-with no tool name, which this backend refuses), while a kernel's ``pre_execute(ctx,
-{"tool_name": ..., "tool_args": ...})`` does. ``AsyncPolicyEvaluator`` runs the backend in
-an executor thread, where the ambient ``AirlockContext`` is not seen.
+agent-governance-toolkit-core 5.0.0): only when no YAML rule matches the context. A matching
+rule whose action is ``allow`` or ``audit`` admits the call without this backend seeing it.
+The first registered backend's decision is final, so a backend registered after another is
+never asked, and once a backend is registered the YAML document's default action no longer
+applies to a call that reaches it. The host asks, through the evaluator, a kernel's
+``pre_execute`` or ``LangGraphKernel.before_tool_call``, which nothing in the toolkit calls
+for a tool call; a graph that kernel wraps asks only about its nodes, CrewAI's wrapped crew
+asks at kickoff with no tool name, the Agent Framework middleware asks per run with no tool
+name, and the OpenAI Agents run hook hands on ``{}``. ``AsyncPolicyEvaluator.evaluate`` runs
+the backend in an executor thread, where the ambient ``AirlockContext`` is not seen;
+``asyncio.to_thread(evaluator.evaluate_sync, ...)`` carries it.
 
 The toolkit is imported when the backend is built, so this module imports without it.
 """
@@ -50,15 +60,17 @@ import contextlib
 import json
 import time
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any
 
 from .._log import structlog
 from ..config import AirlockConfig
-from ..doors.contract import ToolContract
+from ..doors.contract import ContractError, ToolContract
 from ..doors.engine import PolicySource
 from ..doors.schema import Verdict
 from ..exceptions import AirlockError
+from ..policy import SecurityPolicy
 from ._engine_hooks import ToolCallGate, message
 
 logger = structlog.get_logger("agent-airlock.integrations.agt")
@@ -82,6 +94,15 @@ _INSTALL_HINT = (
 _MAX_TOOL_NAME = 256
 _ARGUMENT_KEYS = ("tool_args", "arguments")
 _UNNAMED = "<tool>"
+_EFFECT_GUARD = (
+    "the policy sets an effect_guard, and this backend never runs the tool, so it has no "
+    "result to store for a repeated call id"
+)
+#: Set around one check: the resolver wrapper appends when a call's policy has an
+#: ``effect_guard``, so the refusal can say why.
+_EFFECT_GUARD_SEEN: ContextVar[list[str] | None] = ContextVar(
+    "agent_airlock_agt_effect_guard_seen", default=None
+)
 
 _VERSION_WARNED = False
 
@@ -124,8 +145,19 @@ def _check_version() -> None:
         )
 
 
+def _passed(contract: Any) -> str:
+    """What was passed as a contract, for the error that refuses it."""
+    if isinstance(contract, type):
+        return f"the class {contract.__qualname__}"
+    if callable(contract):
+        named = getattr(contract, "__qualname__", None) or type(contract).__qualname__
+        return f"the callable {named}"
+    kind = type(contract).__name__
+    return f"{'an' if kind[:1].lower() in 'aeiou' else 'a'} {kind}"
+
+
 def _contract_schema(tool: Any, contract: Any, strict: bool) -> dict[str, Any]:
-    """A copy of ``contract``, the tool's input JSON Schema, checked as the engine builds it.
+    """A copy of ``contract``, the tool's input JSON Schema, read as the engine reads it.
 
     Raises:
         AirlockError: The name or the contract cannot be used.
@@ -136,16 +168,93 @@ def _contract_schema(tool: Any, contract: Any, strict: bool) -> dict[str, Any]:
         )
     if not isinstance(contract, Mapping):
         raise AirlockError(
-            f"the contract of {tool!r} must be the tool's input JSON Schema, not "
-            f"{type(contract).__name__}: a function's validators, format types, argument "
-            "roles and decorators do not travel through a schema, so none is taken"
+            f"the contract of {tool!r} must be the tool's input JSON Schema, a mapping such "
+            f"as {{'type': 'object', 'properties': {{...}}}}, not {_passed(contract)}: the "
+            "backend checks what a schema states, and a function's or a class's validators, "
+            "format types, argument roles and decorators are not in one"
+        )
+    where = _non_string_key(contract)
+    if where is not None:
+        raise AirlockError(
+            f"the contract of {tool!r} has a key that is not a string ({where}): its JSON copy "
+            "would rename it, or drop it beside a string key of the same text"
         )
     try:
         copied = json.loads(json.dumps(contract, allow_nan=False))
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise AirlockError(f"the contract of {tool!r} is not JSON ({exc})") from exc
-    ToolContract.from_json_schema(tool, copied, strict=strict)  # raises ContractError
+    try:
+        ToolContract.from_json_schema(tool, copied, strict=strict)
+    except ContractError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a nested model's pattern, say: Pydantic's error
+        raise _unbuilt(tool, exc) from exc
     return dict(copied)
+
+
+def _non_string_key(schema: Any) -> str | None:
+    """Where in ``schema`` a mapping has a key that is not a string, or None. Walked with a
+    stack, so a deep schema cannot exhaust the interpreter's recursion limit here."""
+    stack: list[tuple[Any, str]] = [(schema, "(root)")]
+    while stack:
+        value, where = stack.pop()
+        if isinstance(value, Mapping):
+            for key, item in value.items():
+                if not isinstance(key, str):
+                    return f"{where}: {key!r}"
+                stack.append((item, f"{where}/{key}"))
+        elif isinstance(value, list | tuple):
+            stack.extend((item, f"{where}/{index}") for index, item in enumerate(value))
+    return None
+
+
+def _unbuilt(tool: str, exc: Exception) -> AirlockError:
+    """The error for a contract the check cannot build (a ``pattern`` its regex engine
+    refuses), with the last line of Pydantic's message, which names the cause."""
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip()]
+    cause = lines[-1] if lines else type(exc).__name__
+    return AirlockError(
+        f"the contract of {tool!r} does not build into the check: {cause} "
+        f"({type(exc).__name__}); every call to the tool would be refused"
+    )
+
+
+def _log(level: str, event: str, **fields: Any) -> None:
+    """A log line that never raises: a refusal stands, with its own record, whatever the
+    logger does."""
+    with contextlib.suppress(Exception):
+        getattr(logger, level)(event, **fields)
+
+
+def _has_effect_guard(policy: Any) -> bool:
+    return getattr(policy, "effect_guard", None) is not None
+
+
+class _NoEffectGuard:
+    """A policy resolver whose policy for a call must set no ``effect_guard``.
+
+    The call path asks the resolver at its policy check (step 2); a policy with an effect
+    guard raises here, so ``@Airlock`` refuses the call (``policy_resolver_error``) before
+    step 6.5 could store anything under its call id. Asked with no context (the engine
+    reloading a policy file, or a digest), it answers as the resolver does. ``config`` is the resolver's, so a policy file's ``[airlock]`` table is
+    still followed.
+    """
+
+    def __init__(self, resolver: Callable[..., SecurityPolicy | None]) -> None:
+        self._resolver = resolver
+
+    @property
+    def config(self) -> Any:
+        return getattr(self._resolver, "config", None)
+
+    def __call__(self, context: Any = None) -> SecurityPolicy | None:
+        policy = self._resolver(context)
+        if context is not None and _has_effect_guard(policy):
+            seen = _EFFECT_GUARD_SEEN.get()
+            if seen is not None:
+                seen.append("effect_guard")
+            raise AirlockError(_EFFECT_GUARD)
+        return policy
 
 
 class AirlockPolicyBackend:
@@ -192,12 +301,14 @@ class AirlockPolicyBackend:
         if not isinstance(contracts, Mapping):
             raise AirlockError("contracts must map each tool's name to its contract")
         self._name = name
-        self._schemas: Mapping[str, dict[str, Any]] = {
-            tool: _contract_schema(tool, contract, strict_contracts)
-            for tool, contract in contracts.items()
-        }
+        if isinstance(policy, SecurityPolicy):
+            if _has_effect_guard(policy):
+                raise AirlockError(f"{_EFFECT_GUARD}: build the backend on a policy without one")
+            source: PolicySource = policy
+        else:
+            source = _NoEffectGuard(policy)
         self._gate = ToolCallGate(
-            policy,
+            source,
             host="agt",
             config=config,
             agent_id=agent_id,
@@ -205,6 +316,26 @@ class AirlockPolicyBackend:
             strict_contracts=strict_contracts,
             defer_to_host=False,
         )
+        self._schemas: Mapping[str, dict[str, Any]] = {
+            tool: self._built(tool, contract, strict_contracts)
+            for tool, contract in contracts.items()
+        }
+
+    def _built(self, tool: Any, contract: Any, strict: bool) -> dict[str, Any]:
+        """``contract`` read, then built as the engine builds it for a call: the validator
+        its check runs. So a contract the check cannot build (a ``pattern`` that Pydantic's
+        regex engine, which has no lookaround, cannot compile) is refused here, not found
+        at the tool's first call.
+
+        Raises:
+            AirlockError: The name or the contract cannot be used.
+        """
+        schema = _contract_schema(tool, contract, strict)
+        try:
+            self._gate.engine._tool(tool, schema)
+        except Exception as exc:  # noqa: BLE001 - Pydantic's SchemaError, among others
+            raise _unbuilt(tool, exc) from exc
+        return schema
 
     @property
     def name(self) -> str:
@@ -269,8 +400,8 @@ class AirlockPolicyBackend:
         if len(present) == 2 and not _same_arguments(present[0], present[1]):
             return self._refuse(
                 tool,
-                f"the context carries two different argument sets for '{tool}' "
-                "(tool_args and arguments)",
+                f"the context carries two argument sets for '{tool}' (tool_args and "
+                "arguments) that are not the same JSON value",
                 "agt_context_unreadable",
             )
         arguments = present[0]
@@ -283,10 +414,25 @@ class AirlockPolicyBackend:
                 block_reason="policy_violation",
                 hint="The operator must give the backend this tool's contract",
             )
-        verdict = self._gate.check(tool, schema, arguments)
+        seen: list[str] = []
+        token = _EFFECT_GUARD_SEEN.set(seen)
+        try:
+            verdict = self._gate.check(tool, schema, arguments)
+        finally:
+            _EFFECT_GUARD_SEEN.reset(token)
+        if seen:
+            # The engine refused the call at its policy (``policy_resolver_error``, audited);
+            # this record says why.
+            return self._refuse(
+                tool,
+                _EFFECT_GUARD,
+                "agt_effect_guard",
+                hint="The operator must resolve this tool's calls to a policy without an "
+                "effect_guard",
+            )
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; denied all the same.
-            logger.info("agt_call_refused", tool=tool, decision=verdict.decision)
+            _log("info", "agt_call_refused", tool=tool, decision=verdict.decision)
             if verdict.decision != "deny" or verdict.rule_id == "door_not_admitted":
                 # Refusals the engine saw are audited; these two never reached a gate's log.
                 self._gate.record(
@@ -328,7 +474,8 @@ class AirlockPolicyBackend:
         hint: str = "The operator can find the error in Airlock's log",
         retryable: bool = False,
     ) -> tuple[bool, str, Verdict]:
-        """A refusal the engine never audited: recorded, then rendered for the toolkit."""
+        """A refusal the engine never audited, or never said why: recorded, then rendered
+        for the toolkit."""
         verdict = Verdict(
             request_id="agt",
             decision="deny",
@@ -340,7 +487,7 @@ class AirlockPolicyBackend:
             retryable=retryable,
             input_digest="",
         )
-        logger.info("agt_call_refused", tool=tool, rule=rule_id)
+        _log("info", "agt_call_refused", tool=tool, rule=rule_id)
         self._gate.record(
             tool,
             blocked=True,
@@ -353,11 +500,15 @@ class AirlockPolicyBackend:
 
     def _audit_failure(self, context: Any, exc: Exception) -> None:
         """The log line and audit record of a check that raised. Never raises."""
-        with contextlib.suppress(Exception):
-            logger.error("agt_backend_failed", error_type=type(exc).__name__)
+        _log("error", "agt_backend_failed", error_type=type(exc).__name__)
+        named: str | None = None
         try:
             tool = context.get("tool_name") if isinstance(context, Mapping) else None
-            named = tool if isinstance(tool, str) and 0 < len(tool) <= _MAX_TOOL_NAME else None
+            if isinstance(tool, str) and 0 < len(tool) <= _MAX_TOOL_NAME:
+                named = str(tool)
+        except Exception:  # noqa: BLE001 - a context that cannot be read is recorded unnamed
+            named = None
+        try:
             self._gate.record(
                 named or _UNNAMED,
                 blocked=True,
@@ -367,8 +518,7 @@ class AirlockPolicyBackend:
                 session_id=None,
             )
         except Exception:  # noqa: BLE001 - the deny stands without its record
-            with contextlib.suppress(Exception):
-                logger.error("agt_backend_unaudited", error_type=type(exc).__name__)
+            _log("error", "agt_backend_unaudited", error_type=type(exc).__name__)
 
 
 def _elapsed(started: float) -> float:
@@ -376,11 +526,12 @@ def _elapsed(started: float) -> float:
 
 
 def _same_arguments(first: Any, second: Any) -> bool:
-    """Whether two argument sets are the same value of the same types, all the way down.
+    """Whether two argument sets are the same JSON value of the same types, all the way down.
 
     Python's ``==`` reads ``1``, ``1.0`` and ``True`` (and the keys ``1`` and ``True``) as
-    equal, so a context could carry one set the backend checks and another the host runs.
-    A key that is not a string, a NaN and two different types are never the same.
+    equal, and ``0.0`` and ``-0.0`` too, so a context could carry one set the backend checks
+    and another the host runs. A key that is not a string, a NaN, two different types and
+    any leaf JSON has no form for (a set, bytes) are never the same.
     """
     if type(first) is not type(second):
         return False
@@ -395,6 +546,9 @@ def _same_arguments(first: Any, second: Any) -> bool:
         return len(first) == len(second) and all(
             _same_arguments(a, b) for a, b in zip(first, second, strict=True)
         )
-    if isinstance(first, float) and (first != first or second != second):
-        return False
-    return bool(first == second)
+    if isinstance(first, float):
+        # hex() tells -0.0 from 0.0; a NaN is never the same as anything.
+        return first == first and second == second and first.hex() == second.hex()
+    if first is None or isinstance(first, str | int):
+        return bool(first == second)
+    return False

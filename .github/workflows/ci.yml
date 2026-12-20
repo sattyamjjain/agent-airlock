@@ -321,8 +321,9 @@ jobs:
             tests: tests/integrations/real_sdk/test_semantic_kernel.py
           - sdk: agt
             # 1.4.0: AirlockPolicyBackend through the Agent Governance Toolkit's own
-            # PolicyEvaluator (add_backend) and one of its framework kernels.
+            # PolicyEvaluator (add_backend) and its LangGraph kernel, which needs langgraph.
             extras: ".[dev,agt]"
+            packages: langgraph
             tests: tests/integrations/real_sdk/test_agt.py
           - sdk: langchain
             # 0.18.3: create_agent with ToolSearchMiddleware (new in langchain 1.6.0), and the

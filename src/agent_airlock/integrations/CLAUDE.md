@@ -80,23 +80,34 @@ vaccination in `../vaccine.py`; neither imports from here.
   returns changed arguments as `modified_arguments` (so a call the checks would strip bare
   is refused), and raises `GuardrailRaisedException` to refuse. It imports without LiteLLM
   and refuses to be built without it.
-- **`agt` (1.4.0) is a policy backend, not an adapter.** `AirlockPolicyBackend` implements
-  the Agent Governance Toolkit's `ExternalPolicyBackend` protocol (`name`,
+- **`agt` (1.4.0) is a policy backend, not an adapter.** `AirlockPolicyBackend` implements the
+  Agent Governance Toolkit's `ExternalPolicyBackend` protocol (`name`,
   `evaluate(context) -> BackendDecision`) for `PolicyEvaluator.add_backend()`
-  (`agent_os.policies`) and decides each evaluation through `ToolCallGate` (`defer_to_host=False`)
-  against each tool's input JSON Schema (checked by `ToolContract.from_json_schema` when
-  built). A typed function or class is refused as a contract: a schema made from one drops
-  validators, format types (`SafePath`, `HttpUrl`), roles and `@requires`, and a class
-  becomes all-`Any` (both 1.4.0 reviews). It reads `tool_name`, `tool_args` or `arguments`
-  (both present must be the same value of the same types, `_same_arguments`: Python's `==`
-  equates `1` and `True`) and `action_type` (absent or `tool_call`); never the context's `agent_id`. Every
-  refusal the engine did not audit is recorded through `ToolCallGate.record` (rules
-  `agt_*`, and the engine's unaudited `door_not_admitted`); an exception is a deny through
-  `allowed=False` alone, `error` left empty (before toolkit #2992 an errored backend was skipped),
-  and a call the gates would change is denied, since the evaluator drops `raw_result`. The
-  toolkit's evaluator asks a backend only when no YAML rule matches and asks only the first
-  one (5.0.0 source); no toolkit framework kernel hands it a tool call's arguments on its
-  own (CrewAI asks at kickoff with no tool name); the real-SDK test pins each.
+  (`agent_os.policies`) and decides each evaluation through `ToolCallGate`
+  (`defer_to_host=False`) against each tool's input JSON Schema, built at construction as
+  the engine builds it (`engine._tool`), so a contract the check cannot build (an
+  uncompilable `pattern`) raises then, as does a key that is not a string anywhere in it.
+  A function, a class or any other non-mapping is refused as a contract, the error naming
+  it: a schema made from one drops validators, format types (`SafePath`, `HttpUrl`), roles
+  and `@requires`, and a class becomes all-`Any` (both 1.4.0 reviews). A policy with an
+  `effect_guard` is refused at build; a resolver is wrapped (`_NoEffectGuard`) so a call
+  whose policy has one is refused at step 2 (`policy_resolver_error`, then the backend's
+  `agt_effect_guard`) before step 6.5 could store the engine's stand-in under its call id.
+  It reads `tool_name`, `tool_args` or `arguments` (both present must be the same JSON
+  value, `_same_arguments`: Python's `==` equates `1` and `True`, and `0.0` and `-0.0`)
+  and `action_type` (absent or `tool_call`); never the context's `agent_id`. Every refusal
+  the engine did not audit is recorded through `ToolCallGate.record` (rules `agt_*`, and
+  `door_not_admitted`, a honeypot's answer), its log line unable to raise and its tool name
+  read apart from the record; an exception is a deny through `allowed=False` alone, `error`
+  left empty (before toolkit #2992 an errored backend was skipped), and a call the gates
+  would change is denied, since the evaluator drops `raw_result` (the engine's not-blocked
+  "checked, not run" record stays before the refusal). The toolkit's evaluator asks a
+  backend only when no YAML rule matches and asks only the first one (5.0.0 source); a
+  kernel's `pre_execute` and `LangGraphKernel.before_tool_call` hand it a tool call's
+  arguments when the host calls them, while the toolkit's own integrations do not (a
+  wrapped graph asks per node, CrewAI's crew at kickoff with no tool name, the Agent
+  Framework middleware per run with no tool name, OpenAI Agents' run hook with `{}`). The
+  real-SDK test pins each; its CI entry installs `langgraph`.
   `BackendDecision` is imported when the backend is built (`AgtMissingError`, `[agt]`); the
   toolkit is in `_NOT_FRAMEWORK_ADAPTERS`, not the README count, and not in
   `_FRAMEWORK_DISTRIBUTIONS`.

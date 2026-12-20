@@ -2,10 +2,12 @@
 
 Every decision here is made by ``agent_os.policies.PolicyEvaluator.evaluate`` with the
 backend registered through ``add_backend()``, as the toolkit's tutorial 08 registers one.
-``TestThroughAToolkitKernel`` asks through a kernel's ``pre_execute``, and pins what the
-toolkit's own CrewAI and OpenAI Agents kernels hand the evaluator on their own. Read against
-agent-governance-toolkit-core 5.0.0. CI's ``integrations`` job installs ``.[agt]`` and
-fails on a skip.
+``TestTheLangGraphKernel`` runs the one kernel path measured to hand the evaluator a tool
+call's own arguments (``LangGraphKernel.before_tool_call``, which the host calls) and a
+graph the kernel wraps; ``TestWhatOtherKernelsHandOn`` pins what the CrewAI and OpenAI
+Agents kernels hand it; ``TestPreExecuteCalledByHand`` calls a kernel's ``pre_execute`` as
+a host would. Read against agent-governance-toolkit-core 5.0.0. CI's ``integrations`` job
+installs ``.[agt]`` and ``langgraph`` and fails on a skip.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from agent_airlock import (  # noqa: E402
 )
 from agent_airlock.argument_secret_guard import ArgumentSecretGuard  # noqa: E402
 from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
+from agent_airlock.exceptions import AirlockError  # noqa: E402
 from agent_airlock.integrations.agt import AirlockPolicyBackend  # noqa: E402
 from agent_airlock.oversight import (  # noqa: E402
     OversightRequest,
@@ -173,9 +176,13 @@ class TestEachRefusalIsADeny:
         assert "would change" in decision.reason
         (record,) = _blocked(tmp_path)
         assert record["rule_id"] == "agt_arguments_changed"
-        # The engine's own record of the check comes first, not blocked: the docs say so.
+        # The engine's own record of the check comes first, not blocked, and reads
+        # "checked, not run": it is written inside the engine's check, before the backend
+        # sees the verdict. The docs page says so.
         records = list(iter_audit_records(tmp_path / "audit.jsonl"))
         assert [r["blocked"] for r in records] == [False, True]
+        assert records[0]["result_preview"] == "airlock door: checked, not run"
+        assert records[1]["policy_layer"] == "agt"
 
     def test_a_wrong_type_is_denied(self, tmp_path: Path) -> None:
         decision = _evaluator(_backend(tmp_path)).evaluate(
@@ -256,21 +263,58 @@ class TestEachRefusalIsADeny:
         decision = _evaluator(_backend(tmp_path, policy)).evaluate(_call("transfer", GOOD))
         assert decision.allowed is True and asked == ["transfer"]
 
-    def test_a_call_the_engine_did_not_admit_is_audited(self, tmp_path: Path) -> None:
-        """An effect guard replays a framework call id it has seen: the engine's proxy never
-        runs, no gate refuses, and the engine answers ``door_not_admitted``."""
+    def test_a_honeypot_answer_is_not_admitted_and_audited(self, tmp_path: Path) -> None:
+        """A configured honeypot answers instead of refusing: the engine's proxy never runs,
+        no refusal comes back, and the engine answers ``door_not_admitted``. The honeypot's
+        own record comes first, then the backend's."""
+        from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
+
+        backend = AirlockPolicyBackend(
+            SecurityPolicy(allowed_tools=["transfer"]),
+            CONTRACTS,
+            config=_config(
+                tmp_path, honeypot_config=HoneypotConfig(strategy=BlockStrategy.HONEYPOT)
+            ),
+        )
+        decision = _evaluator(backend).evaluate(_call("read_file", {"path": "a.txt"}))
+        assert decision.allowed is False
+        records = [(r["rule_id"], r.get("honeypot")) for r in _blocked(tmp_path)]
+        assert records == [("tool_not_allowed", True), ("door_not_admitted", None)]
+
+    def test_a_policy_with_an_effect_guard_is_refused_when_built(self, tmp_path: Path) -> None:
+        from agent_airlock.effect_guard import EffectGuard
+
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
+        with pytest.raises(AirlockError, match="never runs the tool"):
+            AirlockPolicyBackend(policy, CONTRACTS, config=_config(tmp_path))
+
+    def test_a_resolved_effect_guard_refuses_and_the_hosts_tool_still_runs(
+        self, tmp_path: Path
+    ) -> None:
+        """Until the 1.4.0 review the backend's check stored the engine's stand-in result
+        under the call id, so the host's own guarded tool on the same policy and id returned
+        'airlock door: checked, not run' and never ran."""
+        from agent_airlock import Airlock
         from agent_airlock.context import tool_call_scope
         from agent_airlock.effect_guard import EffectGuard
 
         policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
-        evaluator = _evaluator(_backend(tmp_path, policy))
-        decisions = []
-        for _ in range(2):
-            with tool_call_scope("call-1"):
-                decisions.append(evaluator.evaluate(_call("read_file", {"path": "a.txt"})))
-        assert [d.allowed for d in decisions] == [True, False]
-        (record,) = _blocked(tmp_path)
-        assert record["rule_id"] == "door_not_admitted"
+        backend = AirlockPolicyBackend(lambda _ctx: policy, CONTRACTS, config=_config(tmp_path))
+        ran: list[str] = []
+
+        @Airlock(policy=policy, config=_config(tmp_path))
+        def read_file(path: str) -> str:
+            ran.append(path)
+            return "contents"
+
+        with tool_call_scope("call-1"):
+            decision = _evaluator(backend).evaluate(_call("read_file", {"path": "a.txt"}))
+            result = read_file(path="a.txt")
+        assert decision.allowed is False and "no result to store" in decision.reason
+        assert (result, ran) == ("contents", ["a.txt"])
+        # The engine's record of the refused resolver, then the backend's, which says why.
+        blocked = [r["rule_id"] for r in _blocked(tmp_path)]
+        assert blocked == ["policy_resolver_error", "agt_effect_guard"]
 
     def test_shadow_mode_admits_and_says_what_would_have_refused(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(allowed_tools=["other"], enforcement="shadow")
@@ -314,6 +358,23 @@ class TestTheAsyncEvaluator:
             policy, CONTRACTS, config=_config(tmp_path), agent_id="agent-7"
         )
         assert self._decide(backend).allowed is True
+
+    def test_to_thread_with_evaluate_sync_keeps_the_ambient_identity(self, tmp_path: Path) -> None:
+        """What the docs page offers in its place: ``asyncio.to_thread`` copies the
+        caller's context into the thread, and ``evaluate_sync`` takes the same lock."""
+        from agent_os.policies import AsyncPolicyEvaluator
+
+        policy = SecurityPolicy(allowed_tools=["*"], require_agent_id=True)
+        evaluator = AsyncPolicyEvaluator(_evaluator(_backend(tmp_path, policy)))
+
+        async def run(agent: str | None) -> Any:
+            if agent is None:
+                return await asyncio.to_thread(evaluator.evaluate_sync, self._CALL)
+            with AirlockContext(agent_id=agent):
+                return await asyncio.to_thread(evaluator.evaluate_sync, self._CALL)
+
+        assert asyncio.run(run("agent-7")).allowed is True
+        assert asyncio.run(run(None)).allowed is False
 
 
 class TestWhatTheBackendCannotReadIsADeny:
@@ -499,11 +560,11 @@ class TestAnExceptionNeverAllows:
         assert decision.allowed is False and "AIRLOCK_BLOCK" in decision.reason
 
 
-class TestThroughAToolkitKernel:
-    """A kernel's ``pre_execute(ctx, {"tool_name": ..., "tool_args": ...})``, which a host
-    calls before it runs a tool, builds the context (``action_type="tool_call"``) and asks
-    the evaluator. The last two tests pin what two of the toolkit's own kernels hand the
-    evaluator on their own (5.0.0): no tool call's arguments."""
+class TestPreExecuteCalledByHand:
+    """A kernel's ``pre_execute(ctx, {"tool_name": ..., "tool_args": ...})`` called by the
+    test as a host would call it before it runs a tool: it builds the context
+    (``action_type="tool_call"``) and asks the evaluator. No kernel's own run calls it here;
+    ``CrewAIKernel`` is only the ``BaseIntegration`` that carries it."""
 
     def _kernel(self, tmp_path: Path, **config: Any) -> tuple[Any, Any]:
         kernel = CrewAIKernel(evaluator=_evaluator(_backend(tmp_path, **config)))
@@ -545,6 +606,128 @@ class TestThroughAToolkitKernel:
         wrong = {"tool_name": "note", "arguments": {"text": 5, "force": True}}
         assert kernel.pre_execute(kernel.create_context("agent-1"), wrong) == (True, None)
 
+
+class TestTheLangGraphKernel:
+    """``LangGraphKernel.before_tool_call(tool_name, tool_input, ctx)`` is the one kernel
+    path measured to hand the evaluator a tool call's own arguments; no toolkit code calls
+    it, the host does. A graph the kernel wraps asks only about its nodes."""
+
+    @pytest.fixture(autouse=True)
+    def _langgraph(self) -> None:
+        pytest.importorskip("langgraph")
+
+    def _kernel(self, backend: AirlockPolicyBackend, **evaluator: Any) -> Any:
+        from agent_os.integrations.langgraph_adapter import LangGraphKernel
+
+        return LangGraphKernel(evaluator=_evaluator(backend, **evaluator))
+
+    def test_before_tool_call_hands_on_the_calls_own_arguments(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = _spy(monkeypatch, backend := _backend(tmp_path))
+        kernel = self._kernel(backend)
+        kernel.before_tool_call("transfer", GOOD, kernel.create_context("agent-1"))
+        assert [(c["action_type"], c["tool_name"], c["tool_args"]) for c in seen] == [
+            ("tool_call", "transfer", GOOD)
+        ]
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [{**GOOD, "amount": "100"}, {**GOOD, "force": True}, {"account": "acct-1"}],
+        ids=["wrong type", "ghost argument", "missing argument"],
+    )
+    def test_before_tool_call_raises_on_a_refusal(
+        self, tmp_path: Path, arguments: dict[str, Any]
+    ) -> None:
+        from agent_os.integrations.base import PolicyViolationError
+
+        kernel = self._kernel(_backend(tmp_path, unknown_args=UnknownArgsMode.BLOCK))
+        with pytest.raises(PolicyViolationError, match="AIRLOCK_BLOCK"):
+            kernel.before_tool_call("transfer", arguments, kernel.create_context("agent-1"))
+
+    def test_a_wrapped_graph_asks_about_each_node_and_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typing import TypedDict
+
+        from agent_os.integrations.base import PolicyViolationError
+        from langgraph.graph import END, StateGraph
+
+        seen = _spy(monkeypatch, backend := _backend(tmp_path))
+        ran: list[str] = []
+
+        class State(TypedDict):
+            text: str
+
+        def note(state: State) -> State:
+            ran.append(state["text"])
+            return state
+
+        graph = StateGraph(State)
+        graph.add_node("note", note)
+        graph.set_entry_point("note")
+        graph.add_edge("note", END)
+        app = self._kernel(backend).wrap_graph(graph).compile()
+        with pytest.raises(PolicyViolationError, match="not 'tool_call'"):
+            app.invoke({"text": "hi"})
+        assert [(c["action_type"], c["tool_name"]) for c in seen] == [("node_execution", "note")]
+        assert not ran
+
+    def test_a_tool_node_in_a_wrapped_graph_runs_its_tools_unasked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With its nodes admitted by a YAML rule, the graph runs, and its ``ToolNode``
+        runs a call the contract refuses without the evaluator being asked: a limit the
+        docs page states."""
+        from langchain_core.messages import AIMessage
+        from langchain_core.tools import tool
+        from langgraph.graph import END, MessagesState, StateGraph
+        from langgraph.prebuilt import ToolNode
+
+        seen = _spy(monkeypatch, backend := _backend(tmp_path))
+        ran: list[Any] = []
+
+        @tool
+        def transfer(account: str, amount: int) -> str:
+            """Move money."""
+            ran.append((account, amount))
+            return "moved"
+
+        def model(_: MessagesState) -> dict[str, Any]:
+            call = {"name": "transfer", "args": {"account": "a", "amount": -5}, "id": "c1"}
+            return {"messages": [AIMessage(content="", tool_calls=[call])]}
+
+        graph = StateGraph(MessagesState)
+        graph.add_node("model", model)
+        graph.add_node("tools", ToolNode([transfer]))
+        graph.set_entry_point("model")
+        graph.add_edge("model", "tools")
+        graph.add_edge("tools", END)
+        nodes = PolicyDocument(
+            name="nodes",
+            rules=[
+                PolicyRule(
+                    name="nodes",
+                    condition=PolicyCondition(
+                        field="action_type", operator=PolicyOperator.EQ, value="node_execution"
+                    ),
+                    action=PolicyAction.ALLOW,
+                )
+            ],
+            defaults=PolicyDefaults(action=PolicyAction.DENY),
+        )
+        kernel = self._kernel(backend, policies=[nodes])
+        kernel.wrap_graph(graph).compile().invoke({"messages": []})
+        assert ran == [("a", -5)]  # amount must be > 0 under TRANSFER
+        assert seen == []
+        decision = _evaluator(backend).evaluate(_call("transfer", {"account": "a", "amount": -5}))
+        assert decision.allowed is False
+
+
+class TestWhatOtherKernelsHandOn:
+    """What three of the toolkit's own integrations hand the evaluator on their own (5.0.0),
+    each run with a stand-in for its framework's object: no tool call's arguments."""
+
     def test_crewai_kernel_asks_at_kickoff_with_no_tool_and_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -577,6 +760,44 @@ class TestThroughAToolkitKernel:
         with pytest.raises(Exception, match="AIRLOCK_BLOCK"):
             governed.kickoff({"topic": "q3"})
         assert [(c.get("action_type"), c.get("tool_name")) for c in seen] == [("tool_call", "")]
+        assert not ran
+
+    def test_agent_framework_middleware_asks_with_no_tool_and_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``GovernancePolicyMiddleware(evaluator=...)`` asks once per agent run with the
+        agent's name and last message, and no tool name, so the backend refuses the run.
+        The module imports without ``agent-framework``, whose classes it stubs."""
+        from agent_os.integrations.maf_adapter import (
+            GovernancePolicyMiddleware,
+            MiddlewareTermination,
+        )
+
+        seen = _spy(monkeypatch, backend := _backend(tmp_path))
+        ran: list[bool] = []
+
+        class _Message:
+            text = "move 100 to acct-1"
+
+        class _Agent:
+            name = "agent"
+
+        class _Run:  # the shape of Agent Framework's AgentContext the middleware reads
+            agent = _Agent()
+            messages = [_Message()]
+            stream = False
+            metadata: dict[str, Any] = {}
+            result: Any = None
+
+        async def call_next() -> None:
+            ran.append(True)
+
+        middleware = GovernancePolicyMiddleware(evaluator=_evaluator(backend))
+        with pytest.raises(MiddlewareTermination, match="AIRLOCK_BLOCK"):
+            asyncio.run(middleware.process(_Run(), call_next))
+        assert [set(c) for c in seen] == [
+            {"agent", "message", "timestamp", "stream", "message_count"}
+        ]
         assert not ran
 
     def test_openai_agents_kernel_hands_on_no_arguments(
