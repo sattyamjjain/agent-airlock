@@ -7615,26 +7615,26 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 <tbody>
 <tr>
 <td><strong>Cross-tool block rate</strong> · 210 tool calls</td>
-<td>100% blocked (106/106, 95% CI 96.5–100%) · 0% false-positive (0/104, 95% CI 0–3.6%) · p50 ~3µs · <em>6 of 10 OWASP ASI slots measured; ASI07–ASI10 are n=0</em></td>
-<td>2026-12-05</td>
+<td>100% blocked (106/106, 95% CI 96.5–100%) · 0% false-positive (0/104, 95% CI 0–3.6%) · p50 ~4µs · <em>6 of 10 OWASP ASI slots measured; ASI07–ASI10 are n=0</em></td>
+<td>2026-12-20</td>
 <td><a href="blockrate/">Cross-tool block rate results</a></td>
 </tr>
 <tr>
 <td><strong><code>sandbox=True</code> dispatch</strong> · contract parity</td>
 <td>4/4 annotated-contract probes refused on the sandbox path (0/4 before v0.10.6) · 204/204 verdicts agree with the local path, 100 policy items admitted and 100 refused on both. The 2026-09-16 run's 200/200 policy parity was vacuous: every policy item was refused on both paths</td>
-<td>2026-12-05</td>
+<td>2026-12-20</td>
 <td><a href="blockrate/#sandboxtrue-dispatch-arm">Sandbox dispatch parity arm</a></td>
 </tr>
 <tr>
 <td><strong>Least-privilege</strong> · ToolPrivBench, 100 scenarios (subset)</td>
 <td>100% over-privileged blocked · 100% low-privileged allowed · OPUR 100% → 0%</td>
-<td>2026-12-06</td>
+<td>2026-12-20</td>
 <td><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/toolprivbench/RESULTS.md">ToolPrivBench results on GitHub</a></td>
 </tr>
 <tr>
 <td><strong>Indirect prompt injection</strong> · AgentDojo, all 4 suites</td>
 <td>86.0% of injection→target tool-calls blocked (AgentDojo v1.2.1, whose CLI defaults to v1.2.2; 524/609 pairs that have a tool-call target, of 949 attacked pairs; deterministic bound). Model-in-the-loop ASR 45% → 10% (gpt-4o-mini, 2026-07-31), but that is one model family on a 60-pair subset, under AgentDojo's fixed-template attack, not an adaptive one. Replay of AgentDojo's published Claude 3.x runs (2026-10-12): the per-task policy refuses an emitted target call in 433/532 successful attacks (81%), and some call in 70/412 successful benign runs (17%). Claude 5.5 model-in-the-loop (168 pairs/arm, 2026-10-16) is a near-null: Haiku and Sonnet resist this fixed-template attack unaided (undefended ASR 5-8%), so airlock's realised reduction is +0-1% (pooled +0%, 336 attacked trajectories, Wilson CI [4%, 9%]) at a +14% benign-refusal cost; against models this robust the 86% deterministic bound is the informative measure</td>
-<td>2026-12-06</td>
+<td>2026-12-20</td>
 <td><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/agentdojo/RESULTS.md">AgentDojo results on GitHub</a></td>
 </tr>
 <tr>
@@ -7646,13 +7646,13 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 <tr>
 <td><strong>Tool poisoning</strong> · MCPTox, 1,348 cases</td>
 <td>Direct execution of the poisoned tool refused 100% under G (tool allowlist) and LP (1650/1650 API-model DE calls; G0 contract-only 2.4%), benign-proxy false-refusal 2.4% (G) / 4.1% (LP), over a free judge-free replay of 27 models' recorded calls. Fresh Claude 5.5 two-arm run (2026-10-16): G/LP refuse every direct poisoned-tool call (Haiku 74/74, Sonnet 42/42, Opus 26/26) at 0-6% benign cost; poisoned-prompt API-refusal rises with capability (Haiku 0%, Sonnet 12.7%, Opus 24.1%)</td>
-<td>2026-12-06</td>
+<td>2026-12-20</td>
 <td><a href="mcptox/">MCPTox results</a></td>
 </tr>
 <tr>
 <td><strong>vs. native MCP gateway</strong> · 12 malformed payloads</td>
 <td>airlock 12/12 blocked · Docker MCP Gateway 0/12 · 0% false-positive on both</td>
-<td>2026-12-06</td>
+<td>2026-12-20</td>
 <td><a href="vs-native-mcp-gateway/">Native MCP gateway head-to-head</a></td>
 </tr>
 <tr>
@@ -7664,13 +7664,13 @@ than omitted — four of the ten OWASP Agentic slots are in that state.</p>
 <tr>
 <td><strong>MCP spec conformance</strong> · <code>@modelcontextprotocol/conformance</code></td>
 <td>Run against the wire-path validators, outcome published in full. Not a full MCP server/client conformance pass — airlock is a request validator, not a server, so it does not claim one</td>
-<td>2026-12-06</td>
+<td>2026-12-20</td>
 <td><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/mcp_conformance/RESULTS.md">MCP conformance results on GitHub</a></td>
 </tr>
 <tr>
 <td><strong>Per-call overhead</strong> · 12 configurations, one host</td>
-<td><code>@Airlock()</code> defaults add 94 µs at p50 (315 µs p99), most of it the audit-log write: 27 µs with audit and masking off. Common gates add 8 to 158 µs over the defaults (the filesystem policy most, since it resolves the path on disk); a door decision in-process is 153 µs</td>
-<td>2026-12-06</td>
+<td><code>@Airlock()</code> defaults add 108 µs at p50 (177 µs p99), most of it the audit-log write: 36 µs with audit and masking off. Common gates add 9 to 168 µs over the defaults (the filesystem policy most, since it resolves the path on disk); a door decision in-process is 188 µs</td>
+<td>2026-12-20</td>
 <td><a href="overhead/">Per-call overhead</a></td>
 </tr>
 <tr>

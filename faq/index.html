@@ -7773,9 +7773,9 @@ has to pass the policy, the path, network and shell checks, and the secret scree
 <a href="../security/limits/">Limits</a> lists what it does not cover.</p>
 <h2 id="how-much-does-it-slow-a-call-down">How much does it slow a call down?<a class="headerlink" href="#how-much-does-it-slow-a-call-down" title="Permanent link">&para;</a></h2>
 <p>The checks are in-process and mostly string and set operations; each guard you turn on
-adds its own cost. On one arm64 Mac, <code>@Airlock()</code> under its defaults added 94 µs to a call
-at the median, most of it the audit-log write (27 µs with the audit log and masking off),
-and common gates added 8 to 158 µs more (<a href="../benchmarks/overhead/">per-call overhead</a>).
+adds its own cost. On one arm64 Mac, <code>@Airlock()</code> under its defaults added 108 µs to a call
+at the median, most of it the audit-log write (36 µs with the audit log and masking off),
+and common gates added 9 to 168 µs more (<a href="../benchmarks/overhead/">per-call overhead</a>).
 For coding agents, a hook through <code>airlock serve</code> took 39 ms at the median, most of it
 starting the hook process (<a href="../doors/hooks/#latency">hooks</a>).</p>
 <h2 id="which-python-versions">Which Python versions?<a class="headerlink" href="#which-python-versions" title="Permanent link">&para;</a></h2>

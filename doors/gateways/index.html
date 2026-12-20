@@ -7656,7 +7656,7 @@ the same at v0.44.3):</p>
 <code>Content-Type</code>, carries no token, and treats an error status with an empty body as allow.
 A <code>before</code> interceptor fails every call on the gateway's <code>--transport streaming</code>
 (docker/mcp-gateway issue #358); <code>stdio</code> and <code>sse</code> work.</p>
-<p>Measured on 2026-12-06 against the gateway alone, the same corpus went from 0 of 12
+<p>Measured on 2026-12-20 (as on 2026-12-06) against the gateway alone, the same corpus went from 0 of 12
 malformed calls blocked to 11 of 12 with Airlock as the interceptor:
 <a href="../../benchmarks/vs-native-mcp-gateway/">the head-to-head</a> and
 <code>benchmarks/vs_gateway/RESULTS.md</code> say what passed and why.</p>
