@@ -191,9 +191,9 @@ VOLUME_BY_INODE = "/.vol/*"
 
 def _byte_form(text: str) -> str | None:
     """``text`` as the file system reads the bytes it stands for (1.3.7), or None when that
-    is ``text`` itself. ``os.fsencode`` turns each escaped byte (``\udcc5\udcbf``) back
+    is ``text`` itself. ``os.fsencode`` turns each escaped byte (``\\udcc5\\udcbf``) back
     into the byte it was, and those bytes may be the UTF-8 of a character a case-folding
-    file system folds (``ſ`` is ``s``, the Kelvin sign is ``k``), so ``.\udcc5\udcbfsh``
+    file system folds (``ſ`` is ``s``, the Kelvin sign is ``k``), so ``.\\udcc5\\udcbfsh``
     opens ``.ssh`` there. Read here as UTF-8 again, whatever the platform."""
     if _ESCAPED_BYTE.search(text) is None:
         return None

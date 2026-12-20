@@ -2827,7 +2827,7 @@ def _holds_nul(command: object) -> bool:
 def _byte_forms(path: str) -> tuple[str, ...]:
     """(1.3.7) ``path`` as the bytes it stands for (``filesystem._byte_form``), as written
     and as Windows opens it, or nothing when that is ``path`` itself: ``argv`` reaches the
-    program as those bytes, and ``.\udcc5\udcbfsh`` is ``.ſsh`` there, which a
+    program as those bytes, and ``.\\udcc5\\udcbfsh`` is ``.ſsh`` there, which a
     case-folding file system opens as ``.ssh``. Also each, and ``path``, as NTFS compares
     names (``filesystem._upcase_fold``) when it holds a dotless ``ı``: NTFS opens ``.gıt``
     as ``.git``."""
