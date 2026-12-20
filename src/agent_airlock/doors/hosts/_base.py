@@ -319,11 +319,19 @@ class _Anchoring:
         self, text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
         legacy: bool, sent: str,
     ) -> None:  # fmt: skip
-        """Read one string, ``sent`` being what the engine gets in its place."""
-        reading = _path_reading(
-            text, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
-            legacy=legacy,
-        )  # fmt: skip
+        """Read one string, ``sent`` being what the engine gets in its place.
+
+        Raises:
+            _Unanchorable: A string the door cannot read as a path (``file://[x``, which
+                no URL parser reads).
+        """
+        try:
+            reading = _path_reading(
+                text, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
+                legacy=legacy,
+            )  # fmt: skip
+        except ValueError:
+            raise _Unanchorable("door_path_unreadable") from None
         if not reading:
             return
         self._literal_too(reading, text, role, sent)
@@ -524,9 +532,25 @@ def _door_read_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
     )
 
 
+def _unreadable_refusal(call: HookCall) -> Verdict:
+    return Verdict(
+        request_id=call.tool_call_id or "unreadable-path",
+        decision="deny",
+        reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a file: URI that cannot be read as "
+        "a path, so the call is refused",
+        fix_hints=["Call the tool with a plain absolute path."],
+        block_reason="path_violation",
+        rule_id="door_path_unreadable",
+        policy_layer="contract",
+        retryable=True,
+        input_digest="-",
+    )
+
+
 _ANCHOR_REFUSALS = {
     "door_relative_path": _relative_refusal,
     "door_relative_uri": _uri_refusal,
+    "door_path_unreadable": _unreadable_refusal,
 }
 
 

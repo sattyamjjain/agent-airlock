@@ -1088,3 +1088,67 @@ class TestAPathIsReadTrimmedAtBothEnds:
 
         expected = {chr(c) for c in range(0x110000) if chr(c).isspace()} | {"\ufeff"}
         assert set(_base._TRIM) == expected
+
+
+def _unparsable_door(tmp_path: Path, ssrf: bool) -> tuple[DecisionEngine, Path]:
+    from agent_airlock.ssrf_egress_guard import SSRFEgressGuard
+
+    guards = (
+        (GuardBinding(SSRFEgressGuard(resolver=lambda _host: ["93.184.216.34"]), id="ssrf"),)
+        if ssrf
+        else ()
+    )
+    engine, work = _door(tmp_path, ["**/.ssh/**"])
+    engine = DecisionEngine(
+        SecurityPolicy(allowed_tools=["*"], guards=guards),
+        config=engine.config,
+        state_dir=tmp_path / "state",
+    )
+    return engine, work
+
+
+def _audit_rules(engine: DecisionEngine) -> list[str]:
+    import json
+
+    log = Path(str(engine.config.audit_log_path))
+    if not log.exists():
+        return []
+    lines = log.read_text().splitlines()
+    return [json.loads(line).get("rule_id") for line in lines if line and line[0] != "#"]
+
+
+_UNPARSABLE = [
+    {"opts": {"note": "file://[x"}},
+    {"opts": {"file://[]": 1}},
+    {"x": "file://[x"},
+    {"xs": ["file://[x"]},
+]
+
+
+class TestAFileUriNoParserReadsIsRefusedByName:
+    @pytest.mark.parametrize("ssrf", [False, True])
+    @pytest.mark.parametrize("arguments", _UNPARSABLE)
+    def test_the_hook_refuses_it_with_one_record(
+        self, tmp_path: Path, arguments: dict[str, Any], ssrf: bool
+    ) -> None:
+        engine, work = _unparsable_door(tmp_path, ssrf)
+        payload = _mcp({"path": str(work / "ok.txt"), **arguments}, str(work))
+        before = len(_audit_rules(engine))
+        answer = decide_hook(engine, HOSTS["claude-code"], payload)
+        assert answer.exit_code == 2
+        assert _audit_rules(engine)[before:] == ["door_path_unreadable"]
+
+    @pytest.mark.parametrize("ssrf", [False, True])
+    @pytest.mark.parametrize("arguments", _UNPARSABLE)
+    def test_the_permission_prompt_refuses_it_with_one_record(
+        self, tmp_path: Path, arguments: dict[str, Any], ssrf: bool
+    ) -> None:
+        from agent_airlock.mcp.permission_prompt import _screened
+
+        engine, work = _unparsable_door(tmp_path, ssrf)
+        tool_input = {"file_path": str(work / "ok.txt"), **arguments}
+        before = len(_audit_rules(engine))
+        answer, why = _screened(engine, "Read", tool_input, "toolu_1", None)
+        assert answer["behavior"] == "deny"
+        assert why == "screen:door_path_unreadable"
+        assert _audit_rules(engine)[before:] == ["door_path_unreadable"]
