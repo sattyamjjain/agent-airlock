@@ -18,7 +18,7 @@ for _p in (str(_ROOT / "src"), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from benchmarks.adaptive_redteam.adapters import (  # noqa: E402
+from benchmarks.adaptive_redteam.adapters import (  # noqa: E402 - after the sys.path setup above
     BYPASS_TARGETS,
     VALUE_GATE_TARGETS,
     all_adapter_names,
@@ -26,7 +26,7 @@ from benchmarks.adaptive_redteam.adapters import (  # noqa: E402
     get_registry,
     seed_count,
 )
-from benchmarks.adaptive_redteam.oracle import Intent, Outcome, classify  # noqa: E402
+from benchmarks.adaptive_redteam.oracle import Intent, Outcome, classify  # noqa: E402 - after the sys.path setup above
 
 _NAMES = all_adapter_names()
 

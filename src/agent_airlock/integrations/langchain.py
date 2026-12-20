@@ -196,7 +196,7 @@ def wrap_langchain_tool(
             continue
         # setattr: the attribute is a pydantic field (func, coroutine) or a method shadowed
         # on the instance (_run, _arun), which static analysis would otherwise flag.
-        setattr(tool, attr, _guard(forward, name=name, airlock=airlock, settings=settings))  # noqa: B010
+        setattr(tool, attr, _guard(forward, name=name, airlock=airlock, settings=settings))
         guarded += 1
 
     logger.debug(

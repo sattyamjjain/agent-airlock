@@ -42,7 +42,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_REPO_ROOT / "src"))
 sys.path.insert(0, str(_REPO_ROOT))  # for `benchmarks.*` (cross-tool comparison)
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (  # noqa: E402 - after the sys.path inserts above
     CodegenDelimiterInjectionGuard,
     EvalRCEGuard,
     FilterEvalRCEGuard,
@@ -51,7 +51,7 @@ from agent_airlock import (  # noqa: E402
     StdioCommandInjectionGuard,
     UnsafeDeserializationGuard,
 )
-from agent_airlock.regression_corpus import (  # noqa: E402
+from agent_airlock.regression_corpus import (  # noqa: E402 - after the sys.path inserts above
     CorpusEntry,
     MetisInspiredCorpusBlockRateGuard,
 )

@@ -1136,7 +1136,7 @@ class TestSandboxAvailabilityReturnTrue:
         """
         # Direct import to verify it exists
         try:
-            import e2b_code_interpreter  # noqa: F401
+            import e2b_code_interpreter  # noqa: F401 - skips unless the E2B SDK is installed
 
             e2b_installed = True
         except ImportError:
@@ -1158,7 +1158,7 @@ class TestSandboxAvailabilityReturnTrue:
         """
         # Check if cloudpickle is installed
         try:
-            import cloudpickle  # noqa: F401
+            import cloudpickle  # noqa: F401 - skips unless cloudpickle is installed
 
             cloudpickle_installed = True
         except ImportError:

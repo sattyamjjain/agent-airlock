@@ -410,7 +410,7 @@ class ActionContradictionGate:
             try:
                 if self.predicate(context):
                     return "predicate"
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - a raising predicate is a logged no-vote
                 # A buggy predicate must not crash the gate — log and
                 # treat as no-vote. Operators get the structlog event
                 # so the bug is visible without breaking enforcement.

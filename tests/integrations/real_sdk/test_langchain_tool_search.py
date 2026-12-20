@@ -29,14 +29,14 @@ try:
 except ImportError:  # langchain before 1.6.0
     pytest.skip("ToolSearchMiddleware needs langchain>=1.6.0", allow_module_level=True)
 
-from langchain.agents import create_agent  # noqa: E402
-from langchain.agents.middleware import AgentMiddleware  # noqa: E402
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel  # noqa: E402
-from langchain_core.messages import AIMessage, ToolMessage  # noqa: E402
-from langchain_core.tools import BaseTool, StructuredTool  # noqa: E402
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import BaseTool, StructuredTool
 
-from agent_airlock.integrations.langgraph import airlock_middleware  # noqa: E402
-from agent_airlock.policy import SecurityPolicy  # noqa: E402
+from agent_airlock.integrations.langgraph import airlock_middleware
+from agent_airlock.policy import SecurityPolicy
 
 RAN: list[str] = []
 

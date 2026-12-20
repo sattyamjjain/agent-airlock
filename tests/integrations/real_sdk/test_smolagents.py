@@ -15,8 +15,8 @@ import pytest
 
 pytest.importorskip("smolagents")
 
-from smolagents import ToolCallingAgent, tool  # noqa: E402
-from smolagents.models import (  # noqa: E402
+from smolagents import ToolCallingAgent, tool
+from smolagents.models import (
     ChatMessage,
     ChatMessageToolCall,
     ChatMessageToolCallFunction,
@@ -24,8 +24,8 @@ from smolagents.models import (  # noqa: E402
     Model,
 )
 
-from agent_airlock.exceptions import AirlockError  # noqa: E402
-from agent_airlock.integrations.smolagents_wrapper import (  # noqa: E402
+from agent_airlock.exceptions import AirlockError
+from agent_airlock.integrations.smolagents_wrapper import (
     PolicyBundle,
     SmolAgentsToolBlocked,
     wrap_agent,

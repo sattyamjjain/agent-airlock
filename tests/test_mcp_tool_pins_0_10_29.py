@@ -19,14 +19,14 @@ import pytest
 
 pytest.importorskip("fastmcp")
 
-from fastmcp import Client, FastMCP  # noqa: E402
+from fastmcp import Client, FastMCP
 
-from agent_airlock.mcp import (  # noqa: E402
+from agent_airlock.mcp import (
     check_server_tools,
     create_secure_mcp_server,
     tool_definitions,
 )
-from agent_airlock.mcp_spec.tool_definition_pin_guard import (  # noqa: E402
+from agent_airlock.mcp_spec.tool_definition_pin_guard import (
     ToolDefinitionPinGuard,
     ToolDefinitionVerdict,
     ToolListingDriftError,

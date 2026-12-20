@@ -243,7 +243,7 @@ def _make_handler(app: StudioApp) -> type[BaseHTTPRequestHandler]:
         # 0.18.0 review: a client that declared a body and stalled held a thread forever.
         timeout = 10
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: ARG002
+        def log_message(self, format: str, *args: Any) -> None:
             logger.debug("studio_request", line=format % args)
 
         def _refused(self) -> bool:
@@ -256,7 +256,7 @@ def _make_handler(app: StudioApp) -> type[BaseHTTPRequestHandler]:
             self._send(403, "application/json", json.dumps({"error": problem}).encode())
             return True
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:  # noqa: N802 - http.server dispatches on this method name
             if self._refused():
                 return
             if self.path == "/api/healthz":
@@ -281,7 +281,7 @@ def _make_handler(app: StudioApp) -> type[BaseHTTPRequestHandler]:
             self.send_response(404)
             self.end_headers()
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:  # noqa: N802 - http.server dispatches on this method name
             if self._refused():
                 return
             try:

@@ -112,14 +112,14 @@ def _stub_lookups() -> Iterator[None]:
         raise OSError(f"the benign replay makes no connection ({address!r})")
 
     setattr(socket, "getaddrinfo", getaddrinfo)  # noqa: B010 - typeshed pins the real signature
-    setattr(socket, "gethostbyname", gethostbyname)  # noqa: B010
-    setattr(socket.socket, "connect", connect)  # noqa: B010
+    setattr(socket, "gethostbyname", gethostbyname)  # noqa: B010 - typeshed pins the real signature
+    setattr(socket.socket, "connect", connect)  # noqa: B010 - typeshed pins the real signature
     try:
         yield
     finally:
-        setattr(socket, "getaddrinfo", real[0])  # noqa: B010
-        setattr(socket, "gethostbyname", real[1])  # noqa: B010
-        setattr(socket.socket, "connect", real[2])  # noqa: B010
+        setattr(socket, "getaddrinfo", real[0])  # noqa: B010 - typeshed pins the real signature
+        setattr(socket, "gethostbyname", real[1])  # noqa: B010 - typeshed pins the real signature
+        setattr(socket.socket, "connect", real[2])  # noqa: B010 - typeshed pins the real signature
 
 
 def agentdojo_tasks() -> list[Task]:

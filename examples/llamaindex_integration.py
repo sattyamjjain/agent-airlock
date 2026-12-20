@@ -29,7 +29,7 @@ from agent_airlock import (
 # Check if LlamaIndex is available
 try:
     from llama_index.core.agent import ReActAgent
-    from llama_index.core.tools import FunctionTool, QueryEngineTool  # noqa: F401
+    from llama_index.core.tools import FunctionTool, QueryEngineTool  # noqa: F401 - checks LlamaIndex is installed
     from llama_index.llms.openai import OpenAI
 except ImportError:
     print("LlamaIndex is required for this example.")
@@ -143,7 +143,7 @@ def get_user_profile(user_id: str) -> str:
 
 
 @Airlock(config=config, policy=READ_ONLY_POLICY)
-def get_order_history(user_id: str, limit: int = 10) -> str:  # noqa: ARG001
+def get_order_history(user_id: str, limit: int = 10) -> str:  # noqa: ARG001 - a demo stub returns fixed rows
     """Get order history for a user.
 
     Args:

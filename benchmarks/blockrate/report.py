@@ -250,7 +250,7 @@ def render_sandbox_arm_section(arm: SandboxArmReport | None) -> str:
     lines.append("| Probe | Annotated type | Local path | Sandbox path | Agree |")
     lines.append("|---|---|---|---|---|")
     for row in arm.probe_rows:
-        tick = lambda b: "refused" if b else "allowed"  # noqa: E731
+        tick = lambda b: "refused" if b else "allowed"  # noqa: E731 - a one-line formatter for this table
         lines.append(
             f"| {row['name']} | `{row['type']}` | {tick(row['local_blocked'])} "
             f"| {tick(row['sandbox_blocked'])} | {'✅' if row['parity'] else '❌'} |"

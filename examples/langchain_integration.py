@@ -30,7 +30,7 @@ from agent_airlock import (
 # Check if LangChain is available
 try:
     from langchain.tools import tool
-    from langchain_core.tools import BaseTool  # noqa: F401
+    from langchain_core.tools import BaseTool  # noqa: F401 - checks LangChain is installed
 except ImportError:
     print("LangChain is required for this example.")
     print("Install with: pip install langchain langchain-openai")
@@ -182,7 +182,7 @@ pii_config = AirlockConfig(mask_pii=True, mask_secrets=True)
 
 @tool
 @Airlock(config=pii_config)
-def get_user_profile(user_id: str) -> str:  # noqa: ARG001
+def get_user_profile(user_id: str) -> str:  # noqa: ARG001 - a demo stub returns a fixed profile
     """Get user profile information.
 
     PII in the output will be automatically masked.
@@ -263,7 +263,7 @@ def create_secure_langchain_agent():
         """
         try:
             # Safe eval for math only
-            result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307
+            result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307 - arithmetic only, with no builtins
             return str(result)
         except Exception as e:
             return f"Error: {e}"

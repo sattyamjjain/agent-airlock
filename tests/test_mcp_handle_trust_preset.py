@@ -23,12 +23,12 @@ from agent_airlock.policy_presets import list_active
 from agent_airlock.validator import GhostArgumentError
 
 
-def _tool_with_handle(state_handle: str | None = None, query: str = "") -> str:  # noqa: ARG001
+def _tool_with_handle(state_handle: str | None = None, query: str = "") -> str:  # noqa: ARG001 - the declared parameters are the fixture
     """A tool that declares ``state_handle`` as an explicit contract parameter."""
     return "ok"
 
 
-def _tool_no_handle(query: str = "") -> str:  # noqa: ARG001
+def _tool_no_handle(query: str = "") -> str:  # noqa: ARG001 - the declared parameters are the fixture
     """A tool that declares no handle parameter."""
     return "ok"
 

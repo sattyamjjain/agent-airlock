@@ -352,7 +352,7 @@ def launch_from_manifest(
         argv_len=len(manifest.command),
     )
     factory = _popen_factory or subprocess.Popen
-    return factory(  # nosec B603 — argv comes from a signed registry, not user input
+    return factory(  # argv comes from a signed registry, not user input
         list(manifest.command),
         cwd=cwd,
         env=env if env else None,

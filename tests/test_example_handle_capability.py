@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 
-from handle_capability import (  # noqa: E402
+from handle_capability import (
     CHECKPOINT_ISSUER,
     EXPORT_ISSUER,
     HOME_WORKSPACE,
@@ -32,7 +32,7 @@ from handle_capability import (  # noqa: E402
     start_export,
 )
 
-from agent_airlock import HandleLedger, handle_run  # noqa: E402
+from agent_airlock import HandleLedger, handle_run
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "handle_capability.py"
 

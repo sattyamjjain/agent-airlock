@@ -166,7 +166,7 @@ from .filesystem import (
     _without_kernel_prefixes,
     short_name_forms,
 )
-from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
+from .mcp_spec.subprocess_arg_guard import (
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
 from .safe_types import (
@@ -10704,7 +10704,7 @@ def _ssh_socket(path: str, names: _SshNames) -> str:
     while index < len(path):
         char = path[index]
         token = path[index + 1 : index + 2]
-        if char != "%" or not token:  # nosec B105 - an ssh_config token, not a password
+        if char != "%" or not token:
             out.append(char)
             index += 1
             continue

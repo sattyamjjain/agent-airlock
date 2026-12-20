@@ -125,7 +125,7 @@ class TestInstallHint:
 
     def test_tui_returns_2_without_textual(self) -> None:
         try:
-            import textual  # noqa: F401
+            import textual  # noqa: F401 - the test needs textual missing
         except ImportError:
             pass
         else:  # pragma: no cover

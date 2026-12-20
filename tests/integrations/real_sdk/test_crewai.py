@@ -14,11 +14,11 @@ import pytest
 
 pytest.importorskip("crewai")
 
-from crewai import Agent, Crew, Task  # noqa: E402
-from crewai.tools import tool  # noqa: E402
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
 
-from agent_airlock import SecurityPolicy  # noqa: E402
-from agent_airlock.integrations.crewai import CrewAIAdapter  # noqa: E402
+from agent_airlock import SecurityPolicy
+from agent_airlock.integrations.crewai import CrewAIAdapter
 
 RAN: list[Any] = []
 

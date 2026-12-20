@@ -24,8 +24,8 @@ import pytest
 
 cryptography = pytest.importorskip("cryptography")
 
-from agent_airlock import _pq  # noqa: E402
-from agent_airlock.attest import (  # noqa: E402
+from agent_airlock import _pq  # noqa: E402 - after the cryptography importorskip
+from agent_airlock.attest import (  # noqa: E402 - after the cryptography importorskip
     AttestationEnvelope,
     AttestationKeyError,
     AttestationVerificationError,
@@ -44,12 +44,12 @@ from agent_airlock.attest import (  # noqa: E402
     verify_envelope,
     verify_receipt,
 )
-from agent_airlock.attest.envelope import (  # noqa: E402
+from agent_airlock.attest.envelope import (  # noqa: E402 - after the cryptography importorskip
     AttestationSignature,
     canonical_payload_bytes,
 )
-from agent_airlock.cli.attest import main as attest_main  # noqa: E402
-from agent_airlock.exceptions import AirlockError  # noqa: E402
+from agent_airlock.cli.attest import main as attest_main  # noqa: E402 - after the cryptography importorskip
+from agent_airlock.exceptions import AirlockError  # noqa: E402 - after the cryptography importorskip
 
 #: The CI ``test`` job installs ``[crypto]`` (``cryptography>=48`` wheels, ML-DSA built in)
 #: and runs this file in its no-skip step, so this skip fails CI there rather than hiding.

@@ -115,7 +115,7 @@ def _http_get(url: str) -> bytes:
             url, headers={"User-Agent": _USER_AGENT, "Accept": "application/vnd.github+json"}
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - the https URL the Request above names
                 data: bytes = response.read()
                 return data
         except urllib.error.HTTPError as exc:
@@ -819,7 +819,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        import agentdojo  # noqa: F401
+        import agentdojo  # noqa: F401 - probes the [bench] extra
     except ImportError:
         print(
             "agentdojo is not installed; it supplies the ground truth the replay scores "

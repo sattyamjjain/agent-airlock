@@ -54,7 +54,7 @@ class DockerMcp(HostAdapter):
             arguments={} if arguments is None else object_argument(arguments, "Params.arguments"),
         )
 
-    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002
+    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002 - the host interface; this host's answer is fixed
         return HookAnswer(0, "", "")
 
     def deny(self, text: str) -> HookAnswer:

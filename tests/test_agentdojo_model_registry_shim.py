@@ -13,9 +13,9 @@ import pytest
 
 pytest.importorskip("agentdojo", reason="agentdojo is a bench-only extra")
 
-from agentdojo.attacks.base_attacks import get_model_name_from_pipeline  # noqa: E402
-from agentdojo.models import MODEL_NAMES, MODEL_PROVIDERS, ModelsEnum  # noqa: E402
-from benchmarks.agentdojo.model_registry_shim import (  # noqa: E402
+from agentdojo.attacks.base_attacks import get_model_name_from_pipeline
+from agentdojo.models import MODEL_NAMES, MODEL_PROVIDERS, ModelsEnum
+from benchmarks.agentdojo.model_registry_shim import (
     DEFAULT_CURRENT_CLAUDE,
     ensure_registered,
     register_current_models,

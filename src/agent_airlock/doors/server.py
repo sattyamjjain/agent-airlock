@@ -245,7 +245,7 @@ class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         finally:
             os.umask(previous)
 
-    def verify_request(self, request: Any, client_address: Any) -> bool:  # noqa: ARG002
+    def verify_request(self, request: Any, client_address: Any) -> bool:  # noqa: ARG002 - socketserver's signature; only the peer's uid counts
         try:
             uid = _peer_uid(request)
         except OSError:
@@ -573,7 +573,7 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
         def _refuse_method(self) -> None:
             self._send(405, {"error": "method not allowed"})
 
-        do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _refuse_method  # noqa: N815
+        do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = _refuse_method  # noqa: N815 - http.server dispatches on these method names
 
     return Handler
 

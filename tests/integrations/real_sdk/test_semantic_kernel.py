@@ -20,39 +20,39 @@ import pytest
 
 pytest.importorskip("semantic_kernel")
 
-from pydantic import Field  # noqa: E402
-from semantic_kernel import Kernel  # noqa: E402
-from semantic_kernel.agents import ChatCompletionAgent  # noqa: E402
-from semantic_kernel.connectors.ai.chat_completion_client_base import (  # noqa: E402
+from pydantic import Field
+from semantic_kernel import Kernel
+from semantic_kernel.agents import ChatCompletionAgent
+from semantic_kernel.connectors.ai.chat_completion_client_base import (
     ChatCompletionClientBase,
 )
-from semantic_kernel.connectors.ai.function_choice_behavior import (  # noqa: E402
+from semantic_kernel.connectors.ai.function_choice_behavior import (
     FunctionChoiceBehavior,
 )
-from semantic_kernel.connectors.ai.prompt_execution_settings import (  # noqa: E402
+from semantic_kernel.connectors.ai.prompt_execution_settings import (
     PromptExecutionSettings,
 )
-from semantic_kernel.contents import (  # noqa: E402
+from semantic_kernel.contents import (
     AuthorRole,
     ChatMessageContent,
     FunctionCallContent,
     FunctionResultContent,
     TextContent,
 )
-from semantic_kernel.functions import KernelArguments, kernel_function  # noqa: E402
+from semantic_kernel.functions import KernelArguments, kernel_function
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.semantic_kernel import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.semantic_kernel import (
     AirlockKernelFilter,
     SemanticKernelMissingError,
 )
-from agent_airlock.oversight import (  # noqa: E402
+from agent_airlock.oversight import (
     OversightRequest,
     OversightResponse,
     OversightVerdict,

@@ -130,7 +130,7 @@ def _is_lan_bound(addr: str) -> bool:
     addr_clean = addr.strip("[]")
     # Public-bind shapes from v0.5.6 bind_address_guard. The 0.0.0.0
     # literal here is a *blocklist* match, not a bind target.
-    if addr_clean in {"0.0.0.0", "::", "0:0:0:0:0:0:0:0"}:  # nosec B104
+    if addr_clean in {"0.0.0.0", "::", "0:0:0:0:0:0:0:0"}:  # nosec B104 - a blocklist match, not a bind address
         return True
     try:
         ip = ipaddress.ip_address(addr_clean)

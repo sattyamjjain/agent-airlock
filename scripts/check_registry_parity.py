@@ -501,7 +501,7 @@ def registry_version(url: str = PYPI_URL) -> str | None:
     """Fetch the version PyPI serves, or None if the registry cannot be reached."""
     request = urllib.request.Request(url, headers={"User-Agent": "agent-airlock-parity-gate"})
     try:
-        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as response:  # noqa: S310 - PyPI's fixed https JSON URL
             payload = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError, OSError):
         return None

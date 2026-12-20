@@ -179,7 +179,7 @@ async def access_database(
 
     # Create an inner secured function
     @Airlock(config=config, policy=READ_ONLY_POLICY)
-    def execute_query(table_name: str, sql: str) -> str:  # noqa: ARG001
+    def execute_query(table_name: str, sql: str) -> str:  # noqa: ARG001 - a demo stub runs no SQL
         return f"Query result from {table_name}: 5 rows returned"
 
     return execute_query(table_name=table, sql=query)
@@ -291,7 +291,7 @@ def fetch_external_data(url: str, format: str = "json") -> str:
 
 @api_agent.tool_plain
 @Airlock(config=config, policy=API_POLICY)
-def send_message(recipient: str, message: str, priority: str = "normal") -> str:  # noqa: ARG001
+def send_message(recipient: str, message: str, priority: str = "normal") -> str:  # noqa: ARG001 - a demo stub: `message` is never sent
     """Send a message to a recipient.
 
     Rate limited to 10 per minute.
@@ -360,7 +360,7 @@ def create_secured_toolset():
             expression: Mathematical expression
         """
         try:
-            result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307
+            result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307 - arithmetic only, with no builtins
             return str(result)
         except Exception as e:
             return f"Error: {e}"

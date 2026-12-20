@@ -208,7 +208,7 @@ def call_external_api(endpoint: str, method: str = "GET") -> str:
 
 
 @Airlock(config=config, policy=API_POLICY)
-def send_email(to: str, subject: str, body: str) -> str:  # noqa: ARG001
+def send_email(to: str, subject: str, body: str) -> str:  # noqa: ARG001 - a demo stub: `body` is never sent
     """Send an email (rate limited: 10/min).
 
     Args:
@@ -417,7 +417,7 @@ def create_claude_agent_tools():
     This shows how to secure those tools with Airlock.
     """
     try:
-        from claude_agent_sdk import ClaudeAgentOptions  # noqa: F401
+        from claude_agent_sdk import ClaudeAgentOptions  # noqa: F401 - checks the Claude Agent SDK is installed
     except ImportError:
         print("Claude Agent SDK not installed")
         return None

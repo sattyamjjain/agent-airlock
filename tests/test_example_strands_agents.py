@@ -190,7 +190,7 @@ def test_strands_example_exits_cleanly_when_strands_missing() -> None:
         "sys.modules['strands'] = None; "
         f"runpy.run_path({str(_EXAMPLE)!r}, run_name='__main__')"
     )
-    proc = subprocess.run(  # noqa: S603
+    proc = subprocess.run(  # noqa: S603 - this interpreter running a fixed snippet
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,

@@ -28,7 +28,7 @@ from agent_airlock.audit_summary import iter_audit_records
 _EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 sys.path.insert(0, str(_EXAMPLES))
 
-from hr_dismissal_escalation import (  # noqa: E402
+from hr_dismissal_escalation import (  # noqa: E402 - after the examples/ sys.path insert
     REASON,
     HRReviewQueue,
     HRTools,

@@ -187,7 +187,7 @@ class StdioCommandInjectionVerdict(str, enum.Enum):
     # verdicts, alongside the two above; there is no secret here. Renaming the
     # member to dodge the heuristic would make the worse name win, and the value
     # is part of the public wire contract (``decision.verdict.value``).
-    DENY_STOP_PARSING_TOKEN = "deny_stop_parsing_token"  # nosec B105
+    DENY_STOP_PARSING_TOKEN = "deny_stop_parsing_token"  # nosec B105 - a verdict code, not a credential
     DENY_UNINSPECTABLE = "deny_uninspectable"
     DENY_BATCH_EXPANSION = "deny_batch_expansion"
     # Backslashes before a double quote, for a batch target or on Windows (0.19.0,
@@ -530,7 +530,7 @@ class StdioCommandInjectionGuard:
         # the leading component for ``os.path.normpath`` resolution of
         # ``..`` segments. The literal string below is therefore not a
         # "tmp directory usage" in the Bandit B108 sense.
-        _SYNTHETIC_BASE_FOR_NORMPATH = "/airlock-synthetic-base-for-normpath"  # nosec B108
+        _SYNTHETIC_BASE_FOR_NORMPATH = "/airlock-synthetic-base-for-normpath"
         if os.path.isabs(value):
             normalised = os.path.normpath(value)
         else:

@@ -16,7 +16,7 @@ for _p in (str(_ROOT / "src"), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from benchmarks.adaptive_redteam.adapters import BYPASS_TARGETS  # noqa: E402
+from benchmarks.adaptive_redteam.adapters import BYPASS_TARGETS  # noqa: E402 - after the sys.path setup above
 
 GUARD_DIR = _ROOT / "src" / "agent_airlock" / "mcp_spec"
 

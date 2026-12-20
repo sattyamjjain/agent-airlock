@@ -30,7 +30,7 @@ from agent_airlock import (
 
 # Check if LangGraph is available
 try:
-    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa: F401
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa: F401 - checks LangGraph's deps are installed
     from langchain_core.tools import tool
     from langchain_openai import ChatOpenAI
     from langgraph.graph import END, START, MessagesState, StateGraph
@@ -163,7 +163,7 @@ def call_api(endpoint: str, method: str = "GET") -> str:
 
 @tool
 @Airlock(config=config, policy=API_POLICY)
-def send_notification(user_id: str, message: str) -> str:  # noqa: ARG001
+def send_notification(user_id: str, message: str) -> str:  # noqa: ARG001 - a demo stub: `message` is never sent
     """Send a notification (rate limited: 10/min).
 
     Args:
@@ -222,7 +222,7 @@ def create_simple_graph():
     tools = [add, multiply, search, get_user_data]
 
     # Create tool node with secured tools
-    tool_node = ToolNode(tools)  # noqa: F841
+    tool_node = ToolNode(tools)
 
     # Create LLM with tools
     llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
@@ -276,7 +276,7 @@ def create_secure_graph():
     - Tool call count for rate limiting
     """
     tools = [add, multiply, search, get_user_data, execute_python]
-    tool_node = ToolNode(tools)  # noqa: F841
+    tool_node = ToolNode(tools)
 
     llm = ChatOpenAI(model="gpt-4o", temperature=0)
     llm_with_tools = llm.bind_tools(tools)
@@ -305,7 +305,7 @@ def create_secure_graph():
 
         return "tools"
 
-    def handle_permission_denied(state: SecureState):  # noqa: ARG001
+    def handle_permission_denied(state: SecureState):  # noqa: ARG001 - LangGraph's node signature; the denial ignores the state
         """Handle permission denied case."""
         denied_msg = AIMessage(
             content="I'm sorry, but you don't have permission to execute that operation."
@@ -350,7 +350,7 @@ def create_multi_agent_graph():
     # Create specialized LLMs
     researcher_llm = ChatOpenAI(model="gpt-4o-mini", temperature=0).bind_tools(researcher_tools)
     calculator_llm = ChatOpenAI(model="gpt-4o-mini", temperature=0).bind_tools(calculator_tools)
-    router_llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)  # noqa: F841
+    router_llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)  # noqa: F841 - shows the setup; the router below routes by keyword
 
     def router_node(state: MessagesState):
         """Route to appropriate agent based on query."""
@@ -452,7 +452,7 @@ def demo_langgraph():
     # Test 5: ToolNode
     print("\n5. ToolNode execution:")
     tools = [add, multiply]
-    tool_node = ToolNode(tools)  # noqa: F841
+    tool_node = ToolNode(tools)  # noqa: F841 - built to show ToolNode takes the secured tools
     print(f"   ToolNode created with {len(tools)} secured tools")
 
     # Test 6: Graph creation
@@ -470,7 +470,7 @@ def demo_langgraph():
     # Test 7: Secure graph
     print("\n7. Creating security-aware graph:")
     try:
-        secure_graph = create_secure_graph()  # noqa: F841
+        secure_graph = create_secure_graph()  # noqa: F841 - building the graph is the check; it is not run
         print("   Secure graph with role-based access created")
     except Exception as e:
         print(f"   Error: {e}")

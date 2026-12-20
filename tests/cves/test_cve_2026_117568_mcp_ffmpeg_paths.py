@@ -84,17 +84,17 @@ def _tools(policy: SecurityPolicy, ran: list[str]) -> dict[str, Any]:
     """Stubs of mcp-ffmpeg's three tools: each records that it ran and transcodes nothing."""
 
     @Airlock(policy=policy)
-    def resize_video(videoPath: str, outputDir: str) -> str:  # noqa: N803
+    def resize_video(videoPath: str, outputDir: str) -> str:  # noqa: N803 - the tool's own argument names
         ran.append("resize_video")
         return "ran"
 
     @Airlock(policy=policy)
-    def extract_audio(videoPath: str, outputDir: str) -> str:  # noqa: N803
+    def extract_audio(videoPath: str, outputDir: str) -> str:  # noqa: N803 - the tool's own argument names
         ran.append("extract_audio")
         return "ran"
 
     @Airlock(policy=policy)
-    def get_video_info(videoPath: str) -> str:  # noqa: N803
+    def get_video_info(videoPath: str) -> str:  # noqa: N803 - the tool's own argument names
         ran.append("get_video_info")
         return "ran"
 

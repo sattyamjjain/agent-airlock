@@ -410,7 +410,7 @@ class CrewAIAdapter:
         mark_guarded(wrapped, policy, beneath=forward)
 
         if target_attr is not None:
-            setattr(tool, target_attr, wrapped)  # noqa: B010
+            setattr(tool, target_attr, wrapped)
             return tool
         return wrapped
 

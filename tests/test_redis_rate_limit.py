@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 # Optional dep — skip the whole module if the extra isn't installed.
 fakeredis = pytest.importorskip("fakeredis")
 
-from agent_airlock.redis_rate_limit import (  # noqa: E402
+from agent_airlock.redis_rate_limit import (  # noqa: E402 - after the fakeredis importorskip
     RedisRateLimit,
     RedisRateLimitUnavailable,
 )

@@ -261,7 +261,7 @@ class AnthropicClaudeAgentSDKAdapter:
         if hasattr(tool, "forward"):
             # Tool object (non-function): mutate in place. Use setattr so
             # static analysis doesn't try to enforce FunctionType invariants.
-            setattr(tool, "forward", wrapped)  # noqa: B010
+            setattr(tool, "forward", wrapped)  # noqa: B010 - an attribute assignment would trip mypy, see above
             return tool
         return wrapped
 

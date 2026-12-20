@@ -19,18 +19,18 @@ import pytest
 
 pytest.importorskip("dspy")
 
-import dspy  # noqa: E402
-from dspy.utils import DummyLM  # noqa: E402
+import dspy
+from dspy.utils import DummyLM
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.dspy import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.dspy import (
     AirlockDSPyTools,
     DSPyMissingError,
     DSPyToolRefused,

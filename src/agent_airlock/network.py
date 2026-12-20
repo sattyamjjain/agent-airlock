@@ -516,9 +516,9 @@ def _validate_one(url: str, policy: EndpointPolicy) -> None:
     _check_internal(url, hostname, addresses, policy)
 
     # Check localhost aliases; ``*.localhost`` is loopback too (RFC 6761, since 1.2.0)
-    # nosec B104 - "0.0.0.0" is being blocklisted here, not used as a bind address
+    # "0.0.0.0" is being blocklisted here, not used as a bind address
     if not policy.allow_private_ips and any(
-        spelling in ("localhost", "0.0.0.0") or spelling.endswith(".localhost")  # nosec B104
+        spelling in ("localhost", "0.0.0.0") or spelling.endswith(".localhost")  # nosec B104 - a blocklist match, not a bind address
         for spelling in spellings
     ):
         raise NetworkBlockedError(

@@ -700,7 +700,7 @@ def _run(cmd: Sequence[str], *, log: Path | None = None, cwd: Path | None = None
     print(f"$ {' '.join(cmd)}", flush=True)
     env = scrubbed_env(os.environ)
     if log is None:
-        subprocess.run(cmd, check=True, cwd=cwd, env=env, timeout=INSTALL_TIMEOUT_S)  # noqa: S603
+        subprocess.run(cmd, check=True, cwd=cwd, env=env, timeout=INSTALL_TIMEOUT_S)  # noqa: S603 - install commands this script builds, no shell
         return
     with log.open("a", encoding="utf-8") as handle:
         subprocess.run(  # noqa: S603 - argv built by this script

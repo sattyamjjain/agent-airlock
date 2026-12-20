@@ -347,7 +347,7 @@ class A2AValidator:
             return None
         try:
             return self.custom(parsed)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - a raising custom validator refuses the message
             logger.warning("a2a_custom_validator_raised", error=str(e))
             return f"custom A2A validator raised: {e}"
 

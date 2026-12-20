@@ -45,7 +45,7 @@ class TestPinning:
     def test_the_fetch_connects_to_the_pinned_address(self, server: int) -> None:
         name = "rebind.airlock.invalid"  # resolves nowhere: only the pin can answer
         with pinned_resolution(_Decision(True, name, ("127.0.0.1",))):
-            with urllib.request.urlopen(f"http://{name}:{server}/", timeout=5) as response:  # nosec B310
+            with urllib.request.urlopen(f"http://{name}:{server}/", timeout=5) as response:  # nosec B310 - http to the test's own local server
                 assert response.read() == b"pinned"
         with pytest.raises(OSError):
             socket.getaddrinfo(name, server)
