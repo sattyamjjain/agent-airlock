@@ -8247,6 +8247,14 @@ opens, and macOS's <code>/.resolve/&lt;N&gt;/</code> is read with the <code>..</
 An unrooted relative <code>SafePath</code> is read with the working directory (<code>.ssh/id_rsa</code> from the
 home directory meets <code>**/.ssh/**</code>). A refusal names the kind of problem, never where a link
 leads, the root or the operating system's message.</p>
+<p>Since 1.3.9 <code>deny_patterns</code> are matched against the path as written (made absolute) and
+against the place of each symlink met on the way, as well as against the resolved path. With
+<code>allow_symlinks=True</code>, a link inside a denied directory is refused wherever it points
+(<code>.git/hooks/pre-commit -&gt; ../../scripts/hook.sh</code> meets <code>**/.git/hooks/**</code>), and so is a
+path through a denied directory that is itself a link. A path whose places spend the budget
+of 8.3 short-name spellings is refused as <code>SHORT_NAME_LIMIT</code>. On Windows, where a path
+resolves through <code>os.path.realpath</code>, the patterns read the written and the resolved path
+only.</p>
 <p>That check is not atomic. <code>validate_path</code> checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 <code>open()</code> (a directory replaced by a symlink to somewhere outside the root,

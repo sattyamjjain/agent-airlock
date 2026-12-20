@@ -7795,7 +7795,7 @@ like one, nested values and URL objects included, and of any string that starts 
 </tr>
 <tr>
 <td><code>egress_unreadable</code></td>
-<td>a URL whose host parsers could read differently (a backslash, <code>%5c</code> or user information in its authority, no <code>//</code> before the host), or input nested too deep to read</td>
+<td>a URL whose host parsers could read differently (a backslash, <code>%5c</code> or user information in its authority, no <code>//</code> before the host), input nested too deep to read, or a value it cannot measure as UTF-8 (a lone surrogate, a value that holds itself, one whose <code>str()</code> raises)</td>
 </tr>
 </tbody>
 </table>
