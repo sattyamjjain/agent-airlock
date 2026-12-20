@@ -22,6 +22,7 @@ separators=(",", ":"))`` then SHA-256) so verifiers see one consistent scheme.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -544,7 +545,11 @@ class DecisionLog:
                 fh.flush()
                 os.fsync(fh.fileno())
             if self._path.exists():
-                # The pruned log takes the place of this one, with the mode it had.
-                os.chmod(staging, stat.S_IMODE(self._path.stat().st_mode))
+                # The pruned log takes the place of this one, with the mode and group it
+                # had; the group only where this user may give it (a member, or root).
+                held = self._path.stat()
+                with contextlib.suppress(OSError):
+                    os.chown(staging, -1, held.st_gid)
+                os.chmod(staging, stat.S_IMODE(held.st_mode))
             os.replace(staging, self._path)
             return len(records) - len(kept)

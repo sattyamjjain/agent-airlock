@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 from ._log import structlog
+from ._owner_only import create_owner_only
 from .approvals import args_digest
 from .exceptions import AirlockError
 
@@ -221,6 +222,7 @@ class SQLiteEffectStore:
     def __init__(self, path: str | Path, *, timeout: float = 30.0) -> None:
         self._path = Path(path)
         self._timeout = timeout
+        create_owner_only(self._path)
         with self._connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute(

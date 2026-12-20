@@ -168,9 +168,20 @@ Every writer of an audit log or a decision log (and its `.checkpoints` file) ope
 `opener=_owner_only.owner_only`, so a file the process creates is mode 0600, less where the
 umask takes more away. A file that already exists keeps its mode: Airlock never changes it.
 Rotation's new live log is created 0600 while the rotated file keeps its mode; `prune()`
-gives the pruned log the mode the log had
-([why](../decisions/2026-12-20-logs-created-owner-only.md)). Exports written with
-`--output` (summaries, SIEM events, bundles) are not logs and keep the default mode.
+gives the pruned log the mode the log had, and its group where the pruning account may
+(best effort, `os.chown`). The audit header is written with `open(..., "x")`, only into a
+log this process creates, so a log another process created, or appended to right after a
+rotation's rename, is never truncated.
+
+The same rule covers the other files that hold call data. The SQLite stores (effect guard,
+approval ledger, quarantine, AP2 mandates, baseline, capability caps, commerce caps, CIMD
+pins) call `_owner_only.create_owner_only(path)` before `sqlite3.connect`, which creates an
+empty 0600 file when nothing is there; SQLite gives `-wal` and `-shm` the database's mode.
+`airlock audit summarize` and `export`, `airlock access-review report`,
+`airlock-conformance export` and `airlock attest receipt emit` write `--output` through
+`write_owner_only`. A second account that appends to a log Airlock created gets `EACCES`,
+and its records are dropped with only `audit_log_write_failed`: a shared log is created
+by the operator (`logrotate`'s `create`) ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
 
 ## Telemetry
 
@@ -239,8 +250,9 @@ every area's path globs, so this page is its home.
 
 ## If you are changing this
 
-- A new writer of an audit or decision log file opens it with `opener=owner_only` and never
-  chmods an existing file (`tests/test_owner_only_logs.py`).
+- A new writer of an audit or decision log file, a new SQLite store or a new `--output` report
+  of call data creates its file owner-only (`opener=owner_only`, `create_owner_only`,
+  `write_owner_only`) and never chmods an existing file (`tests/test_owner_only_logs.py`).
 - A new `AuditRecord` field: None by default, appended last, the order test updated,
   mirrored in decision details, passed at every `audit_logger.log(` site, and added to the
   SIEM mapper and its docs pages if it should reach a SIEM.

@@ -131,7 +131,7 @@ rather than starting again at sequence 0.
 
 A log or checkpoint file the process creates is owner-only: mode 0600, or less when the
 umask takes more away. A file that already exists keeps its mode, and the pruned log keeps
-the mode the log had.
+the mode the log had, and its group where the account that prunes it may give it that group.
 
 The CLI reads the key from an environment variable, so it stays out of the command line
 and shell history:

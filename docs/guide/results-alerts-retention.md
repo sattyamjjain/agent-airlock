@@ -97,3 +97,17 @@ owner-only: mode 0600, or less when the umask takes more away. A log that alread
 keeps its mode, and a rotated file keeps the mode it had. For a reader in another account
 (a log shipper), rotate with an external tool that creates the new file with the mode the
 reader needs (`logrotate`'s `create`): Airlock appends to it and leaves its mode alone.
+The header goes only into a log this process creates, so a log another process created
+first, or appended to just after a rotation, keeps its records.
+
+The same holds for the other files Airlock writes about calls: the SQLite stores (the effect
+guard's, the approval ledger, the quarantine store, the AP2 mandate, baseline, capability-cap,
+commerce-cap and CIMD pin stores, whose `-wal` and `-shm` files SQLite gives the database's
+mode) and what `airlock audit summarize`, `airlock audit export`, `airlock access-review
+report`, `airlock-conformance export` and `airlock attest receipt emit` write with `--output`.
+
+Several accounts that write one audit log need a log that already exists and that they may
+all write, such as one created group-writable (`logrotate`'s `create 0660 <owner> <group>`).
+A log Airlock creates is 0600 even under a shared-group umask (002), where it used to be
+0664, so a second account's appends fail with `EACCES`: each failed record is dropped, with
+only an `audit_log_write_failed` error in that process's log.

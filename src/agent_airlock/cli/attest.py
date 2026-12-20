@@ -19,6 +19,7 @@ import json
 import sys
 from pathlib import Path
 
+from .._owner_only import write_owner_only
 from ..attest import (
     AttestationEnvelope,
     AttestationVerificationError,
@@ -202,7 +203,7 @@ def _cmd_receipt_emit(args: argparse.Namespace) -> int:
     )
     text = receipt_to_json(receipt)
     if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
+        write_owner_only(args.output, text)
         print(f"OK: receipt written to {args.output}")
     else:
         print(text)

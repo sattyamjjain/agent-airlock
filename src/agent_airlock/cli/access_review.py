@@ -30,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .._owner_only import owner_only
+from .._owner_only import owner_only, write_owner_only
 from ..access_review import (
     Review,
     build_access_review,
@@ -120,7 +120,7 @@ def _cmd_report(args: argparse.Namespace) -> int:
     text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     if args.output:
         try:
-            Path(args.output).write_text(text, encoding="utf-8")
+            write_owner_only(args.output, text)
         except OSError as exc:
             print(f"{_PROG} report: cannot write {args.output}: {exc}", file=sys.stderr)
             return 2

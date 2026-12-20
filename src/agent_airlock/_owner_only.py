@@ -16,6 +16,28 @@ import os
 OWNER_ONLY = 0o600
 
 
+def write_owner_only(path: str | os.PathLike[str], text: str) -> None:
+    """Write ``text`` (UTF-8) to ``path``: a file this creates is owner-only, an existing
+    one is truncated and keeps its mode."""
+    with open(path, "w", encoding="utf-8", opener=owner_only) as handle:
+        handle.write(text)
+
+
+def create_owner_only(path: str | os.PathLike[str]) -> None:
+    """Create ``path`` empty and owner-only when nothing is there, before a store's own
+    open (SQLite's) creates it with the umask's mode; SQLite gives its ``-wal`` and
+    ``-shm`` files the database file's mode. Anything already there is left as it is, and
+    any other failure is left for that open to report in its own terms. ``:memory:`` and
+    ``file:`` URIs are not paths and are skipped."""
+    name = os.fspath(path)
+    if not name or name == ":memory:" or name.startswith("file:"):
+        return
+    try:
+        os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, OWNER_ONLY))
+    except OSError:
+        return
+
+
 def owner_only(path: str | os.PathLike[str], flags: int) -> int:
     """``open(path, mode, opener=owner_only)``: open with ``open()``'s flags, creating the
     file with mode :data:`OWNER_ONLY`.

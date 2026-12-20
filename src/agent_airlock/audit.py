@@ -429,8 +429,7 @@ class AuditLogger:
 
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            if not self.path.exists():
-                self._write_header()
+            self._write_header()
         except OSError as e:
             logger.error(
                 "audit_log_unavailable",
@@ -444,7 +443,9 @@ class AuditLogger:
             self.enabled = False
 
     def _write_header(self) -> None:
-        """Write a header comment to new audit files."""
+        """Write a header comment to a new audit file: only one this call creates, so a log
+        another process created, or appended to after a rotation's rename, keeps its
+        records (an exists-then-"w" check truncated them)."""
         if self.path is None:
             return
         header = (
@@ -454,8 +455,11 @@ class AuditLogger:
             f"# \n"
         )
         # Owner-only when this creates it (rotation's new log too); see _owner_only.
-        with open(self.path, "w", opener=owner_only) as f:
-            f.write(header)
+        try:
+            with open(self.path, "x", encoding="utf-8", opener=owner_only) as f:
+                f.write(header)
+        except FileExistsError:
+            return
 
     def log(
         self,

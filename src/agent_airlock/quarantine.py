@@ -36,6 +36,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from ._owner_only import create_owner_only
 from .guards import GuardCall, GuardResult
 
 __all__ = [
@@ -170,6 +171,7 @@ class QuarantineStore:
         self._last_event: QuarantineEvent | None = None
         self._has_set_by = True
         if self._path is not None:
+            create_owner_only(self._path)
             with self._db() as db:
                 try:
                     _migrate(db)

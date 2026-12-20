@@ -13,8 +13,24 @@ process creates gets 0600, or less when the umask takes more away. That covers t
 logs `airlock quarantine` and `airlock access-review record` create. A file that already
 exists keeps its mode: Airlock never calls chmod on a log it did not just create. Rotation's
 new live log is created 0600, and the rotated file keeps the mode it had. `prune()` writes
-the pruned log to a fresh staging file and gives it the mode the log had before it replaces
-the log, so pruning never changes the mode an operator chose.
+the pruned log to a fresh staging file and gives it the mode the log had, and its group
+where the pruning account may (best effort), before it replaces the log, so pruning never
+changes the mode or group an operator chose. The audit header goes only into a log this
+process creates (`open(..., "x")`): an exists-then-"w" check truncated a log another process
+created first, or appended to right after a rotation's rename.
+
+The same rule covers the other files that hold call data. Every SQLite store (the effect
+guard's, the approval ledger, quarantine, AP2 mandates, baseline, capability caps, commerce
+caps, CIMD pins) is pre-created empty and 0600 before `sqlite3.connect`, and SQLite gives
+its `-wal` and `-shm` files the database's mode. The reports `airlock audit summarize` and
+`export`, `airlock access-review report`, `airlock-conformance export` and `airlock attest
+receipt emit` write with `--output` are created 0600 too. An existing file keeps its mode
+in every case.
+
+The cost: several accounts that append to one audit log now need a
+log the operator created writable for them all. Under a shared-group umask (002) Airlock used
+to create it 0664; now it is 0600, and another account's appends fail with `EACCES`, each
+record dropped with only `audit_log_write_failed`. The retention guide says so.
 
 Why: an audit record names the tool, the agent, the session and refused argument values,
 and the decision log is the tamper evidence. Under the usual 022 umask both were created

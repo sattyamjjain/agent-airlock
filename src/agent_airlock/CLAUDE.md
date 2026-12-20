@@ -101,7 +101,9 @@ src/agent_airlock/
 │                      `json.dumps`, so Python 3.14+ refuses at the same depth as 3.13
 ├── _owner_only.py     the `open(..., opener=owner_only)` every audit and decision log
 │                      writer passes: a file it creates is 0600 (the umask may take more),
-│                      an existing one keeps its mode; imports only `os`
+│                      an existing one keeps its mode; `create_owner_only` (an empty 0600
+│                      file before a SQLite store's connect) and `write_owner_only` (the
+│                      `--output` reports); imports only `os`
 ├── _coro.py           stdlib-only `is_coroutine_function`, used by core.py and retry.py in
 │                      place of the deprecated `asyncio.iscoroutinefunction`
 ├── _arg_walk.py       names positional arguments by parameter and walks what they hold

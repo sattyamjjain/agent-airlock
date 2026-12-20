@@ -43,6 +43,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+from ._owner_only import create_owner_only
 from .guards import GuardCall, GuardResult
 
 __all__ = ["AP2MandateGuard", "MandateStore"]
@@ -69,6 +70,7 @@ class MandateStore:
         self._memory: dict[str, int] = {}
         self._path = Path(path) if path is not None else None
         if self._path is not None:
+            create_owner_only(self._path)
             with sqlite3.connect(self._path) as db:
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS spent (key TEXT PRIMARY KEY, amount INTEGER)"
