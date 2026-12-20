@@ -195,7 +195,11 @@ class AirlockResponse:
             data["warnings"] = self.warnings
 
         if self.metadata:
-            data["metadata"] = self.metadata
+            data["metadata"] = (
+                {k: v for k, v in self.metadata.items() if k not in _RESOLVED_PATH_DETAILS}
+                if self.block_reason is BlockReason.PATH_VIOLATION
+                else self.metadata
+            )
 
         if self.retryable is not None:
             data["retryable"] = self.retryable
@@ -1026,6 +1030,11 @@ def handle_rate_limit(
 #: its coverage helps a search for the gaps. ``on_blocked`` still gets the full message.
 _WITHHELD_PATH_DETAILS = frozenset({"pattern", "symlink_location"})
 
+#: (1.3.7) Path-refusal details :meth:`AirlockResponse.to_dict` leaves out: where the path
+#: resolved to tells the model where a symlink leads. They stay on ``metadata`` for the
+#: host, and step 3 logs them.
+_RESOLVED_PATH_DETAILS = frozenset({"resolved_path"})
+
 #: Path refusals whose hints need nothing from the refusal's details.
 _STATIC_PATH_FIX_HINTS: dict[str, list[str]] = {
     "denied_pattern": [
@@ -1081,11 +1090,18 @@ def _path_fix_hints(violation_type: str, details: dict[str, Any]) -> list[str]:
     ]
 
 
+#: (1.3.7) The details a refusal of a path read from bytes keeps: none of them holds the
+#: bytes or anything read from them.
+_BYTES_PATH_DETAILS = frozenset({"allowed_roots", "max_depth"})
+
+
 def handle_path_violation(
     func_name: str,
     path: str,
     violation_type: str,
     details: dict[str, Any] | None = None,
+    *,
+    argument: str | None = None,
 ) -> AirlockResponse:
     """Create a response for filesystem path violations.
 
@@ -1100,11 +1116,35 @@ def handle_path_violation(
             the argument walk stopped, e.g. ``"paths[0]"``).
         violation_type: Type of path violation (e.g., "outside_allowed_roots").
         details: Additional details about the violation.
+        argument: (1.3.7) For a path read from bytes, the argument that held them: the
+            refusal names it and the kind of problem, and keeps only
+            :data:`_BYTES_PATH_DETAILS`, never the path, since the bytes may hold content
+            (a token in a file name, a whole upload).
 
     Returns:
         AirlockResponse explaining the path violation.
     """
     details = details or {}
+    if argument is not None:
+        argument = argument.encode("utf-8", "backslashreplace").decode("utf-8")
+        kept = {key: value for key, value in details.items() if key in _BYTES_PATH_DETAILS}
+        return AirlockResponse.blocked_response(
+            reason=BlockReason.PATH_VIOLATION,
+            error=(
+                f"AIRLOCK_BLOCK: Bytes in argument '{argument}' of '{func_name}' name a path "
+                f"the policy refuses ({violation_type})"
+            ),
+            fix_hints=_path_fix_hints(violation_type, kept),
+            metadata={
+                "function": func_name,
+                "argument": argument,
+                "violation_type": violation_type,
+                **kept,
+            },
+        )
+    # (1.3.7) a path read from bytes may hold a lone surrogate, which a UTF-8 encoder of
+    # the refusal raises on: written as its escape
+    path = path.encode("utf-8", "backslashreplace").decode("utf-8")
     error = (
         f"AIRLOCK_BLOCK: Argument '{path}' of '{func_name}' could not be inspected for paths"
         if violation_type == "uninspectable_argument"

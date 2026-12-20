@@ -21,7 +21,7 @@ import itertools
 import os
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,7 +67,12 @@ class FilesystemPolicy:
         allow_symlinks: If False, reject paths that resolve through symlinks.
                        SECURITY: Set False to prevent symlink-based escapes.
         deny_patterns: List of glob patterns to deny. Matched against the
-                      resolved path. Supports ** for recursive matching.
+                      resolved path. Supports ** for recursive matching. A pattern
+                      with a dot-led component (``*.env``, ``**/.ssh/**``) is also
+                      matched case-folded; one without (``id_rsa``,
+                      ``**/secrets/**``) only as written, so on a file system that
+                      ignores case list each spelling it should refuse
+                      (:func:`_reads_whatever_the_case`).
         max_path_depth: Maximum directory depth from root. Prevents DoS via
                        extremely deep paths.
         bind_resolved_paths: If True, ``@Airlock`` hands the tool the absolute path each
@@ -127,6 +132,157 @@ def _upcase_fold(text: str) -> str:
     """``text`` case-folded as NTFS compares names (1.3.5): it upper-cases them, and the
     dotless ``ı`` upper-cases to ``I`` although it case-folds to itself."""
     return text.casefold().replace("\u0131", "i")
+
+
+#: (1.3.7) A byte a POSIX name held that is not UTF-8, as Python decodes it
+#: (``surrogateescape``): ``\udc80`` to ``\udcff``.
+_ESCAPED_BYTE = re.compile("[\udc80-\udcff]")
+#: (1.3.7) A lone surrogate that stands for no byte (``surrogateescape`` makes only
+#: ``\udc80`` to ``\udcff``): no POSIX name holds one, and ``os.fsencode`` cannot encode it.
+#: :func:`validate_path` and ``SafePath`` both refuse it, whatever the platform.
+_NOT_A_BYTE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
+#: Paths that name another path on this machine: macOS's ``/private/etc`` (``/etc``), its
+#: data volume (``/System/Volumes/Data/Users``, a firmlink ``realpath`` does not rewrite)
+#: and boot volume (``/Volumes/Macintosh HD``), another volume's ``Users`` or ``private``, a
+#: Windows drive under WSL (``/mnt/c``), an ostree system's ``/var/home``, and a process's
+#: or thread's view of the root (``/proc/self/root/etc/shadow``, ``/proc/1/task/1/root``).
+#: Each is read as that path, and the result again, until nothing changes. The shell
+#: policy reads the same table (``_read_path``), and since 1.3.7 so do ``SafePath`` and
+#: :func:`validate_path` (:func:`_written_forms`), each after :data:`_KERNEL_PREFIXES`.
+_ALIASED_ROOTS = (
+    re.compile(r"^/private(?=/(?:etc|var|tmp)(?:/|$))", re.IGNORECASE),
+    re.compile(r"^/system/volumes/data(?=/|$)", re.IGNORECASE),
+    re.compile(r"^/proc/[^/]+/(?:task/[^/]+/)?root(?=/|$)", re.IGNORECASE),
+    re.compile(r"^/volumes/macintosh hd(?=/|$)", re.IGNORECASE),
+    re.compile(r"^/volumes/[^/]+(?=/(?:users|private|etc|home|root)(?:/|$))", re.IGNORECASE),
+    re.compile(r"^/mnt/[a-z](?=/|$)", re.IGNORECASE),
+    re.compile(r"^/var(?=/home(?:/|$))", re.IGNORECASE),
+)
+#: (1.3.7) macOS's kernel prefixes: ``/.nofollow/<path>`` opens ``<path>`` without following
+#: a symlink, and ``/.resolve/<N>/<path>`` opens it with resolve flags ``N``, any decimal
+#: number (macOS 27.3). Neither is a directory a deny pattern names, so each is read as the
+#: path after it, before :data:`_ALIASED_ROOTS` and the volfs check, any number of them, with
+#: any run of separators and ``.`` components, in any case, and with any number as ``N``
+#: (reading more spellings than the kernel opens only adds refusals). Possessive, so a long
+#: run fails in linear time.
+_KERNEL_PREFIXES = re.compile(
+    r"^(?:[/\\]++(?:\.[/\\]++)*+(?:\.nofollow|\.resolve[/\\]++[0-9]++)(?=[/\\]|$))++",
+    re.IGNORECASE,
+)
+
+
+def _without_kernel_prefixes(path: str) -> str:
+    """``path`` without the :data:`_KERNEL_PREFIXES` it starts with (1.3.7), or ``path``
+    itself when it starts with none."""
+    found = _KERNEL_PREFIXES.match(path)
+    if found is None:
+        return path
+    return "/" + path[found.end() :].lstrip("/\\")
+
+
+#: (1.3.7) macOS's volfs: ``/.vol/<device>/<inode>`` opens a file by its inode, so no deny
+#: pattern can read which file it is. A path under it is refused whenever a deny pattern is
+#: set, by ``SafePath``, :func:`validate_path` and the shell policy alike. Read case-folded,
+#: with any run of separators and ``.`` components before it.
+_VOLUME_BY_INODE = re.compile(r"^[/\\]+(?:\.[/\\]+)*\.vol(?:[/\\]|$)", re.IGNORECASE)
+#: What a refusal under :data:`_VOLUME_BY_INODE` gives as its pattern.
+VOLUME_BY_INODE = "/.vol/*"
+
+
+def _byte_form(text: str) -> str | None:
+    """``text`` as the file system reads the bytes it stands for (1.3.7), or None when that
+    is ``text`` itself. ``os.fsencode`` turns each escaped byte (``\udcc5\udcbf``) back
+    into the byte it was, and those bytes may be the UTF-8 of a character a case-folding
+    file system folds (``ſ`` is ``s``, the Kelvin sign is ``k``), so ``.\udcc5\udcbfsh``
+    opens ``.ssh`` there. Read here as UTF-8 again, whatever the platform."""
+    if _ESCAPED_BYTE.search(text) is None:
+        return None
+    try:
+        raw = text.encode("utf-8", "surrogateescape")
+    except UnicodeEncodeError:
+        return None  # a surrogate no byte stands for: refused before it is read
+    decoded = raw.decode("utf-8", "surrogateescape")
+    return decoded if decoded != text else None
+
+
+def _written_forms(text: str) -> list[str]:
+    """``text``, its :func:`_byte_form`, and (1.3.7) each read through
+    :data:`_ALIASED_ROOTS`, so ``/private/etc/passwd`` and
+    ``/System/Volumes/Data/private/etc/passwd`` meet ``/etc/passwd``. Each further form
+    only adds what a deny pattern is matched against."""
+    forms = [text]
+    decoded = _byte_form(text)
+    if decoded is not None:
+        forms.append(decoded)
+    for form in list(forms):
+        forms += _unaliased(form)
+    return list(dict.fromkeys(forms))
+
+
+def _unaliased(path: str) -> list[str]:
+    """``path`` read through :data:`_ALIASED_ROOTS` (1.3.7): each other path it names on
+    this machine, the result read again until nothing changes; empty when it names none.
+    A path that names none costs one failed match per entry."""
+    found: list[str] = []
+    current = path
+    for _ in range(len(_ALIASED_ROOTS) + 1):
+        before = current
+        # (1.3.7) a kernel prefix first, and its result kept on its own too
+        stripped = _without_kernel_prefixes(current)
+        if stripped != current:
+            found.append(stripped)
+        current = stripped
+        for alias in _ALIASED_ROOTS:
+            current = alias.sub("", current, count=1) or "/"
+        if current == before:
+            break
+        if current != stripped:
+            found.append(current)
+    return found
+
+
+def _escaped(text: str) -> str:
+    """``text`` with each lone surrogate written as its escape (``\\udcc5``), for a
+    refusal's message (1.3.7): pydantic, a JSON encoder or a log handler writing UTF-8 raises
+    ``UnicodeEncodeError`` on a lone surrogate, which a path read from bytes can hold."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def _by_inode(forms: Iterable[str]) -> bool:
+    """Whether a form names a file under :data:`_VOLUME_BY_INODE` (1.3.7), as written or
+    read through :func:`_unaliased` (``/.nofollow/.vol/1/2``)."""
+    return any(
+        _VOLUME_BY_INODE.match(each) is not None
+        for form in forms
+        for each in (form, *_unaliased(form))
+    )
+
+
+@functools.cache
+def _resolution_limit() -> int:
+    """The longest absolute path, in bytes, the file system resolves (``PATH_MAX``: 1024 on
+    macOS, 4096 on Linux). ``realpath`` leaves a longer one unresolved without a word: the
+    ``lstat`` of each component past it fails, so a symlink there is never followed."""
+    try:
+        limit = os.pathconf("/", "PC_PATH_MAX")
+    except (AttributeError, OSError, ValueError):
+        return 1024
+    return limit if isinstance(limit, int) and limit > 0 else 1024
+
+
+def _resolution_incomplete(written: str, *resolutions: str) -> bool:
+    """Whether ``realpath`` may have left a path a tool can still open unresolved (1.3.7):
+    the path as ``written`` is shorter than :func:`_resolution_limit`, so ``open`` takes it
+    (relative to the working directory, or as given), while its absolute form or what
+    ``realpath`` gave is not, so a symlink past the limit went unread. A path written that
+    long or longer opens nothing (``ENAMETOOLONG``), so it is not refused for its length."""
+    limit = _resolution_limit()
+    try:
+        if len(os.fsencode(written)) >= limit:
+            return False
+        return any(len(os.fsencode(resolution)) >= limit for resolution in resolutions)
+    except UnicodeError:
+        return True
 
 
 def _opened_name(name: str) -> str:
@@ -333,21 +489,51 @@ def _matches_deny_pattern(path: Path, patterns: list[str]) -> str | None:
     if matched is not None:
         return matched
     written = str(path)
-    opened = _windows_form(written)
-    shorts = short_name_forms(opened, tuple(patterns))
-    # every spelling read before the limit, so a path denied as written is never held
-    for form in dict.fromkeys((_fold_trailing_dots(written), opened, *(shorts or ()))):
-        if form != written:
-            matched = _matches_deny_pattern_as_written(Path(form), patterns)
-            if matched is not None:
-                return matched
-    if shorts is None and patterns:
+    complete = True
+    # (1.3.7) also as the bytes it stands for and without macOS's /private
+    # (:func:`_written_forms`); every spelling read before the limit, so a path denied as
+    # written is never held
+    for base in _written_forms(written):
+        opened = _windows_form(base)
+        shorts = short_name_forms(opened, tuple(patterns))
+        complete = complete and shorts is not None
+        for form in dict.fromkeys((base, _fold_trailing_dots(base), opened, *(shorts or ()))):
+            if form != written:
+                matched = _matches_deny_pattern_as_written(Path(form), patterns)
+                if matched is not None:
+                    return matched
+    if not complete and patterns:
         return SHORT_NAME_LIMIT  # more spellings than are read
     return None
 
 
 def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | None:
-    """Check ``path`` exactly as given against each deny pattern."""
+    """Check ``path`` exactly as given against each deny pattern, and then (1.3.7) its
+    case-folded form against each pattern :func:`_reads_whatever_the_case` reads so: on a
+    file system that ignores case (macOS's and Windows' by default) ``.ENV`` opens
+    ``.env``. The first reading is the one before 1.3.7, so the second only adds. A name
+    holding a dotless ``ı`` is read as NTFS compares it too (:func:`_upcase_fold`):
+    ``.gıt`` opens ``.git`` on Windows."""
+    matched = _pattern_met(path, patterns)
+    if matched is not None:
+        return matched
+    caseless = [pattern for pattern in patterns if _reads_whatever_the_case(pattern)]
+    if not caseless:
+        return None
+    folded_text = str(path).casefold()
+    folded = Path(folded_text)
+    upcased = Path(folded_text.replace("\u0131", "i")) if "\u0131" in folded_text else None
+    for pattern in caseless:
+        if _pattern_met(folded, [pattern.casefold()]) is not None:
+            return pattern
+        if upcased is not None and _pattern_met(upcased, [_upcase_fold(pattern)]) is not None:
+            return pattern
+    return None
+
+
+def _pattern_met(path: Path, patterns: list[str]) -> str | None:
+    """The first of ``patterns`` that ``path`` meets as written: the whole path, its name
+    or (for ``**/.git/**``) one of its components."""
     path_str = str(path)
     path_name = path.name
 
@@ -364,6 +550,21 @@ def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | N
                 return pattern
 
     return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _reads_whatever_the_case(pattern: str) -> bool:
+    """Whether a deny pattern is matched whatever the case (1.3.7): one of its components
+    starts with a dot once its leading wildcards are set aside (``.env``, ``*.pem``,
+    ``**/.ssh/**``, ``.env.*``). Such a pattern names a dot file, a dot directory or an
+    extension, and its folded form meets no ordinary project name, while a file system that
+    ignores case opens ``.ENV`` as ``.env``. A pattern with no dot-led component keeps its
+    case-sensitive match, or ``SYSTEM`` would refuse a file named ``system``."""
+    for part in pattern.replace("\\", "/").split("/"):
+        bare = part.lstrip("*?")
+        if bare.startswith(".") and bare.strip("."):
+            return True
+    return False
 
 
 def is_path_within_roots(path: Path, roots: list[Path]) -> bool:
@@ -477,6 +678,21 @@ def validate_path(
             original_path,
             "invalid_path",
         )
+    # 1.3.7: text the file system cannot encode (a lone surrogate outside the
+    # surrogateescape range on POSIX) names no file; os.lstat raised UnicodeEncodeError out
+    # of the symlink walk on one, and realpath let one through past a symlink loop.
+    # Refused on every platform, as SafePath refuses it (_NOT_A_BYTE).
+    try:
+        os.fsencode(original_path)
+        if _NOT_A_BYTE.search(original_path) is not None:
+            raise UnicodeEncodeError("utf-8", original_path, 0, 1, "a surrogate no byte is")
+    except UnicodeError as exc:
+        raise PathValidationError(
+            "Path holds text the file system cannot encode",
+            original_path,
+            "invalid_path",
+            {"error": type(exc).__name__},
+        ) from exc
 
     home_relative = _home_relative(original_path)
     expanded = _expand_home(original_path, home_relative) if home_relative is not None else None
@@ -492,13 +708,20 @@ def validate_path(
 
     logger.debug(
         "path_validated",
-        original_path=original_path,
-        resolved_path=str(resolved),
+        original_path=_loggable(original_path),
+        resolved_path=_loggable(str(resolved)),
         home_form_checked=expanded is not None,
         allowed_roots_count=len(policy.allowed_roots),
     )
 
     return resolved
+
+
+def _loggable(text: str) -> str:
+    """``text`` with any lone surrogate escaped (1.3.7): a log line holding one raises
+    ``UnicodeEncodeError`` when it is written to a strict UTF-8 stream, out of a call
+    whose path was admitted."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def _validate_form(
@@ -529,7 +752,7 @@ def _validate_form(
         )
 
     # Check if path exists for must_exist validation
-    if must_exist and not path.exists():
+    if must_exist and not _exists(path, original_path):
         raise PathValidationError(
             f"Path does not exist: {original_path}",
             original_path,
@@ -540,6 +763,7 @@ def _validate_form(
     # SECURITY: Use os.path.realpath for canonical resolution
     try:
         resolved = Path(os.path.realpath(path))
+        absolute = os.path.abspath(path)
     except (OSError, ValueError) as e:
         raise PathValidationError(
             f"Failed to resolve path: {e}",
@@ -547,6 +771,16 @@ def _validate_form(
             "resolution_failed",
             {"error": str(e)},
         ) from e
+    # (1.3.7) ``realpath`` leaves a path past PATH_MAX unresolved, so a symlink there is
+    # never read, while ``open`` follows it (relative to the working directory): refused,
+    # as SafePath refuses it, whatever ``allow_symlinks`` says
+    if _resolution_incomplete(str(path), str(resolved), absolute):
+        raise PathValidationError(
+            "Path is too long to resolve",
+            original_path,
+            "resolution_failed",
+            {"error": "too long to resolve"},
+        )
 
     # Check for symlinks if not allowed
     if not policy.allow_symlinks:
@@ -566,6 +800,13 @@ def _validate_form(
 
     # Check deny patterns
     if policy.deny_patterns:
+        if _by_inode((str(resolved), str(path))):  # (1.3.7) a file named by its inode
+            raise PathValidationError(
+                "Path names a file by its volume and inode, which no deny pattern can read",
+                original_path,
+                "denied_pattern",
+                {"pattern": VOLUME_BY_INODE},
+            )
         matched_pattern = _matches_deny_pattern(resolved, policy.deny_patterns)
         if matched_pattern:
             raise PathValidationError(
@@ -591,6 +832,21 @@ def _validate_form(
     return resolved
 
 
+def _exists(path: Path, original_path: str) -> bool:
+    """Whether ``path`` exists, for ``must_exist``. ``Path.exists`` raises on a name too
+    long for the file system (``ENAMETOOLONG``) and on text it cannot encode; such a path
+    is refused rather than let the error escape (1.3.7)."""
+    try:
+        return path.exists()
+    except (OSError, ValueError) as exc:
+        raise PathValidationError(
+            "Path could not be checked for existence",
+            original_path,
+            "resolution_failed",
+            {"error": type(exc).__name__},
+        ) from exc
+
+
 def _refuse_symlinked(path: Path, original_path: str, form_details: dict[str, Any]) -> None:
     """Refuse ``path`` when any component of its absolute form is a symlink.
 
@@ -610,7 +866,7 @@ def _refuse_symlinked(path: Path, original_path: str, form_details: dict[str, An
             mode = os.lstat(current).st_mode
         except FileNotFoundError:
             mode = 0
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: text the OS cannot encode (1.3.7)
             raise PathValidationError(
                 "Path could not be checked for symlinks",
                 original_path,

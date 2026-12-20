@@ -195,7 +195,9 @@ class TestCorpus:
             )
             assert self_check(candidate(scenario.malformed, "validation_error")) is None
 
-    def test_a_relative_path_would_leak_the_working_directory(self) -> None:
+    def test_a_relative_path_refusal_leaves_the_working_directory_out(self) -> None:
+        # Since 1.3.7 a path refusal's to_dict() leaves out the resolved path, which carried
+        # the working directory; the detector still finds one wherever a payload holds it.
         with cli.quiet_airlock_logs():
             result, _ = catalogue.invoke(
                 "read_file",
@@ -203,7 +205,9 @@ class TestCorpus:
                 {"path": "reports/q3.txt"},
             )
         assert catalogue.is_refusal(result)
-        assert catalogue.leaks_local_path(result)
+        assert not catalogue.leaks_local_path(result)
+        leaked = {**result, "metadata": {"resolved_path": str(Path.cwd() / "reports/q3.txt")}}
+        assert catalogue.leaks_local_path(leaked)
 
     def test_scenario_round_trip(self, corpus: list[Scenario]) -> None:
         for scenario in corpus[::25]:

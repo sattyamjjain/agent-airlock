@@ -37,6 +37,7 @@ import binascii
 import enum
 import fnmatch
 import ipaddress
+import os
 import re
 import socket
 from collections.abc import Callable, Mapping
@@ -50,7 +51,21 @@ from pydantic import AfterValidator
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
 from ._url_host import decimal_ipv4, host_spellings, unreadable_spellings, whatwg_ipv4
-from .filesystem import SHORT_NAME_LIMIT, _fold_trailing_dots, _windows_form, short_name_forms
+from .filesystem import (
+    _NOT_A_BYTE,
+    SHORT_NAME_LIMIT,
+    VOLUME_BY_INODE,
+    _by_inode,
+    _escaped,
+    _fold_trailing_dots,
+    _reads_whatever_the_case,
+    _resolution_incomplete,
+    _unaliased,
+    _upcase_fold,
+    _windows_form,
+    _written_forms,
+    short_name_forms,
+)
 
 logger = structlog.get_logger("agent-airlock.safe_types")
 
@@ -324,6 +339,22 @@ CREDENTIAL_DENY_PATTERNS = [
 # match, as before.
 _CASELESS_PATTERNS = frozenset(
     PERSISTENCE_DENY_PATTERNS + AGENT_CONFIG_DENY_PATTERNS + CREDENTIAL_DENY_PATTERNS
+)
+
+# Since 1.3.7 the older defaults are also read case-folded, after that match: those whose
+# folded form meets only a dot file, a key or certificate extension, a system file or the
+# Active Directory database, never an ordinary project name. On a file system that ignores
+# case (macOS's and Windows' by default) ``.ENV``, ``.SSH/id_rsa`` and ``x.PEM`` open
+# ``.env``, ``.ssh/id_rsa`` and ``x.pem``. ``credentials``, ``SAM`` and ``SYSTEM`` keep
+# their case-sensitive match alone, or a project's own ``Credentials`` or ``system`` would
+# be refused; ``~`` and ``..`` hold no letter. Any other pattern with a dot-led component,
+# a caller's own included, is read case-folded too
+# (:func:`~agent_airlock.filesystem._reads_whatever_the_case`).
+_CASELESS_OLDER_PATTERNS = frozenset(
+    {
+        *("/etc/passwd", "/etc/shadow", "/etc/hosts", "/etc/sudoers", "/proc/*", "/sys/*"),
+        "ntds.dit",
+    }
 )
 
 
@@ -779,11 +810,31 @@ def _opened_forms(path: str, patterns: tuple[str, ...]) -> tuple[list[str], bool
     opens it (:func:`~agent_airlock.filesystem._windows_form`: ``.mcp.json::$DATA`` is
     ``.mcp.json``), and with each 8.3 short name read as each name of ``patterns`` it may
     stand for (:func:`~agent_airlock.filesystem.short_name_forms`). The flag is False when
-    the path holds more short-name spellings than are read: the others are still given."""
-    opened = _windows_form(_collapsed(path))
+    the path holds more short-name spellings than are read: the others are still given.
+    Since 1.3.7 each of these is also made of the path as the bytes it stands for, and
+    without the ``/private`` macOS resolves ``/etc`` into
+    (:func:`~agent_airlock.filesystem._written_forms`)."""
+    forms: list[str] = []
+    complete = True
+    for written in _written_forms(path):
+        found, read_all = _forms_of(written, patterns)
+        complete = complete and read_all
+        forms += found
+        collapsed = _collapsed(written)
+        if collapsed != written:
+            forms += _unaliased(collapsed)  # ``//private/./etc/passwd``
+    return list(dict.fromkeys(forms)), complete
+
+
+def _forms_of(written: str, patterns: tuple[str, ...]) -> tuple[list[str], bool]:
+    """The 1.3.5 spellings of one written form (:func:`_opened_forms`): as written, with
+    trailing dots and spaces dropped, collapsed, as Windows opens it, and each 8.3 short
+    name read as a name of ``patterns``; the flag as :func:`_opened_forms` gives it."""
+    collapsed = _collapsed(written)
+    opened = _windows_form(collapsed)
     shorts = short_name_forms(opened, patterns)
-    forms = (path, _fold_trailing_dots(path), _collapsed(path), opened, *(shorts or ()))
-    return list(dict.fromkeys(forms)), shorts is not None
+    found = (written, _fold_trailing_dots(written), collapsed, opened, *(shorts or ()))
+    return list(dict.fromkeys(found)), shorts is not None
 
 
 class SafePathValidator:
@@ -829,7 +880,10 @@ class SafePathValidator:
         Args:
             root_dir: If specified, paths must resolve within this directory.
             deny_patterns: Patterns to deny. Defaults to DEFAULT_PATH_DENY_PATTERNS.
-                          Set to [] to disable default patterns.
+                          Set to [] to disable default patterns. A pattern with a
+                          dot-led component (``*.pem``, ``.env``) is matched
+                          whatever the case; one without (``id_rsa``, ``secrets``)
+                          only as written, so list each spelling it should refuse.
             allow_absolute: Whether to allow absolute paths.
             extra_deny_patterns: Additional patterns to deny (appended to defaults).
         """
@@ -840,6 +894,8 @@ class SafePathValidator:
         if extra_deny_patterns:
             self.deny_patterns.extend(extra_deny_patterns)
         self.allow_absolute = allow_absolute
+        # (1.3.7) the anchored patterns the working directory does not meet, by directory
+        self._anchored_cache: tuple[tuple[str, tuple[str, ...]], list[str]] | None = None
 
     def __call__(self, value: str | Path) -> Path:
         """Validate and return safe path.
@@ -861,7 +917,7 @@ class SafePathValidator:
         # Check for parent traversal in the string (before resolution)
         if ".." in path_str:
             raise SafePathValidationError(
-                f"Path contains parent traversal: {path_str}",
+                f"Path contains parent traversal: {_escaped(path_str)}",
                 path=path_str,
                 pattern="..",
             )
@@ -869,7 +925,7 @@ class SafePathValidator:
         # Check for home directory
         if path_str.startswith("~"):
             raise SafePathValidationError(
-                f"Home directory access not allowed: {path_str}",
+                f"Home directory access not allowed: {_escaped(path_str)}",
                 path=path_str,
                 pattern="~",
             )
@@ -877,88 +933,325 @@ class SafePathValidator:
         # Check absolute path
         if not self.allow_absolute and path.is_absolute():
             raise SafePathValidationError(
-                f"Absolute paths not allowed: {path_str}",
+                f"Absolute paths not allowed: {_escaped(path_str)}",
                 path=path_str,
             )
 
         # Check against deny patterns, as written and as the file system opens it
-        # (_opened_forms). The refusal names the path as written.
+        # (_opened_forms). A match 1.3.5 made keeps its message, the path escaped so no
+        # lone surrogate reaches it (pydantic raised UnicodeEncodeError on one); a match
+        # only a 1.3.7 reading makes names neither the path nor the pattern.
         forms, complete = _opened_forms(path_str, tuple(self.deny_patterns))
-        for pattern in self.deny_patterns:
-            if any(self._matches_pattern(form, pattern) for form in forms):
+        pattern = self._denied(forms, self.deny_patterns)
+        if pattern is not None:
+            before = self._denied_as_before(path_str)
+            if before is not None:
                 raise SafePathValidationError(
-                    f"Path matches denied pattern '{pattern}': {path_str}",
+                    f"Path matches denied pattern '{before}': {_escaped(path_str)}",
                     path=path_str,
-                    pattern=pattern,
+                    pattern=before,
                 )
+            raise SafePathValidationError(
+                "Path names a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+        if self.deny_patterns and _by_inode(forms):
+            raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
         if not complete and self.deny_patterns:  # nothing to meet with no pattern
             raise SafePathValidationError(
-                f"Path holds more {SHORT_NAME_LIMIT} than are checked: {path_str}",
+                f"Path holds more {SHORT_NAME_LIMIT} than are checked: {_escaped(path_str)}",
                 path=path_str,
                 pattern=SHORT_NAME_LIMIT,
             )
 
+        # 1.3.7: a NUL, or a lone surrogate that stands for no byte, is in no file name.
+        # Until then the unrooted validator admitted both, and the rooted one raised
+        # ValueError or UnicodeEncodeError out of the pydantic validator. One that stands
+        # for a byte (a name that is not UTF-8) was read above as those bytes. The message
+        # leaves the value out.
+        if "\x00" in path_str or _NOT_A_BYTE.search(path_str) is not None:
+            raise SafePathValidationError(
+                "Path holds a NUL character or a lone surrogate that stands for no byte, "
+                "which no file name holds",
+                path=path_str,
+            )
+
         # Check within root if specified
         if self.root_dir is not None:
-            try:
-                if path.is_absolute():
-                    resolved = path.resolve()
-                else:
-                    resolved = (self.root_dir / path).resolve()
-
-                # Use os.path.commonpath for CVE-resistant traversal check
-                import os
-
-                try:
-                    common = os.path.commonpath([str(resolved), str(self.root_dir)])
-                    if common != str(self.root_dir):
-                        raise SafePathValidationError(
-                            f"Path escapes root directory {self.root_dir}: {path_str}",
-                            path=path_str,
-                        )
-                except ValueError:
-                    # Different drives on Windows
-                    raise SafePathValidationError(
-                        f"Path escapes root directory {self.root_dir}: {path_str}",
-                        path=path_str,
-                    ) from None
-            except OSError as e:
+            # 1.3.7: resolution walks every component, and its cost grows faster than the
+            # path, so a path past SAFE_PATH_MAX_COMPONENTS is refused before it runs
+            if len(path.parts) > SAFE_PATH_MAX_COMPONENTS:
                 raise SafePathValidationError(
-                    f"Path resolution failed: {e}",
+                    f"Path has more than {SAFE_PATH_MAX_COMPONENTS} components",
                     path=path_str,
-                ) from e
+                )
+            resolved = self._resolved(path, path_str, self.root_dir)
+            self._refuse_resolved(resolved, path_str, self.root_dir)
             return resolved
 
+        self._refuse_unrooted(path, path_str)
         return path
+
+    def _refuse_unrooted(self, path: Path, path_str: str) -> None:
+        """Meet the deny patterns with the path an unrooted ``path`` resolves to (1.3.7):
+        ``cfg/id_rsa``, with ``cfg`` a symlink to ``.ssh``, opens ``.ssh/id_rsa``, and on
+        macOS ``/etc/passwd`` resolves to ``/private/etc/passwd``. A relative path is read
+        as a rooted one is, the working directory its root; one that resolves outside it,
+        and an absolute one, by the whole resolved path. A path whose resolution follows no
+        link (the working directory joined to it, ``.`` and repeated separators dropped) is
+        not read again: its written forms were. The path is returned as given."""
+        if not self.deny_patterns:
+            return
+        if len(path.parts) > SAFE_PATH_MAX_COMPONENTS:
+            raise SafePathValidationError(
+                f"Path has more than {SAFE_PATH_MAX_COMPONENTS} components",
+                path=path_str,
+            )
+        try:
+            resolved = Path(os.path.realpath(path))
+            cwd = None if path.is_absolute() else Path(os.path.realpath(os.getcwd()))
+            lexical = os.path.normpath(path_str if cwd is None else os.path.join(cwd, path_str))
+        except (OSError, RuntimeError, ValueError) as e:
+            raise SafePathValidationError(
+                "Path resolution failed: the path or the working directory cannot be read",
+                path=path_str,
+            ) from e
+        if _resolution_incomplete(path_str, str(resolved), lexical):
+            raise SafePathValidationError(_TOO_LONG_TO_RESOLVE, path=path_str)
+        if _by_inode((str(resolved), lexical)):
+            raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if cwd is not None:
+            self._refuse_anchored(lexical, path_str, cwd)
+        if str(resolved) == lexical:
+            return
+        if cwd is not None and resolved.is_relative_to(cwd):
+            self._refuse_resolved(resolved, path_str, cwd)
+            return
+        forms, complete = _opened_forms(str(resolved), tuple(self.deny_patterns))
+        pattern = self._denied(forms, self.deny_patterns)
+        if pattern is not None:
+            raise SafePathValidationError(
+                "Path resolves to a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+        if not complete:
+            raise SafePathValidationError(
+                f"Path resolves to more {SHORT_NAME_LIMIT} than are checked",
+                path=path_str,
+                pattern=SHORT_NAME_LIMIT,
+            )
+
+    def _refuse_anchored(self, lexical: str, path_str: str, cwd: Path) -> None:
+        """Meet the anchored patterns (those starting with ``/``) with the working
+        directory joined to a relative path (1.3.7), before :meth:`_refuse_unrooted` returns
+        for a path no link changes: with the working directory ``/etc``, ``passwd`` opens
+        ``/etc/passwd``. Only the patterns the working directory itself does not meet, as a
+        rooted path reads its root, so a working directory in a denied place admits its
+        own files."""
+        anchored = self._anchored_for(cwd)
+        if not anchored:
+            return
+        pattern = self._denied(_opened_forms(lexical, tuple(anchored))[0], anchored)
+        if pattern is not None:
+            raise SafePathValidationError(
+                "Path resolves to a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+
+    def _anchored_for(self, cwd: Path) -> list[str]:
+        """The anchored patterns ``cwd`` does not meet, worked out once per working
+        directory and pattern list."""
+        key = (str(cwd), tuple(self.deny_patterns))
+        # getattr: a validator restored from an older pickle has no cache yet
+        cached: tuple[tuple[str, tuple[str, ...]], list[str]] | None = getattr(
+            self, "_anchored_cache", None
+        )
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        cwd_forms = _opened_forms(str(cwd), ())[0]
+        anchored = [
+            pattern
+            for pattern in self.deny_patterns
+            if pattern.startswith(("/", "\\")) and self._denied(cwd_forms, [pattern]) is None
+        ]
+        self._anchored_cache = (key, anchored)
+        return anchored
+
+    def _resolved(self, path: Path, path_str: str, root_dir: Path) -> Path:
+        """``path`` resolved under ``root_dir``, refused when it leaves it. A symlink loop
+        (``RuntimeError``) or text the file system cannot take (``ValueError``) is refused
+        too since 1.3.7, in words that leave the value out; until then each escaped the
+        validator as a raw exception."""
+        try:
+            resolved = path.resolve() if path.is_absolute() else (root_dir / path).resolve()
+        except OSError as e:
+            raise SafePathValidationError(
+                _escaped(f"Path resolution failed: {e}"),
+                path=path_str,
+            ) from e
+        except (RuntimeError, ValueError) as e:
+            raise SafePathValidationError(
+                "Path resolution failed: a symlink loop or a name the file system cannot hold",
+                path=path_str,
+            ) from e
+
+        # Use os.path.commonpath for CVE-resistant traversal check
+        try:
+            common = os.path.commonpath([str(resolved), str(root_dir)])
+        except ValueError:
+            common = None  # Different drives on Windows
+        if common != str(root_dir):
+            raise SafePathValidationError(
+                _escaped(f"Path escapes root directory {root_dir}: {path_str}"),
+                path=path_str,
+            )
+        # (1.3.7) past PATH_MAX realpath leaves the rest unresolved, a symlink there unread
+        lexical = os.path.normpath(path if path.is_absolute() else root_dir / path)
+        if _resolution_incomplete(path_str, str(resolved), lexical):
+            raise SafePathValidationError(_TOO_LONG_TO_RESOLVE, path=path_str)
+        if self.deny_patterns and _by_inode((str(resolved), lexical)):
+            raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        return resolved
+
+    def _refuse_resolved(self, resolved: Path, path_str: str, root_dir: Path) -> None:
+        """Meet the deny patterns with the path ``resolved`` names (1.3.7): ``cfg/id_rsa``,
+        with ``cfg`` a symlink to ``.ssh``, opens ``.ssh/id_rsa``. The part below
+        ``root_dir`` is read as the written path is; the whole resolved path only by the
+        patterns ``root_dir`` itself does not meet, so a root that sits in a denied
+        directory still admits its own files. The refusal names the path as written."""
+        patterns = self.deny_patterns
+        if not patterns:
+            return
+        inside = str(resolved.relative_to(root_dir))
+        forms, complete = _opened_forms(inside, tuple(patterns))
+        pattern = self._denied(forms, patterns)
+        if pattern is None:
+            # each read in its forms, so ``/private/etc/passwd`` meets ``/etc/passwd``
+            root_forms = _opened_forms(str(root_dir), ())[0]
+            whole = [p for p in patterns if self._denied(root_forms, [p]) is None]
+            pattern = self._denied(_opened_forms(str(resolved), tuple(whole))[0], whole)
+        # The refusal names neither the path nor the pattern (1.3.7): the resolved path
+        # tells the model where a symlink leads.
+        if pattern is not None:
+            raise SafePathValidationError(
+                "Path resolves to a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+        if not complete:
+            raise SafePathValidationError(
+                f"Path resolves to more {SHORT_NAME_LIMIT} than are checked",
+                path=path_str,
+                pattern=SHORT_NAME_LIMIT,
+            )
+
+    def _denied(self, forms: list[str], patterns: list[str]) -> str | None:
+        """The first of ``patterns`` a form meets: as before 1.3.7 first
+        (:meth:`_matches_pattern`), then, for a pattern :func:`_reads_folded` names, each
+        form case-folded. The first reading is unchanged, so the second only adds refusals.
+        Each form's separators and file name are worked out once, not once per pattern, and
+        the second reading skips a form and pattern that folding leaves as the first read
+        them. A folded form holding a dotless ``ı`` is also read as NTFS compares names
+        (:func:`~agent_airlock.filesystem._upcase_fold`, 1.3.7): ``.gıt`` opens ``.git``."""
+        readings = [_form_reading(form) for form in forms]
+        folded_texts = [form.casefold() for form in forms]
+        folded = [_form_reading(text) for text in folded_texts]
+        upcased = [
+            _form_reading(text.replace("\u0131", "i")) for text in folded_texts if "\u0131" in text
+        ]
+        for pattern in patterns:
+            if pattern in _CASELESS_PATTERNS:
+                if any(_met(reading, pattern.casefold()) for reading in folded):
+                    return pattern
+                if upcased and any(_met(r, _upcase_fold(pattern)) for r in upcased):
+                    return pattern
+            elif any(_met(reading, pattern) for reading in readings):
+                return pattern
+        changed = [fold for fold, reading in zip(folded, readings, strict=True) if fold != reading]
+        for pattern in patterns:
+            if not _reads_folded(pattern):
+                continue
+            target = pattern.casefold()
+            if any(_met(reading, target) for reading in (folded if target != pattern else changed)):
+                return pattern
+            if upcased and any(_met(r, _upcase_fold(pattern)) for r in upcased):
+                return pattern
+        return None
+
+    def _denied_as_before(self, path_str: str) -> str | None:
+        """The first pattern 1.3.5 refused ``path_str`` by: its spellings as written
+        (:func:`_forms_of`), each pattern met as :meth:`_matches_pattern` meets it. Read
+        only once a pattern is met, to choose the refusal's words."""
+        forms = _forms_of(path_str, tuple(self.deny_patterns))[0]
+        return next(
+            (p for p in self.deny_patterns if any(self._matches_pattern(f, p) for f in forms)),
+            None,
+        )
 
     def _matches_pattern(self, path: str, pattern: str) -> bool:
         """Check if path matches a deny pattern."""
-        # Normalize path separators
-        path_normalized = path.replace("\\", "/")
-        pattern_normalized = pattern.replace("\\", "/")
         if pattern in _CASELESS_PATTERNS:
             # macOS and Windows open ~/library/launchagents as ~/Library/LaunchAgents
-            path_normalized = path_normalized.casefold()
-            pattern_normalized = pattern_normalized.casefold()
+            return _meets(path.casefold(), pattern.casefold())
+        return _meets(path, pattern)
 
-        # Check exact match
-        if path_normalized == pattern_normalized:
-            return True
 
-        # Check if path ends with the pattern
-        if path_normalized.endswith("/" + pattern_normalized):
-            return True
+#: (1.3.7) The refusal of a path past :func:`~agent_airlock.filesystem._resolution_limit`,
+#: which ``realpath`` leaves unresolved, so a symlink in it would go unread.
+_TOO_LONG_TO_RESOLVE = "Path resolution failed: the path is too long to resolve"
+#: (1.3.7) The refusal of a path under ``/.vol`` (:data:`VOLUME_BY_INODE`).
+_BY_INODE = "Path names a file by its volume and inode, which no deny pattern can read"
 
-        # Check filename match
-        filename = Path(path_normalized).name
-        if fnmatch.fnmatch(filename, pattern_normalized):
-            return True
+#: (1.3.7) The most components a rooted :class:`SafePathValidator` resolves: resolution
+#: reads each one, at a cost that grows with the path before it, so the work grew faster
+#: than the path. A real path is far shorter (Linux's ``PATH_MAX`` is 4096 bytes).
+SAFE_PATH_MAX_COMPONENTS = 256
 
-        # Check full path match with glob
-        if fnmatch.fnmatch(path_normalized, pattern_normalized):
-            return True
 
+def _reads_folded(pattern: str) -> bool:
+    """Whether :class:`SafePathValidator` also reads ``pattern`` case-folded (1.3.7): an
+    older default in :data:`_CASELESS_OLDER_PATTERNS`, or one with a dot-led component.
+    The patterns of :data:`_CASELESS_PATTERNS` are read folded already."""
+    if pattern in _CASELESS_PATTERNS:
         return False
+    return pattern in _CASELESS_OLDER_PATTERNS or _reads_whatever_the_case(pattern)
+
+
+def _meets(path: str, pattern: str) -> bool:
+    """Whether ``path`` meets the deny ``pattern``, both as given: the whole path, its
+    end after a separator, its file name, or the whole path as a glob."""
+    return _met(_form_reading(path), pattern)
+
+
+def _form_reading(path: str) -> tuple[str, str]:
+    """``path`` with its separators normalized, and its file name: what :func:`_met`
+    reads of it."""
+    path_normalized = path.replace("\\", "/")
+    return path_normalized, Path(path_normalized).name
+
+
+def _met(reading: tuple[str, str], pattern: str) -> bool:
+    """:func:`_meets` on a path :func:`_form_reading` read."""
+    path_normalized, filename = reading
+    pattern_normalized = pattern.replace("\\", "/")
+
+    # Check exact match
+    if path_normalized == pattern_normalized:
+        return True
+
+    # Check if path ends with the pattern
+    if path_normalized.endswith("/" + pattern_normalized):
+        return True
+
+    # Check filename match
+    if fnmatch.fnmatch(filename, pattern_normalized):
+        return True
+
+    # Check full path match with glob
+    return fnmatch.fnmatch(path_normalized, pattern_normalized)
 
 
 class SafeURLValidator:

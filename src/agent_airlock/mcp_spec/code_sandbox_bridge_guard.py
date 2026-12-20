@@ -35,7 +35,15 @@ What it matches (any string argument, at any depth)
   __import__``, ``print(__import__)``), imported under another name, called through
   ``__call__``, replaced on a module (``builtins.__import__ = hook``) or looked up by name
   (``__builtins__['__import__']``, ``getattr(importlib, 'import_module')``), but not a
-  parameter, keyword argument, import list or ``__all__`` entry of that name; and ``pyodide`` under another name (``import pyodide as p``, ``p =
+  parameter, keyword argument, import list or ``__all__`` entry of that name. Since 1.3.7
+  a second reading beside the first also counts a parameter's annotation (``def h(a:
+  __import__)``), a dict key or slice bound (``{__import__: 0}``, ``s[__import__:]``), a
+  t-string field (``t'{__import__}'``: the template keeps the object), a template literal
+  read as PEP 701 nests quotes (``f"{d["k"]}{(g := __import__)}"``), a by-name call
+  whatever its other arguments (``getattr(__import__('builtins'), r'__import__')``,
+  ``dict.get(vars(builtins), '__import__')``, ``operator.methodcaller('__import__', n)``)
+  and the text of a literal that ``eval``, ``exec`` or ``compile`` runs, pieces joined
+  (``eval('__imp' 'ort__')``); and ``pyodide`` under another name (``import pyodide as p``, ``p =
   pyodide``, ``getattr(pyodide, 'code')``, ``pyodide.__getattribute__``) — the proxy a
   Pyodide program uses to reach the host JS runtime.
 - **Deno host API**: the ``Deno`` namespace used as anything but a read-only member.
@@ -123,8 +131,26 @@ computes is not (an operator in a loader's argument, too: ``import((0, 'fs'))``,
 ``require(('', 'fs'))``, ``import([...['fs']])``), and neither is a loader, module or
 global object reached through a value: a call's result
 (``__import__('importlib').import_module``), a variable
-(``const g = globalThis; g.child_process``), a module imported under another name
-(``import pkgutil as p``), a dictionary key, an f-string field with a format spec. Web APIs
+(``const g = globalThis; g.child_process``, ``il = importlib``), a module imported under
+another name (``import pkgutil as p``; ``import importlib as il`` then
+``il.import_module``), an f-string field with a format spec. A bare
+``import_module`` is the loader only where the text imports it from ``importlib`` by name,
+so after ``from importlib import *`` it is read as some other object of that name. A name
+the program computes is not read either: ``vars(builtins)`` searched at run time, or the
+string ``eval`` / ``exec`` / ``compile`` runs when it is built (``eval(''.join(map(chr,
+...)))``); a literal one, its pieces joined, is read as code since 1.3.7. Since 1.3.7 a
+literal argument of a code runner or a by-name route is also read in redundant parentheses,
+joined by juxtaposition or ``+`` and after a walrus (``getattr(builtins, ('__imp' 'ort__'))``,
+``getattr(builtins, name := '__import__')``, ``builtins.__dict__[('__import__')]``), a bytes
+literal a code runner is given as its text (``eval(b'__import__')``), and a runner whose name
+is in parentheses (``(eval)(L)``). Not read: an argument unpacked (``eval(*['__import__'])``,
+``getattr(builtins, *['__import__'])``), ``compile(source=...)`` given by keyword, a literal
+indexed, formatted or passed through a call (``eval(['__import__'][0])``,
+``eval(str('__import__'))``, ``'%s' % '__import__'``, ``''.join([...])``), and a runner reached
+through a value or by name (``eval.__call__(L)``, ``[eval][0](L)``, ``getattr(builtins,
+'eval')(L)``). In JavaScript, CommonJS's wrapper arguments (``arguments[1]`` is ``require``)
+and another module's ``require`` (``module.parent.require``, ``module.children[0].require``)
+are not read. Web APIs
 every JavaScript runtime has (``fetch``, ``WebSocket``, ``Worker``) and Pyodide's
 ``pyfetch`` are not bridges by this definition; the sandbox's own network permission
 governs them. Because the ``Deno`` rule refuses by default, a comment or string in a code
@@ -177,17 +203,20 @@ from __future__ import annotations
 
 import codecs
 import enum
+import functools
+import keyword
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import UserString
-from collections.abc import Iterator, Mapping, Sequence, Set, ValuesView
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set, ValuesView
 from dataclasses import dataclass
 from datetime import date, time, timedelta
 from numbers import Number
 from pathlib import PurePath
 from typing import Any, Protocol
 
-from .._arg_walk import object_fields
+from .._arg_walk import object_fields, own_bytes
 from .._log import structlog
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.code_sandbox_bridge_guard")
@@ -635,17 +664,22 @@ _PYODIDE_MODULES = r"(?:js|pyodide_js|pyodide(?:\.ffi|\.code)?)"
 # 'fs')``, 2026-12-12 seed 1 review), a computed member of either, ``'_load'`` as an index
 # or an argument (``M['_load']``, ``Reflect.get(M, '_load')``) and ``require`` handed on as
 # a value (``const r = require``, ``f(require)``, ``require || 0``, ``{require}``, a CRLF
-# after it), after which any call loads a module. Late in the table, so a
-# ``require("fs")`` keeps its own label.
+# after it; since 1.3.7 also after ``await``, ``yield``, ``throw`` and ``extends`` (a class
+# that extends ``require`` loads a module when built), and through ``require.valueOf``,
+# which returns it, and ``require.prototype`` / ``require.constructor``, which reach it
+# again), after which any call loads a module. Late in the table, so a ``require("fs")``
+# keeps its own label.
 _NODE_LOADER = (
-    r"\bcreateRequire\b|\bmainModule\b|\brequire\s*(?:\?\.|\.)\s*(?:main|cache)\b"
+    r"\bcreateRequire\b|\bmainModule\b"
+    r"|\brequire\s*(?:\?\.|\.)\s*(?:main|cache|valueOf|prototype|constructor)\b"
     r"|\b(?:Module|constructor)\s*(?:\?\.|\.)\s*_load\b"
     r"|(?<![\w$.])module\s*(?:(?:\?\.|\.)\s*(?:constructor|__proto__|require)\b"
     r"|(?:\?\.\s*)?\[\s*['\"`](?:constructor|__proto__|require)['\"`])"
     r"|\bgetPrototypeOf\s*\(\s*module\b|\}\s*=\s*module\b(?!\s*(?:\?\.|\.|\[))"
     r"|\b(?:require|_load)\s*(?:\??\.\s*(?:bind|call|apply)\b|(?:\?\.\s*)?\[)"
     r"|[\[,]\s*(['\"`])_load\1"
-    r"|(?:[=(,:\[?|&>{]|\breturn)\s*require(?![\w$])[ \t]*(?![ \t.(\[`=:\w$]|\?\.)"
+    r"|(?:[=(,:\[?|&>{]|\b(?:return|await|yield|throw|extends))\s*require(?![\w$])[ \t]*"
+    r"(?![ \t.(\[`=:\w$]|\?\.)"
     r"|\?\s*require[ \t]*:"
 )
 
@@ -664,6 +698,50 @@ def _loggable(text: str) -> str:
     """``text`` with any lone surrogate escaped: a JSON key such as ``"code\\udfff"``
     decodes to one, and a logger that writes UTF-8 strictly would raise on it."""
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+# (1.3.7) A mapping key whose ``str()`` raises names no field: the call is refused.
+_KEY_TEXT_WHY = "has a key whose text cannot be read"
+# (1.3.7) Text whose ``str()`` says something other than the text it holds is not read: a
+# server may hand the sandbox one, and the guard would read the other.
+_OWN_TEXT_WHY = "is text whose str() differs from the text it holds"
+# (1.3.7) No source text a sandbox runs carries an unpaired surrogate: no encoding holds one.
+_SURROGATE_WHY = "holds an unpaired surrogate, which no source encoding can carry"
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
+# (1.3.7) Anything raised while the arguments are read refuses the call: a guard never raises.
+_RAISED_WHY = "raised an error while it was read"
+
+
+def _key_text(key: object) -> str | None:
+    """A mapping key's text for a field path, or ``None`` when its ``str()`` raises."""
+    try:
+        return str(key)
+    except Exception:
+        return None
+
+
+def _own_text(value: str | UserString) -> str | None:
+    """The text a ``str`` or ``UserString`` holds, or ``None`` when its ``str()`` raises or
+    gives other text (1.3.7). Both are copied to exact strings with ``str.__str__`` (a
+    ``UserString``'s ``.data`` too, which must be a ``str``) and compared with
+    ``str.__eq__``, so a subclass's ``__eq__`` or ``__str__`` decides nothing; only the
+    exact copy is read after."""
+    try:
+        data = value if isinstance(value, str) else value.data
+        if not isinstance(data, str):
+            return None
+        own = str.__str__(data)
+        shown = str(value)
+        if not isinstance(shown, str):  # pragma: no cover - str() checks it
+            return None
+        shown = str.__str__(shown)
+    except Exception:  # noqa: BLE001 - text the guard cannot read
+        return None
+    return own if str.__eq__(own, shown) is True else None
+
+
+# (1.3.7) Bytes whose own storage, or whose ``bytes()``, cannot be read.
+_BYTES_WHY = "is bytes whose contents cannot be read"
 
 
 class _Matcher(Protocol):
@@ -866,6 +944,141 @@ _PY_LOADER_LENIENT = re.compile(
 _PY_BRIDGE_LITERAL = re.compile(r"[rRuUbBfFtT]{0,2}('''|\"\"\"|'|\")" + _PY_BRIDGE_NAME + r"\1")
 
 
+_SPACES = re.compile(r"\s*")
+_LINE_ENDS = re.compile(r"[\n\r]")
+
+
+class _Gaps:
+    """Where a gap (``_PY_GAP``, ``_PIECE_GAP``: whitespace and ``#`` comments each ending
+    at a line end) that starts at a position ends (1.3.7). A regex reads a gap again from
+    every place it is tried, and gives back an unclosed comment one character at a time, so
+    a text with many loader names or literals in comment lines took time that grew with the
+    square of its length. Here each gap is walked once: every place a walk passes keeps its
+    end, and a comment's line end is found by bisection over the text's line ends. The end
+    is the regex's own: a shorter gap leaves whitespace or a ``#`` before what must follow,
+    which nothing read after a gap can start with."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._ends: dict[int, int] = {}
+        self._line_ends: list[int] | None = None
+
+    def _line_end(self, at: int) -> int:
+        """The first line end (``\\n`` or ``\\r``) at or after ``at``, or -1."""
+        if self._line_ends is None:
+            self._line_ends = [end.start() for end in _LINE_ENDS.finditer(self._text)]
+        index = bisect_left(self._line_ends, at)
+        return self._line_ends[index] if index < len(self._line_ends) else -1
+
+    def end(self, at: int) -> int:
+        """Where the longest gap starting at ``at`` ends."""
+        text, ends = self._text, self._ends
+        walked: list[int] = []
+        place = at
+        while True:
+            known = ends.get(place)
+            if known is not None:
+                stop = known
+                break
+            walked.append(place)
+            spaced = _match_end(_SPACES, text, place)
+            if spaced > place:
+                place = spaced
+                continue
+            if place < len(text) and text[place] == "#":
+                line_end = self._line_end(place)
+                if line_end >= 0:
+                    place = line_end + 1
+                    continue
+            stop = place
+            break
+        for place in walked:
+            ends[place] = stop
+        return stop
+
+
+def _match_end(pattern: re.Pattern[str], text: str, at: int) -> int:
+    """Where ``pattern``, which matches the empty string, ends when matched at ``at``."""
+    match = pattern.match(text, at)
+    return at if match is None else match.end()
+
+
+# _PY_LOADER_LENIENT read without the regex (1.3.7), token for token: the places any of its
+# alternatives can start, each tried in the regex's order, with the gaps read by _Gaps.
+_LENIENT_CANDIDATE = re.compile(
+    r"\b(?:" + _PY_LOADER_NAMES + r"|modules)|[(\[{)\]}]|[rRuUbBfFtT]{1,2}(?=['\"])|['\"]"
+)
+_LOADER_WORD = re.compile(r"\b" + _PY_LOADER_NAMES)
+_MODULES_WORD = re.compile(r"\bmodules")
+_MODULES_MEMBER = re.compile(r"[\w$]+")
+_MODULES_ARGUMENT = re.compile(r"\(\s*(?:[\w$]+\s*\.\s*)?modules\s*,")
+_LENIENT_LITERAL = re.compile(
+    r"[rRuUbBfFtT]{0,2}(?:'''"
+    + _PY_BRIDGE_NAME
+    + r"'''|\"\"\""
+    + _PY_BRIDGE_NAME
+    + r"\"\"\"|'"
+    + _PY_BRIDGE_NAME
+    + r"'|\""
+    + _PY_BRIDGE_NAME
+    + r"\")"
+)
+
+
+def _lenient_loader_end(text: str, at: int, gaps: _Gaps) -> int:
+    """Where the ``loader`` alternative of ``_PY_LOADER_LENIENT`` ends at ``at``, or -1."""
+    size = len(text)
+    word = _LOADER_WORD.match(text, at)
+    if word is not None:
+        gap = gaps.end(word.end())
+        if gap < size and text[gap] == "(":
+            return gap + 1
+    modules = _MODULES_WORD.match(text, at)
+    if modules is not None:
+        gap = gaps.end(modules.end())
+        if gap < size and text[gap] == "[":
+            return gap + 1
+        if gap < size and text[gap] == ".":
+            member = _MODULES_MEMBER.match(text, gaps.end(gap + 1))
+            if member is not None:
+                gap = gaps.end(member.end())
+                if gap < size and text[gap] == "(":
+                    return gap + 1
+    argument = _MODULES_ARGUMENT.match(text, at)
+    return -1 if argument is None else argument.end()
+
+
+def _lenient_tokens(text: str) -> Iterator[tuple[str | None, str]]:
+    """The ``(kind, text)`` of each token ``_PY_LOADER_LENIENT.finditer(text)`` gives, read
+    in time that grows with the text (1.3.7)."""
+    gaps = _Gaps(text)
+    place = 0
+    while (found := _LENIENT_CANDIDATE.search(text, place)) is not None:
+        at = found.start()
+        end = _lenient_loader_end(text, at, gaps)
+        if end >= 0:
+            yield "loader", text[at:end]
+            place = end
+            continue
+        char = text[at]
+        if char in "([{":
+            yield "open", char
+        elif char in ")]}":
+            yield "close", char
+        elif (literal := _LENIENT_LITERAL.match(text, at)) is not None:
+            yield "literal", literal.group()
+            place = literal.end()
+            continue
+        place = at + 1
+
+
+def _strict_tokens(text: str) -> Iterator[tuple[str | None, str]]:
+    """The ``(kind, text)`` of each token ``_PY_LOADER_TOKENS`` reads. Its comment token
+    takes in every comment, so each gap it reads is read once."""
+    for token in _PY_LOADER_TOKENS.finditer(text):
+        yield token.lastgroup, token.group()
+
+
 # ``sys.modules`` handed on or copied (``mods = sys.modules``, ``dict(sys.modules)``,
 # ``sys.modules.copy()``) and a bridge name indexed or fetched in the same text. Plain
 # ``pyodide`` is left out here: ``'pyodide' in sys.modules`` is how code asks whether it runs
@@ -897,9 +1110,9 @@ class _PyLoaderArgument:
     def search(self, text: str, /) -> bool:
         if _PY_LOADER_HINT.search(text) is None:
             return False
-        if _loader_names_bridge(text, _PY_LOADER_TOKENS):
+        if _loader_names_bridge(_strict_tokens(text)):
             return True
-        if _loader_names_bridge(text, _PY_LOADER_LENIENT):
+        if _loader_names_bridge(_lenient_tokens(text)):
             return True
         return (
             _SYS_MODULES.search(text) is not None and _SYS_MODULES_LOOKUP.search(text) is not None
@@ -909,14 +1122,13 @@ class _PyLoaderArgument:
 _CLOSES = {")": "(", "]": "[", "}": "{"}
 
 
-def _loader_names_bridge(text: str, tokens: re.Pattern[str]) -> bool:
+def _loader_names_bridge(tokens: Iterable[tuple[str | None, str]]) -> bool:
     """Whether a bridge literal sits inside an open loader call, as ``tokens`` read it. A
     closing bracket ends only an open bracket of its own kind, so a ``)`` a PEP 701 quote
     left outside a string (``len(f"{")"*0}")``) cannot end the loader's ``(``."""
     brackets: list[tuple[str, bool]] = []  # per open bracket: its kind, whether a loader
     open_loaders = 0
-    for token in tokens.finditer(text):
-        kind, word = token.lastgroup, token.group()
+    for kind, word in tokens:
         if kind == "loader":
             brackets.append(("[" if word.endswith("[") else "(", True))
             open_loaders += 1
@@ -925,11 +1137,7 @@ def _loader_names_bridge(text: str, tokens: re.Pattern[str]) -> bool:
         elif kind == "close":
             if brackets and brackets[-1][0] == _CLOSES[word] and brackets.pop()[1]:
                 open_loaders -= 1
-        elif (
-            kind == "literal"
-            and open_loaders
-            and _PY_BRIDGE_LITERAL.fullmatch(token.group()) is not None
-        ):
+        elif kind == "literal" and open_loaders and _PY_BRIDGE_LITERAL.fullmatch(word) is not None:
             return True
     return False
 
@@ -940,28 +1148,49 @@ def _loader_names_bridge(text: str, tokens: re.Pattern[str]) -> bool:
 # up by its name in quotes: an index after an expression (``__builtins__['__import__']``,
 # never a list literal such as ``__all__ = ['import_module']``), ``getattr`` / ``setattr`` /
 # ``getattr_static``, ``attrgetter`` or a mapping's ``.get`` / ``.pop``.
+# (1.3.7) The prefixes a string literal that names an attribute may carry (``r'__import__'``,
+# ``u'...'``, an f-string with no field); bytes name none. Read since 1.3.7, beside the bare
+# literal (the ``getattr`` route also reads a first argument across lines since then).
+_PY_NAME_PREFIX = r"[rRuUfF]{0,2}"
 _PY_LOADER_BY_NAME = re.compile(
     r"\b" + _PY_HANDED_NAMES + r"\s+as\b"
     r"|\b" + _PY_HANDED_NAMES + r"\s*\.\s*(?:__call__|__get__)\b"
     r"|\.[ \t]*__import__[ \t]*(?:=(?!=)|,)|\bimportlib[ \t]*\.[ \t]*import_module[ \t]*=(?!=)"
     r"|(?<![\w$.])for\s+(?:[\w$]+\s*\.\s*)+__import__\b"
-    r"|[\w$)\]][ \t]*\[\s*(['\"])" + _PY_HANDED_NAMES + r"\1\s*\]"
-    r"|\b(?:getattr|setattr|getattr_static)\s*\([^,()\n\r]*,\s*(['\"])" + _PY_HANDED_NAMES + r"\2"
-    r"|\battrgetter\s*\(\s*(['\"])" + _PY_HANDED_NAMES + r"\3"
-    r"|\.\s*(?:get|pop|setdefault|__getitem__|__getattribute__)\s*\(\s*(['\"])"
+    r"|[\w$)\]][ \t]*\[\s*" + _PY_NAME_PREFIX + r"(['\"])" + _PY_HANDED_NAMES + r"\1\s*\]"
+    r"|\b(?:getattr|setattr|getattr_static|__getattribute__)\s*\([^,()]*,\s*"
+    + _PY_NAME_PREFIX
+    + r"(['\"])"
+    + _PY_HANDED_NAMES
+    + r"\2"
+    r"|\battrgetter\s*\(\s*" + _PY_NAME_PREFIX + r"(['\"])" + _PY_HANDED_NAMES + r"\3"
+    r"|\.\s*(?:get|pop|setdefault|__getitem__|__getattribute__)\s*\(\s*"
+    + _PY_NAME_PREFIX
+    + r"(['\"])"
     + _PY_HANDED_NAMES
     + r"\4"
 )
 # The tokens the hand-on reader walks. Strings are skipped whole and comments ignored; ``=``
 # (not ``==``, ``!=``, ``<=`` or ``>=``), ``(``, ``[``, ``{``, ``,``, ``:`` and the keywords
-# that take an expression put the next name in a value's place.
+# that take an expression put the next name in a value's place. Since 1.3.7 so do an
+# operator and a decorator's ``@`` (``-__import__``, ``x << __import__``, ``x == __import__ +
+# y``, ``@__import__``: the operand is handed to an operator's method, ``y``'s ``__radd__``
+# there, which may keep it), and the words in :data:`_PY_OPERAND_WORDS`.
 _PY_VALUE_TOKENS = re.compile(
     r"(?P<string>[rRuUbBfFtT]{0,2}(?:'''[\s\S]*?(?:'''|\Z)|\"\"\"[\s\S]*?(?:\"\"\"|\Z)"
     r"|'(?:[^'\\\n\r]|\\[\s\S])*'?|\"(?:[^\"\\\n\r]|\\[\s\S])*\"?))"
     r"|(?P<comment>#[^\n\r]*)|(?P<space>\s+|\\\r?\n)"
     r"|(?P<keyword>\b(?:return|yield|lambda|or|and|if|else|await)\b)"
     r"|(?P<word>[A-Za-z_$][\w$]*)|(?P<dot>\.)"
-    r"|(?P<lead>(?<![=!<>])=(?!=)|[(\[{,:])|(?P<close>[)\]}])|(?P<other>[\s\S])"
+    r"|(?P<lead>->|<<=?|>>=?|[=!<>]=|(?<![=!<>])=|[(\[{,:<>]|[-+~*/%@|&^])"
+    r"|(?P<close>[)\]}])|(?P<other>[\s\S])"
+)
+# Words read as names until 1.3.7 that also put the next name in a value's place (1.3.7:
+# ``print(not __import__)``, ``raise __import__``, ``yield from __import__``). They stay
+# words, so a ``.`` after one still continues it, as it did; ``from`` counts outside an
+# import only.
+_PY_OPERAND_WORDS: frozenset[str] = frozenset(
+    {"not", "raise", "assert", "del", "with", "except", "elif", "while", "in", "is", "from"}
 )
 # A bare ``import_module`` or ``resolve_name`` is the loader only where the text imports it
 # from ``importlib`` / ``pkgutil`` under that name; otherwise it is some other object of the
@@ -972,6 +1201,54 @@ _FROM_IMPORTLIB = re.compile(
 _FROM_PKGUTIL = re.compile(
     r"\bfrom\s+pkgutil\s+import\s*(?:\([^)]*?|[^\n\r;]*?)\bresolve_name\b(?!\s+as\b)"
 )
+_CLOSE_PARENS = re.compile(r"\)")
+_LINE_OR_STATEMENT_ENDS = re.compile(r"[\n\r;]")
+
+
+def _next_at(positions: list[int], at: int, default: int) -> int:
+    """The first of the sorted ``positions`` at or after ``at``, else ``default``."""
+    idx = bisect_left(positions, at)
+    return positions[idx] if idx < len(positions) else default
+
+
+class _ImportedFrom:
+    """The search :data:`_FROM_IMPORTLIB` and :data:`_FROM_PKGUTIL` make, in linear time
+    (1.3.7): their lazy scans read on to the end of a line or a ``)`` from every ``from
+    ... import``, which made the work grow with the square of the text. Each ``from``
+    statement's span is worked out once, and the name is looked up among its sorted
+    places; ``tests/test_reading_forms_1_3_7.py`` holds the two to the same answers."""
+
+    def __init__(self, module: str, name: str) -> None:
+        self._name = name
+        self._from = re.compile(r"\bfrom\s+" + module + r"\s+import(\s*)")
+        self._places = re.compile(r"\b" + name + r"\b(?!\s+as\b)")
+
+    def search(self, text: str) -> bool:
+        if self._name not in text:
+            return False
+        names = [match.start() for match in self._places.finditer(text)]
+        if not names:
+            return False
+        closes = [match.start() for match in _CLOSE_PARENS.finditer(text)]
+        ends = [match.start() for match in _LINE_OR_STATEMENT_ENDS.finditer(text)]
+        n = len(text)
+        for match in self._from.finditer(text):
+            gap = match.group(1)
+            # the unbracketed list starts after the gap's last line end: the lazy part
+            # never crosses one, and only the gap's whitespace stands before it
+            cut = max(gap.rfind("\n"), gap.rfind("\r"))
+            start = match.start(1) + cut + 1
+            if _next_at(names, start, n) < _next_at(ends, start, n):
+                return True
+            if text.startswith("(", match.end(1)):
+                start = match.end(1) + 1
+                if _next_at(names, start, n) < _next_at(closes, start, n):
+                    return True
+        return False
+
+
+_IMPORTS_IMPORT_MODULE = _ImportedFrom("importlib", "import_module")
+_IMPORTS_RESOLVE_NAME = _ImportedFrom("pkgutil", "resolve_name")
 # After a loader in a value's place, what makes it something other than a hand-on: a call,
 # a keyword argument or default (``import_module=None``), an annotation (``import_module:
 # Callable``), or a member of the loader (``import_module.__doc__``).
@@ -988,9 +1265,14 @@ class _PyLoaderHandedOn:
     (``__import__('json')``) and ``from importlib import import_module`` pass."""
 
     def search(self, text: str, /) -> bool:
-        if _PY_LOADER_HINT.search(text) is None:
+        # (1.3.7) literals joined in the text may spell a loader no word names
+        if _PY_LOADER_HINT.search(text) is None and not _joined_loader_hint(text):
             return False
-        return _PY_LOADER_BY_NAME.search(text) is not None or _loader_handed_on(text)
+        return (
+            _PY_LOADER_BY_NAME.search(text) is not None
+            or _loader_handed_on(text)
+            or _handed_on_widely(text)
+        )
 
 
 def _is_loader(word: str, receiver: str, bare_import_module: bool, bare_resolve: bool) -> bool:
@@ -1002,10 +1284,23 @@ def _is_loader(word: str, receiver: str, bare_import_module: bool, bare_resolve:
     return word in ("__import__", "_gcd_import", "_find_and_load")
 
 
-def _loader_handed_on(text: str) -> bool:
-    """Whether a loader name sits in a value's place, read in one forward pass."""
-    bare_import_module = _FROM_IMPORTLIB.search(text) is not None
-    bare_resolve = _FROM_PKGUTIL.search(text) is not None
+def _loader_handed_on(
+    text: str, bare: tuple[bool, bool] | None = None, nesting: int = 0, *, wide: bool = False
+) -> bool:
+    """Whether a loader name sits in a value's place, read in one forward pass. ``bare``
+    carries the outer text's ``from importlib`` / ``from pkgutil`` reading into a template
+    field's code, read ``nesting`` levels down (1.3.7).
+
+    ``wide`` is a second reading beside the first, which it never replaces (1.3.7): a
+    template literal is read to its end as PEP 701 reads it (``f"{d["k"]}{(g :=
+    __import__)}"``), a t-string's field that only names the loader counts (the template
+    keeps the object), a ``def`` parameter's annotation is a value (``def h(a:
+    __import__)``), a loader before a ``:`` that opens a dict value or a slice's next bound
+    is handed on (``{__import__: 0}``, ``s[__import__:]``), and the text of a literal that
+    ``eval``, ``exec`` or ``compile`` is given is read as code."""
+    if bare is None:
+        bare = (_IMPORTS_IMPORT_MODULE.search(text), _IMPORTS_RESOLVE_NAME.search(text))
+    bare_import_module, bare_resolve = bare
     statement_start = True  # nothing but whitespace since a line end, ``;`` or ``:``
     after_equals = False  # the value's place was opened by ``=`` (a default, not a parameter)
     value = False  # the next name sits in a value's place
@@ -1013,20 +1308,72 @@ def _loader_handed_on(text: str) -> bool:
     receiver = ""  # the name before the ``.`` that put this one in a value's place
     importing = 0  # 1 in an import statement, plus the brackets open in it
     params = 0  # 1 after ``def``, 2 inside its parameter list, plus brackets open there
-    for token in _PY_VALUE_TOKENS.finditer(text):
+    annotating = False  # only a target (``x``, ``x.y``) since the statement started
+    annotation = False  # in an annotation: a target's (``x: a.b = 1``) or a return's (``->``)
+    after_dot = False  # the last token was a ``.``
+    subject = False  # in a ``match`` statement's subject (1.3.7)
+    # 1.3.7: for each bracket open, whether what it holds is a value or continues one (a
+    # call or subscript of a name in a value's place), so a ``.`` after its close continues
+    # it: ``sys.modules['builtins'].__import__``, ``globals()['__builtins__'].__import__``
+    held: list[bool] = []
+    statements = _MatchStatements(text)
+    # The wide reading's own state: the brackets open; for the top level and each bracket,
+    # the ``lambda`` parameter lists open in it; 1 after the builtin ``eval`` / ``exec`` /
+    # ``compile`` (bare or on ``builtins``, never ``re.compile``), 2 right after its ``(``;
+    # the last token's word, and the word before the last ``.``.
+    opened: list[str] = []
+    lambdas = [0]
+    code_call = 0
+    prior = dot_on = ""
+    pos, end = 0, len(text)
+    while pos < end:
+        token = _PY_VALUE_TOKENS.match(text, pos)
+        if token is None:  # pragma: no cover - ``other`` matches any character
+            break
+        pos = token.end()
         kind, word = token.lastgroup, token.group()
         if kind in ("space", "comment"):
             if "\n" in word or "\r" in word:
                 importing = 0 if importing == 1 else importing
-                statement_start = True
+                statement_start, annotation, subject = True, False, False
             continue
+        if wide:
+            running = code_call == 2
+            # (1.3.7) the runner's name in parentheses is the runner: ``(eval)(L)``
+            callee = code_call == 1 and word == ")"
+            code_call = 2 if code_call == 1 and word == "(" else 1 if callee else 0
+            builtin = not after_dot or dot_on in _BUILTINS_NAMES
+            code_call = 1 if kind == "word" and word in _CODE_RUNNERS and builtin else code_call
+            dot_on = prior if kind == "dot" else dot_on
+            prior = word if kind == "word" else ""
+            if running and _runs_literal_code(text, token.start(), bare, nesting):
+                return True
+            if kind == "string":
+                hands_on, pos = _wide_literal(text, token.start(), pos, running, bare, nesting)
+                if hands_on:
+                    return True
+            elif kind == "keyword" and word == "lambda":
+                lambdas[-1] += 1
+        elif kind == "string" and _template_hands_on(word, bare, nesting):
+            return True
         at_start, statement_start = statement_start, word in (";", ":")
+        dotted, after_dot = after_dot, kind == "dot"
         # ``from`` opens an import only where a statement starts (not ``raise e from x`` or
         # ``yield from x``), and ``import`` only there or inside a ``from`` statement.
         if kind == "word" and word in ("import", "from") and (at_start or importing):
             importing = importing or 1
         elif kind == "word" and word == "def":
             params = 1
+        # 1.3.7: ``match`` starts a statement whose subject every ``case f:`` binds
+        matching = (
+            kind == "word"
+            and word == "match"
+            and at_start
+            and not params
+            and statements.at(token.start())
+        )
+        subject = subject or matching
+        operand = kind == "word" and (word in _PY_OPERAND_WORDS or matching) and not importing
         if kind in ("lead", "close", "other") and word in "([{)]};":
             opens = 1 if word in "([{" else -1 if word in ")]}" else 0
             if importing:
@@ -1037,20 +1384,617 @@ def _loader_handed_on(text: str) -> bool:
         if kind == "dot":
             value, chain = chain, False
             continue  # keeps ``receiver`` for the name after the dot
-        if kind == "word" and value and not importing:
-            if _is_loader(word, receiver, bare_import_module, bare_resolve):
+        # 1.3.7: a name that starts a statement is in a value's place too, outside a
+        # ``def``'s parameters: an expression statement's value is the program's own when
+        # it is the last one (Pyodide's ``runPython`` hands it to JavaScript), so a bare
+        # ``__import__`` or ``importlib.import_module`` there hands the loader on. An
+        # assignment to it (``__import__ = hook``) or a call is not, as after ``=``.
+        placed = value or (at_start and kind == "word" and not params)
+        if kind == "word" and placed and not importing:
+            # the receiver counts only right after its ``.`` (a name placed otherwise had
+            # none until 1.3.7, which an operand word or a statement start keeps)
+            on = receiver if dotted else ""
+            if _is_loader(word, on, bare_import_module, bare_resolve):
                 after = _PY_NOT_HANDED_ON.match(text, token.end())
                 # ``:`` after a default (``lambda imp=__import__: ...``) ends the parameters;
-                # it is no annotation.
-                if after is None or (after_equals and after.group().endswith(":")):
+                # it is no annotation. (A name placed only by starting a statement has no
+                # ``=`` before it, whatever an earlier statement left.)
+                defaulted = after_equals and value
+                if after is None or (defaulted and after.group().endswith(":")):
                     return True
-            value, chain, receiver = False, True, word
+                # 1.3.7: an annotation is evaluated and kept in ``__annotations__``, also
+                # when a value is assigned after it or the ``def`` line ends after it; and
+                # a ``match`` subject is bound by any ``case`` that captures it.
+                if (annotation or subject) and after.group().strip() in ("=", ":"):
+                    return True
+                if wide and _keyed_or_sliced(text, after, opened, lambdas):
+                    return True
+            if at_start:
+                annotating = not operand and word not in ("try", "finally")
+            else:
+                annotating = annotating and dotted
+            value, chain, receiver = operand, True, word
             continue
-        in_parameters = params == 2 and word != "="
-        value = (kind == "keyword" or (kind == "lead" and not in_parameters)) and not importing
+        if kind == "lead" and word in "([{":
+            held.append(chain or value or at_start)
+        # (wide) a parameter's annotation is evaluated and kept, as a default is
+        annotates = wide and params == 2 and word == ":"
+        annotation = (annotating and word == ":") or word == "->" or annotates
+        annotating = False
+        in_parameters = params == 2 and word != "=" and not annotates
+        if wide:
+            _wide_brackets(kind, word, opened, lambdas)
+        opens_value = kind == "keyword" or operand or (kind == "lead" and not in_parameters)
+        value = opens_value and not importing
         after_equals = value and (word == "=" or (after_equals and kind == "keyword"))
         chain, receiver = False, ""
+        if kind == "close" and held:
+            chain = held.pop() and not importing and not params
     return False
+
+
+_LINE_ENDS_ONLY = re.compile(r"[\n\r]")
+
+
+class _MatchStatements:
+    """Whether a line that starts with ``match`` is a ``match`` statement (1.3.7): it ends
+    with ``:``, before a comment or not. Each line is read once, whatever number of
+    statements start on it."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._ends: list[int] | None = None
+        self._read: dict[int, bool] = {}
+
+    def at(self, start: int) -> bool:
+        text = self._text
+        if self._ends is None:
+            self._ends = [match.start() for match in _LINE_ENDS_ONLY.finditer(text)]
+        idx = bisect_left(self._ends, start)
+        end = self._ends[idx] if idx < len(self._ends) else len(text)
+        known = self._read.get(end)
+        if known is None:
+            line = text[self._ends[idx - 1] + 1 if idx else 0 : end]
+            known = line.rstrip().endswith(":") or line.split("#", 1)[0].rstrip().endswith(":")
+            self._read[end] = known
+        return known
+
+
+#: (1.3.7) The deepest template field the hand-on reader reads inside another; past it the
+#: text is held to hand a loader on, since each level reads its fields' code once more.
+_MAX_TEMPLATE_NESTING = 4
+# A template field that names one thing and nothing more (``{__import__}``,
+# ``{builtins.__import__=}``): the text formats it, and nothing else holds it. No two runs
+# of white space meet, so a long field fails in linear time.
+_FIELD_NAMES_ONE = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*(?:=\s*)?")
+
+
+def _template_hands_on(literal: str, bare: tuple[bool, bool], nesting: int) -> bool:
+    """Whether an f-string's or t-string's fields hand a loader on (1.3.7): a field's code
+    runs, so ``f"{(g := __import__)}"`` binds the loader as ``g = __import__`` does. A
+    field that only names the loader formats it, and is not read."""
+    quote_at = len(literal) - len(literal.lstrip("rRuUbBfFtT"))
+    if not any(ch in "fFtT" for ch in literal[:quote_at]):
+        return False
+    fields = [code for code in _template_fields(literal, quote_at) if "_" in code]
+    if not fields:
+        return False
+    if nesting >= _MAX_TEMPLATE_NESTING:
+        return True
+    return any(
+        _FIELD_NAMES_ONE.fullmatch(code) is None
+        and _loader_handed_on("(" + code + ")", bare, nesting + 1)
+        for code in fields
+    )
+
+
+def _template_fields(literal: str, quote_at: int) -> list[str]:
+    """The code of each replacement field of a template literal, read in one pass: up to
+    the field's ``}``, or a ``:`` or ``!`` conversion outside brackets; a format spec's own
+    fields come after."""
+    quote = literal[quote_at : quote_at + 3]
+    quote = quote if len(quote) == 3 and len(set(quote)) == 1 else literal[quote_at]
+    body = literal[quote_at + len(quote) :]
+    if body.endswith(quote):
+        body = body[: -len(quote)]
+    fields: list[str] = []
+    i, n = 0, len(body)
+    while i < n:
+        if body[i] != "{":
+            i += 1
+            continue
+        if body.startswith("{{", i):
+            i += 2
+            continue
+        depth, j = 0, i + 1
+        while j < n:
+            ch = body[j]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch in "'\"":
+                close = body.find(ch, j + 1)
+                j = n if close < 0 else close
+            elif depth == 0 and (ch == ":" or (ch == "!" and not body.startswith("!=", j))):
+                break
+            j += 1
+        fields.append(body[i + 1 : j])
+        i = j + 1
+    return fields
+
+
+#: (1.3.7) Calls that run the text of the string they are given as Python code.
+_CODE_RUNNERS = frozenset({"eval", "exec", "compile"})
+_BUILTINS_NAMES = frozenset({"builtins", "__builtins__"})
+_STRING_PREFIX_LETTERS = frozenset("rRbBuUfFtT")
+
+
+def _handed_on_widely(text: str, bare: tuple[bool, bool] | None = None, nesting: int = 0) -> bool:
+    """The wide reading (1.3.7), beside the first: a loader named by a literal in a by-name
+    call however its arguments are spelled, or handed on as :func:`_loader_handed_on` reads
+    it with ``wide``."""
+    return _named_by_literal(text) or _loader_handed_on(text, bare, nesting, wide=True)
+
+
+def _wide_brackets(kind: str | None, word: str, opened: list[str], lambdas: list[int]) -> None:
+    """Keep the wide reading's brackets and open ``lambda`` parameter lists (1.3.7)."""
+    if kind == "lead" and word in "([{":
+        opened.append(word)
+        lambdas.append(0)
+    elif kind == "close" and opened:
+        opened.pop()
+        lambdas.pop()
+    elif kind == "lead" and word == ":" and lambdas[-1]:
+        lambdas[-1] -= 1
+
+
+def _keyed_or_sliced(
+    text: str, after: re.Match[str], opened: list[str], lambdas: list[int]
+) -> bool:
+    """Whether the ``:`` after a loader in a value's place makes it a dict key or a slice
+    bound (1.3.7): the innermost bracket is ``{`` or ``[`` and no ``lambda`` there waits for
+    its ``:``. Both keep the object: ``{__import__: 0}``, ``s[__import__:]``. A ``:=``
+    assigns to the name, and anywhere else the ``:`` ends a statement's head or a ``lambda``'s
+    parameters."""
+    if after.group().strip() != ":" or text.startswith("=", after.end()):
+        return False
+    return bool(opened) and opened[-1] in "{[" and not lambdas[-1]
+
+
+def _wide_literal(
+    text: str,
+    start: int,
+    end: int,
+    running: bool,
+    bare: tuple[bool, bool],
+    nesting: int,
+) -> tuple[bool, int]:
+    """The wide reading of the string literal at ``start``, which the token reader ended at
+    ``end`` (1.3.7). A template literal is read to its end as PEP 701 reads it and each
+    field's code read; the text of a literal a code-running call is given (``running``) is
+    read as code. Returns whether a loader is handed on, and where the literal ends."""
+    quote_at = start
+    while quote_at < end and text[quote_at] in _STRING_PREFIX_LETTERS:
+        quote_at += 1
+    prefix = text[start:quote_at].casefold()
+    template = "f" in prefix or "t" in prefix
+    if template:
+        stop, fields = _template_literal(text, quote_at)
+        end = max(stop, quote_at + 1)
+        if _fields_hand_on(fields, "t" in prefix, bare, nesting):
+            return True, end
+    if running and "b" not in prefix and "t" not in prefix:
+        body = _literal_body(text[quote_at:end])
+        if "_" in body and not ("f" in prefix and "{" in body):
+            if nesting >= _MAX_TEMPLATE_NESTING:
+                return True, end
+            if _handed_on_widely(body, bare, nesting + 1):
+                return True, end
+    return False, end
+
+
+def _literal_body(literal: str) -> str:
+    """The text between a string literal's quotes (``literal`` starts at its quote), the
+    closing quote dropped when it is there."""
+    quote = literal[:3] if literal[:3] in ("'''", '"""') else literal[:1]
+    body = literal[len(quote) :]
+    if len(body) >= len(quote) and body.endswith(quote):
+        body = body[: len(body) - len(quote)]
+    return body
+
+
+def _fields_hand_on(fields: list[str], keeps: bool, bare: tuple[bool, bool], nesting: int) -> bool:
+    """Whether a template literal's fields hand a loader on (1.3.7, wide). A t-string
+    ``keeps`` each field's value, so a field that only names the loader hands it on there;
+    an f-string's formats it."""
+    fields = [code for code in fields if "_" in code]
+    if not fields:
+        return False
+    if nesting >= _MAX_TEMPLATE_NESTING:
+        return True
+    for code in fields:
+        trimmed = code.rstrip()
+        if trimmed.endswith("=") and trimmed[-2:-1] not in ("=", "!", "<", ">"):
+            code = trimmed[:-1]  # ``{x=}`` formats ``x``
+        if not keeps and _FIELD_NAMES_ONE.fullmatch(code) is not None:
+            continue
+        if _handed_on_widely("(" + code + ")", bare, nesting + 1):
+            return True
+    return False
+
+
+# What the PEP 701 reader stops at in each place: a template's text, another literal's
+# text, a replacement field's code, and a format spec.
+_IN_TEMPLATE_TEXT = re.compile(r"[\\{}\n\r'\"]")
+_IN_PLAIN_TEXT = re.compile(r"[\\\n\r'\"]")
+_IN_FIELD = re.compile(r"[()\[\]{}!:'\"#]")
+_IN_FORMAT_SPEC = re.compile(r"[\\{}'\"]")
+_PY_LINE_END = re.compile(r"[\n\r]")
+
+
+class _Literal:
+    """A string literal open in the PEP 701 reader: its quote, and whether it is raw and a
+    template."""
+
+    __slots__ = ("quote", "raw", "template")
+
+    def __init__(self, quote: str, prefix: str) -> None:
+        self.quote = quote
+        self.raw = "r" in prefix.casefold()
+        self.template = "f" in prefix.casefold() or "t" in prefix.casefold()
+
+
+class _Field:
+    """A replacement field open in the PEP 701 reader: brackets open in its code, where the
+    code starts, whether it has been recorded, whether it belongs to the outer literal, and
+    whether the reader is in its format spec."""
+
+    __slots__ = ("depth", "start", "recorded", "outer", "spec")
+
+    def __init__(self, start: int, outer: bool) -> None:
+        self.depth = 0
+        self.start = start
+        self.recorded = False
+        self.outer = outer
+        self.spec = False
+
+
+def _template_literal(text: str, quote_at: int) -> tuple[int, list[str]]:
+    """Where the template literal whose quote is at ``quote_at`` ends, and the code of each
+    replacement field it holds, its format spec's fields included (1.3.7). Read as PEP 701
+    reads it: a field's code may hold strings in any quote, a nested template, brackets, a
+    ``#`` comment to the line's end, and line ends; a field's code stops at its ``!``
+    conversion or ``:`` format spec. One forward pass, with a stack: each character is read
+    once."""
+    n = len(text)
+    quote = text[quote_at : quote_at + 3]
+    if quote not in ("'''", '"""'):
+        quote = text[quote_at]
+    prefix_at = quote_at
+    while (
+        prefix_at > 0 and quote_at - prefix_at < 2 and text[prefix_at - 1] in _STRING_PREFIX_LETTERS
+    ):
+        prefix_at -= 1
+    stack: list[_Literal | _Field] = [_Literal(quote, text[prefix_at:quote_at])]
+    literals = 1
+    fields: list[str] = []
+    i = quote_at + len(quote)
+    while stack and i < n:
+        top = stack[-1]
+        if isinstance(top, _Literal):
+            i, literals = _literal_step(text, i, top, stack, literals)
+        elif top.spec:
+            i, literals = _spec_step(text, i, top, stack, literals)
+        else:
+            i, literals = _field_step(text, i, top, stack, literals, fields)
+    return (i if not stack else n), fields
+
+
+def _literal_step(
+    text: str, i: int, top: _Literal, stack: list[_Literal | _Field], literals: int
+) -> tuple[int, int]:
+    """One step of :func:`_template_literal` in a literal's text."""
+    found = (_IN_TEMPLATE_TEXT if top.template else _IN_PLAIN_TEXT).search(text, i)
+    if found is None:
+        return len(text), literals
+    i, ch = found.start(), found.group()
+    if ch in "'\"":
+        if text.startswith(top.quote, i):
+            stack.pop()
+            return i + len(top.quote), literals - 1
+        return i + 1, literals
+    if ch == "\\":
+        if top.template and text.startswith("{", i + 1):
+            return i + 1, literals  # the brace still opens a field
+        if top.template and not top.raw and text.startswith("N{", i + 1):
+            close = text.find("}", i + 3)
+            return (len(text) if close < 0 else close + 1), literals
+        return i + 2, literals
+    if ch in "\n\r":
+        if len(top.quote) == 1:
+            stack.pop()  # left open at the line's end, where it stops
+            return i, literals - 1
+        return i + 1, literals
+    if ch == "{":
+        if text.startswith("{{", i):
+            return i + 2, literals
+        stack.append(_Field(i + 1, literals == 1))
+        return i + 1, literals
+    return (i + 2 if text.startswith("}}", i) else i + 1), literals
+
+
+def _field_step(
+    text: str,
+    i: int,
+    top: _Field,
+    stack: list[_Literal | _Field],
+    literals: int,
+    fields: list[str],
+) -> tuple[int, int]:
+    """One step of :func:`_template_literal` in a field's code."""
+    found = _IN_FIELD.search(text, i)
+    if found is None:
+        return len(text), literals
+    i, ch = found.start(), found.group()
+    if ch in "([{":
+        top.depth += 1
+    elif ch in ")]":
+        top.depth = max(0, top.depth - 1)
+    elif ch == "}" and top.depth:
+        top.depth -= 1
+    elif ch == "}":
+        _record_field(text, i, top, fields)
+        stack.pop()
+    elif ch == "#":
+        line_end = _PY_LINE_END.search(text, i)
+        return (len(text) if line_end is None else line_end.start()), literals
+    elif ch in "'\"":
+        prefix_at = i
+        while (
+            prefix_at > top.start
+            and i - prefix_at < 2
+            and text[prefix_at - 1] in _STRING_PREFIX_LETTERS
+        ):
+            prefix_at -= 1
+        if prefix_at < i and (text[prefix_at - 1].isalnum() or text[prefix_at - 1] == "_"):
+            prefix_at = i  # the letters end a name: no prefix
+        quote = text[i : i + 3] if text[i : i + 3] in ("'''", '"""') else ch
+        stack.append(_Literal(quote, text[prefix_at:i]))
+        return i + len(quote), literals + 1
+    elif top.depth == 0 and (ch == ":" or (ch == "!" and not text.startswith("!=", i))):
+        _record_field(text, i, top, fields)
+        top.spec = ch == ":"
+    return i + 1, literals
+
+
+def _spec_step(
+    text: str, i: int, top: _Field, stack: list[_Literal | _Field], literals: int
+) -> tuple[int, int]:
+    """One step of :func:`_template_literal` in a format spec: text up to the field's
+    ``}``, in which a ``{`` opens a field and the literal's own quote ends the literal."""
+    found = _IN_FORMAT_SPEC.search(text, i)
+    if found is None:
+        return len(text), literals
+    i, ch = found.start(), found.group()
+    if ch == "\\":
+        return (i + 1 if text.startswith("{", i + 1) else i + 2), literals
+    if ch in "'\"":
+        outer = stack[-2]
+        if isinstance(outer, _Literal) and text.startswith(outer.quote, i):
+            del stack[-2:]
+            return i + len(outer.quote), literals - 1
+        return i + 1, literals
+    if ch == "{":
+        stack.append(_Field(i + 1, top.outer))
+        return i + 1, literals
+    stack.pop()  # ``}`` ends the spec and its field
+    return i + 1, literals
+
+
+def _record_field(text: str, i: int, top: _Field, fields: list[str]) -> None:
+    """Record a field's code, ending at ``i``, once, when it belongs to the outer literal."""
+    if top.outer and not top.recorded:
+        fields.append(text[top.start : i])
+    top.recorded = True
+
+
+def _named_by_literal(text: str) -> bool:
+    """Whether a by-name call names a loader with a literal argument (1.3.7), its other
+    arguments spelled any way: ``getattr(__import__('builtins'), '__import__')``, a line
+    end inside the call, ``object.__getattribute__(m, '__import__')``, ``dict.get(vars(b),
+    '__import__')``, ``methodcaller('__import__', ...)``, ``r'__import__'``. One forward
+    pass of tokens, with a stack of the brackets open."""
+    frames: list[list[Any]] = []  # per bracket: [argument places read, argument, at start]
+    pending: frozenset[int] | None = None
+    dotted = False
+    indexed = False  # (1.3.7) a ``[`` here opens a subscript of what came before
+    for token in _PY_VALUE_TOKENS.finditer(text):
+        kind, word = token.lastgroup, token.group()
+        if kind in ("space", "comment"):
+            continue
+        top = frames[-1] if frames else None
+        starting = top is not None and top[2]
+        if top is not None:
+            top[2] = False
+        if starting and top is not None and top[0] and top[1] in top[0]:
+            if kind == "string" and top[3] != "]" and _names_a_loader(word):
+                return True
+            # (1.3.7) a literal in parentheses, joined, or a walrus's literal value
+            if _literal_names_a_loader(text, token.start(), top[3]):
+                return True
+        was_indexed = indexed
+        indexed = kind == "close" or (kind == "word" and not keyword.iskeyword(word))
+        if kind == "word":
+            pending = _BY_NAME_ARGS.get(word)
+            if pending is None and dotted:
+                pending = _BY_NAME_METHOD_ARGS.get(word)
+            dotted = False
+            continue
+        dotted = kind == "dot"
+        if kind == "lead" and word == "[" and was_indexed:
+            frames.append([_SUBSCRIPT_PLACES, 0, True, "]"])
+        elif kind == "lead" and word in "([{":
+            frames.append([pending if word == "(" else None, 0, True, ",)"])
+        elif kind == "lead" and word == "," and top is not None:
+            top[1] += 1
+            top[2] = True
+        elif kind == "close" and frames:
+            frames.pop()
+        pending = None
+    return False
+
+
+#: (1.3.7) By-name calls and the argument places that name what they reach: getattr's
+#: second, attrgetter's and methodcaller's first, and a mapping or attribute method's first
+#: (bound) or second (called on the class).
+_BY_NAME_ARGS: dict[str, frozenset[int]] = {
+    "getattr": frozenset({1}),
+    "setattr": frozenset({1}),
+    "getattr_static": frozenset({1}),
+    "getitem": frozenset({1}),
+    "attrgetter": frozenset({0}),
+    "methodcaller": frozenset({0}),
+}
+_BY_NAME_METHOD_ARGS: dict[str, frozenset[int]] = dict.fromkeys(
+    ("get", "pop", "setdefault", "__getitem__", "__getattribute__", "__getattr__"),
+    frozenset({0, 1}),
+)
+
+
+#: (1.3.7) A subscript's one place: ``builtins.__dict__[('__import__')]``.
+_SUBSCRIPT_PLACES = frozenset({0})
+# (1.3.7) Where two string literals meet with only white space, parentheses or one ``+``
+# between them: a loader's name may be spelled in pieces (``'__imp' 'ort__'``).
+_JOINED_LITERALS = re.compile(r"['\"][\s()]*+(?:\+[\s()]*+)?[rRuUbBfF]{0,2}['\"]")
+
+
+def _joined_loader_hint(text: str) -> bool:
+    """Whether the text names a loader once every place two literals are joined is closed
+    up (1.3.7), so the hand-on reader runs for ``getattr(b, '__imp' 'ort__')``. A place with
+    a ``+``, or with no ``)``, joins them; ``')('`` is a call, and stays."""
+    if _JOINED_LITERALS.search(text) is None:
+        return False
+    return _PY_LOADER_HINT.search(_JOINED_LITERALS.sub(_closed_up, text)) is not None
+
+
+def _closed_up(place: re.Match[str]) -> str:
+    """A place where two literals meet, closed up when it joins them."""
+    shown = place.group()
+    return "" if "+" in shown or ")" not in shown else shown
+
+
+def _literal_value(text: str, start: int, *, as_text: bool) -> tuple[str, str, bool] | None:
+    """The value of the argument that starts at ``start`` when it is a literal expression
+    and nothing more (1.3.7): string literals joined by juxtaposition or ``+``, any of them
+    in redundant parentheses, after an optional ``name :=`` at the start of the argument or
+    of a parenthesis. Bytes literals count as text when ``as_text`` (``eval(b'...')``); a
+    template, an f-string with a field and an unclosed literal make no value. Returns the
+    value, the token that ends the argument (``,``, ``)`` or ``]``) and whether it was one
+    plain literal alone; ``None`` for anything else. One forward pass of tokens, stopping at
+    the first that is not part of such an expression."""
+    parts: list[str] = []
+    depth = 0
+    operand = True  # a literal or ``(`` may come next
+    walrus = True  # a ``name :=`` may come next
+    plain = True
+    pos, end = start, len(text)
+    while pos < end:
+        token = _PY_VALUE_TOKENS.match(text, pos)
+        if token is None:  # pragma: no cover - ``other`` matches any character
+            return None
+        pos = token.end()
+        kind, word = token.lastgroup, token.group()
+        if kind in ("space", "comment"):
+            continue
+        if kind == "string":
+            read = _closed_literal_text(word, as_text=as_text)
+            if read is None:
+                return None
+            plain = plain and not parts and not read[1]
+            parts.append(read[0])
+            operand = walrus = False
+            continue
+        if kind == "word" and walrus and text.startswith(":=", _skip_gap(text, pos)):
+            pos = _skip_gap(text, pos) + 2
+            plain, walrus = False, False
+            continue
+        if operand and kind == "lead" and word == "(":
+            depth, plain, walrus = depth + 1, False, True
+            continue
+        if operand or kind not in ("lead", "close"):
+            return None
+        if word == "+":
+            operand, plain = True, False
+        elif word == ")" and depth:
+            depth -= 1
+        elif depth == 0 and word in (",", ")", "]"):
+            return "".join(parts), word, plain
+        else:
+            return None
+    return None
+
+
+def _skip_gap(text: str, pos: int) -> int:
+    """The position after any spaces or tabs at ``pos``."""
+    while pos < len(text) and text[pos] in " \t":
+        pos += 1
+    return pos
+
+
+def _closed_literal_text(literal: str, *, as_text: bool) -> tuple[str, bool] | None:
+    """The text a closed string literal token holds and whether it is bytes, or ``None``
+    for a template, an f-string with a field, an unclosed literal, or bytes unless
+    ``as_text``."""
+    quote_at = 0
+    while quote_at < len(literal) and literal[quote_at] in _STRING_PREFIX_LETTERS:
+        quote_at += 1
+    prefix = literal[:quote_at].casefold()
+    quoted = literal[quote_at:]
+    quote = quoted[:3] if quoted[:3] in ("'''", '"""') else quoted[:1]
+    if "t" in prefix or ("b" in prefix and not as_text):
+        return None
+    if len(quoted) < 2 * len(quote) or not quoted.endswith(quote):
+        return None
+    body = quoted[len(quote) : len(quoted) - len(quote)]
+    if len(quote) == 1 and (len(body) - len(body.rstrip("\\"))) % 2:
+        return None  # the last quote is escaped: the literal runs on
+    if "f" in prefix and "{" in body:
+        return None
+    return body, "b" in prefix
+
+
+def _literal_names_a_loader(text: str, start: int, closers: str) -> bool:
+    """Whether the literal expression at ``start`` spells a loader a by-name route hands
+    back, ending where the place does (1.3.7)."""
+    found = _literal_value(text, start, as_text=False)
+    return found is not None and found[1] in closers and found[0] in _PY_HANDED_WORDS
+
+
+def _runs_literal_code(text: str, start: int, bare: tuple[bool, bool], nesting: int) -> bool:
+    """Whether the literal expression a code runner is given at ``start`` hands a loader on
+    (1.3.7): ``eval(('__import__'))``, ``eval('__imp' 'ort__')``, ``eval(b'__import__')``,
+    ``eval(s := '__import__')``. One plain literal alone is read by :func:`_wide_literal`."""
+    found = _literal_value(text, start, as_text=True)
+    if found is None or found[2] or "_" not in found[0]:
+        return False
+    if nesting >= _MAX_TEMPLATE_NESTING:
+        return True
+    return _handed_on_widely(found[0], bare, nesting + 1)
+
+
+def _names_a_loader(literal: str) -> bool:
+    """Whether a string literal token (prefix included) spells one of the loaders a by-name
+    route hands back. Bytes name no attribute, and a template with a field is computed."""
+    quote_at = 0
+    while quote_at < len(literal) and literal[quote_at] in _STRING_PREFIX_LETTERS:
+        quote_at += 1
+    prefix = literal[:quote_at].casefold()
+    if "b" in prefix or "t" in prefix:
+        return False
+    return _literal_body(literal[quote_at:]) in _PY_HANDED_WORDS
 
 
 _DESTRUCTURED_GLOBAL_OBJECT = re.compile(
@@ -1534,6 +2478,94 @@ _LITERAL_CHAIN = re.compile(
 _CHAIN_PART = re.compile(
     r"(?P<literal>[rRuUbBfFtT]{0,2}" + _ONE_LITERAL + r")|(?P<comment>#[^\n\r]*)|(?P<paren>[()])"
 )
+# _LITERAL_CHAIN read without the regex (1.3.7), match for match: where a chain may start
+# (its _LITERAL_START), the first literal, then each later piece. A piece is the same
+# wherever the gap before it began, so it is read once per place (_Chains). The regex read
+# a gap again from every quote it tried, and gave back an unclosed ``#`` comment one
+# character at a time, so ``'a' #`` repeated, or literals on many comment lines, took time
+# that grew with the square of the text.
+_CHAIN_START = re.compile(_LITERAL_START + r"(?=['\"`])")
+_CHAIN_FIRST = re.compile(_ONE_LITERAL)
+_CHAIN_CLOSERS = re.compile(r"(?:\s*\))*")
+_CHAIN_OPENERS = re.compile(r"(?:\(\s*)*")
+_CHAIN_PIECE = re.compile(r"[rRuUbBfFtT]{0,2}" + _ONE_LITERAL)
+
+
+class _Chains:
+    """The spans ``_LITERAL_CHAIN.finditer`` matches in one text. Each part of the regex
+    after its start has one way to match: a literal ends at its first closing quote, and the
+    gaps, the ``)`` and ``(`` runs and the ``+`` are taken whole, since what must follow
+    each cannot start with what a shorter one would leave. So a chain is its first literal
+    and the longest run of pieces after it, which is what the regex returns."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._gaps = _Gaps(text)
+        self._pieces: dict[int, int] = {}  # where a gap ended: where the piece there ends
+        self._runs: dict[int, int] = {}  # where a piece ended: where the pieces after end
+
+    def _piece(self, at: int) -> int:
+        """Where the piece after a gap that ends at ``at`` ends, or -1."""
+        known = self._pieces.get(at)
+        if known is None:
+            text = self._text
+            literal = _CHAIN_PIECE.match(text, _match_end(_CHAIN_OPENERS, text, at))
+            known = -1 if literal is None else _match_end(_CHAIN_CLOSERS, text, literal.end())
+            self._pieces[at] = known
+        return known
+
+    def _run_end(self, at: int) -> int:
+        """Where the longest run of pieces after ``at`` ends (``at`` when there is none)."""
+        text, size = self._text, len(self._text)
+        walked: list[int] = []
+        place = at
+        while True:
+            known = self._runs.get(place)
+            if known is not None:
+                stop = known
+                break
+            walked.append(place)
+            gap = self._gaps.end(place)
+            if gap < size and text[gap] == "+":
+                gap = self._gaps.end(gap + 1)
+            piece = self._piece(gap)
+            if piece < 0:
+                stop = place
+                break
+            place = piece
+        for place in walked:
+            self._runs[place] = stop
+        return stop
+
+    def spans(self) -> Iterator[tuple[int, int]]:
+        """Each chain's start and end, left to right, as ``finditer`` finds them."""
+        text = self._text
+        place = 0
+        while (start := _CHAIN_START.search(text, place)) is not None:
+            first = _CHAIN_FIRST.match(text, start.end())
+            if first is not None:
+                after = _match_end(_CHAIN_CLOSERS, text, first.end())
+                end = self._run_end(after)
+                if end > after:
+                    yield start.start(), end
+                    place = end
+                    continue
+            place = start.start() + 1
+
+
+def _chains_joined(text: str, join: Callable[[str], str]) -> str:
+    """``_LITERAL_CHAIN.sub`` with each chain's text given to ``join`` (1.3.7)."""
+    pieces: list[str] = []
+    copied = 0
+    for start, end in _Chains(text).spans():
+        pieces += [text[copied:start], join(text[start:end])]
+        copied = end
+    if not pieces:
+        return text
+    pieces.append(text[copied:])
+    return "".join(pieces)
+
+
 # A replacement field that holds only a literal, in parentheses or not.
 _FIELD_BODY = r"\s*(?:\(\s*)*(['\"`])([^'\"`\\{}\n\r]*)\1(?:\s*\))*\s*"
 # A template field's literal may hold the other kinds of quote (``${"'fs'"}``, 0.21.2).
@@ -1601,13 +2633,13 @@ def _receivers_unwrapped(text: str) -> str:
     return "".join(pieces)
 
 
-def _joined_chain(chain: re.Match[str]) -> str:
+def _joined_chain(chain: str) -> str:
     """One literal holding every piece's body, closed by the first piece's quote, then any
     ``)`` the pieces closed beyond the ones they opened (a call's own parenthesis)."""
     bodies: list[str] = []
     first = ""
     depth = 0
-    for part in _CHAIN_PART.finditer(chain.group()):
+    for part in _CHAIN_PART.finditer(chain):
         if part.lastgroup == "literal":
             piece = part.group()
             quote_at = len(piece) - len(piece.lstrip("rRuUbBfFtT"))
@@ -1625,12 +2657,12 @@ def _joined_chain(chain: re.Match[str]) -> str:
 _BARE_QUOTE = {quote: re.compile(r"(?<!\\)" + re.escape(quote)) for quote in "'\"`"}
 
 
-def _joined_chain_quoted(chain: re.Match[str]) -> str:
+def _joined_chain_quoted(chain: str) -> str:
     """``_joined_chain``, with the first piece's quote escaped inside the later pieces."""
     bodies: list[str] = []
     first = ""
     depth = 0
-    for part in _CHAIN_PART.finditer(chain.group()):
+    for part in _CHAIN_PART.finditer(chain):
         if part.lastgroup == "literal":
             piece = part.group()
             quote_at = len(piece) - len(piece.lstrip("rRuUbBfFtT"))
@@ -1647,7 +2679,7 @@ def _joined_chain_quoted(chain: re.Match[str]) -> str:
 def _quote_safe_folded(text: str) -> str:
     """``text`` with its literal pieces joined by ``_joined_chain_quoted``."""
     if "'" in text or '"' in text or "`" in text:
-        return _LITERAL_CHAIN.sub(_joined_chain_quoted, _STRING_RAW_TAG.sub("", text))
+        return _chains_joined(_STRING_RAW_TAG.sub("", text), _joined_chain_quoted)
     return text
 
 
@@ -1666,10 +2698,10 @@ def _folded(text: str) -> str:
     ``'js'``), before and after literal fields are inlined, and a receiver's parentheses
     dropped; the text itself when nothing changes."""
     if "'" in text or '"' in text or "`" in text:
-        text = _LITERAL_CHAIN.sub(_joined_chain, _STRING_RAW_TAG.sub("", text))
+        text = _chains_joined(_STRING_RAW_TAG.sub("", text), _joined_chain)
         if "{" in text:
             text = _F_STRING.sub(_f_fields, _TEMPLATE_FIELD.sub(_template_field, text))
-            text = _LITERAL_CHAIN.sub(_joined_chain, text)
+            text = _chains_joined(text, _joined_chain)
     return _receivers_unwrapped(text) if "(" in text else text
 
 
@@ -1705,6 +2737,13 @@ def _readings(value: str) -> tuple[str, ...]:
     for text in list(texts):
         texts.setdefault(_folded(text), None)
     return tuple(texts)
+
+
+@functools.lru_cache(maxsize=8)
+def _readings_of(value: str) -> tuple[str, ...]:
+    """:func:`_readings`, kept for the few values read last: ``evaluate`` reads each value
+    twice (1.3.7), once for what cannot be read and once for a bridge."""
+    return _readings(value)
 
 
 def _add_without_comments(texts: dict[str, None], text: str) -> None:
@@ -1991,44 +3030,83 @@ class CodeSandboxBridgeGuard:
         """
         if args is None:
             return self._allow("no args to inspect")
-        if not isinstance(args, Mapping):
-            decision = self._scan_value("args", args, depth=0, ancestors=frozenset())
-            return decision or self._allow("no sandbox host-bridge pattern matched")
+        try:
+            return self._evaluate(args)
+        except Exception:
+            # 1.3.7: a key, value or container that raises while it is read
+            return self._deny_uninspectable("args", _RAISED_WHY)
 
-        top = frozenset({id(args)})
-        # The argument names are keys too: a server that takes free-form arguments can
-        # hand one to the sandbox as easily as a value.
-        decision = self._scan_value("keys", list(args), depth=1, ancestors=top)
-        if decision is not None:
-            return decision
-        for key, value in args.items():
-            decision = self._scan_value(str(key), value, depth=1, ancestors=top)
+    def _evaluate(self, args: object) -> CodeSandboxBridgeDecision:
+        """:meth:`evaluate` for arguments that are not ``None``."""
+        # 1.3.7: the whole call is read first for what cannot be read, and only then for a
+        # bridge, so a refusal of unreadable input is the one returned whatever another
+        # field holds: shadow enforcement never waives it, and never runs such a call.
+        for unreadable in (True, False):
+            if not isinstance(args, Mapping):
+                decision = self._scan_value(
+                    "args", args, depth=0, ancestors=frozenset(), unreadable=unreadable
+                )
+                if decision is not None:
+                    return decision
+                continue
+            top = frozenset({id(args)})
+            # The argument names are keys too: a server that takes free-form arguments can
+            # hand one to the sandbox as easily as a value.
+            decision = self._scan_value(
+                "keys", list(args), depth=1, ancestors=top, unreadable=unreadable
+            )
             if decision is not None:
                 return decision
+            for key, value in args.items():
+                name = _key_text(key)
+                if name is None:
+                    return self._deny_uninspectable("args", _KEY_TEXT_WHY)
+                decision = self._scan_value(
+                    name, value, depth=1, ancestors=top, unreadable=unreadable
+                )
+                if decision is not None:
+                    return decision
         return self._allow("no sandbox host-bridge pattern matched")
 
     def _scan_value(
-        self, field: str, value: Any, *, depth: int, ancestors: frozenset[int]
+        self, field: str, value: Any, *, depth: int, ancestors: frozenset[int], unreadable: bool
     ) -> CodeSandboxBridgeDecision | None:
-        """Scan a str/bytes value or walk a container; ``None`` when nothing fires."""
+        """Scan a str/bytes value or walk a container; ``None`` when nothing fires. With
+        ``unreadable`` only what cannot be read is refused (the first pass)."""
         if isinstance(value, (str, UserString)):
-            return self._inspect_value(field=field, value=str(value))
+            # 1.3.7: the text the value holds, as step 3 reads it, never what ``str()`` says
+            own = _own_text(value)
+            if own is None:
+                return self._deny_uninspectable(field, _OWN_TEXT_WHY)
+            return self._inspect_value(field=field, value=own, unreadable=unreadable)
         if isinstance(value, (bytes, bytearray, memoryview)):
-            try:
-                text = bytes(value).decode("utf-8")
-            except UnicodeDecodeError:
-                return self._deny_uninspectable(field, "is bytes that are not valid UTF-8")
-            return self._inspect_value(field=field, value=text)
+            # (1.3.7) from the value's own storage, and as bytes() gives it too
+            raws = own_bytes(value)
+            if raws is None:
+                return self._deny_uninspectable(field, _BYTES_WHY)
+            for raw in raws:
+                try:
+                    text = raw.decode("utf-8")
+                except UnicodeDecodeError:
+                    return self._deny_uninspectable(field, "is bytes that are not valid UTF-8")
+                decision = self._inspect_value(field=field, value=text, unreadable=unreadable)
+                if decision is not None:
+                    return decision
+            return None
         children: list[tuple[str, Any]]
         named = value if isinstance(value, Mapping) else object_fields(value)
         if named is not None:
             # A mapping key can carry source text too (a code cell keyed by its code).
             children = [(f"{field}.keys", list(named))]
-            children += [(f"{field}.{key}", item) for key, item in named.items()]
+            for key, item in named.items():
+                name = _key_text(key)
+                if name is None:
+                    return self._deny_uninspectable(field, _KEY_TEXT_WHY)
+                children.append((f"{field}.{name}", item))
         elif isinstance(value, (Sequence, Set, ValuesView)):
             children = [(f"{field}[{idx}]", item) for idx, item in enumerate(value)]
         elif isinstance(value, PurePath):
-            return self._inspect_value(field=field, value=str(value))
+            return self._inspect_value(field=field, value=str(value), unreadable=unreadable)
         elif value is None or isinstance(value, (Number, date, time, timedelta)):
             return None  # numbers, booleans, dates and None carry no source text
         else:
@@ -2041,12 +3119,16 @@ class CodeSandboxBridgeGuard:
             return self._deny_uninspectable(field, "contains itself")
         inner = ancestors | {id(value)}
         for child_field, child in children:
-            decision = self._scan_value(child_field, child, depth=depth + 1, ancestors=inner)
+            decision = self._scan_value(
+                child_field, child, depth=depth + 1, ancestors=inner, unreadable=unreadable
+            )
             if decision is not None:
                 return decision
         return None
 
-    def _inspect_value(self, *, field: str, value: str) -> CodeSandboxBridgeDecision | None:
+    def _inspect_value(
+        self, *, field: str, value: str, unreadable: bool
+    ) -> CodeSandboxBridgeDecision | None:
         """Return a deny decision if any bridge primitive fires on ``value``.
 
         Every reading :func:`_readings` gives is checked. Python folds an identifier to
@@ -2055,12 +3137,16 @@ class CodeSandboxBridgeGuard:
         keywords themselves still have to be ASCII to run. Since 0.19.1 the text is also
         read with JavaScript escapes decoded and with comments removed.
         """
+        if unreadable and _LONE_SURROGATE.search(value) is not None:
+            return self._deny_uninspectable(field, _SURROGATE_WHY)
         try:
-            readings = _readings(value)
+            readings = _readings_of(value)
         except _StringCodeTooLarge:
             return self._deny_uninspectable(
                 field, "holds more code in nested string literals than the guard reads"
             )
+        if unreadable:
+            return None
         for text in readings:
             for label, group, pattern in self._primitives:
                 if pattern.search(text):
@@ -2086,7 +3172,7 @@ class CodeSandboxBridgeGuard:
                 f"field {field!r} reaches the sandbox host via {primitive!r} "
                 f"({group.value}); refused (CVE-2026-120338 class)"
             ),
-            field=field,
+            field=_loggable(field),
             matched_primitive=primitive,
             group=group,
         )
@@ -2100,7 +3186,7 @@ class CodeSandboxBridgeGuard:
                 f"field {field!r} {why}, so the guard cannot inspect all of it; refused "
                 "rather than skipped"
             ),
-            field=field,
+            field=_loggable(field),
             matched_primitive=None,
             group=None,
         )

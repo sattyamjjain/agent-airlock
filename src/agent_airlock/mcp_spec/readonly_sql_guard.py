@@ -70,7 +70,18 @@ What it does
   hold a piece the server splices into a fixed query. A fragment may not read another
   table (``SELECT``, PostgreSQL and MySQL's ``TABLE name`` shorthand, PostgreSQL's
   ``table_to_xml`` family), carry a comment, end the clause (``;``, ``UNION``,
-  parentheses that do not balance) or hold anything a statement may not.
+  parentheses that do not balance) or hold anything a statement may not. Since 1.3.7 a
+  condition (a field the name rules read as ``where``, ``filter``, ``having`` and the like,
+  at any depth, and not an ordering alone such as ``order_by``, ``sort`` or ``groupBy``)
+  that starts with a statement word of any of the four databases is read as a statement
+  field reads it, unless what follows makes the word a column: an operator with its operand
+  (``end > 5``, ``commit IS NULL``, ``source MEMBER OF ('[1]')``), never a continuation of
+  that statement's own grammar (``COMMIT AND NO CHAIN``, ``BEGIN NOT DEFERRABLE``,
+  ``ANALYZE (VERBOSE)``, ``SET @a = 1``, ``SAVEPOINT like``, ``LOAD glob FROM c``). It errs
+  wide on purpose: a bare ``end``, ``begin`` or ``analyze`` runs alone as a statement and is
+  refused though it may name a boolean column, and so is plain text that starts with a
+  statement word (``Install guide``, ``Reset password requests``, ``Start date this
+  week``), since a fragment field holds SQL.
 - **Identifier fields** (:data:`DEFAULT_IDENTIFIER_FIELDS`: ``table``, ``table_name``,
   ``column``, ``schema``, ``database`` and the like) hold a name. The value must be a
   bare name (``[A-Za-z_][A-Za-z0-9_$]*``) or one quoted name in a quote style the
@@ -127,12 +138,15 @@ What it does not cover
   guard reads SQL only; a field holding another language is read as SQL and will
   usually be refused as not a read statement.
 - A server that builds SQL from arguments the guard is not told about. Only the named
-  fields (and their aliases) are read; mapping keys are read only under a row field, as
-  column names, and never as SQL. Generic names (``expression``, ``queryString``,
+  fields (and their aliases) are read; mapping keys are read under a row field as column
+  names and, since 1.3.7, under a fragment or name field as its values are. Generic names (``expression``, ``queryString``,
   ``command``, ``script``, ``body``, ``note``) are not read: configure
   ``statement_fields`` or ``fragment_fields`` for a server that splices one.
 - A column definition's type (``{"name": "id", "type": "INT"}``): only its name is
   checked.
+- A key of a mapping under a condition is read as a fragment, never as a statement of its
+  own (a server that builds a condition from a mapping puts an operator after the key):
+  ``{"where": {"ROLLBACK": 1}}`` passes.
 - SQL Server and Oracle quoting (``[name]`` is read only as SQLite reads it, Oracle's
   ``q'[...]'`` not at all), MySQL in ``ANSI_QUOTES`` or ``NO_BACKSLASH_ESCAPES`` mode and
   PostgreSQL with ``standard_conforming_strings`` off: use ``generic`` for those, whose
@@ -145,6 +159,8 @@ What it does not cover
 - A function that runs SQL held in a string and comes from neither core PostgreSQL nor
   dblink, tablefunc, xml2, Citus or pg_background (another extension's, or a user-defined
   one): the guard does not read the string, and the function is not on the list.
+- A container whose ``__iter__``, ``items()`` or ``values()`` hides the items it holds (a
+  list subclass that iterates as empty) is read as what those give.
 - The guard is a tokeniser, not a parser. It refuses on a keyword's presence, so a
   column named like a write keyword (``copy``, ``call``) must be quoted, and
   ``SELECT ... FOR UPDATE`` is refused (PostgreSQL refuses it in a read-only
@@ -167,7 +183,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any
 
-from .._arg_walk import object_fields
+from .._arg_walk import object_fields, own_bytes
 from .._log import structlog
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.readonly_sql_guard")
@@ -477,6 +493,9 @@ _FRAGMENT = "fragment"
 _IDENTIFIER = "identifier"
 _ROW = "row"
 _ROW_VALUE = "row value"
+# (1.3.7) A key of a mapping under a fragment field: read as a fragment is, but never as a
+# statement of its own, since a server puts it before an operator (``rollback = 1``).
+_FRAGMENT_KEY = "fragment key"
 # An item of a list under a row field: a mapping there is a row, text read as row text.
 _ROW_ITEM = "row item"
 _GENERIC_READINGS: tuple[str, ...] = ("mysql", "postgres", "sqlite")
@@ -594,6 +613,53 @@ def _loggable(text: str) -> str:
     return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
+_NUL_WHY = "holds a NUL character, which databases read differently"
+# (1.3.7) A mapping key whose ``str()`` raises names no field: the call is refused.
+_KEY_TEXT_WHY = "has a key whose text cannot be read"
+
+
+def _key_text(key: object) -> str | None:
+    """A mapping key's text for a field path, or ``None`` when its ``str()`` raises."""
+    try:
+        return str(key)
+    except Exception:
+        return None
+
+
+# (1.3.7) Text whose ``str()`` says something other than the text it holds is not read by
+# either: a server may splice in one, and the guard would read the other.
+_OWN_TEXT_WHY = "is text whose str() differs from the text it holds"
+
+
+def _own_text(value: str | UserString) -> str | None:
+    """The text a ``str`` or ``UserString`` holds, or ``None`` when its ``str()`` raises or
+    gives other text (1.3.7). Both are copied to exact strings with ``str.__str__`` (a
+    ``UserString``'s ``.data`` too, which must be a ``str``) and compared with
+    ``str.__eq__``, so a subclass's ``__eq__`` or ``__str__`` decides nothing; only the
+    exact copy is read after."""
+    try:
+        data = value if isinstance(value, str) else value.data
+        if not isinstance(data, str):
+            return None
+        own = str.__str__(data)
+        shown = str(value)
+        if not isinstance(shown, str):  # pragma: no cover - str() checks it
+            return None
+        shown = str.__str__(shown)
+    except Exception:  # noqa: BLE001 - text the guard cannot read
+        return None
+    return own if str.__eq__(own, shown) is True else None
+
+
+# (1.3.7) Bytes whose own storage, or whose ``bytes()``, cannot be read.
+_BYTES_WHY = "is bytes whose contents cannot be read"
+
+
+_SURROGATE_WHY = "holds an unpaired surrogate, which no encoding a database reads can carry"
+#: (1.3.7) What no SQL text a driver sends holds: a NUL, or an unpaired surrogate.
+_NOT_SQL_TEXT = re.compile("[\x00\ud800-\udfff]")
+
+
 class _Unreadable(Exception):
     """The tokeniser could not read the value to its end (private; never leaves evaluate())."""
 
@@ -630,7 +696,7 @@ class _Lexer:
             if ch in _SPACE:
                 self._i += 1
             elif ch == "\x00":
-                raise _Unreadable("holds a NUL character, which databases read differently")
+                raise _Unreadable(_NUL_WHY)
             elif self._comment():
                 continue
             elif self._in_executable and s.startswith("*/", self._i):
@@ -866,19 +932,217 @@ def _dangerous_hit(code: list[_Token]) -> _Hit | None:
 
 
 def _write_hit(code: list[_Token]) -> _Hit | None:
+    # 1.3.7: where the last "=" and the last "(" stand, worked out once. Until then each
+    # word copied the tokens after it to ask whether one follows, which made the work grow
+    # with the square of the text; the answers are the same.
+    last_equals = last_open = -1
+    for idx, token in enumerate(code):
+        if token == ("punct", "="):
+            last_equals = idx
+        elif token == ("punct", "("):
+            last_open = idx
     for idx, (kind, text) in enumerate(code):
         if kind != "word":
             continue
-        rest = code[idx + 1 :]
         if text in _WRITE_KEYWORDS:
-            if text in _WRITE_KEYWORDS_ALSO_FUNCTIONS and rest[:1] == [("punct", "(")]:
+            called = code[idx + 1 : idx + 2] == [("punct", "(")]
+            if text in _WRITE_KEYWORDS_ALSO_FUNCTIONS and called:
                 continue
             return ReadOnlySQLVerdict.DENY_WRITE_STATEMENT, text
         if text == "INTO":
             return ReadOnlySQLVerdict.DENY_WRITE_STATEMENT, text
-        if text == "PRAGMA" and (("punct", "=") in rest or ("punct", "(") in rest):
+        if text == "PRAGMA" and (last_equals > idx or last_open > idx):
             return ReadOnlySQLVerdict.DENY_WRITE_STATEMENT, text
     return None
+
+
+# 1.3.7: operator words that may follow a word that names a column, so the word is no
+# statement's start. ``end > 5`` and ``commit IS NULL`` compare columns; ``ROLLBACK``,
+# ``SET ROLE x``, ``LOAD 'x'`` and ``KILL 1`` do not. Since round 2 also MySQL's ``MEMBER
+# OF`` and PostgreSQL's ``OPERATOR(...)``. What may follow each one is read too
+# (:func:`_names_a_column`).
+_COLUMN_OPERATOR_WORDS: frozenset[str] = frozenset(
+    {
+        *("AND", "OR", "NOT", "IS", "IN", "LIKE", "ILIKE", "BETWEEN", "GLOB", "REGEXP"),
+        *("RLIKE", "MATCH", "SIMILAR", "COLLATE", "ESCAPE", "DIV", "MOD", "XOR", "ISNULL"),
+        *("NOTNULL", "SOUNDS", "OVERLAPS", "AT", "MEMBER", "OPERATOR"),
+    }
+)
+# Operator words that end a condition on a column with nothing after them (SQLite's and
+# PostgreSQL's ``x ISNULL``). Every other one needs an operand after it: ``LISTEN glob``,
+# ``SAVEPOINT at`` and ``PRAGMA like`` are statements whose name is that word.
+_POSTFIX_OPERATOR_WORDS: frozenset[str] = frozenset({"ISNULL", "NOTNULL"})
+# What ``NOT`` after a column leads into: ``end NOT LIKE 'x'``, ``commit NOT IN (1)``.
+# PostgreSQL's ``BEGIN NOT DEFERRABLE`` is a statement.
+_AFTER_COLUMN_NOT: frozenset[str] = frozenset(
+    {"LIKE", "ILIKE", "IN", "BETWEEN", "SIMILAR", "REGEXP", "RLIKE", "GLOB", "MATCH", "NULL"}
+)
+# What ``AND`` leads into after ``COMMIT``, ``ROLLBACK``, ``END`` or ``ABORT`` as a statement
+# (``COMMIT AND NO CHAIN``, ``ABORT AND CHAIN``); after a column it leads into a condition.
+_AFTER_STATEMENT_AND: frozenset[str] = frozenset({"NO", "CHAIN"})
+# (1.3.7) What ``AND`` leads into after one statement word only: DuckDB's ``INSTALL AND LOAD
+# httpfs`` installs and loads an extension.
+_AFTER_WORD_AND: dict[str, frozenset[str]] = {"INSTALL": frozenset({"LOAD"})}
+# Punctuation that may start the operand an operator word takes. A word, a number, a
+# literal or a quoted name may too; ``,``, ``)``, ``=`` and the like may not, so
+# ``NOTIFY glob, 'x'`` is a statement.
+_OPERAND_START: frozenset[str] = frozenset({"(", "-", "+", "~", "!", "?", "$", ":", "@"})
+# Words that cannot start the operand an operator word takes: ``LOAD like FROM c``,
+# ``SET between TO s`` and ``CLUSTER match USING i`` are statements. ``SIMILAR TO`` is the
+# one pair where such a word follows a column's operator.
+_NOT_AN_OPERAND: frozenset[str] = frozenset(
+    {
+        *("FROM", "TO", "AS", "ON", "USING", "INTO", "WHERE", "GROUP", "ORDER", "HAVING"),
+        *("LIMIT", "OFFSET", "UNION", "EXCEPT", "INTERSECT", "WINDOW", "RETURNING", "FOR"),
+    }
+)
+# Statement words whose grammar reads whatever follows them: SQLite's ``DETACH expr``,
+# MySQL's ``KILL expr`` and ``SET @a = 1`` (``SET`` takes a name an operator word may be,
+# ``SET isnull = 1``), DuckDB's ``FROM t`` and ``SUMMARIZE DESC t``, and ``PRAGMA``, whose
+# name SQLite reads as any word. Nothing after them makes them a column.
+_TAKES_ANYTHING: frozenset[str] = frozenset(
+    {"DETACH", "KILL", "SET", "FROM", "SUMMARIZE", "PRAGMA"}
+)
+# Statement words that take a name next, which SQLite, DuckDB, PostgreSQL or MySQL read
+# even when it is an operator word (``SAVEPOINT like``, ``DEALLOCATE match``, ``LISTEN
+# glob``, MySQL's ``SAVEPOINT isnull``), each with what its grammar takes after that name.
+# Such a word with an operator word and nothing after it, or with one of these after it, is
+# the statement: ``ANALYZE between (x)``, ``LOCK match IN ACCESS SHARE MODE``.
+_AFTER_NAME: dict[str, frozenset[str]] = {
+    **dict.fromkeys(
+        ("SAVEPOINT", "RELEASE", "DEALLOCATE", "LISTEN", "UNLISTEN", "CLOSE", "USE"),
+        frozenset(),
+    ),
+    **dict.fromkeys(("CHECKPOINT", "REINDEX", "RESET", "UNINSTALL", "TABLE"), frozenset()),
+    "ANALYZE": frozenset({"("}),
+    "CLUSTER": frozenset({"USING"}),
+    "LOCK": frozenset({"IN", "NOWAIT", "READ", "WRITE"}),
+    "DECLARE": frozenset(
+        {"CURSOR", "BINARY", "INSENSITIVE", "ASENSITIVE", "NO", "SCROLL", "WITH", "WITHOUT"}
+    ),
+    "HANDLER": frozenset({"OPEN", "READ", "CLOSE"}),
+    "PIVOT": frozenset({"ON", "USING", "GROUP", "INTO", "ORDER", "LIMIT"}),
+    "UNPIVOT": frozenset({"ON", "INTO", "ORDER", "LIMIT"}),
+    "PREPARE": frozenset({"AS", "FROM", "("}),
+    "INSTALL": frozenset({"FROM", "VERSION"}),
+    "LOAD": frozenset({"FROM"}),
+    "FETCH": frozenset({"FROM", "IN"}),
+    "MOVE": frozenset({"FROM", "IN"}),
+    "NOTIFY": frozenset({","}),
+}
+# Punctuation a statement word's own grammar takes next: PostgreSQL's ``FETCH -1 FROM c``.
+# A ``(`` after any statement word but a function's name is read as the statement's
+# (``ANALYZE (VERBOSE)``).
+_STATEMENT_PUNCT: dict[str, frozenset[str]] = {
+    "FETCH": frozenset({"-", "+"}),
+    "MOVE": frozenset({"-", "+"}),
+}
+
+
+# 1.3.7: the statement words that run with nothing after them in SQLite, PostgreSQL,
+# MySQL or DuckDB. Any other word alone (``DETACH``, ``RESET``, ``LOAD``) is a syntax error
+# as a statement, and as a condition a boolean column of that name. DuckDB's ``START`` and
+# MySQL's ``RESTART`` joined in round 2.
+_RUNS_ALONE_WORDS: frozenset[str] = frozenset(
+    {
+        *("ABORT", "ANALYZE", "BEGIN", "CHECKPOINT", "CLUSTER", "COMMIT", "END"),
+        *("REINDEX", "RESTART", "ROLLBACK", "SHUTDOWN", "START", "VACUUM"),
+    }
+)
+
+
+def _names_a_column(code: list[_Token]) -> bool:
+    """Whether a statement word that starts a condition names a column there (1.3.7): what
+    follows it continues an expression on a column and no statement word's own grammar.
+    ``end > 5``, ``commit IS NULL``, ``source MEMBER OF ('[1]')``, ``close BETWEEN 1 AND
+    2`` and ``replace(a, 'b', 'c')`` are columns or calls; ``COMMIT AND NO CHAIN``, ``BEGIN
+    NOT DEFERRABLE``, ``ANALYZE (VERBOSE)``, ``SET @a = 1``, ``SAVEPOINT like``, ``LOAD glob
+    FROM c`` and ``UNLISTEN *`` are statements. An operator word with no operand after it
+    makes no condition (``LISTEN glob``)."""
+    word = code[0][1]
+    if len(code) == 1:
+        return word not in _RUNS_ALONE_WORDS
+    if word in _TAKES_ANYTHING:
+        return False
+    kind, text = code[1]
+    after = code[2] if len(code) > 2 else None
+    if kind == "punct":
+        if text == "(":
+            return word in _WRITE_KEYWORDS_ALSO_FUNCTIONS
+        if text == "*" and after is None:
+            return False  # UNLISTEN *
+        return text not in _STATEMENT_PUNCT.get(word, frozenset())
+    if kind != "word" or text not in _COLUMN_OPERATOR_WORDS:
+        return False
+    if after is None:
+        return word not in _AFTER_NAME and text in _POSTFIX_OPERATOR_WORDS
+    shown = after[1] if after[0] in ("word", "punct") else ""
+    if shown in _AFTER_NAME.get(word, frozenset()):
+        return False
+    return _operator_continues(text, after, word)
+
+
+def _operator_continues(text: str, after: _Token, word: str = "") -> bool:
+    """Whether ``after`` continues an expression after the operator word ``text`` that
+    follows a column (1.3.7), the statement word ``word`` before it."""
+    kind, shown = after
+    if text == "AND" and kind == "word" and shown in _AFTER_STATEMENT_AND:
+        return False
+    if text == "AND" and kind == "word" and shown in _AFTER_WORD_AND.get(word, ()):
+        return False
+    if text == "NOT":
+        return kind == "word" and shown in _AFTER_COLUMN_NOT
+    if text == "IN" and after != ("punct", "("):
+        return False  # PostgreSQL's FETCH IN c, MOVE IN c
+    if text == "MEMBER":
+        return after == ("word", "OF")  # MySQL's MEMBER OF (json) and nothing else
+    if text == "OPERATOR":
+        return after == ("punct", "(")  # PostgreSQL's OPERATOR(schema.op)
+    if text in _POSTFIX_OPERATOR_WORDS:
+        return True
+    if kind == "word":
+        return shown not in _NOT_AN_OPERAND or (text, shown) == ("SIMILAR", "TO")
+    return kind != "punct" or shown in _OPERAND_START
+
+
+def _statement_led_hit(tokens: list[_Token]) -> _Hit | None:
+    """A condition fragment that starts a statement of its own (1.3.7), read as a statement
+    field is read: its first word is a statement word of PostgreSQL, MySQL, SQLite or
+    DuckDB (:data:`_ROW_TEXT_STATEMENTS`), and what follows does not make it a column
+    (:func:`_names_a_column`). ``CHECKPOINT``, ``SET ROLE x``, ``LOAD 'x'``, ``EXPORT
+    DATABASE 'd'`` and ``ROLLBACK`` are refused as the statement field refuses them; ``SHOW
+    TABLES`` passes as it does there. A word alone counts only when it runs alone
+    (:data:`_RUNS_ALONE_WORDS`)."""
+    code = _code(tokens)
+    if not code or code[0][0] != "word" or code[0][1] not in _ROW_TEXT_STATEMENTS:
+        return None
+    if _names_a_column(code):
+        return None
+    return _check_statement(tokens)
+
+
+# Normalised fragment names that make a field an ordering, never a condition: a term after
+# ``ORDER BY`` or ``GROUP BY`` is a column or an expression, and no statement starts there.
+# Decided by the name rules' own reading of the key (:func:`_ordering_name`), never by a word
+# inside a key: ``recorder``, ``ordersFilter`` and ``sortedWhere`` are no orderings.
+_ORDERING_NAMES: frozenset[str] = frozenset(
+    {
+        *("sort", "sortby", "orderby", "groupby", "sortorder", "sortdirection", "sortdir"),
+        *("orderdirection", "orderdir"),
+    }
+)
+_ORDERING_ROOTS: tuple[str, ...] = ("orderby", "sortby", "groupby", "sort")
+
+
+def _ordering_name(name: str) -> bool:
+    """Whether a normalised fragment name names an ordering (1.3.7): one of
+    :data:`_ORDERING_NAMES`, a name the ``orderby`` suffix rule reads (``customOrderBy``), or
+    an ordering root followed by a SQL text word (``orderBySql``, ``sortRaw``)."""
+    if name in _ORDERING_NAMES or name.endswith("orderby"):
+        return True
+    return any(
+        name.startswith(root) and name[len(root) :] in _SQL_TEXT_WORDS for root in _ORDERING_ROOTS
+    )
 
 
 def _check_statement(tokens: list[_Token]) -> _Hit | None:
@@ -1203,12 +1467,25 @@ class ReadOnlySQLGuard:
         an identifier field (or ``name`` inside a mapping under one); other strings are
         not read. A row field's mapping has its keys read as names, and its values left
         unread except under a key that is itself a statement or fragment field
-        (``data.sql``). A pydantic model, a dataclass or a named tuple is read by its
-        fields, as a mapping. Refused as ``DENY_UNINSPECTABLE``: arguments that are not a
-        mapping, nesting deeper than 32 levels, a container that contains itself, bytes
-        that are not UTF-8, and any object in a statement or fragment field that is not
-        text, a number, a bool or ``None``. In an identifier field anything but text,
-        ``None`` or a container is ``DENY_NOT_AN_IDENTIFIER``.
+        (``data.sql``). Since 1.3.7 a mapping's keys under a fragment or identifier field
+        are read as that field's values are, and text is read as it is held: a ``str`` or a
+        ``UserString``'s ``.data`` copied to an exact ``str`` (``str.__str__``) and
+        compared with ``str()`` of it as exact copies, so a subclass's ``__eq__`` decides
+        nothing, and bytes from their own storage (``bytes.__bytes__``, bytearray's own
+        copy) and also as ``bytes()`` gives them. A pydantic model, a dataclass or a named
+        tuple is read by its fields, as a mapping. Refused as ``DENY_UNINSPECTABLE``:
+        arguments
+        that are not a mapping, nesting deeper than 32 levels, a container that contains
+        itself, bytes that are not UTF-8 or whose reading fails, text whose ``str()`` raises
+        or differs from the text it holds, text any reading cannot tokenise or that holds a
+        NUL or an unpaired surrogate, and any object in a statement or fragment field that
+        is not text, a number, a bool or ``None``. In an identifier field anything but
+        text, ``None`` or a container is ``DENY_NOT_AN_IDENTIFIER``.
+
+        Since 1.3.7 the whole call is first read for what cannot be read, in every field and
+        every reading, and only then for what the SQL does: a refusal of unreadable input
+        is the one returned whatever another field holds, so shadow enforcement, which
+        never waives it, never runs a call the guard could not read.
 
         Args:
             args: The tool call's argument dict. ``None`` (no args) is allowed.
@@ -1222,13 +1499,32 @@ class ReadOnlySQLGuard:
             return self._deny_uninspectable(
                 "args", "is not a mapping, so no field name says how to read it", None
             )
-        top = frozenset({id(args)})
-        for key, value in args.items():
-            decision = self._scan_value(
-                str(key), value, role=self._role(key, None), depth=1, ancestors=top
+        try:
+            return self._evaluate(args)
+        except Exception:  # a guard never raises: what it cannot read is refused
+            return self._deny_uninspectable(
+                "args", "raised an error while it was read, so it cannot be read", None
             )
-            if decision is not None:
-                return decision
+
+    def _evaluate(self, args: Mapping[str, Any]) -> ReadOnlySQLDecision:
+        top = frozenset({id(args)})
+        for unreadable in (True, False):
+            for key, value in args.items():
+                field = _key_text(key)
+                if field is None:
+                    return self._deny_uninspectable("args", _KEY_TEXT_WHY, None)
+                role = self._role(key, None)
+                decision = self._scan_value(
+                    field,
+                    value,
+                    role=role,
+                    led=self._led(key, role, led=False),
+                    depth=1,
+                    ancestors=top,
+                    unreadable=unreadable,
+                )
+                if decision is not None:
+                    return decision
         return self._allow("no read-only SQL rule broken")
 
     def _key(self, key: object) -> object:
@@ -1273,54 +1569,99 @@ class ReadOnlySQLGuard:
             return _ROW
         return None
 
+    def _led(self, key: object, role: str | None, *, led: bool) -> bool:
+        """Whether a fragment under ``key`` is read for a statement it starts (1.3.7): once a
+        key on its path that the name rules read as a fragment names a condition (``where``,
+        ``filter``, ``stateFilter``, ``having``), never under orderings alone (``order_by``,
+        ``sort``, ``groupBy``), whose terms are columns: ``ORDER BY end`` and ``commit DESC``
+        name columns. A key under a fragment that no name rule reads as one (``recorder``,
+        ``border``) keeps what its field says."""
+        if led or role != _FRAGMENT or self._role(key, None) != _FRAGMENT:
+            return led
+        return not (isinstance(key, str) and _ordering_name(_norm(key)))
+
     def _scan_value(
         self,
         field: str,
         value: Any,
         *,
         role: str | None,
+        led: bool,
         depth: int,
         ancestors: frozenset[int],
+        unreadable: bool,
     ) -> ReadOnlySQLDecision | None:
-        """Inspect a str or bytes value, or walk a container; ``None`` when nothing fires."""
+        """Inspect a str or bytes value, or walk a container; ``None`` when nothing fires.
+        With ``unreadable`` only what cannot be read is refused (the first pass); ``led``
+        says whether a fragment here is read for a statement it starts (:meth:`_led`)."""
         if isinstance(value, (str, bytes, bytearray, memoryview, UserString)):
             if role in (None, _ROW_VALUE):
                 return None  # a column's value inside a row is data a server binds
             if isinstance(value, (str, UserString)):
-                text = str(value)
+                own = _own_text(value)
+                if own is None:
+                    return self._deny_uninspectable(field, _OWN_TEXT_WHY, None)
+                texts = [own]
             else:
-                try:
-                    text = bytes(value).decode("utf-8")
-                except UnicodeDecodeError:
-                    if role not in (_ROW, _ROW_ITEM):
-                        return self._deny_uninspectable(
-                            field, "is bytes that are not valid UTF-8", None
-                        )
-                    # A server that splices row text may decode it leniently: the ASCII
-                    # ``;`` and keywords survive, so read it that way.
-                    text = bytes(value).decode("utf-8", errors="replace")
-            if role == _IDENTIFIER:
-                return self._check_name(field, text)
-            if role in (_ROW, _ROW_ITEM):
-                return self._inspect_row_text(field, text)
-            return self._inspect(field, text, role)
-        children: list[tuple[str, Any, str | None]]
+                # (1.3.7) from the value's own storage, and as bytes() gives it too
+                raws = own_bytes(value)
+                if raws is None:
+                    return self._deny_uninspectable(field, _BYTES_WHY, None)
+                texts = []
+                for raw in raws:
+                    try:
+                        texts.append(raw.decode("utf-8"))
+                    except UnicodeDecodeError:
+                        if role not in (_ROW, _ROW_ITEM):
+                            return self._deny_uninspectable(
+                                field, "is bytes that are not valid UTF-8", None
+                            )
+                        # A server that splices row text may decode it leniently: the
+                        # ASCII ``;`` and keywords survive, so read it that way.
+                        texts.append(raw.decode("utf-8", errors="replace"))
+            for text in texts:
+                decision = self._text_decision(field, text, role, led=led, unreadable=unreadable)
+                if decision is not None:
+                    return decision
+            return None
+        children: list[tuple[str, Any, str | None, bool]]
         named = value if isinstance(value, Mapping) else None
         if named is None and role in (None, _ROW, _ROW_ITEM, _ROW_VALUE):
             named = object_fields(value)
         if named is not None:
-            if role in (_ROW, _ROW_ITEM):
+            if role in (_ROW, _ROW_ITEM) and not unreadable:
                 decision = self._check_row_keys(field, named)
                 if decision is not None:
                     return decision
             inherited = _ROW_VALUE if role in (_ROW, _ROW_ITEM) else role
-            children = [
-                (f"{field}.{key}", item, self._role(key, inherited)) for key, item in named.items()
-            ]
+            children = []
+            if role in (_ROW, _ROW_ITEM, _FRAGMENT, _IDENTIFIER):
+                # 1.3.7: a key is text a server splices in as well (a row's column, the
+                # condition or ORDER BY term an ORM builds from a mapping's key), read in
+                # the place it stands: as a name in a row or under a name, as a fragment
+                # under a fragment
+                key_role = _IDENTIFIER if role in (_ROW, _ROW_ITEM) else role
+                key_role = _FRAGMENT_KEY if key_role == _FRAGMENT else key_role
+                keys = [
+                    (f"{field}.keys[{idx}]", key, key_role, False)
+                    for idx, key in enumerate(named)
+                    if isinstance(key, (str, bytes, bytearray, UserString))
+                ]
+                if role not in (_ROW, _ROW_ITEM) or unreadable:
+                    children += keys
+            for key, item in named.items():
+                key_text = _key_text(key)
+                if key_text is None:
+                    return self._deny_uninspectable(field, _KEY_TEXT_WHY, None)
+                child_role = self._role(key, inherited)
+                led_here = self._led(key, child_role, led=led)
+                children.append((f"{field}.{key_text}", item, child_role, led_here))
         elif isinstance(value, (Sequence, Set, ValuesView)):
             item_role = _ROW_ITEM if role in (_ROW, _ROW_ITEM) else role
-            children = [(f"{field}[{idx}]", item, item_role) for idx, item in enumerate(value)]
+            children = [(f"{field}[{idx}]", item, item_role, led) for idx, item in enumerate(value)]
         elif role == _IDENTIFIER and value is not None:
+            if unreadable:
+                return None  # not text: the second pass refuses it as no name
             return self._deny_not_a_name(field, type(value).__name__, "is not text")
         elif (
             role in (None, _ROW, _ROW_ITEM, _ROW_VALUE)
@@ -1337,25 +1678,78 @@ class ReadOnlySQLGuard:
         if id(value) in ancestors:
             return self._deny_uninspectable(field, "contains itself", None)
         inner = ancestors | {id(value)}
-        for child_field, child, child_role in children:
+        for child_field, child, child_role, child_led in children:
             decision = self._scan_value(
-                child_field, child, role=child_role, depth=depth + 1, ancestors=inner
+                child_field,
+                child,
+                role=child_role,
+                led=child_led,
+                depth=depth + 1,
+                ancestors=inner,
+                unreadable=unreadable,
             )
             if decision is not None:
                 return decision
         return None
 
-    def _inspect(self, field: str, text: str, role: str) -> ReadOnlySQLDecision | None:
-        check = _check_fragment if role == _FRAGMENT else _check_statement
+    def _text_decision(
+        self, field: str, text: str, role: str, *, led: bool, unreadable: bool
+    ) -> ReadOnlySQLDecision | None:
+        """Inspect one reading of a text value, by its role (the first pass only for what
+        cannot be read)."""
+        if unreadable:
+            return self._unreadable_text(field, text, role)
+        if role == _IDENTIFIER:
+            return self._check_name(field, text)
+        if role in (_ROW, _ROW_ITEM):
+            return self._inspect_row_text(field, text)
+        return self._inspect(field, text, role, led=led)
+
+    def _unreadable_text(self, field: str, text: str, role: str) -> ReadOnlySQLDecision | None:
+        """The first pass over one text (1.3.7): refused as ``DENY_UNINSPECTABLE`` when it
+        holds a NUL or an unpaired surrogate, or when a reading cannot tokenise it (for row
+        text, other than a string left open at the end, which row text tolerates)."""
+        found = _NOT_SQL_TEXT.search(text)
+        if found is not None:
+            why = _NUL_WHY if found.group() == "\x00" else _SURROGATE_WHY
+            return self._deny_uninspectable(field, why, None)
+        if role == _IDENTIFIER:
+            return None
+        prefixes = _ROW_TEXT_PREFIXES if role in (_ROW, _ROW_ITEM) else ("",)
+        for reading in self._readings:
+            for prefix in prefixes:
+                try:
+                    _Lexer(prefix + text, _RULES[reading]).run()
+                except _Unreadable as exc:
+                    if exc.open_quote and role in (_ROW, _ROW_ITEM):
+                        continue
+                    return self._deny_uninspectable(field, exc.why, reading)
+        return None
+
+    def _inspect(
+        self, field: str, text: str, role: str, *, led: bool
+    ) -> ReadOnlySQLDecision | None:
+        check = _check_fragment if role in (_FRAGMENT, _FRAGMENT_KEY) else _check_statement
+        led = role == _FRAGMENT and led
         for reading in self._readings:
             try:
                 tokens = _Lexer(text, _RULES[reading]).run()
             except _Unreadable as exc:
                 return self._deny_uninspectable(field, exc.why, reading)
-            hit = check(tokens)
+            hit = check(tokens) or (_statement_led_hit(tokens) if led else None)
             if hit is not None:
                 return self._deny(field, role, reading, *hit)
-        return None
+        return self._refuse_nul(field, text)
+
+    def _refuse_nul(self, field: str, text: str) -> ReadOnlySQLDecision | None:
+        """Refuse text holding a NUL anywhere (1.3.7). The tokeniser refused one in code,
+        but one inside a literal, a comment or a quoted name passed: a C driver stops at
+        it, so the server runs other SQL than the guard read (``SELECT 'a`` then more).
+        The first pass (:meth:`_unreadable_text`) refuses it before any other rule; this
+        stays as the second pass's own check."""
+        if "\x00" not in text:
+            return None
+        return self._deny_uninspectable(field, _NUL_WHY, None)
 
     def _inspect_row_text(self, field: str, text: str) -> ReadOnlySQLDecision | None:
         """Text where a row belongs (0.19.1): no row, so one bound value or SQL a server
@@ -1381,7 +1775,7 @@ class ReadOnlySQLGuard:
                 hit = _check_row_text(tokens)
                 if hit is not None:
                     return self._deny(field, "statement in a row field", reading, *hit)
-        return None
+        return self._refuse_nul(field, text)
 
     def _check_name(self, field: str, text: str) -> ReadOnlySQLDecision | None:
         problem = _name_problem(text, self._quotes)

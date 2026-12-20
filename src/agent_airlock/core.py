@@ -55,7 +55,6 @@ import dataclasses
 import functools
 import inspect
 import numbers
-import os
 import re
 import threading
 import time
@@ -72,6 +71,7 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from os import PathLike
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any, Literal, ParamSpec, TypeVar, overload
@@ -83,6 +83,7 @@ from pydantic import BaseModel, ValidationError
 from . import telemetry as _telemetry
 from ._arg_walk import (
     MAX_DEPTH,
+    ArgumentName,
     ArgumentNestingError,
     ArgumentValue,
     bind_arguments,
@@ -144,7 +145,7 @@ from .data_flow import DataFlowPolicy, TaintEntry, flow_tags, output_provenance
 from .delegation import ceiling_chain, delegation_agents
 from .effect_guard import EffectTicket, get_reversibility
 from .exceptions import AirlockError
-from .filesystem import PathValidationError, validate_path
+from .filesystem import FilesystemPolicy, PathValidationError, validate_path
 from .guards import GuardBinding, GuardCall, GuardResult
 from .honeypot import (
     create_honeypot_response,
@@ -1032,36 +1033,176 @@ def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None
     string does when :func:`_looks_like_path` says so (unchanged); a nested string or a
     mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes a
     top-level string one whatever its shape; ``free_text`` or ``command`` means none
-    (``roles.py``, 0.14.0). Bytes count only under a
-    path-named key and only when they are shaped like a path (absolute or traversing, no
-    NUL): ``open(b"/etc/passwd")`` works, but most bytes arguments are content, and an
-    upload's bytes under ``file=`` are not a path.
+    (``roles.py``, 0.14.0). Bytes are read by :func:`_bytes_paths`, not here. Since 1.3.7
+    a string is read by its own text (``str.__str__``), whatever a subclass's methods say,
+    and a string or key nested anywhere in a path-named argument is read as one under a
+    path-named key (``files={"x": ".env"}``).
     """
     value = item.value
     if role in ("free_text", "command"):
         return None  # 0.14.0: text the tool stores or a command line, not a path
+    if isinstance(value, str):
+        value = str.__str__(value)  # (1.3.7) its own text, whatever a subclass overrides
     if role == "path" and item.depth == 0 and not item.is_key and isinstance(value, str):
         return value
     pathlike = path_text(value)
     if pathlike is not None:
-        return pathlike
+        return str.__str__(pathlike)
     url = url_text(value)
     if url is not None:
-        return _file_uri_path(url)
-    if isinstance(value, (bytes, bytearray)):
-        raw = bytes(value)
-        if item.key.lower() not in PATH_PARAM_NAMES or b"\x00" in raw or len(raw) > 4096:
-            return None
-        decoded = os.fsdecode(raw)
-        return decoded if _is_absolute_or_escaping(decoded) else None
+        return _file_uri_path(str.__str__(url))
     if not isinstance(value, str):
         return None
     file_path = _file_uri_path(value)
     if file_path is not None:
         return file_path
-    if item.depth == 0 and not item.is_key:
+    if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
         return value if _looks_like_path(item.key, value) else None
-    return value if _looks_like_nested_path(item.key, value) else None
+    # (1.3.7) in a path-named argument, whatever the key nearest it
+    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+    return value if _looks_like_nested_path(named, value) else None
+
+
+class _UnreadableBytes(Exception):
+    """Bytes step 3 cannot read from their own storage (1.3.7): the call is refused."""
+
+
+#: (1.3.7) The values step 3 reads as bytes.
+_BYTES_TYPES = (bytes, bytearray, memoryview)
+
+
+def _bytes_readings(value: bytes | bytearray | memoryview) -> tuple[bytes, ...]:
+    """The bytes a bytes value holds (1.3.7), read from its own storage: ``bytes.__bytes__``
+    for a bytes subclass, bytearray's own copy for a bytearray subclass,
+    ``memoryview.tobytes``, never a method a subclass can override (``__bytes__``,
+    ``__buffer__``, ``decode``), which may say one thing while ``open`` reads another. For
+    a subclass also what ``bytes()`` gives (1.3.5's reading), when it differs.
+
+    Raises:
+        _UnreadableBytes: A reading failed: a released view, or a subclass whose
+            ``bytes()`` raises or gives no bytes.
+    """
+    try:
+        if isinstance(value, memoryview):
+            return (memoryview.tobytes(value),)
+        exact = bytes.__bytes__(value) if isinstance(value, bytes) else bytes(bytearray.copy(value))
+        if type(value) in (bytes, bytearray):
+            return (exact,)
+        told = bytes(value)
+        if not isinstance(told, bytes):  # pragma: no cover - bytes() checks it
+            raise TypeError("bytes() gave no bytes")
+        told = bytes.__bytes__(told)
+    except Exception as e:  # noqa: BLE001 - any failure is a value step 3 cannot read
+        raise _UnreadableBytes(type(e).__name__) from e
+    return (exact,) if told == exact else (exact, told)
+
+
+def _bytes_name_a_path(item: ArgumentValue) -> bool:
+    """Whether bytes at ``item`` are read as a path (1.3.7): under a path-named key, the
+    argument's own at the top level, and nested ones by the key they sit under as a string
+    nested there is (in a path-named argument, whatever the key nearest them). Bytes
+    anywhere else are content, an upload's ``data=b"..."``, and are not read, as in 1.3.5."""
+    if item.depth == 0:
+        return item.key.lower() in PATH_PARAM_NAMES
+    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+    return named.lower() in PATH_PARAM_NAMES
+
+
+def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
+    """The paths a bytes value at ``item`` names (1.3.7): each of its
+    :func:`_bytes_readings` read as text (:func:`_bytes_text`) and shaped as a path where a
+    string there would be. An ``os.PathLike`` bytes subclass always names one, also as
+    ``os.fspath`` gives it (as 1.3.5 read it). A subclass's own reading is tried under any
+    key (1.3.5 called ``bytes()`` on every bytes value), and a released view is read only
+    where bytes name a path.
+
+    Raises:
+        _UnreadableBytes: A reading the value needs failed.
+    """
+    if role in ("free_text", "command"):
+        return ()
+    value = item.value
+    pathlike = isinstance(value, PathLike)
+    named = _bytes_name_a_path(item)
+    if not named and not pathlike and type(value) in _BYTES_TYPES:
+        return ()  # content, read by nothing here (1.3.5 read none of it as a path)
+    readings = _bytes_readings(value)
+    texts = [text for text in map(_bytes_text, readings) if text is not None]
+    if pathlike:
+        try:
+            told = path_text(value)
+        except Exception as e:  # noqa: BLE001 - 1.3.5 raised here: a value it cannot read
+            raise _UnreadableBytes(type(e).__name__) from e
+        return tuple(dict.fromkeys([*texts, *([str.__str__(told)] if told is not None else [])]))
+    if not named:
+        return ()  # read only to see that it can be: 1.3.5 called bytes() on it
+    # a ``file:`` URI names its path, as a string's does
+    uris = [uri for uri in map(_file_uri_path, texts) if uri is not None]
+    texts = [text for text in texts if _file_uri_path(text) is None]
+    if item.depth == 0:
+        shaped = [text for text in texts if _looks_like_path(item.key, text)]
+    else:
+        key = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+        shaped = [text for text in texts if _looks_like_nested_path(key, text)]
+    return tuple(dict.fromkeys([*uris, *shaped]))
+
+
+def _bytes_word(item: ArgumentValue, text: str) -> bool:
+    """Whether ``item`` holds bytes that are not shaped like a path (1.3.7): no absolute,
+    home-relative or traversing shape, no separator and no file extension. Such bytes may
+    be what a tool stores, an upload's ``file=b"hello world"``, so step 3 reads them
+    against the deny rules (a pattern, where a link leads) but not against the allowed
+    roots. Every bytes value 1.3.5 read as a path (under a path-named key, absolute or
+    escaping) is shaped, so it still meets the roots."""
+    if not isinstance(item.value, (bytes, bytearray, memoryview)):
+        return False
+    return not _looks_like_path("", text)
+
+
+def _without_roots(policy: FilesystemPolicy) -> FilesystemPolicy:
+    """``policy`` with no allowed roots (1.3.7, for :func:`_bytes_word` values). A policy
+    that cannot be copied is returned whole: its roots then apply."""
+    try:
+        return dataclasses.replace(policy, allowed_roots=[])
+    except Exception:  # noqa: BLE001 - a subclass whose copy fails keeps its roots
+        return policy
+
+
+def _bytes_text(raw: bytes) -> str | None:
+    """The text bytes name a path as (1.3.7), read as a POSIX name is: UTF-8, each byte
+    that is not as its surrogate escape. None for bytes holding a NUL or longer than 4096
+    bytes: no ``open`` takes either, so they are content."""
+    if b"\x00" in raw or len(raw) > 4096:
+        return None
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _with_argument_names(
+    arguments: Mapping[str, Any],
+    roles: Mapping[str, str] | None,
+    passed_names: Iterable[Any] = (),
+) -> Iterator[tuple[ArgumentValue, str | None]]:
+    """Every leaf value of ``arguments`` (:func:`iter_argument_values`) with its role, and
+    (1.3.7) first each argument's name, read with no role as a top-level string under a
+    key that names no path is: a ``**kwargs`` item's name is the model's to choose, and a
+    tool may open it (``f(**{".env": 1})``). A parameter's own name is an identifier, which
+    names no path. A name is read by its own text (``str.__str__``), and so is each str
+    subclass among ``passed_names`` (the keyword names as the call passed them), beside the
+    name the argument walk bound it under, which its ``__str__`` gave."""
+    for name in arguments:
+        text = name.key if isinstance(name, ArgumentName) else name
+        # (1.3.7) a name's own text, whatever a str subclass's ``__str__`` says
+        text = str.__str__(text) if isinstance(text, str) else str(text)
+        label = str.__str__(name) if isinstance(name, str) else str(name)
+        # depth 0 with ``is_key``: read by the top-level rule, never rebound to a path
+        name_item = ArgumentValue(key="kwargs", path=label, value=text, depth=0, is_key=True)
+        yield name_item, None
+    for name in passed_names:
+        if isinstance(name, str) and type(name) is not str:
+            text = str.__str__(name)
+            yield ArgumentValue(key="kwargs", path=text, value=text, depth=0, is_key=True), None
+    for item in iter_argument_values(arguments):
+        yield item, role_for(item, roles)
 
 
 def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
@@ -1072,7 +1213,7 @@ def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
     the path, and any other ``os.PathLike``, whose type cannot be rebuilt.
     """
     if isinstance(value, str):
-        return str(resolved) if value == path else None
+        return str(resolved) if str.__eq__(value, path) is True else None
     if isinstance(value, PurePath):
         return type(value)(resolved)
     return None
@@ -3037,7 +3178,7 @@ class Airlock:
             # when checked, so the tool opens what was checked (GHSA-52hc-jp32-qrr3).
             path_bindings: dict[str, tuple[str, Any]] = {}
             fs_error = self._validate_filesystem_paths(
-                func_name, arguments, path_bindings, call_roles
+                func_name, arguments, path_bindings, call_roles, passed_names=cleaned_kwargs
             )
             if fs_error is not None:
                 context._refused_at = "3:filesystem_paths"
@@ -5219,12 +5360,38 @@ class Airlock:
         arguments: dict[str, Any],
         bindings: dict[str, tuple[str, Any]] | None = None,
         roles: Mapping[str, str] | None = None,
+        *,
+        passed_names: Iterable[Any] = (),
     ) -> AirlockResponse | None:
         """Validate every filesystem path the call's arguments carry.
 
         Reads every argument (``_arg_walk``): positional and keyword, down through
         mappings, lists, tuples and sets. :func:`_filesystem_path` decides which values
         are paths. Input the walk cannot read (too deep, self-containing) is refused.
+
+        Bytes (1.3.7, :func:`_bytes_paths`). Bytes under a key that names no path are
+        content, an upload's ``data=b"..."``, and are not read as a path, as in 1.3.5;
+        nested ones follow the key they sit under as a string does (in a path-named
+        argument, whatever the key nearest them). Under a path-named key they are read
+        exactly as the text they decode to (UTF-8, each byte that is not UTF-8 as its
+        surrogate escape, as ``os.fsdecode`` reads a POSIX name), in every rule a string
+        there meets: ``open(b".netrc")`` opens what ``open(".netrc")`` does; until 1.3.7
+        only an absolute or escaping shape was read. There, bytes not shaped like a path
+        (:func:`_bytes_word`) are read against every deny rule but not the allowed roots.
+        Bytes holding a NUL, or longer than any path (4096 bytes), name no file (``open``
+        refuses both) and stay content. Bytes are read from their own storage
+        (``bytes.__bytes__``, bytearray's own copy), never through a method a subclass
+        overrides, and a subclass also as ``bytes()`` gives it; a value whose reading
+        fails (``bytes()`` raises, a released view under a path-named key) is refused as
+        one step 3 cannot read, never content. A refusal of a path read from bytes names
+        the argument and the kind of problem, never the bytes.
+
+        Honest scope. The argument walk names a mapping key or keyword name by ``str()``,
+        so a str subclass whose ``__str__`` says something else classes the values under
+        it by that (a keyword name itself is also read by its own text); a ``UserString``
+        is read as ``str()`` gives it; a container whose ``__iter__``, ``items()`` or
+        ``values()`` hides its items is read as empty; and a refused str path is named in
+        the refusal's ``error``.
 
         A violation is refused under the honeypot strategy too: the wrapper turns the
         refusal into the honeypot's fake response. Until 0.10.24 the honeypot branch here
@@ -5237,6 +5404,9 @@ class Airlock:
             bindings: Filled, when the policy sets ``bind_resolved_paths``, with each
                 top-level argument to rebind: its bound name, mapped to the name it was
                 passed under and the resolved path (:func:`_bound_path_value`).
+            roles: The tool's argument roles.
+            passed_names: (1.3.7) The keyword names the call passed, as passed: a str
+                subclass among them is read by its own text too (:func:`_with_argument_names`).
 
         Returns:
             Error response if validation failed, None otherwise.
@@ -5245,31 +5415,40 @@ class Airlock:
         if policy is None:
             return None
         bind = bindings is not None and policy.bind_resolved_paths
+        names_only: list[FilesystemPolicy] = []  # the policy without its roots, made once
 
         try:
-            for item in iter_argument_values(arguments):
-                path = _filesystem_path(item, role_for(item, roles))
-                if path is None:
-                    continue
+            for item, role in _with_argument_names(arguments, roles, passed_names):
+                from_bytes = isinstance(item.value, _BYTES_TYPES)
                 try:
-                    resolved = validate_path(path, policy)
-                    if bind and bindings is not None and item.depth == 0 and not item.is_key:
-                        bound = _bound_path_value(item.value, path, resolved)
-                        if bound is not None:
-                            bindings[item.path] = (item.key, bound)
-                except PathValidationError as e:
+                    if from_bytes:
+                        paths = _bytes_paths(item, role)
+                    else:
+                        path = _filesystem_path(item, role)
+                        paths = () if path is None else (path,)
+                except _UnreadableBytes as e:
+                    # (1.3.7) bytes whose own storage cannot be read: never content
                     logger.warning(
                         "path_validation_failed",
                         function=func_name,
                         argument=masked_for_log(item.path),
-                        path=masked_for_log(e.path),
-                        violation_type=e.violation_type,
+                        violation_type="uninspectable_argument",
+                        error=str(e),
                     )
-                    if should_soft_block(self.config.honeypot_config):
-                        continue
+                    reason = {"reason": "its bytes could not be read"}
                     return self._refuse_path(
-                        func_name, e.path, e.violation_type, e.details, e.message
+                        func_name, item.path, "uninspectable_argument", reason, str(e)
                     )
+                for path in paths:
+                    checked = policy
+                    if policy.allowed_roots and _bytes_word(item, path):
+                        names_only = names_only or [_without_roots(policy)]
+                        checked = names_only[0]
+                    refusal = self._check_one_path(
+                        func_name, item, path, checked, bind, bindings, from_bytes=from_bytes
+                    )
+                    if refusal is not None:
+                        return refusal
         except ArgumentNestingError as e:
             logger.warning(
                 "path_validation_failed",
@@ -5282,6 +5461,45 @@ class Airlock:
             )
         return None
 
+    def _check_one_path(
+        self,
+        func_name: str,
+        item: ArgumentValue,
+        path: str,
+        policy: FilesystemPolicy,
+        bind: bool,
+        bindings: dict[str, tuple[str, Any]] | None,
+        *,
+        from_bytes: bool,
+    ) -> AirlockResponse | None:
+        """Step 3 for one path an argument value names: the refusal, or None (rebinding it
+        when ``bind``). A refusal of a path read from bytes names the argument, never the
+        bytes (1.3.7): host code made them, and they may hold content."""
+        try:
+            resolved = validate_path(path, policy)
+        except PathValidationError as e:
+            logger.warning(
+                "path_validation_failed",
+                function=func_name,
+                argument=masked_for_log(item.path),
+                path=masked_for_log(e.path),
+                violation_type=e.violation_type,
+                # (1.3.7) logged here, left out of the refusal the model reads
+                resolved_path=masked_for_log(e.details.get("resolved_path", "")),
+            )
+            if should_soft_block(self.config.honeypot_config):
+                return None
+            if from_bytes:
+                return self._refuse_path(
+                    func_name, e.path, e.violation_type, e.details, e.message, argument=item.path
+                )
+            return self._refuse_path(func_name, e.path, e.violation_type, e.details, e.message)
+        if bind and bindings is not None and item.depth == 0 and not item.is_key:
+            bound = _bound_path_value(item.value, path, resolved)
+            if bound is not None:
+                bindings[item.path] = (item.key, bound)
+        return None
+
     def _refuse_path(
         self,
         func_name: str,
@@ -5289,22 +5507,29 @@ class Airlock:
         violation_type: str,
         details: dict[str, Any] | None,
         message: str,
+        *,
+        argument: str | None = None,
     ) -> AirlockResponse:
-        """The refusal for a path violation, after telling ``on_blocked``."""
+        """The refusal for a path violation, after telling ``on_blocked``. With
+        ``argument`` (1.3.7, a path read from bytes) the refusal and ``on_blocked`` name that
+        argument and the kind of problem, never the path."""
         response = handle_path_violation(
             func_name,
             path=path,
             violation_type=violation_type,
             details=details,
+            argument=argument,
         )
         response.rule_id = str((details or {}).get("pattern") or violation_type)
-        self._safe_invoke_callback(
-            self.config.on_blocked,
-            "on_blocked",
-            func_name,
-            f"Path violation: {message}",
-            {"path": path, "violation_type": violation_type},
+        told = (
+            (f"Path violation: {message}", {"path": path, "violation_type": violation_type})
+            if argument is None
+            else (
+                f"Path violation in bytes of argument '{argument}': {violation_type}",
+                {"argument": argument, "violation_type": violation_type},
+            )
         )
+        self._safe_invoke_callback(self.config.on_blocked, "on_blocked", func_name, *told)
         return response
 
     def _check_shell_command(
