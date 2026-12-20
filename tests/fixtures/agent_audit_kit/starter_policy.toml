@@ -1,0 +1,34 @@
+# agent-audit-kit's example starter policy, verbatim from its
+# docs/how-to/airlock-starter-policy.md at commit ff1def80 (sattyamjjain/agent-audit-kit,
+# 2026-12-20; unchanged at c900b8d5). It is what `aak scan --airlock-policy-out` writes for
+# a project with one poisoned tool, a settings file that allows Bash(*) and a handler that
+# fetches any URL. Refresh it from that page; never edit it by hand.
+
+schema_version = 1
+default_deny = true
+allowed_tools = []
+denied_tools = [
+  # AAK-POISON-002 (CRITICAL) at .mcp.json:7
+  "search_notes",
+]
+
+# Servers the scan flagged. policy_v1 has no server list, so remove, pin or
+# replace them in the client's config:
+#   'notes': AAK-MCP-005, AAK-POISON-002
+
+# Findings with no entry here (the scan's report has each one):
+#   AAK-IPI-WILD-CORPUS-001: 1
+#   AAK-MCP-018: 1
+#   AAK-TAINT-004: 1
+#   AAK-TRUST-007: 1
+
+[capability_policy]
+# AAK-SSRF-001 (CRITICAL) at server.py:19
+# AAK-SSRF-004 (HIGH) at server.py:19
+# AAK-SSRF-005 (HIGH) at server.py:19
+# and 2 more
+denied = ["NETWORK_ARBITRARY", "NETWORK_HTTP", "PROCESS_SHELL"]
+
+[shell_command_policy]
+# AAK-TRUST-003 (HIGH) at .claude/settings.json:1
+default = "deny"
