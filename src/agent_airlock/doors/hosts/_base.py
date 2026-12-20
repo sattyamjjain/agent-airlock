@@ -13,7 +13,6 @@ from __future__ import annotations
 import functools
 import json
 import os
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -21,7 +20,7 @@ from typing import Any, ClassVar
 
 from ..._arg_walk import ArgumentValue
 from ..._log import structlog
-from ...core import _endpoint_url, _file_uri_path, _filesystem_path, _looks_like_path
+from ...core import _file_uri_path, _filesystem_path, _looks_like_path
 from ...exceptions import AirlockError
 from ...filesystem import PathValidationError, validate_path
 from ..contract import _own_parameter
@@ -215,6 +214,48 @@ def host_schemas() -> dict[str, dict[str, Any]]:
     return {str(host): dict(tools) for host, tools in hosts.items()}
 
 
+def _relative(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value) and not os.path.isabs(value) and not value.startswith("~")
+    if isinstance(value, list):
+        return any(_relative(item) for item in value)
+    return False
+
+
+def _anchors(key: str, value: Any, role: Any) -> bool:
+    """Whether a top-level argument holds a relative path the engine gets made absolute: one
+    the schema calls a path, or, with no role at all, one shaped like a path (as step 3 reads
+    it). ``free_text``, ``command``, ``url``, ``secret_ok`` and ``path_segment`` arguments are
+    not paths. (1.3.9) Unchanged since 1.3.8, so every gate reads what it read then."""
+    if role == "path":
+        return _relative(value)
+    if role is not None:
+        return False
+    if isinstance(value, list):
+        return any(_relative(item) and _looks_like_path(key, item) for item in value)
+    return _relative(value) and _looks_like_path(key, value)
+
+
+def _anchor(key: str, value: Any, role: Any, cwd: str) -> Any:
+    if isinstance(value, list):
+        return [
+            os.path.join(cwd, item)
+            if _relative(item) and (role == "path" or _looks_like_path(key, item))
+            else item
+            for item in value
+        ]
+    return os.path.join(cwd, value)
+
+
+# (1.3.9) What a host that trims a path drops from its ends: every character Python counts
+# as whitespace (none lies past U+3000) and U+FEFF, which JavaScript's trim() drops too.
+_TRIM = "".join(char for char in map(chr, range(0x3001)) if char.isspace()) + "\ufeff"
+
+
+def _trimmed(text: str) -> str:
+    return text.strip(_TRIM)
+
+
 # (1.3.9) The walker stops here: the value gates refuse input nested deeper than 32.
 _MAX_ANCHOR_DEPTH = 33
 
@@ -234,12 +275,11 @@ def _path_reading(
 
     A ``path`` role makes a top-level string a path as written (no ``file:`` URI is read
     there, as step 3 reads it); ``free_text`` and ``command`` make nothing one, and every
-    other role is read as step 3 reads it (until round two of 1.3.9's reviews only None
-    and ``path`` were, so a ``url`` role's relative ``file:`` URI was read from the door's
-    own directory). Elsewhere a ``file:`` URI is read as the path it names, and a string is
-    a path when step 3 reads one there (``core._filesystem_path``) or, at a ``legacy``
-    place (a top-level string or an item of a top-level list), when the door's own wider
-    test says so, as it did before 1.3.9."""
+    other role is read as step 3 reads it (1.3.9; until then only None and ``path`` were).
+    Elsewhere a ``file:`` URI is read as the path it names, and a string is a path when
+    step 3 reads one there (``core._filesystem_path``) or, at a ``legacy`` place (a
+    top-level string or an item of a top-level list), when the door's own wider test says
+    so, as it did before 1.3.9."""
     if role in ("free_text", "command"):
         return None
     if depth == 0 and role == "path" and not is_key:
@@ -255,36 +295,19 @@ def _path_reading(
     return text if _filesystem_path(item, role) is not None else None
 
 
-_SCHEME_LED = re.compile(r"\s*[A-Za-z][A-Za-z0-9+.\-]*:")
-
-
-def _read_otherwise(text: str, *, key: str, argument: str, depth: int) -> bool:
-    """(1.3.9) Whether a gate besides step 3 reads ``text`` by its own shape: as a URL
-    (any ``scheme:``, or what step 5 reads as one, a URL-named key's value included) or
-    as an option (``ToolArgSinkGuard``'s ``option_args``). Made absolute, such a value
-    would no longer be what those gates read, so it reaches the engine as written."""
-    if text.lstrip().startswith("-") or _SCHEME_LED.match(text) is not None:
-        return True
-    item = ArgumentValue(
-        key=key, path=key, value=text, depth=depth, is_key=False, argument=argument
-    )
-    return _endpoint_url(item) is not None
-
-
 @dataclass
 class _Anchoring:
     """(1.3.9) Every path among a call's arguments, read where the host opens it.
 
-    A relative path is read against ``cwd`` at any depth (until 1.3.9 only a top-level
-    string or an item of a top-level list was, so a nested one was read against the door's
-    own directory). Only a value no gate but step 3 reads is handed to the engine made
-    absolute. A mapping key, an argument's own name, a value under a role other than
-    ``path`` and one another gate reads by its own shape (:func:`_read_otherwise`) reach
-    the engine as written, so every other gate reads what the host sends, and the door
-    reads the path itself (``own_reads``); so does a path led or ended by whitespace, as a
-    host that trims it opens it. A ``~`` path, led by whitespace or not, is left for step 3
-    to expand and kept in ``homes`` for the door to read under ``cwd`` too. A relative
-    ``file:`` URI is refused: the check cannot say which of its readings the tool opens.
+    The engine gets the arguments 1.3.8 gave it (:func:`_anchors`: a top-level relative
+    path made absolute against ``cwd``, everything else as the host sent it), so every gate
+    reads what it read then. The door reads each further path itself (``own_reads``): a
+    relative one at any depth, a mapping key and an argument's own name, under every role
+    step 3 reads, against ``cwd`` (step 3 reads those from the directory the door runs in);
+    one led or ended by whitespace or U+FEFF also as a host that trims it opens it
+    (:func:`_trimmed`); a ``file:`` URI as the path it names and as written; and a ``~``
+    path, which is also kept in ``homes`` to be read under ``cwd``. A relative ``file:``
+    URI is refused: the check cannot say which of its readings the tool opens.
     """
 
     cwd: str
@@ -294,67 +317,64 @@ class _Anchoring:
 
     def text(
         self, text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
-        legacy: bool,
-    ) -> str:  # fmt: skip
+        legacy: bool, sent: str,
+    ) -> None:  # fmt: skip
+        """Read one string, ``sent`` being what the engine gets in its place."""
         reading = _path_reading(
             text, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
             legacy=legacy,
         )  # fmt: skip
-        self._literal_too(reading, text, role)
-        anchored = self._anchored(reading, text)
-        if anchored is None:
-            return text
-        if (
-            is_key
-            or role not in (None, "path")
-            or _read_otherwise(text, key=key, argument=argument, depth=depth)
-        ):
-            self.own_reads.append(anchored)
-            return text
-        return anchored
+        if not reading:
+            return
+        self._literal_too(reading, text, role, sent)
+        if _trimmed(reading).startswith("~"):
+            self.homes.append(reading)
+            home = _trimmed(reading)
+            if home != reading or sent != text or reading != text:
+                # step 3 expands only the ``~`` path it gets, and reads it untrimmed
+                self.own_reads.append(home)
+            return
+        form = self._absolute(reading, text)
+        if form == sent or (sent == text and os.path.isabs(reading)):
+            return  # step 3 reads this very path
+        self.own_reads.append(form)
 
     def name(self, key: str, role: Any) -> None:
         """Read a top-level argument name step 3 reads as a path (step 3 reads it from the
         directory the door runs in) where the host opens it."""
-        reading = _path_reading(
-            key, argument=key, key=key, depth=0, is_key=True, role=role, legacy=False
+        self.text(
+            key, argument=key, key=key, depth=0, is_key=True, role=role, legacy=False, sent=key
         )
-        self._literal_too(reading, key, role)
-        anchored = self._anchored(reading, key)
-        if anchored is not None:
-            self.own_reads.append(anchored)
 
-    def _literal_too(self, reading: str | None, text: str, role: Any) -> None:
+    def _literal_too(self, reading: str, text: str, role: Any, sent: str) -> None:
         """A ``file:`` URI read as the path it names is also read as written, as a relative
         path under ``cwd`` (1.3.9): a tool that opens its argument as a path opens
         ``file:/x`` there, and 1.3.8 read it so. A ``url`` role declares a URL, so only the
         URI is read there. With no usable ``cwd`` the reading is refused, as any relative
         path is (``door_relative_path``)."""
-        if not reading or reading == text or role == "url" or _file_uri_path(text) is None:
+        if reading == text or role == "url" or _file_uri_path(text) is None:
             return
-        literal = self._anchored(text, text)
-        if literal is not None:
+        literal = self._absolute(text, text)
+        if literal != sent:
             self.own_reads.append(literal)
 
-    def _anchored(self, reading: str | None, text: str) -> str | None:
-        """``reading`` made absolute against ``cwd`` when it is a relative path, else None.
+    def _absolute(self, reading: str, text: str) -> str:
+        """``reading`` made absolute against ``cwd``. One led or ended by whitespace is
+        also kept in ``own_reads`` trimmed (a relative one only against a usable ``cwd``:
+        with none, the reading as written is refused too).
 
-        A ``~`` reading goes to ``homes``, and one led or ended by whitespace is also kept
-        in ``own_reads`` as a host that trims it opens it (a relative one only against a
-        usable ``cwd``: with none, the reading as written is refused too)."""
-        if not reading:
-            return None
-        if reading.lstrip().startswith("~"):
-            self.homes.append(reading)
-            return None
-        trimmed = reading.strip()
+        Raises:
+            _Unanchorable: A relative ``file:`` URI, or a relative path with no usable
+                ``cwd``.
+        """
+        trimmed = _trimmed(reading)
         if trimmed and trimmed != reading:
             if os.path.isabs(trimmed):
                 self.own_reads.append(trimmed)
             elif self.usable:
                 self.own_reads.append(os.path.join(self.cwd, trimmed))
         if os.path.isabs(reading):
-            return None
+            return reading
         if reading != text:
             raise _Unanchorable("door_relative_uri")
         if not self.usable:
@@ -362,37 +382,39 @@ class _Anchoring:
         return os.path.join(self.cwd, text)
 
     def value(
-        self, value: Any, *, argument: str, key: str, depth: int, role: Any, legacy: bool
-    ) -> Any:
+        self, value: Any, *, argument: str, key: str, depth: int, role: Any, legacy: bool,
+        sent: Any,
+    ) -> None:  # fmt: skip
+        """Read every string in ``value``; ``sent`` is what the engine gets in its place
+        (:func:`_anchor` changes only top-level strings and the items of a top-level list,
+        one for one)."""
         if isinstance(value, str):
-            return self.text(
+            self.text(
                 value, argument=argument, key=key, depth=depth, is_key=False, role=role,
-                legacy=legacy,
+                legacy=legacy, sent=sent if isinstance(sent, str) else value,
             )  # fmt: skip
+            return
         if depth >= _MAX_ANCHOR_DEPTH:
-            return value
+            return
         if isinstance(value, list):
-            return [
+            sents = sent if isinstance(sent, list) and len(sent) == len(value) else value
+            for item, item_sent in zip(value, sents, strict=True):
                 self.value(
-                    item, argument=argument, key=key, depth=depth + 1, role=role, legacy=depth == 0
+                    item, argument=argument, key=key, depth=depth + 1, role=role,
+                    legacy=depth == 0, sent=item_sent,
                 )  # fmt: skip
-                for item in value
-            ]
+            return
         if isinstance(value, dict):
-            anchored: dict[Any, Any] = {}
             for name, item in value.items():
                 if isinstance(name, str):
-                    # read where the host opens it, never renamed: other gates read keys too
                     self.text(
                         name, argument=argument, key=key, depth=depth + 1, is_key=True,
-                        role=role, legacy=False,
+                        role=role, legacy=False, sent=name,
                     )  # fmt: skip
-                anchored[name] = self.value(
+                self.value(
                     item, argument=argument, key=name if isinstance(name, str) else key,
-                    depth=depth + 1, role=role, legacy=False,
+                    depth=depth + 1, role=role, legacy=False, sent=item,
                 )  # fmt: skip
-            return anchored
-        return value
 
 
 def _home_path_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
@@ -418,17 +440,15 @@ def _checked_arguments(
     anchoring that read them (its ``~`` paths and the further paths the door checks
     itself); or the rule a refusal names.
 
-    Derived arguments are added, and every relative path (in a ``path`` argument, or
-    shaped like one in an argument with no role, at any depth) is made absolute against
-    ``cwd``: the host resolves it there, not where the check runs. A relative path with no
+    Derived arguments are added, and a top-level relative path (in a ``path`` argument, or
+    shaped like one in an argument with no role) is made absolute against ``cwd``: the
+    host resolves it there, not where the check runs. That is all the engine gets changed,
+    as in 1.3.8 (:func:`_anchors`). Every other path among the arguments, at any depth, the
+    door reads itself under ``cwd`` (:class:`_Anchoring`, 1.3.9). A relative path with no
     absolute ``cwd`` to anchor to is refused (``door_relative_path``), since the check
     would read the wrong directory, and so is a relative ``file:`` URI
     (``door_relative_uri``). With ``anchor`` False (no filesystem policy, so no path is
-    checked) nothing is anchored.
-
-    An argument's own name that step 3 reads as a path (one that cannot be a parameter of
-    its own, so it reaches the tool through ``**extra``) cannot be renamed for the check:
-    the door reads it under ``cwd`` itself, through ``own_reads``."""
+    checked) nothing is anchored."""
     arguments = {**call.arguments, **call.derived}
     usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
     anchoring = _Anchoring(cwd=call.cwd or "", usable=usable)
@@ -441,16 +461,21 @@ def _checked_arguments(
         role = sub.get("x-airlock-role") if isinstance(sub, Mapping) else None
         if key in call.derived:
             role = "path"  # an adapter derives an argument only to have it path-checked
+        sent = value
+        if _anchors(key, value, role):
+            if not usable:
+                return "door_relative_path"
+            sent = _anchor(key, value, role, call.cwd or "")
         try:
             if key not in call.derived and not _own_parameter(key):
                 anchoring.name(key, role)
-            anchored = anchoring.value(value, argument=key, key=key, depth=0, role=role,
-                                       legacy=True)  # fmt: skip
+            anchoring.value(value, argument=key, key=key, depth=0, role=role, legacy=True,
+                            sent=sent)  # fmt: skip
         except _Unanchorable as exc:
             return exc.rule_id
-        if anchored != value:
+        if sent is not value:
             originals[key] = value
-            arguments[key] = anchored
+            arguments[key] = sent
     return arguments, originals, anchoring
 
 
@@ -584,8 +609,8 @@ def hook_verdict(
     arguments, originals, anchoring = checked
     policy = engine.config.filesystem_policy
     if policy is not None:
-        # (1.3.9) the paths the door reads itself, where the host opens them: those the
-        # engine gets as written (keys, names, URLs, options, other roles) and trimmed ones
+        # (1.3.9) the paths the door reads itself, where the host opens them: every one
+        # step 3 does not read there (nested, keys, names, other roles, trimmed, URIs)
         for form in dict.fromkeys(anchoring.own_reads):
             try:
                 validate_path(form, policy)
@@ -600,8 +625,8 @@ def hook_verdict(
         if not (call.cwd and os.path.isabs(call.cwd)):
             home_refusal = _relative_refusal(call)
         elif policy is not None:
-            # (1.3.9) as written and, for one led by whitespace, as a host that trims it
-            for form in dict.fromkeys((home, home.lstrip())):
+            # (1.3.9) as written and as a host that trims it opens it
+            for form in dict.fromkeys((home, _trimmed(home))):
                 try:
                     validate_path(os.path.join(call.cwd, form), policy)
                 except PathValidationError as problem:

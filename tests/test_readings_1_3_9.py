@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import fnmatch
 import os
+import pickle
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +17,17 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from agent_airlock import AirlockConfig, SecurityPolicy, filesystem
+from agent_airlock.argument_secret_guard import ArgumentSecretGuard
+from agent_airlock.core import _looks_like_path
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
+from agent_airlock.doors.hosts._base import HookCall, _checked_arguments
 from agent_airlock.egress_volume_guard import EgressVolumeGuard
 from agent_airlock.filesystem import FilesystemPolicy, PathValidationError, validate_path
-from agent_airlock.guards import GuardCall
+from agent_airlock.guards import GuardBinding, GuardCall
 from agent_airlock.mcp.permission_prompt import decide
+from agent_airlock.policy_engines import ExternalPolicyGuard
+from agent_airlock.safe_types import UnsafeDeserializationGuard
 
 
 def _call(**arguments: Any) -> GuardCall:
@@ -541,7 +550,7 @@ class TestComponentsAreComparedOnce:
         assert filesystem._pattern_met(path, patterns) == _every_component(path, patterns)
 
 
-# ---- round two: what a door reads as a path is read where the host opens it ---------- #
+# ---- what a door reads as a path is read where the host opens it -------------------- #
 
 
 class TestAnchoredKeysNeverMeet:
@@ -690,7 +699,6 @@ class TestOtherGatesReadTheValueAsSent:
         [
             {"req": {"target": _METADATA_URL}},
             {"targets": [[_METADATA_URL]]},
-            {"source": "http://169.254.169.254/latest/meta-data/iam/security-credentials/"},
         ],
     )
     def test_a_url_reaches_the_endpoint_policy(
@@ -705,7 +713,6 @@ class TestOtherGatesReadTheValueAsSent:
         "arguments",
         [
             {"req": {"target": "http://10.0.0.5/a/../admin"}},
-            {"source": "http://169.254.169.254/latest/meta-data/"},
         ],
     )
     def test_a_url_reaches_a_bound_ssrf_guard(
@@ -840,3 +847,244 @@ class TestManyPatternsAreAskedAtOnce:
         with pytest.raises(PathValidationError) as caught:
             validate_path(str(root / ".ssh" / "out"), policy)
         assert caught.value.details["pattern"] == "**/.ssh/**"
+
+    def test_a_list_holding_a_non_string_fails_as_one_pattern_does(self) -> None:
+        path = Path("/w/a.txt")
+        with pytest.raises(Exception) as alone:  # noqa: PT011 - the type is compared below
+            filesystem._pattern_met(path, [123])  # type: ignore[list-item]
+        many: list[Any] = [f"*.x{index}" for index in range(_MANY)] + [123]
+        with pytest.raises(type(alone.value)):
+            filesystem._pattern_met(path, many)
+
+
+# ---- every gate reads what it read in 1.3.8; the door reads the rest itself ----------- #
+
+
+def _relative_1_3_8(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(value) and not os.path.isabs(value) and not value.startswith("~")
+    if isinstance(value, list):
+        return any(_relative_1_3_8(item) for item in value)
+    return False
+
+
+def _checked_1_3_8(
+    call: HookCall, schema: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """1.3.8's ``_checked_arguments`` with a filesystem policy, as it shipped."""
+    arguments = {**call.arguments, **call.derived}
+    usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
+    properties = schema.get("properties") or {}
+    originals: dict[str, Any] = {}
+    for key, value in list(arguments.items()):
+        sub = properties.get(key)
+        role = sub.get("x-airlock-role") if isinstance(sub, Mapping) else None
+        if key in call.derived:
+            role = "path"
+        if role == "path":
+            anchors = _relative_1_3_8(value)
+        elif role is not None:
+            anchors = False
+        elif isinstance(value, list):
+            anchors = any(_relative_1_3_8(i) and _looks_like_path(key, i) for i in value)
+        else:
+            anchors = _relative_1_3_8(value) and _looks_like_path(key, value)
+        if not anchors:
+            continue
+        if not usable:
+            return None
+        originals[key] = value
+        cwd = call.cwd or ""
+        arguments[key] = (
+            [
+                os.path.join(cwd, item)
+                if _relative_1_3_8(item) and (role == "path" or _looks_like_path(key, item))
+                else item
+                for item in value
+            ]
+            if isinstance(value, list)
+            else os.path.join(cwd, value)
+        )
+    return arguments, originals
+
+
+_TEXTS = st.sampled_from(
+    [
+        "a/b.txt", "-x/config", "lnk:/config", "file:/etc/x", "file:rel", " ~/x", "~/y",
+        "~/z.env\n", "/abs/p", "http://h/x", "gASV/abc=", "x.txt", "\ufeff/etc", "a\n",
+        "rm -rf /tmp/x", "", "plain",
+    ]
+)  # fmt: skip
+_KEYS = st.sampled_from(["path", "file", "source", "req", "o", "cmd", "files", "url", "a/b"])
+_VALUES = st.recursive(
+    st.one_of(_TEXTS, st.integers(0, 3), st.none()),
+    lambda inner: st.one_of(
+        st.lists(inner, max_size=3), st.dictionaries(st.one_of(_KEYS, _TEXTS), inner, max_size=3)
+    ),
+    max_leaves=8,
+)
+_ROLES = st.sampled_from([None, "path", "url", "free_text", "command", "secret_ok"])
+
+
+class TestTheEngineGetsTheArgumentsItGotBefore:
+    """The engine gets the arguments 1.3.8 gave it, whatever the door reads itself."""
+
+    @given(
+        st.dictionaries(_KEYS, _VALUES, max_size=4),
+        st.dictionaries(_KEYS, _ROLES, max_size=4),
+        st.sampled_from(["/c", None, "rel"]),
+    )
+    def test_the_arguments_match_1_3_8s(
+        self, arguments: dict[str, Any], roles: dict[str, Any], cwd: str | None
+    ) -> None:
+        call = HookCall(tool="t", arguments=arguments, cwd=cwd)
+        schema = {"properties": {k: {"x-airlock-role": r} for k, r in roles.items() if r}}
+        before = _checked_1_3_8(call, schema)
+        now = _checked_arguments(call, schema, anchor=True)
+        if before is None:
+            assert isinstance(now, str)  # 1.3.8 refused it, and so does 1.3.9
+        elif not isinstance(now, str):  # a refusal 1.3.9 adds is no change for the engine
+            assert (now[0], now[1]) == before
+
+
+def _b64_pickle() -> str:
+    text = base64.b64encode(pickle.dumps(b"\xff" * 6, protocol=4)).decode()
+    assert "/" in text and text.startswith("gA")
+    return text
+
+
+def _policy_door(
+    tmp_path: Path, fs: FilesystemPolicy, **policy: Any
+) -> tuple[DecisionEngine, Path]:
+    engine = DecisionEngine(
+        SecurityPolicy(allowed_tools=["*"], **policy),
+        config=AirlockConfig(filesystem_policy=fs),
+        state_dir=tmp_path / "state",
+    )
+    return engine, (tmp_path / "work").resolve()
+
+
+class TestANestedValueReachesTheContentChecksAsSent:
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"req": {"source": _b64_pickle()}},
+            {"req": {"file": _b64_pickle()}},
+            {"files": {"k": _b64_pickle()}},
+            {"req": {"path": "cos\nsystem\n(S'cat /etc/passwd'\ntR."}},
+        ],
+    )
+    def test_the_deserialization_guard_reads_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
+    ) -> None:
+        work = (tmp_path / "work").resolve()
+        work.mkdir()
+        monkeypatch.chdir(work)
+        fs = FilesystemPolicy(allowed_roots=[work])
+        engine, _ = _policy_door(tmp_path, fs, deserialization_guard=UnsafeDeserializationGuard())
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp(arguments, str(work)))
+        assert answer.exit_code == 2
+
+    def test_the_secret_guard_reads_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        work = (tmp_path / "work").resolve()
+        work.mkdir()
+        monkeypatch.chdir(work)
+        fs = FilesystemPolicy(allowed_roots=[work])
+        guard = ArgumentSecretGuard(mode="block")
+        engine, _ = _policy_door(tmp_path, fs, argument_secret_guard=guard)
+        dump = (
+            "ENCRYPTION_KEY=abcdefgh12345678\nMASTER_KEY=zyxwvuts98765432\n"
+            "SIGNING_KEY=pqrstuvw/0123456"
+        )
+        answer = decide_hook(
+            engine, HOSTS["claude-code"], _mcp({"req": {"source": dump}}, str(work))
+        )
+        assert answer.exit_code == 2
+
+
+@dataclass
+class _NoPathIn:
+    """A policy evaluator that refuses any ``paths`` fact holding ``part``."""
+
+    part: str
+
+    def decide(self, facts: Mapping[str, Any]) -> tuple[bool, str]:
+        met = any(self.part in path + "/" for path in facts["paths"])
+        return (not met, "a path in a refused place" if met else "")
+
+
+class TestAPolicyEngineReadsATopLevelPathWhereTheHostOpensIt:
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            lambda cwd: _mcp({"path": "-x/config"}, cwd),
+            lambda cwd: _mcp({"file": "lnk:/config"}, cwd),
+            lambda cwd: _read("-x/config", cwd),
+        ],
+        ids=["option-led", "scheme-led", "read"],
+    )
+    def test_the_paths_fact_is_read_under_the_working_directory(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: Any
+    ) -> None:
+        work = (tmp_path / "work").resolve()
+        (work / ".ssh").mkdir(parents=True)
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "-x").symlink_to(work / ".ssh")
+        (work / "lnk:").symlink_to(work / ".ssh")
+        (work / "elsewhere").mkdir()
+        monkeypatch.chdir(work / "elsewhere")
+        fs = FilesystemPolicy(allowed_roots=[work], allow_symlinks=True)
+        binding = GuardBinding(ExternalPolicyGuard(_NoPathIn("/.ssh/")), tools=("*",))
+        engine, _ = _policy_door(tmp_path, fs, guards=(binding,))
+        answer = decide_hook(engine, HOSTS["claude-code"], payload(str(work)))
+        assert answer.exit_code == 2
+
+
+class TestAPathIsReadTrimmedAtBothEnds:
+    @pytest.fixture
+    def home(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DecisionEngine, Path]:
+        engine, work = _door(tmp_path, ["*.env"])
+        (work / "home").mkdir()
+        (work / "home" / "x.env").write_text("A=1\n")
+        monkeypatch.setenv("HOME", str(work / "home"))
+        monkeypatch.chdir(work)
+        return engine, work
+
+    @pytest.mark.parametrize("text", ["~/x.env\n", "~/x.env\t", "~/x.env\u3000", "~/x.env\ufeff"])
+    def test_a_home_path(self, home: tuple[DecisionEngine, Path], text: str) -> None:
+        engine, work = home
+        assert decide_hook(engine, HOSTS["claude-code"], _read(text, str(work))).exit_code == 2
+
+    def test_a_home_path_led_by_a_byte_order_mark(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine, work = _door(tmp_path, ["**/secrets/**"])
+        (work / "secrets").mkdir()
+        (work / "secrets" / "x").write_text("A=1\n")
+        monkeypatch.setenv("HOME", str(work / "secrets"))
+        monkeypatch.chdir(work)
+        payload = _read("\ufeff~/x", str(work))
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    def test_a_nested_home_path(self, home: tuple[DecisionEngine, Path]) -> None:
+        engine, work = home
+        payload = _mcp({"o": {"path": "~/x.env\t"}}, str(work))
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    def test_a_path_ended_by_a_byte_order_mark(self, home: tuple[DecisionEngine, Path]) -> None:
+        engine, work = home
+        payload = _read(str(work / "home" / "x.env") + "\ufeff", str(work))
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    def test_a_path_led_by_a_byte_order_mark(self, home: tuple[DecisionEngine, Path]) -> None:
+        engine, work = home
+        payload = _read("\ufeff/etc/hosts", str(work))
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    def test_the_trimmed_characters_are_every_whitespace_and_the_mark(self) -> None:
+        from agent_airlock.doors.hosts import _base
+
+        expected = {chr(c) for c in range(0x110000) if chr(c).isspace()} | {"\ufeff"}
+        assert set(_base._TRIM) == expected

@@ -836,8 +836,9 @@ def _pattern_met(path: Path, patterns: list[str]) -> str | None:
     list of :data:`_UNION_FROM` patterns or more is first asked whether any pattern meets
     the path at all (:class:`_PatternUnion`), so a path no pattern meets, the usual case,
     costs a few regex matches however many patterns there are; validate_path reads each
-    link's place too, and pattern by pattern 30 links and 2,000 patterns took 0.5 s."""
-    if len(patterns) >= _UNION_FROM:
+    link's place too, and pattern by pattern 30 links and 2,000 patterns took 0.5 s. A
+    list holding anything but strings is read pattern by pattern, failing as 1.3.8 did."""
+    if len(patterns) >= _UNION_FROM and all(isinstance(pattern, str) for pattern in patterns):
         union = _pattern_union(tuple(patterns))
         if union is not None and not union.may_meet(path):
             return None
