@@ -319,6 +319,11 @@ jobs:
             # because the specifier names one (checked: resolves 1.2.0b6).
             extras: ".[dev,semantic-kernel]"
             tests: tests/integrations/real_sdk/test_semantic_kernel.py
+          - sdk: agt
+            # 1.4.0: AirlockPolicyBackend through the Agent Governance Toolkit's own
+            # PolicyEvaluator (add_backend) and one of its framework kernels.
+            extras: ".[dev,agt]"
+            tests: tests/integrations/real_sdk/test_agt.py
           - sdk: langchain
             # 0.18.3: create_agent with ToolSearchMiddleware (new in langchain 1.6.0), and the
             # LangGraph stub suite run beside the real packages; 0.19.0: wrap_langchain_tool and a
@@ -337,7 +342,7 @@ jobs:
       - name: Install the package and ${{ matrix.sdk }}
         run: |
           pip install -e "${{ matrix.extras }}" ${{ matrix.packages }}
-          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex|haystack-ai|semantic-kernel|^agno|^dspy|^langchain|^langgraph' || true
+          pip list 2>/dev/null | grep -iE 'pydantic-ai|strands|agent-framework|claude-agent|google-adk|crewai|smolagents|llama-index-core|openai-agents|^anthropic|^litellm|^cpex|haystack-ai|semantic-kernel|^agno|^dspy|^langchain|^langgraph|^agent-governance-toolkit-core' || true
 
       - name: Run the real-SDK tests, failing on any skip
         run: |

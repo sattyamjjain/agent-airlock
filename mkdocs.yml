@@ -275,6 +275,7 @@ nav:
     - Microsoft Agent Framework: integrations/microsoft-agent-framework.md
     - Haystack: integrations/haystack.md
     - Semantic Kernel: integrations/semantic-kernel.md
+    - Agent Governance Toolkit: integrations/agt.md
     - Claude Code permission prompts: integrations/claude-code-permission-prompt.md
     - Claude Code plugin and skill: integrations/claude-code-plugin.md
     - Agno: integrations/agno.md

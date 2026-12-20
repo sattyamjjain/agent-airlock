@@ -1033,6 +1033,7 @@ The submodules README, `docs/` and `examples/` import from, and a few more. A st
 | `agent_airlock.identity` | provisional | Ed25519-signed agent identity and its call-path check (1.4.0) |  |
 | `agent_airlock.integrations.agent_commerce_caps` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.agno` | provisional | a framework adapter; it follows the framework's own API |  |
+| `agent_airlock.integrations.agt` | provisional | a policy backend for Microsoft's Agent Governance Toolkit |  |
 | `agent_airlock.integrations.anthropic` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.anthropic_claude_agent_sdk` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.claude_managed_agents` | provisional | the Managed Agents approval gate |  |

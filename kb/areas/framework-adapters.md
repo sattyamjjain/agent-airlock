@@ -7,7 +7,8 @@ last_verified: 2026-12-12
 Adapters put Airlock's decision in front of the tools an agent framework runs: LangChain
 and LangGraph, PydanticAI, the OpenAI Agents SDK, the Anthropic Messages API and Claude
 Agent SDK, CrewAI, Google ADK, smolagents, Strands, Microsoft Agent Framework, Haystack,
-Semantic Kernel, agno, DSPy, LlamaIndex, the LiteLLM proxy, and FastMCP servers. This page
+Semantic Kernel, agno, DSPy, LlamaIndex, the LiteLLM proxy, and FastMCP servers, plus a
+policy backend for Microsoft's Agent Governance Toolkit. This page
 holds the rulings, reasons and traps. How each adapter works, module by module, is in
 `src/agent_airlock/integrations/CLAUDE.md` ("Module Architecture"); read it before
 changing an adapter.
@@ -23,13 +24,14 @@ changing an adapter.
   (`_engine_hooks.ToolCallGate`, 0.15.0). Strands, Agent Framework, Haystack, Semantic
   Kernel and agno use the framework's hook, filter or middleware and wrap no tool, so they
   see MCP tools and built-ins too. DSPy and LlamaIndex hand back guarded tool copies. The
-  LiteLLM guardrail calls the engine on each MCP `tools/call`. For all of them the tool's
-  own JSON Schema is the contract: a key it does not name is a ghost argument. The
-  `ToolCallGate` adapters read a `pattern` there as pydantic does only, as in 1.3.9 (a
-  Python tool's schema is pydantic's own), an MCP server's schema they hand on (Strands'
-  hooks, Agno's MCP toolkit, Haystack's `MCPTool`, DSPy's `Tool.from_mcp_tool`) included,
-  until 1.4.0 reads those as ECMA-262; the LiteLLM guardrail, like the doors, also reads it
-  as ECMA-262 ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)).
+  LiteLLM guardrail calls the engine on each MCP `tools/call`, and the Agent Governance
+  Toolkit backend (1.4.0) on each evaluation its `PolicyEvaluator` hands it. For all of
+  them the tool's own JSON Schema is the contract: a key it does not name is a ghost
+  argument. The `ToolCallGate` adapters read a `pattern` there as pydantic does only, as in
+  1.3.9 (a Python tool's schema is pydantic's own), an MCP server's schema they hand on
+  (Strands' hooks, Agno's MCP toolkit, Haystack's `MCPTool`, DSPy's `Tool.from_mcp_tool`)
+  included, until 1.4.0 reads those as ECMA-262; the LiteLLM guardrail, like the doors, also
+  reads it as ECMA-262 ([why](../decisions/2026-12-21-door-patterns-read-as-ecma-262.md)).
 - **The rest** fit neither shape. LangGraph's ToolNode hooks and `create_agent` middleware
   build an `@Airlock` from each tool's `tool_call_schema`. The OpenAI Agents adapter and
   `google_adk_plugin` wrap no tool (approvals, run budgets, run naming). smolagents runs
@@ -59,6 +61,7 @@ The doors themselves (`airlock serve`, hooks, gateways other than LiteLLM, the
 | Semantic Kernel | `semantic_kernel.py` | `[semantic-kernel]`, no | yes |
 | agno, DSPy, LlamaIndex | `agno.py`, `dspy.py`, `llamaindex.py` | own extras, no | yes |
 | LiteLLM proxy | `litellm_guardrail.py` | none (`litellm[proxy]`) | yes |
+| Agent Governance Toolkit (1.4.0) | `agt.py` | `[agt]`, no | yes, its evaluators and a kernel's `pre_execute` |
 
 No real-SDK test in CI, a known limit: the Managed Agents gate (only `tests/live/`, which
 spends API credit), the Gemini 3 and GPT-5.5 payload shape adapters (no SDK; the real shape
@@ -126,8 +129,9 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   server). FastMCP 2.x and 3.x resolve to mcp 1.30.0; CI resolves mcp 2.x with FastMCP 4.x.
 - `crewai` is out of `[all]` ([why](../decisions/2026-12-06-crewai-out-of-all-extra.md)).
   `semantic-kernel` is out because it pins `pydantic<2.14` and `mcp<2.0` (still true on
-  1.48.0). Strands, Agent Framework, agno, DSPy, LlamaIndex and Haystack are out of `[all]`
-  too and install by name ([why](../decisions/2026-12-13-all-extra-keeps-its-framework-list.md)).
+  1.48.0). Strands, Agent Framework, agno, DSPy, LlamaIndex, Haystack and `[agt]` are out
+  of `[all]` too and install by name
+  ([why](../decisions/2026-12-13-all-extra-keeps-its-framework-list.md)).
 - Other floors are recorded in each extra's comment in `pyproject.toml`.
 
 ## Rules every adapter keeps
@@ -201,6 +205,22 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   `AIRLOCK_UNKNOWN_ARGS` counts only when set before the process imports `agent_airlock`.
   ADK's own argument validation is an experimental flag, off by default, so a wrong-typed
   value reaches Airlock and is refused.
+- **Agent Governance Toolkit** ([why it ships](../decisions/2026-12-20-agt-backend-ships.md)).
+  Its evaluator asks a backend only when no YAML rule matches, so a YAML allow rule
+  switches the argument checks off for that tool; only the first registered backend is
+  ever asked; and once one is registered the YAML default action no longer applies. A
+  kernel's `pre_execute` hands the evaluator only its input's `tool_args` (`{}` when the
+  input uses another key), and none of the toolkit's own framework kernels hands it a tool
+  call's arguments (CrewAI's asks at kickoff with no tool name, which the backend refuses),
+  so the host asks. Contracts are JSON Schemas only: a typed function's validators, format
+  types, roles and `@requires` do not survive the schema. The backend denies a call the
+  gates would change, since the evaluator drops `raw_result`; its deny never rests on
+  `BackendDecision.error`; and it does not read the context's `agent_id`
+  ([open question](../open-questions.md)), which `AsyncPolicyEvaluator`'s executor thread
+  also hides the ambient `AirlockContext` from. `govern()` runs a different engine and
+  never asks it. Not an agent framework, so it is in `_NOT_FRAMEWORK_ADAPTERS`, not the README
+  count, and needs no `_FRAMEWORK_DISTRIBUTIONS` entry (no toolkit object reaches a
+  guarded tool).
 - **Haystack and Semantic Kernel** are deliberately absent from
   `_arg_walk._FRAMEWORK_DISTRIBUTIONS`: listing them would stop the walk of Haystack
   dataclasses such as `Document` passed to `@Airlock` tools. Every other new framework

@@ -37,11 +37,11 @@ pip install -e ".[dev,redis,mcp,crypto]"  # editable install, CI's test-job extr
 # Optional extras — install only what you need. Full set:
 #   logging otel bench sandbox modal mcp claude-agent model-armor console
 #   redis crypto attested pydantic-ai openai-agents crewai google-adk strands
-#   agent-framework agno dspy llama-index haystack semantic-kernel grpc cedar cel
-#   all dev docs
+#   agent-framework agno dspy llama-index haystack semantic-kernel agt grpc cedar
+#   cel all dev docs
 pip install -e ".[all]"            # runtime extras EXCEPT modal, bench, attested, crewai,
                                    # strands, agent-framework, agno, dspy, llama-index,
-                                   # haystack, semantic-kernel (and dev/docs)
+                                   # haystack, semantic-kernel, agt (and dev/docs)
 
 make test          # pytest tests/ -v --no-cov
 make lint          # ruff check + ruff format --check + mypy src/

@@ -862,6 +862,9 @@ SUBMODULES: Final[dict[str, Submodule]] = {
         "provisional", "Ed25519-signed agent identity and its call-path check (1.4.0)"
     ),
     "agent_airlock.integrations.agent_commerce_caps": Submodule("provisional", _ADAPTER),
+    "agent_airlock.integrations.agt": Submodule(
+        "provisional", "a policy backend for Microsoft's Agent Governance Toolkit"
+    ),
     "agent_airlock.integrations.agno": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.anthropic": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.anthropic_claude_agent_sdk": Submodule("provisional", _ADAPTER),

@@ -80,6 +80,26 @@ vaccination in `../vaccine.py`; neither imports from here.
   returns changed arguments as `modified_arguments` (so a call the checks would strip bare
   is refused), and raises `GuardrailRaisedException` to refuse. It imports without LiteLLM
   and refuses to be built without it.
+- **`agt` (1.4.0) is a policy backend, not an adapter.** `AirlockPolicyBackend` implements
+  the Agent Governance Toolkit's `ExternalPolicyBackend` protocol (`name`,
+  `evaluate(context) -> BackendDecision`) for `PolicyEvaluator.add_backend()`
+  (`agent_os.policies`) and decides each evaluation through `ToolCallGate` (`defer_to_host=False`)
+  against each tool's input JSON Schema (checked by `ToolContract.from_json_schema` when
+  built). A typed function or class is refused as a contract: a schema made from one drops
+  validators, format types (`SafePath`, `HttpUrl`), roles and `@requires`, and a class
+  becomes all-`Any` (both 1.4.0 reviews). It reads `tool_name`, `tool_args` or `arguments`
+  (both present must be the same value of the same types, `_same_arguments`: Python's `==`
+  equates `1` and `True`) and `action_type` (absent or `tool_call`); never the context's `agent_id`. Every
+  refusal the engine did not audit is recorded through `ToolCallGate.record` (rules
+  `agt_*`, and the engine's unaudited `door_not_admitted`); an exception is a deny through
+  `allowed=False` alone, `error` left empty (before toolkit #2992 an errored backend was skipped),
+  and a call the gates would change is denied, since the evaluator drops `raw_result`. The
+  toolkit's evaluator asks a backend only when no YAML rule matches and asks only the first
+  one (5.0.0 source); no toolkit framework kernel hands it a tool call's arguments on its
+  own (CrewAI asks at kickoff with no tool name); the real-SDK test pins each.
+  `BackendDecision` is imported when the backend is built (`AgtMissingError`, `[agt]`); the
+  toolkit is in `_NOT_FRAMEWORK_ADAPTERS`, not the README count, and not in
+  `_FRAMEWORK_DISTRIBUTIONS`.
 - **`haystack` and `semantic_kernel` (0.18.0) wrap no tool.** `AirlockToolHooks` sets
   Haystack's Agent `before_tool` / `after_tool` hooks (Haystack 3.0 removed `ToolInvoker`);
   `AirlockKernelFilter` is a Semantic Kernel auto function invocation filter, and
@@ -260,8 +280,8 @@ vaccination in `../vaccine.py`; neither imports from here.
 ## Key Dependencies
 
 **External:** `claude_agent_sdk`, `crewai`, `pydantic_ai`, `google.adk`, `google.cloud`
-(Model Armor), `strands` (`[strands]`) and `agent_framework` (`[agent-framework]`, 0.15.0)
-each have a pyproject extra; `langchain_core` and `opentelemetry` have no
+(Model Armor), `strands` (`[strands]`), `agent_framework` (`[agent-framework]`, 0.15.0)
+and `agent_os` (`[agt]`, 1.4.0) each have a pyproject extra; `langchain_core` and `opentelemetry` have no
 extra of their own (`opentelemetry-api` arrives transitively through `[mcp]`'s FastMCP).
 `anthropic` and `smolagents` are never imported: those modules use duck typing,
 `importlib.util.find_spec` or `importlib.metadata` probes instead. `langgraph` (`interrupt`),
