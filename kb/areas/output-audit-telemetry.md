@@ -159,7 +159,18 @@ The opt-in, hash-chained `DecisionLog` adds the tamper evidence the plain audit 
 (an AIUC-1 gap found on 2026-12-05). It stores decision metadata and digests, never raw
 arguments or results. An admitted call whose entry cannot be written is refused; the
 `layer` rule is on the [call-path page](call-path.md). `airlock audit summarize` can also
-verify a chain.
+verify a chain. No command signs or exports the current chain head: a MAC exists only in a
+checkpoint that Python code records (`DecisionLog.checkpoint()`).
+
+## Log files are owner-only
+
+Every writer of an audit log or a decision log (and its `.checkpoints` file) opens it with
+`opener=_owner_only.owner_only`, so a file the process creates is mode 0600, less where the
+umask takes more away. A file that already exists keeps its mode: Airlock never changes it.
+Rotation's new live log is created 0600 while the rotated file keeps its mode; `prune()`
+gives the pruned log the mode the log had
+([why](../decisions/2026-12-20-logs-created-owner-only.md)). Exports written with
+`--output` (summaries, SIEM events, bundles) are not logs and keep the default mode.
 
 ## Telemetry
 
@@ -228,6 +239,8 @@ every area's path globs, so this page is its home.
 
 ## If you are changing this
 
+- A new writer of an audit or decision log file opens it with `opener=owner_only` and never
+  chmods an existing file (`tests/test_owner_only_logs.py`).
 - A new `AuditRecord` field: None by default, appended last, the order test updated,
   mirrored in decision details, passed at every `audit_logger.log(` site, and added to the
   SIEM mapper and its docs pages if it should reach a SIEM.

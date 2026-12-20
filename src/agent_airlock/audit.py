@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ._log import structlog
+from ._owner_only import owner_only
 from .sanitizer import (
     _config_known_secret_values,
     _config_known_secrets,
@@ -452,7 +453,8 @@ class AuditLogger:
             f"# Format: JSON Lines (one record per line)\n"
             f"# \n"
         )
-        with open(self.path, "w") as f:
+        # Owner-only when this creates it (rotation's new log too); see _owner_only.
+        with open(self.path, "w", opener=owner_only) as f:
             f.write(header)
 
     def log(
@@ -691,7 +693,14 @@ class AuditLogger:
                 # 1.3.7: backslashreplace, so a lone surrogate in a refused value (a path
                 # the file system decoded with surrogateescape) is escaped, not raised as
                 # UnicodeEncodeError out of the call that was refused
-                with open(self.path, "a", encoding="utf-8", errors="backslashreplace") as f:
+                # owner_only: a log this write creates is 0600; an existing one keeps its mode
+                with open(
+                    self.path,
+                    "a",
+                    encoding="utf-8",
+                    errors="backslashreplace",
+                    opener=owner_only,
+                ) as f:
                     f.write(record.to_json() + "\n")
         except OSError as e:
             # Log failure but don't crash the tool call

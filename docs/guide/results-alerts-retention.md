@@ -91,3 +91,9 @@ and the record is still written. One log path has one logger, so two decorators 
 it different settings log `audit_retention_conflict` and the last setting wins. All three
 are `[airlock]` keys in a policy file. Rotation is for a log one process owns; when several
 processes write one file, rotate it with an external tool (`logrotate`) instead.
+
+A log file the process creates, the first one and the new one after each rotation, is
+owner-only: mode 0600, or less when the umask takes more away. A log that already exists
+keeps its mode, and a rotated file keeps the mode it had. For a reader in another account
+(a log shipper), rotate with an external tool that creates the new file with the mode the
+reader needs (`logrotate`'s `create`): Airlock appends to it and leaves its mode alone.

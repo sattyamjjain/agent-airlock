@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ._owner_only import owner_only
 from .audit_summary import NONE_KEY, ReadCounts, iter_audit_records, parse_timestamp
 from .delegation import _admits_every_tool
 
@@ -423,7 +424,7 @@ def record_review(
             result_type="None",
             guard_note=review.fields(),
         )
-        with open(audit_log, "a", encoding="utf-8") as log:
+        with open(audit_log, "a", encoding="utf-8", opener=owner_only) as log:
             log.write(record.to_json() + "\n")
 
 

@@ -14,6 +14,7 @@ paths:
   - "src/agent_airlock/trace_redaction.py"
   - "src/agent_airlock/siem.py"
   - "src/agent_airlock/_log.py"
+  - "src/agent_airlock/_owner_only.py"
   - "src/agent_airlock/attest/**"
   - "src/agent_airlock/conformance/**"
   - "deploy/dashboards/**"
@@ -28,6 +29,7 @@ paths:
 - Page cursors (`nextPageToken`, `NextToken`) stay unmasked, and a quote ends an unquoted secret only when it closes a string.
 - Telemetry never sets a provider, never records arguments or results, and never decides a call; dashboards and Sentinel rules use only names in `telemetry.ATTRIBUTES` / `METRICS`.
 - `AuditLogger` swallows write failures, so a command that changes state writes its own audit record and refuses when it cannot.
+- Every writer of an audit or decision log file opens it with `opener=owner_only` (`_owner_only.py`, mode 0600 at creation); never chmod a log that already exists.
 - `airlock attest` has no default key; never add a fallback key.
 - SIEM export exits 1 when it skips a record, and the OCSF / ASIM docs pages list exactly the fields the mapper emits.
 Full context: kb/areas/output-audit-telemetry.md

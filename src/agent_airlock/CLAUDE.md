@@ -99,6 +99,9 @@ src/agent_airlock/
 │                      MAX_ENCODE_DEPTH and MAX_ENCODE_VALUES; mcp_spec's
 │                      tool_definition_pin_guard, supply_chain and meta_trust call it before
 │                      `json.dumps`, so Python 3.14+ refuses at the same depth as 3.13
+├── _owner_only.py     the `open(..., opener=owner_only)` every audit and decision log
+│                      writer passes: a file it creates is 0600 (the umask may take more),
+│                      an existing one keeps its mode; imports only `os`
 ├── _coro.py           stdlib-only `is_coroutine_function`, used by core.py and retry.py in
 │                      place of the deprecated `asyncio.iscoroutinefunction`
 ├── _arg_walk.py       names positional arguments by parameter and walks what they hold

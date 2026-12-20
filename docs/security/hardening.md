@@ -66,7 +66,8 @@ refusals are the ones you want.
 - **Keep the audit log** (on by default) and ship it off the machine
   ([shipping to a SIEM](../observability/collector-recipes.md)); turn on the hash-chained
   [decision log](../guide/decision-record.md) where you need records written before a tool
-  can run.
+  can run. Airlock creates both files owner-only (0600) and leaves the mode of a file that
+  already exists as it is.
 - **Trace it.** `AirlockConfig(telemetry="otel")` for a span per call
   ([telemetry](../observability/telemetry.md)).
 - **Keep a kill switch ready.** A signed broadcast freezes every guarded call in the fleet
