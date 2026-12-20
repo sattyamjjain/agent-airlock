@@ -4527,8 +4527,8 @@ class Airlock:
         )
         refused = {
             "audience_mismatch": "the access token on this call was not issued for this server",
-            "token_expired": "the access token on this call has expired",
-            "token_not_yet_valid": "the access token on this call is not valid yet",
+            "token_expired": "the access token on this call has expired",  # nosec B105 - a refusal message, not a password
+            "token_not_yet_valid": "the access token on this call is not valid yet",  # nosec B105 - a refusal message, not a password
         }.get(code, "the call carries no access token claims this server can check")
         response = AirlockResponse.blocked_response(
             reason=BlockReason.TOKEN_AUDIENCE,
