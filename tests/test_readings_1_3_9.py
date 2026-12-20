@@ -240,12 +240,52 @@ class TestADoorReadsPathsAtAnyDepth:
         assert answer.exit_code == 2
 
     def test_a_file_uri_inside_the_roots_is_allowed(
-        self, setup: tuple[DecisionEngine, Path]
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        engine, work = setup
+        engine, work = _uri_door(tmp_path, monkeypatch, roots=True, link=False)
         uri = (work / "docs" / "notes.md").as_uri()
         answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"path": uri}, str(work)))
         assert answer.exit_code == 0
+
+    @pytest.mark.parametrize("roots", [True, False])
+    def test_a_file_uri_is_also_read_as_written(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, roots: bool
+    ) -> None:
+        engine, work = _uri_door(tmp_path, monkeypatch, roots=roots, link=True)
+        # the URI names a file inside the roots (or ``/`` for a bare ``file:``, with no
+        # roots); a tool that opens its argument as a path opens it under its working
+        # directory, where a checked-out ``file:`` link leads into .ssh
+        value = (work / "docs" / "notes.md").as_uri() if roots else "file:"
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"o": {"p": value}}, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_bare_file_uri_with_no_working_directory_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine, _work = _uri_door(tmp_path, monkeypatch, roots=False, link=False)
+        payload = {k: v for k, v in _mcp({"path": "file:"}, "").items() if k != "cwd"}
+        answer = decide_hook(engine, HOSTS["claude-code"], payload)
+        assert answer.exit_code == 2
+
+
+def _uri_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, roots: bool, link: bool
+) -> tuple[DecisionEngine, Path]:
+    """A door whose policy has room for the depth a URI read as written reaches."""
+    work = (tmp_path / "work").resolve()
+    (work / ".ssh").mkdir(parents=True)
+    if link:
+        (work / "file:").symlink_to(work / ".ssh")
+    policy = FilesystemPolicy(
+        allowed_roots=[work] if roots else [], deny_patterns=["**/.ssh/**"], max_path_depth=128
+    )
+    engine = DecisionEngine(
+        SecurityPolicy(allowed_tools=["*"]),
+        config=AirlockConfig(filesystem_policy=policy),
+        state_dir=tmp_path / "state",
+    )
+    monkeypatch.chdir(work)
+    return engine, work
 
 
 class TestADerivedArgumentNeverStandsInForTheCallsOwn:

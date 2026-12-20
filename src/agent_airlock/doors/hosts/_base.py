@@ -300,6 +300,7 @@ class _Anchoring:
             text, argument=argument, key=key, depth=depth, is_key=is_key, role=role,
             legacy=legacy,
         )  # fmt: skip
+        self._literal_too(reading, text, role)
         anchored = self._anchored(reading, text)
         if anchored is None:
             return text
@@ -318,9 +319,22 @@ class _Anchoring:
         reading = _path_reading(
             key, argument=key, key=key, depth=0, is_key=True, role=role, legacy=False
         )
+        self._literal_too(reading, key, role)
         anchored = self._anchored(reading, key)
         if anchored is not None:
             self.own_reads.append(anchored)
+
+    def _literal_too(self, reading: str | None, text: str, role: Any) -> None:
+        """A ``file:`` URI read as the path it names is also read as written, as a relative
+        path under ``cwd`` (1.3.9): a tool that opens its argument as a path opens
+        ``file:/x`` there, and 1.3.8 read it so. A ``url`` role declares a URL, so only the
+        URI is read there. With no usable ``cwd`` the reading is refused, as any relative
+        path is (``door_relative_path``)."""
+        if not reading or reading == text or role == "url" or _file_uri_path(text) is None:
+            return
+        literal = self._anchored(text, text)
+        if literal is not None:
+            self.own_reads.append(literal)
 
     def _anchored(self, reading: str | None, text: str) -> str | None:
         """``reading`` made absolute against ``cwd`` when it is a relative path, else None.
@@ -476,7 +490,7 @@ def _door_read_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
         decision="deny",
         reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a path that, read where the tool "
         f"opens it, is refused ({problem.violation_type})",
-        fix_hints=["Call the tool with an absolute path, with no space around it."],
+        fix_hints=["Call the tool with a plain absolute path."],
         block_reason="path_violation",
         rule_id="door_path_reading",
         policy_layer="contract",
