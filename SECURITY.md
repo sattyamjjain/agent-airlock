@@ -141,6 +141,9 @@ If you discover a security vulnerability in Agent-Airlock, please report it resp
    - Potential impact
    - Suggested fix (if any)
 
+[Review wanted](docs/security/review-wanted.md) names the five parsers where outside review
+helps most, what a useful finding looks like, and how reporters are credited.
+
 Response targets, counted from the report:
 
 | Step | Target |
