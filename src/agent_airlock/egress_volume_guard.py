@@ -132,10 +132,11 @@ class EgressVolumeGuard:
         payload = {str(getattr(k, "key", k)): v for k, v in call.arguments.items()}
         try:
             size = len(json.dumps(payload, default=str, ensure_ascii=False).encode("utf-8"))
-        except (UnicodeError, ValueError, TypeError, RecursionError) as exc:
+        except Exception as exc:  # any failure leaves the size unknown
             # (1.3.9) text UTF-8 cannot carry (a lone surrogate), a value that refers to
-            # itself or one too deep to encode: the size is unknown, so it is refused here
-            # with the reason the other unreadable input gets, not raised.
+            # itself or one too deep to encode, an object whose ``str()`` or ``items()``
+            # raises: the size is unknown, so it is refused here with the reason the other
+            # unreadable input gets, not raised.
             return GuardResult.deny(
                 "egress_unreadable",
                 "Airlock could not measure what this call sends, so it is refused.",

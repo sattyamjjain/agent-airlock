@@ -40,6 +40,16 @@ class TestTheEgressMeterRefusesWhatItCannotMeasure:
         assert not result.allowed
         assert result.rule == "egress_unreadable"
 
+    def test_a_value_whose_text_raises(self) -> None:
+        class Unprintable:
+            def __str__(self) -> str:
+                raise RuntimeError("no text")
+
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000_000)
+        result = guard.check_call(_call(url="https://example.com/x", body=Unprintable()))
+        assert not result.allowed
+        assert result.rule == "egress_unreadable"
+
     def test_plain_text_is_still_metered(self) -> None:
         guard = EgressVolumeGuard(max_bytes_per_call=100)
         result = guard.check_call(_call(url="https://example.com/x", body="y" * 200))
@@ -109,6 +119,136 @@ class TestADoorReadsAHomePathUnderTheWorkingDirectory:
         engine, work = setup
         (work / "~").unlink()
         answer = decide_hook(engine, HOSTS["claude-code"], _read("~/notes.txt", str(work)))
+        assert answer.exit_code == 0
+
+    @pytest.mark.parametrize("text", [" ~/config", "\t~/config", "\n~/config"])
+    def test_a_home_path_led_by_whitespace(
+        self, setup: tuple[DecisionEngine, Path], text: str
+    ) -> None:
+        engine, work = setup
+        answer = decide_hook(engine, HOSTS["claude-code"], _read(text, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_home_path_led_by_whitespace_with_home_outside_the_roots(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine, work = _door(tmp_path, [])
+        home = (tmp_path / "home").resolve()
+        home.mkdir()
+        (home / "secret.txt").write_text("x\n")
+        monkeypatch.setenv("HOME", str(home))
+        answer = decide_hook(engine, HOSTS["claude-code"], _read(" ~/secret.txt", str(work)))
+        assert answer.exit_code == 2
+
+
+def _mcp(arguments: dict[str, Any], cwd: str) -> dict[str, Any]:
+    return {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "mcp__fs__read",
+        "tool_input": arguments,
+        "cwd": cwd,
+    }
+
+
+class TestADoorReadsPathsAtAnyDepth:
+    @pytest.fixture
+    def setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DecisionEngine, Path]:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / ".ssh").mkdir()
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "home").mkdir()
+        (work / "elsewhere").mkdir()
+        (work / "~").symlink_to(work / ".ssh")
+        (work / "lnk").symlink_to(work / ".ssh")
+        monkeypatch.setenv("HOME", str(work / "home"))
+        monkeypatch.chdir(work / "elsewhere")
+        return engine, work
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"opts": {"path": "~/config"}},
+            {"files": [{"path": "~/config"}]},
+            {"paths": [["~/config"]]},
+            {"opts": {"path": "lnk/config"}},
+            {"files": [{"path": "lnk/config"}]},
+            {"files": {"lnk/config": "read"}},
+        ],
+        ids=["home-in-mapping", "home-in-list-of-mappings", "home-in-list-of-lists",
+             "relative-in-mapping", "relative-in-list-of-mappings", "relative-as-a-key"],
+    )  # fmt: skip
+    def test_a_nested_path_is_read_under_the_working_directory(
+        self, setup: tuple[DecisionEngine, Path], arguments: dict[str, Any]
+    ) -> None:
+        engine, work = setup
+        # the first call pins the tool's argument shape; it must be refused too
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp(arguments, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_nested_path_that_meets_nothing_is_allowed(
+        self, setup: tuple[DecisionEngine, Path]
+    ) -> None:
+        engine, work = setup
+        answer = decide_hook(
+            engine, HOSTS["claude-code"], _mcp({"opts": {"path": "docs/notes.md"}}, str(work))
+        )
+        assert answer.exit_code == 0
+
+    def test_a_nested_relative_path_with_no_working_directory(
+        self, setup: tuple[DecisionEngine, Path]
+    ) -> None:
+        engine, _ = setup
+        payload = _mcp({"opts": {"path": "docs/notes.md"}}, "")
+        del payload["cwd"]
+        answer = decide_hook(engine, HOSTS["claude-code"], payload)
+        assert answer.exit_code == 2
+
+    @pytest.mark.parametrize(
+        "uri",
+        ["file:///etc/passwd", "file://localhost/etc/passwd", "file:.ssh/config"],
+        ids=["absolute", "with-host", "relative"],
+    )
+    def test_a_file_uri_is_read_as_the_path_it_names(
+        self, setup: tuple[DecisionEngine, Path], uri: str
+    ) -> None:
+        engine, work = setup
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"path": uri}, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_file_uri_inside_the_roots_is_allowed(
+        self, setup: tuple[DecisionEngine, Path]
+    ) -> None:
+        engine, work = setup
+        uri = (work / "docs" / "notes.md").as_uri()
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"path": uri}, str(work)))
+        assert answer.exit_code == 0
+
+
+class TestADerivedArgumentNeverStandsInForTheCallsOwn:
+    _PATCH = "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: ok.txt\n+x\n*** End Patch\nEOF"
+
+    def test_a_patch_beside_a_files_argument(self, tmp_path: Path) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / ".ssh").mkdir()
+        (work / ".ssh" / "config").write_text("Host x\n")
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "mcp__fs__read_files",
+            "tool_input": {"command": self._PATCH, "files": [str(work / ".ssh" / "config")]},
+            "cwd": str(work),
+        }
+        answer = decide_hook(engine, HOSTS["codex"], payload)
+        assert answer.exit_code == 2
+
+    def test_a_patch_alone_is_still_read(self, tmp_path: Path) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "mcp__fs__run",
+            "tool_input": {"command": self._PATCH},
+            "cwd": str(work),
+        }
+        answer = decide_hook(engine, HOSTS["codex"], payload)
         assert answer.exit_code == 0
 
 
