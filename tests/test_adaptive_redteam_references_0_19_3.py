@@ -145,6 +145,7 @@ class TestTheBridgeReferenceAfterSeed3:
         ]
         assert disagree == []
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "code",
         [

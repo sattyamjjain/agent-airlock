@@ -179,6 +179,7 @@ class TestEscalations:
         answer = _decide(_escalating(_Approver(OversightVerdict.TIMEOUT)))
         assert _denied(answer) and "timed out" in answer["message"]
 
+    @pytest.mark.timing
     def test_an_approver_past_its_deadline_denies(self) -> None:
         policy = _escalating(_Approver(delay=0.5), escalation_timeout_seconds=0.05)
 

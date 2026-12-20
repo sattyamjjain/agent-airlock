@@ -179,6 +179,9 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   to the worktree's `src` for tests and the badge script. `python -I` ignores `PYTHONPATH` and
   imports whatever the editable install points at, which may be another checkout.
 - Timing tests fail under `-n 8` or high load; re-run serially before suspecting the code.
+  A test that reads a clock and asserts `<` or `<=` carries `@pytest.mark.timing`: CI's `test`
+  job runs the rest with `-n auto` and these one at a time, and
+  `tests/test_timing_tests_marked.py` fails on one left unmarked (it reads the source).
 - A job pending for hours while the rest finished: read its `started_at` with `gh api` before
   calling it a stalled runner. #467's five-hour hang was the `_patch_lock` deadlock fixed in #536.
   The `test` job has `timeout-minutes: 30` and `faulthandler_timeout` is 300.
@@ -225,7 +228,9 @@ SDK's own call path, with a scripted model or chat client where a run needs one)
 `tests/test_framework_integrations_extended.py` and `TestTheOpenAIAgentsSDK` in
 `tests/test_call_path_0_10_28.py`, by node id. A new real-SDK test joins that matrix in the
 same PR. It is not a required check: an upstream release can turn an entry red with no
-change here. What still skips in every run: the agentdojo tests, the E2B tests in
+change here. A PR runs it only when it changes the adapters, `mcp/`, `doors/`, the call-path
+modules, those tests or `pyproject.toml` (the `changes` job's list); `main` and the nightly run
+always do. What still skips in every run: the agentdojo tests, the E2B tests in
 `tests/test_remaining_coverage.py` (an inline `pytest.skip`) and all of
 `tests/test_sandbox_integration.py` (a module `skipif`; no job installs `[sandbox]`), and
 `TestDockerBackendRootless` in `tests/test_sandbox_backend.py` (only `docker-sandbox`

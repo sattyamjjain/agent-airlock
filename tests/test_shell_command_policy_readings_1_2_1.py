@@ -318,6 +318,7 @@ class TestLinearMatching:
             runs.append(time.perf_counter() - start)
         return min(runs)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("rules", "word"),
         [

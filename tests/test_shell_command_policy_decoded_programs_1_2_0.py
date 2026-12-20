@@ -224,6 +224,7 @@ class TestTheFailOpenReview:
         leaves = _innermost_argvs("npm install left-pad; su -p --command=true")
         assert ["npm", "install", "left-pad"] in [leaf for leaf, _fed in leaves]
 
+    @pytest.mark.timing
     def test_the_install_reading_stays_linear(self) -> None:
         """Best of three runs, at four times the input: linear is about 4x, the old list
         scan was 16x. Coverage slows both sizes alike."""
@@ -502,6 +503,7 @@ class TestTheSecondFailOpenRound:
         assert ALLOW.decide(line).verdict == "ask"
         assert NO_RULES.decide(line).verdict == "deny"
 
+    @pytest.mark.timing
     def test_nested_su_stays_linear(self) -> None:
         import shlex
         import time
@@ -620,6 +622,7 @@ class TestTheThirdFailOpenRound:
         ]
         assert ["npm", "install", "evil-pkg"] in leaves
 
+    @pytest.mark.timing
     def test_su_wrapping_bulk_text_is_bounded(self) -> None:
         """Each command judged on its own is charged by its length, up to four times the
         line's: a su wrapping bulk text, nested, ends in a refusal in bounded time."""

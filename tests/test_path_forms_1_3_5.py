@@ -392,11 +392,13 @@ class TestLongPaths:
     """A path of many stream suffixes or short names is read in about the time 1.3.4 took;
     past the short names read it is refused (SafePath) or held (the shell)."""
 
+    @pytest.mark.timing
     def test_many_stream_suffixes(self) -> None:
         started = time.perf_counter()
         SafePathValidator()("x" + "::$DATA" * 128000)
         assert time.perf_counter() - started < 2.0 * _SLOWDOWN
 
+    @pytest.mark.timing
     def test_many_short_names_are_refused_quickly(self) -> None:
         started = time.perf_counter()
         with pytest.raises(SafePathValidationError):
@@ -407,6 +409,7 @@ class TestLongPaths:
         # with no deny pattern there is nothing a short name may stand for
         SafePathValidator(deny_patterns=[])("A~1/" * 65 + "x")
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("program", ["cat", "tee"])
     def test_the_shell_holds_them_quickly(self, program: str) -> None:
         started = time.perf_counter()
@@ -500,6 +503,7 @@ class TestSpellingsWithinABudget:
 
     _PADDING = " ".join(f"GIT~1/GIT~1/GIT~1/GIT~1/GIT~1/GIT~1/{i}*" for i in range(8))
 
+    @pytest.mark.timing
     def test_many_spellings_are_read_in_time(self) -> None:
         for line in (f"cd ~/.claude; cat {self._PADDING}", f"cd ~/.claude; cp {self._PADDING} /x"):
             start = time.perf_counter()
@@ -522,6 +526,7 @@ class TestSpellingsWithinABudget:
 
     _WRITTEN = " ".join(f"/id*/CONFIG~1/CONFIG~1/CONFIG~1/SYSTEM~1{i}" for i in range(10))
 
+    @pytest.mark.timing
     def test_many_written_spellings_are_read_in_time(self) -> None:
         line = "tar -xf p.tar " + " ".join(f"-C {w}" for w in self._WRITTEN.split())
         start = time.perf_counter()
@@ -576,6 +581,7 @@ class TestStreamSuffixFormsAfterTheOtherWrites:
         for policy in (ALLOW, DEFAULT, CUSTOM):
             assert policy.decide(line).verdict == "ask", policy.decide(line)
 
+    @pytest.mark.timing
     def test_they_are_read_in_time(self) -> None:
         words = " ".join(f"'.{self._BRACES}s{i}./L?BRAR~1/x?y?z?::$DATA'" for i in range(1, 9))
         started = time.perf_counter()

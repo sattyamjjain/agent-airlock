@@ -160,6 +160,7 @@ class TestTheReader:
     def test_a_plain_id_has_none(self, value: str) -> None:
         assert segment_problem(value) is None
 
+    @pytest.mark.timing
     def test_a_long_value_is_read_in_linear_time(self) -> None:
         """Best of three at n and 4n: linear is about 4x; a quadratic reading about 16x."""
         import time

@@ -491,6 +491,7 @@ class TestTheCli:
             proc.wait(timeout=10)
 
 
+@pytest.mark.timing
 def test_many_streams_end_when_the_server_stops(events: list[dict[str, Any]]) -> None:
     """No stream thread outlives shutdown()."""
     before = threading.active_count()

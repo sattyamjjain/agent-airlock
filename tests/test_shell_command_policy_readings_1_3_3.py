@@ -217,6 +217,7 @@ class TestInterpreterValues:
         decision = OPEN.decide("F=app.js; node ${F%.js}.mjs")
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
 
+    @pytest.mark.timing
     def test_more_readings_than_the_budget_are_refused_quickly(self) -> None:
         import time
 

@@ -103,6 +103,7 @@ def _answers(proxy: StdioProxy, message: dict[str, Any]) -> list[dict[str, Any]]
 
 
 class TestLinearReadings:
+    @pytest.mark.timing
     def test_the_head_of_a_line_with_open_strings_is_read_in_linear_time(self) -> None:
         """Best of three at n and 4n: linear is about 4x; reading from every quote to the
         end again is about 16x."""
@@ -114,6 +115,7 @@ class TestLinearReadings:
         large = _best(lambda: proxy_module._top_level(head(32_000)))
         assert large < max(small * 10, 0.05), (small, large)
 
+    @pytest.mark.timing
     def test_listed_values_are_matched_in_linear_time(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
 

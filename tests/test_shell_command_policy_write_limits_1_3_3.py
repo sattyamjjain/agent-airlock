@@ -619,6 +619,7 @@ class TestLinksSecondRound:
     def test_ordinary_use_is_allowed(self, command: str) -> None:
         _allowed(command)
 
+    @pytest.mark.timing
     def test_many_links_take_linear_time(self) -> None:
         import time
 
@@ -986,6 +987,7 @@ class TestSystemdRunDirectoriesSecondRound:
     def test_ordinary_use_is_allowed(self) -> None:
         _allowed("systemd-run -p WorkingDirectory=-/srv/app cp x out.txt")
 
+    @pytest.mark.timing
     def test_many_home_tokens_are_held_at_once(self) -> None:
         import time
 
@@ -1223,6 +1225,7 @@ class TestReadingsPastABudget:
         _held(f"curl -O {directories} http://h/[1-250]")
         _allowed("curl -O --output-dir dl http://h/[1-250]")
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("letter", ["x", "C"])
     def test_many_suffixes_and_directories_take_little_time(self, letter: str) -> None:
         import time

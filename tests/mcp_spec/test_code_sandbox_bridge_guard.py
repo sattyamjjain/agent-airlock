@@ -1442,6 +1442,7 @@ class TestLinearTime:
     list or run is bounded, and each scanner moves forward), so a 100,000-character value
     cannot stall the call."""
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "code",
         [
