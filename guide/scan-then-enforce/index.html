@@ -7683,8 +7683,13 @@ lists every input.</p>
 <p>agent-audit-kit's <a href="https://github.com/sattyamjjain/agent-audit-kit/blob/main/docs/roadmap.md">roadmap</a>
 plans an exporter that turns a scan's findings into a starter policy file for Airlock. The
 file only refuses or tightens: deny and restrict entries for what the scan flagged, and an
-empty allowlist for you to fill. It is not released (checked 2026-12-19). Until it is, write the
-file by hand in the same shape. It is a <a href="../policy-file/">policy file</a>, so it validates against
+empty allowlist for you to fill. The exporter is on agent-audit-kit's <code>main</code> branch as
+<code>aak scan . --airlock-policy-out FILE</code> (commit ff1def80; not in a release yet, checked
+2026-12-20, when v0.7.13 was the latest); its
+<a href="https://github.com/sattyamjjain/agent-audit-kit/blob/main/docs/how-to/airlock-starter-policy.md">how-to page</a>
+shows an example. That example is held in this repository's tests, which run
+<code>airlock policy check</code> on it and check that it refuses the flagged tool and every tool not
+allowed yet. Until a release carries the exporter, write the file by hand in the same shape. It is a <a href="../policy-file/">policy file</a>, so it validates against
 the <code>policy_v1</code> schema that <code>airlock policy check --schema</code> prints:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># policy.toml: a starter policy, run in shadow mode first</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">schema_version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span>
