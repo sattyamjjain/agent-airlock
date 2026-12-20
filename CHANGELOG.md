@@ -11,6 +11,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.8] - 2026-12-20
+
+A patch release: the URL checks and the shell policy read a URL's host in more of the
+forms the clients that connect read it, and `SafePath` and `FilesystemPolicy` resolve a
+path the same way on every supported Python. Each reading only moves a verdict toward
+refusal. A differential against 1.3.7's code for these checks on Python 3.13, over 1,327,182
+decisions (8,000 URLs through six URL checks, 138,174 generated shell lines under nine
+policies and 35,616 path decisions), moved 175,489 toward refusal (an ask or a refusal),
+406 of them where 1.3.7 raised, and none the other way. Six URLs holding a lone surrogate,
+which 1.3.7's `EgressVolumeGuard` did not read as URLs, now make its check raise, as 30
+others did in 1.3.7; `@Airlock` refuses a call whose guard raises.
+
+### Fixed
+
+- `SSRFEgressGuard`, `validate_endpoint`, `SafeURL` and `URLValidatorAdapter` read a URL's
+  host in more of the forms a WHATWG client reads it, and refuse an authority two parsers
+  read differently before any allowlist or lookup. Allowlists still match the host as
+  written.
+- `SSRFEgressGuard.check` reads every container the core value gates read, and refuses
+  input it cannot read instead of raising.
+- The shell policy reads a URL's host in more of the forms curl, wget, httpie and xh read
+  it. Request data (curl's `-d` family and `-e`, wget's `--post-data`, httpie's and xh's
+  request items) is read as data, as 1.3.5 read it.
+- The checked facts the external policy engines read, and the egress meter, read the same
+  hosts, `ws` and `wss` hosts included.
+- `SafePath` and `FilesystemPolicy` resolve a path one link at a time, the same way on
+  every supported Python: a symlink loop, a chain of more than 40 links or a link that
+  cannot be read is refused on every version, where 3.13 and later admitted a loop. Both
+  also read more of the paths that name a file another way.
+
+### Changed
+
+- A URL whose host no check can read is refused as unreadable before any other reason, by
+  every URL check and the shell policy, and shadow mode enforces that refusal, as it
+  enforces other input a gate cannot read.
+- The shell policy refuses inline code given to `deno eval`, `deno repl --eval`, bun's and
+  tsx's `-e` and `-p`, and a `data:` URL that deno or bun runs, as it refuses `node -e`.
+- URL and path refusals name the kind of problem, never the host, the root directory,
+  where a link leads or the operating system's message. The rebinding refusal names the
+  resolved address, and step 5 names the argument and its list positions.
+- `validate_path` refuses a written path of `PATH_MAX` bytes or more before resolving it.
+
+### Documentation
+
+- SECURITY.md lists GHSA-jvmx-vq39-vhr2, GHSA-mh2j-rp3q-r4rv and GHSA-hx2g-hwg8-gpxx,
+  fixed in 1.3.7, with their VEX documents.
+- The SQL and bridge guard pages, the shell guide and the concepts page describe what
+  1.3.7 reads.
+
 ## [1.3.7] - 2026-12-20
 
 A patch release: the path checks read a path in more of the forms a file system opens and in
