@@ -123,6 +123,12 @@ found on 531 domains asks for (5 Dec 2026), are denied unless ``backup`` and its
 it, and so are ``git config`` writes that would reroute an allowed remote (``url.*.insteadOf``,
 ``remote.*.pushurl``). A push that names no remote goes where the repository's own
 configuration sends it.
+
+Since 1.3.7 what ``printf %b`` and ``echo -e`` print to a command that reads paths from its
+input is also read with ``\\0NNN`` as the one byte bash and zsh make of it
+(``printf %b '\\0056env' | xargs cat``). Under ``SecurityPolicy(enforcement="shadow")`` a
+refusal of this policy is recorded and the call runs, a held line (``cat "$F"``) and a line
+the check cannot follow (``python -c ...``) included: only enforcing mode stops them.
 """
 
 from __future__ import annotations
@@ -148,7 +154,17 @@ from ._filter_scripts import awk_effects, sed_commands, substitution_replacement
 from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
 from ._url_host import DOTS
-from .filesystem import _fold_trailing_dots, _windows_form, short_name_forms
+from .filesystem import (
+    _ALIASED_ROOTS,
+    VOLUME_BY_INODE,
+    _by_inode,
+    _byte_form,
+    _fold_trailing_dots,
+    _upcase_fold,
+    _windows_form,
+    _without_kernel_prefixes,
+    short_name_forms,
+)
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
@@ -596,6 +612,14 @@ _ALIAS_READING = 3
 #: The same reading on zsh's decoding (`$'/bin/\/rm'` is `/bin//rm` only to zsh), scanned as
 #: reading 2 is (1.2.1).
 _ALIAS_ZSH = 4
+#: (1.3.7) Bash's text of each ``$'...'`` word with its escaped bytes as the bytes they are
+#: (``$'\\xc5\\xbf'`` is ``ſ``, UTF-8, where reading 1 has ``Å¿``): bash and zsh hand a
+#: program bytes, not the characters of those codes. Read beside reading 1, which stays.
+_BYTES_READING = 5
+#: The same reading on zsh's text (1.3.7).
+_BYTES_ZSH = 6
+#: Which text of a ``$'...'`` word each reading puts in its place (``_Line._end_word``).
+_READING_TEXT = {1: 0, 2: 1, _BYTES_READING: 2, _BYTES_ZSH: 3}
 
 
 def _lexical_program(token: str) -> str | None:
@@ -830,6 +854,10 @@ class _Line:
     #: several (``$'\\x72m'`` and ``$"\\x72m"`` are both written ``$\\x72m``), and
     #: ``decoded`` keeps only the last.
     meanings: dict[str, list[str]] = field(default_factory=dict)
+    #: (1.3.7) The further texts of such a word with its escaped bytes read as bytes
+    #: (:data:`_BYTES_READING`), apart from ``meanings``, whose count
+    #: :func:`_known_text` reads; the read checks read both.
+    byte_meanings: dict[str, list[str]] = field(default_factory=dict)
     #: Words holding a ``$`` that are no ``$'...'`` / ``$"..."`` string (1.2.0): ``$"F"`` and
     #: ``"$F"`` are both written ``$F``, so a spelling in both is read as the variable.
     plain: set[str] = field(default_factory=set)
@@ -843,10 +871,13 @@ class _Line:
     mode: int = 0
     #: Whether zsh reads such a word differently from bash anywhere on the line.
     zsh_differs: bool = False
+    #: (1.3.7) The further readings whose text of such a word differs from the reading it
+    #: stands beside: :data:`_BYTES_READING`, :data:`_BYTES_ZSH`.
+    byte_readings: set[int] = field(default_factory=set)
     _word_dollar: bool = field(default=False, repr=False)
     _word_split: bool = field(default=False, repr=False)
     _word_globbed: bool = field(default=False, repr=False)
-    _quoted: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
+    _quoted: list[tuple[str, str, str, str, str]] = field(default_factory=list, repr=False)
     #: (1.3.3) the bracket expression an unquoted ``[`` opened in this word, as the shell
     #: reads it: open, members read, ``!`` / ``^`` read, the class being read (``:`` / ``=``
     #: / ``.``), the ``${`` nesting (whose ``[`` is a subscript), and whether a member was
@@ -898,7 +929,8 @@ class _Line:
         self._bracket_members, self._bracket_class, self._brace_depth = 0, "", 0
         readings: list[str] = []
         if self._quoted:
-            for which in (1, 2):  # bash's reading, then zsh's
+            # bash's reading, zsh's, then (1.3.7) each with its escaped bytes as bytes
+            for which in (1, 2, 3, 4):
                 pieces: list[str] = []
                 position = 0
                 for quoted in self._quoted:  # in order: one pass over the word
@@ -911,8 +943,13 @@ class _Line:
             # zsh keeps a NUL in the word and exec ends the argument there; bash's string
             # already ended at it (`$'git\0'xyz` is `git` to zsh, `gitxyz` to bash).
             readings[1] = readings[1].split("\x00", 1)[0]
+            readings[3] = readings[3].split("\x00", 1)[0]
             self.zsh_differs = self.zsh_differs or readings[0] != readings[1]
-        emitted = readings[self.mode - 1] if self.mode and readings else text
+            if readings[2] != readings[0]:
+                self.byte_readings.add(_BYTES_READING)
+            if readings[3] not in (readings[1], readings[2]):
+                self.byte_readings.add(_BYTES_ZSH)
+        emitted = readings[_READING_TEXT[self.mode]] if self.mode and readings else text
         self.tokens.append((emitted, False))
         if self._word_dollar and (not self.mode or not readings or "$" in emitted):
             self.dollar.add(emitted)
@@ -924,7 +961,11 @@ class _Line:
             if readings[0] != text:
                 self.decoded[text] = readings[0]
             known = self.meanings.setdefault(text, [])
-            known += [r for r in dict.fromkeys(readings) if r != text and r not in known]
+            known += [r for r in dict.fromkeys(readings[:2]) if r != text and r not in known]
+            further = [r for r in readings[2:] if r != text and r not in known]
+            if further:
+                kept = self.byte_meanings.setdefault(text, [])
+                kept += [r for r in dict.fromkeys(further) if r not in kept]
             if not known:
                 del self.meanings[text]
                 if "$" in text:
@@ -983,7 +1024,15 @@ class _Line:
         body = line[index + 2 : end]
         self.expands = self._word_dollar = True
         word.append("$" + body)
-        self._quoted.append(("$" + body, _ansi_c_text(body), _ansi_c_text(body, zsh=True)))
+        self._quoted.append(
+            (
+                "$" + body,
+                _ansi_c_text(body),
+                _ansi_c_text(body, zsh=True),
+                _ansi_c_text(body, raw=True),
+                _ansi_c_text(body, zsh=True, raw=True),
+            )
+        )
         return end + 1
 
     def _separator(self, line: str, index: int) -> int:
@@ -1049,7 +1098,7 @@ class _Line:
             word.append("$")
             end = self._double_quoted(line, index + 2, word)
             text = "".join(word[before + 1 :])
-            self._quoted.append(("$" + text, text, text))
+            self._quoted.append(("$" + text, text, text, text, text))
             return end
         if char == "$":
             self.expands = self._word_dollar = self._word_split = True
@@ -1132,14 +1181,17 @@ _ANSI_C_NUMBER = re.compile(
 )
 
 
-def _ansi_c_text(body: str, *, zsh: bool = False, keep_nul: bool = False) -> str:
+def _ansi_c_text(body: str, *, zsh: bool = False, keep_nul: bool = False, raw: bool = False) -> str:
     """The text bash gives a ``$'...'`` string's ``body``: ``\\n``, ``\\xHH``, ``\\uHHHH``,
     ``\\NNN`` (octal, wrapping past ``\\377`` as bash and zsh do: ``\\562`` is ``r``) and
     ``\\cX`` read as bash reads them; an escape it does not know keeps its backslash. A NUL
     ends bash's text, as the C string bash builds ends there (``$'rm\\0x'`` runs ``rm``).
     With ``zsh``, as zsh reads it: an unknown escape loses its backslash (``$'r\\m'`` is
     ``rm``), ``\\c`` is a plain ``c``, ``\\x`` / ``\\u`` / ``\\U`` with no digit is a NUL,
-    and a NUL stays in the text (the word ends there when it is run)."""
+    and a NUL stays in the text (the word ends there when it is run). With ``raw`` (1.3.7),
+    each ``\\xHH`` or ``\\NNN`` escape at or above ``0x80`` is the byte it names, as bash and
+    zsh give it, and each run of such bytes is read as UTF-8 (a byte that is not, as its
+    surrogate escape): ``\\xc5\\xbf`` is ``ſ``, not ``Å¿``."""
     out: list[str] = []
     index = 0
     while index < len(body):
@@ -1163,7 +1215,11 @@ def _ansi_c_text(body: str, *, zsh: bool = False, keep_nul: bool = False) -> str
             digits = next(group for group in number.groups() if group is not None)
             octal = number.group(4) is not None
             code = int(digits, 8 if octal else 16) & (0xFF if octal else -1)
-            out.append(chr(code) if code <= _MAX_CODE else number.group(0))
+            byte = raw and code >= 0x80 and (octal or number.group(1) is not None)
+            if byte:
+                out.append(chr(0xDC00 + code))  # the byte, as surrogateescape writes it
+            else:
+                out.append(chr(code) if code <= _MAX_CODE else number.group(0))
             index = number.end()
         else:
             out.append(following if zsh else body[index : index + 2])
@@ -1171,7 +1227,45 @@ def _ansi_c_text(body: str, *, zsh: bool = False, keep_nul: bool = False) -> str
         if out and out[-1] == "\x00" and not (zsh or keep_nul):
             out.pop()
             break
+    text = "".join(out)
+    return _ESCAPED_BYTES.sub(_as_utf8, text) if raw else text
+
+
+def _echo_escapes(body: str) -> str:
+    """``body`` with each ``\\0NNN`` escape (a zero, then up to three octal digits) written
+    as the ``\\NNN`` escape :func:`_ansi_c_text` reads (1.3.7): ``printf %b`` and ``echo -e``
+    in bash and zsh read ``\\0056`` as one byte, ``.``, where a printf format reads
+    ``\\005`` and then ``6``. Other escapes, an escaped backslash included, are kept as they
+    are, read in pairs from the left."""
+    out: list[str] = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 >= len(body):
+            out.append(char)
+            index += 1
+            continue
+        if body[index + 1] != "0":
+            out.append(body[index : index + 2])
+            index += 2
+            continue
+        digits = _OCTAL_DIGITS.match(body, index + 2)
+        found = digits.group() if digits is not None else ""
+        out.append("\\" + found.rjust(3, "0"))
+        index += 2 + len(found)
     return "".join(out)
+
+
+_OCTAL_DIGITS = re.compile(r"[0-7]{1,3}")
+
+
+#: (1.3.7) A run of bytes that are not ASCII, as surrogateescape writes them.
+_ESCAPED_BYTES = re.compile("[\udc80-\udcff]+")
+
+
+def _as_utf8(run: re.Match[str]) -> str:
+    """A run of :data:`_ESCAPED_BYTES` read as UTF-8, a byte that is not as itself."""
+    return run.group(0).encode("utf-8", "surrogateescape").decode("utf-8", "surrogateescape")
 
 
 class _Segment(list[str]):
@@ -1318,8 +1412,12 @@ def _segments(
         for written, texts in scanned.meanings.items():
             known = walk.meanings.setdefault(written, [])
             known += [text for text in texts if text not in known]
+        for written, texts in scanned.byte_meanings.items():  # (1.3.7)
+            known = walk.byte_meanings.setdefault(written, [])
+            known += [text for text in texts if text not in known]
         walk.plain |= scanned.plain
         walk.zsh_differs = walk.zsh_differs or scanned.zsh_differs
+        walk.byte_readings |= scanned.byte_readings
         walk.functions |= scanned.functions
         # (1.3.1) `PS4=('$(...)')` sets PS4 to an element the policy cannot judge; (1.3.4)
         # `functions=(f TEXT)` and `commands=(ls /bin/rm)` fill a table the shell runs from
@@ -2726,6 +2824,21 @@ def _holds_nul(command: object) -> bool:
     return False
 
 
+def _byte_forms(path: str) -> tuple[str, ...]:
+    """(1.3.7) ``path`` as the bytes it stands for (``filesystem._byte_form``), as written
+    and as Windows opens it, or nothing when that is ``path`` itself: ``argv`` reaches the
+    program as those bytes, and ``.\\udcc5\\udcbfsh`` is ``.ſsh`` there, which a
+    case-folding file system opens as ``.ssh``. Also each, and ``path``, as NTFS compares
+    names (``filesystem._upcase_fold``) when it holds a dotless ``ı``: NTFS opens ``.gıt``
+    as ``.git``."""
+    forms: tuple[str, ...] = ()
+    decoded = _byte_form(path)
+    if decoded is not None:
+        forms = (decoded, _fold_trailing_dots(decoded), _windows_form(decoded))
+    dotless = tuple(_upcase_fold(form) for form in (path, *forms) if "\u0131" in form)
+    return forms + dotless
+
+
 def _opened_target(target: str) -> list[str]:
     """``target`` as Windows opens it (1.3.5), when only its stream suffix holds a ``$``
     (``'.mcp.json::$DATA'``): read against ``redirect_deny`` though the target is held."""
@@ -2837,8 +2950,36 @@ def _cuts_pattern(deny: tuple[str, ...]) -> re.Pattern[str]:
 def _write_forms(target: str) -> tuple[str, ...]:
     """``target`` as a case-insensitive file system may read it (1.3.2): lower-cased (as
     1.3.1 matched it) and case-folded after NFC (``.baſhrc`` is ``.bashrc`` on APFS, the
-    Kelvin sign a ``k``), so matching either only adds refusals."""
-    return tuple(dict.fromkeys((target.lower(), unicodedata.normalize("NFC", target).casefold())))
+    Kelvin sign a ``k``), and (1.3.7) as NTFS compares names (``.gıt`` is ``.git``), so
+    matching any only adds refusals."""
+    normal = unicodedata.normalize("NFC", target)
+    return tuple(dict.fromkeys((target.lower(), normal.casefold(), _upcase_fold(normal))))
+
+
+def _globbed_by_inode(path: str, dots: bool) -> bool:
+    """Whether some expansion of the shell glob ``path`` names a file under macOS's
+    ``/.vol`` (1.3.7, ``filesystem.VOLUME_BY_INODE``): its first component, past any
+    ``.``, matches ``.vol``, a wildcard-led one only with ``dots``. Also (1.3.7) a later
+    component, when each before it may be a kernel prefix (``/.n*/.vol``,
+    ``/.resolve/*/.vol``: ``filesystem._KERNEL_PREFIXES``); a component that may be
+    ``.resolve`` passes the one after it, read as its number."""
+    if not path.startswith("/"):
+        return False
+    parts = [part for part in path.split("/") if part not in ("", ".")]
+    numbered = False  # the component before may be `.resolve`: this one is its number
+    for part in parts:
+        if numbered:
+            numbered = False
+            continue
+        if part[0] != "." and not dots:
+            return False
+        folded = part.casefold()
+        if fnmatch.fnmatchcase(".vol", folded):
+            return True
+        numbered = fnmatch.fnmatchcase(".resolve", folded)
+        if not numbered and not fnmatch.fnmatchcase(".nofollow", folded):
+            return False
+    return False
 
 
 #: Where firejail looks for a profile before /etc/firejail (firejail(1), FILES).
@@ -3091,7 +3232,7 @@ def _write_paths(target: str) -> list[str]:
     project in a home directory sits: a line run one or two levels below ``/`` (``/app``)
     that climbs to ``/`` is not read so (``cp x ../lib/y`` stays a write beside the
     project)."""
-    paths = [_normalized_target(target), _read_path(target)]
+    paths = [_normalized_target(target), _read_path(target), _read_path(target, kernel=True)]
     homed = _HOME_VARIABLE.sub("~", target, count=1)
     if homed.startswith("~/") and _normalized_target(homed[2:]).startswith(".."):
         paths.append(_read_path("/root/" + homed[2:]))  # `~/../etc/x` as root
@@ -7967,21 +8108,6 @@ _READ_DETAIL = (
 )
 
 
-#: Paths that name another path on this machine: macOS's ``/private/etc`` (``/etc``), its
-#: data volume (``/System/Volumes/Data/Users``) and boot volume (``/Volumes/Macintosh HD``),
-#: another volume's ``Users`` or ``private``, a Windows drive under WSL (``/mnt/c``), an
-#: ostree system's ``/var/home``, and a process's or thread's view of the root
-#: (``/proc/self/root/etc/shadow``, ``/proc/1/task/1/root``). Each is read as that path, and
-#: the result again, until nothing changes, ``..`` resolved after each.
-_ALIASED_ROOTS = (
-    re.compile(r"^/private(?=/(?:etc|var|tmp)(?:/|$))", re.IGNORECASE),
-    re.compile(r"^/system/volumes/data(?=/|$)", re.IGNORECASE),
-    re.compile(r"^/proc/[^/]+/(?:task/[^/]+/)?root(?=/|$)", re.IGNORECASE),
-    re.compile(r"^/volumes/macintosh hd(?=/|$)", re.IGNORECASE),
-    re.compile(r"^/volumes/[^/]+(?=/(?:users|private|etc|home|root)(?:/|$))", re.IGNORECASE),
-    re.compile(r"^/mnt/[a-z](?=/|$)", re.IGNORECASE),
-    re.compile(r"^/var(?=/home(?:/|$))", re.IGNORECASE),
-)
 #: A process's or thread's working directory: a path below it is relative to the line's.
 _PROC_CWD = re.compile(r"^/proc/[^/]+/(?:task/[^/]+/)?cwd(?=/|$)", re.IGNORECASE)
 #: A process's or thread's own directory under ``/proc`` (lower-cased), or a glob that may
@@ -8017,20 +8143,24 @@ _MAX_VARIANTS = 32
 
 def _read_paths(text: str) -> list[str]:
     """:func:`_read_path` of ``text``, and for a home-relative one also with the home one
-    level below ``/`` (``/root``, ``/var/root`` is two): ``~/../proc`` is ``/proc`` there."""
+    level below ``/`` (``/root``, ``/var/root`` is two): ``~/../proc`` is ``/proc`` there.
+    (1.3.7) Also read past macOS's kernel prefixes (``kernel``), beside the first reading."""
     path = _read_path(text)
+    paths = [path, _read_path(text, kernel=True)]
     homed = _HOME_VARIABLE.sub("~", text, count=1)
     if not homed.startswith("~"):
-        return [path]
+        return list(dict.fromkeys(paths))
     _, slash, rest = homed.partition("/")
-    return list(dict.fromkeys((path, _read_path("/" + slash + rest if slash else "/"))))
+    return list(dict.fromkeys((*paths, _read_path("/" + slash + rest if slash else "/"))))
 
 
-def _read_path(text: str) -> str:
+def _read_path(text: str, *, kernel: bool = False) -> str:
     """A path as ``read_deny`` matches it: ``$HOME`` and every ``~`` form read as a home,
     ``.`` and ``..`` resolved, another spelling of a path on this machine (``/private/etc``,
     ``/proc/self/root/...``) read as that path, and a home written out (``/home/NAME``,
-    ``/Users/NAME``) as ``~``, so ``~/..`` is ``/home``."""
+    ``/Users/NAME``) as ``~``, so ``~/..`` is ``/home``. With ``kernel`` (1.3.7) macOS's
+    ``/.nofollow/`` and ``/.resolve/N/`` prefixes are read as the path after them too
+    (``filesystem._KERNEL_PREFIXES``); callers read that beside the plain reading."""
     text = _HOME_VARIABLE.sub("~", text, count=1)
     if text.startswith("~"):
         _, slash, rest = text.partition("/")
@@ -8038,6 +8168,8 @@ def _read_path(text: str) -> str:
     path = text
     for _ in range(len(_ALIASED_ROOTS) + 1):
         before = path
+        if kernel:
+            path = _without_kernel_prefixes(path)
         for alias in _ALIASED_ROOTS:  # before `..`: /proc/self/root/.. is /, not /proc/self
             path = alias.sub("", path, count=1) or "/"
         path = _normalized_target(path)
@@ -8241,7 +8373,17 @@ def _read_operands(
         if feeding:
             # what echo and printf print: `printf '\x2eenv' | xargs cat` hands on .env
             printed = (
-                [_ansi_c_text(w, keep_nul=True) for w in words]
+                [
+                    text
+                    for w in words
+                    for text in (
+                        _ansi_c_text(w, keep_nul=True),
+                        _ansi_c_text(w, keep_nul=True, raw=True),  # (1.3.7) the bytes
+                        # (1.3.7) `printf %b '\0056env'` and `echo -e`: `\0NNN` is one byte
+                        _ansi_c_text(_echo_escapes(w), keep_nul=True),
+                        _ansi_c_text(_echo_escapes(w), keep_nul=True, raw=True),
+                    )
+                ]
                 if program in ("echo", "printf")
                 else []
             )
@@ -14439,6 +14581,7 @@ def _url_variants(words: list[str], walk: _Walk) -> list[list[str] | None]:
     for index, word in enumerate(words):
         forms: list[str] = []
         forms += walk.meanings.get(word, [])
+        forms += walk.byte_meanings.get(word, [])  # (1.3.7)
         if "$" in word and walk.values:
             found = _with_values(word, walk.values, walk.arrays)
             if found is None:
@@ -14857,6 +15000,7 @@ class ShellCommandPolicy:
                 readings.append(meant_walk)
                 if meant_walk.zsh_differs and 2 not in modes:
                     modes.append(2)  # a word only this reading decodes reads two ways
+                modes += sorted(meant_walk.byte_readings - set(modes))  # (1.3.7)
                 _schedule_alias(modes, mode, meant_walk)  # `$'/bin//rm'`: an alias once decoded
                 decision = _worse(decision, self._judge(meant_walk, argument))
             decision = self._known(readings, decision, argument, depth, budget, fed)
@@ -15119,7 +15263,8 @@ class ShellCommandPolicy:
         candidates: list[tuple[str, bool]] = []
         if pattern:
             return self._find_pattern_read(word, budget)
-        for text in dict.fromkeys((word, *walk.meanings.get(word, ()))):
+        meant = (*walk.meanings.get(word, ()), *walk.byte_meanings.get(word, ()))
+        for text in dict.fromkeys((word, *meant)):
             # a file: URL's path is globbed by curl ([a-z], {a,b}) whatever the quoting
             candidates += [(path, True) for path in _file_url_paths(text)]
             for candidate in [] if pattern else _read_candidates(text):
@@ -15234,7 +15379,8 @@ class ShellCommandPolicy:
         # Held past the spellings read only when no spelling is denied.
         opened = _windows_form(path)
         shorts = short_name_forms(opened, self.read_deny)
-        for form in dict.fromkeys((path, _fold_trailing_dots(path), opened, *(shorts or ()))):
+        forms = (path, _fold_trailing_dots(path), opened, *(shorts or ()), *_byte_forms(path))
+        for form in dict.fromkeys(forms):
             found = self._read_form(form)
             if found is not None:
                 return found
@@ -15244,6 +15390,8 @@ class ShellCommandPolicy:
         """:meth:`_literal_read` for one spelling of the path."""
         if self._allowed.match(form):
             return None
+        if self.read_deny and _by_inode((form,)):
+            return VOLUME_BY_INODE  # (1.3.7) a file named by its inode: no glob reads it
         folded = form.casefold()  # `.ſsh` is `.ssh` on APFS; lower() keeps the ſ
         if self._denied.match(folded):  # one pass; the loop only names the glob
             return next(g for g in self.read_deny if fnmatch.fnmatchcase(folded, g.casefold()))
@@ -15268,7 +15416,7 @@ class ShellCommandPolicy:
             return found
         opened = _windows_form(path)
         shorts = short_name_forms(opened, self.read_deny)
-        for form in dict.fromkeys((opened, *(shorts or ()))):
+        for form in dict.fromkeys((opened, *(shorts or ()), *_byte_forms(path))):
             if form == path:
                 continue
             if spellings is not None:
@@ -15291,6 +15439,8 @@ class ShellCommandPolicy:
         if any(_glob_within(path, glob) for glob in self.read_allow):
             return None
         folded = path.casefold()
+        if self.read_deny and _globbed_by_inode(folded, dots):
+            return VOLUME_BY_INODE  # (1.3.7)
         open_ended = _open_ended(folded)
         relative = not folded.startswith(("/", "~"))
         found = next(
@@ -15669,7 +15819,7 @@ class ShellCommandPolicy:
         it may stand for; ``""`` past the spellings read when no spelling is denied."""
         opened = _windows_form(target)
         shorts = short_name_forms(opened, self.redirect_deny)
-        forms = (target, _fold_trailing_dots(target), opened, *(shorts or ()))
+        forms = (target, _fold_trailing_dots(target), opened, *(shorts or ()), *_byte_forms(target))
         for form in dict.fromkeys(forms):
             glob = self._target_glob(form, writer)
             if glob is not None:
@@ -15679,6 +15829,8 @@ class ShellCommandPolicy:
     def _target_glob(self, target: str, writer: bool) -> str | None:
         """:meth:`_write_glob` for one spelling of the target."""
         glob = None
+        if self.redirect_deny and _by_inode((target,)) and not self._write_allowed.match(target):
+            return VOLUME_BY_INODE  # (1.3.7) a file named by its inode: no glob reads it
         if not self._write_allowed.match(target):
             # Whatever the case: macOS and Windows write ~/.ZSHRC to ~/.zshrc. The allow
             # globs above keep their case, since folding them would admit more. (1.3.2)
@@ -15761,6 +15913,8 @@ class ShellCommandPolicy:
         if any(_glob_within(path, allowed) for allowed in self.redirect_allow):
             return None
         folded = unicodedata.normalize("NFC", path).casefold()
+        if self.redirect_deny and _globbed_by_inode(folded, dots):
+            return VOLUME_BY_INODE  # (1.3.7)
         deny = self.redirect_deny
         if write.quiet:  # (1.3.5) a wildcard-led directory part sweeps, as a name does
             past = {g for g in _plain_directory_globs(deny) if _swept_past(folded, g)}
@@ -15937,7 +16091,11 @@ class _Walk:
     decode: int = 0
     #: Every text a written spelling can have (``_Line.meanings``), for the read checks.
     meanings: dict[str, list[str]] = field(default_factory=dict)
+    #: (1.3.7) ``_Line.byte_meanings`` of every line the walk scanned, for the read checks.
+    byte_meanings: dict[str, list[str]] = field(default_factory=dict)
     zsh_differs: bool = False
+    #: (1.3.7) ``_Line.byte_readings`` of every line the walk scanned.
+    byte_readings: set[int] = field(default_factory=set)
     #: ``_Line.plain`` of every line the walk scanned (1.2.0).
     plain: set[str] = field(default_factory=set)
     #: Whether a line the walk scanned has a pipe or an input redirection (``<``, ``<<``,
@@ -17167,12 +17325,13 @@ def _further_readings(walk: _Walk) -> list[int]:
     """The further readings :meth:`ShellCommandPolicy.decide` takes (1.2.0), as
     :attr:`_Walk.decode` modes: bash's when a word holds a ``$'...'`` / ``$"..."`` string or
     a command follows a keyword or precommand word, and zsh's when it reads such a word
-    differently."""
+    differently; (1.3.7) each with escaped bytes read as bytes when that differs."""
     modes: list[int] = []
     if walk.meanings:
         modes = [1, 2] if walk.zsh_differs else [1]
     elif any(argv and argv[0] in _COMMAND_PREFIXES for argv in walk.everything):
         modes = [1]
+    modes += sorted(walk.byte_readings)  # (1.3.7) escaped bytes read as bytes
     # a program spelled through `//`, `/./` or `..` (`/usr/bin/../bin/rm`), 1.2.1: a reading
     # of its own, so readings 1 and 2 stay as they were and only refusals are added
     if _has_alias(walk):
@@ -17261,6 +17420,7 @@ def _further_leaves(
         readings.append(meant)
         if meant.zsh_differs and 2 not in modes:
             modes.append(2)
+        modes += sorted(meant.byte_readings - set(modes))  # (1.3.7)
         _schedule_alias(modes, mode, meant)
         found += zip(meant.leaves, meant.fed, strict=True)
     if depth >= _MAX_DEPTH and not strict:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import threading
 import time
 import traceback
@@ -341,7 +342,17 @@ def masked_for_log(value: Any, limit: int = LOG_VALUE_CHARS) -> str:
     value goes in only this way (V0.10.29: a key in a URL or path was logged as given)."""
     text = value if isinstance(value, str) else _safe_repr(value)
     masked = _masked(text)
-    return masked if len(masked) <= limit else masked[:limit] + "..."
+    cut = masked if len(masked) <= limit else masked[:limit] + "..."
+    # 1.3.7: a lone surrogate escaped, since a log line holding one raises
+    # UnicodeEncodeError on a strict UTF-8 stream, out of the call that logged it
+    if _LONE_SURROGATE.search(cut):
+        return cut.encode("utf-8", "backslashreplace").decode("utf-8")
+    return cut
+
+
+#: A lone surrogate, which UTF-8 cannot encode (a Python string holds a character beyond
+#: the BMP as one code point, never a pair).
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def _unique_key(taken: Mapping[str, Any], key: str) -> str:
@@ -677,7 +688,10 @@ class AuditLogger:
         try:
             with self._file_lock:
                 self._rotate_if_due()
-                with open(self.path, "a", encoding="utf-8") as f:
+                # 1.3.7: backslashreplace, so a lone surrogate in a refused value (a path
+                # the file system decoded with surrogateescape) is escaped, not raised as
+                # UnicodeEncodeError out of the call that was refused
+                with open(self.path, "a", encoding="utf-8", errors="backslashreplace") as f:
                     f.write(record.to_json() + "\n")
         except OSError as e:
             # Log failure but don't crash the tool call

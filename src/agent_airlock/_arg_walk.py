@@ -499,6 +499,29 @@ def url_text(value: Any) -> str | None:
     return None
 
 
+def own_bytes(value: bytes | bytearray | memoryview) -> tuple[bytes, ...] | None:
+    """The bytes a bytes value holds, read from its own storage (1.3.7): ``bytes.__bytes__``
+    for a bytes subclass, bytearray's own copy for a bytearray subclass,
+    ``memoryview.tobytes``, never a method a subclass can override (``__bytes__``,
+    ``__buffer__``, ``decode``). For a subclass also what ``bytes()`` gives, when that
+    differs, so a reader that reads both refuses what either reading refuses. None when a
+    reading fails (a released view, a ``bytes()`` that raises or gives no bytes): the
+    guards that call it refuse such a value as one they cannot read."""
+    try:
+        if isinstance(value, memoryview):
+            return (memoryview.tobytes(value),)
+        exact = bytes.__bytes__(value) if isinstance(value, bytes) else bytes(bytearray.copy(value))
+        if type(value) in (bytes, bytearray):
+            return (exact,)
+        told = bytes(value)
+        if not isinstance(told, bytes):  # pragma: no cover - bytes() checks it
+            return None
+        told = bytes.__bytes__(told)
+    except Exception:  # noqa: BLE001 - a value whose bytes cannot be read
+        return None
+    return (exact,) if told == exact else (exact, told)
+
+
 def path_text(value: Any) -> str | None:
     """The filesystem path an ``os.PathLike`` value names, or None for anything else."""
     if isinstance(value, os.PathLike):

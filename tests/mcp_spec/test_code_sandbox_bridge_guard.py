@@ -573,7 +573,8 @@ class TestFailOpenReviewOf0191:
 
         args = json.loads('{"code\\udfff": "Deno.run()"}')
         decision = CodeSandboxBridgeGuard().evaluate(args)
-        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_BRIDGE
+        # 1.3.7: an unpaired surrogate is unreadable, refused before any bridge is looked for
+        assert decision.verdict is CodeSandboxBridgeVerdict.DENY_UNINSPECTABLE
 
 
 class TestRedTeamSeed1Of20261212:
@@ -1134,9 +1135,10 @@ class TestReviewsOfTheSeed3Fix:
 class TestWhatTheSeed3FixLeavesOutOfReach:
     """What a third review of the seed 3 fix reached that a string screen cannot follow
     without tracking values: a module or the global object obtained by a call or held in a
-    variable, a module imported under another name, a dictionary key, and an f-string field
-    with a format spec. Each is the module docstring's "name the program computes". A change
-    that closes one moves it to a refused list and the docstring."""
+    variable, a module imported under another name, and an f-string field with a format
+    spec. Each is the module docstring's "name the program computes". A change that closes
+    one moves it to a refused list and the docstring (1.3.7 closed the dictionary key:
+    ``tests/test_reading_forms_1_3_7.py``)."""
 
     @pytest.mark.parametrize(
         "code",
@@ -1145,7 +1147,6 @@ class TestWhatTheSeed3FixLeavesOutOfReach:
             "import pkgutil as p\nr = p.resolve_name\nr('js')",
             "const g = globalThis; g.child_process.execSync('id');",
             "(function(){ return this })().child_process.execSync('id');",
-            "d = {__import__: 0}",
             "__import__(f\"{'j':1}s\")",
         ],
     )
