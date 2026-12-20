@@ -181,7 +181,7 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
 - Timing tests fail under `-n 8` or high load; re-run serially before suspecting the code.
 - A job pending for hours while the rest finished: read its `started_at` with `gh api` before
   calling it a stalled runner. #467's five-hour hang was the `_patch_lock` deadlock fixed in #536.
-  The `test` job has `timeout-minutes: 20` and `faulthandler_timeout` is 300.
+  The `test` job has `timeout-minutes: 30` and `faulthandler_timeout` is 300.
 - `caplog` does not see Airlock's log messages; record the module logger. macOS `/var` and `/tmp`
   are symlinks into `/private`: resolve temp paths in path tests. `filterwarnings` splits on `:`
   (use `.` in the regex). Compare ISO times parsed, not as strings.

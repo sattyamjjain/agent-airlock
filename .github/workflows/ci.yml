@@ -13,9 +13,11 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    # A run takes 3 to 6 minutes. Without this a test that hangs holds the job for GitHub's
-    # 6-hour limit, as `test (3.13)` did on 2026-11-11 and 2026-11-21.
-    timeout-minutes: 20
+    # A run took 7 to 19 minutes over eight runs in December 2026 (3.11 and 3.12 the
+    # slowest), and `test (3.12)` was cancelled at the old 20-minute limit on 2026-12-20.
+    # Without a limit a test that hangs holds the job for GitHub's 6-hour limit, as
+    # `test (3.13)` did on 2026-11-11 and 2026-11-21.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
