@@ -8249,7 +8249,9 @@ an allow rule for <code>cat</code> does not admit <code>/./bin/cat</code>.</p>
   compound value after <code>declare</code>, <code>typeset</code> or <code>readonly</code> (<code>declare -a d='(`cmd`)'</code>);
   bash 5.3's <code>${ cmd; }</code> and <code>${| cmd; }</code> are command substitution. bash's <code>compgen -C</code> and
   zsh's <code>emulate -c</code> and <code>zstyle -e</code>, which run their text, are refused;</li>
-<li>inline code: <code>python -c</code>, <code>node -e</code>, <code>perl -e</code> and <code>-c</code>, <code>ruby -e</code>, since 1.3.3 read
+<li>inline code: <code>python -c</code>, <code>node -e</code>, <code>perl -e</code> and <code>-c</code>, <code>ruby -e</code> (since 1.3.8 also
+  <code>deno eval</code>, <code>deno repl --eval</code>, bun's and tsx's <code>-e</code> and <code>-p</code>, and a <code>data:</code> URL deno or
+  bun runs), since 1.3.3 read
   with each interpreter's own option grammar (attached and separate values, bundles and
   long options as the interpreter reads them: <code>perl -le 'print 1'</code>, <code>ruby --disable gems -e
   1</code> and <code>node --stack-size 100 -e 1</code> are refused), also when a version follows the name
@@ -8539,6 +8541,15 @@ cloud metadata (by address, or by name: <code>metadata.google.internal</code>, <
 <code>metadata.aliyuncs.com</code>), loopback and <code>localhost</code> / <code>*.localhost</code>, link-local, unspecified,
 private, carrier-grade NAT, multicast, reserved and internal IPv6. <code>internal_urls="deny"</code>
 (the default) refuses it, <code>"ask"</code> sends it to the approver, <code>None</code> reads nothing.</p>
+<p>Since 1.3.8 the host is read in more of the forms curl, wget, httpie and xh read it. A web
+scheme with no <code>//</code> (<code>http:169.254.169.254/latest/</code>) is read as WHATWG clients and curl
+read it, in any program's words, so <code>node fetch.js http:169.254.169.254/latest/</code> is
+denied. So are a bare host with a query (<code>curl '169.254.169.254/latest/meta-data/?a=b'</code>),
+a percent-encoded or full-width-dot host (<code>l%6fcalhost</code>), a backslash before the user
+information, and every address of a <code>--resolve</code> or <code>--connect-to</code> list. A host no reading
+decides is denied as unreadable (<code>url (unreadable host)</code>) before any other rule, and shadow
+mode enforces that refusal. Request data (curl's <code>-d</code> family and <code>-e</code>, wget's
+<code>--post-data</code>, httpie's and xh's request items) is read as data, as 1.3.5 read it.</p>
 <ul>
 <li>A host that curl's own URL globbing could change (<code>http://169.254.169.[250-254]/</code>,
   <code>{a,b}</code>) or that parsers read two ways (<code>http://169.254.169.254\@example.com/</code>, two <code>@</code>
