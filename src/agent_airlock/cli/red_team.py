@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     from .. import __version__
     from ..doors.wire import logs_to_stderr
     from ..policy_file import PolicyFileError, load_policy_file
-    from ..red_team import NOT_EXERCISED, red_team, to_sarif, to_text
+    from ..red_team import _NOT_EXERCISED, red_team, to_sarif, to_text
     from ..scan.loaders import load_tool_defs
 
     logs_to_stderr(logging.ERROR)
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         source = (loaded_tools.sources or [args.path])[0]
         print(json.dumps(to_sarif(report, version=__version__, source=source), indent=2))
         for warning in report.warnings:  # SARIF carries no note: say it on stderr
-            if warning.startswith(NOT_EXERCISED):
+            if warning.startswith(_NOT_EXERCISED):
                 print(f"warning: {warning}", file=sys.stderr)
     else:
         print(to_text(report))

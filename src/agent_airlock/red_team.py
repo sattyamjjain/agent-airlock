@@ -609,7 +609,7 @@ def red_team(
         policy if policy is not None else SecurityPolicy(allowed_tools=["*"]), config
     )
     if left_out:
-        report.warnings.append(unapplied_note(left_out))
+        report.warnings.append(_unapplied_note(left_out))
     with tempfile.TemporaryDirectory(prefix="airlock-red-team-") as scratch:
         engine = DecisionEngine(
             policy,
@@ -629,14 +629,14 @@ def red_team(
     return report
 
 
-NOT_EXERCISED = "not exercised by single-call attacks"
+_NOT_EXERCISED = "not exercised by single-call attacks"
 
 
-def unapplied_note(names: tuple[str, ...]) -> str:
+def _unapplied_note(names: tuple[str, ...]) -> str:
     """The report's warning that ``names`` (settings no door applies) were left out."""
     them = "it" if len(names) == 1 else "them"
     return (
-        f"{NOT_EXERCISED}: {', '.join(names)} (no door applies {them}, so the attacks ran "
+        f"{_NOT_EXERCISED}: {', '.join(names)} (no door applies {them}, so the attacks ran "
         f"without {them})"
     )
 
