@@ -276,7 +276,7 @@ jobs:
           - sdk: smolagents
             extras: ".[dev]"
             packages: smolagents
-            tests: tests/test_framework_integrations_extended.py::TestSmolagentsIntegration
+            tests: tests/integrations/real_sdk/test_smolagents.py tests/test_framework_integrations_extended.py::TestSmolagentsIntegration
           - sdk: llama-index
             extras: ".[dev,llama-index]"
             tests: tests/integrations/real_sdk/test_llamaindex.py tests/test_framework_integrations_extended.py::TestLlamaIndexIntegration
