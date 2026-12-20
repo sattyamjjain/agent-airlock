@@ -18,6 +18,8 @@ they cannot read before any other verdict. Each reading stays linear in the text
 
 from __future__ import annotations
 
+import ast
+import errno
 import json
 import os
 import random
@@ -183,7 +185,17 @@ class TestTextNoFileNameHolds:
         (root / "a1").symlink_to("a2")
         (root / "a2").symlink_to("a1")
         for patterns in (None, []):
-            error = _refused(SafePathValidator(root_dir=root, deny_patterns=patterns), value)
+            validator = SafePathValidator(root_dir=root, deny_patterns=patterns)
+            if sys.version_info >= (3, 13):
+                # From 3.13 a non-strict resolve() returns a loop as far as it resolves
+                # instead of raising, as 1.3.5 also admitted it there; what the tool opens
+                # fails with ELOOP, so the admitted value reaches no file.
+                validator(value)
+                with pytest.raises(OSError) as opened:
+                    (root / value).stat()
+                assert opened.value.errno == errno.ELOOP
+                continue
+            error = _refused(validator, value)
             assert str(error).startswith("Path resolution failed")
             assert str(root) not in str(error)
 
@@ -2538,3 +2550,27 @@ class TestShellPolicyUnderShadowMode:
             return "ran"
 
         assert stopped(command=line) != "ran"
+
+
+class TestEveryDocstringCompilesOnEveryPython:
+    """No docstring in the package holds a lone surrogate. From Python 3.13 the compiler
+    cleans a docstring's indentation itself, by way of UTF-8, and a lone surrogate there
+    (a ``\\udcc5`` escape in a docstring that is not raw) stops the module compiling:
+    ``filesystem.py`` and ``shell_command_policy.py`` raised ``UnicodeEncodeError`` on
+    import under 3.13, 3.14 and 3.15. Read with ``ast`` so 3.11 and 3.12 catch it too."""
+
+    def test_no_docstring_holds_a_lone_surrogate(self) -> None:
+        package = Path(agent_airlock.__file__).resolve().parent
+        nodes = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        found = []
+        for module in sorted(package.rglob("*.py")):
+            for node in ast.walk(ast.parse(module.read_bytes())):
+                doc = ast.get_docstring(node, clean=False) if isinstance(node, nodes) else None
+                if doc and any(0xD800 <= ord(c) <= 0xDFFF for c in doc):
+                    found.append(f"{module.relative_to(package)}:{node.body[0].lineno}")
+        assert found == []
+
+    def test_the_package_compiles_under_this_python(self) -> None:
+        package = Path(agent_airlock.__file__).resolve().parent
+        for module in sorted(package.rglob("*.py")):
+            compile(module.read_bytes(), str(module), "exec", dont_inherit=True)
