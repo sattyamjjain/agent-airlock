@@ -18,7 +18,9 @@ for a Python tool, and
 A policy that sets what no door can apply (:data:`NOT_APPLIED_IN_A_DOOR`: the
 source-to-sink gate, which reads ``@source`` / ``@sink`` tags a proxy never carries) is
 refused, never run without it: the engine raises :class:`DoorPolicyError` when it is built
-with one, and refuses every call while a resolver returns one (a reloaded policy file).
+with one (unless told to start anyway), and refuses every call, with the reason and an
+audit record, while its policy sets one (a reloaded policy file);
+:meth:`DecisionEngine.policy_digest` raises too.
 
 The caller's identity comes from the engine's configuration or the serve token's
 principal, never from the request. An in-process adapter (``integrations._engine_hooks``)
@@ -60,6 +62,7 @@ from ..core import _REFUSAL_OBSERVER, Airlock, ambient_run, inherit_identity_fro
 from ..exceptions import AirlockError
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import SecurityPolicy
+from ..policy_file import PolicyFile
 from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, handle_validation_error
 from .contract import ToolContract
@@ -118,9 +121,22 @@ class DoorPolicyError(AirlockError):
         super().__init__(f"the policy sets {', '.join(settings)}, which no door applies ({why})")
 
 
-def _refuse_unapplied(policy: SecurityPolicy) -> None:
-    """Raise :class:`DoorPolicyError` when ``policy`` sets what no door applies."""
-    found = tuple(name for name in NOT_APPLIED_IN_A_DOOR if getattr(policy, name) is not None)
+def _unapplied(
+    policy: SecurityPolicy | None, config: AirlockConfig | None = None
+) -> tuple[str, ...]:
+    """The settings no door applies that ``policy`` or ``config`` (the ``[airlock]`` table)
+    sets, in :data:`NOT_APPLIED_IN_A_DOOR` order."""
+    return tuple(
+        name
+        for name in NOT_APPLIED_IN_A_DOOR
+        if any(getattr(held, name, None) is not None for held in (policy, config))
+    )
+
+
+def _refuse_unapplied(policy: SecurityPolicy | None, config: AirlockConfig | None = None) -> None:
+    """Raise :class:`DoorPolicyError` when ``policy`` or ``config`` sets what no door
+    applies."""
+    found = _unapplied(policy, config)
     if found:
         raise DoorPolicyError(found)
 
@@ -218,10 +234,16 @@ class DecisionEngine:
             (the default, for a door: its principal is a credential that many sessions
             share). False (an in-process adapter, whose agent id names one agent) keeps the
             guard's own ``session_key_kind``.
+        refuse_at_start: Raise :class:`DoorPolicyError` when the policy (a ``PolicyFile``'s
+            last load) or the config sets what no door applies (the default). False starts
+            the engine anyway, refusing every call with the reason: for a door whose host
+            runs on without it when it fails to start (a ContextForge plug-in, Claude Code's
+            permission-prompt server), and for :meth:`without_deferral`.
 
     Raises:
-        DoorPolicyError: The policy, or a resolver's current one, sets what no door applies
-            (:data:`NOT_APPLIED_IN_A_DOOR`). One a resolver returns later refuses each call.
+        DoorPolicyError: With ``refuse_at_start``, the policy, a ``PolicyFile``'s last load or
+            the config sets what no door applies (:data:`NOT_APPLIED_IN_A_DOOR`). One that a
+            resolver returns, or a reload adds, later refuses each call.
 
     Every engine refuses arguments that readers of the same JSON would read differently
     (:func:`.wire.argument_problem`), in-process adapters' too: a tool an adapter hands on
@@ -241,13 +263,17 @@ class DecisionEngine:
         defer_to_host: bool = True,
         door_session_guards: bool = True,
         _runs: RunStore | None = None,
+        refuse_at_start: bool = True,
     ) -> None:
         self._source = policy
-        # A policy given as is, or a resolver's current one (a PolicyFile's last load), is
-        # refused here, so a door never starts under it; a later one, per call (_resolve).
-        current = policy if isinstance(policy, SecurityPolicy) else getattr(policy, "policy", None)
-        if isinstance(current, SecurityPolicy):
-            _refuse_unapplied(current)
+        # A policy given as is, or a PolicyFile's last load, is refused here, so a door never
+        # starts under it; another resolver's policy, and a later one, per call (check()).
+        # Only a PolicyFile's .policy is read: another resolver's may be anything, or raise.
+        if refuse_at_start:
+            if isinstance(policy, SecurityPolicy):
+                _refuse_unapplied(policy)
+            elif isinstance(policy, PolicyFile):
+                _refuse_unapplied(policy.policy)
         self.agent_id = agent_id
         self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
@@ -258,6 +284,8 @@ class DecisionEngine:
         self._config_from: AirlockConfig | None = (
             None if self._fixed_config else self._file_config()
         )
+        if refuse_at_start:
+            _refuse_unapplied(None, config or self._config_from)
         self.config = self._placed(config or self._config_from or AirlockConfig())
         self._lock = threading.Lock()
         self._tools: OrderedDict[tuple[Any, ...], tuple[ToolContract, Callable[..., Any]]] = (
@@ -344,6 +372,9 @@ class DecisionEngine:
             defer_to_host=False,
             door_session_guards=self._runs.guard_keys,
             _runs=self._runs,
+            # Built lazily, maybe after a reload added what no door applies: it refuses each
+            # call with the reason (check()), as this engine does, rather than fail to build.
+            refuse_at_start=False,
         )
 
     def end_run(self, session_id: str, *, principal: str | None = None) -> None:
@@ -362,8 +393,15 @@ class DecisionEngine:
     # -- policy -------------------------------------------------------------------------
 
     def policy_digest(self) -> str | None:
-        """The digest of the policy the next check would use (None: the resolver gave none)."""
+        """The digest of the policy the next check would use (None: the resolver gave none).
+
+        Raises:
+            DoorPolicyError: The policy or the ``[airlock]`` table sets what no door applies,
+                so every check is refused: a door is not ready (``GET /v1/contract``).
+        """
+        self._refresh_config()
         source = self._current(None)
+        _refuse_unapplied(source, self.config)
         return source._compute_policy_digest() if source is not None else None
 
     def _current(self, context: AirlockContext[Any] | None) -> SecurityPolicy | None:
@@ -478,6 +516,31 @@ class DecisionEngine:
 
     # -- checks -------------------------------------------------------------------------
 
+    def _unapplied_refusal(self, request_id: str, input_digest: str) -> Verdict | None:
+        """The refusal of every call while the policy or the ``[airlock]`` table sets what
+        no door applies (an engine started anyway, a reload that added it); None otherwise."""
+        try:
+            current = self._current(None)
+        except Exception:  # noqa: BLE001 - the call's own check refuses a failing resolver
+            current = None
+        found = _unapplied(current, self.config)
+        if not found:
+            return None
+        names = ", ".join(found)
+        logger.error("door_policy_unapplied", settings=names)
+        return Verdict(
+            request_id=request_id,
+            decision="deny",
+            reason=f"AIRLOCK_BLOCK: Airlock's policy sets {names}, which no door applies, so "
+            "every call is refused until the operator removes it",
+            fix_hints=[f"The operator must remove {names} from the policy this door loads"],
+            block_reason="policy_indeterminate",
+            rule_id="door_policy_unapplied",
+            policy_layer="contract",
+            retryable=False,
+            input_digest=input_digest,
+        )
+
     def check(
         self,
         request: CheckRequest | Mapping[str, Any],
@@ -514,6 +577,10 @@ class DecisionEngine:
         self._refresh_config()
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
+        unapplied = self._unapplied_refusal(request_id, input_digest)
+        if unapplied is not None:
+            self.audit_refusal(request.tool.name, unapplied, principal=principal)
+            return unapplied
         problem = argument_problem(request.arguments)
         if problem is not None:
             refused = self._unreadable(problem, request_id, input_digest)

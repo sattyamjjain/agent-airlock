@@ -153,7 +153,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
-    from ..doors.engine import DecisionEngine, DoorPolicyError, default_state_dir
+    from ..doors.engine import DecisionEngine, DoorPolicyError, _unapplied, default_state_dir
     from ..doors.hosts import HOSTS, decide_hook
     from ..doors.wire import DoorInputError, logs_to_file, read_json, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
@@ -172,6 +172,9 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
         loaded = load_policy_file(args.policy)
     except PolicyFileError:
         return refuse("Airlock's policy file did not load")
+    unapplied = _unapplied(loaded.policy, loaded.config)
+    if unapplied:  # first: no advice to run airlock serve, which refuses it too
+        return refuse(f"Airlock's policy sets {', '.join(unapplied)}, which no door applies")
     counted = stateful_features(loaded.policy)
     if counted and not args.stateless_ok:
         return refuse(
@@ -248,7 +251,7 @@ def _ready_in_process(args: argparse.Namespace) -> str:
     Raises:
         _NotReady: A call would be refused before it was decided.
     """
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, _unapplied, default_state_dir
     from ..doors.hosts import HOSTS
     from ..doors.wire import logs_to_file, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
@@ -261,6 +264,9 @@ def _ready_in_process(args: argparse.Namespace) -> str:
         loaded = load_policy_file(args.policy)
     except PolicyFileError as exc:
         raise _NotReady(f"the policy file {args.policy} did not load ({exc})") from exc
+    unapplied = _unapplied(loaded.policy, loaded.config)
+    if unapplied:  # first: no advice to run airlock serve, which refuses it too
+        raise _NotReady(f"the policy sets {', '.join(unapplied)}, which no door applies")
     counted = stateful_features(loaded.policy)
     if counted and not args.stateless_ok:
         raise _NotReady(

@@ -42,10 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
 
     from .. import __version__
-    from ..doors.engine import DoorPolicyError
     from ..doors.wire import logs_to_stderr
     from ..policy_file import PolicyFileError, load_policy_file
-    from ..red_team import red_team, to_sarif, to_text
+    from ..red_team import NOT_EXERCISED, red_team, to_sarif, to_text
     from ..scan.loaders import load_tool_defs
 
     logs_to_stderr(logging.ERROR)
@@ -64,10 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         except PolicyFileError as exc:
             return _fail(str(exc))
         policy, config = loaded.policy, loaded.config
-    try:
-        report = red_team(loaded_tools.tools, policy=policy, config=config)
-    except DoorPolicyError as exc:  # the attacks run through the door engine
-        return _fail(str(exc))
+    report = red_team(loaded_tools.tools, policy=policy, config=config)
     report.warnings[:0] = loaded_tools.warnings
     if not args.policy:
         report.warnings.append("no policy: only Airlock's defaults were attacked")
@@ -76,6 +72,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.output == "sarif":
         source = (loaded_tools.sources or [args.path])[0]
         print(json.dumps(to_sarif(report, version=__version__, source=source), indent=2))
+        for warning in report.warnings:  # SARIF carries no note: say it on stderr
+            if warning.startswith(NOT_EXERCISED):
+                print(f"warning: {warning}", file=sys.stderr)
     else:
         print(to_text(report))
     return report.exit_code

@@ -49,7 +49,7 @@ from .._log import structlog
 from ..exceptions import AirlockError
 from ..mcp_spec.bind_address_guard import BindAddressGuardConfig, validate_bind_address
 from ..mcp_spec.mcp_origin_host_guard import McpOriginHostGuard
-from .engine import DecisionEngine
+from .engine import DecisionEngine, DoorPolicyError
 from .schema import schema_texts
 from .wire import MAX_INPUT_BYTES, DoorInputError, read_json
 
@@ -421,7 +421,12 @@ class DoorServer:
         return 200, json.loads(verdict.to_json())
 
     def contract(self) -> dict[str, Any]:
-        """The answer to ``GET /v1/contract``."""
+        """The answer to ``GET /v1/contract``.
+
+        Raises:
+            DoorPolicyError: Every call is refused (the policy sets what no door applies); the
+                route answers 503 with the reason, so a self-test fails.
+        """
         from .. import __version__
 
         return {
@@ -516,7 +521,17 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             if not admitted:
                 return
             if self.path == "/v1/contract":
-                self._send(200, door.contract())
+                try:
+                    contract = door.contract()
+                except DoorPolicyError as exc:
+                    # Not ready while every call is refused: a self-test fails with why.
+                    self._send(503, {"error": f"every call is refused: {exc}"})
+                    return
+                except Exception as exc:  # noqa: BLE001 - a policy that cannot be read
+                    logger.error("serve_contract_failed", error_type=type(exc).__name__)
+                    self._send(503, {"error": "the policy cannot be read"})
+                    return
+                self._send(200, contract)
                 return
             from .standards import authzen_metadata
 

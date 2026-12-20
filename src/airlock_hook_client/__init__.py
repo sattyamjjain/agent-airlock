@@ -279,7 +279,7 @@ def self_test(host: str, url: str, token: str | None, timeout: float) -> str:
 
     status, data = _exchange(url, timeout, send)
     if status != 200:
-        raise HookClientError(f"airlock serve answered HTTP {status}")
+        raise HookClientError(f"airlock serve answered HTTP {status}{_why(data)}")
     try:
         contract = json.loads(data)
     except ValueError as exc:
@@ -292,6 +292,19 @@ def self_test(host: str, url: str, token: str | None, timeout: float) -> str:
     version = contract.get("version")
     shown = version if isinstance(version, str) else "unknown"
     return f"airlock serve {shown} at {url} answers {host}'s hook"
+
+
+def _why(data: bytes) -> str:
+    """``": <error>"`` from a refusal's JSON body (printable, at most 300 characters), or ""."""
+    try:
+        body = json.loads(data)
+    except ValueError:
+        return ""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, str):
+        return ""
+    shown = "".join(c if c.isprintable() else " " for c in error)[:300]
+    return f": {shown}" if shown.strip() else ""
 
 
 def resolve_token(url: str, configured: str | None) -> str | None:

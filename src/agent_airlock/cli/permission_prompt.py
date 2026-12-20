@@ -6,7 +6,10 @@ default each request's input is screened by the door engine as well as its tool 
 (``--no-screen-input`` decides by name only, from the policy as it was at start). Point
 Claude Code at it with an MCP config entry running this command and
 ``--permission-prompt-tool mcp__<name>__permission_prompt``. Needs the ``[mcp]`` extra.
-Exit status: 0 when the client closes the session, 2 when it cannot start.
+Exit status: 0 when the client closes the session, 2 when it cannot start. A policy that
+sets what no door applies starts it anyway, denying every request with the reason, since
+whether Claude Code runs on without the server is not verified; such a policy is decided
+through the door engine even with ``--no-screen-input``, so its ``[airlock]`` table counts.
 """
 
 from __future__ import annotations
@@ -42,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from ..doors.engine import DecisionEngine, DoorPolicyError
+    from ..doors.engine import DecisionEngine, _unapplied
     from ..doors.wire import logs_to_stderr
     from ..mcp.permission_prompt import permission_prompt_server
     from ..policy import AgentIdentity
@@ -61,12 +64,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"airlock permission-prompt: {exc}", file=sys.stderr)
         return 2
     agent = AgentIdentity(agent_id=args.agent_id) if args.agent_id else None
+    unapplied = _unapplied(policy.policy, policy.config)
+    if unapplied:
+        # Serve and deny rather than exit: whether Claude Code runs on without a
+        # permission-prompt server that exits is not verified.
+        print(
+            f"airlock permission-prompt: the policy sets {', '.join(unapplied)}, which no "
+            "door applies: every request is refused until it is removed",
+            file=sys.stderr,
+        )
     engine = None
     try:
-        if not args.no_screen_input:
-            engine = DecisionEngine(policy, agent_id=args.agent_id)
+        # Under such a policy every request goes to the engine, which refuses each with the
+        # reason: by name alone, the [airlock] table would not be read at all.
+        if not args.no_screen_input or unapplied:
+            engine = DecisionEngine(policy, agent_id=args.agent_id, refuse_at_start=False)
         server = permission_prompt_server(policy.policy, name=args.name, agent=agent, engine=engine)
-    except (DoorPolicyError, ImportError) as exc:
+    except ImportError as exc:
         print(f"airlock permission-prompt: {exc}", file=sys.stderr)
         return 2
     server.run()

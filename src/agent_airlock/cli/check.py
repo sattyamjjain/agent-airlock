@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from pydantic import ValidationError
 
-    from ..doors.engine import DecisionEngine, DoorPolicyError
+    from ..doors.engine import DecisionEngine, DoorPolicyError, _refuse_unapplied
     from ..doors.wire import DoorInputError, logs_to_stderr, read_json, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
 
@@ -65,6 +65,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         loaded = load_policy_file(args.policy)
     except PolicyFileError as exc:
+        return _fail(str(exc))
+    try:
+        # First: no advice to use airlock serve for a policy serve refuses too.
+        _refuse_unapplied(loaded.policy, loaded.config)
+    except DoorPolicyError as exc:
         return _fail(str(exc))
     counted = stateful_features(loaded.policy)
     if counted and not args.stateless_ok:

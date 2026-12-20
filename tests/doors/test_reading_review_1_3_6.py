@@ -417,6 +417,9 @@ class TestEveryEngineKeepsItsSettings:
             "defer_to_host",
             "door_session_guards",
             "_runs",
+            # Not carried: the sibling, built lazily, never refuses at start; it refuses each
+            # call while the policy sets what no door applies (test_unapplied_policy_refused).
+            "refuse_at_start",
         }, "a new setting must be carried by without_deferral()"
 
 

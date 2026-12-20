@@ -4,7 +4,9 @@ Serves cpex's external-plugin protocol (``get_plugin_config``, ``invoke_hook``) 
 for ContextForge to start (``mcp: {proto: STDIO, cmd: [...]}`` in its ``plugins/config.yaml``)
 and decides each ``tool_pre_invoke`` under a policy file (``--policy`` or
 ``$AIRLOCK_POLICY_FILE``), reloaded when it changes. Needs the ``[mcp]`` extra. Exit status:
-0 when the gateway closes the session, 2 when it cannot start.
+0 when the gateway closes the session, 2 when it cannot start. A policy that sets what no
+door applies starts it anyway, refusing every call with the reason: ContextForge runs on
+without a plug-in that fails to start.
 """
 
 from __future__ import annotations
@@ -47,8 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from ..doors.contextforge import contextforge_server
-    from ..doors.engine import DecisionEngine, DoorPolicyError
+    from ..doors import contextforge
+    from ..doors.engine import DecisionEngine, _unapplied
     from ..doors.wire import logs_to_stderr
     from ..policy_file import PolicyFile, PolicyFileError
 
@@ -61,13 +63,21 @@ def main(argv: list[str] | None = None) -> int:
     if not args.policy:
         return fail("no policy (--policy or AIRLOCK_POLICY_FILE)")
     try:
+        policy = PolicyFile(args.policy, on_reload_error=args.on_reload_error)
+        unapplied = _unapplied(policy.policy, policy.config)
+        if unapplied:
+            # Start and refuse every call: ContextForge skips a plug-in that fails to start
+            # (unless PLUGINS_FAIL_ON_PLUGIN_ERROR) and runs the gateway without it.
+            print(
+                f"airlock contextforge-plugin: the policy sets {', '.join(unapplied)}, which "
+                "no door applies: every call is refused until it is removed",
+                file=sys.stderr,
+            )
         engine = DecisionEngine(
-            PolicyFile(args.policy, on_reload_error=args.on_reload_error),
-            agent_id=args.agent_id,
-            defer_to_host=False,
+            policy, agent_id=args.agent_id, defer_to_host=False, refuse_at_start=False
         )
-        server = contextforge_server(engine, plugin_name=args.name)
-    except (PolicyFileError, DoorPolicyError, ImportError) as exc:
+        server = contextforge.contextforge_server(engine, plugin_name=args.name)
+    except (PolicyFileError, ImportError) as exc:
         return fail(str(exc))
     server.run()
     return 0

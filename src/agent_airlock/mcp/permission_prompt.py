@@ -125,6 +125,7 @@ async def decide(
         tool_use_id: Its ``tool_use_id``, passed on to the approver.
         agent: The identity the policy checks: the server's own.
         engine: Decide with this door engine instead, screening the input too (0.14.0).
+            Without one, a ``policy`` that sets what no door applies denies every request.
 
     Returns:
         The result object, ``{"behavior": "allow", "updatedInput": ...}`` or
@@ -148,6 +149,17 @@ async def decide(
             _screened, engine, label, tool_input, tool_use_id, agent
         )
         return _decided(answer, label, tool_use_id, why)
+    from ..doors.engine import _unapplied
+
+    unapplied = _unapplied(policy)
+    if unapplied:
+        # Decided by name, a request meets no gate that reads the tags: refused, not allowed.
+        names = ", ".join(unapplied)
+        message = (
+            f"AIRLOCK_BLOCK: Airlock's policy sets {names}, which no door applies, so every "
+            "request is refused until the operator removes it"
+        )
+        return _decided(_deny(message), label, tool_use_id, "door_policy_unapplied")
     try:
         policy.check(label, agent=agent)
     except PolicyEscalation as escalation:
@@ -299,15 +311,14 @@ def permission_prompt_server(
             request's input too (0.14.0).
         engine: The door engine to decide with (implies ``screen_input``).
 
+    A ``policy`` that sets what no door applies (``data_flow_policy``: the server decides
+    through the door engine or by tool name, and neither reads the tags it needs) still gets
+    a server, which denies every request with the reason: whether Claude Code runs on
+    without a permission-prompt server that exits is not verified.
+
     Raises:
-        DoorPolicyError: ``policy`` sets what no door applies (``data_flow_policy``): the
-            server decides through the door engine or by tool name, and neither reads the
-            ``@source`` / ``@sink`` tags it needs.
         ImportError: FastMCP is not installed (``pip install "agent-airlock[mcp]"``).
     """
-    from ..doors.engine import _refuse_unapplied
-
-    _refuse_unapplied(policy)
     try:
         from fastmcp import FastMCP
     except ImportError as exc:
@@ -321,6 +332,7 @@ def permission_prompt_server(
             policy,
             agent_id=agent.agent_id if agent is not None else None,
             agent_roles=tuple(agent.roles) if agent is not None else (),
+            refuse_at_start=False,  # it denies each request with the reason instead
         )
 
     async def permission_prompt(
