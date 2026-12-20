@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
+import fnmatch
 import os
 from pathlib import Path
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from agent_airlock import AirlockConfig, SecurityPolicy
+from agent_airlock import AirlockConfig, SecurityPolicy, filesystem
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.egress_volume_guard import EgressVolumeGuard
 from agent_airlock.filesystem import FilesystemPolicy, PathValidationError, validate_path
 from agent_airlock.guards import GuardCall
+from agent_airlock.mcp.permission_prompt import decide
 
 
 def _call(**arguments: Any) -> GuardCall:
@@ -139,6 +144,25 @@ class TestADoorReadsAHomePathUnderTheWorkingDirectory:
         monkeypatch.setenv("HOME", str(home))
         answer = decide_hook(engine, HOSTS["claude-code"], _read(" ~/secret.txt", str(work)))
         assert answer.exit_code == 2
+
+
+class TestThePermissionPromptReadsAHomePath:
+    def test_a_home_path_is_refused_with_no_working_directory(self, tmp_path: Path) -> None:
+        engine, _ = _door(tmp_path, ["**/.ssh/**"])
+        policy = SecurityPolicy(allowed_tools=["*"])
+        answer = asyncio.run(
+            decide(policy, "Read", {"file_path": "~/notes.txt"}, "toolu_1", engine=engine)
+        )
+        assert answer["behavior"] == "deny"
+
+    def test_an_absolute_path_inside_the_roots_is_still_allowed(self, tmp_path: Path) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / "notes.txt").write_text("x\n")
+        policy = SecurityPolicy(allowed_tools=["*"])
+        answer = asyncio.run(
+            decide(policy, "Read", {"file_path": str(work / "notes.txt")}, "t", engine=engine)
+        )
+        assert answer["behavior"] == "allow"
 
 
 def _mcp(arguments: dict[str, Any], cwd: str) -> dict[str, Any]:
@@ -315,6 +339,16 @@ class TestAnUnresolvedPathGivesTheWalksReason:
         assert caught.value.violation_type == "resolution_failed"
         assert caught.value.message == "Path runs into a symlink loop"
 
+    def test_a_loop_written_through_an_alias_of_the_root(self, root: Path) -> None:
+        # as macOS writes /tmp for /private/tmp: the walk reads the alias before the loop
+        alias = root.parent / "alias"
+        alias.symlink_to(root)
+        policy = FilesystemPolicy(allowed_roots=[root], allow_symlinks=True)
+        with pytest.raises(PathValidationError) as caught:
+            validate_path(str(alias / "a" / ".." / "d" / "f.txt"), policy)
+        assert caught.value.violation_type == "resolution_failed"
+        assert caught.value.message == "Path runs into a symlink loop"
+
     @pytest.mark.skipif(not hasattr(os, "lchmod"), reason="a link's own mode is read on macOS")
     @pytest.mark.parametrize(
         ("links", "violation", "message"),
@@ -338,3 +372,130 @@ class TestAnUnresolvedPathGivesTheWalksReason:
         assert caught.value.violation_type == violation
         if message is not None:
             assert caught.value.message == message
+
+
+# ---- the links' places share one budget of short-name spellings ---------------------- #
+
+
+def _chain(root: Path, shorts: int, links: int) -> Path:
+    deep = root
+    for _ in range(shorts):
+        deep = deep / "git~1"
+    deep.mkdir(parents=True, exist_ok=True)
+    (deep / "f").write_text("x")
+    for index in range(links):
+        (deep / f"l{index}").symlink_to(f"l{index + 1}" if index < links - 1 else "f")
+    (root / "s").symlink_to(os.path.relpath(deep / "l0", root))
+    return root / "s"
+
+
+_HOOKS = ["**/.git/hooks/*", "**/.ssh/**", "*.env", "**/.github/workflows/**"]
+
+
+class TestALinkChainReadsABoundedNumberOfSpellings:
+    def test_a_chain_in_a_directory_of_short_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = (tmp_path / "r").resolve()
+        written = _chain(root, shorts=6, links=30)
+        reads: list[str] = []
+        real = filesystem._matches_deny_pattern_as_written
+
+        def counted(path: Path, patterns: list[str]) -> str | None:
+            reads.append(str(path))
+            return real(path, patterns)
+
+        monkeypatch.setattr(filesystem, "_matches_deny_pattern_as_written", counted)
+        policy = FilesystemPolicy(allowed_roots=[root], allow_symlinks=True, deny_patterns=_HOOKS)
+        with pytest.raises(PathValidationError) as caught:
+            validate_path(str(written), policy)
+        assert caught.value.details["pattern"] == filesystem.SHORT_NAME_LIMIT
+        # the resolved path's own spellings, the shared budget and a few forms per place:
+        # without the budget each of the 31 places read its 63 spellings in each form
+        assert len(reads) <= 3 * filesystem._MAX_SHORT_FORMS + 2 * (
+            filesystem._MAX_FOLLOWED_SHORT_FORMS
+        )
+
+    @pytest.mark.parametrize(("shorts", "links"), [(1, 30), (2, 18), (3, 5)])
+    def test_a_short_chain_is_still_allowed(self, tmp_path: Path, shorts: int, links: int) -> None:
+        root = (tmp_path / "r").resolve()
+        written = _chain(root, shorts=shorts, links=links)
+        policy = FilesystemPolicy(allowed_roots=[root], allow_symlinks=True, deny_patterns=_HOOKS)
+        assert validate_path(str(written), policy).name == "f"
+
+
+# ---- a component is compared once, with the answer every comparison gave ------------- #
+
+
+def _every_component(path: Path, patterns: list[str]) -> str | None:
+    """The comparison before 1.3.9, kept here to hold the new one to it."""
+    for pattern in patterns:
+        if fnmatch.fnmatch(str(path), pattern) or fnmatch.fnmatch(path.name, pattern):
+            return pattern
+        for part in path.parts:
+            if fnmatch.fnmatch(part, pattern.replace("**/", "").replace("/**", "")):
+                return pattern
+    return None
+
+
+_NAMES = st.sampled_from(
+    [
+        ".git",
+        "hooks",
+        ".ssh",
+        "a",
+        "A",
+        "id_rsa",
+        "id_rsa.pub",
+        ".env",
+        "x.env",
+        "x.ENV",
+        "secrets",
+        "[x]",
+        "*",
+        "?",
+        "git~1",
+        ".github",
+        "workflows",
+        "config",
+        "~",
+        "",
+    ]
+)
+_PATTERNS = st.sampled_from(
+    [
+        "**/.git/hooks/*",
+        "**/.ssh/**",
+        "*.env",
+        "**/id_rsa*",
+        "**/secrets/**",
+        "**/[x]/**",
+        "**/a",
+        "a",
+        "A",
+        "**/?",
+        "**/.github/workflows/**",
+        "**/",
+        "**",
+        "*",
+        "[x]",
+        "**/[!a]/**",
+        "**/.git/config",
+        "/a/**",
+        "**/~/**",
+        "*/hooks",
+    ]
+)
+
+
+class TestComponentsAreComparedOnce:
+    @given(
+        st.lists(_NAMES, min_size=1, max_size=8),
+        st.lists(_PATTERNS, min_size=1, max_size=6),
+        st.booleans(),
+    )
+    def test_the_answer_matches_a_comparison_of_every_component(
+        self, names: list[str], patterns: list[str], absolute: bool
+    ) -> None:
+        path = Path(("/" if absolute else "") + "/".join(names))
+        assert filesystem._pattern_met(path, patterns) == _every_component(path, patterns)
