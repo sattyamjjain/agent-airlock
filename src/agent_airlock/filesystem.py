@@ -764,12 +764,17 @@ def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | N
     matched = _pattern_met(path, patterns)
     if matched is not None:
         return matched
-    caseless = [pattern for pattern in patterns if _reads_whatever_the_case(pattern)]
+    caseless, casefolded, upcase_folded = _caseless_patterns(tuple(patterns))
     if not caseless:
         return None
     folded_text = str(path).casefold()
     folded = Path(folded_text)
     upcased = Path(folded_text.replace("\u0131", "i")) if "\u0131" in folded_text else None
+    # (1.3.9) asked of every pattern at once first: the loop below names the one met
+    if _pattern_met(folded, casefolded) is None and (
+        upcased is None or _pattern_met(upcased, upcase_folded) is None
+    ):
+        return None
     for pattern in caseless:
         if _pattern_met(folded, [pattern.casefold()]) is not None:
             return pattern
@@ -778,13 +783,73 @@ def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | N
     return None
 
 
+# (1.3.9) a list of at least this many deny patterns is first asked as one regex
+_UNION_FROM = 8
+
+
+@dataclass(frozen=True)
+class _PatternUnion:
+    """(1.3.9) A list of deny patterns as three questions asked at once: whether the whole
+    path or its name meets any pattern (``whole``), and whether any component meets a
+    pattern's component, with no wildcard (``plain``) or with one (``wild``). Each is
+    asked as :func:`_first_pattern_met` asks it of each pattern, so ``may_meet`` is False
+    exactly when that loop meets none."""
+
+    whole: re.Pattern[str]
+    plain: frozenset[str]
+    wild: re.Pattern[str] | None
+
+    def may_meet(self, path: Path) -> bool:
+        if self.whole.match(os.path.normcase(str(path))) is not None:
+            return True
+        if self.whole.match(os.path.normcase(path.name)) is not None:
+            return True
+        parts = _distinct_parts(str(path))
+        if not self.plain.isdisjoint(parts):
+            return True
+        return self.wild is not None and any(self.wild.match(part) for part in parts)
+
+
+@functools.lru_cache(maxsize=32)
+def _pattern_union(patterns: tuple[str, ...]) -> _PatternUnion | None:
+    """``patterns`` compiled once as a :class:`_PatternUnion` (1.3.9), or None when the
+    regex engine refuses the combined pattern: then each pattern is read on its own."""
+    components = [
+        os.path.normcase(pattern.replace("**/", "").replace("/**", "")) for pattern in patterns
+    ]
+    wild = [component for component in components if not _WILDCARDS.isdisjoint(component)]
+    try:
+        return _PatternUnion(
+            whole=re.compile(
+                "|".join(fnmatch.translate(os.path.normcase(pattern)) for pattern in patterns)
+            ),
+            plain=frozenset(c for c in components if _WILDCARDS.isdisjoint(c)),
+            wild=re.compile("|".join(fnmatch.translate(c) for c in wild)) if wild else None,
+        )
+    except (re.error, RecursionError, OverflowError, MemoryError):
+        return None
+
+
 def _pattern_met(path: Path, patterns: list[str]) -> str | None:
     """The first of ``patterns`` that ``path`` meets as written: the whole path, its name
-    or (for ``**/.git/**``) one of its components. (1.3.9) Each distinct component is
-    compared once, as :func:`fnmatch.fnmatch` compares it (``os.path.normcase`` on both
-    sides), and a pattern component with no wildcard by set membership: the answer is the
-    one a comparison of every component gives, at a cost that no longer grows with the
-    number of components times the number of patterns."""
+    or (for ``**/.git/**``) one of its components (:func:`_first_pattern_met`). (1.3.9) A
+    list of :data:`_UNION_FROM` patterns or more is first asked whether any pattern meets
+    the path at all (:class:`_PatternUnion`), so a path no pattern meets, the usual case,
+    costs a few regex matches however many patterns there are; validate_path reads each
+    link's place too, and pattern by pattern 30 links and 2,000 patterns took 0.5 s."""
+    if len(patterns) >= _UNION_FROM:
+        union = _pattern_union(tuple(patterns))
+        if union is not None and not union.may_meet(path):
+            return None
+    return _first_pattern_met(path, patterns)
+
+
+def _first_pattern_met(path: Path, patterns: list[str]) -> str | None:
+    """The first of ``patterns`` that ``path`` meets, pattern by pattern. (1.3.9) Each
+    distinct component is compared once, as :func:`fnmatch.fnmatch` compares it
+    (``os.path.normcase`` on both sides), and a pattern component with no wildcard by set
+    membership: the answer is the one a comparison of every component gives, at a cost that
+    no longer grows with the number of components times the number of patterns."""
     path_str = str(path)
     path_name = path.name
     parts: frozenset[str] | None = None
@@ -807,6 +872,18 @@ def _pattern_met(path: Path, patterns: list[str]) -> str | None:
             return pattern
 
     return None
+
+
+@functools.lru_cache(maxsize=32)
+def _caseless_patterns(patterns: tuple[str, ...]) -> tuple[list[str], list[str], list[str]]:
+    """The patterns :func:`_reads_whatever_the_case` reads whatever the case, and each of
+    them case-folded and as NTFS folds it (1.3.9: worked out once per list)."""
+    caseless = [pattern for pattern in patterns if _reads_whatever_the_case(pattern)]
+    return (
+        caseless,
+        [pattern.casefold() for pattern in caseless],
+        [_upcase_fold(pattern) for pattern in caseless],
+    )
 
 
 @functools.lru_cache(maxsize=256)
@@ -1110,7 +1187,6 @@ def _validate_form(
         # (1.3.9) also where the path is written (made absolute, not resolved) and each
         # link's own place on the way: a link inside a denied directory that points out of
         # it resolves out of every pattern, while renaming over it or removing it changes
-        # that directory
         # that directory. Every place reads the deny patterns as the resolved path does, but
         # their short-name spellings share one budget: a chain of 40 links in a directory
         # of short names would otherwise read the path's spellings 40 times over

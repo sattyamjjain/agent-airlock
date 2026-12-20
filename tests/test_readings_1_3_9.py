@@ -616,3 +616,187 @@ class TestAnArgumentsOwnNameIsReadUnderTheWorkingDirectory:
         engine, work = setup
         answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"docs/a.md": 1}, str(work)))
         assert answer.exit_code == 0
+
+
+# ---- a door hands every other gate the value the host sends ------------------------- #
+
+_METADATA_URL = "http://169.254.169.254/x/../latest/meta-data/"
+
+
+def _gated_door(tmp_path: Path, **policy: Any) -> tuple[DecisionEngine, Path]:
+    from agent_airlock.network import EndpointPolicy
+
+    work = (tmp_path / "work").resolve()
+    work.mkdir()
+    config = AirlockConfig(
+        filesystem_policy=FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"]),
+        endpoint_policies={
+            "mcp__web__fetch": EndpointPolicy(allowed_endpoints=[], resolve_hostnames=False)
+        },
+    )
+    engine = DecisionEngine(
+        SecurityPolicy(allowed_tools=["*"], **policy), config=config, state_dir=tmp_path / "state"
+    )
+    return engine, work
+
+
+def _fetch(arguments: dict[str, Any], cwd: str) -> dict[str, Any]:
+    return {**_mcp(arguments, cwd), "tool_name": "mcp__web__fetch"}
+
+
+class TestOtherGatesReadTheValueAsSent:
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"req": {"target": _METADATA_URL}},
+            {"targets": [[_METADATA_URL]]},
+            {"source": "http://169.254.169.254/latest/meta-data/iam/security-credentials/"},
+        ],
+    )
+    def test_a_url_reaches_the_endpoint_policy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
+    ) -> None:
+        engine, work = _gated_door(tmp_path)
+        monkeypatch.chdir(work)
+        answer = decide_hook(engine, HOSTS["claude-code"], _fetch(arguments, str(work)))
+        assert answer.exit_code == 2
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"req": {"target": "http://10.0.0.5/a/../admin"}},
+            {"source": "http://169.254.169.254/latest/meta-data/"},
+        ],
+    )
+    def test_a_url_reaches_a_bound_ssrf_guard(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
+    ) -> None:
+        from agent_airlock.ssrf_egress_guard import SSRFEgressGuard
+
+        guard = SSRFEgressGuard(resolver=lambda _host: ["93.184.216.34"])
+        engine, work = _gated_door(tmp_path, guards=[guard])
+        monkeypatch.chdir(work)
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp(arguments, str(work)))
+        assert answer.exit_code == 2
+
+    def test_an_option_reaches_the_sink_guard(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.tool_arg_sink_guard import ToolArgSinkGuard
+
+        sink = ToolArgSinkGuard(option_args=frozenset({"refs"}))
+        engine, work = _gated_door(tmp_path, tool_arg_sink_guard=sink)
+        monkeypatch.chdir(work)
+        arguments = {"refs": {"b": "--output=../x"}}
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp(arguments, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_url_in_a_path_is_still_read_as_a_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / ".ssh").mkdir()
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "lnk:").symlink_to(work / ".ssh")
+        (work / "elsewhere").mkdir()
+        monkeypatch.chdir(work / "elsewhere")
+        # a scheme-led relative path: other gates read it as written, the door reads it
+        # where the host opens it
+        arguments = {"opts": {"path": "lnk:/config"}}
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp(arguments, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_web_url_with_no_path_reading_is_allowed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        monkeypatch.chdir(work)
+        arguments = {"req": {"target": "https://example.com/docs/a.txt"}}
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp(arguments, str(work)))
+        assert answer.exit_code == 0
+
+
+# ---- many patterns are asked at once, with the answer each pattern gives ------------- #
+
+
+def _as_written_reference(path: Path, patterns: list[str]) -> str | None:
+    """``_matches_deny_pattern_as_written`` pattern by pattern, as 1.3.8 read it."""
+    matched = _every_component(path, patterns)
+    if matched is not None:
+        return matched
+    folded_text = str(path).casefold()
+    upcased = folded_text.replace("\u0131", "i") if "\u0131" in folded_text else None
+    for pattern in patterns:
+        if not filesystem._reads_whatever_the_case(pattern):
+            continue
+        if _every_component(Path(folded_text), [pattern.casefold()]) is not None:
+            return pattern
+        if upcased is not None and (
+            _every_component(Path(upcased), [filesystem._upcase_fold(pattern)]) is not None
+        ):
+            return pattern
+    return None
+
+
+_MANY = 8  # filesystem._UNION_FROM: a list this long is asked at once
+_CASED_NAMES = st.sampled_from([".GIT", ".g\u0131t", "X.ENV", "Id_Rsa", ".SSH", "Hooks"])
+
+
+class TestManyPatternsAreAskedAtOnce:
+    @given(
+        st.lists(_NAMES, min_size=1, max_size=8),
+        st.lists(_PATTERNS, min_size=_MANY, max_size=24),
+        st.booleans(),
+    )
+    def test_the_answer_matches_a_comparison_of_every_pattern(
+        self, names: list[str], patterns: list[str], absolute: bool
+    ) -> None:
+        assert filesystem._UNION_FROM <= _MANY
+        path = Path(("/" if absolute else "") + "/".join(names))
+        assert filesystem._pattern_met(path, patterns) == _every_component(path, patterns)
+
+    @given(
+        st.lists(st.one_of(_NAMES, _CASED_NAMES), min_size=1, max_size=6),
+        st.lists(
+            st.one_of(_PATTERNS, st.sampled_from(["**/.git/**", "*.env", "**/.ssh/**"])),
+            min_size=_MANY,
+            max_size=24,
+        ),
+    )
+    def test_a_case_folded_reading_matches_each_pattern(
+        self, names: list[str], patterns: list[str]
+    ) -> None:
+        path = Path("/" + "/".join(names))
+        assert filesystem._matches_deny_pattern_as_written(path, patterns) == (
+            _as_written_reference(path, patterns)
+        )
+
+    def test_a_link_chain_costs_no_pattern_by_pattern_reading(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        root = (tmp_path / "r").resolve()
+        written = _chain(root, shorts=0, links=30)
+        patterns = [f"**/.cfg{index}/**" for index in range(64)] + _HOOKS
+        calls = [0]
+        real = fnmatch.fnmatch
+
+        def counted(name: str, pattern: str) -> bool:
+            calls[0] += 1
+            return real(name, pattern)
+
+        monkeypatch.setattr(filesystem.fnmatch, "fnmatch", counted)
+        policy = FilesystemPolicy(allowed_roots=[root], allow_symlinks=True, deny_patterns=patterns)
+        assert validate_path(str(written), policy).name == "f"
+        # pattern by pattern, each of the 31 places read every pattern twice or more
+        assert calls[0] < len(patterns)
+
+    def test_a_denied_place_still_names_its_pattern(self, tmp_path: Path) -> None:
+        root = (tmp_path / "r").resolve()
+        (root / ".ssh").mkdir(parents=True)
+        (root / "f").write_text("x")
+        (root / ".ssh" / "out").symlink_to(root / "f")
+        patterns = [f"**/.cfg{index}/**" for index in range(64)] + _HOOKS
+        policy = FilesystemPolicy(allowed_roots=[root], allow_symlinks=True, deny_patterns=patterns)
+        with pytest.raises(PathValidationError) as caught:
+            validate_path(str(root / ".ssh" / "out"), policy)
+        assert caught.value.details["pattern"] == "**/.ssh/**"
