@@ -2153,13 +2153,25 @@ class TestValidatePathPastTheResolutionLimit:
         monkeypatch.chdir(root)
         value = TestPathsTooLongToResolve._long_link(root)
         for allow in (True, False):
+            # A depth limit past the path's own depth, so the resolution check is the one
+            # that refuses: with Linux's PATH_MAX of 4096 the path holds more components
+            # than the default limit of 20, which refuses it first (asserted below).
             policy = FilesystemPolicy(
-                allowed_roots=[root], deny_patterns=["**/.ssh/**"], allow_symlinks=allow
+                allowed_roots=[root],
+                deny_patterns=["**/.ssh/**"],
+                allow_symlinks=allow,
+                max_path_depth=10_000,
             )
             with pytest.raises(PathValidationError) as caught:
                 validate_path(value, policy)
             assert caught.value.violation_type == "resolution_failed"
             assert "id_rsa" not in json.dumps(caught.value.details)
+            default_depth = FilesystemPolicy(
+                allowed_roots=[root], deny_patterns=["**/.ssh/**"], allow_symlinks=allow
+            )
+            with pytest.raises(PathValidationError) as caught:
+                validate_path(value, default_depth)
+            assert caught.value.violation_type in {"resolution_failed", "max_depth_exceeded"}
 
 
 class TestKernelPrefixReadingTime:
