@@ -52,7 +52,8 @@ the account runs at most 20 jobs at once across all its repositories.
   FastMCP and cryptography extras, then runs the extra-backed test files and fails
   unless their summary is passes only (a skip, xfail, error or failure fails it); ruff
   check, mypy, pytest on every core (`-n auto`, `-m "not docker and not timing"`) with the
-  coverage floor, then the `timing` tests one at a time without coverage; on 3.11 only, `generate_benchmark.py
+  coverage floor, then the `timing` tests one at a time, under coverage with no floor (their
+  ceilings widen under coverage, and CI's are those); on 3.11 only, `generate_benchmark.py
   --check` and a pytest-benchmark smoke run that asserts the suite executes (deliberately
   not a latency threshold). Why those extras: `tests/CLAUDE.md`.
 - `lint` — `ruff format --check` only.

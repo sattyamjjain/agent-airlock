@@ -180,7 +180,8 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   imports whatever the editable install points at, which may be another checkout.
 - Timing tests fail under `-n 8` or high load; re-run serially before suspecting the code.
   A test that reads a clock and asserts `<` or `<=` carries `@pytest.mark.timing`: CI's `test`
-  job runs the rest with `-n auto` and these one at a time, and
+  job runs the rest with `-n auto` and these one at a time, still under coverage (a ceiling
+  that widens under coverage is tight only for a local run), and
   `tests/test_timing_tests_marked.py` fails on one left unmarked (it reads the source).
 - A job pending for hours while the rest finished: read its `started_at` with `gh api` before
   calling it a stalled runner. #467's five-hour hang was the `_patch_lock` deadlock fixed in #536.

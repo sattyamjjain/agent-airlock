@@ -1,7 +1,8 @@
 """Every test that asserts how long something took carries ``@pytest.mark.timing``.
 
 CI's ``test`` job runs the suite on every core of the runner (``pytest -n auto``) and then the
-``timing`` tests one at a time. Under four busy workers a latency assertion fails for want of
+``timing`` tests one at a time, under coverage as before (each widens its ceiling while
+coverage runs, and CI's ceilings are the coverage ones). Under four busy workers a latency assertion fails for want of
 a core, not for a slow code path: ``test_meta_chain_under_2ms_p99`` and
 ``test_many_stream_suffixes`` did so under six local workers on 2026-12-20. A new test that
 reads a clock and asserts ``<`` or ``<=`` without the mark would run among the workers, so
@@ -174,3 +175,15 @@ class TestCIRunsThemApart:
         assert serial is not None, "ci.yml no longer runs the timing tests on their own"
         assert serial.group(1) == "timing and not docker"
         assert "-n " not in serial.group(2)
+
+    def test_they_run_under_coverage_with_no_floor(self) -> None:
+        # Each widens its ceiling while coverage runs (tests/_coverage_state.py): the tight
+        # ceilings are for a local run, and CI's are the coverage ones. Run without coverage
+        # on a CI runner, 3.15 measured 1.007 ms against 1.0 and 2.71 ms against 2.0. The
+        # floor belongs to the full run: 236 tests alone cover a fraction of the package.
+        serial = re.search(r"pytest tests/ -m \"([^\"]+)\"([^\n]*)", self._steps())
+        assert serial is not None, "ci.yml no longer runs the timing tests on their own"
+        options = serial.group(2).split()
+        assert "--cov=agent_airlock" in options
+        assert "--no-cov" not in options
+        assert "--cov-fail-under=0" in options

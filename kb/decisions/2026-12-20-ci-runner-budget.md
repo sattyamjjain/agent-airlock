@@ -20,7 +20,10 @@ He approved three changes, shipped together:
 - The `test` job runs the suite with `pytest -n auto` and then the `timing` tests one at a
   time. Four workers with coverage took 3 min 12 s locally, against 14.5 min serially. A test
   that asserts how long something took carries `@pytest.mark.timing`, and a test fails on one
-  left unmarked: two latency tests failed under six local workers that day.
+  left unmarked: two latency tests failed under six local workers that day. The timing step
+  stays under coverage, with no floor: each of those tests widens its ceiling while coverage
+  runs, and the tight ceilings are for a local run. The first CI run of this change ran them
+  without coverage and two failed on 3.15 (1.007 ms against 1.0, 2.71 ms against 2.0).
 - A newer push to the same PR, or a newer merge to `main`, cancels the CI and CodeQL run it
   replaces.
 - A PR runs the 17 `integrations` entries and the five client jobs only when it changes the
