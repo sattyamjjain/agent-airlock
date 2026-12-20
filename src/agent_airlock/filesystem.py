@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from ._log import structlog
+from .exceptions import AirlockError
 
 logger = structlog.get_logger("agent-airlock.filesystem")
 
@@ -187,6 +188,21 @@ def _without_kernel_prefixes(path: str) -> str:
 _VOLUME_BY_INODE = re.compile(r"^[/\\]+(?:\.[/\\]+)*\.vol(?:[/\\]|$)", re.IGNORECASE)
 #: What a refusal under :data:`_VOLUME_BY_INODE` gives as its pattern.
 VOLUME_BY_INODE = "/.vol/*"
+#: (1.3.8) Paths that open a file by a descriptor this process holds: ``/dev/fd/N`` and
+#: ``/dev/stdin`` (on macOS ``/dev/fd/N`` is no symlink, so nothing resolves it), and Linux's
+#: ``/proc/<pid>/fd`` and ``map_files`` entries, a thread's included. No deny pattern can read
+#: which file one names, so a path under one is refused whenever a deny pattern is set, by
+#: ``SafePath`` and :func:`validate_path`, as :data:`_VOLUME_BY_INODE` is. Read component by
+#: component, case-folded, a ``.`` component and any run of separators skipped
+#: (:func:`_names_a_descriptor`): a pattern with a repeated group around each part
+#: backtracked, its time growing with the cube of a path of ``./`` runs.
+_DESCRIPTOR_PARTS = 5
+#: A component, between runs of either separator.
+_COMPONENT = re.compile(r"[^/\\]+")
+_STANDARD_STREAMS = frozenset({"fd", "stdin", "stdout", "stderr"})
+_DESCRIPTOR_DIRECTORIES = frozenset({"fd", "map_files"})
+#: What a refusal for a path :func:`_names_a_descriptor` reads gives as its pattern.
+DESCRIPTOR_FILE = "/dev/fd/*"
 
 
 def _byte_form(text: str) -> str | None:
@@ -258,6 +274,34 @@ def _by_inode(forms: Iterable[str]) -> bool:
     )
 
 
+def _names_a_descriptor(form: str) -> bool:
+    """Whether the absolute ``form`` is ``/dev/fd``, ``/dev/stdin`` (``stdout``, ``stderr``),
+    ``/proc/<pid>/fd`` or ``/proc/<pid>/task/<tid>/fd`` (``map_files`` for ``fd``), or a
+    path under one (1.3.8). Reads at most :data:`_DESCRIPTOR_PARTS` components, each once."""
+    if form[:1] not in ("/", "\\"):
+        return False
+    parts: list[str] = []
+    for found in _COMPONENT.finditer(form):
+        part = found.group()
+        if part != ".":
+            parts.append(part.casefold())
+            if len(parts) == _DESCRIPTOR_PARTS:
+                break
+    if parts[:1] == ["dev"]:
+        return len(parts) > 1 and parts[1] in _STANDARD_STREAMS
+    if parts[:1] != ["proc"] or len(parts) < 3:
+        return False
+    if parts[2] in _DESCRIPTOR_DIRECTORIES:
+        return True
+    return parts[2] == "task" and len(parts) == 5 and parts[4] in _DESCRIPTOR_DIRECTORIES
+
+
+def _by_descriptor(forms: Iterable[str]) -> bool:
+    """Whether a form names a file by a descriptor, :data:`DESCRIPTOR_FILE` (1.3.8), as
+    written or read through :func:`_unaliased`."""
+    return any(_names_a_descriptor(each) for form in forms for each in (form, *_unaliased(form)))
+
+
 @functools.cache
 def _resolution_limit() -> int:
     """The longest absolute path, in bytes, the file system resolves (``PATH_MAX``: 1024 on
@@ -268,6 +312,16 @@ def _resolution_limit() -> int:
     except (AttributeError, OSError, ValueError):
         return 1024
     return limit if isinstance(limit, int) and limit > 0 else 1024
+
+
+def _too_long_to_resolve(written: str) -> bool:
+    """Whether ``written`` is :func:`_resolution_limit` bytes or longer (1.3.8): no ``open``
+    takes it as written (``ENAMETOOLONG``), and resolving it costs time that grows with the
+    square of its length. Text the file system cannot encode is too."""
+    try:
+        return len(os.fsencode(written)) >= _resolution_limit()
+    except UnicodeError:
+        return True
 
 
 def _resolution_incomplete(written: str, *resolutions: str) -> bool:
@@ -283,6 +337,174 @@ def _resolution_incomplete(written: str, *resolutions: str) -> bool:
         return any(len(os.fsencode(resolution)) >= limit for resolution in resolutions)
     except UnicodeError:
         return True
+
+
+def _runs_into_a_loop(resolved: str) -> bool:
+    """Whether ``resolved``, a path ``realpath`` gave, still runs into a symlink loop (1.3.8).
+
+    ``os.path.realpath`` leaves a loop unresolved without a word, and from Python 3.13
+    ``Path.resolve`` does too (3.11 and 3.12 raised ``RuntimeError``), so the file the path
+    stands for was never read; ``open`` fails on it with ``ELOOP``. Text ``stat`` cannot take
+    is read as a loop is: unread.
+    """
+    try:
+        os.stat(resolved)
+    except OSError as exc:
+        return exc.errno == errno.ELOOP or getattr(exc, "winerror", None) == _CANT_RESOLVE
+    except (ValueError, UnicodeError):
+        return True
+    return False
+
+
+#: Windows' ``ERROR_CANT_RESOLVE_FILENAME``, its answer to a symlink loop.
+_CANT_RESOLVE = 1921
+#: (1.3.8) The most symlinks :func:`_resolve_strictly` follows in one path: Linux's
+#: ``MAXSYMLINKS``. macOS stops at 32, and the walk counts a link it already resolved once,
+#: where the kernel counts each pass, so a path the walk admits may still fail to ``open``
+#: with ``ELOOP``: a refusal by the file system, never a file the check did not read.
+_MAX_LINKS = 40
+
+
+class _Unresolvable(AirlockError):
+    """Why :func:`_resolve_strictly` could not resolve a path (1.3.8). ``kind`` is
+    ``"loop"`` (a symlink loop, or more than :data:`_MAX_LINKS` links), ``"too_long"`` (a
+    component whose absolute path the file system cannot take) or ``"unreadable"`` (a
+    component or link that cannot be read, or a working directory that cannot). It holds
+    no path, so a refusal built from it quotes none."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        super().__init__(kind)
+
+
+def _resolve_strictly(path: str, followed: list[str] | None = None) -> str:
+    """``path`` resolved as the kernel opens it (1.3.8): from the root or the working
+    directory, each component ``lstat``-ed, each symlink read and followed, and ``..``
+    applied to what is resolved so far, in a loop rather than by recursion, the same on
+    every Python. A component that does not exist (``ENOENT``, ``ENOTDIR``) is kept as
+    written, as ``realpath`` keeps it: a tool may create it, and ``..`` after it then
+    leaves it again.
+
+    ``realpath`` reads every other error as a plain name and passes a loop without a word
+    (3.11 and 3.12 read the rest of the path as text, 3.13 leaves the loop in place, and
+    3.12 raises ``RecursionError`` on a long chain), so a link after the loop, past
+    ``PATH_MAX``, or that ``readlink`` cannot read went unfollowed while ``open`` followed
+    it. Here each raises :class:`_Unresolvable`: a loop or more than :data:`_MAX_LINKS`
+    links, a component whose absolute path is too long (``open`` of a relative path
+    resolves past ``PATH_MAX``), and any other ``lstat`` or ``readlink`` error (``EACCES``
+    on a mode-000 link, which macOS still follows, or under a directory without search
+    permission; ``EINVAL`` on ``/.resolve/0``). Windows keeps ``os.path.realpath``.
+
+    Each link whose target is read is added to ``followed`` when one is given: on Linux
+    ``/dev/fd`` and ``/proc/<pid>/fd/<n>`` are links whose text (``/home/u/.env (deleted)``,
+    ``pipe:[7]``) is not the file ``open`` reaches, so a caller reads them as descriptor
+    paths, as it reads the written and the resolved path.
+    """
+    if os.name == "nt":
+        return os.path.realpath(path)
+    try:
+        current = "/" if path.startswith("/") else os.getcwd()
+    except OSError as exc:
+        raise _Unresolvable("unreadable") from exc
+    rest: list[str | None] = list(reversed(path.split("/")))
+    remaining = len(rest)
+    # a link's resolution, None while it is being resolved (a loop when met again)
+    seen: dict[str, str | None] = {}
+    links = 0
+    while remaining:
+        name = rest.pop()
+        if name is None:  # the link below it is resolved: remember where it led
+            link = rest.pop()
+            if link is not None:
+                seen[link] = current
+            continue
+        remaining -= 1
+        if not name or name == ".":
+            continue
+        if name == "..":
+            current = current[: current.rindex("/")] or "/"
+            continue
+        candidate = f"/{name}" if current == "/" else f"{current}/{name}"
+        target = _link_target(candidate, name, seen)
+        if target is None:
+            current = candidate
+            continue
+        if isinstance(target, tuple):
+            current = target[0]
+            continue
+        links += 1
+        if links > _MAX_LINKS:
+            raise _Unresolvable("loop")
+        if followed is not None:
+            followed.append(candidate)
+        if target.startswith("/"):
+            current = "/"
+        seen[candidate] = None
+        rest += [candidate, None]
+        parts = list(reversed(target.split("/")))
+        rest += parts
+        remaining += len(parts)
+    return current
+
+
+def _link_target(candidate: str, name: str, seen: dict[str, str | None]) -> str | tuple[str] | None:
+    """What :func:`_resolve_strictly` reads at ``candidate``, whose last component is
+    ``name``: None for a component that is no symlink or does not exist, a 1-tuple of the
+    place a link already resolved to, or the target ``readlink`` gives;
+    :class:`_Unresolvable` for anything else. A name :func:`_no_path_reaches` says no
+    ``open`` can reach is kept as written, as 1.3.7 kept a path written past ``PATH_MAX``."""
+    try:
+        mode = os.lstat(candidate).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG and _no_path_reaches(candidate, name):
+            return None
+        raise _Unresolvable(
+            "too_long" if exc.errno == errno.ENAMETOOLONG else "unreadable"
+        ) from exc
+    except (ValueError, UnicodeError) as exc:  # a NUL, text the file system cannot encode
+        raise _Unresolvable("unreadable") from exc
+    if not stat.S_ISLNK(mode):
+        return None
+    if candidate in seen:
+        known = seen[candidate]
+        if known is None:
+            raise _Unresolvable("loop")
+        return (known,)
+    try:
+        return os.readlink(candidate)
+    except OSError as exc:
+        raise _Unresolvable("unreadable") from exc
+
+
+def _no_path_reaches(candidate: str, name: str) -> bool:
+    """Whether ``ENAMETOOLONG`` from the ``lstat`` of ``candidate`` means no ``open`` reaches
+    the file it names (1.3.8): ``candidate`` is shorter than :func:`_resolution_limit`, so
+    the kernel refused one of its names and refuses it in any path, or ``name`` alone is
+    that long, so no system call carries it. A longer ``candidate`` with a shorter name may
+    be a file ``open`` reaches from a directory below the root: APFS counts a name in
+    UTF-16 units, so 255 two-byte characters (510 bytes, past ``NAME_MAX``) name a link."""
+    limit = _resolution_limit()
+    try:
+        return len(os.fsencode(candidate)) < limit or len(os.fsencode(name)) >= limit
+    except UnicodeError as exc:
+        raise _Unresolvable("unreadable") from exc
+
+
+#: (1.3.8) What a refusal says for each :class:`_Unresolvable` kind: never the path, nor
+#: the operating system's text, which names it.
+_UNRESOLVABLE_TEXT = {
+    "loop": "symlink loop",
+    "too_long": "too long to resolve",
+    "unreadable": "a component cannot be read",
+}
+#: (1.3.8) The refusal :func:`validate_path` gives for each :class:`_Unresolvable` kind.
+_UNRESOLVABLE_MESSAGE = {
+    "loop": "Path runs into a symlink loop",
+    "too_long": "Path is too long to resolve",
+    "unreadable": "Path could not be resolved: a component cannot be read",
+}
 
 
 def _opened_name(name: str) -> str:
@@ -759,17 +981,38 @@ def _validate_form(
             "path_not_found",
         )
 
-    # Resolve to absolute path (follows symlinks)
-    # SECURITY: Use os.path.realpath for canonical resolution
-    try:
-        resolved = Path(os.path.realpath(path))
-        absolute = os.path.abspath(path)
-    except (OSError, ValueError) as e:
+    # (1.3.8) ``realpath`` rebuilds the path at each component, so its cost grows with the
+    # square of the path's length: past ``max_path_depth``'s default that grew without
+    # bound once the depth was raised. A path written PATH_MAX bytes or longer opens nothing
+    # as written, so it is refused before it resolves, whatever the depth allows.
+    if _too_long_to_resolve(str(path)):
         raise PathValidationError(
-            f"Failed to resolve path: {e}",
+            "Path is too long to resolve",
             original_path,
             "resolution_failed",
-            {"error": str(e)},
+            {"error": "too long to resolve", **form_details},
+        )
+
+    # Resolve to absolute path (follows symlinks). (1.3.8) resolved strictly
+    # (_resolve_strictly); a path it cannot resolve is still read by the checks below in
+    # realpath's text, so each of their reasons stands, and is refused last
+    unresolved: _Unresolvable | None = None
+    followed: list[str] = []  # (1.3.8) the links the walk read, for the descriptor check
+    try:
+        absolute = os.path.abspath(path)
+        try:
+            resolved = Path(_resolve_strictly(str(path), followed))
+        except _Unresolvable as exc:
+            unresolved = exc
+            resolved = Path(os.path.realpath(path))
+    except (OSError, ValueError, RecursionError) as e:
+        # (1.3.8) fixed text: the operating system's names the path
+        text = _UNRESOLVABLE_TEXT[unresolved.kind if unresolved is not None else "unreadable"]
+        raise PathValidationError(
+            f"Failed to resolve path: {text}",
+            original_path,
+            "resolution_failed",
+            {"error": text, **form_details},
         ) from e
     # (1.3.7) ``realpath`` leaves a path past PATH_MAX unresolved, so a symlink there is
     # never read, while ``open`` follows it (relative to the working directory): refused,
@@ -807,6 +1050,14 @@ def _validate_form(
                 "denied_pattern",
                 {"pattern": VOLUME_BY_INODE},
             )
+        # (1.3.8) a file named by a descriptor, written, resolved or met on the way
+        if _by_descriptor((str(resolved), str(path), *followed)):
+            raise PathValidationError(
+                "Path names a file by a descriptor, which no deny pattern can read",
+                original_path,
+                "denied_pattern",
+                {"pattern": DESCRIPTOR_FILE},
+            )
         matched_pattern = _matches_deny_pattern(resolved, policy.deny_patterns)
         if matched_pattern:
             raise PathValidationError(
@@ -827,6 +1078,26 @@ def _validate_form(
                 "max_depth": policy.max_path_depth,
                 **form_details,
             },
+        )
+
+    # (1.3.8) last, so every earlier reason stands: a symlink loop ``realpath`` left
+    # unresolved, so what the path names was never read.
+    # The written path too: past a loop ``realpath`` reads the rest by its text, so
+    # ``loop/../d/f.txt`` resolves to ``d/f.txt`` while ``open`` fails on it with ELOOP
+    if unresolved is not None:
+        text = _UNRESOLVABLE_TEXT[unresolved.kind]
+        raise PathValidationError(
+            _UNRESOLVABLE_MESSAGE[unresolved.kind],
+            original_path,
+            "resolution_failed",
+            {"error": text, **form_details},
+        )
+    if _runs_into_a_loop(str(resolved)) or _runs_into_a_loop(str(path)):
+        raise PathValidationError(
+            "Path runs into a symlink loop",
+            original_path,
+            "resolution_failed",
+            {"error": "symlink loop", **form_details},
         )
 
     return resolved

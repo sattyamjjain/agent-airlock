@@ -14,8 +14,11 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from ._log import structlog
 from ._pq import PQ_KEY_EXCHANGE_GROUPS
 from .validator import GhostArgumentError, format_validation_error
+
+logger = structlog.get_logger("agent-airlock.self_heal")
 
 
 class BlockReason(str, Enum):
@@ -1207,16 +1210,30 @@ def handle_endpoint_violation(
 
     Args:
         func_name: Name of the function that was blocked.
-        url: The URL that violated the policy.
-        hostname: The hostname that was blocked.
+        url: The URL that violated the policy; only the log reads it, masked.
+        hostname: The hostname that was blocked; only the log reads it, masked.
         reason: The reason for blocking.
         allowed_endpoints: List of allowed endpoints (for fix hints).
 
     Returns:
         AirlockResponse explaining the endpoint violation with fix hints.
     """
+    from .audit import masked_for_log
+
+    # (1.3.8) the refused value is copied into neither the error, the hints nor the
+    # metadata, all of which to_dict() hands to the model: a value read as a URL by its
+    # shape once came back whole, personal data and all, and a masked preview still kept a
+    # query token. The log keeps the masked preview, and the audit record the masked
+    # arguments.
+    logger.info(
+        "endpoint_refusal",
+        function=func_name,
+        url=masked_for_log(url),
+        hostname=masked_for_log(hostname),
+        reason=reason,
+    )
     fix_hints = [
-        f"The URL '{url}' is not permitted by the endpoint policy for this tool",
+        "This URL is not permitted by the endpoint policy for this tool",
     ]
     if allowed_endpoints:
         fix_hints.append(f"Allowed endpoints for this tool: {', '.join(allowed_endpoints)}")
@@ -1224,12 +1241,13 @@ def handle_endpoint_violation(
 
     return AirlockResponse.blocked_response(
         reason=BlockReason.ENDPOINT_BLOCKED,
-        error=f"AIRLOCK_BLOCK: Endpoint blocked for '{func_name}': {hostname}",
+        error=(
+            f"AIRLOCK_BLOCK: Endpoint blocked for '{func_name}': a URL in its arguments is "
+            "outside this tool's endpoint policy"
+        ),
         fix_hints=fix_hints,
         metadata={
             "function": func_name,
-            "url": url,
-            "hostname": hostname,
             "block_reason": reason,
             "allowed_endpoints": allowed_endpoints or [],
         },

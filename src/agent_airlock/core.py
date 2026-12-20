@@ -86,6 +86,7 @@ from ._arg_walk import (
     ArgumentName,
     ArgumentNestingError,
     ArgumentValue,
+    argument_walks,
     bind_arguments,
     injected_params,
     is_framework_object,
@@ -104,6 +105,7 @@ from ._pq import is_pq_key_exchange
 from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
 from ._sandbox_errors import SandboxUnavailableError as SandboxUnavailableError
+from ._url_host import file_url_with_host, web_url_host, whatwg_trimmed
 from .approvals import args_digest, unserializable_arguments
 from .audit import (
     AuditLogger,
@@ -146,7 +148,7 @@ from .delegation import ceiling_chain, delegation_agents
 from .effect_guard import EffectTicket, get_reversibility
 from .exceptions import AirlockError
 from .filesystem import FilesystemPolicy, PathValidationError, validate_path
-from .guards import GuardBinding, GuardCall, GuardResult
+from .guards import UNDECIDABLE_REASONS, GuardBinding, GuardCall, GuardResult
 from .honeypot import (
     create_honeypot_response,
     create_honeypot_response_async,
@@ -498,10 +500,13 @@ _NEVER_SHADOWED_POLICIES = frozenset({"DelegationCeiling"})
 #: Guard rules a shadow-mode policy still enforces: a quarantine is a person's containment
 #: decision, like the kill switch and the halt latch (0.17.0).
 _NEVER_SHADOWED_GUARD_RULES = frozenset({"quarantined"})
-#: A refusal of input a gate could not read (too deep, self-containing, an unreadable
-#: shape), by its verdict, violation type or rule: nothing judged the call, so shadow mode
-#: does not record it in place of the refusal (0.13.0 review).
-_UNDECIDABLE = frozenset({"deny_uninspectable", "uninspectable_argument"})
+#: Shadow mode's set of unreadable-input refusals lives in ``guards`` (1.3.8), which the
+#: URL adapter reads too.
+_UNDECIDABLE = UNDECIDABLE_REASONS
+
+
+#: The shell policy's rule for a URL whose host it cannot read (1.3.8).
+_SHELL_UNREADABLE_HOST = "url (unreadable host)"
 
 
 def _undecidable(refusal: AirlockResponse) -> bool:
@@ -1301,27 +1306,88 @@ def _endpoint_url(item: ArgumentValue, role: str | None = None) -> str | None:
 
     A URL object (pydantic ``AnyUrl``, ``urllib.parse`` results, ``httpx.URL``) always
     names one. A string or bytes value does when it starts with a ``scheme://`` (any
-    scheme, any case, after whitespace) or, for a value rather than a mapping key, when it
+    scheme, any case, after whitespace; since 1.3.8 also after a WHATWG parser's trimming,
+    and a web scheme with no ``//`` before a host a WHATWG client reads,
+    ``http:169.254.169.254/``) or, for a value rather than a mapping key, when it
     sits under a URL-named key. A ``url`` role makes a top-level string one whatever its
     shape; a ``free_text``, ``command`` or ``path`` role means none (``roles.py``).
     """
     value = item.value
     if role in ("free_text", "command", "path"):
         return None  # 0.14.0: the tool declares it is not a URL
+    if isinstance(value, str):
+        # (1.3.8) a str subclass is read as its text: its own strip() is never called
+        value = str.__str__(value)
     if role == "url" and item.depth == 0 and not item.is_key and isinstance(value, str):
         return value.strip()
     url = url_text(value)
     if url is not None:
-        return url
+        return str.__str__(url)
     if isinstance(value, (bytes, bytearray)):
         value = bytes(value).decode("utf-8", "replace")
     if not isinstance(value, str):
         return None
     if _URL_SCHEME_PREFIX.match(value) is not None:
         return value.strip()
+    if (
+        _URL_SCHEME_PREFIX.match(whatwg_trimmed(value)) is not None
+        or web_url_host(value)
+        or file_url_with_host(value)
+    ):
+        # (1.3.8) a URL once a WHATWG parser trims it, a web scheme with no `//` before a
+        # host such a client reads (`http:169.254.169.254/`), or a `file:` URL with two of
+        # `/` and `\\` before its host (`file:\\\\10.0.0.5\\c$`), as SSRFEgressGuard reads
+        # them; validate_endpoint refuses each. Text whose "host" holds whitespace
+        # (`https:payroll note ...`) is no URL.
+        return value.strip()
     if not item.is_key and item.key.lower() in URL_PARAM_NAMES:
         return value.strip()
     return None
+
+
+#: (1.3.8) What a walk path may add to its argument and still be shown: list positions.
+_POSITIONS = re.compile(r"(?:\[[0-9]+\])*")
+
+
+def _positions_only(path: str, argument: str) -> bool:
+    """Whether ``path`` is ``argument`` followed only by list positions (1.3.8)."""
+    return path.startswith(argument) and _POSITIONS.fullmatch(path[len(argument) :]) is not None
+
+
+def _endpoint_unreadable(
+    func_name: str, path: str, reason: str, hint: str, allowed: list[str] | None
+) -> AirlockResponse:
+    """Step 5's refusal of an argument it cannot read whole (too deep, holding itself, or,
+    since 1.3.8, raising when read): the argument's path and the kind of problem, never a
+    value."""
+    logger.warning(
+        "endpoint_policy_violation",
+        function=func_name,
+        argument=masked_for_log(path),
+        reason="uninspectable_argument",
+    )
+    # Until 0.10.26 this went through ``handle_endpoint_violation`` with the hostname
+    # "unknown", so the model read "Endpoint blocked: unknown" and a hint about a URL that
+    # was never found. Say what the other value gates say.
+    return AirlockResponse.blocked_response(
+        reason=BlockReason.ENDPOINT_BLOCKED,
+        error=(
+            f"AIRLOCK_BLOCK: Endpoint policy for '{func_name}' could not check "
+            f"argument {path!r}: {reason}"
+        ),
+        fix_hints=[
+            f"Argument {path!r} {hint}, so the URLs in it cannot be read",
+            "Pass URLs as strings, or in containers nested no deeper than "
+            f"{MAX_DEPTH} levels with no self-references",
+            *([f"Allowed endpoints for this tool: {', '.join(allowed)}"] if allowed else []),
+        ],
+        metadata={
+            "function": func_name,
+            "argument": path,
+            "block_reason": f"uninspectable_argument: {reason}",
+            "allowed_endpoints": list(allowed) if allowed else [],
+        },
+    )
 
 
 def _extract_token_usage(result: Any) -> TokenUsage | None:
@@ -5588,12 +5654,17 @@ class Airlock:
             decision.detail,
             {"violation_type": violation.value, "rule": decision.rule},
         )
-        return handle_policy_violation(
+        response = handle_policy_violation(
             func_name,
             policy_name="ShellCommandPolicy",
             reason=f"{decision.detail} (argument '{decision.argument}')",
             violation_type=violation.value,
         )
+        if decision.rule == _SHELL_UNREADABLE_HOST:
+            # (1.3.8) a URL whose host the shell reading cannot read is unreadable input,
+            # which shadow mode never waives (`_UNDECIDABLE`); the rule id is the operator's
+            response.rule_id = "shell_command:unreadable_host"
+        return response
 
     def _check_pq_key_exchange(
         self,
@@ -6555,68 +6626,52 @@ class Airlock:
         from .network import _printable, validate_endpoint
 
         allowed = policy.allowed_endpoints or None
+        argument = "arguments"
         try:
-            for item in iter_argument_values(arguments):
-                url = _endpoint_url(item, role_for(item, roles))
-                if url is None:
-                    continue
-                try:
-                    validate_endpoint(url, policy)
-                except _NetworkBlockedError as e:
-                    reason = e.details.get("reason", "unknown")
-                    # A lone surrogate (a JSON "\ud800") is written as its escape: the raw
-                    # URL made this log line raise out of the call (1.2.0).
-                    shown = _printable(url)
-                    logger.warning(
-                        "endpoint_policy_violation",
-                        function=func_name,
-                        argument=masked_for_log(item.path),
-                        url=masked_for_log(shown),
-                        reason=reason,
-                    )
-                    response = handle_endpoint_violation(
-                        func_name,
-                        url=shown,
-                        hostname=_printable(str(e.details.get("hostname", "unknown"))),
-                        reason=reason,
-                        allowed_endpoints=allowed,
-                    )
-                    response.rule_id = str(e.details.get("pattern") or reason)
-                    return response
+            for walk in argument_walks(arguments):
+                argument, leaves = walk  # the except clauses below name it
+                for item in leaves:
+                    url = _endpoint_url(item, role_for(item, roles))
+                    if url is None:
+                        continue
+                    try:
+                        validate_endpoint(url, policy)
+                    except _NetworkBlockedError as e:
+                        reason = e.details.get("reason", "unknown")
+                        # A lone surrogate (a JSON "\ud800") is written as its escape: the raw
+                        # URL made this log line raise out of the call (1.2.0).
+                        shown = _printable(url)
+                        logger.warning(
+                            "endpoint_policy_violation",
+                            function=func_name,
+                            argument=masked_for_log(item.path),
+                            url=masked_for_log(shown),
+                            reason=reason,
+                        )
+                        response = handle_endpoint_violation(
+                            func_name,
+                            url=shown,
+                            hostname=_printable(str(e.details.get("hostname", "unknown"))),
+                            reason=reason,
+                            allowed_endpoints=allowed,
+                        )
+                        response.rule_id = str(e.details.get("pattern") or reason)
+                        return response
         except ArgumentNestingError as e:
-            logger.warning(
-                "endpoint_policy_violation",
-                function=func_name,
-                argument=masked_for_log(e.path),
-                reason="uninspectable_argument",
-            )
-            # Until 0.10.26 this went through ``handle_endpoint_violation`` with the
-            # hostname "unknown", so the model read "Endpoint blocked: unknown" and a hint
-            # about a URL that was never found. Say what the other value gates say.
-            return AirlockResponse.blocked_response(
-                reason=BlockReason.ENDPOINT_BLOCKED,
-                error=(
-                    f"AIRLOCK_BLOCK: Endpoint policy for '{func_name}' could not check "
-                    f"argument {e.path!r}: {e.reason}"
-                ),
-                fix_hints=[
-                    f"Argument {e.path!r} is nested too deeply or contains itself, so the "
-                    "URLs in it cannot be read",
-                    "Pass URLs as strings, or in containers nested no deeper than "
-                    f"{MAX_DEPTH} levels with no self-references",
-                    *(
-                        [f"Allowed endpoints for this tool: {', '.join(allowed)}"]
-                        if allowed
-                        else []
-                    ),
-                ],
-                metadata={
-                    "function": func_name,
-                    "argument": e.path,
-                    "block_reason": f"uninspectable_argument: {e.reason}",
-                    "allowed_endpoints": list(allowed) if allowed else [],
-                },
-            )
+            # (1.3.8) the path inside the argument only through list positions (`urls[1]`):
+            # a mapping key or a field there is text the model may have written, and could
+            # hold a token, so such a path is named by its top-level argument
+            hint = "is nested too deeply or contains itself"
+            shown = e.path if _positions_only(e.path, argument) else argument
+            return _endpoint_unreadable(func_name, shown, e.reason, hint, allowed)
+        except Exception as exc:  # noqa: BLE001 - a value that raises when read is refused
+            # (1.3.8) a URL object whose __str__ raises, or a value whose own code raises
+            # while it is walked, raised out of the call: it is refused as unreadable.
+            # (1.3.8) named by the argument being read: the last leaf's path, which this
+            # named until then, could be another argument's and hold a mapping key
+            reason = f"{type(exc).__name__} while reading it"
+            hint = "raised an error when it was read"
+            return _endpoint_unreadable(func_name, argument, reason, hint, allowed)
         return None
 
     def _check_model_tier_budget(

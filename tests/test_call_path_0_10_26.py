@@ -291,4 +291,5 @@ class TestEndpointGateUninspectableWording:
         assert fetch(urls=["https://api.example.com/x"]) == 1
         refused = fetch(urls=["https://evil.example/x"])
         assert refused["block_reason"] == "endpoint_blocked"
-        assert "evil.example" in refused["error"]
+        # (1.3.8) the refusal names no part of the refused value
+        assert "evil.example" not in refused["error"]

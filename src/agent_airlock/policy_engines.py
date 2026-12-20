@@ -12,7 +12,14 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
   door that knows the agent's directory anchors it first;
 - ``hosts``: the lower-cased host of every http(s) URL anywhere in the arguments (URL
   objects too), read as every common parser reads it (``_url_host``), so a policy compares
-  hosts, not URL strings;
+  hosts, not URL strings. Since 1.3.8 a host clients read as another name than it is
+  written is refused, not passed on: a percent-escape (``l%6fcalhost``), a fullwidth,
+  ideographic or ignorable character (``ｌｏｃａｌｈｏｓｔ``, ``127.0.0.1。``), a non-ASCII
+  (IDN) name, an IPv4 address in any form but dotted decimal (``2130706433``, ``127.1``,
+  ``0x7f000001``), an IPv6 address in any form but Python's compressed one, or one that
+  carries an IPv4 address (``::ffff:7f00:1``): a deny-list policy compared the written
+  text and missed the host the client connects to, and folding it could widen an
+  allow-list policy;
 - ``schemes``: the scheme of every URL-shaped value (``file``, ``gopher``, ``https``), so a
   policy can refuse what is not web;
 - ``tool``, ``agent_id``, ``session_id``, ``roles`` (argument name to role), and
@@ -37,6 +44,7 @@ engine refuses the call: a policy that cannot decide never allows.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -47,7 +55,16 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ._arg_walk import iter_argument_values, path_text, url_text
-from ._url_host import UnreadableURL, http_host, scheme_of
+from ._url_host import (
+    UnreadableURL,
+    host_spellings,
+    http_host,
+    scheme_of,
+    unreadable_spellings,
+    web_url_host,
+    whatwg_ipv4,
+    whatwg_trimmed,
+)
 from .guards import GuardCall, GuardResult
 
 __all__ = [
@@ -74,6 +91,45 @@ def _plain(value: Any, depth: int = 0) -> Any:
     return str(value)
 
 
+#: The schemes whose hosts are facts: http(s), and (1.3.8) ``ws`` and ``wss``, whose hosts
+#: a policy deciding on ``hosts`` never saw.
+_HOST_SCHEMES = ("http", "https", "ws", "wss")
+
+
+def _fact_host(url: str) -> str | None:
+    """The host of ``url`` as a fact (see the module docstring), or None when ``url`` is
+    not a URL of :data:`_HOST_SCHEMES`.
+
+    Raises:
+        UnreadableURL: The host cannot be read, or (1.3.8) clients read it as another name
+            than it is written.
+    """
+    host = http_host(url, schemes=_HOST_SCHEMES)
+    if host is None:
+        return None
+    if host.startswith("[") or ":" in host:
+        address = host.strip("[]")
+        try:
+            parsed = ipaddress.IPv6Address(address)
+        except ValueError as exc:
+            raise UnreadableURL("an IPv6 host that is no address") from exc
+        if str(parsed) != address or any(
+            embedded is not None
+            for embedded in (parsed.ipv4_mapped, parsed.sixtofour, parsed.teredo)
+        ):
+            raise UnreadableURL("an IPv6 address not written in its one form")
+        return host
+    spellings = host_spellings(host)
+    if unreadable_spellings(spellings):
+        raise UnreadableURL("a host no client can read")
+    if spellings != {host}:
+        raise UnreadableURL("a host clients read as another name than it is written")
+    number = whatwg_ipv4(host)
+    if number is not None and str(ipaddress.IPv4Address(number)) != host:
+        raise UnreadableURL("an IPv4 address not written in dotted decimal")
+    return host
+
+
 def checked_facts(call: GuardCall) -> dict[str, Any]:
     """What a policy decides on: the call's tool, caller and arguments, with paths resolved
     and URL hosts parsed (see the module docstring).
@@ -90,15 +146,35 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
     for leaf in iter_argument_values(call.arguments):
         value = leaf.value
         role = roles.get(leaf.argument)
-        url = url_text(value) if not isinstance(value, str) else value
+        url = url_text(value) if not isinstance(value, str) else str.__str__(value)
+        if url is None and isinstance(value, bytes | bytearray):
+            # (1.3.8) a URL in bytes (a memoryview is walked as its bytes) is a URL fact too:
+            # EgressVolumeGuard read it, and hosts and schemes came back empty
+            # (1.3.8) an undecodable byte is kept as a lone surrogate, which no host reads:
+            # "replace" made `127.0.0.1\xff` the host `127.0.0.1\ufffd`
+            url = bytes(value).decode("utf-8", "surrogateescape")
         if isinstance(url, str) and url:
             scheme = scheme_of(url) if "://" in url or url_text(value) is not None else None
             if scheme is not None:
                 schemes.append(scheme)
-                host = http_host(url)
+                host = _fact_host(url)
                 if host is not None:
                     hosts.append(host)
                 continue
+            # (1.3.8) a URL a WHATWG client reads that the reading above does not: one
+            # after a leading control character or space (`\x01http://...`), or a web scheme
+            # with no `//` (`http:169.254.169.254/`, `ws:127.0.0.1/`). Its scheme is a fact,
+            # and an http(s) or ws(s) one's host too, or the URL is unreadable (http_host
+            # raises for one with no `//`), so `hosts` is never silently empty. It is still read as a
+            # path below, as it was.
+            trimmed = whatwg_trimmed(url)
+            if "://" in trimmed or web_url_host(url) is not None:
+                scheme = scheme_of(trimmed)
+                if scheme is not None:
+                    schemes.append(scheme)
+                    host = _fact_host(trimmed)
+                    if host is not None:
+                        hosts.append(host)
         path = value if isinstance(value, str) else path_text(value)
         if not path:
             continue
