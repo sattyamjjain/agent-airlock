@@ -53,6 +53,20 @@ characters. The model never reads it. Keep argument values out of it, since the 
 stores it as given. The quarantine guard uses it to record which entry refused the call,
 with the operator's reason and name.
 
+An allow can carry `pins` (since 1.4.0): host names and the addresses the guard checked for
+each, given as pairs or a mapping. A host is a bare name or IP address and each address an
+IP literal; anything else raises `TypeError`, which step 2.78 refuses as the guard's error.
+While the tool runs, its lookups of a pinned name return only those addresses
+(`socket.getaddrinfo`, `gethostbyname` and `gethostbyname_ex`, asyncio's
+`loop.getaddrinfo`, and a socket connected or sent to by name, in every spelling the name
+folds to), so DNS cannot answer differently between the check and the connect. An empty
+list pins a name to nothing. `SSRFEgressGuard` sets them for each URL it admitted. A name
+one guard lists twice keeps every address it gave; when two guards pin one name, or a
+guarded tool runs inside another, only the addresses both checked are kept, and a name left
+with none fails its lookup. A shadow binding, or a policy in shadow mode, pins nothing. The
+pin reaches only a tool `@Airlock` runs: a door or an engine adapter answers before the host
+calls the tool, and the host resolves the name itself.
+
 ## Bindings
 
 `GuardBinding(guard, id=..., tools=..., mode=...)` attaches a guard:

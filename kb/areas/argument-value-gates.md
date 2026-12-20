@@ -329,8 +329,18 @@ out: they reach internal addresses as routine work.
   it set, and an auditor should see the configured value.
 - An allowed decision lists `checked_ips`. The caller must connect to one of them, or wrap
   the fetch in `pinned_dns.pinned_resolution(decision)`. Resolving again after an allow
-  reopens DNS rebinding.
-- `pinned_resolution` covers `socket.getaddrinfo` and asyncio's `loop.getaddrinfo`. It sits
+  reopens DNS rebinding. When the guard is bound to a policy (`SecurityPolicy.guards`),
+  `@Airlock` does this itself: `check()`'s allow carries `pins`, an enforcing binding's
+  `GuardResult.pins` reach `context._dns_pins`, and the tool runs inside them
+  (`core._execution_scope`, deferred results through `_call_scope`). A name one guard lists
+  twice keeps every address it gave (`_merge_pins` unions within one result); two guards,
+  or a guarded tool inside another, keep only the addresses both checked; none left fails
+  the lookup. An allow that checked no address pins its host to nothing. A lookup meets a
+  pin when any of its folded spellings does (`_keys`), so a UTS #46 client's `xn--` name is
+  held. A shadow binding or a shadow-mode policy pins nothing, since shadow only records.
+  Doors and engine adapters decide without running the tool, so they pin nothing
+  ([why](../decisions/2026-12-20-airlock-pins-ssrf-addresses.md)).
+- `pinned_resolution` and `pinned_hosts` cover `socket.getaddrinfo` and asyncio's `loop.getaddrinfo`, for every spelling `_url_host.host_spellings` gives the host; a host pinned to no address fails its lookup (`ips is None` means "not pinned"). They sit
   beneath an open airgap's interceptors, so closing the airgap keeps the pin (a pin opened
   inside an airgap used to be lost for good). A client with its own DNS stack (`aiodns`, a
   proxy) is not covered: hand it `checked_ips`.

@@ -197,8 +197,8 @@ that airlock blocks (row 6 above).
 - A ledger approval binds to the tool and argument digest, not an agent
   ([guide](docs/guide/bound-approvals.md#what-this-does-not-do)).
 - The startup-hook check reports hooks that already ran; it cannot stop them.
-- `SSRFEgressGuard` admits only http(s) and ws(s) by default and checks addresses once:
-  connect to its `checked_ips`, or a re-resolving client can be rebound ([details](docs/getting-started/configuration.md#ssrfegressguard-schemes-and-the-addresses-it-checked)).
+- `SSRFEgressGuard` admits only http(s) and ws(s) by default. Under `@Airlock` it pins DNS;
+  the doors and a client with its own resolver are not pinned ([details](docs/getting-started/configuration.md#ssrfegressguard-schemes-and-the-addresses-it-checked)).
 - No benchmark row uses an adaptive attacker ([`BENCHMARK.md`](BENCHMARK.md)).
 
 Known gaps: [`ROADMAP.md`](ROADMAP.md).

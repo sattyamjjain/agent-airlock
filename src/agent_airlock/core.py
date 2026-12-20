@@ -161,6 +161,7 @@ from .lease_scope import LeaseRefusal, check_lease_scopes, lease_scopes
 from .nested_runs import RunBudgetExhausted
 from .network import NetworkBlockedError, network_airgap
 from .oversight import _ApproverOutcome, _await_with_deadline, _call_with_deadline
+from .pinned_dns import _merge_pins, _pinned_keys
 from .policy import (
     AgentIdentity,
     PolicyEscalation,
@@ -1744,15 +1745,34 @@ def _call_scope(
     """
     token = set_current_context(context) if context is not None else None
     try:
-        with reentered_known_secrets(secrets):
-            if config.network_policy is not None:
-                with network_airgap(config.network_policy):
-                    yield
-            else:
-                yield
+        with reentered_known_secrets(secrets), _execution_scope(config, context):
+            yield
     finally:
         if token is not None:
             reset_context(token)
+
+
+def _dns_pins(context: AirlockContext[Any] | None) -> contextlib.AbstractContextManager[None]:
+    """The DNS pins the call's guards set (``GuardResult.pins``, 1.4.0), held while the
+    tool runs: its lookups of a pinned name return only the addresses a guard checked."""
+    pins = getattr(context, "_dns_pins", None) if context is not None else None
+    if not pins:
+        return contextlib.nullcontext()
+    # Imported with the module: a guarded stream closed at interpreter exit reaches here
+    # when imports may already fail.
+    return _pinned_keys(pins)
+
+
+@contextlib.contextmanager
+def _execution_scope(config: AirlockConfig, context: AirlockContext[Any] | None) -> Iterator[None]:
+    """Where the tool's body runs: inside its guards' DNS pins (1.4.0) and, whenever
+    ``network_policy`` is set, the network airgap, which checks the pinned answers."""
+    with _dns_pins(context):
+        if config.network_policy is not None:
+            with network_airgap(config.network_policy):
+                yield
+        else:
+            yield
 
 
 #: Told about an exception a deferred result raised while producing a value, before it
@@ -3834,20 +3854,9 @@ class Airlock:
                     # (a ContextVar), so it holds across awaits without touching the
                     # host's other coroutines. Any NetworkPolicy is applied: until 0.10.28
                     # only one with allow_egress=False was, so allowlists were ignored.
-                    if self.config.network_policy is not None:
-                        with network_airgap(self.config.network_policy):
-                            if self.sandbox:
-                                # V0.10.6: validate in the parent before dispatching. On failure the
-                                # ValidationError propagates to the shared `except Exception` below,
-                                # which routes to _handle_error and returns the same AirlockResponse,
-                                # BlockReason and fix_hints the non-sandbox path returns.
-                                v_args, v_kwargs = validate_sandbox_args(call_args, cleaned_kwargs)
-                                result = await self._execute_in_sandbox_async(
-                                    func, *v_args, **v_kwargs
-                                )
-                            else:
-                                result = await validated_func(*call_args, **cleaned_kwargs)  # type: ignore[misc]
-                    else:
+                    # Since 1.4.0 the call's guards' DNS pins are held beneath it
+                    # (_execution_scope); a pin is per task too.
+                    with _execution_scope(self.config, context):
                         if self.sandbox:
                             # V0.10.6: validate in the parent before dispatching. On failure the
                             # ValidationError propagates to the shared `except Exception` below,
@@ -4062,19 +4071,9 @@ class Airlock:
                 try:
                     # V0.3.0: Apply network airgap if configured. Any NetworkPolicy is
                     # applied: until 0.10.28 only one with allow_egress=False was, so
-                    # allowlists were ignored.
-                    if self.config.network_policy is not None:
-                        with network_airgap(self.config.network_policy):
-                            if self.sandbox:
-                                # V0.10.6: validate in the parent before dispatching. On failure the
-                                # ValidationError propagates to the shared `except Exception` below,
-                                # which routes to _handle_error and returns the same AirlockResponse,
-                                # BlockReason and fix_hints the non-sandbox path returns.
-                                v_args, v_kwargs = validate_sandbox_args(call_args, cleaned_kwargs)
-                                result = self._execute_in_sandbox(func, *v_args, **v_kwargs)
-                            else:
-                                result = validated_func(*call_args, **cleaned_kwargs)
-                    else:
+                    # allowlists were ignored. Since 1.4.0 the call's guards' DNS pins are
+                    # held beneath it (_execution_scope).
+                    with _execution_scope(self.config, context):
                         if self.sandbox:
                             # V0.10.6: validate in the parent before dispatching. On failure the
                             # ValidationError propagates to the shared `except Exception` below,
@@ -6484,6 +6483,13 @@ class Airlock:
                 )
                 return _guard_indeterminate(func_name, binding)
             if result.allowed:
+                if result.pins and not binding.shadowed and not policy_shadow:
+                    # (1.4.0) the addresses an enforcing guard checked: the tool's lookups
+                    # of those names return only them while it runs (_execution_scope). A
+                    # name one guard pinned twice keeps every address it checked; a name two
+                    # guards pinned keeps what both checked. A shadow binding or policy only
+                    # records, so it changes no lookup.
+                    context._dns_pins = _merge_pins(context._dns_pins, result.pins)
                 if result.note:
                     # An admitting guard's notes (an unknown status it was told to allow)
                     # reach the audit record too (0.19.0); a later refusal replaces them.
