@@ -591,6 +591,10 @@ def red_team(
         config: The ``AirlockConfig`` the gates run under.
         state_dir: Where the engine keeps its audit log and pins; a fresh temporary
             directory by default, so the attacks never mix with a real audit log.
+
+    Raises:
+        DoorPolicyError: ``policy`` sets what the door engine cannot apply
+            (``data_flow_policy``), so the attacks would be scored without it.
     """
     from .doors.engine import DecisionEngine
     from .policy import SecurityPolicy

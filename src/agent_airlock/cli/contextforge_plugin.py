@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     from ..doors.contextforge import contextforge_server
-    from ..doors.engine import DecisionEngine
+    from ..doors.engine import DecisionEngine, DoorPolicyError
     from ..doors.wire import logs_to_stderr
     from ..policy_file import PolicyFile, PolicyFileError
 
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
             defer_to_host=False,
         )
         server = contextforge_server(engine, plugin_name=args.name)
-    except (PolicyFileError, ImportError) as exc:
+    except (PolicyFileError, DoorPolicyError, ImportError) as exc:
         return fail(str(exc))
     server.run()
     return 0

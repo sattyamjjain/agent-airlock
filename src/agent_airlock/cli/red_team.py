@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
 
     from .. import __version__
+    from ..doors.engine import DoorPolicyError
     from ..doors.wire import logs_to_stderr
     from ..policy_file import PolicyFileError, load_policy_file
     from ..red_team import red_team, to_sarif, to_text
@@ -63,7 +64,10 @@ def main(argv: list[str] | None = None) -> int:
         except PolicyFileError as exc:
             return _fail(str(exc))
         policy, config = loaded.policy, loaded.config
-    report = red_team(loaded_tools.tools, policy=policy, config=config)
+    try:
+        report = red_team(loaded_tools.tools, policy=policy, config=config)
+    except DoorPolicyError as exc:  # the attacks run through the door engine
+        return _fail(str(exc))
     report.warnings[:0] = loaded_tools.warnings
     if not args.policy:
         report.warnings.append("no policy: only Airlock's defaults were attacked")

@@ -393,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the server under the proxy. Returns the server's exit status, or 2."""
     args = _parser().parse_args(argv)
 
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, DoorPolicyError, default_state_dir
     from ..doors.stdio_proxy import PinFile, StdioProxy, pump, server_key
     from ..doors.wire import logs_to_stderr
     from ..mcp_spec.stdio_guard import StdioInjectionError
@@ -430,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except StdioInjectionError as exc:
         return fail(f"the server command is refused ({exc.rule}): {exc}")
-    except (PolicyFileError, ValueError, OSError) as exc:
+    except (PolicyFileError, DoorPolicyError, ValueError, OSError) as exc:
         return fail(str(exc))
 
     try:

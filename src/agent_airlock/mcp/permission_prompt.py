@@ -300,8 +300,14 @@ def permission_prompt_server(
         engine: The door engine to decide with (implies ``screen_input``).
 
     Raises:
+        DoorPolicyError: ``policy`` sets what no door applies (``data_flow_policy``): the
+            server decides through the door engine or by tool name, and neither reads the
+            ``@source`` / ``@sink`` tags it needs.
         ImportError: FastMCP is not installed (``pip install "agent-airlock[mcp]"``).
     """
+    from ..doors.engine import _refuse_unapplied
+
+    _refuse_unapplied(policy)
     try:
         from fastmcp import FastMCP
     except ImportError as exc:

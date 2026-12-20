@@ -8,7 +8,9 @@ Augment, Devin, and through Airlock's plugins Amp, OpenCode and Kilo Code (0.18.
 ``airlock-hook`` script does); otherwise it decides in this process under ``--policy`` or
 ``$AIRLOCK_POLICY_FILE``. One process per call cannot keep counts across calls, so a
 policy with rate limits, sequence or run guards, budgets or the effect guard is refused
-in-process unless ``--stateless-ok``. Any failure is the host's refusal, never an allow,
+in-process unless ``--stateless-ok``, and one that sets what no door applies
+(``data_flow_policy``) is refused whatever the flags say, here and under ``airlock serve``.
+Any failure is the host's refusal, never an allow,
 and logs go to ``<state dir>/hook.log``, never to the streams the host reads. Either way
 ``--timeout`` bounds the whole decision, the exchange with ``airlock serve`` included
 (0.18.0), so a slow or trickling answer is refused before the host's own hook timeout.
@@ -151,7 +153,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
-    from ..doors.engine import DecisionEngine, default_state_dir
+    from ..doors.engine import DecisionEngine, DoorPolicyError, default_state_dir
     from ..doors.hosts import HOSTS, decide_hook
     from ..doors.wire import DoorInputError, logs_to_file, read_json, stateful_features
     from ..policy_file import PolicyFileError, load_policy_file
@@ -180,9 +182,15 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
         document = read_json(raw)
     except DoorInputError:
         return refuse("Airlock could not read this hook payload")
-    engine = DecisionEngine(
-        loaded.policy, config=loaded.config, agent_id=args.agent_id or args.host, state_dir=state
-    )
+    try:
+        engine = DecisionEngine(
+            loaded.policy,
+            config=loaded.config,
+            agent_id=args.agent_id or args.host,
+            state_dir=state,
+        )
+    except DoorPolicyError as exc:
+        return refuse(f"Airlock's policy sets {', '.join(exc.settings)}, which no door applies")
     answer = decide_hook(engine, adapter, document, cwd=args.cwd)
     return answer.exit_code, answer.stdout, answer.stderr
 

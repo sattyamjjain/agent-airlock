@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from ..doors.engine import DecisionEngine
+    from ..doors.engine import DecisionEngine, DoorPolicyError
     from ..doors.ext_mcp import ExtMcpPolicy, serve_ext_mcp
     from ..doors.wire import logs_to_stderr
     from ..policy_file import PolicyFile, PolicyFileError
@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             defer_to_host=False,
         )
         server, port = serve_ext_mcp(ExtMcpPolicy(engine), args.listen)
-    except (PolicyFileError, ImportError, RuntimeError) as exc:
+    except (PolicyFileError, DoorPolicyError, ImportError, RuntimeError) as exc:
         return fail(str(exc))
     where = (
         args.listen

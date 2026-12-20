@@ -396,7 +396,10 @@ def read_json(raw: bytes | str, *, numbers: NumberReading = "exact") -> Any:
 def stateful_features(policy: SecurityPolicy) -> list[str]:
     """The settings of ``policy`` that count across calls, which a door that runs once per
     call (``airlock check``, an in-process hook) would reset every time and so never apply.
-    A long-lived door keeps them per principal and session (``runs.py``)."""
+    A long-lived door keeps them per principal and session (``runs.py``).
+
+    ``data_flow_policy`` is not among them: no door applies it, ``airlock serve`` included,
+    so every door refuses it (``engine.NOT_APPLIED_IN_A_DOOR``)."""
     found = []
     if policy.rate_limits:
         found.append("rate_limits")
@@ -406,7 +409,6 @@ def stateful_features(policy: SecurityPolicy) -> list[str]:
         "run_guard",
         "amplification_budget",
         "effect_guard",
-        "data_flow_policy",
     ):
         if getattr(policy, name) is not None:
             found.append(name)

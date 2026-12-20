@@ -163,3 +163,20 @@ class TestTheConfigLoader:
         os.chmod(policy, 0o600)
         monkeypatch.setenv("AIRLOCK_STATE_DIR", str(tmp_path / "state"))
         self._load(tmp_path, airlock_policy_file=str(policy))
+
+    def test_a_policy_no_door_applies_stops_startup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A ``data_flow_policy`` the guardrail would never apply stops the proxy, rather
+        than starting it with the guardrail and the gate silently off."""
+        from agent_airlock.doors import DoorPolicyError
+
+        policy = tmp_path / "policy.toml"
+        policy.write_text(
+            'schema_version = 1\nallowed_tools = ["lookup"]\n[data_flow_policy]\n'
+            'on_sink_after_source = "deny"\n'
+        )
+        os.chmod(policy, 0o600)
+        monkeypatch.setenv("AIRLOCK_STATE_DIR", str(tmp_path / "state"))
+        with pytest.raises(DoorPolicyError, match="data_flow_policy"):
+            self._load(tmp_path, airlock_policy_file=str(policy))

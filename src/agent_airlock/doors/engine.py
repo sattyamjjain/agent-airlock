@@ -8,12 +8,17 @@ for a Python tool, and
 - a refusal (pre-execution, validation, anything ``_log_blocked`` logs) is ``deny``, with
   the model-facing ``reason`` and ``fix_hints`` and the operator's ``rule_id`` and layer;
 - a call that reaches the body is ``allow``, or ``ask`` when the policy escalated it (an
-  escalated tool, a shell ask rule, a data-flow or irreversible-action approval) and names
+  escalated tool, a shell ask rule, an irreversible-action approval) and names
   no approver of its own: the engine's approver grants it provisionally, so
   every later gate still runs, and the host asks the person (an ``ask`` is never returned
   for a call a later gate would refuse);
 - the arguments the body received, when they differ from the call's (a secret masked, a
   path rebound to where the check looked), come back as ``updated_arguments``.
+
+A policy that sets what no door can apply (:data:`NOT_APPLIED_IN_A_DOOR`: the
+source-to-sink gate, which reads ``@source`` / ``@sink`` tags a proxy never carries) is
+refused, never run without it: the engine raises :class:`DoorPolicyError` when it is built
+with one, and refuses every call while a resolver returns one (a reloaded policy file).
 
 The caller's identity comes from the engine's configuration or the serve token's
 principal, never from the request. An in-process adapter (``integrations._engine_hooks``)
@@ -52,6 +57,7 @@ from .._tool_tags import tags_key
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
 from ..context import AirlockContext, get_current_context
 from ..core import _REFUSAL_OBSERVER, Airlock, ambient_run, inherit_identity_from, join_run
+from ..exceptions import AirlockError
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import SecurityPolicy
 from ..roles import ROLES_ATTRIBUTE, merge_roles
@@ -61,7 +67,7 @@ from .runs import RunStore
 from .schema import CheckRequest, Verdict
 from .wire import ArgumentProblem, argument_problem
 
-__all__ = ["DecisionEngine", "default_state_dir"]
+__all__ = ["NOT_APPLIED_IN_A_DOOR", "DecisionEngine", "DoorPolicyError", "default_state_dir"]
 
 logger = structlog.get_logger("agent-airlock.doors.engine")
 
@@ -81,6 +87,42 @@ _POLICY_USED: ContextVar[list[SecurityPolicy] | None] = ContextVar(
 )
 
 PolicySource = SecurityPolicy | Callable[..., SecurityPolicy | None]
+
+#: The ``SecurityPolicy`` settings no door applies, each with why and what to do instead.
+#: A door checks a call through a proxy built from the tool's JSON Schema, so a gate keyed
+#: to the tool's own Python function never fires there. A policy that sets one is refused
+#: (:class:`DoorPolicyError`) rather than run without it.
+NOT_APPLIED_IN_A_DOOR: dict[str, str] = {
+    "data_flow_policy": (
+        "the source-to-sink gate reads the @source / @sink tags on the tool's own Python "
+        "function, and a door's proxy carries none, so the gate would never run; leave it "
+        "out of a policy a door loads and set it on in-process @Airlock tools marked with "
+        "@source and @sink"
+    ),
+}
+
+
+class DoorPolicyError(AirlockError):
+    """The policy sets what no door applies (:data:`NOT_APPLIED_IN_A_DOOR`).
+
+    Not a ``ValueError``: LiteLLM starts its proxy without a guardrail whose constructor
+    raises a ``ValueError`` or ``TypeError``.
+
+    Attributes:
+        settings: The settings the policy sets that no door applies.
+    """
+
+    def __init__(self, settings: tuple[str, ...]) -> None:
+        self.settings = settings
+        why = "; ".join(f"{name}: {NOT_APPLIED_IN_A_DOOR[name]}" for name in settings)
+        super().__init__(f"the policy sets {', '.join(settings)}, which no door applies ({why})")
+
+
+def _refuse_unapplied(policy: SecurityPolicy) -> None:
+    """Raise :class:`DoorPolicyError` when ``policy`` sets what no door applies."""
+    found = tuple(name for name in NOT_APPLIED_IN_A_DOOR if getattr(policy, name) is not None)
+    if found:
+        raise DoorPolicyError(found)
 
 
 def default_state_dir() -> Path:
@@ -177,6 +219,10 @@ class DecisionEngine:
             share). False (an in-process adapter, whose agent id names one agent) keeps the
             guard's own ``session_key_kind``.
 
+    Raises:
+        DoorPolicyError: The policy, or a resolver's current one, sets what no door applies
+            (:data:`NOT_APPLIED_IN_A_DOOR`). One a resolver returns later refuses each call.
+
     Every engine refuses arguments that readers of the same JSON would read differently
     (:func:`.wire.argument_problem`), in-process adapters' too: a tool an adapter hands on
     may be an MCP server's, whose client writes the values again for another reader.
@@ -197,6 +243,11 @@ class DecisionEngine:
         _runs: RunStore | None = None,
     ) -> None:
         self._source = policy
+        # A policy given as is, or a resolver's current one (a PolicyFile's last load), is
+        # refused here, so a door never starts under it; a later one, per call (_resolve).
+        current = policy if isinstance(policy, SecurityPolicy) else getattr(policy, "policy", None)
+        if isinstance(current, SecurityPolicy):
+            _refuse_unapplied(current)
         self.agent_id = agent_id
         self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
@@ -324,6 +375,9 @@ class DecisionEngine:
         source = self._current(context)
         if source is None:
             return None
+        # Raised to @Airlock, which refuses the call as a failed resolver
+        # (policy_resolver_error), as it refuses one under a policy file that did not reload.
+        _refuse_unapplied(source)
         used = _POLICY_USED.get()
         if used is not None:
             used.append(source)

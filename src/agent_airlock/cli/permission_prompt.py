@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from ..doors.engine import DecisionEngine
+    from ..doors.engine import DecisionEngine, DoorPolicyError
     from ..doors.wire import logs_to_stderr
     from ..mcp.permission_prompt import permission_prompt_server
     from ..policy import AgentIdentity
@@ -62,11 +62,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     agent = AgentIdentity(agent_id=args.agent_id) if args.agent_id else None
     engine = None
-    if not args.no_screen_input:
-        engine = DecisionEngine(policy, agent_id=args.agent_id)
     try:
+        if not args.no_screen_input:
+            engine = DecisionEngine(policy, agent_id=args.agent_id)
         server = permission_prompt_server(policy.policy, name=args.name, agent=agent, engine=engine)
-    except ImportError as exc:
+    except (DoorPolicyError, ImportError) as exc:
         print(f"airlock permission-prompt: {exc}", file=sys.stderr)
         return 2
     server.run()
