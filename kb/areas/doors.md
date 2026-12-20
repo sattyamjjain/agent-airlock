@@ -124,6 +124,18 @@ sidecar" stays true of the decorator, not of the doors.
 - **Relative paths.** A relative path with no working directory in the payload is refused.
   Relative paths in arguments are anchored to the hook's cwd only when the policy checks
   filesystem paths ([why](../decisions/2026-12-06-relative-paths-anchored-only-under-a-path-policy.md)).
+- **The engine decides first.** Since 1.3.9 the engine runs on the arguments 1.3.8 gave it
+  (a top-level relative path made absolute against `cwd`), and the door's own readings
+  (`hosts/_base._door_reading_refusal`) refuse only a call the engine admitted, so an engine
+  refusal keeps its reason and reaches alerts, quarantine, the run budget, sequence history
+  and the decision log. Those readings take every path among the arguments where the host
+  opens it: nested, as a key or an argument's name, under every role the path check reads,
+  `~` also under `cwd`, a string also trimmed of whitespace and U+FEFF, and a `file:` URI
+  also as written; what they cannot read is refused (`door_path_unreadable`). A derived
+  argument (a Codex patch's `files`) that differs from the call's own is refused. Do not move
+  a door refusal ahead of the engine: a call the engine also refuses would skip its records.
+  Only a top-level relative path with no working directory is refused first, as in 1.3.8
+  ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
 - **Built-in tool schemas** come from a dated snapshot,
   `data/host_tool_schemas_2026_12_06.json`, with a role on each argument. Amp, OpenCode and
   Kilo have no snapshot, so every tool is pinned on first use. A refresh is a new dated file.

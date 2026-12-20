@@ -288,6 +288,15 @@ An unrooted relative `SafePath` is read with the working directory (`.ssh/id_rsa
 home directory meets `**/.ssh/**`). A refusal names the kind of problem, never where a link
 leads, the root or the operating system's message.
 
+Since 1.3.9 `deny_patterns` are matched against the path as written (made absolute) and
+against the place of each symlink met on the way, as well as against the resolved path. With
+`allow_symlinks=True`, a link inside a denied directory is refused wherever it points
+(`.git/hooks/pre-commit -> ../../scripts/hook.sh` meets `**/.git/hooks/**`), and so is a
+path through a denied directory that is itself a link. A path whose places spend the budget
+of 8.3 short-name spellings is refused as `SHORT_NAME_LIMIT`. On Windows, where a path
+resolves through `os.path.realpath`, the patterns read the written and the resolved path
+only.
+
 That check is not atomic. `validate_path` checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 `open()` (a directory replaced by a symlink to somewhere outside the root,
