@@ -148,6 +148,13 @@ async def decide(
             _screened, engine, label, tool_input, tool_use_id, agent
         )
         return _decided(answer, label, tool_use_id, why)
+    needs = policy._call_metadata_requirement()
+    if needs is not None:  # 1.4.0: nothing here carries it, so the check would be skipped
+        message = (
+            f"AIRLOCK_BLOCK: this policy requires {needs}, which a permission prompt "
+            "without input screening cannot read; refused"
+        )
+        return _decided(_deny(message), label, tool_use_id, "policy")
     try:
         policy.check(label, agent=agent)
     except PolicyEscalation as escalation:

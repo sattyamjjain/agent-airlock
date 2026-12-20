@@ -26,6 +26,7 @@ entries:
     last_verified: "2026-12-20"
     measured_block_rate: "100.0% (n=21)"
     advisory_url: "https://modelcontextprotocol.io/specification/2026-07-28"
+    not_covered: "Clearing an agent's memory and cached credentials between tasks or users: the host keeps them (MemoryWriteGate checks writes only); Token intent beyond audience and time: step 0.6 reads aud, exp and nbf, not the token's subject or purpose; Device-code phishing that binds a tenant to an attacker's scopes across agents; Issuing, rotating and revoking the keys SecurityPolicy.identity_keys trusts: an identity platform's job; Permissions an agent gains outside a DelegationLease, and requests between agents that reach no guarded tool"
   - risk_id: "ASI04"
     risk_name: "Agentic Supply Chain Vulnerabilities (Partial)"
     guard_module: "agent_airlock.mcp_spec.stdio_command_injection_guard"

@@ -86,6 +86,12 @@ class CoverageEntry:
     Optional; only the LLM matrix carries it, because most of those risks sit partly
     outside the tool-call boundary. Rendered as a column when any row has one.
     """
+    not_covered: str = ""
+    """What a Partial row leaves out, as ``;``-separated items (1.4.0).
+
+    Optional. Rendered below the table, one list per row that has it, so a reader sees
+    why the row says Partial rather than guessing.
+    """
 
 
 @dataclass(frozen=True)
@@ -250,6 +256,7 @@ def load_coverage(path: Path | None = None) -> Coverage:
                 measured_block_rate=str(entry_raw.get("measured_block_rate") or ""),
                 risk_id_2025=str(entry_raw.get("risk_id_2025") or ""),
                 scope=str(entry_raw.get("scope") or ""),
+                not_covered=str(entry_raw.get("not_covered") or ""),
             )
         )
         for value in astuple(entries[-1]):
@@ -320,7 +327,26 @@ def render_markdown(coverage: Coverage, *, title: str | None = None, preamble: s
     for e in coverage.entries:
         lines.append("| " + " | ".join(cell(e) for _, cell in columns) + " |")
     lines.append("")
+    lines += _not_covered_section(coverage)
     return "\n".join(lines)
+
+
+def _not_covered_items(entry: CoverageEntry) -> list[str]:
+    return [item.strip() for item in entry.not_covered.split(";") if item.strip()]
+
+
+def _not_covered_section(coverage: Coverage) -> list[str]:
+    """The "what Partial leaves out" lists (1.4.0); nothing when no row carries one."""
+    rows = [e for e in coverage.entries if _not_covered_items(e)]
+    if not rows:
+        return []
+    lines = ["## What a Partial row leaves out", ""]
+    for e in rows:
+        name = e.risk_name.removesuffix(" (Partial)").removesuffix(" (Full)")
+        lines += [f"{e.risk_id} {name}:", ""]
+        lines += [f"- {item}" for item in _not_covered_items(e)]
+        lines.append("")
+    return lines
 
 
 def render_llm_page(coverage: Coverage) -> str:
@@ -347,6 +373,7 @@ def render_json(coverage: Coverage) -> str:
                 "measured_block_rate": e.measured_block_rate,
                 "risk_id_2025": e.risk_id_2025,
                 "scope": e.scope,
+                "not_covered": _not_covered_items(e),
             }
             for e in coverage.entries
         ],

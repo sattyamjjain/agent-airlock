@@ -849,6 +849,15 @@ class ManagedAgentToolGate:
         return None
 
     def _check_policy(self, policy: SecurityPolicy, tool_name: str) -> dict[str, Any] | None:
+        needs = policy._call_metadata_requirement()
+        if needs is not None:  # 1.4.0: a session event carries no host call metadata
+            return handle_policy_violation(
+                tool_name,
+                policy_name="SecurityPolicy",
+                reason=(
+                    f"This policy requires {needs}, which ManagedAgentToolGate cannot read; refused"
+                ),
+            ).to_dict()
         try:
             policy.check(tool_name, agent=self.agent)
         except PolicyEscalation:

@@ -58,7 +58,7 @@ def run_sql(sql: str) -> str: ...
 | --- | --- |
 | `schema_version` | `1`, required |
 | `freeze` | freeze the built policy (default `true`) |
-| the scalar fields | `allowed_tools`, `denied_tools`, `time_restrictions`, `rate_limits`, `rate_limit_mode`, `rate_limit_scope`, `require_agent_id`, `allowed_roles`, `reauth_on_untrusted_reinvocation`, `untrusted_reinvocation_threshold`, `default_deny`, `stdio_mode`, `escalate_tools`, `escalation_channel`, `escalation_timeout_seconds`, `require_pq_key_exchange`, `enforcement` |
+| the scalar fields | `allowed_tools`, `denied_tools`, `time_restrictions`, `rate_limits`, `rate_limit_mode`, `rate_limit_scope`, `require_agent_id`, `allowed_roles`, `reauth_on_untrusted_reinvocation`, `untrusted_reinvocation_threshold`, `default_deny`, `stdio_mode`, `escalate_tools`, `escalation_channel`, `escalation_timeout_seconds`, `require_pq_key_exchange`, `identity_keys`, `enforcement` |
 | a guard table | `[capability_policy]`, `[model_tier_budget]`, `[sequence_guard]`, `[action_contradiction_gate]`, `[deserialization_guard]`, `[tool_arg_sink_guard]`, `[argument_secret_guard]`, `[trace_redaction]`, `[amplification_budget]`, `[data_flow_policy]`, `[run_guard]`, `[shell_command_policy]`, `[effect_guard]`: the guard's constructor parameters |
 | `approver`, `approval_ledger` | `{ ref = "name" }` only |
 | `[[standing_grants]]` | `tool`, `arguments`, `grant_id` |

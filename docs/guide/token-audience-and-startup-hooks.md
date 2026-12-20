@@ -87,7 +87,12 @@ audiences beside this server, a client id among them. Refused, under `deny`:
 - a string `aud` that is not a URI, or is malformed (a port out of range, an unclosed
   IPv6 bracket); until 0.10.28 a malformed one raised out of the call under `warn` and
   `deny` alike;
-- claims that are not a mapping, and no claims at all.
+- claims that are not a mapping, and no claims at all;
+- since 1.4.0, an `exp` more than 30 seconds past, an `nbf` more than 30 seconds ahead,
+  and an `exp` or `nbf` that is not a finite number (an integer too large for a float
+  included). A token with neither claim is judged by its audience alone, as before. A
+  call that waited on an approver is checked again after the answer, so a token that
+  expired while a person decided is refused.
 
 ### Modes
 
@@ -102,7 +107,8 @@ does not attach claims yet: set the audience, read the warnings, then switch to 
 
 A refusal is the usual blocked response: `block_reason` `"token_audience"`, an `error` and
 `fix_hints` for the model, and `metadata.violation`, one of `no_claims`,
-`claims_unreadable` or `audience_mismatch`. The audience the token named is in the
+`claims_unreadable`, `audience_mismatch`, or (1.4.0) `token_expired` or
+`token_not_yet_valid`. The audience the token named is in the
 `on_blocked` reason and the log, not in the text the model reads.
 
 The `policy_presets.token_audience_defaults(expected_audience=...)` preset returns the
