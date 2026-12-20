@@ -16,7 +16,7 @@
         <link rel="prev" href="../cryptography/">
       
       
-        <link rel="next" href="../detour-hijacking/">
+        <link rel="next" href="../review-wanted/">
       
       
         
@@ -7250,6 +7250,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../review-wanted/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review wanted
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../detour-hijacking/" class="md-nav__link">
         
   
@@ -7598,7 +7626,7 @@ them with that reason instead of re-investigating.</p>
 <tr>
 <td>Scorecard fuzzing</td>
 <td>No fuzzer.</td>
-<td>ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader and output masking. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped <code>ext_mcp.decode_result</code> with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only <code>ProtobufError</code>.</td>
+<td>ClusterFuzzLite runs Atheris targets for the doors' JSON reader, the ext-mcp protobuf decoder, the policy-file loader, output masking and, since the five parser suites (<a href="../review-wanted/">review wanted</a>), URL and endpoint parsing, the shell command policy, <code>CodeSandboxBridgeGuard</code>, <code>ReadOnlySQLGuard</code> and path validation. Hypothesis found four inputs, and review a fifth (a deeply nested body), that escaped <code>ext_mcp.decode_result</code> with the wrong exception; it now reads the body with the doors' strict JSON reader and raises only <code>ProtobufError</code>.</td>
 </tr>
 <tr>
 <td>Scorecard Best Practices badge (1)</td>
