@@ -186,6 +186,10 @@ lower case, so tools can find it.
   runs on every core with the `timing` tests apart
   ([why](../decisions/2026-12-20-ci-runner-budget.md)). Gate a required check with a job
   `if`, never `paths:`. Open one PR at a time and merge one at a time.
+- **The coverage floor is 90%**, per Python version, read from the coverage step alone (the
+  `timing` step does not append). `ci.yml`'s `--cov-fail-under`, `pyproject.toml`'s
+  `fail_under` and the listing's proof point move together; a test fails when they differ
+  ([why](../decisions/2026-12-20-coverage-floor-90.md)).
 - Every action is pinned to a commit SHA, and tool installs use hash-pinned locks. CI checks
   that every tool lock installs on Python 3.11; Dependabot leaves base-image Python versions
   and `@types/node` majors alone
