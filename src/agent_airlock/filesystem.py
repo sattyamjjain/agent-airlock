@@ -68,7 +68,13 @@ class FilesystemPolicy:
         allow_symlinks: If False, reject paths that resolve through symlinks.
                        SECURITY: Set False to prevent symlink-based escapes.
         deny_patterns: List of glob patterns to deny. Matched against the
-                      resolved path. Supports ** for recursive matching. A pattern
+                      resolved path and, since 1.3.9, the path as written (made
+                      absolute) and the place of each symlink met on the way, so a
+                      link inside a denied directory is refused wherever it points.
+                      On Windows the path is resolved with ``os.path.realpath``,
+                      which reports no link it met, so there the patterns read only
+                      the written and the resolved path.
+                      Supports ** for recursive matching. A pattern
                       with a dot-led component (``*.env``, ``**/.ssh/**``) is also
                       matched case-folded; one without (``id_rsa``,
                       ``**/secrets/**``) only as written, so on a file system that
@@ -369,11 +375,13 @@ class _Unresolvable(AirlockError):
     """Why :func:`_resolve_strictly` could not resolve a path (1.3.8). ``kind`` is
     ``"loop"`` (a symlink loop, or more than :data:`_MAX_LINKS` links), ``"too_long"`` (a
     component whose absolute path the file system cannot take) or ``"unreadable"`` (a
-    component or link that cannot be read, or a working directory that cannot). It holds
-    no path, so a refusal built from it quotes none."""
+    component or link that cannot be read, or a working directory that cannot). Its
+    message holds no path, so a refusal built from it quotes none; ``reached`` (1.3.9) is
+    where the walk stood, resolved up to the component it could not read, or None."""
 
-    def __init__(self, kind: str) -> None:
+    def __init__(self, kind: str, reached: str | None = None) -> None:
         self.kind = kind
+        self.reached = reached
         super().__init__(kind)
 
 
@@ -425,7 +433,11 @@ def _resolve_strictly(path: str, followed: list[str] | None = None) -> str:
             current = current[: current.rindex("/")] or "/"
             continue
         candidate = f"/{name}" if current == "/" else f"{current}/{name}"
-        target = _link_target(candidate, name, seen)
+        try:
+            target = _link_target(candidate, name, seen)
+        except _Unresolvable as exc:
+            exc.reached = candidate
+            raise
         if target is None:
             current = candidate
             continue
@@ -434,7 +446,7 @@ def _resolve_strictly(path: str, followed: list[str] | None = None) -> str:
             continue
         links += 1
         if links > _MAX_LINKS:
-            raise _Unresolvable("loop")
+            raise _Unresolvable("loop", candidate)
         if followed is not None:
             followed.append(candidate)
         if target.startswith("/"):
@@ -546,6 +558,9 @@ _SHORT_NAME = re.compile(r"([^~./\\\s]{1,6})~([0-9]{1,6})(?:\.([^./\\\s]{1,3}))?
 #: The most spellings :func:`short_name_forms` makes of one path; past it the path is
 #: refused rather than read in part.
 _MAX_SHORT_FORMS = 64
+#: (1.3.9) The short-name spellings :func:`validate_path` reads across the path as written
+#: and the place of each link it follows, together: four times one path's.
+_MAX_FOLLOWED_SHORT_FORMS = 4 * _MAX_SHORT_FORMS
 #: What a refusal names when a path holds more short-name spellings than are read.
 SHORT_NAME_LIMIT = "8.3 short names"
 _WILDCARDS = frozenset("*?[")
@@ -697,12 +712,17 @@ def short_name_forms(path: str, patterns: tuple[str, ...]) -> list[str] | None:
     return ["".join(spelling) for spelling in itertools.product(*choices)][1:]
 
 
-def _matches_deny_pattern(path: Path, patterns: list[str]) -> str | None:
+def _matches_deny_pattern(
+    path: Path, patterns: list[str], budget: list[int] | None = None
+) -> str | None:
     """Check if path, or the path Windows would open for it, matches any deny pattern:
     trailing dots and spaces dropped, and since 1.3.5 a stream suffix dropped too
     (:func:`_windows_form`) and an 8.3 short name read as each name it may stand for
     (:func:`short_name_forms`); :data:`SHORT_NAME_LIMIT` when no spelling is denied and
-    the path holds more short-name spellings than are read.
+    the path holds more short-name spellings than are read. ``budget`` (1.3.9), a
+    one-item list, caps the short-name spellings read across several calls; each call
+    spends from it, and one that finds fewer left than it holds reads that many and then
+    answers :data:`SHORT_NAME_LIMIT` unless a spelling it read is denied.
 
     Returns:
         The matching pattern if found, None otherwise.
@@ -719,6 +739,11 @@ def _matches_deny_pattern(path: Path, patterns: list[str]) -> str | None:
         opened = _windows_form(base)
         shorts = short_name_forms(opened, tuple(patterns))
         complete = complete and shorts is not None
+        if budget is not None and shorts:
+            if len(shorts) > budget[0]:
+                complete = False
+                shorts = shorts[: budget[0]]
+            budget[0] -= len(shorts)
         for form in dict.fromkeys((base, _fold_trailing_dots(base), opened, *(shorts or ()))):
             if form != written:
                 matched = _matches_deny_pattern_as_written(Path(form), patterns)
@@ -739,12 +764,17 @@ def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | N
     matched = _pattern_met(path, patterns)
     if matched is not None:
         return matched
-    caseless = [pattern for pattern in patterns if _reads_whatever_the_case(pattern)]
+    caseless, casefolded, upcase_folded = _caseless_patterns(tuple(patterns))
     if not caseless:
         return None
     folded_text = str(path).casefold()
     folded = Path(folded_text)
     upcased = Path(folded_text.replace("\u0131", "i")) if "\u0131" in folded_text else None
+    # (1.3.9) asked of every pattern at once first: the loop below names the one met
+    if _pattern_met(folded, casefolded) is None and (
+        upcased is None or _pattern_met(upcased, upcase_folded) is None
+    ):
+        return None
     for pattern in caseless:
         if _pattern_met(folded, [pattern.casefold()]) is not None:
             return pattern
@@ -753,11 +783,77 @@ def _matches_deny_pattern_as_written(path: Path, patterns: list[str]) -> str | N
     return None
 
 
+# (1.3.9) a list of at least this many deny patterns is first asked as one regex
+_UNION_FROM = 8
+
+
+@dataclass(frozen=True)
+class _PatternUnion:
+    """(1.3.9) A list of deny patterns as three questions asked at once: whether the whole
+    path or its name meets any pattern (``whole``), and whether any component meets a
+    pattern's component, with no wildcard (``plain``) or with one (``wild``). Each is
+    asked as :func:`_first_pattern_met` asks it of each pattern, so ``may_meet`` is False
+    exactly when that loop meets none."""
+
+    whole: re.Pattern[str]
+    plain: frozenset[str]
+    wild: re.Pattern[str] | None
+
+    def may_meet(self, path: Path) -> bool:
+        if self.whole.match(os.path.normcase(str(path))) is not None:
+            return True
+        if self.whole.match(os.path.normcase(path.name)) is not None:
+            return True
+        parts = _distinct_parts(str(path))
+        if not self.plain.isdisjoint(parts):
+            return True
+        return self.wild is not None and any(self.wild.match(part) for part in parts)
+
+
+@functools.lru_cache(maxsize=32)
+def _pattern_union(patterns: tuple[str, ...]) -> _PatternUnion | None:
+    """``patterns`` compiled once as a :class:`_PatternUnion` (1.3.9), or None when the
+    regex engine refuses the combined pattern: then each pattern is read on its own."""
+    components = [
+        os.path.normcase(pattern.replace("**/", "").replace("/**", "")) for pattern in patterns
+    ]
+    wild = [component for component in components if not _WILDCARDS.isdisjoint(component)]
+    try:
+        return _PatternUnion(
+            whole=re.compile(
+                "|".join(fnmatch.translate(os.path.normcase(pattern)) for pattern in patterns)
+            ),
+            plain=frozenset(c for c in components if _WILDCARDS.isdisjoint(c)),
+            wild=re.compile("|".join(fnmatch.translate(c) for c in wild)) if wild else None,
+        )
+    except (re.error, RecursionError, OverflowError, MemoryError):
+        return None
+
+
 def _pattern_met(path: Path, patterns: list[str]) -> str | None:
     """The first of ``patterns`` that ``path`` meets as written: the whole path, its name
-    or (for ``**/.git/**``) one of its components."""
+    or (for ``**/.git/**``) one of its components (:func:`_first_pattern_met`). (1.3.9) A
+    list of :data:`_UNION_FROM` patterns or more is first asked whether any pattern meets
+    the path at all (:class:`_PatternUnion`), so a path no pattern meets, the usual case,
+    costs a few regex matches however many patterns there are; validate_path reads each
+    link's place too, and pattern by pattern 30 links and 2,000 patterns took 0.5 s. A
+    list holding anything but strings is read pattern by pattern, failing as 1.3.8 did."""
+    if len(patterns) >= _UNION_FROM and all(isinstance(pattern, str) for pattern in patterns):
+        union = _pattern_union(tuple(patterns))
+        if union is not None and not union.may_meet(path):
+            return None
+    return _first_pattern_met(path, patterns)
+
+
+def _first_pattern_met(path: Path, patterns: list[str]) -> str | None:
+    """The first of ``patterns`` that ``path`` meets, pattern by pattern. (1.3.9) Each
+    distinct component is compared once, as :func:`fnmatch.fnmatch` compares it
+    (``os.path.normcase`` on both sides), and a pattern component with no wildcard by set
+    membership: the answer is the one a comparison of every component gives, at a cost that
+    no longer grows with the number of components times the number of patterns."""
     path_str = str(path)
     path_name = path.name
+    parts: frozenset[str] | None = None
 
     for pattern in patterns:
         # Check against full path
@@ -767,11 +863,36 @@ def _pattern_met(path: Path, patterns: list[str]) -> str | None:
         if fnmatch.fnmatch(path_name, pattern):
             return pattern
         # Check each path component for patterns like "**/.git/**"
-        for part in path.parts:
-            if fnmatch.fnmatch(part, pattern.replace("**/", "").replace("/**", "")):
+        component = os.path.normcase(pattern.replace("**/", "").replace("/**", ""))
+        if parts is None:
+            parts = _distinct_parts(path_str)
+        if _WILDCARDS.isdisjoint(component):
+            if component in parts:
                 return pattern
+        elif any(fnmatch.fnmatchcase(part, component) for part in parts):
+            return pattern
 
     return None
+
+
+@functools.lru_cache(maxsize=32)
+def _caseless_patterns(patterns: tuple[str, ...]) -> tuple[list[str], list[str], list[str]]:
+    """The patterns :func:`_reads_whatever_the_case` reads whatever the case, and each of
+    them case-folded and as NTFS folds it (1.3.9: worked out once per list)."""
+    caseless = [pattern for pattern in patterns if _reads_whatever_the_case(pattern)]
+    return (
+        caseless,
+        [pattern.casefold() for pattern in caseless],
+        [_upcase_fold(pattern) for pattern in caseless],
+    )
+
+
+@functools.lru_cache(maxsize=256)
+def _distinct_parts(path_text: str) -> frozenset[str]:
+    """The components of ``path_text``, each once, as :func:`fnmatch.fnmatch` reads them
+    (1.3.9): one call reads a path's spellings against every pattern, so each spelling's
+    components are split once rather than once per pattern."""
+    return frozenset(os.path.normcase(part) for part in Path(path_text).parts)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -994,8 +1115,13 @@ def _validate_form(
         )
 
     # Resolve to absolute path (follows symlinks). (1.3.8) resolved strictly
-    # (_resolve_strictly); a path it cannot resolve is still read by the checks below in
-    # realpath's text, so each of their reasons stands, and is refused last
+    # (_resolve_strictly); a path it cannot resolve is still read by the checks below, so
+    # each of their reasons stands, and is refused last. (1.3.9) They read it as written,
+    # made absolute: ``realpath``'s text past a link the walk could not follow differs
+    # between Python versions (3.12 raised on a link it could not read, 3.13 reads on past
+    # a loop), and so did the reason the refusal gave. The allowed roots read where the walk
+    # stood, which has read the links before it: as written, ``/tmp/root/loop`` on macOS
+    # lies outside ``/private/tmp/root`` and would be refused for that
     unresolved: _Unresolvable | None = None
     followed: list[str] = []  # (1.3.8) the links the walk read, for the descriptor check
     try:
@@ -1004,7 +1130,7 @@ def _validate_form(
             resolved = Path(_resolve_strictly(str(path), followed))
         except _Unresolvable as exc:
             unresolved = exc
-            resolved = Path(os.path.realpath(path))
+            resolved = Path(absolute if exc.reached is None else exc.reached)
     except (OSError, ValueError, RecursionError) as e:
         # (1.3.8) fixed text: the operating system's names the path
         text = _UNRESOLVABLE_TEXT[unresolved.kind if unresolved is not None else "unreadable"]
@@ -1059,6 +1185,18 @@ def _validate_form(
                 {"pattern": DESCRIPTOR_FILE},
             )
         matched_pattern = _matches_deny_pattern(resolved, policy.deny_patterns)
+        # (1.3.9) also where the path is written (made absolute, not resolved) and each
+        # link's own place on the way: a link inside a denied directory that points out of
+        # it resolves out of every pattern, while renaming over it or removing it changes
+        # that directory. Every place reads the deny patterns as the resolved path does, but
+        # their short-name spellings share one budget: a chain of 40 links in a directory
+        # of short names would otherwise read the path's spellings 40 times over
+        budget = [_MAX_FOLLOWED_SHORT_FORMS]
+        for place in dict.fromkeys((absolute, *followed)):
+            if matched_pattern:
+                break
+            if place != str(resolved):
+                matched_pattern = _matches_deny_pattern(Path(place), policy.deny_patterns, budget)
         if matched_pattern:
             raise PathValidationError(
                 f"Path matches denied pattern: {matched_pattern}",
