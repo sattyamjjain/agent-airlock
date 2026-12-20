@@ -351,6 +351,12 @@ its own. Since 0.10.41:
   connect itself, so a record that changes between the two lookups is not seen. Clients that
   look up first and connect to the address (`socket.create_connection`, `urllib`, `requests`,
   `httpx`) are not exposed to that.
+- The checks read an argument the host builds through its own methods. The argument walk
+  behind steps 2.7, 2.75, 2.76, 3 and 5 iterates a `list` or `dict` subclass with its own
+  `__iter__` and `items()`, and step 5 and a bound `SSRFEgressGuard` read a `bytes` subclass
+  through its `__bytes__`, so one whose methods leave out or replace a value is read as it
+  says. A model cannot build one (tool arguments arrive as JSON: plain `str`, `list`,
+  `dict`); pass plain types from host code.
 
 ## Capability Gating (V0.4.0)
 
