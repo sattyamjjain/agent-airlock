@@ -49,6 +49,15 @@ Any string argument, at any depth (mappings, lists, tuples, sets; `bytes` decode
   `import_module('json')`, `import_module(name)`, a parameter or keyword argument named
   `import_module`, `from importlib import (import_module, reload)`,
   `__all__ = ['import_module']` and `# we use pyodide as the runtime` pass.
+  Since 1.3.7 such a loader is also refused where code keeps it as a value: a statement of
+  its own (`builtins.__import__`, which Pyodide hands to JavaScript as the last value), a
+  decorator (`@__import__`), an operand of `not` or `yield from`, a `match` subject, an
+  f-string or t-string field (`f"{(g := __import__)}"`, `t'{__import__}'.values[0]`), a
+  dict key (`{__import__: 0}`) and a parameter's annotation (`def h(a: __import__)`). A
+  lookup by name reads the literal name in parentheses, with a string prefix, after a
+  walrus or joined from pieces (`getattr(builtins, ('__import__'))`,
+  `getattr(builtins, '__imp' 'ort__')`, `object.__getattribute__(builtins, '__import__')`),
+  and a code runner given the name as bytes (`eval(b'__import__')`).
 - **Deno host API** (refused by default since 0.19.1): the `Deno` namespace used as anything
   but a read-only member. `Deno.version`, `Deno.build`, `Deno.errors`, `Deno.inspect` and
   `Deno.noColor` pass; every other member is refused, `Sync` and `Tls` variants, `readDir`,
@@ -89,7 +98,9 @@ Any string argument, at any depth (mappings, lists, tuples, sets; `bytes` decode
   argument, `require[...]`, `Module._load` and `M['_load']`, `module.constructor`,
   `module.__proto__`, `module.require`, `Object.getPrototypeOf(module)`, `} = module`, or
   `require` handed on as a value: `const r = require`, `f(require)`, `require || 0`,
-  `c ? require : null`). The bare names `worker_threads`, `child_process` and `dgram` pass:
+  `c ? require : null`, and since 1.3.7 through a class or a value it returns:
+  `class A extends require {}`, `require.prototype.constructor`, `require.constructor`,
+  `require.valueOf()`, and `await`, `yield`, `return` or `throw` before `require`). The bare names `worker_threads`, `child_process` and `dgram` pass:
   they are Python names too (`Worker(broker, worker_threads=4)`).
 - Operator-supplied `extra_bridges` (each matched as a literal substring).
 
@@ -119,7 +130,8 @@ Mapping keys, the argument names included, are read as well as values, and so ar
 `UserString`, a deque, a mapping's values view, a pydantic model, a dataclass, a named tuple
 and a path. Input the guard cannot
 fully read (nesting past 32 levels, a container holding itself, bytes that are not UTF-8, an
-object of any other type) is refused (`DENY_UNINSPECTABLE`), not skipped. Numbers, dates and
+object of any other type, and since 1.3.7 an unpaired surrogate or text whose `str()` differs
+from the text it holds) is refused (`DENY_UNINSPECTABLE`), before any other rule, not skipped. Numbers, dates and
 `None` carry no source and pass.
 
 ## Quickstart
@@ -154,7 +166,13 @@ see through is a string it cannot screen. Pieces that are all literals
 object reached through a value is out of reach too: a call's result
 (`__import__('importlib').import_module`), a variable (`const g = globalThis;
 g.child_process`), a module imported under another name (`import pkgutil as p`), a
-dictionary key, an f-string field with a format spec. Web APIs every
+dictionary key, an f-string field with a format spec. A literal name is read in the forms
+1.3.7 lists above; one unpacked (`eval(*['__import__'])`), indexed, formatted or passed
+through a call (`eval(str('__import__'))`, `''.join([...])`), `compile(source=...)` given by
+keyword, and a runner reached through a value or by name (`eval.__call__(L)`,
+`[eval][0](L)`, `getattr(builtins, 'eval')(L)`) are not read. In JavaScript, CommonJS's
+wrapper arguments (`arguments[1]` is `require`) and another module's `require`
+(`module.parent.require`) are not read either. Web APIs every
 JavaScript runtime has (`fetch`, `WebSocket`, `Worker`) and Pyodide's `pyfetch` are not
 bridges here; the sandbox's own network permission governs them. Because the `Deno` rule
 refuses by default, a comment or string in a code argument where the word ends a phrase after

@@ -354,6 +354,18 @@ out: they reach internal addresses as routine work.
   `_MAX_SHORT_FORMS` spellings; past it the path is refused, `SHORT_NAME_LIMIT`). A shell
   line or argv holding a NUL character is refused as unanalyzable (bash drops it).
   ([why private first](../decisions/2026-12-19-path-spellings-135-advisory-scope.md))
+- Since 1.3.7 a dot-led pattern and the system patterns match whatever the case in `SafePath`
+  and `FilesystemPolicy` too (`safe_types._reads_folded`, `filesystem._reads_whatever_the_case`), with the dotless `ı` read as NTFS compares it
+  (`_upcase_fold`); escaped bytes are read as the bytes they stand for (`filesystem._byte_form`,
+  and in the shell `$'\xHH'`, `$'\NNN'`, `printf %b` and `echo -e`); `/private`,
+  `/System/Volumes/Data`, `/.nofollow/` and `/.resolve/<N>/` are read as the path they open
+  (`_unaliased`), and a `/.vol` path is refused while a deny pattern is set. Step 3 reads
+  bytes under a path-named argument, strings nested under one and `**kwargs` names; bytes
+  elsewhere stay content. A bytes refusal names the argument, never the bytes, and a step-3
+  refusal's `to_dict()` drops `resolved_path`. Trap: a rooted `SafePath` refuses a symlink
+  loop on 3.11 and 3.12 only because `Path.resolve()` raised there; from 3.13 it returns the
+  loop and the check admits it (the open fails with ELOOP). Test path code on 3.13 too.
+  ([why private first](../decisions/2026-12-20-paths-sql-bridge-137-advisory-scope.md))
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot

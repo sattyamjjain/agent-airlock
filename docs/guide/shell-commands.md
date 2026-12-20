@@ -616,7 +616,13 @@ How a path is read:
   (`/proc/<pid>/task/<tid>/root`). A path below `/proc/<pid>/cwd` is relative, and so is one
   below `$PWD`; `$OLDPWD` is read as `~-`. A home is read both two levels below `/` and
   one (root's `/root`), so `~/../proc/self/environ` and `~root/..` are denied. Names are
-  compared after Unicode case folding, as APFS compares them (`.ſsh` is `.ssh`).
+  compared after Unicode case folding, as APFS compares them (`.ſsh` is `.ssh`). Since 1.3.7
+  escaped bytes are read as the bytes they stand for, so a folded character spelled as
+  bytes meets the pattern too: `$'\xHH'` and `$'\NNN'` words (`cat ~/$'.\xc5\xbfsh'/id_rsa`)
+  and what `printf %b` and `echo -e` print from octal escapes (`printf %b '\0056env' | xargs
+  cat`); the dotless `ı` is read as NTFS compares it (`.gıt` is `.git`); and macOS's kernel
+  prefixes `/.nofollow/` and `/.resolve/<N>/` are read as the path they open
+  (`cat /.nofollow/etc/passwd` meets a `read_deny` entry for `/etc/*`).
 - A relative path that climbs above the line's directory is read from `/` and from a home
   as well: `cat ../../../../proc/self/environ` and `rg KEY ../../../../home` are denied. One
   made only of `..` (`rg KEY ..`), or that climbs two levels to a bare name (`rg KEY
