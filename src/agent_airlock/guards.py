@@ -381,6 +381,20 @@ class SSRFCheckAdapter:
 _URL_SHAPED = re.compile(r"\s*[a-z][a-z0-9+.-]*:(?:[a-z][a-z0-9+.-]*:)*//", re.IGNORECASE)
 
 
+def _url_shaped(text: str) -> bool:
+    """Whether :class:`URLValidatorAdapter` reads ``text`` as a URL by default: a scheme and
+    ``//`` as written or after a WHATWG parser's trimming, or (1.3.8) a web scheme with no
+    ``//`` before a host a WHATWG client reads (``http:169.254.169.254/``; not
+    ``https:payroll note ...``, whose "host" holds whitespace), or a ``file:`` URL with two
+    of ``/`` and ``\\`` before its host (``file:\\\\10.0.0.5\\c$``), as
+    ``SSRFEgressGuard`` reads them."""
+    from ._url_host import file_url_with_host, web_url_host, whatwg_trimmed
+
+    if _URL_SHAPED.match(text) or _URL_SHAPED.match(whatwg_trimmed(text)):
+        return True
+    return web_url_host(text) is not None or file_url_with_host(text)
+
+
 def _url_candidates(arguments: Mapping[str, Any], every_string: bool) -> list[str]:
     """The values a URL validator checks, from every argument at any depth.
 
@@ -402,21 +416,57 @@ def _url_candidates(arguments: Mapping[str, Any], every_string: bool) -> list[st
         if url is not None:
             found.append(url)
         elif isinstance(value, str):
-            if every_string or _URL_SHAPED.match(value):
+            if every_string or _url_shaped(value):
                 found.append(value)
         elif isinstance(value, bytes | bytearray) and every_string:
             found.append(bytes(value).decode("utf-8"))
+        elif isinstance(value, bytes | bytearray):
+            # (1.3.8) a URL in bytes (a memoryview is read as its bytes, a key too) is
+            # checked by default as well; an undecodable byte stays a lone surrogate, which
+            # the validator refuses
+            text = bytes(value).decode("utf-8", "surrogateescape")
+            if _url_shaped(text):
+                found.append(text)
         elif every_string and not isinstance(value, int | float | bool | type(None)):
             raise ValueError(f"argument {leaf.path!r} is not text a URL validator can read")
     return found
+
+
+#: A refusal of input a gate could not read (too deep, self-containing, an unreadable
+#: shape), by its verdict, violation type or rule: nothing judged the call, so shadow mode
+#: does not record it in place of the refusal (0.13.0 review). Since 1.3.8 a URL authority
+#: parsers read differently is one too: no reading of it was judged. So are a URL a guard
+#: could not parse or whose host it could not read (``parse_error`` and ``unreadable_host``
+#: from ``SafeURLValidator``, ``unreadable_host`` from the shell's URL reading,
+#: ``egress_unreadable`` from ``EgressVolumeGuard``) and a policy engine that could not
+#: evaluate the call (``policy_unevaluable``): until 1.3.8 the last two raised, and a raise
+#: is ``policy_indeterminate``, which shadow mode never records. Each name means only that
+#: the input could not be read: a URL that was read and refused (a scheme, an address, a
+#: character a URL must encode in its path) is not here.
+#: Since 1.3.8 a guard that refuses several values reports one of these first
+#: (:class:`URLValidatorAdapter`), so a refusal shadow mode waives never stands in front of
+#: one.
+UNDECIDABLE_REASONS = frozenset(
+    {
+        "deny_uninspectable",
+        "uninspectable_argument",
+        "deny_malformed_authority",
+        "malformed_authority",
+        "parse_error",
+        "unreadable_host",
+        "egress_unreadable",
+        "policy_unevaluable",
+    }
+)
 
 
 @dataclass(frozen=True)
 class URLValidatorAdapter:
     """Runs a URL validator (``SafeURLValidator``: ``validator(url)`` raises) as a guard.
 
-    By default every URL-shaped string (a scheme and ``//``) and URL object in the
-    arguments is checked, at any depth. With ``every_string`` every string, bytes value
+    By default every URL-shaped string (a scheme and ``//``, or since 1.3.8 a web scheme
+    before a host a WHATWG client reads) and URL object in the arguments is checked, at any
+    depth, bytes included (1.3.8). With ``every_string`` every string, bytes value
     and URL object is, whatever its shape, for a tool whose text arguments are all URLs
     (``mobile_open_url``), so an ``intent:`` or ``javascript:`` URI with no ``//`` is read
     too, and a value it cannot read as text is refused (``deny_uninspectable``).
@@ -433,7 +483,8 @@ class URLValidatorAdapter:
     refuses: tuple[type[BaseException], ...] = (ValueError,)
 
     def check_call(self, call: GuardCall) -> GuardResult:
-        """Validate each URL the arguments carry; the first refusal wins."""
+        """Validate each URL the arguments carry; the first refusal wins, unless a later URL
+        cannot be read (1.3.8: :data:`UNDECIDABLE_REASONS`), which is the reason then."""
         try:
             candidates = _url_candidates(call.screened_arguments(), self.every_string)
         except (ValueError, UnicodeDecodeError) as exc:
@@ -443,18 +494,22 @@ class URLValidatorAdapter:
                 detail=str(exc),
             )
         name = type(self.guard).__name__
+        first: GuardResult | None = None
         for url in candidates:
             try:
                 self.guard(url)
             except self.refuses as exc:
-                reason = getattr(exc, "reason", None) or type(exc).__name__
-                return GuardResult.deny(
-                    str(reason),
+                reason = str(getattr(exc, "reason", None) or type(exc).__name__)
+                refusal = GuardResult.deny(
+                    reason,
                     f"{name} refused a URL in this call's arguments ({reason}).",
                     detail=str(exc),
                     retryable=True,
                 )
-        return _ALLOW
+                if reason in UNDECIDABLE_REASONS:
+                    return refusal
+                first = first or refusal
+        return first or _ALLOW
 
 
 @dataclass(frozen=True)

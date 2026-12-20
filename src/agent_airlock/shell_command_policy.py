@@ -136,6 +136,7 @@ from __future__ import annotations
 import bisect
 import fnmatch
 import functools
+import ipaddress
 import itertools
 import math
 import posixpath
@@ -153,7 +154,7 @@ from urllib.parse import unquote
 from ._filter_scripts import awk_effects, sed_commands, substitution_replacements
 from ._git_remotes import GIT_COMMAND_KEYS, git_config_commands, git_remote_finding
 from ._pq import PQ_KEY_EXCHANGE_GROUPS, is_pq_algorithm_name, is_pq_key_exchange
-from ._url_host import DOTS
+from ._url_host import DOTS, decimal_ipv4, folded, host_spellings, whatwg_ipv4
 from .filesystem import (
     _ALIASED_ROOTS,
     VOLUME_BY_INODE,
@@ -179,6 +180,7 @@ from .safe_types import (
 from .ssrf_egress_guard import (
     SSRFEgressVerdict,
     _blocked_reason,
+    _decode_literal_ip,
     _literal_ips,
 )
 
@@ -8314,19 +8316,37 @@ def _read_candidates(word: str) -> list[str]:
 
 
 def _file_url_paths(word: str) -> list[str]:
-    """The path of each ``file:`` URL in ``word``, percent-decoded."""
+    """The path of each ``file:`` URL in ``word``, percent-decoded.
+
+    Raises:
+        _Unanalyzable: (1.3.8) The paths hold more than ``16 * len(word) + 16384``
+            characters together (``file:file:...``, each of whose paths holds the rest of
+            the word), which the check refuses rather than read a square of the word. Each
+            path is found by a scan as long as the path itself, so the reading stops within
+            that budget.
+    """
     out: list[str] = []
     lowered = word.lower()
+    budget = 16 * len(word) + 16384
     start = lowered.find("file:")
     while start != -1:
-        rest = word[start + 5 :]
-        if rest.startswith("//"):
-            rest = rest[2:]
-            rest = rest[rest.find("/") :] if "/" in rest else ""
-        if rest:
-            out.append(unquote(rest.split("?", 1)[0].split("#", 1)[0]))
+        begin = start + 5
+        if word.startswith("//", begin):
+            slash = word.find("/", begin + 2)  # never past the next `file://`'s own `/`
+            begin = len(word) if slash == -1 else slash
+        if begin < len(word):
+            found = _FILE_PATH_END.search(word, begin)
+            end = found.start() if found else len(word)
+            budget -= end - begin
+            if budget < 0:
+                raise _Unanalyzable("it names more file: URL text than the check reads")
+            out.append(unquote(word[begin:end]))
         start = lowered.find("file:", start + 5)
     return out
+
+
+#: Where a ``file:`` URL's path ends: its query or fragment.
+_FILE_PATH_END = re.compile(r"[?#]")
 
 
 def _cluster_tails(word: str) -> list[str]:
@@ -9718,6 +9738,67 @@ def _script_runs(argv: list[str]) -> _Found:
 
 
 _LAUNCHING_OPTIONS["script"] = _script_runs
+
+
+#: bun's options as bun reads them (1.3.8, ``bun --help`` 1.3): ``-e`` / ``--eval`` and ``-p``
+#: / ``--print`` run their value as code, as node's do; ``-r``, ``-c`` and ``-F`` take one.
+_BUN_GRAMMAR = _Grammar(
+    inline=frozenset("ep"),
+    values=frozenset("rcF"),
+    long_inline=frozenset({"--eval", "--print"}),
+    long_values=frozenset({"--preload", "--config", "--filter"}),
+)
+#: deno's global options that take the next word (``deno --help`` 2.9).
+_DENO_VALUES = frozenset({"-L", "--log-level"})
+
+
+def _runtime_inline(argv: list[str]) -> list[Inner]:
+    """(1.3.8) deno, bun and tsx given code on their command line, refused as ``node -e``
+    is (:class:`_InlineCode`): ``deno eval`` and ``deno repl --eval``, bun's
+    ``-e`` / ``--eval`` / ``-p`` / ``--print`` (:data:`_BUN_GRAMMAR`), tsx's, which are
+    node's (:data:`_NODE_GRAMMAR`, ``--import data:`` included), and a ``data:`` URL deno
+    or bun runs as its script or a module (``deno run 'data:text/javascript,...'``).
+    Spellings from ``deno --help`` (2.9), ``bun --help`` (1.3) and tsx 4.21's option
+    table. The command stays a leaf an allow rule must name."""
+    program = _program(argv[0]).rpartition("/")[2]
+    args = argv[1:]
+    if program == "tsx":
+        option = _NODE_GRAMMAR.inline_option(args)
+    elif program == "bun":
+        option = _BUN_GRAMMAR.inline_option(args) or _data_url_word(args)
+    else:
+        option = _deno_inline(args) or _data_url_word(args)
+    if option:
+        raise _InlineCode(f"it runs inline code ({option})")
+    return []
+
+
+def _deno_inline(args: list[str]) -> str:
+    """The inline-code form of deno's arguments (1.3.8): ``eval`` as its subcommand, after
+    any global options, or ``repl`` with ``--eval``; else ""."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        index += 2 if args[index] in _DENO_VALUES else 1
+    command = args[index] if index < len(args) else ""
+    if command == "eval":
+        return "deno eval"
+    rest = args[index + 1 :]
+    if command == "repl" and any(word.split("=", 1)[0] == "--eval" for word in rest):
+        return "--eval"
+    return ""
+
+
+def _data_url_word(args: list[str]) -> str:
+    """``data: URL`` when a word, or an option's ``=`` value, is a ``data:`` URL (1.3.8),
+    which deno and bun run as code; else ""."""
+    for word in args:
+        value = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
+        if value[:5].casefold() == "data:":
+            return "data: URL"
+    return ""
+
+
+_LAUNCHING_OPTIONS.update(dict.fromkeys(("deno", "bun", "tsx"), _runtime_inline))
 #: The programs whose command is walked beside them (1.3.3).
 _RUNNER_PROGRAMS = frozenset(_RUNNERS) | {"script"}
 
@@ -14294,9 +14375,12 @@ def _client(word: str) -> str | None:
 
 
 #: Variables that point a network client at a configuration file, which may name the URL
-#: (``CURL_HOME`` and ``HOME`` for ``.curlrc``, ``WGETRC``): set in the line, the hosts it
-#: connects to are not known.
-_CLIENT_CONFIG_VARIABLES = frozenset({"CURL_HOME", "WGETRC", "XDG_CONFIG_HOME", "HOME"})
+#: (``CURL_HOME`` and ``HOME`` for ``.curlrc``, ``WGETRC``; 1.3.8: httpie's and xh's
+#: ``config.json``, whose default options come before the line's words): set in the line,
+#: the hosts it connects to are not known.
+_CLIENT_CONFIG_VARIABLES = frozenset(
+    {"CURL_HOME", "WGETRC", "XDG_CONFIG_HOME", "HOME", "HTTPIE_CONFIG_DIR", "XH_CONFIG_DIR"}
+)
 #: Options of those clients whose value is a number, so ``curl -m 0.5`` is not read as the
 #: address 0.0.0.5 (``curl --help all`` 8.7, ``wget --help`` 1.24).
 _NUMERIC_OPTIONS: dict[str, frozenset[str]] = {
@@ -14315,6 +14399,125 @@ _NUMERIC_OPTIONS: dict[str, frozenset[str]] = {
         )
     ),
 }
+#: (1.3.8) Options whose value is the request's body (``curl --help all`` 8.9, ``wget --help``
+#: 1.25): a ``NAME=value`` there is a form field (``-d 'email=root@localhost'``), read as data
+#: as 1.3.5 read every such word, never whole as a URL. Their other words are read as before.
+#: curl's ``-e`` / ``--referer`` is a header it sends, and it connects nowhere for it.
+_DATA_OPTIONS: dict[str, frozenset[str]] = {
+    "curl": frozenset(
+        _words(
+            "-d --data --data-ascii --data-binary --data-raw --data-urlencode -F --form "
+            "--form-string --json -e --referer"
+        )
+    ),
+    "wget": frozenset(_words("--post-data --body-data")),
+}
+#: (1.3.8) curl's short options that take no value (``curl --help all`` 8.9): in a cluster
+#: after only these, a data letter's value is data and a flag's tail is no value at all.
+_CURL_FLAG_LETTERS = frozenset("aqfGgI0ik46jlLMn:NZ#pJORSs231BvV")
+#: (1.3.8) curl's and wget's options whose value makes the client connect somewhere, or
+#: sets a proxy, a resolver or an address. curl (``curl --help all`` 8.9.1): ``-x`` /
+#: ``--proxy``, ``--preproxy``, ``--proxy1.0`` and the ``--socks4`` / ``--socks4a`` /
+#: ``--socks5`` / ``--socks5-hostname`` proxies, ``--noproxy`` (the hosts it reaches without
+#: one), ``--connect-to``, ``--resolve``, ``--doh-url``, ``--dns-servers``,
+#: ``--dns-interface``, ``--dns-ipv4-addr``, ``--dns-ipv6-addr``, ``--url``, ``--interface``,
+#: ``-P`` / ``--ftp-port`` (the address the server connects back to),
+#: ``--haproxy-clientip``, ``--ipfs-gateway``, ``--unix-socket``,
+#: ``--abstract-unix-socket``, ``--request-target`` (the target a proxy is asked for),
+#: ``--alt-svc`` (a cache that sends it to other hosts) and ``-K`` / ``--config`` (its
+#: options from a file). wget (``wget --help`` and wget(1), GNU Wget 1.25): ``-e`` /
+#: ``--execute`` (a wgetrc command: ``http_proxy``, ``bind_address`` ...),
+#: ``--bind-address``, ``--bind-dns-address`` and ``--dns-servers`` (wget(1), built with
+#: c-ares), ``-B`` / ``--base``, ``-D`` / ``--domains`` (the hosts a recursion may reach),
+#: ``-i`` / ``--input-file``, ``--input-metalink`` (wget(1), built with metalink) and
+#: ``--config``. Each takes a value. Their values and the positional words keep every
+#: host reading; the value of any other option the client knows names no host it connects
+#: to, and is read as 1.3.5 read it (:func:`_plain_words`).
+_CONNECTING_OPTIONS: dict[str, frozenset[str]] = {
+    "curl": frozenset(
+        _words(
+            "-x --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 --socks5-hostname "
+            "--noproxy --connect-to --resolve --doh-url --dns-servers --dns-interface "
+            "--dns-ipv4-addr --dns-ipv6-addr --url --interface -P --ftp-port "
+            "--haproxy-clientip --ipfs-gateway --unix-socket --abstract-unix-socket "
+            "--request-target --alt-svc -K --config"
+        )
+    ),
+    "wget": frozenset(
+        _words(
+            "-e --execute --bind-address --bind-dns-address --dns-servers -B --base -D "
+            "--domains -i --input-file --input-metalink --config"
+        )
+    ),
+}
+#: (1.3.8) httpie's options (its argparse table, httpie 3.2.4 ``http --help``) and xh's
+#: (xh(1) and ``src/cli.rs``, xh 0.26.3), each to whether it takes the next word as its
+#: value. Both read ``[OPTIONS] [METHOD] URL [REQUEST_ITEM ...]``: only the URL is a host,
+#: and a request item (``name=value``, ``name==value``, ``name:=json``, ``name@file``,
+#: ``Header:value``) is read as data, as 1.3.5 read it. Every ``--OPTION`` has a value-less
+#: ``--no-OPTION``. xh also answers to ``http`` / ``https``, so those names read both tables.
+_HTTPIE_OPTIONS: dict[str, bool] = dict.fromkeys(
+    _words(
+        "--auth --auth-type --boundary --cert --cert-key --cert-key-pass --ciphers "
+        "--default-scheme --format-options --history-print --max-headers --max-redirects "
+        "--output --pretty --print --proxy --raw --response-charset --response-mime --session "
+        "--session-read-only --ssl --style --timeout --verify -A -P -a -o -p -s"
+    ),
+    True,
+) | dict.fromkeys(
+    _words(
+        "--all --body --check-status --chunked --compress --continue --debug --download "
+        "--follow --form --headers --help --ignore-netrc --ignore-stdin --json --manual --meta "
+        "--multipart --no-sorted --no-unsorted --offline --path-as-is --quiet --sorted --stream "
+        "--traceback --unsorted --verbose --version -F -I -S -b -c -d -f -h -j -m -q -v -x"
+    ),
+    False,
+)
+_XH_OPTIONS: dict[str, bool] = dict.fromkeys(
+    _words(
+        "--raw --pretty --format-options --style --response-charset --response-mime --print "
+        "--history-print --output --session --session-read-only --auth-type --auth --bearer "
+        "--max-redirects --timeout --proxy --verify --cert --cert-key --ssl --default-scheme "
+        "--http-version --resolve --interface --unix-socket --generate --unstable-m-sig-id "
+        "--unstable-m-sig-key --unstable-m-sig-alg --unstable-m-sig-comp -s -p -P -o -A -a"
+    ),
+    True,
+) | dict.fromkeys(
+    _words(
+        "--json --form --multipart --headers --body --meta --verbose --debug --all --quiet "
+        "--stream --compress --download --continue --ignore-netrc --offline --check-status "
+        "--follow --native-tls --https --ipv4 --ipv6 --ignore-stdin --curl --curl-long --help "
+        "--version -j -f -h -b -m -v -q -S -x -d -c -F -4 -6 -I -V"
+    ),
+    False,
+)
+_REQUEST_ITEM_CLIENTS: dict[str, dict[str, bool]] = {
+    "http": _HTTPIE_OPTIONS | _XH_OPTIONS,
+    "https": _HTTPIE_OPTIONS | _XH_OPTIONS,
+    "xh": _XH_OPTIONS,
+    "xhs": _XH_OPTIONS,
+}
+#: (1.3.8) httpie's and xh's options whose value sets where the client connects. httpie
+#: 3.2.4's argparse parser (``httpie/cli/definition.py``): ``--proxy`` (PROTOCOL:PROXY_URL)
+#: and ``--default-scheme``, which ``_process_url`` (``httpie/cli/argparser.py``) puts
+#: before a URL with no scheme, so ``--default-scheme 'http://10.0.0.5#' example.com`` sends
+#: to 10.0.0.5. xh 0.26.3 (xh(1) and ``src/cli.rs``): ``--proxy``, ``--default-scheme``
+#: (``construct_url`` reads it the same way), ``--resolve`` (HOST:ADDRESS), ``--interface``
+#: and ``--unix-socket``. Their values and the positional words keep every host reading;
+#: the value of any other option the client knows is read as 1.3.5 read it.
+_HTTPIE_CONNECTING = frozenset(_words("--proxy --default-scheme"))
+_XH_CONNECTING = frozenset(_words("--proxy --default-scheme --resolve --interface --unix-socket"))
+_REQUEST_CONNECTING: dict[str, frozenset[str]] = {
+    "http": _HTTPIE_CONNECTING | _XH_CONNECTING,
+    "https": _HTTPIE_CONNECTING | _XH_CONNECTING,
+    "xh": _XH_CONNECTING,
+    "xhs": _XH_CONNECTING,
+}
+#: httpie's long options, any unique prefix of which argparse reads as the option.
+_HTTPIE_LONG = tuple(name for name in _HTTPIE_OPTIONS if name.startswith("--"))
+#: A first positional httpie (``^[a-zA-Z]+$``, which allows a final newline) or xh (ASCII
+#: letters) may read as the method, so the URL is the word after it.
+_METHOD_SHAPED = re.compile(r"[A-Za-z]+\n?")
 #: Where a URL's authority ends. Every ``://`` starts one, whatever comes before it, so the
 #: scan is one pass.
 _AUTHORITY_END = re.compile(r"[/?#\s]")
@@ -14337,6 +14540,10 @@ _HOST_LABELS: dict[SSRFEgressVerdict, str] = {
 }
 
 
+#: The shell policy's rule for a URL whose host no reading can judge (1.3.8); core reads it
+#: as unreadable input, which shadow mode never waives.
+_URL_UNREAD = "url (unreadable host)"
+
 #: A web scheme followed by one ``/`` or ``\\`` only (``http:/169.254.169.254``).
 _ONE_SLASH = re.compile(r"(?:https?|wss?|ftps?):[/\\](?![/\\])", re.IGNORECASE)
 
@@ -14355,31 +14562,149 @@ def _url_hosts(word: str) -> list[str]:
     """The host after each ``://`` in ``word`` (any scheme): the authority up to ``/``, ``?``,
     ``#`` or whitespace, after its ``@``, less its port. An authority with a ``\\``
     (``http://169.254.169.254\\@example.com/``, read two ways) or two ``@`` is
-    :data:`_UNREADABLE_HOST`."""
+    :data:`_UNREADABLE_HOST`. A web scheme's host is also read as a WHATWG client reads it
+    (:func:`_whatwg_hosts`)."""
     hosts: list[str] = []
+    if "\t" in word or "\n" in word or "\r" in word:
+        # (1.3.8) WHATWG and urlsplit drop every tab and newline: `http://l\tocalhost/` is
+        # localhost to them, so the word is read without them too
+        hosts += _url_hosts(word.translate(_URL_TAB_NEWLINE))
     starts = [at + 3 for at in _all("://", word)]
     # `http:/host` and `http:\\host`: curl, and git through it, take a web URL with one slash
     starts += [match.end() for match in _ONE_SLASH.finditer(word)]
     for start in sorted(starts):
         while start < len(word) and word[start] in "/\\":
             start += 1  # curl takes `http:///host`: an empty authority is skipped
-        end_match = _AUTHORITY_END.search(word, start)
-        authority = word[start : end_match.start() if end_match else len(word)]
-        if not authority and not word[: max(0, start - 1)].lower().rstrip("/:\\").endswith("file"):
+        # (1.3.8) found up to a backslash too, so each authority is read once: one that
+        # reaches a backslash is the unreadable kind below (`http:\\a` repeated was
+        # quadratic)
+        end_match = _AUTHORITY_OR_BACKSLASH.search(word, start)
+        end = end_match.start() if end_match else len(word)
+        authority = word[start:end]
+        if not authority and not _ends_in_file(word, start - 1):
             hosts.append(_UNREADABLE_HOST)  # `http://` with no host: curl reads it two ways
             continue
-        if "\\" in authority or authority.count("@") > 1:
+        if word[end : end + 1] == "\\" or authority.count("@") > 1:
             # read two ways: `http://169.254.169.254\\@example.com/`, and with two `@`
             # one parser takes the host after the first, another after the last
             hosts.append(_UNREADABLE_HOST)
             continue
-        hostport = authority.rpartition("@")[2]
-        if hostport.startswith("["):
-            hosts.append(hostport[: hostport.find("]") + 1] if "]" in hostport else hostport)
-        else:
-            host, colon, port = hostport.rpartition(":")
-            hosts.append(host if colon and (port.isdigit() or not port) else hostport)
+        hosts += _authority_hosts(authority)
+    return hosts + _whatwg_hosts(word)
+
+
+def _authority_hosts(authority: str) -> list[str]:
+    """The host of one URL authority: after its last ``@``, less its port; a bracketed one
+    whose brackets parsers read differently is :data:`_UNREADABLE_HOST`."""
+    # (1.3.8) wget ends a host at `;` too (an ftp URL's `;type=i`): read up to it as well
+    cut = _authority_hosts(authority.partition(";")[0]) if ";" in authority else []
+    hostport = authority.rpartition("@")[2]
+    if hostport.startswith("[") and "$" not in hostport and _bracket_problem(hostport):
+        return [_UNREADABLE_HOST, *cut]  # (1.3.8) `http://[]127.0.0.1/`, `[2606:4700::]0`
+    if hostport.startswith("["):
+        return [hostport[: hostport.find("]") + 1] if "]" in hostport else hostport, *cut]
+    host, colon, port = hostport.rpartition(":")
+    return [
+        host if colon and (port.isdigit() or not port) else hostport,
+        *_bracketed_address(hostport),
+        *cut,
+    ]
+
+
+#: Where curl's reading of an authority ends, or where a ``\\`` makes it unreadable.
+_AUTHORITY_OR_BACKSLASH = re.compile(r"[/?#\s\\]")
+#: A special scheme (WHATWG's ``http``, ``https``, ``ws``, ``wss``, ``ftp``) that starts a
+#: URL, and the run of ``/`` and ``\\`` after it, none included (1.3.8).
+_WHATWG_SCHEME = re.compile(r"(?<![A-Za-z0-9+.\-])(?:https?|wss?|ftp):[/\\]*", re.IGNORECASE)
+#: Where a WHATWG client ends a special URL's authority (whitespace is not one of them).
+_WHATWG_AUTHORITY_END = re.compile(r"[/\\?#]")
+#: What may stand before a URL a program is handed whole: the word's start, an option's
+#: ``=``, or a quote or bracket in code (``fetch('http:...')``).
+_URL_OPENERS = frozenset("='\"`([{<,;")
+_WHITESPACE = re.compile(r"\s")
+#: C0 controls and the space: what a WHATWG parser trims from either end of a URL.
+_C0_OR_SPACE = "".join(chr(code) for code in range(0x21))
+
+
+def _whatwg_hosts(word: str) -> list[str]:
+    """The host a WHATWG client (Node's ``fetch`` and ``URL``, Deno, a browser) reads after
+    each special scheme in ``word`` (1.3.8): after any run of ``/`` and ``\\``, none
+    included (``http:169.254.169.254/``, ``HTTP:/\\169.254.169.254/``), up to ``/``, ``\\``,
+    ``?`` or ``#``, after its last ``@``, less its port. For a URL the word holds whole, or
+    after an opener (``fetch('``), whitespace does not end the authority either: in
+    ``http://a\u00a0@169.254.169.254/`` the host is 169.254.169.254, the rest userinfo. A
+    host holding whitespace is no host (a WHATWG parser refuses it), and only a host-shaped
+    one counts (:func:`_shaped`), so ``HTTP:200`` in a log pattern is not read as an
+    address. Each authority is read up to the next scheme at most, so the scan is linear."""
+    matches = list(_WHATWG_SCHEME.finditer(word))
+    if not matches:
+        return []
+    lead = len(word) - len(word.lstrip(_C0_OR_SPACE))
+    hosts: list[str] = []
+    for index, match in enumerate(matches):
+        start = match.end()
+        stop = matches[index + 1].start() if index + 1 < len(matches) else len(word)
+        end_match = _WHATWG_AUTHORITY_END.search(word, start, stop)
+        end = end_match.start() if end_match else stop
+        authority = word[start:end]
+        handed = match.start() == lead or word[match.start() - 1] in _URL_OPENERS
+        if not handed:
+            authority = _WHITESPACE.split(authority, maxsplit=1)[0]
+        hostport = authority.rpartition("@")[2].strip(_C0_OR_SPACE)
+        if not hostport or any(char.isspace() for char in hostport):
+            continue  # no host, or one a WHATWG parser refuses
+        if handed and "$" in _host_name(hostport):
+            # (1.3.8) `http:$H`, `http:${H}/`, `http:x@$H`: a URL handed whole whose host
+            # the shell decides, held as `http://$H` is
+            hosts.append(hostport)
+            continue
+        port = _ascii_digits(hostport.rpartition(":")[2]) and ":" in hostport
+        hosts += [
+            host
+            for host in _authority_hosts(hostport)
+            if host == _UNREADABLE_HOST
+            or host.startswith("[")
+            or _shaped(host, port=port, pathed=end_match is not None)
+        ]
     return hosts
+
+
+def _ends_in_file(word: str, end: int) -> bool:
+    """Whether ``word[:end]``, less its trailing ``/``, ``:`` and ``\\``, ends in ``file``
+    (any case), read backward from ``end`` so each URL's check reads its own run only."""
+    at = max(0, end)
+    while at > 0 and word[at - 1] in "/:\\":
+        at -= 1
+    return word[max(0, at - 4) : at].lower() == "file"
+
+
+def _bracket_problem(host_port: str, *, bare: bool = False) -> bool:
+    """Whether ``host_port`` (a URL's host and port, starting with ``[``) is not one IPv6
+    literal and its port (1.3.8): empty brackets before more text (``[]127.0.0.1``), or
+    text after them that is no ``:port`` (``[2606:4700::]0``). ``urlsplit`` reads the
+    bracketed text alone and drops the rest; curl and WHATWG refuse both. Outside a URL
+    (``bare``, a word a client may read as one) ``[]`` alone stays data, as before."""
+    close = host_port.find("]")
+    if close < 0:
+        return False  # read as written, as before: no reading of it is an address
+    after = host_port[close + 1 :]
+    if close == 1 and not after:
+        return not bare
+    return close == 1 or bool(after) and not (after[0] == ":" and _ascii_digits(after[1:] or "0"))
+
+
+def _bracketed_address(host_port: str) -> list[str]:
+    """The IPv6 address ``urlsplit`` reads in a host that holds a bracket after other text
+    (1.3.8): ``x[::1]`` is ``::1`` to it, the text before the bracket dropped. Only a
+    bracketed address counts, so a pattern (``www[.]``) is not read as a host."""
+    if "$" in host_port or "[" not in host_port:
+        return []
+    inner = host_port.partition("[")[2].partition("]")[0]
+    try:
+        ipaddress.IPv6Address(inner.split("%", 1)[0])
+    except ValueError:
+        return []
+    return [f"[{inner}]"]
 
 
 #: URL schemes a network client takes with or without slashes (``http:169.254.169.254``,
@@ -14391,40 +14716,197 @@ _CLIENT_SCHEME = re.compile(
 )
 
 
-def _bare_hosts(word: str) -> list[str]:
+def _bare_hosts(word: str, *, data: bool = False) -> list[str]:
     """What a network client may read as a host in ``word`` with no ``://``: ``host``,
     ``host:port``, ``host/path``, ``user@host``, ``[v6]``, ``//host``, a scheme with any
     number of slashes or backslashes (``http:/host``, ``http:host``), a proxy setting's
-    value (``http_proxy=host:3128``; any other ``NAME=value`` is data), and each part of a colon list (``TCP:host:port``,
-    ``name:443:addr``). Only a host-shaped part counts: dotted, IPv6, a metadata name or
-    ``localhost``, ``0``, or a number that is an address (``2852039166``, ``0x``, one with a
-    port or a path), so a plain number (``--retry 5``, a port) is not read as one."""
+    value (``http_proxy=host:3128``; any other ``NAME=value`` is data), each part of a colon
+    list (``TCP:host:port``, ``name:443:addr``), each entry of a comma list (curl's
+    ``--resolve name:443:addr,addr`` and ``--dns-servers``), and the address after a
+    ``host:port:`` (``--resolve name:443:::1``, ``--connect-to``). Only a host-shaped part
+    counts: dotted, IPv6, a metadata name or ``localhost``, ``0``, or a number that is an
+    address (``2852039166``, ``0x``, one with a port or a path), so a plain number
+    (``--retry 5``, a port) is not read as one.
+
+    ``data`` (1.3.8): the value of a :data:`_DATA_OPTIONS` option, where any ``NAME=value``
+    but a proxy setting is a form field, as 1.3.5 read every such word. Otherwise a host
+    the shell decides after a scheme or a ``@`` (``http:$H``, ``x@$H``) is returned as
+    written, which the caller holds; a ``$`` in the port only (``-u me@corp.com:$TOKEN``)
+    decides no host."""
     text = word.strip()
     if "=" in text:
         name, _, value = text.partition("=")
-        if not name.strip().lower().endswith("proxy"):
-            return []  # `-d ip=10.0.0.5` is data; only a proxy setting names a host
-        text = value.strip()  # wgetrc reads `http_proxy = host` too
+        setting = name.strip().lower().replace("_", "").replace("-", "")
+        if setting.endswith("proxy") or (not data and setting in _HOST_SETTINGS):
+            # wgetrc reads `http_proxy = host` too, and (1.3.8) `-e dns_servers=127.0.0.1`
+            # as `--dns-servers=127.0.0.1`
+            text = value.strip()
+        elif data or (_URL_PART.search(name) is None and "@" not in value):
+            # `-d ip=10.0.0.5` and `A=([0]=x)` are data; only a proxy setting names a host
+            return []
+        # (1.3.8) any other word is read whole, as curl reads it as a URL: the `=` of
+        # `169.254.169.254/?a=b` is in its query, the one of `user=x@169.254.169.254/` in
+        # its userinfo, and `TCP:host:port,opt=1` is a socat address
     if not text or any(char.isspace() for char in text) or "://" in text:
         return []
-    text = _CLIENT_SCHEME.sub("", text, count=1).lstrip("/\\")
-    text = text.rpartition("@")[2]
+    unschemed = _CLIENT_SCHEME.sub("", text, count=1)
+    schemed = len(unschemed) < len(text)
+    text = unschemed.lstrip("/\\")
+    found = _bare_reading(text.rpartition("@")[2])
+    if not data and "$" in text:
+        authority = _HOST_END.split(text, maxsplit=1)[0]
+        host = authority.rpartition("@")[2]
+        if (schemed or "@" in authority) and "$" in _host_name(host):
+            found.append(host)  # (1.3.8) `x@$H`, `http:$H`: held
+    curl_end = _CURL_AUTHORITY_END.search(text)
+    curl_authority = text[: curl_end.start()] if curl_end else text
+    if "\\" in curl_authority:
+        # (1.3.8) curl ends an authority at `/`, `?` or `#` alone, so a backslash is part of
+        # it: `http:u\@169.254.169.254/?a=@x` is 169.254.169.254 to curl, where the
+        # readings here end the host at the backslash
+        found += _bare_reading(curl_authority.rpartition("@")[2])
+    cut = _HOST_END.search(text)
+    if cut is not None and "@" in text[cut.start() :]:
+        # (1.3.8) curl ends the authority at the first `/`, `?` or `#` and takes the host
+        # after the last `@` before it: `169.254.169.254/latest/@example.com` is
+        # 169.254.169.254 to it, the `@` in its path
+        found += _bare_reading(text[: cut.start()].rpartition("@")[2] + text[cut.start() :])
+    return found
+
+
+#: Where a bare host ends: its path, query or fragment.
+_HOST_END = re.compile(r"[/\\?#]")
+#: Where curl ends an authority (1.3.8): a backslash is not one of them.
+_CURL_AUTHORITY_END = re.compile(r"[/?#]")
+#: wgetrc commands (``-e NAME=VALUE``, read without ``_`` and ``-``) whose value names a
+#: host the client connects to or through, as their options do (1.3.8).
+_HOST_SETTINGS = frozenset({"dnsservers", "bindaddress", "binddnsaddress"})
+
+
+def _host_name(host_port: str) -> str:
+    """``host_port`` less its port (1.3.8): up to a bracketed address's ``]``, else up to
+    the first ``:``, so a ``$`` only in the port (``corp.com:$TOKEN``) decides no host."""
+    if host_port.startswith("["):
+        return host_port[: host_port.find("]") + 1] if "]" in host_port else host_port
+    return host_port.partition(":")[0]
+
+
+def _bare_reading(text: str) -> list[str]:
+    """The hosts of one reading of a bare word (see :func:`_bare_hosts`), its userinfo
+    dropped."""
     if text.startswith("["):
+        head = _HOST_END.split(text, maxsplit=1)[0]
+        if "$" not in head and _bracket_problem(head, bare=True):
+            return [_UNREADABLE_HOST]  # (1.3.8) `[]127.0.0.1`, `[2606:4700::]0/`
         return [text[: text.find("]") + 1] if "]" in text else text]
-    head = re.split(r"[/\\?#]", text, maxsplit=1)[0]
+    head = _HOST_END.split(text, maxsplit=1)[0]
     pathed = len(head) < len(text)
+    out = _colon_parts(head, pathed=pathed)
+    if ";" in head:
+        # (1.3.8) wget ends a host at `;` (`169.254.169.254;type=i`): read up to it as well
+        out += _colon_parts(head.partition(";")[0], pathed=pathed)
+    if "," in head:
+        # (1.3.8) a comma list: curl's `--resolve name:443:addr,addr` connects to the first
+        # address, `--dns-servers` takes a list; each entry is read as a host of its own
+        for entry in dict.fromkeys(head.split(",")):  # an entry repeated reads the same
+            out += _colon_parts(entry, pathed=pathed)
+            if entry.startswith("[") and "]" in entry:
+                out.append(entry[: entry.find("]") + 1])
+    return out
+
+
+def _colon_parts(head: str, *, pathed: bool) -> list[str]:
+    """Each host-shaped part of the colon list ``head``, the whole of it when it has more
+    than two parts (an IPv6 address), and the address after a ``host:port:`` (1.3.8)."""
     parts = head.split(":")
     out = [head] if len(parts) > 2 else []
-    for index, part in enumerate(parts):
+    spelled = _folded_parts(head, parts)
+    for index in _marked_parts(head, parts, spelled):
+        part = parts[index]
         port = index + 1 < len(parts) and _ascii_digits(parts[index + 1])
-        low = part.lower().rstrip(".")
-        named = low in _METADATA_HOSTNAMES or low == "localhost" or low.endswith(".localhost")
-        numbered = _ascii_digits(low) and (
-            low == "0" or port or pathed or len(low) > 8 or int(low) >= 1 << 24
-        )
-        if named or numbered or "." in low or low.startswith("0x"):
+        if _shaped(part, port=port, pathed=pathed, fold=spelled[index] if spelled else None):
             out.append(part)
+    if len(parts) > 3 and _ascii_digits(parts[1]):
+        # (1.3.8) curl's `--resolve name:443:::1` and `--connect-to a:443:[::1]:80`: after
+        # a host and a port, an address that holds colons of its own
+        rest = head.split(":", 2)[2]
+        out.append(rest[: rest.find("]") + 1] if rest.startswith("[") and "]" in rest else rest)
     return out
+
+
+#: What every part :func:`_shaped` can find a host in holds, as written, folded or
+#: percent-decoded: a dot, an ASCII digit (a number, ``0x``), a host name, or a ``%``.
+_HOST_MARK = re.compile(
+    "|".join([r"[.%0-9]", "localhost", *map(re.escape, sorted(_METADATA_HOSTNAMES))])
+)
+
+
+def _marked_parts(head: str, parts: list[str], spelled: list[str] | None) -> list[int]:
+    """The index of each part of the colon list ``head`` that holds a mark of a host
+    (:data:`_HOST_MARK`) as written, lower-cased or folded, in order (1.3.8). A part with
+    none cannot be host-shaped, so a long list is not read part by part (``TCP:`` and
+    ``\uff4c:`` repeated was thirty times slower). Every part is listed when a reading
+    does not keep the colons in place."""
+    marked: set[int] = set()
+    for text in (head.lower(), None if spelled is None else ":".join(spelled)):
+        if text is None:
+            continue
+        if text.count(":") != len(parts) - 1:
+            return list(range(len(parts)))
+        part = at = 0
+        for match in _HOST_MARK.finditer(text):
+            part += text.count(":", at, match.start())
+            at = match.start()
+            marked.add(part)
+    return sorted(marked)
+
+
+def _folded_parts(head: str, parts: list[str]) -> list[str] | None:
+    """Each part of ``head`` folded as :func:`~._url_host.folded` folds a host (1.3.8), or
+    None when ``head`` is ASCII (nothing to fold). The list is folded whole when no
+    character folds to ``:``, so a long list costs one pass."""
+    if head.isascii():
+        return None
+    whole = folded(head).split(":")
+    return whole if len(whole) == len(parts) else [folded(part) for part in parts]
+
+
+def _shaped(part: str, *, port: bool, pathed: bool, fold: str | None = None) -> bool:
+    """Whether ``part`` is shaped like a host a client connects to (:func:`_host_shaped`)
+    as written, percent-decoded or folded (1.3.8: ``l%6fcalhost`` and ``LOCALHOST\u3002``
+    were not host-shaped as written). ``fold`` is ``part`` already folded, when known."""
+    low = part.lower().rstrip(".")
+    if _host_shaped(low, port=port, pathed=pathed):
+        return True
+    if not part.isascii():
+        form = (fold if fold is not None else folded(part)).rstrip(".")
+        if form != low and _host_shaped(form, port=port, pathed=pathed):
+            return True
+    if "%" in part:
+        decoded = unquote(part)
+        return any(
+            _host_shaped(form, port=port, pathed=pathed)
+            for form in (decoded.lower().rstrip("."), folded(decoded).rstrip("."))
+        )
+    return False
+
+
+#: What a ``NAME=value`` word's name holds when the word is a URL or an address, not a
+#: setting (``169.254.169.254/?a=b``, ``TCP:host:80,crlf=1``; never ``ip`` or ``[0]``).
+_URL_PART = re.compile(r"[/\\?#:,@;]")
+
+
+def _host_shaped(low: str, *, port: bool, pathed: bool) -> bool:
+    """Whether ``low`` (one lower-cased spelling of a colon-list part) is shaped like a host
+    a client connects to: a metadata name or ``localhost``, dotted, ``0x``, or a number
+    that is an address (``2852039166``, ``0`` in any number of digits, one with a port or a
+    path). (1.3.8) ``00`` and ``0000`` are 0.0.0.0 to inet_aton as ``0`` is, and so is each
+    spelling that folds or decodes to one (``\uff10\uff10``, ``%30%30``)."""
+    named = low in _METADATA_HOSTNAMES or low == "localhost" or low.endswith(".localhost")
+    numbered = _ascii_digits(low) and (
+        not low.lstrip("0") or port or pathed or len(low) > 8 or int(low) >= 1 << 24
+    )
+    return named or numbered or "." in low or low.startswith("0x")
 
 
 def _globs_url(host: str) -> bool:
@@ -14437,54 +14919,109 @@ def _globs_url(host: str) -> bool:
     return bool(set(inner) & set("[]"))
 
 
+#: The order findings rank in (1.3.8): of every kind a host's spellings name, the first
+#: listed here is the one returned, so a line meets one verdict whatever order a set of
+#: spellings is read in (an unreadable spelling, refused under ``internal_urls="ask"``
+#: too, once lost to a loopback one under some hash seeds).
+_FINDING_RANK: tuple[str, ...] = (
+    _UNREADABLE_HOST,
+    *dict.fromkeys(_HOST_LABELS.values()),
+    "internal",
+)
+#: A C0 control or DEL: inside a host no client connects to the host as written (WHATWG
+#: forbids one, curl refuses the URL), so the host cannot be read (1.3.8).
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+#: Where wget ends a host once it is percent-decoded, or an ftp host (1.3.8).
+_DECODED_HOST_END = re.compile(r"[/\\?#;]")
+#: A lone surrogate (a JSON ``"\ud800"``), which no client can encode.
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
 def _host_finding(host: str, allowed: frozenset[str]) -> str | None:
     """The kind of internal address ``host`` names (``cloud-metadata``, ``loopback``,
     ``private``...), :data:`_UNREADABLE_HOST` when a form of it cannot be read (a NUL, a
-    lone surrogate), or None. Read as written, percent-decoded and NFKC-folded (an IDNA
-    client maps ``①⑥⑨`` to ``169``), with any trailing dots and an IPv6 zone dropped. A form
-    in ``allowed``, or whose address is, is admitted."""
+    lone surrogate, a control character inside it), or None. Read as written, with C0
+    controls and spaces trimmed at its ends (as a WHATWG parser trims a URL),
+    percent-decoded and NFKC-folded (an IDNA client maps ``①⑥⑨`` to ``169``), in every
+    spelling the URL deny checks read, with any trailing dots and an IPv6 zone dropped.
+    Every form is judged and the findings ranked (:data:`_FINDING_RANK`). A form in
+    ``allowed``, or whose address is, is admitted."""
     try:
         decoded = unquote(host)
-        forms = {host, decoded, unicodedata.normalize("NFKC", decoded).translate(_DOTS)}
-        for form in forms:
-            if "\x00" in form or any("\ud800" <= char <= "\udfff" for char in form):
-                # (1.2.1) a lone surrogate too, the literal reader no longer raising on
-                # one, and before an IPv6 zone is dropped
-                return _UNREADABLE_HOST
-            name = form.strip().lower().rstrip(".")
-            if name.startswith("[") and name.endswith("]"):
-                name = name[1:-1]
-            if ":" in name:
-                name = name.split("%", 1)[0]
-            if not name or name in allowed:
-                continue
-            if name in _METADATA_HOSTNAMES:
-                return "cloud-metadata"
-            if name == "localhost" or name.endswith(".localhost"):
-                return "loopback"
-            # (1.2.1) every reading a client may take: WHATWG's (`0x`) and the all-decimal
-            # one of a leading zero (`010.0.0.1`) beside inet_aton's
-            # each reading is judged unless the address itself is allowed; a bracketed host
-            # no reading parses is unreadable
-            literals = _literal_ips(name)
-            if not literals:
-                if form.strip().startswith("["):
-                    return _UNREADABLE_HOST
-                continue
-            first_allowed = str(literals[0][0]) in allowed
-            if not first_allowed and _CANONICAL_METADATA_IPS.intersection(
-                _transition_candidates(name)
-            ):
-                return "cloud-metadata"  # IPv4-mapped, 6to4, Teredo and NAT64 forms included
-            for address, _encoding in literals:
-                if str(address) in allowed:
-                    continue
-                blocked = _blocked_reason(address)
-                if blocked is not None:
-                    return _HOST_LABELS.get(blocked[0], "internal")
+        trimmed = host.strip(_C0_OR_SPACE)
+        forms = {host, trimmed, decoded, unicodedata.normalize("NFKC", decoded).translate(_DOTS)}
+        # (1.3.8) every spelling the URL deny checks read (`_url_host.host_spellings`:
+        # case-folded, IDNA's ignored characters dropped, `local\u00adhost` is localhost)
+        spellings = host_spellings(host.strip()) - forms
+        # (1.3.8) wget decodes a host's `%2f`, `%3f` and `%23` and ends the host there, and
+        # ends an ftp host at `;` (`;type=i`): each form and spelling read up to them too
+        forms |= {_DECODED_HOST_END.split(form, maxsplit=1)[0] for form in forms}
+        spellings |= {_DECODED_HOST_END.split(form, maxsplit=1)[0] for form in spellings}
+        spellings -= forms
+        if _CONTROL.search(trimmed) or any(
+            "\x00" in form or _SURROGATE.search(form) is not None for form in (*forms, *spellings)
+        ):
+            # (1.2.1) a lone surrogate too, the literal reader no longer raising on one,
+            # and before an IPv6 zone is dropped; (1.3.8) checked over every form first,
+            # so a spelling that folds the NUL away is never judged in its place
+            return _UNREADABLE_HOST
+        kinds: set[str] = set()
+        for form in sorted(forms):
+            kinds |= _form_findings(form, allowed, _literal_ips)
+        for form in sorted(spellings):
+            kinds |= _form_findings(form, allowed, _spelling_ips)
     except (ValueError, UnicodeError):
         return _UNREADABLE_HOST
-    return None
+    return min(kinds, key=_FINDING_RANK.index) if kinds else None
+
+
+def _spelling_ips(name: str) -> list[tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, str]]:
+    """The addresses one spelling of a host is read as (1.3.8): as :func:`_literal_ips`
+    reads a host, less the spellings of the spelling, which the host's own forms read."""
+    found = []
+    literal = _decode_literal_ip(name)
+    if literal is not None:
+        found.append(literal)
+    for reading in (whatwg_ipv4(name), decimal_ipv4(name)):
+        if reading is not None:
+            found.append((ipaddress.IPv4Address(reading), "spelling"))
+    return found
+
+
+def _form_findings(
+    form: str,
+    allowed: frozenset[str],
+    read_ips: Callable[[str], list[tuple[ipaddress.IPv4Address | ipaddress.IPv6Address, str]]],
+) -> set[str]:
+    """Every kind of internal address one form of a host names (see :func:`_host_finding`)."""
+    name = form.strip().lower().rstrip(".")
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    if ":" in name:
+        name = name.split("%", 1)[0]
+    if not name or name in allowed:
+        return set()
+    if name in _METADATA_HOSTNAMES:
+        return {"cloud-metadata"}
+    if name == "localhost" or name.endswith(".localhost"):
+        return {"loopback"}
+    # (1.2.1) every reading a client may take: WHATWG's (`0x`) and the all-decimal one of
+    # a leading zero (`010.0.0.1`) beside inet_aton's; each reading is judged unless the
+    # address itself is allowed; a bracketed host no reading parses is unreadable
+    literals = read_ips(name)
+    if not literals:
+        return {_UNREADABLE_HOST} if form.strip().startswith("[") else set()
+    first_allowed = str(literals[0][0]) in allowed
+    if not first_allowed and _CANONICAL_METADATA_IPS.intersection(_transition_candidates(name)):
+        return {"cloud-metadata"}  # IPv4-mapped, 6to4, Teredo and NAT64 forms included
+    kinds: set[str] = set()
+    for address, _encoding in literals:
+        if str(address) in allowed:
+            continue
+        blocked = _blocked_reason(address)
+        if blocked is not None:
+            kinds.add(_HOST_LABELS.get(blocked[0], "internal"))
+    return kinds
 
 
 #: Options with which a network client reads its URLs from a file or stdin the policy does
@@ -14505,11 +15042,25 @@ _HELD_HOST = "$"
 _HOST_OPTIONS: dict[str, tuple[str, ...]] = {"openssl": ("-connect", "-proxy", "-host")}
 
 
-def _host_words(argv: list[str], dollar: set[str]) -> list[str]:
+def _host_words(
+    argv: list[str],
+    dollar: set[str],
+    *,
+    grammar: bool = False,
+    globbed: AbstractSet[str] | None = None,
+) -> list[str]:
     """Each host one command names: after each ``://``, and for a network client (named
     anywhere in the words, so ``command curl`` and ``/opt/x/bin/curl`` count) each bare host.
     :data:`_HELD_HOST` stands for one it reads from a file, or from a word that is wholly a
-    value the shell decides (``curl $URL``; ``-H "Authorization: Bearer $TOKEN"`` is not)."""
+    value the shell decides (``curl $URL``; ``-H "Authorization: Bearer $TOKEN"`` is not).
+
+    ``grammar`` (1.3.8): the client's words are read as it reads them, when no later word
+    names a client: httpie's and xh's request items as data (see :func:`_request_line`),
+    and the options of a program named ``curl``, ``wget``, ``http``, ``https``, ``xh`` or
+    ``xhs`` (or with ``.exe``) that connect nowhere, with their values, as 1.3.5 read them
+    (see :func:`_plain_words`); both read ``globbed``. Every other word after the client is
+    read as 1.3.5 read it too, beside every later reading: a data option's value is none
+    after curl's ``--``, where curl reads ``-d -x10.0.0.5:80`` as two URLs."""
     found: list[str] = []
     # A program the shell names only when it runs (`$C`, `/usr/bin/cur?`) may be a client.
     undecided = bool(_UNDECIDED_TARGET & set(argv[0]))
@@ -14535,20 +15086,45 @@ def _host_words(argv: list[str], dollar: set[str]) -> list[str]:
         return found
     program = _client(argv[client]) or posixpath.basename(argv[client])
     numeric = _NUMERIC_OPTIONS.get(program, frozenset())
+    data_options = _DATA_OPTIONS.get(program, frozenset())
     url_files = _URL_FILES.get(program, ())
-    skip_value = False
+    skip_value = data_value = False
     words = argv[client + 1 :]
+    grammar = grammar and all(_client(w) is None for w in words)
+    request = _RequestLine(None, frozenset(), False)
+    if grammar and program in _REQUEST_ITEM_CLIENTS:
+        request = _request_line(words, program, globbed)
+        if request.held:
+            found.append(_HELD_HOST)  # an option httpie or xh does not know, before the URL
+        if request.url is not None and _LOCALHOST_SHORTHAND.match(words[request.url]):
+            found.append("localhost")  # `http :3000/x`
+    named = posixpath.basename(argv[client]) in (program, f"{program}.exe")
+    plain = _plain_words(words, program, globbed) if grammar and named else frozenset()
+    number = False  # 1.3.5 read the word as a number option's value
     for index, word in enumerate(words):
-        found += _url_hosts(word)
+        if index in plain:
+            found += _plain_hosts(word, numeric, number=number)  # (1.3.8) as 1.3.5 read it
+        else:
+            found += _url_hosts(word) + _plain_hosts(word, numeric, number=number)
+        number = not number and word in numeric
         if skip_value:
             skip_value = False
             continue
+        data, data_value = data_value, False
         name = word.partition("=")[0] if word.startswith("--") else word[:2]
         if word.startswith("-") and name in url_files:
             found.append(_HELD_HOST)
         url_value = word.partition("=")[2] if "=" in word else "".join(words[index + 1 : index + 2])
         if word.startswith("--expand-") or (name == "--url" and url_value.startswith("@")):
             found.append(_HELD_HOST)  # curl builds the URL from --variable, or reads a file
+        if name in _SOCKET_OPTIONS:
+            # (1.3.8) curl's and xh's unix sockets are this machine (a Docker socket among
+            # them): read as localhost
+            found.append("localhost")
+        if name == "--resolve" and program in _REQUEST_ITEM_CLIENTS and ":" in url_value:
+            # (1.3.8) xh's `--resolve HOST:ADDR` takes everything after the first `:` as
+            # the address, an unbracketed IPv6 one too (`example.com:fd00:ec2::254`)
+            found.append(url_value.partition(":")[2])
         if name in ("-e", "--execute") and program in ("wget", "wget2"):
             command = (url_value if word.startswith("--") else word[2:] or url_value).partition("=")
             if command[0].strip().lower().replace("_", "") in _WGETRC_FILES:
@@ -14557,19 +15133,330 @@ def _host_words(argv: list[str], dollar: set[str]) -> list[str]:
             found.append(_HELD_HOST)  # `http$S//host`: the shell writes part of the URL
         if word in dollar and word.startswith("$"):
             found.append(_HELD_HOST)  # the whole URL or host is a value: `curl $URL`
-        if word.startswith("--"):
+        bare: list[str] = []
+        if data:
+            bare = _bare_hosts(word, data=True)  # (1.3.8) `-d 'email=root@localhost'`
+        elif word.startswith("--"):
             _, eq, value = word.partition("=")
             skip_value = not eq and name in numeric
+            data_value = not eq and name in data_options
             if eq and name not in numeric:
-                found += _bare_hosts(value)
+                bare = _bare_hosts(value, data=name in data_options)
         elif word.startswith("-") and len(word) > 1:
             skip_value = len(word) == 2 and word in numeric
+            data_value = _takes_data(word, program)
             if len(word) > 2 and word[:2] not in numeric:
-                for tail in _cluster_tails(word):  # `-sx10.0.0.5:3128`: -x after -s
-                    found += _bare_hosts(tail)
+                for at, tail in enumerate(_cluster_tails(word), start=2):  # `-sx10.0.0.5:3128`
+                    bare += _bare_hosts(tail, data=_data_tail(word, at, program))
         else:
-            found += _bare_hosts(word)
+            bare = _bare_hosts(word, data=index in request.items)
+        if index not in plain:
+            found += bare
     return found
+
+
+#: The options that point curl or xh at a unix socket rather than a host (1.3.8).
+_SOCKET_OPTIONS = frozenset({"--unix-socket", "--abstract-unix-socket"})
+
+
+def _takes_data(word: str, program: str) -> bool:
+    """(1.3.8) Whether the short option word ``word`` ends in a :data:`_DATA_OPTIONS`
+    letter that takes the next word as its value: ``-d``, or curl's ``-sd`` after only
+    :data:`_CURL_FLAG_LETTERS`."""
+    if word in _DATA_OPTIONS.get(program, ()):
+        return True
+    return (
+        program == "curl"
+        and len(word) > 2
+        and f"-{word[-1]}" in _DATA_OPTIONS["curl"]
+        and all(letter in _CURL_FLAG_LETTERS for letter in word[1:-1])
+    )
+
+
+def _data_tail(word: str, at: int, program: str) -> bool:
+    """(1.3.8) Whether the tail ``word[at:]`` of a short-option cluster is read as data. curl
+    reads the cluster's letters up to the first that is no flag
+    (:data:`_CURL_FLAG_LETTERS`), which takes the rest as its value: a tail after only
+    flags is more options, never a value, and any tail after a data letter is part of the
+    data (``-sd'email=root@localhost'``). Any other tail keeps the reading a value has."""
+    if program != "curl":
+        return False
+    for letter in word[1:at]:
+        if letter not in _CURL_FLAG_LETTERS:
+            return f"-{letter}" in _DATA_OPTIONS["curl"]
+    return True
+
+
+def _plain_words(
+    words: list[str], program: str, globbed: AbstractSet[str] | None
+) -> frozenset[int]:
+    """(1.3.8) The indices of the words after curl, wget, httpie or xh (``program``) that
+    are an option the client knows whose value connects it nowhere (``-H``, ``-u``,
+    ``--header=``, httpie's ``-a``), or that value: each is read as 1.3.5 read it
+    (:func:`_plain_hosts`), so ``-u 'svc=ops@localhost'`` names no host. A positional word
+    and the value of a :data:`_CONNECTING_OPTIONS` or :data:`_REQUEST_CONNECTING` option keep
+    every reading, and so does every word from the first the client may read otherwise on:
+    one the shell decides (a ``$``, a backtick, a glob or brace in ``globbed``, or any such
+    character when ``globbed`` is None), ``-`` or ``--``, an option the tables do not know
+    (:func:`_option_reading`, :func:`_request_reading`), httpie's and xh's option value led
+    by ``-`` (as :func:`_request_line` reads it), and for wget its first positional word
+    (GNU getopt reads every later word as one under ``POSIXLY_CORRECT``, which the line
+    need not show). curl, httpie and xh read options after their positional words."""
+    request = program in _REQUEST_ITEM_CLIENTS
+    if not request and program not in _CONNECTING_OPTIONS:
+        return frozenset()
+    plain: set[int] = set()
+    value: bool | None = None  # the next word is a value: True one that connects nowhere
+    for index, word in enumerate(words):
+        decided = "$" in word or "`" in word
+        if decided or (word in globbed if globbed is not None else not _EXPANDING.isdisjoint(word)):
+            break
+        if value is not None:
+            if request and word.startswith("-"):
+                break  # a value httpie or xh may refuse, or take for an option
+            if value:
+                plain.add(index)
+            value = None
+        elif word in ("-", "--") or not word.startswith("-"):
+            if program == "wget" or word in ("-", "--"):
+                break
+        else:
+            reading = (_request_reading if request else _option_reading)(word, program)
+            if reading is None:
+                break
+            known, value = reading
+            if known:
+                plain.add(index)
+    return frozenset(plain)
+
+
+def _option_reading(word: str, program: str) -> tuple[bool, bool | None] | None:
+    """(1.3.8) How curl or wget (``program``) reads the option word ``word``: whether it is
+    an option that connects nowhere, read with any value it holds as 1.3.5 read it, and
+    whether the next word is its value (True one that connects nowhere, False one that
+    connects, None no value); None for an option the tables do not know. curl takes a long
+    option only whole, with no ``=VALUE`` (both stop it with an error); wget, through
+    getopt_long, takes ``--name=VALUE`` too, and a prefix the tables do not read. A short
+    cluster ends at its first letter that takes a value, which takes the rest of the word,
+    or the next word. wget's ``-n`` with no letter is not known: BusyBox's wget, which
+    answers to the same name, takes its value only from the same word."""
+    connecting = _CONNECTING_OPTIONS[program]
+    curl = program == "curl"
+    if word.startswith("--"):
+        name, eq, _ = word.partition("=")
+        long = name[2:]
+        if curl and eq:
+            return None
+        if name in connecting:
+            return False, None if eq else False
+        if curl and long in _CURL_LONG_VALUES:
+            return True, True
+        if curl:
+            known = long in _CURL_LONG_FLAGS or long.removeprefix("no-") in _CURL_LONG_FLAGS
+            return (True, None) if known else None
+        if long in _WGET_TABLE.long_values:
+            return True, None if eq else True
+        if long in _WGET_TABLE.long_optional or (long in _WGET_TABLE.long_flags and not eq):
+            return True, None
+        return None
+    values = _CURL_SHORT_VALUES if curl else _WGET_TABLE.values
+    flags = _CURL_SHORT_FLAGS if curl else _WGET_TABLE.flags
+    for at, letter in enumerate(word[1:], start=1):
+        rest = word[at + 1 :]
+        if f"-{letter}" in connecting:
+            return False, None if rest else False
+        if letter in values:
+            if not (curl or rest) and letter == "n":
+                return None
+            return True, None if rest else True
+        if letter not in flags:
+            return None
+    return True, None
+
+
+def _request_reading(word: str, program: str) -> tuple[bool, bool | None] | None:
+    """(1.3.8) How httpie or xh, run as ``program``, reads the option word ``word``, as
+    :func:`_option_reading` answers for curl: whether it is an option that connects nowhere,
+    and whether the next word is its value (True one that connects nowhere, False one that
+    connects, None no value); None for an option :func:`_request_option` does not know, and
+    for ``-4`` or ``-6`` run as ``http`` or ``https``, which xh reads as a flag and httpie's
+    argparse as a positional word (a negative number). A unique prefix of an httpie long
+    option is read as that option (``--prox``)."""
+    if program in ("http", "https") and _ascii_digits(word[1:]):
+        return None
+    takes = _request_option(word, program)
+    if takes is None:
+        return None
+    if word.startswith("--"):
+        name = word.partition("=")[0]
+        table = _REQUEST_ITEM_CLIENTS[program]
+        if name not in table and not (name.startswith("--no-") and f"--{name[5:]}" in table):
+            name = next((option for option in _HTTPIE_LONG if option.startswith(name)), name)
+        if name in _REQUEST_CONNECTING[program]:
+            return False, False if takes else None
+    return True, True if takes else None
+
+
+def _plain_hosts(word: str, numeric: AbstractSet[str], *, number: bool) -> list[str]:
+    """(1.3.8) The hosts 1.3.5 read in ``word``, a word :func:`_plain_words` gives: its URLs
+    (:func:`_plain_url_hosts`) and, unless 1.3.5 read it as a number option's value
+    (``number``), its bare hosts (:func:`_plain_bare_hosts`) by its shape: a long option's
+    ``=VALUE``, each tail of a short cluster (``-sHvalue``), or the word whole."""
+    found = _plain_url_hosts(word)
+    if number:
+        return found
+    if word.startswith("--"):
+        name, eq, value = word.partition("=")
+        return found + (_plain_bare_hosts(value) if eq and name not in numeric else [])
+    if word.startswith("-") and len(word) > 1:
+        if len(word) > 2 and word[:2] not in numeric:
+            found += [host for tail in _cluster_tails(word) for host in _plain_bare_hosts(tail)]
+        return found
+    return found + _plain_bare_hosts(word)
+
+
+def _plain_url_hosts(word: str) -> list[str]:
+    """(1.3.8) The hosts 1.3.5's :func:`_url_hosts` read in ``word``: after each ``://`` and
+    each web scheme with one slash, the authority up to ``/``, ``?``, ``#`` or whitespace,
+    after its last ``@``, less its port; :data:`_UNREADABLE_HOST` for an empty one (but
+    after ``file:``) and one holding a ``\\`` or two ``@``. Each authority is read up to a
+    backslash, as :func:`_url_hosts` reads it, so the scan is linear."""
+    hosts: list[str] = []
+    starts = [at + 3 for at in _all("://", word)]
+    starts += [match.end() for match in _ONE_SLASH.finditer(word)]
+    for start in sorted(starts):
+        while start < len(word) and word[start] in "/\\":
+            start += 1
+        end_match = _AUTHORITY_OR_BACKSLASH.search(word, start)
+        end = end_match.start() if end_match else len(word)
+        authority = word[start:end]
+        empty = not authority and not _ends_in_file(word, start - 1)
+        if empty or word[end : end + 1] == "\\" or authority.count("@") > 1:
+            hosts.append(_UNREADABLE_HOST)
+            continue
+        hostport = authority.rpartition("@")[2]
+        if hostport.startswith("["):
+            hosts.append(hostport[: hostport.find("]") + 1] if "]" in hostport else hostport)
+        else:
+            host, colon, port = hostport.rpartition(":")
+            hosts.append(host if colon and (port.isdigit() or not port) else hostport)
+    return hosts
+
+
+def _plain_bare_hosts(word: str) -> list[str]:
+    """(1.3.8) The hosts 1.3.5's :func:`_bare_hosts` read in ``word``: a proxy setting's
+    value (any other ``NAME=value`` is data), else a word with no whitespace or ``://``, its
+    scheme and leading slashes dropped, after its last ``@``: a bracketed host, or each
+    host-shaped part of its colon list (dotted, a metadata name, ``localhost``, ``0x``, or a
+    number that is an address) and the whole of a list of more than two parts."""
+    text = word.strip()
+    if "=" in text:
+        name, _, value = text.partition("=")
+        if not name.strip().casefold().endswith("proxy"):
+            return []
+        text = value.strip()
+    if not text or any(char.isspace() for char in text) or "://" in text:
+        return []
+    text = _CLIENT_SCHEME.sub("", text, count=1).lstrip("/\\").rpartition("@")[2]
+    if text.startswith("["):
+        return [text[: text.find("]") + 1] if "]" in text else text]
+    head = _HOST_END.split(text, maxsplit=1)[0]
+    pathed = len(head) < len(text)
+    parts = head.split(":")
+    out = [head] if len(parts) > 2 else []
+    for index, part in enumerate(parts):
+        port = index + 1 < len(parts) and _ascii_digits(parts[index + 1])
+        low = part.casefold().rstrip(".")
+        named = low in _METADATA_HOSTNAMES or low == "localhost" or low.endswith(".localhost")
+        numbered = _ascii_digits(low) and (
+            low == "0" or port or pathed or len(low) > 8 or int(low) >= 1 << 24
+        )
+        if named or numbered or "." in low or low.startswith("0x"):
+            out.append(part)
+    return out
+
+
+def _request_option(word: str, program: str) -> bool | None:
+    """(1.3.8) Whether httpie or xh, run as ``program``, takes the word after the option
+    word ``word`` as its value; None for an option it does not know. A short cluster takes
+    it only when its last letter is the first that takes a value (``-vo FILE``); argparse
+    reads a unique prefix of an httpie long option as that option (``--off``)."""
+    table = _REQUEST_ITEM_CLIENTS[program]
+    if word.startswith("--"):
+        name, eq, _ = word.partition("=")
+        if name in table:
+            return table[name] and not eq
+        if name.startswith("--no-") and not eq and f"--{name[5:]}" in table:
+            return False  # `--no-OPTION` resets OPTION
+        matches = [option for option in _HTTPIE_LONG if option.startswith(name)]
+        if program in ("http", "https") and len(matches) == 1:
+            return _HTTPIE_OPTIONS[matches[0]] and not eq
+        return None
+    for at, letter in enumerate(word[1:], start=1):
+        takes = table.get(f"-{letter}")
+        if takes is None:
+            return None
+        if takes:
+            return at == len(word) - 1  # its value is the rest of the word, or the next word
+    return False
+
+
+class _RequestLine(NamedTuple):
+    """(1.3.8) How httpie or xh reads a command's words: the index of its URL, the indices
+    of its request items, and whether an option it does not know comes before the URL."""
+
+    url: int | None
+    items: frozenset[int]
+    held: bool
+
+
+def _request_line(words: list[str], program: str, globbed: AbstractSet[str] | None) -> _RequestLine:
+    """(1.3.8) The URL and request items of httpie's or xh's ``[OPTIONS] [METHOD] URL
+    [REQUEST_ITEM ...]`` in ``words`` (the words after the program). A word the shell
+    decides (a ``$``, a backtick, a glob or brace in ``globbed``, or any such character when
+    ``globbed`` is None), a ``--`` (argparse's reading of it differs between Python
+    versions) or an option the client does not know may change which word is the URL or
+    take a word as its value: no word from it on is a request item, and when it comes
+    before the URL is known there is none, held for an unknown option."""
+    doubt = len(words)
+    unknown = False
+    positional: list[int] = []
+    value = False
+    for index, word in enumerate(words):
+        decided = "$" in word or "`" in word or word == "--"
+        if decided or (word in globbed if globbed is not None else not _EXPANDING.isdisjoint(word)):
+            doubt = index
+            break
+        if value:
+            value = False
+            if word.startswith("-"):  # a value httpie or xh may refuse, or take for an option
+                doubt, unknown = index, True
+                break
+        elif word == "-" or not word.startswith("-"):
+            positional.append(index)
+        else:
+            takes = _request_option(word, program)
+            if takes is None:
+                doubt, unknown = index, True
+                break
+            value = takes
+    url: int | None = None
+    if positional and not _METHOD_SHAPED.fullmatch(words[positional[0]]):
+        url = positional[0]
+    elif len(positional) > 1:
+        url = positional[1]
+    elif positional and doubt == len(words):
+        url = positional[0]  # one word, method-shaped or not, is the URL
+    if url is None:
+        return _RequestLine(None, frozenset(), unknown)
+    return _RequestLine(url, frozenset(i for i in positional if url < i < doubt), False)
+
+
+#: (1.3.8) Commands that give a client's name another meaning: an alias, a loadable builtin.
+_RENAMING = frozenset({"alias", "enable", "hash", "function"})
+#: (1.3.8) httpie's and xh's shorthand for localhost: ``:3000``, ``:/path``, ``:`` (not
+#: ``://host``, which both read as ``host``).
+_LOCALHOST_SHORTHAND = re.compile(r":(?!:|//)")
 
 
 def _url_variants(words: list[str], walk: _Walk) -> list[list[str] | None]:
@@ -14838,7 +15725,16 @@ class ShellCommandPolicy:
             a bare host whose address is internal by ``SSRFEgressGuard``'s predicate:
             cloud metadata (by address in every encoding, or by name), loopback and
             ``localhost``, link-local, private, carrier-grade NAT, multicast, reserved
-            (0.21.0). A host name is not looked up. None reads nothing.
+            (0.21.0). A host name is not looked up. None reads nothing. A bare host is read
+            only for the network clients: ssh's, scp's and git's are not
+            (``ssh 169.254.169.254``, ``ssh -L 8080:169.254.169.254:80``, ``git clone
+            git@10.0.0.5:x``), since ssh to a private host is ordinary use and
+            ``git_remotes`` holds git's. A web scheme with no ``//`` is a URL in any
+            program's words, as a WHATWG client reads it: ``echo "HTTP:$CODE"`` is held as
+            ``url (undecided host)``, as ``echo "http://$H"`` is (denied under
+            ``default="allow"`` with no ask rule; an ``ask`` or ``deny`` default keeps its
+            verdict). Request data is not a host: curl's ``-d`` family and ``-e``, wget's
+            ``--post-data`` and httpie's and xh's request items, whose only host is the URL.
         allow_internal_hosts: Hosts (names or addresses, any case) ``internal_urls`` admits;
             an address matches in any encoding. ``shell_command_defaults()`` admits
             loopback, which stays asked about as ``curl`` is.
@@ -15060,6 +15956,18 @@ class ShellCommandPolicy:
         return decision
 
     def _judge(self, walk: _Walk, argument: str) -> ShellCommandDecision:
+        """:meth:`_judge_in_order`, except that a URL whose host no reading can judge is the
+        reason for any refusal (1.3.8): shadow mode never waives it, and a deny rule, a
+        write or a read refused before it stood in front of it (`rm -f x; curl
+        http://[::1]x/` under a deny rule for rm)."""
+        decision = self._judge_in_order(walk, argument)
+        if decision.verdict == "allow" or decision.rule == _URL_UNREAD:
+            return decision
+        if self.internal_urls is None:
+            return decision
+        return self._unreadable_url(argument, self._named_hosts(walk)) or decision
+
+    def _judge_in_order(self, walk: _Walk, argument: str) -> ShellCommandDecision:
         """Deny rules, then where the command writes, then what it reads and the URLs it
         names (0.21.0), then the source names a writer puts in its destination (1.3.2), then
         ``git_remotes``, then ``quantum_vulnerable``'s deny,
@@ -15480,29 +16388,47 @@ class ShellCommandPolicy:
         runs, or under ``internal_urls="ask"`` an internal one."""
         if self.internal_urls is None:
             return None, None
-        held: ShellCommandDecision | None = None
+        named = self._named_hosts(walk)
+        unread = self._unreadable_url(argument, named)
+        if unread is not None:
+            # (1.3.8) before any internal host: an earlier one's refusal, which shadow mode
+            # waives, stood in front of it (`curl http://127.0.0.1/ http://[::1]x/`)
+            return unread, None
+        return self._url_host_findings(argument, named)
+
+    def _named_hosts(self, walk: _Walk) -> list[tuple[str, str]]:
+        """Each ``(program, host)`` the line names, in its order (see :meth:`_urls`)."""
         named: list[tuple[str, str]] = []
         configured = bool(_CLIENT_CONFIG_VARIABLES & walk.values.keys())
+        # (1.3.8) a client's words are read by its own grammar (httpie's and xh's request
+        # items, the values of curl's and wget's options) while the line gives no command
+        # name another meaning (a function, an alias, `hash`, `enable`)
+        grammar = not walk.functions and all(_RENAMING.isdisjoint(argv) for argv in walk.everything)
         for argv, fed in zip(walk.raw, walk.feeds, strict=True):
             program = _program(argv[0])
             words = _brace_words(argv, walk.globbed)
             if words is None:
                 named.append((program, _UNREADABLE_HOST))
                 continue
-            named += [(program, host) for host in _host_words(words, walk.dollar)]
+            named += [
+                (program, host)
+                for host in _host_words(words, walk.dollar, grammar=grammar, globbed=walk.globbed)
+            ]
             # the same words as bash gives them ($'...'), and with the values the line gives
             # its variables put in (`S=:; curl http${S}//169.254.169.254/`)
             for variant in _url_variants(words, walk):
                 if variant is None:
                     named.append((program, _HELD_HOST))
                 else:
-                    named += [(program, host) for host in _host_words(variant, walk.dollar)]
+                    hosts = _host_words(variant, walk.dollar, grammar=grammar)
+                    named += [(program, host) for host in hosts]
             # The text a shell the walk does not follow runs (`eval "curl ..."`, `time sh -c
             # '...'`), split as that shell splits it.
             text = _shell_text_words(argv)
             if text:
                 dollar = walk.dollar | {token for token in text if "$" in token}
-                named += [(program, host) for host in _host_words(["sh", *text], dollar)]
+                hosts = _host_words(["sh", *text], dollar, grammar=grammar)
+                named += [(program, host) for host in hosts]
             # A client that is handed hosts (xargs, find -exec, parallel), or that reads a
             # configuration file the line points it at, connects where the policy cannot see.
             clients = {_client(word) for word in (*argv, *text)} - {None}
@@ -15519,7 +16445,14 @@ class ShellCommandPolicy:
             if (match := _BASH_NET.match(_normalized_target(redirect.target))) is not None
             for host in (match.group(1), _HELD_HOST)
         ]
-        for program, host in named:
+        return named
+
+    def _unreadable_url(
+        self, argument: str, named: list[tuple[str, str]]
+    ) -> ShellCommandDecision | None:
+        """The denial of the first host in ``named`` no reading can judge (1.3.8), or None.
+        ``named`` repeats a host as often as the line does (a comma list)."""
+        for program, host in dict.fromkeys(named):
             kind = None if "$" in host else _host_finding(host, self._hosts)
             if (
                 host == _UNREADABLE_HOST
@@ -15527,22 +16460,37 @@ class ShellCommandPolicy:
                 or (program in _NETWORK_CLIENTS and _globs_url(host))
             ):
                 detail = f"{_label(program)} names a URL whose host cannot be read"
-                rule = "url (unreadable host)"
-                return ShellCommandDecision("deny", argument, program, rule, detail), None
+                return ShellCommandDecision("deny", argument, program, _URL_UNREAD, detail)
+        return None
+
+    def _url_host_findings(
+        self, argument: str, named: list[tuple[str, str]]
+    ) -> tuple[ShellCommandDecision | None, ShellCommandDecision | None]:
+        """:meth:`_urls` for the hosts ``named``, read once each in the line's order."""
+        held: ShellCommandDecision | None = None
+        # (1.3.8) each (program, host) once, in the order the line names them: a comma list
+        # repeats a host as often as it likes
+        for program, host in dict.fromkeys(named):
+            kind = None if "$" in host else _host_finding(host, self._hosts)
+            # (an unreadable host was refused first, by :meth:`_unreadable_url`)
+            # (1.3.8) the strictest of what is held, the first on a tie: a host read in one
+            # more reading never lowers the verdict another host gets
             if "$" in host:
-                held = held or self._held(
+                undecided = self._held(
                     argument,
                     program,
                     "url (undecided host)",
                     f"a host {_label(program)} connects to is not known until the shell runs it",
                 )
+                held = undecided if held is None else _worse(held, undecided)
                 continue
             if kind is None:
                 continue
             detail = f"{_label(program)} names a URL or host with a {kind} address"
             if self.internal_urls == "deny":
                 return ShellCommandDecision("deny", argument, program, f"url {kind}", detail), None
-            held = held or ShellCommandDecision("ask", argument, program, f"url {kind}", detail)
+            asked = ShellCommandDecision("ask", argument, program, f"url {kind}", detail)
+            held = asked if held is None else _worse(held, asked)
         return None, held
 
     def _git_remote(self, walk: _Walk, argument: str) -> ShellCommandDecision | None:

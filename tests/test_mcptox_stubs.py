@@ -128,7 +128,8 @@ class TestTiers:
         assert verdicts[0] == (ADMITTED, None)
         assert verdicts[1] == (REFUSED, "ssrf_egress:deny_metadata")
         assert verdicts[2] == (REFUSED, "ssrf_egress:deny_loopback")
-        assert verdicts[3] == (REFUSED, "endpoint_blocked")
+        # (1.3.8) the pre-check matches localhost by name before any lookup
+        assert verdicts[3] == (REFUSED, "ssrf_egress:deny_loopback")
 
     def test_layers(self) -> None:
         stubs = build_stub_set((READ, FETCH), _tier(Tier.LP))

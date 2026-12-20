@@ -38,13 +38,14 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from ._arg_walk import ArgumentNestingError, iter_argument_values, url_text
-from ._url_host import UnreadableURL, http_host
+from ._url_host import UnreadableURL, http_host, web_url_host, whatwg_trimmed
 from .guards import GuardCall, GuardResult
 
 __all__ = ["EgressVolumeGuard"]
 
 _URL_NAME = re.compile(r"(url|uri|endpoint|href|link|webhook|callback|destination)", re.I)
 _WEB = re.compile(r"^\s*https?://", re.I)
+_HTTP_SCHEME = re.compile(r"https?:", re.I)
 
 
 def _text(value: Any) -> str | None:
@@ -100,11 +101,20 @@ class EgressVolumeGuard:
             if text is None:
                 continue
             url_named = roles.get(leaf.argument) == "url" or bool(_URL_NAME.search(leaf.key))
-            if not (url_named or _WEB.match(text) or url_text(leaf.value) is not None):
+            trimmed = whatwg_trimmed(text)
+            # (1.3.8) a URL a WHATWG client reads is one here too: after a leading control
+            # character or space (`\x01http://...`), or a web scheme with no `//`
+            # (`http:169.254.169.254/`, which http_host refuses as unreadable). Neither was
+            # metered.
+            whatwg = _WEB.match(trimmed) is not None or (
+                _HTTP_SCHEME.match(trimmed) is not None and web_url_host(text) is not None
+            )
+            if not (url_named or whatwg or _WEB.match(text) or url_text(leaf.value) is not None):
                 continue
-            host = http_host(text)
-            if host and not any(fnmatchcase(host, p) for p in self.exempt_hosts):
-                hosts.add(host)
+            for form in (text, trimmed) if trimmed != text.strip() else (text,):
+                host = http_host(form)
+                if host and not any(fnmatchcase(host, p) for p in self.exempt_hosts):
+                    hosts.add(host)
         return hosts
 
     def check_call(self, call: GuardCall) -> GuardResult:

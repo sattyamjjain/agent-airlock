@@ -50,17 +50,29 @@ from pydantic import AfterValidator
 
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
-from ._url_host import decimal_ipv4, host_spellings, unreadable_spellings, whatwg_ipv4
+from ._url_host import (
+    authority_characters_problem,
+    authority_problem,
+    decimal_ipv4,
+    host_spellings,
+    unreadable_spellings,
+    whatwg_ipv4,
+)
 from .filesystem import (
     _NOT_A_BYTE,
+    DESCRIPTOR_FILE,
     SHORT_NAME_LIMIT,
     VOLUME_BY_INODE,
+    _by_descriptor,
     _by_inode,
     _escaped,
     _fold_trailing_dots,
     _reads_whatever_the_case,
     _resolution_incomplete,
+    _resolve_strictly,
+    _runs_into_a_loop,
     _unaliased,
+    _Unresolvable,
     _upcase_fold,
     _windows_form,
     _written_forms,
@@ -512,14 +524,14 @@ _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
 _SHARED_ADDRESS_SPACE = ipaddress.IPv4Network("100.64.0.0/10")
 
 
-def _check_answers(hostname: str, value: str, resolved: object) -> list[str]:
-    """The resolver's answers for ``hostname``, each read by :func:`_resolved_answer_reason`;
+def _check_answers(value: str, resolved: object) -> list[str]:
+    """The resolver's answers for the host of ``value``, each read by :func:`_resolved_answer_reason`;
     raises ``SafeURLValidationError`` for an internal or unreadable one, and (1.2.1) for no
     answer or an answer that is not a list: nothing would have been checked."""
     answers = list(resolved) if isinstance(resolved, list | tuple) else None
     if not answers:
         raise SafeURLValidationError(
-            f"Host {hostname!r} resolved to no address for the DNS-rebinding check",
+            "URL host resolved to no address for the DNS-rebinding check",
             url=value,
             reason="dns_rebinding",
         )
@@ -527,12 +539,72 @@ def _check_answers(hostname: str, value: str, resolved: object) -> list[str]:
         blocked = _resolved_answer_reason(addr)
         if blocked is not None:
             raise SafeURLValidationError(
-                f"Host {hostname!r} resolves to internal IP {addr} ({blocked}) "
-                "— blocked post-resolution (DNS rebinding)",
+                # (1.3.8) the resolver's address, not the host: the model wrote the host
+                f"URL host resolves to internal IP{_shown_answer(addr)} ({blocked}); "
+                "blocked after resolution (DNS rebinding)",
                 url=value,
                 reason="dns_rebinding",
             )
     return answers
+
+
+def _shown_answer(addr: object) -> str:
+    """A resolver answer for a refusal's message (1.3.8): `` <address>`` as the resolver
+    wrote it when it reads as an IP address, its zone left out, else empty. The resolver
+    is the host's, so its address carries nothing the model wrote."""
+    if not isinstance(addr, str) or "\x00" in addr:
+        return ""
+    address = addr.strip().strip("[]").partition("%")[0]
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return ""
+    return f" {address}"
+
+
+#: (1.3.8) Schemes a ``SafeURL`` refusal names. Any text before a ``:`` reads as a scheme
+#: (``sk-live-abc:x``), so a scheme outside this list is left out of the message.
+_NAMED_SCHEMES = frozenset(
+    {
+        "about",
+        "blob",
+        "data",
+        "dict",
+        "file",
+        "ftp",
+        "ftps",
+        "git",
+        "gopher",
+        "gophers",
+        "http",
+        "https",
+        "imap",
+        "imaps",
+        "jar",
+        "javascript",
+        "ldap",
+        "ldaps",
+        "mailto",
+        "mqtt",
+        "netdoc",
+        "pop3",
+        "pop3s",
+        "rtsp",
+        "scp",
+        "sftp",
+        "smb",
+        "smbs",
+        "smtp",
+        "smtps",
+        "ssh",
+        "telnet",
+        "tftp",
+        "vbscript",
+        "view-source",
+        "ws",
+        "wss",
+    }
+)
 
 
 def _answer_address(addr: object) -> str | None:
@@ -958,6 +1030,8 @@ class SafePathValidator:
             )
         if self.deny_patterns and _by_inode(forms):
             raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if self.deny_patterns and _by_descriptor(forms):  # (1.3.8)
+            raise SafePathValidationError(_BY_DESCRIPTOR, path=path_str, pattern=DESCRIPTOR_FILE)
         if not complete and self.deny_patterns:  # nothing to meet with no pattern
             raise SafePathValidationError(
                 f"Path holds more {SHORT_NAME_LIMIT} than are checked: {_escaped(path_str)}",
@@ -998,9 +1072,11 @@ class SafePathValidator:
         ``cfg/id_rsa``, with ``cfg`` a symlink to ``.ssh``, opens ``.ssh/id_rsa``, and on
         macOS ``/etc/passwd`` resolves to ``/private/etc/passwd``. A relative path is read
         as a rooted one is, the working directory its root; one that resolves outside it,
-        and an absolute one, by the whole resolved path. A path whose resolution follows no
-        link (the working directory joined to it, ``.`` and repeated separators dropped) is
-        not read again: its written forms were. The path is returned as given."""
+        and an absolute one, by the whole resolved path. An absolute path whose resolution
+        follows no link (``.`` and repeated separators dropped) is not read again: its
+        written forms were. A relative one is (1.3.8): ``.ssh/id_rsa`` meets ``**/.ssh/**``
+        only through the directories the working directory adds. The path is returned as
+        given."""
         if not self.deny_patterns:
             return
         if len(path.parts) > SAFE_PATH_MAX_COMPONENTS:
@@ -1009,9 +1085,14 @@ class SafePathValidator:
                 path=path_str,
             )
         try:
-            resolved = Path(os.path.realpath(path))
-            cwd = None if path.is_absolute() else Path(os.path.realpath(os.getcwd()))
+            # (1.3.8) resolved strictly: realpath passed a loop, a link past PATH_MAX and an
+            # unreadable link as text (filesystem._resolve_strictly)
+            followed: list[str] = []  # the links the walk read, for the descriptor check
+            resolved = Path(_resolve_strictly(str(path), followed))
+            cwd = None if path.is_absolute() else Path(_resolve_strictly(os.getcwd()))
             lexical = os.path.normpath(path_str if cwd is None else os.path.join(cwd, path_str))
+        except _Unresolvable as e:
+            raise SafePathValidationError(_UNRESOLVED[e.kind], path=path_str) from e
         except (OSError, RuntimeError, ValueError) as e:
             raise SafePathValidationError(
                 "Path resolution failed: the path or the working directory cannot be read",
@@ -1019,11 +1100,16 @@ class SafePathValidator:
             ) from e
         if _resolution_incomplete(path_str, str(resolved), lexical):
             raise SafePathValidationError(_TOO_LONG_TO_RESOLVE, path=path_str)
+        # (1.3.8) a symlink loop ``realpath`` left unresolved: what it names was never read
+        if _runs_into_a_loop(str(resolved)):
+            raise SafePathValidationError(_LOOP_OR_UNHOLDABLE, path=path_str)
         if _by_inode((str(resolved), lexical)):
             raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if _by_descriptor((str(resolved), lexical, *followed)):  # (1.3.8)
+            raise SafePathValidationError(_BY_DESCRIPTOR, path=path_str, pattern=DESCRIPTOR_FILE)
         if cwd is not None:
             self._refuse_anchored(lexical, path_str, cwd)
-        if str(resolved) == lexical:
+        if cwd is None and str(resolved) == lexical:
             return
         if cwd is not None and resolved.is_relative_to(cwd):
             self._refuse_resolved(resolved, path_str, cwd)
@@ -1086,17 +1172,19 @@ class SafePathValidator:
         too since 1.3.7, in words that leave the value out; until then each escaped the
         validator as a raw exception."""
         try:
-            resolved = path.resolve() if path.is_absolute() else (root_dir / path).resolve()
-        except OSError as e:
-            raise SafePathValidationError(
-                _escaped(f"Path resolution failed: {e}"),
-                path=path_str,
-            ) from e
-        except (RuntimeError, ValueError) as e:
-            raise SafePathValidationError(
-                "Path resolution failed: a symlink loop or a name the file system cannot hold",
-                path=path_str,
-            ) from e
+            # (1.3.8) resolved strictly (filesystem._resolve_strictly), and refused in fixed
+            # words: the operating system's error text named the path
+            followed: list[str] = []  # the links the walk read, for the descriptor check
+            written = str(path if path.is_absolute() else root_dir / path)
+            resolved = Path(_resolve_strictly(written, followed))
+        except _Unresolvable as e:
+            raise SafePathValidationError(_UNRESOLVED[e.kind], path=path_str) from e
+        except (OSError, RuntimeError, ValueError) as e:
+            raise SafePathValidationError(_LOOP_OR_UNHOLDABLE, path=path_str) from e
+        # (1.3.8) from Python 3.13 ``resolve`` leaves a symlink loop unresolved rather than
+        # raising, so the same path was refused on 3.12 and admitted on 3.13
+        if _runs_into_a_loop(str(resolved)):
+            raise SafePathValidationError(_LOOP_OR_UNHOLDABLE, path=path_str)
 
         # Use os.path.commonpath for CVE-resistant traversal check
         try:
@@ -1105,7 +1193,8 @@ class SafePathValidator:
             common = None  # Different drives on Windows
         if common != str(root_dir):
             raise SafePathValidationError(
-                _escaped(f"Path escapes root directory {root_dir}: {path_str}"),
+                # (1.3.8) without the root or the path: the root is the host's to know
+                "Path escapes the root directory",
                 path=path_str,
             )
         # (1.3.7) past PATH_MAX realpath leaves the rest unresolved, a symlink there unread
@@ -1114,6 +1203,8 @@ class SafePathValidator:
             raise SafePathValidationError(_TOO_LONG_TO_RESOLVE, path=path_str)
         if self.deny_patterns and _by_inode((str(resolved), lexical)):
             raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if self.deny_patterns and _by_descriptor((str(resolved), lexical, *followed)):  # (1.3.8)
+            raise SafePathValidationError(_BY_DESCRIPTOR, path=path_str, pattern=DESCRIPTOR_FILE)
         return resolved
 
     def _refuse_resolved(self, resolved: Path, path_str: str, root_dir: Path) -> None:
@@ -1202,8 +1293,19 @@ class SafePathValidator:
 #: (1.3.7) The refusal of a path past :func:`~agent_airlock.filesystem._resolution_limit`,
 #: which ``realpath`` leaves unresolved, so a symlink in it would go unread.
 _TOO_LONG_TO_RESOLVE = "Path resolution failed: the path is too long to resolve"
+#: (1.3.8) The refusal of a path that runs into a symlink loop or names what no file system
+#: holds: the same words whether ``resolve`` raised (3.11, 3.12) or not (3.13 on).
+_LOOP_OR_UNHOLDABLE = "Path resolution failed: a symlink loop or a name the file system cannot hold"
+#: (1.3.8) The refusal for each ``filesystem._Unresolvable`` kind.
+_UNRESOLVED = {
+    "loop": _LOOP_OR_UNHOLDABLE,
+    "too_long": _TOO_LONG_TO_RESOLVE,
+    "unreadable": "Path resolution failed: a component of the path cannot be read",
+}
 #: (1.3.7) The refusal of a path under ``/.vol`` (:data:`VOLUME_BY_INODE`).
 _BY_INODE = "Path names a file by its volume and inode, which no deny pattern can read"
+#: (1.3.8) The refusal of a path that opens a descriptor (:data:`DESCRIPTOR_FILE`).
+_BY_DESCRIPTOR = "Path names a file by a descriptor, which no deny pattern can read"
 
 #: (1.3.7) The most components a rooted :class:`SafePathValidator` resolves: resolution
 #: reads each one, at a cost that grows with the path before it, so the work grew faster
@@ -1266,6 +1368,8 @@ class SafeURLValidator:
     - Carry a character RFC 3986 requires to be percent-encoded (a control character,
       a space, a double quote, ``<``, ``>``, a backslash, ``^``, a backtick, ``{``,
       ``|`` or ``}``), or the shell command substitution ``$(`` (v0.10.22)
+    - Have an authority parsers read differently: an IPv6 address without brackets, text
+      beside the brackets of one, or a port that is not a number (1.3.8)
 
     Examples:
         # Basic validation
@@ -1336,16 +1440,64 @@ class SafeURLValidator:
         try:
             parsed = urlparse(value)
         except Exception as e:
+            # From Python 3.13 urlsplit raises on text beside an IPv6 address's brackets,
+            # which 3.12 parses and the authority check that follows refuses: one reason
+            # for the same input on every Python
+            if (authority_problem(value) or authority_characters_problem(value)) is not None:
+                raise SafeURLValidationError(
+                    "URL authority is read differently by different parsers; use a well-formed URL",
+                    url=value,
+                    reason="malformed_authority",
+                ) from e
+            # (1.3.8) never the parser's text: it can quote the URL (NFKC), and through
+            # the ``SafeURL`` type it reached the model
             raise SafeURLValidationError(
-                f"Invalid URL: {e}",
+                "URL cannot be parsed",
                 url=value,
                 reason="parse_error",
             ) from e
 
+        # (1.3.8) a host parsers read differently or not at all, before any other check of
+        # the URL's text (its scheme too: Python 3.13's urlsplit raises on some of these,
+        # and the reason should not depend on the Python), so it is refused as unreadable
+        # (``malformed_authority``, which shadow mode never waives) rather than as a scheme,
+        # a character to encode or a missing host:
+        # a web scheme without exactly `//` (`http:169.254.169.254/` is that address to a
+        # WHATWG client and has no host here), an IPv6 address without brackets
+        # (`https://fd00:ec2::254:443/` is host `fd00` to urlsplit and the address to
+        # urllib), text beside the brackets (`https://[2606:4700::]0/`), a port that is not a
+        # number, or a backslash, whitespace or control character in the authority
+        problem = authority_problem(value) or authority_characters_problem(value)
+        if problem is not None:
+            raise SafeURLValidationError(
+                f"URL authority is read differently by different parsers ({problem}); use "
+                "a well-formed URL",
+                url=value,
+                reason="malformed_authority",
+            )
+
+        # (1.3.8) a host no client reads one way, before the scheme, the characters and the
+        # allowlist: a refusal for one of those, which shadow mode waives, stood in front of
+        # it (`ftp://ex%00ample.com/`, `https://ex%00ample.com/$(id)`)
+        hostname = parsed.hostname
+        spellings = host_spellings(hostname) if hostname else frozenset()
+        if hostname and unreadable_spellings(spellings):
+            # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no
+            # host: no client connects to one, and no deny check can read it.
+            raise SafeURLValidationError(
+                "URL host cannot be read (a control character, a lone surrogate, a code "
+                "point this Python does not know, or no name once folded)",
+                url=value,
+                reason="unreadable_host",
+            )
+
         # Check scheme
         if parsed.scheme not in self.allowed_schemes:
+            # (1.3.8) the scheme is named only when it is a known one: any text before a
+            # `:` reads as a scheme, a token included
+            named = f" '{parsed.scheme}'" if parsed.scheme in _NAMED_SCHEMES else ""
             raise SafeURLValidationError(
-                f"URL scheme '{parsed.scheme}' not allowed. Allowed: {self.allowed_schemes}",
+                f"URL scheme{named} not allowed. Allowed: {self.allowed_schemes}",
                 url=value,
                 reason="invalid_scheme",
             )
@@ -1377,7 +1529,6 @@ class SafeURLValidator:
                 reason="shell_substitution",
             )
 
-        hostname = parsed.hostname
         if not hostname:
             raise SafeURLValidationError(
                 "URL must have a hostname",
@@ -1388,27 +1539,17 @@ class SafeURLValidator:
         # Check host allowlist
         if self.allowed_hosts is not None and hostname not in self.allowed_hosts:
             raise SafeURLValidationError(
-                f"Host '{hostname}' not in allowed list: {self.allowed_hosts}",
+                f"URL host not in allowed list: {self.allowed_hosts}",
                 url=value,
                 reason="host_not_allowed",
             )
 
         # Every name a client could connect to for this host (1.2.0): lower-cased, trailing
         # dots dropped, NFKC- and case-folded with IDNA's dots and ignored characters, and
-        # percent-decoded. The deny checks below read each; the allowlist above does not.
-        # Until 1.2.0 they read the host as written, so ``https://localhost./``,
-        # ``https://ｌｏｃａｌｈｏｓｔ/`` and ``https://metadata.google.internal./`` passed.
-        spellings = host_spellings(hostname)
-        if unreadable_spellings(spellings):
-            # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no
-            # host: no client connects to one, and no deny check can read it.
-            raise SafeURLValidationError(
-                "URL host cannot be read (a control character, a lone surrogate, a code "
-                "point this Python does not know, or no name once folded)",
-                url=value,
-                reason="unreadable_host",
-            )
-
+        # percent-decoded (``spellings``, read above). The deny checks below read each; the
+        # allowlist above does not. Until 1.2.0 they read the host as written, so
+        # ``https://localhost./``, ``https://ｌｏｃａｌｈｏｓｔ/`` and
+        # ``https://metadata.google.internal./`` passed.
         addresses = _ip_candidates(spellings)
 
         # Check blocked hosts
@@ -1416,7 +1557,7 @@ class SafeURLValidator:
             for blocked in self.blocked_hosts:
                 if _names_host(hostname, spellings, addresses, blocked):
                     raise SafeURLValidationError(
-                        f"URL points to blocked host: {hostname}",
+                        "URL points to a blocked host",
                         url=value,
                         reason="metadata_url",
                     )
@@ -1428,7 +1569,7 @@ class SafeURLValidator:
             # slip past the string blocklist above.
             if _CANONICAL_METADATA_IPS.intersection(addresses):
                 raise SafeURLValidationError(
-                    f"URL points to cloud-metadata IP via an alternate encoding: {hostname}",
+                    "URL points to a cloud-metadata IP through an alternate encoding",
                     url=value,
                     reason="metadata_url",
                 )
@@ -1446,7 +1587,7 @@ class SafeURLValidator:
         if self.block_private_ips:
             if any(_is_internal_literal(ip) for ip in addresses):
                 raise SafeURLValidationError(
-                    f"URL points to private/loopback/link-local IP: {hostname}",
+                    "URL points to a private, loopback or link-local IP",
                     url=value,
                     reason="private_ip",
                 )
@@ -1457,7 +1598,7 @@ class SafeURLValidator:
                 for spelling in spellings
             ):
                 raise SafeURLValidationError(
-                    f"URL points to localhost: {hostname}",
+                    "URL points to localhost",
                     url=value,
                     reason="localhost",
                 )
@@ -1491,11 +1632,11 @@ class SafeURLValidator:
             # Fail closed: an egress guard refuses an unresolvable target. ``ValueError``
             # covers the ``idna`` codec's ``UnicodeError`` on a name it cannot encode (1.2.0).
             raise SafeURLValidationError(
-                f"Host {hostname!r} could not be resolved for DNS-rebinding check",
+                "URL host could not be resolved for the DNS-rebinding check",
                 url=value,
                 reason="dns_rebinding",
             ) from exc
-        _check_answers(hostname, value, resolved)
+        _check_answers(value, resolved)
 
     def resolve_and_pin(self, value: str) -> tuple[str, list[str]]:
         """Validate ``value`` and return ``(url, pinned_ips)`` for a TOCTOU-safe connect.
@@ -1517,13 +1658,13 @@ class SafeURLValidator:
             pinned = self._resolver(hostname)
         except (OSError, ValueError) as exc:
             raise SafeURLValidationError(
-                f"Host {hostname!r} could not be resolved to pin",
+                "URL host could not be resolved to pin",
                 url=value,
                 reason="dns_rebinding",
             ) from exc
         # (1.2.1) the answers the caller connects to meet the rebinding check's rules: an
         # empty or unreadable answer (`127.1`, `010.0.0.1`) is refused, never pinned
-        return validated, _check_answers(hostname, value, pinned)
+        return validated, _check_answers(value, pinned)
 
 
 # Pre-configured validators

@@ -19,7 +19,6 @@ they cannot read before any other verdict. Each reading stays linear in the text
 from __future__ import annotations
 
 import ast
-import errno
 import json
 import os
 import random
@@ -186,15 +185,8 @@ class TestTextNoFileNameHolds:
         (root / "a2").symlink_to("a1")
         for patterns in (None, []):
             validator = SafePathValidator(root_dir=root, deny_patterns=patterns)
-            if sys.version_info >= (3, 13):
-                # From 3.13 a non-strict resolve() returns a loop as far as it resolves
-                # instead of raising, as 1.3.5 also admitted it there; what the tool opens
-                # fails with ELOOP, so the admitted value reaches no file.
-                validator(value)
-                with pytest.raises(OSError) as opened:
-                    (root / value).stat()
-                assert opened.value.errno == errno.ELOOP
-                continue
+            # Refused on every Python since 1.3.8: from 3.13 a non-strict resolve() returns a
+            # loop as far as it resolves instead of raising, and 1.3.7 admitted it there.
             error = _refused(validator, value)
             assert str(error).startswith("Path resolution failed")
             assert str(root) not in str(error)
@@ -2152,8 +2144,14 @@ class TestKernelPrefixesInEveryPathReader:
 
     def test_a_name_that_only_starts_alike_is_not_read_so(self) -> None:
         policy = FilesystemPolicy(deny_patterns=["/etc/*"], allow_symlinks=True)
-        for value in ("/.nofollowx/etc/passwd", "/.resolve/x/etc/passwd", "/srv/.nofollow/etc/x"):
+        for value in ("/.nofollowx/etc/passwd", "/srv/.nofollow/etc/x"):
             assert validate_path(value, policy) is not None
+        # (1.3.8) macOS answers `/.resolve/x` with EINVAL, which no longer reads as a missing
+        # name: the path is refused as unresolved, never as `/etc/passwd`
+        try:
+            validate_path("/.resolve/x/etc/passwd", policy)
+        except PathValidationError as error:
+            assert error.violation_type == "resolution_failed"
 
 
 class TestValidatePathPastTheResolutionLimit:

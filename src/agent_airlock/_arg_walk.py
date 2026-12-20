@@ -654,6 +654,15 @@ def iter_argument_values(arguments: Mapping[str, Any]) -> Iterator[ArgumentValue
         ArgumentNestingError: A value is nested deeper than :data:`MAX_DEPTH` or a
             container contains itself.
     """
+    for _argument, leaves in argument_walks(arguments):
+        yield from leaves
+
+
+def argument_walks(arguments: Mapping[str, Any]) -> Iterator[tuple[str, Iterator[ArgumentValue]]]:
+    """Each top-level argument's name (its :attr:`ArgumentValue.argument`) and the walk of
+    its leaves, as :func:`iter_argument_values` reads them (1.3.8): a caller that refuses
+    a value that raises while walked names the argument it was reading, never a path that
+    holds a mapping key."""
     named = getattr(arguments, "named_models", None)
     for name, value in arguments.items():
         path = str(name)
@@ -662,7 +671,7 @@ def iter_argument_values(arguments: Mapping[str, Any]) -> Iterator[ArgumentValue
         if isinstance(named, NamedModels):
             # A shadowed **kwargs value is under no parameter's own annotation.
             models = named.others if isinstance(name, ArgumentName) else named.for_argument(path)
-        yield from _walk(key, path, value, 0, (), models=models, argument=key)
+        yield key, _walk(key, path, value, 0, (), models=models, argument=key)
 
 
 def _children(

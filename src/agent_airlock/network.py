@@ -61,7 +61,13 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from ._log import structlog
-from ._url_host import decimal_ipv4, host_spellings, unreadable_spellings
+from ._url_host import (
+    authority_problem,
+    decimal_ipv4,
+    host_spellings,
+    unreadable_spellings,
+    whatwg_trimmed,
+)
 from ._url_paths import normalize_url_path
 from .safe_types import (
     _CANONICAL_METADATA_IPS,
@@ -375,9 +381,11 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
     """Validate a URL against an endpoint policy.
 
     Checks in order:
-    1. Parse URL and extract hostname; refuse a parser-differential authority, and (since
+    1. Parse URL and extract hostname; refuse a parser-differential authority, (since
        0.10.41) a scheme ``allowed_schemes`` does not name (by default not ``http``,
-       ``https``, ``ws`` or ``wss``)
+       ``https``, ``ws`` or ``wss``), and (since 1.3.8) an authority parsers read
+       differently (``_url_host.authority_problem``: an IPv6 address without brackets, text
+       beside the brackets, a port that is not a number)
     2. Check blocked patterns
     3. Check metadata URL and private IP blocking, on every IP the host could stand for:
        until 0.10.29 only the literal string was compared, so ``http://2130706433/``,
@@ -402,7 +410,38 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
         )
         validate_endpoint("https://api.example.com/data", policy)  # OK
         validate_endpoint("https://evil.com/steal", policy)  # Raises
+
+    Since 1.3.8 ``url`` is also validated as a WHATWG client reads it (tabs and newlines
+    dropped, C0 controls and spaces trimmed at its ends): ``http://localhost `` is host
+    ``localhost `` to ``urlsplit``, which no deny check named, and localhost to such a client.
     """
+    _validate_one(url, policy)
+    trimmed = whatwg_trimmed(url)
+    if trimmed != url:
+        _validate_one(trimmed, policy)
+
+
+def _validate_one(url: str, policy: EndpointPolicy) -> None:
+    """:func:`validate_endpoint` for one reading of ``url``."""
+    # (1.3.8) a host parsers read differently: `http://fd00:ec2::254:80/` is host `fd00`
+    # to urlsplit and the IPv6 address to urllib's connection; `http://[2606:4700::]0/`
+    # and `http://169.254.169.254[2606:4700::]/` are that bracketed address to urlsplit,
+    # and WHATWG and curl refuse both. Before any host check, so no allowlist admits one,
+    # and (1.3.8) before urlsplit reads the URL at all: from Python 3.13 it raises on text
+    # beside the brackets, where 3.12 read a host and the scheme check ran first, so the
+    # reason was `parse_error` on one Python and `scheme_not_allowed` on another
+    problem = authority_problem(url)
+    if problem is not None:
+        logger.warning(
+            "endpoint_blocked", url=_logged(url), reason="malformed_authority", problem=problem
+        )
+        raise NetworkBlockedError(
+            "URL authority is read differently by different parsers; use a well-formed URL",
+            operation="endpoint_validation",
+            target=_printable(url),
+            details={"reason": "malformed_authority"},
+        )
+
     hostname = _endpoint_hostname(url)
 
     # Before any host check: an allowed host does not make gopher:// to it safe (V0.10.41).
@@ -596,7 +635,8 @@ def _check_url_prefix(url: str, hostname: str, policy: EndpointPolicy) -> None:
         hostname,
         "outside_url_prefix",
         "URL is outside every allowed path prefix",
-        resolved_path=resolved_path,
+        # (1.3.8) masked and escaped: a lone surrogate in the path made this line raise
+        resolved_path=_logged(resolved_path),
         closest=closest,
         allowed_url_prefixes=policy.allowed_url_prefixes,
     )
