@@ -33,7 +33,7 @@ Nothing already shipped is removed. Releases follow the cadence in
 | What the presets cost | The share of benign ground-truth tool calls each preset refuses on an outside task suite, as a deterministic bound, or the reason it cannot be computed without a model | A dated row with its freshness entry, or the reason on the [limits page](docs/security/limits.md) |
 | Agent Governance Toolkit comparison | A pre-registered, deterministic comparison with Microsoft's Agent Governance Toolkit: the same corpus through both, per-call overhead on one machine, and a capability matrix; a page that leads with what the toolkit does better | `benchmarks/vs_agt/RESULTS.md` dated and gated like every other benchmark; the page is live |
 | Where Airlock fits | A dated table of what each platform control covers and where it stops, and the case Airlock is for | Every row carries a link and a reviewed date that a check ages |
-| Scan, then enforce | A guide from an agent-audit-kit scan to a policy run in shadow mode, then enforced | The page is live; a fixture test of the exported policy file, once agent-audit-kit ships it |
+| Scan, then enforce | A guide from an agent-audit-kit scan to a policy run in shadow mode, then enforced | The page is live; `tests/test_scan_then_enforce_page.py` runs `airlock policy check` on agent-audit-kit's exported example policy |
 | A way in for a second person | Small, scoped `good first issue` issues and a review-wanted pointer in `GOVERNANCE.md` | The issues exist and each fits an evening |
 
 ## The plan
