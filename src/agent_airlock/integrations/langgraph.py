@@ -58,6 +58,7 @@ from ..approvals import ApprovalLedger, args_digest
 from ..config import AirlockConfig
 from ..core import Airlock
 from ..policy import PolicyEscalation, PolicyViolation, SecurityPolicy
+from ..roles import ROLES_ATTRIBUTE, merge_roles, roles_of
 from ..self_heal import is_refusal, refusal_text
 from ._claude_sdk_tools import _ABSENT, _schema_fields
 from ._tool_proxy import _adopt_identity
@@ -123,6 +124,24 @@ def _content_of(call: _Call, result: Any) -> Any:
         call.message = result
         return result.content
     return result  # a Command, returned as it is
+
+
+def _tool_roles(tool: Any) -> dict[str, str]:
+    """The argument roles a LangChain tool's function declares (1.3.0): ``@argument_roles``
+    on ``func`` or ``coroutine``, or on the tool itself."""
+    for holder in (tool, getattr(tool, "func", None), getattr(tool, "coroutine", None)):
+        if holder is not None and getattr(holder, ROLES_ATTRIBUTE, None) is not None:
+            return roles_of(holder)
+    return {}
+
+
+def _schema_declared_roles(name: str, schema: Any) -> dict[str, str]:
+    """The roles a JSON Schema declares on its properties (``x-airlock-role``, 1.3.0)."""
+    if not isinstance(schema, Mapping):
+        return {}
+    from ..doors.contract import schema_roles
+
+    return schema_roles(name, schema)
 
 
 def _spread(
@@ -326,9 +345,10 @@ class _Gate:
     config: AirlockConfig | None
     approvals: InterruptApprovals | None
     grant_ttl_seconds: float = 60.0
-    _built: dict[tuple[str, bool, str], tuple[Any, Callable[..., Any], frozenset[str] | None]] = (
-        field(default_factory=dict, repr=False)
-    )
+    _built: dict[
+        tuple[str, bool, str, tuple[tuple[str, str], ...]],
+        tuple[Any, Callable[..., Any], frozenset[str] | None],
+    ] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if self.approvals is not None and (
@@ -344,10 +364,14 @@ class _Gate:
     ) -> tuple[Callable[..., Any], frozenset[str] | None]:
         schema = _input_schema(tool)
         digest = _schema_digest(schema)
-        key = (name, is_async, digest) if digest is not None else None
+        # (1.3.0) the tool function's argument roles, and those its schema declares
+        roles = merge_roles(_schema_declared_roles(name, schema), _tool_roles(tool))
+        key = (name, is_async, digest, tuple(sorted(roles.items()))) if digest is not None else None
         built = self._built.get(key) if key is not None else None
         if built is None or not (built[0] is schema or built[0] == schema):
             proxy, declared = _spread(name, schema, is_async=is_async)
+            if roles:
+                setattr(proxy, ROLES_ATTRIBUTE, roles)
             airlock = Airlock(policy=self.policy, config=self.config)
             built = (schema, airlock(proxy), declared)
             if key is not None:  # a schema that cannot be keyed is checked, never cached

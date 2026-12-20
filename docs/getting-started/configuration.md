@@ -55,6 +55,7 @@ config = AirlockConfig(
     token_audience_mode="warn",    # off / warn / deny, once an audience is set
     startup_hook_check="warn",     # off / warn / deny: .pth import lines, *customize modules
     startup_hook_allowlist={},     # {file name: sha256} of the startup hooks you know
+    startup_hook_import_owners={}, # {module: distribution}: accept a fork, "" stops a check
 
     # Error Hooks
     on_validation_error=None, # Callback for validation errors
@@ -171,6 +172,10 @@ fake_delay_ms = 100
 # V0.10.27 startup hooks you know, by file name
 [airlock.startup_hook_allowlist]
 "distutils-precedence.pth" = "<the file's sha256, 64 hex characters>"
+
+# 1.1.0 who may install anthropic, openai, mcp and agent_airlock ("" stops the check)
+[airlock.startup_hook_import_owners]
+anthropic = "anthropic"
 ```
 
 The token-audience and startup-hook keys are described in
@@ -239,11 +244,27 @@ resolves to is private, loopback, link-local or a cloud metadata address
 (`http://169.254.169.254.nip.io/` included), or when it does not resolve. Only names the
 policy would admit are looked up, so a name it refuses is never sent to DNS.
 
+Since 1.2.1 a numeric host with a leading-zero part is also read as decimal, as macOS's
+resolver and Java's `InetAddress` read it (`http://010.0.0.1/` is 10.0.0.1 to them and
+8.0.0.1 to `inet_aton`), and the IPv4 address a NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`)
+or SIIT (`::ffff:0:a.b.c.d`) address carries is checked like the address itself. A resolved
+answer is read only as a canonical address: an answer like `010.0.0.1`, one with trailing
+text, or an IPv4 address with a zone is refused whatever `deny_on_resolution_failure` says.
+`NetworkPolicy(block_private_ips=True)` reads a connect target the same way, while
+`allowed_private_ips` still matches only the addresses its entries name, so listing a NAT64
+address does not exempt the IPv4 address it carries.
+
 Since 0.10.41 it refuses a URL whose scheme is not `http`, `https`, `ws` or `wss`
 (`scheme_not_allowed`) before any host check: `gopher://api.example.com:70/` reaches
 whatever listens on that port, however trusted the host is
 ([CVE-2026-75519](https://www.cve.org/CVERecord?id=CVE-2026-75519)'s class).
 `allowed_schemes=["https", "sftp"]` replaces the set, so name every scheme the tool needs.
+
+Since 1.2.0 `blocked_patterns` and the metadata names also match the host after NFKC
+folding, with `。`, `．` and `｡` read as dots: `https://ｅｖｉｌ.example.com/` meets an
+`evil.example.com` pattern. ARTEX's CVE-2026-151921 is this class. The localhost check reads
+the same spellings and `*.localhost`, and the private check a fullwidth or percent-encoded
+address.
 
 That lookup adds the resolver's latency to each call with a hostname URL. An allowlisted
 name that resolves to an internal service needs `allow_private_ips=True`, and a test that

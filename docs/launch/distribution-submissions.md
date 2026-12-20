@@ -1,6 +1,6 @@
 # Distribution submissions — ready-to-paste entries
 
-**Status: superseded. [`docs/distribution/submissions.md`](../distribution/submissions.md) tracks every list and pull request as of 2026-12-09.** This page is the 2026-09-15 pass, kept for the record. Several bullets below call the library deny-by-default, which is not how it ships (allowlists are opt-in; `SecurityPolicy(default_deny=True)` turns deny-by-default on), so do not paste them.
+**Status: superseded. [`docs/distribution/submissions.md`](../distribution/submissions.md) tracks every list and pull request as of 2026-12-09.** This page is the 2026-09-15 pass, kept for the record. As drafted, three bullets below called the library deny-by-default; on 2026-12-19 they were changed to name the `SecurityPolicy`, which is deny-by-default since 0.20.0 (its empty allowlist refuses every tool), while `@Airlock()` with no policy checks no tool name. Since this pass, `pyproject.toml`, the GitHub description and the README lead with "A type-checker and contract layer". Do not paste anything from this page.
 Every row below was re-checked against the live repository on that date: existence,
 the exact current section heading, and whatever the list requires of a contribution.
 Three of the six rows this file used to carry no longer resolve to a place that would
@@ -31,10 +31,9 @@ lists.
 
 ## The canonical entry (paste this)
 
-Positioning now matches `pyproject.toml`, the GitHub repo description and the README hero,
-which all lead with the contract layer rather than the type-checker. Before this pass the
-bullet below still said "A type-checker for AI tool calls" while every other surface had
-moved on.
+Positioning follows the README hero ("An in-process contract layer for AI agent tool
+calls"). `pyproject.toml` and the GitHub repo description name both: "A type-checker and
+contract layer for AI agent tool calls".
 
 **One-liner (awesome-list bullet format):**
 
@@ -45,7 +44,7 @@ moved on.
 **Shorter variant (for terse lists):**
 
 ```markdown
-- [agent-airlock](https://github.com/sattyamjjain/agent-airlock) - Deny-by-default, in-process contract layer for MCP and agent tool calls (per-argument validation, ghost-arg stripping, self-healing retries). Python, Apache-2.0.
+- [agent-airlock](https://github.com/sattyamjjain/agent-airlock) - In-process contract layer for MCP and agent tool calls (per-argument validation, ghost-arg stripping, self-healing retries). Python, Apache-2.0. Its `SecurityPolicy` is deny-by-default.
 ```
 
 **Plain description (for forms / "about" fields):**
@@ -73,7 +72,7 @@ Each of these already matches its target list's in-file format. Paste as-is.
 **`punkpeye/awesome-mcp-devtools` → `## Libraries`**
 
 ```markdown
-- [sattyamjjain/agent-airlock](https://github.com/sattyamjjain/agent-airlock) 🐍 - Deny-by-default contract layer for MCP tool calls: per-argument validation, ghost-argument stripping, and self-healing retries, in-process.
+- [sattyamjjain/agent-airlock](https://github.com/sattyamjjain/agent-airlock) 🐍 - Contract layer for MCP tool calls with a deny-by-default `SecurityPolicy`: per-argument validation, ghost-argument stripping, and self-healing retries, in-process.
 ```
 
 **`corca-ai/awesome-llm-security` → `## Tools`**
@@ -85,7 +84,7 @@ Each of these already matches its target list's in-file format. Paste as-is.
 **`ottosulin/awesome-ai-security` → `### MCP Security`**
 
 ```markdown
-* [agent-airlock](https://github.com/sattyamjjain/agent-airlock) - _Deny-by-default contract layer for MCP and agent tool calls: per-argument validation, ghost-argument stripping, self-healing retries, and CVE-targeted guards._
+* [agent-airlock](https://github.com/sattyamjjain/agent-airlock) - _Contract layer for MCP and agent tool calls with a deny-by-default `SecurityPolicy`: per-argument validation, ghost-argument stripping, self-healing retries, and CVE-targeted guards._
 ```
 
 **`Puliczek/awesome-mcp-security` → `## 🧑‍🚀 Tools and code`** (newest on top; substitute the submission date)

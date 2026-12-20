@@ -663,6 +663,7 @@ class TestReadingTheOutputNeverRaisesOutOfTheCall:
             w.endswith("in float inside dict output; not masked") for w in response["warnings"]
         )
 
+    @pytest.mark.timing
     def test_a_large_bytes_value_is_read_from_its_start_quickly(self) -> None:
         """Bytes are decoded, not escaped into their repr, and one leaf's text is cut
         short: a 5 MB image in a dict took 2.4 seconds per call."""

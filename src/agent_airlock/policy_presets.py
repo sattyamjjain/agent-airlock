@@ -430,6 +430,7 @@ _OIDC_GUARD_ARGS = (
     "refuse_non_registry_sources",
     "refuse_non_registry_dependencies",
     "allowed_source_hosts",
+    "check_dependencies_for_malware",
     "advisory_lookup",
     "vulnerable_versions",
     "vulnerable_min_severity",
@@ -3475,6 +3476,7 @@ def npm_oidc_publish_window_guard_defaults(
     refuse_non_registry_sources: bool = True,
     refuse_non_registry_dependencies: bool = True,
     allowed_source_hosts: frozenset[str] = frozenset(),
+    check_dependencies_for_malware: bool = True,
     vulnerable_versions: Literal["off", "warn", "deny"] = "warn",
     vulnerable_min_severity: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"] = "HIGH",
     vulnerable_allow: frozenset[str] = frozenset(),
@@ -3584,6 +3586,7 @@ def npm_oidc_publish_window_guard_defaults(
             refuse_non_registry_sources=cfg["refuse_non_registry_sources"],
             refuse_non_registry_dependencies=cfg["refuse_non_registry_dependencies"],
             allowed_source_hosts=cfg["allowed_source_hosts"],
+            check_dependencies_for_malware=cfg["check_dependencies_for_malware"],
             advisory_lookup=cfg["advisory_lookup"],
             vulnerable_versions=cfg["vulnerable_versions"],
             vulnerable_min_severity=cfg["vulnerable_min_severity"],
@@ -3636,6 +3639,12 @@ def npm_oidc_publish_window_guard_defaults(
             (``min_release_age_hours=None``, or a lookup of your own).
         allowed_source_hosts: Passed back for the guard: hosts a source or dependency may
             come from, such as your own git server.
+        check_dependencies_for_malware: Passed back for the guard (1.2.0): True (the
+            default) also asks the malware lookup about each dependency the resolved npm
+            manifest pins to an exact version, and refuses a listed one as
+            ``DENY_KNOWN_MALICIOUS_DEPENDENCY`` (MAL-2026-21803: a platform binary in
+            ``optionalDependencies``). It reads the manifest the registry lookup fetched,
+            so it runs only with that lookup and a malware lookup.
         vulnerable_versions: ``"warn"`` (the default) notes a version with a published
             advisory at or above ``vulnerable_min_severity``, ``"deny"`` refuses it
             (``DENY_KNOWN_VULNERABLE_VERSION``), ``"off"`` does not ask. ``"warn"`` comes
@@ -3694,6 +3703,7 @@ def npm_oidc_publish_window_guard_defaults(
     for flag, value in (
         ("refuse_non_registry_sources", refuse_non_registry_sources),
         ("refuse_non_registry_dependencies", refuse_non_registry_dependencies),
+        ("check_dependencies_for_malware", check_dependencies_for_malware),
     ):
         if not isinstance(value, bool):
             raise TypeError(f"{flag} must be a bool; got {type(value).__name__}")
@@ -3829,6 +3839,7 @@ def npm_oidc_publish_window_guard_defaults(
         "refuse_non_registry_sources": refuse_non_registry_sources,
         "refuse_non_registry_dependencies": reads_dependencies,
         "allowed_source_hosts": hosts,
+        "check_dependencies_for_malware": check_dependencies_for_malware,
         "advisory_lookup": advisories,
         "vulnerable_versions": "off" if advisories is None else vulnerable_versions,
         "vulnerable_min_severity": vulnerable_min_severity,
@@ -6248,7 +6259,7 @@ def mcp_origin_host_guard_defaults(
         - ``guard`` — a pre-built ``McpOriginHostGuard`` exposing
           ``check_headers(headers)`` / ``validate(headers)`` and a
           ``startup_warnings`` list.
-        - ``check`` — convenience callable; ``check(headers)`` raises
+        - ``check`` — convenience callable; ``check(headers, peer=None)`` raises
           :class:`McpOriginHostRebindingError` on a refused request and returns
           ``None`` on a trusted one.
         - ``owasp`` — ``"MCP07"``; ``cwe`` — ``("CWE-346",)``.
@@ -6276,9 +6287,10 @@ def mcp_origin_host_guard_defaults(
         advisory_url=advisory_url,
     )
 
-    def _check(headers: Mapping[str, str]) -> None:
-        """Raise :class:`McpOriginHostRebindingError` on a refused request."""
-        decision = guard.check_headers(headers)
+    def _check(headers: Mapping[str, str], *, peer: str | None = None) -> None:
+        """Raise :class:`McpOriginHostRebindingError` on a refused request; ``peer``
+        (1.3.0) as :meth:`McpOriginHostGuard.check_headers` takes it."""
+        decision = guard.check_headers(headers, peer=peer)
         if not decision.allowed:
             raise McpOriginHostRebindingError(decision)
 

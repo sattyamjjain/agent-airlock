@@ -43,6 +43,7 @@ defaults so that existing code does not start refusing or calling the network.
 | Published advisories (`vulnerable_versions`) | `warn` at `HIGH` and above | `off` |
 | Non-registry sources | refused | allowed |
 | Non-registry npm dependencies | refused, only with a `RegistryLookup` | allowed |
+| npm dependencies pinned to a listed version (`check_dependencies_for_malware`, 1.2.0) | asked, with the OSV lookup | asked when the guard has a `malware_lookup` and a release lookup whose `release()` carries manifests ([why](../decisions/2026-12-14-dependency-malware-check-on-for-hand-built-guards.md)) |
 
 Each "preset on, guard off" row was a deliberate choice, so direct-construction tests keep
 passing and nobody gets a network call they did not build
@@ -57,7 +58,10 @@ passing and nobody gets a network call they did not build
 2. **Non-registry source** of each spec, after that spec's lists.
 3. **Malware** for the version each spec resolves to: snapshot pairs, then the OSV lookup.
    A malware hit wins over everything after it. agentbootup 0.9.0 (MAL-2026-21045) reads
-   as malware with the lookup on and as too new with it off.
+   as malware with the lookup on and as too new with it off. Since 1.2.0 the same step
+   then checks the npm dependencies each resolved manifest pins to an exact version
+   (MAL-2026-21803: a platform binary in `optionalDependencies`), so a listed dependency is
+   a malware refusal too, ahead of advisories and any unknown status.
 4. **Published advisories** from the same OSV answer, judged only after every query has its
    malware answer, so a malware hit anywhere is what the refusal reports.
 5. **Non-registry npm dependencies** of the resolved manifest, before the age check, so a
@@ -209,9 +213,21 @@ code a call gets.
 - That installed check is malware only, with no release age. The install already happened,
   and a fresh legitimate update must not stop a launch
   ([why](../decisions/2026-12-12-installed-command-check-no-release-age.md)).
-- Anything recognised but unread (a missing `RECORD`, the bound, an unknown option) is an
-  owner with an empty version, which follows `unknown_malware_status`. It is never "no owner".
-  A plain script (`python3 server.py`) has no owner and is admitted unchecked.
+- Anything recognised but unread (a missing `RECORD`, the bound, an unknown option, and since
+  1.2.1 a shell line it cannot follow) is an owner with an empty version, which follows
+  `unknown_malware_status`. It is never "no owner". A plain script (`python3 server.py`) has
+  no owner and is admitted unchecked.
+- Since 1.2.1 a server command the shell walk cannot follow (a substitution in a line, a fed
+  su, an unknown wrapper option) is refused after the checks it can run admit it: until
+  then it was read as one argv, so `sh -c 'npx pkg@1 $(x)'` fetched a package nobody
+  checked. Inline code at the top (`python -c`, `node -e`, which a test pins as launching),
+  an empty command and an `env` / `sudo` prefix whose loader variables are only `PATH`,
+  `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` (read again without them; the installed check
+  follows those) keep their reading; `LD_PRELOAD` or `NODE_OPTIONS` there, and a program
+  `xargs` or `find` names from its input, refuse the launch. The three install readers pass
+  `_innermost_argvs(strict=True)`; its default stays best effort, which 1.2.0 tests pin
+  ([GHSA-27rw-4v7q-3q4w](../decisions/2026-12-16-airlock-run-package-check-private-advisory.md):
+  a way past this check goes through a private advisory).
 - The owner search reads files only: no import, no subprocess, no network, at most 4,096
   file lists, nothing over 8 MiB.
 - The #671 review found two launches that started unchecked: a `PATH` set through `env`, and

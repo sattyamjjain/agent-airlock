@@ -165,6 +165,7 @@ class TestBody:
     def test_unreadable_is_400(self, make_door: Any, body: bytes) -> None:
         assert _post(make_door(), body)[0] == 400
 
+    @pytest.mark.timing
     def test_a_stalled_request_is_dropped(self, make_door: Any) -> None:
         door = make_door(socket_timeout=0.3)
         started = time.monotonic()

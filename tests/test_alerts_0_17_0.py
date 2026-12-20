@@ -255,6 +255,7 @@ class TestBoundsAndShadow:
         router("t", "x", {"agent_id": "late"})
         assert list(router._seen) == [("r", "late")]
 
+    @pytest.mark.timing
     def test_a_slow_webhook_never_holds_the_call(self) -> None:
         sink = webhook_sink("http://192.0.2.1:9/hook", timeout=30, max_pending=1)
         import time

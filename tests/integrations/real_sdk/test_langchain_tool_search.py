@@ -380,7 +380,7 @@ class TestTheGateCache:
 
         built = _gate(airlock)._built
         assert len(built) <= 2  # tool_search and read_file; six before the fix
-        assert sorted(name for name, _, _ in built) == ["read_file", "tool_search"]
+        assert sorted(key[0] for key in built) == ["read_file", "tool_search"]
         statuses = [messages[f"call-{i}"].status for i in range(1, 6)]
         assert statuses == ["success", "success", "error", "error", "error"]
         assert RAN == ["read_file:0.txt", "read_file:1.txt"]

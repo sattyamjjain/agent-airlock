@@ -108,11 +108,18 @@ src/agent_airlock/
 │                      spellings, `;` path parameters when asked); imports nothing, shared
 │                      by `network.py` (step 5), `mcp_spec/oidc_publish_window_guard.py` and
 │                      `mcp_spec/oauth.py`
+├── _path_segment.py   `segment_problem` (1.3.0): why a value is not one URL path segment,
+│                      read as written, percent-decoded (up to `_ROUNDS` steps; still encoded
+│                      past them is a problem) and NFKC-folded; a `..` before a `;` path
+│                      parameter counts. Its reasons name a kind, never a character, since
+│                      step 2.74 hands them to the model. Imports only `_url_paths`
 ├── _url_host.py       `http_host` (0.17.0): an http(s) URL's host, read only where Python and
 │                      WHATWG parsers agree (`UnreadableURL` on `\`, `%5c`, userinfo,
 │                      whitespace or no `//` in the authority); imports nothing, shared by
 │                      `doors/contract.py` (`allow_hosts`), `policy_engines.py` and
-│                      `egress_volume_guard.py`
+│                      `egress_volume_guard.py`; and (1.2.0) `host_spellings`, every name a
+│                      client could connect to for a host, which deny lists read (`SafeURL`,
+│                      `network.validate_endpoint`, `mcp_spec.supply_chain`)
 ├── _text_fold.py      `_lenient_forms` / `_visible` (V0.10.39): text as a lenient reader sees
 │                      it (NFKC, invisibles dropped or spaced); imports nothing, shared by
 │                      `tool_output_trust_guard.py` and `mcp_spec/oauth_state_entropy_guard.py`
@@ -155,7 +162,9 @@ src/agent_airlock/
 │                  `airlock policy check --schema`); door/v1/ (0.14.0) the wire schemas,
 │                  generated from doors/schema.py and byte-diffed
 ├── roles.py       argument roles (0.14.0): `@argument_roles(name="path"|"url"|"command"|
-│                  "free_text"|"secret_ok")` sets `__airlock_argument_roles__`; core reads
+│                  "free_text"|"secret_ok"|"path_segment")` sets
+│                  `__airlock_argument_roles__` (`path_segment`, 1.3.0, is held to one URL
+│                  path segment at step 2.74 and skips no gate); core reads
 │                  it once per tool (`roles_of`) and passes each value gate its role or
 │                  `_arg_walk.without_arguments`; adapted call guards read
 │                  `GuardCall.screened_arguments()`; `role_for` reads the walked value's
@@ -348,6 +357,22 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `.dist-info` named `NAME-VERSION` whose `METADATA` agrees (`_distribution`), its
      `RECORD` read whole and case-folded;
      a finding named in `KNOWN_INCIDENT_HOOKS` carries its advisory and logs at error level.
+     Since 1.1.0 the same walk locates `EXPECTED_IMPORT_OWNERS` (`anthropic`, `openai`,
+     `mcp`, `agent_airlock`) with `PathFinder` (`_import_targets`, never importing them),
+     keys every importable file and reads its claimants in the one `_claimants` pass; a
+     claimant other than the expected owner (`startup_hook_import_owners` overrides, `""`
+     stops a module; another key raises) or an unreadable list is a `SHADOWED_IMPORT`
+     finding (MAL-2026-21797), judged in `_split` by owner only, never dropped by the
+     allowlist. A `.dist-info` with no `RECORD` (`_NO_FILE_LIST`) names no owner there but
+     still keeps a hook unrecognised. `_Keys` resolves each directory once (one `lstat` per
+     file, a file link followed through the same cache, iteratively) and must raise on a
+     NUL, as `realpath` does, or an unreadable list claims nothing; its known-path shortcut
+     is exact, never case-folded. An import's files are matched by module name as a whole
+     path part (`_Tokens`: a bare `mcp` is in base64 hashes), not by their resolved
+     basenames, and its home directory's `RECORD`s are read (`_with_homes`). `__pycache__`
+     is walked; a directory link out of the package makes it unread. uv copies only a
+     wheel's own `RECORD` rows, so an unlisted file is not seen (documented).
+     `tests/conftest.py` replaces `_import_path` too.
      Both modes log each finding once and issue one `RuntimeWarning` per process, raised from
      the first guarded call under `-W error` (under `deny` that call raises instead of
      returning its refusal); `deny` refuses every call guarded by a config that sets it while
@@ -420,6 +445,32 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    - 2.6 action-time contradiction gate
    - 2.7 unsafe-deserialization content guard; its `require_authenticated_transport` reads
      the transport declaration from context metadata, never from an argument
+   - 2.74 one URL path segment (1.3.0, CVE-2026-152952): every argument the tool's roles
+     mark `path_segment` (`names_with(roles, "path_segment")`, worked out once) is read by
+     `_path_segment.segment_problem`, a list or tuple item by item; another value or a
+     non-string item is refused. Runs whatever the policy, and a tool with such a role binds
+     its arguments (`bind_arguments`) even with no other value gate on, so a positional ID
+     is read. A refusal is `path_segment_escape` (retryable; layer `2.74:path_segment`,
+     shadowable), naming the argument and the kind of problem, never the value. Roles are
+     read from the wrapper's whole `__wrapped__` chain per call (`_call_roles`, worked out
+     again only when `_role_snapshot` changes; `_chain_roles` merges with
+     `roles.merge_roles`: outer wins, a `path_segment` anywhere stands). `@argument_roles`
+     also sets its roles on every `@Airlock` wrapper whose `__airlock_wrapper__` mark it
+     finds beneath (`roles._airlock_wrappers_beneath`, as `@requires` does, following a
+     FastMCP tool's `.fn` too), warns on a non-function with none beneath, and
+     `MCPAirlock` marks its wrapper with the `@Airlock` one beneath. A role on the
+     `**kwargs` parameter covers every bound name that is no parameter
+     (`_segment_arguments`, which step 3 reads too, so it never rebinds one). Adapters copy
+     `ROLES_ATTRIBUTE` onto their proxies (`_tool_proxy`, `google_adk`,
+     `langgraph._tool_roles`); the Claude SDK and LangGraph adapters also read the tool
+     schema's roles (`doors.contract.schema_roles`). A door contract reads roles with
+     `_schema_roles`: a walk of schema positions, each a node with the top-level property
+     it belongs to (`$ref`, `items` / `prefixItems` and `anyOf` / `oneOf` / `allOf` keep it;
+     nested properties, the root's own keywords and the like lose it), so a `path_segment`
+     role reached where no check reads it is refused even through a `$defs` entry also
+     used at the top level; `_refuse_unreached_segments` then walks the whole tree and
+     refuses one on any node no property reached (an unused def, a `$dynamicRef` anchor);
+     another role there is ignored, and `_NOT_SCHEMAS` values are never read
    - 2.75 shell syntax and package specs in string arguments (`tool_arg_sink_guard`, off
      until set): `shell_args` (or every argument with `screen_all_str_args`, bar
      `free_text_args`, and then `**kwargs` names too) carry no `DEFAULT_SHELL_METACHARS`
@@ -459,8 +510,40 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      to drop git's global options only), and (0.10.40, CVE-2026-114496) a git subcommand's
      own options (`_git_subcommand`: `--upload-pack`, `rebase --exec`, `bisect run`, ...),
      sed / awk scripts, `man -P`, `tcpdump -z`, vim's `-c` and tar's `-P` (readers return a
-     `_Found`, whose `writes`, `--output` and `print >` targets, join `_Walk.writes`), and a
-     `_FOLLOWED_ENV_VARS` assignment (`PAGER=`, `EDITOR=`) is followed to its program (so
+     `_Found`, whose `writes`, `--output` and `print >` targets, join `_Walk.writes`), and
+     (1.3.1, CVE-2026-152905 class) `sort --compress-program`, `split --filter`, `sdiff` /
+     `diff3 --diff-program`, `cpio --rsh-command`, dpkg's `--pre-invoke` / `--post-invoke` /
+     `--status-logger`, apt's `-o` keys (`_apt_setting`: hooks, `DPkg::Options` read as
+     dpkg's, `Dir::Bin::*`; `-c` and a `Dir` / `Dir::Etc` / `RootDir` key refused),
+     `strace` / `ltrace -o '|cmd'`, `psql -o '|cmd'`, `mysql --pager`, `rpm --pipe`, (1.3.2)
+     `install --strip-program` (`_install`; BSD's `STRIPBIN` is a `_FOLLOWED_ENV_VARS`
+     name), and the
+     refusing readers `_gdb` (an allowlist, `_gdb_command_allowed`: gdb has too many ways
+     to start a shell to list them; the program `run` starts is followed), `_psql`,
+     `_mysql` (`_mysql_long` reads `--loose-` and `_`; `_mysql_statements` finds client
+     commands at any statement start), `_sqlite3` (dot-commands read as sqlite3 tokenises
+     them; `_SQLITE_FUNCTIONS`), `_rpm` (macro code in any option), `_make` (follows
+     `_MAKE_PROGRAMS` such as `CC=`; refuses `$(`, `!=`, `-f -`); a `$` expansion in a value
+     they read whole is refused (`_unreadable`, not for gdb). A program value
+     (`_as_program`) is judged as its argv and as a line, so `'rm -rf /tmp/x'` meets the rm
+     rule; the new readers read one-letter long-option prefixes (`_long_option(shortest=1)`,
+     the old readers keep 2). Their programs are in `_READ_AS_BEFORE`: their lines stay out
+     of `_Walk.lines`, so the command's own words are still read-checked (round 1 of the
+     reviews found a glob after `sort --compress-program` dropping a 1.3.0 refusal), and a
+     command they start that reads its commands from stdin is refused (`_refuse_stdin_tool`,
+     `_reads_tool_commands`; the same test refuses sqlite3, psql, mysql and gdb on a fed line
+     in `_su_commands`, `_runs_a_stdin_tool` inside `_SHELL_RUNNERS` / `_STDIN_RUNNERS`,
+     and `_marker_in_commands` when xargs or find fills a command slot). `_tool_name` reads
+     a 1.3.1 tool at a non-system path by its base name (for these checks only; `_program`
+     keeps the path). `_command_words` also refuses setters of `_SETTER_GUARDED` (prompts,
+     `HOME`, `XDG_CONFIG_HOME`, `SHELL`: `_refuse_prompt_setters`, `_SUBSCRIPTED`), a
+     declared name that is a `$` value, `HOME=` before `_RC_FILE_TOOLS` and `SHELL=` before
+     `_SHELL_PREFIX_PROGRAMS` (the walk's `values` too, so `export` and `env` count), and
+     follows an `export` of a pager and make's program variables with their flags
+     (`_make_program_lines`); `_Walk.make_risky` is set as values are recorded. A
+     `_FOLLOWED_ENV_VARS` assignment (`PAGER=`, `EDITOR=`, 1.3.1 `SYSTEMD_PAGER=`) is
+     followed to its program, and `_dangerous_assignment` counts a `_PROMPT_VARIABLES` value
+     holding `$(`, a backtick or `${`, and a make flags variable carrying `--eval` (so
      `_segments` keeps leading assignments and `_Walk.command` strips them); deny or
      ask rules match anywhere, allow rules only an innermost command; what cannot be
      followed (substitution where a shell performs it, single-quoted text being text, but
@@ -468,13 +551,66 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      inline code, stdin programs, unknown wrapper options, dangerous `NAME=` assignments)
      is denied. Order in `_judge`: deny rules, then where the line writes (V0.10.35:
      `_segments` records each writing redirection on `_Walk.writes`, wrapper lines
-     included; a target `redirect_deny` names and `redirect_allow` does not is denied
+     included; since 1.3.2 `_Walk.command` adds the paths a `_WRITERS` program names in
+     its arguments (`_writer_writes`: cp, mv, install, ln / link, ditto, rsync, scp, tee,
+     dd `of=`, `sed -i`, tar `-x -C` and the archive `-c` / `-r` / `-u` write, `unzip -d`,
+     `7z x -o` and `a` / `u` / `d` / `rn`; `_side_writes` adds backups, `install -M`,
+     `--exchange` and ditto `--outBom`; `_tar_reading` joins a renaming's text,
+     `_renamed_text`; `_coreutils_argvs` reads `coreutils cp` and `--coreutils-prog=`;
+     each under GNU's, GNU's with `POSIXLY_CORRECT` and BSD's getopt readings, `_Getopt` /
+     `_readings`; an option no reading knows widens to every word; the words as the shell
+     makes them, brace words by `_braced_argvs` (bash's order, `_ordered_expansions`; past
+     `_MAX_EXPANSIONS` a held target) and zsh's `=cp` by `_writer_name`, for writers only:
+     deny rules keep 1.2.0's reading of a word the shell makes, which a 1.2.0 test pins;
+     a program an array gives, `_array_program`, and a `~+` / `~-` / `~N` word whose
+     variable the line may set, `_tilde_set`, held; `changed_names()` is worked out only for
+     a writer's command, since it is O(line) and a per-command call made the 1.3.1 timing
+     test quadratic), marked `_Write.writer` and read also as a directory when the command
+     may fill it (`_Destination.directory`: mv, ln, ditto, an extraction, a
+     `_FILLING_OPTIONS` copy, an option no reading knows, or a source name the shell or find
+     decides; `_directory_glob`, deny globs cut at each `/` by `_glob_cuts`, a root `/` cut
+     too); a plain copy of named files is read by those names, and a destination named as a
+     backup of its source (`_backup_of`, `_BACKUP_SUFFIX`) as that file; a source's name
+     inside a copier's
+     destination (`_Destination.joined`, glob and brace names read as patterns by
+     `_glob_written`, wildcard-led ones only under dot globbing and then only as the dot
+     files they match, `_dot_names`; find's `{}` as the patterns of the name tests in each
+     action's own `-and` chain, `_find_names` / `_chain_names` (`_FIND_NAME_TESTS`:
+     `-name`, the `-path` family through `_path_name`, a `-regex`'s literal end through
+     `_regex_name`, each read with find's escapes, `_find_unescaped`; a test's value is
+     skipped, `_find_values`), none under a negation, a group only when each branch names
+     one, and with none the destination read as a directory, `_Walk.find_named`,
+     `_with_marker`; find's
+     actions also end where find ends them, `;` or `{} +`, `_exec_blocks(real=True)`, read
+     beside the first reading in `_find` and `_find_elsewhere`; a value the line gives a
+     writer's `$` word put in whole and split, `_operand_values`, and any `$` word of a
+     writer an undecided target (a `_PATH_VALUED` one, `$HOME/...` or `$PWD/...`, is no
+     option, but as a target it stays undecided, as `> "$HOME/x"` was in 1.3.1: deciding
+     it would lower that verdict), except for `_SSH_ONLY` (ssh,
+     slogin, sftp: `_ssh_writes` reads `-E` and `UserKnownHostsFile` where the line spells
+     them, and holding their `$` words held `ssh "$HOST" uptime`, which tests pin); scp and
+     rsync to a loopback host write here, `_loopback_path`; ditto joins a source's name
+     always; `scp -t` adds an undecided target; zsh's `-4` and a `BASHOPTS` the line sets
+     are dot globbing, `_zsh_glob_dots`, `_dot_globbing`; a glob past `_MAX_GLOB` is held) is judged in a second `_redirect`
+     pass after the reads, and every relative write target also under
+     `_working_directories`, held when it holds an undecided directory or runs under
+     `-execdir` (`_Write.elsewhere`). Each text is read by `_write_paths` (`_read_path`,
+     `$HOME` as `~`, a climb out of a home also from `/root`, a relative climb from `~`,
+     and from `/` only at three levels) against the compiled `_write_lower` /
+     `_write_folded` / `_write_allowed` patterns; a target
+     `redirect_deny` names and `redirect_allow` does not is denied
      whatever `default` is (the default list is system paths plus every
      `safe_types.PERSISTENCE_DENY_PATTERNS` entry, matched whatever the case since 0.10.36,
      and since 0.10.41 every `AGENT_CONFIG_DENY_PATTERNS` one, `.git/hooks/*`, `.git/config`
-     and `.husky/*` among them, each through `_anywhere`), an
+     and `.husky/*` among them (1.3.5 added the door hosts' hook, plugin and MCP files, VS
+     Code's settings and Airlock's own directories, so `mv x .github/` is refused as a
+     directory it may fill), and
+     since 1.3.2 `_GIT_METADATA`, each through
+     `_anywhere`, and `_GIT_SYSTEM_CONFIGS`, listed whole: `*/etc/gitconfig` would cut
+     at `*/etc` and refuse every project `etc/`), an
      undecided one, `$` / glob / brace / `~user`, asked about
-     with an ask rule else denied (a `$` one is denied under `default="deny"` even with an ask
+     with an ask rule else denied (a writer's undecided path follows `_held`, so
+     `default="ask"` asks too) (a `$` one is denied under `default="deny"` even with an ask
      rule, since no allow rule admits an expanded line); `redirect_deny=()` turns it off),
      then (0.21.0) what it reads and the hosts it names (`_reads`, `_urls`: every `_Walk.raw`
      word, a wrapper's own words only (`_Walk.own`), lines an option runs left out
@@ -513,7 +649,227 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `builtin` or `command` too) and `NAME+=` the `_dangerous_assignment` check, and a
      `git config` write of a `GIT_COMMAND_KEYS` key is followed like `git -c`. Since 0.11.0 an
      `-o` setting is read as ssh reads it (`_ssh_config_line`, `_ssh_words`: OpenSSH's strdelim
-     and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread)
+     and argv_split), so a quoted or `=`-led `ProxyCommand` is followed (until then it ran unread).
+     Since 1.2.0 `decide` judges a line again in further readings (`_further_readings`):
+     `_Walk(decode=1)` and, when zsh reads a word differently, `decode=2` re-scan the line
+     with `_Line(mode=...)` putting bash's or zsh's text of each `$'...'` / `$"..."` word in
+     its place, one occurrence at a time (a map keyed by spelling mixed a decoy's meaning
+     into the real word's; `_ansi_c_text` stops bash's text at a NUL, wraps octal, and reads
+     zsh's escapes; zsh's word ends at a NUL), and drop keywords and precommand words
+     (`_without_prefixes`, `_COMMAND_PREFIXES`); it keeps the worse verdict, so the further
+     readings only add refusals. The read checks read every text a spelling has
+     (`_Line.meanings`, keyed by the written text, so `$"rm"` and the variable `$rm` collide
+     there: `_known_text`); `_innermost_argvs` returns all
+     readings' leaves (best effort, so they never raise where the first did not). `su` and
+     `runuser` stay leaves in `_RUNS_ARGUMENTS_AS_SHELL` (a test holds that no entry there is
+     a wrapper): walking su's line inside the outer one let its assignments lift holds outside
+     it and stopped su's words being read, so `decide` judges the argv `_su_like` gives
+     (`sh -c LINE ...`; getopt rules, read with and without permutation: options after the
+     user, long-name prefixes, bundles; `-` a login only as the first operand; `-s` names
+     the program, refused when the shell decides it or it is no shell `_wrapper` knows; `-m` /
+     `-p` without `-s` refused; the reading without permutation follows only a line the shell
+     takes with `-c`, `_shell_takes_c`; `runuser -u USER CMD`) on its own and keeps the worse
+     verdict; without a command an unknown option keeps the old
+     verdict. `_shell` walks both the word after `-c` and the operand the shell runs after
+     its options (`_shell_operand`), and the read check reads a spelling that is also a plain
+     `$` word (`_Line.plain`) as the variable (`_known_text`). Since 1.3.0 deny and ask rules
+     `_decide` also decides every reading's `_Walk.known_argvs()` (`ShellCommandPolicy._known`:
+     a further reading drops `then` / `command` / `!` and decodes `$'rm'`), each as a
+     command of its own (`_decide` recursion, so su, further readings and its own values
+     apply; the worse verdict stands; only characters count against the budget, so 70
+     `$CC -c` uses are not refused): each command whose program word is a
+     `$` value the line surely gives at that command (`_unknown_value` with its place in
+     `everything_at`) with that word replaced by each value (and split, as an unquoted word
+     is), so `X=rm; $X -rf /tmp/x` meets the rm rule; an allow there cannot lower the
+     line's verdict. `_known_forms` reads every bare-name prefix that is surely set
+     (`_name_lengths`, a skipped unsure one never drops the word), braced `${X}`, and
+     `_GIVING`'s value-giving operators (`-`, `=`, `?`, and `+` as its word); a computed
+     form gives none; at most `_MAX_KNOWN_FORMS` forms, built lazily (`itertools.islice`).
+     The value is `_values_at`: the one `value_places` holds at `_Walk._latest_sure` (the
+     latest `assign_places` entry before the command in a scope that reaches it, from a
+     `_Segment.loose` segment, with no `reset_places` / `reset_all_places` entry between,
+     `_a_place_between`, bisect; the command whose own text a reset is, `eval $X`, is
+     skipped) plus any assignment's between them; past `4 * _MAX_VARIANTS` entries, or with
+     no value at that place, or in a `_Walk.body_line` walk (a heredoc body, scanned as
+     commands though bash never runs it: no reset counts there), every value
+     (`_usable`, at most `_MAX_VARIANTS`). Resets are recorded only from loose
+     segments, so a subshell's, a background job's, a function body's or a `||` branch's
+     cannot unsure. `sure_of` stays as it was: the read check's holds depend on its
+     conservatism, and loosening it lowers verdicts. Since 1.2.1 every change here
+     only adds refusals, held by a differential against the last release (40,000 generated
+     lines, five policies, plus every decision the shell and install tests make; the
+     reviews' 38,000 more found three drops in the first reviewed commit): run one before
+     shipping a change. `_Rule._first_start` reads every later `git`'s global options before
+     it checks the rule's program, as main's `_matches_at` did, so a bad option there still
+     refuses whatever the rule. `_reset_variables` (`read`, `vared`, `nameref`, after
+     keywords and prefixes) only unsures a value; `_unread_variables` (main's list) holds it
+     as an array, which hides a `${F:-WORD}` default, so never move a name into it.
+     `_split_place` places a word split out of shell text: eval's after its text, trap's and
+     alias's at the command, another shell's nowhere. After a compound command, a function or
+     a parenthesis nothing in the line is plain (`_opens_compound`); counting openers against
+     closers was fooled by quoting and case arms. Text only 1.2.1 walks (`_NEW_READERS`,
+     the other shells) passes `beside_walk` / `_segments(beside=)`, so its
+     `_unread_variables` and scanned `NAME=(` arrays go to `reset`, never `arrays` (an array
+     hides a `${F:-WORD}` default main read: two review rounds found that drop). `reset_all`
+     marks a sourced file, an `eval` / `trap` of a `walk.dollar` word, or a setter naming its
+     variable with a `$` (`_NAMING_PROGRAMS`). `_SHELL_RUNNERS` is a list by design: counting
+     any shell-named word refused `grep bash`. `_shell_reads_stdin` memoises per option word,
+     as `_git_globals` does. `_Walk.input_program` (xargs or find naming the program) makes
+     `_innermost_argvs(strict=True)` raise, and `cli/run.py` reads past only an `env` /
+     `sudo` prefix whose loader variables are in `_FOLLOWED_VARIABLES`. A system directory spelled another way (`//`, `/./`, `..`) is
+     read in its own further reading, `_ALIAS_READING` (3, scanned as 1), never in
+     `_program` or readings 1 and 2: rewriting `/./bin/cd` to `cd` made its operand unread
+     and dropped a hold. `time`, `toybox`, `eval`, `trap`, `alias` and `_OTHER_SHELLS` (plus
+     versioned names, `_is_shell`) are `_LAUNCHING_OPTIONS` readers, not `_WRAPPERS`: the
+     command stays a leaf an allow rule must name, its text is walked beside it, and those
+     lines are left out of `_Walk.lines` (`_WALKED_BESIDE`) so its own words are still read
+     as before. `_Segment` carries each command's place (`at`), whether it surely runs in the
+     line's shell before what follows (`plain`) and its `scope`; `_Walk.sure_of` counts a
+     value only after a plain assignment in the same scope (eval's text shares the line's,
+     trap / alias text has its own), and `_unknown_value` / `_follow_directories` read it, so a
+     prefix, piped, subshell, conditional or later assignment no longer lifts a hold; `read`
+     joins `_unread_variables`. `_working_directories` returns `_Directories` (known places
+     plus `undecided`), never dropping what it followed. `find -exec` / `xargs -I` pass a
+     `marker` down the walk and a shell line holding it is refused; `_su_commands` refuses a
+     shell `_opens_a_shell` names on a line with `stdin_fed`. `_Rule._first_start` matches in
+     linear time (`_git_globals` in place, each option part's last match once).
+     `_innermost_argvs(strict=True)` raises where a further reading fails or the budget runs
+     out; the install checks (`OIDCPublishWindowGuard`, `cli/run.py` `_installs`,
+     `installed_command`) pass it, while the default stays best effort (1.2.0 tests pin it).
+     `_InlineCode` and `_SetsVariable` subclass `_Unanalyzable` so `airlock run` keeps reading
+     `python -c` / `node -e` servers and `env PATH=...` as before
+     Since 1.3.3: `_NEW_WRITERS` (curl, wget, sort, uniq, perl / ruby `-i`, patch, split,
+     csplit, base64, iconv, truncate, sponge, xxd, openssl, ssh-keygen, `_PACKERS`) join
+     `_WRITERS`; every destination of theirs is `late` (`_DESTINATIONS_ONLY`), judged by the
+     `_redirect(late=True)` pass in the held list after the URL, git-remote and quantum
+     checks, so a 1.3.2 rule keeps naming its line (the URL and quantum tests pin it).
+     `_DECIDED_ONLY` (ssh-keygen, openssl) drops their `$` paths (a glob or tilde form stays) and `_UNHELD_WORDS`
+     skips the blanket `$` hold for them, as for ssh, since the quantum tests pin those lines
+     to the quantum check; `-A` is read only with `-f`. `_links_made` reads links a command
+     makes (ln, link, `cp -s` / `-l`, and a cp or mv carrying one, `_Link.carried`) into
+     `_Walk.links`; `_WritePlaces.links` joins each under the line's working directories and
+     `_write_text` reads every place again through them (`_through_links`, up to
+     `_MAX_LINK_STEPS`, any order; a command's own link skipped for its own writes, `_Link.at`;
+     a `$` target held). `_planted_globs` records an unquoted glob before `--` that may expand
+     to an option (`_PLANTED_HELD` programs held on any; `_PLANTED_PATHS` only when a
+     `_planted_values` form meets `redirect_deny`), judged by `ShellCommandPolicy._planted`
+     as rule `option (undecided glob)` in the held list; since 1.3.4 `_valued_globs` reads
+     a `$` word among an interpreter's options with each glob value the line gives it
+     (`for f in *.js; do node "$f"; done`, `X=*.js; node $X`) the same way. `_RUNNERS` (unshare, flock,
+     systemd-run, ...) are `_LAUNCHING_OPTIONS` readers (`_run_command`, a `_Runner` option
+     table each; an unknown option refuses; `bare` ones refuse with no command, as `script`
+     does, `_script_runs`). `_ssh_sockets` adds control and forwarded sockets; `_backup_of`
+     no longer drops the directory reading for a filling command. `_Interpreter.grammar`
+     (`_Grammar`, perl / ruby / node / python) finds inline code in every reading of the
+     options first; the old reading stays, since it refused some lines the grammar would not.
+     perl's `-M` / `-m` / `-d:` and `-F` values and a node `data:` preload are inline code
+     (`_Cluster`). `_interpreter_values` reads a `$` option word with each value the line
+     assigns it, several words together (past `_MAX_VARIANTS` combinations refused), and
+     `_Walk._interpreter_values_again` reads it again after the walk with the values set in
+     compound commands, loops, functions and by `_GIVING_EXPANSION`. `_versioned` reads
+     `perl5.34`, `ruby3.3`, `node22` and PyPy as the interpreter. A `~` write target is read
+     with each value the line gives `HOME` (`_tilde_set`, `may_set()`), held where it is not
+     sure. `_bracket` reads a class under negation as any character, and `_Line` refuses a
+     quoted, escaped or `$` bracket member. `_refuse_set_otherwise` refuses a loop, `read`,
+     `printf -v`, `mapfile`, `getopts` or `${NAME:=WORD}` that sets a refused variable, and
+     `_option_variables_set` holds a writer whose option variable the line may set anywhere.
+     A `_Packer` names what it strips (`unpacking`, `suffixes`, `forms`, compared by
+     `_same_text`, case-folded: folding only adds names), lzop's `-p` directory (`path`) and
+     lzip's volumes; `_through_links` stops at `_MAX_LINK_PATHS` new paths and holds the
+     write past it (a 200-link line took minutes before). An unknown option word holding `$`
+     puts `_INPUT_TARGET` in `reading.loose`, which holds every destination. A `_Runner` may
+     add `places` (bwrap / firejail binds and made paths; `_Found.filled` is a destination
+     read as a directory it fills, `_same_place` skips an identity bind) and `programs`
+     (option values judged through `_as_program`). `_NO_OPTION_END` (unzip) reads a glob
+     after `--` as before it. `_SSH_NOT_MASTERS` is the whole list of values that make no
+     master. The second review round added: `_cpio_writes` / `_pax_writes` (an extraction
+     that may write absolute paths holds); `_carried_links` (links `_LINK_SYNCERS` carry are
+     followed, ones `_LINK_COPIERS` or an archive may carry are `_ANY_LINK` /
+     `_ARCHIVED_LINK`, and a write through them holds); `_option_variables_set`
+     (`_WRITER_OPTION_VARIABLES`, `_RUNNER_OPTION_VARIABLES`: a line that may set one holds);
+     `_WritePlaces.firejail` and `.valgrind` (a write into `~/.config/firejail` on a line
+     running firejail without `--noprofile`, or into a `.valgrindrc`, holds); `_SshNames`
+     (`%k` / `%r` from the line's `-o` settings); `_interpreter_options_end` (an
+     interpreter's planted glob counts only before its script); openssl's `$HOME` / `$PWD`
+     paths in their tilde form (`_tilde_form`). The third round (not reviewed again) added:
+     `_double_dash_ends` (a `--` that an option of the program's tables takes as its value,
+     `_OPTION_END_TABLES`, ends no options for `_planted_globs`; a program with no table
+     ends there only when the word before is no option); `_OPTION_LIST_VARIABLES` (a value
+     the walk holds for `GZIP`, `UNZIP`, `XZ_OPT` ... is spliced before the command's words
+     in `_writer_writes`; the hold in `_option_variables_set` stays); `_file_url_path` reads
+     a path without its `?` query and `#` fragment; `_bracket_end` closes `[=c=]` and
+     `[.c.]` as `[:class:]`; `_planted_values` finds the last wildcard with a bracket as one
+     span; `_links_made` gives a glob or brace source a carried `_ANY_LINK` into its
+     destination, and `_LinkIndex` queues a carried link whose source is `.` itself;
+     `_tool_name` drops zsh's `=` and reads `_TOOL_ALIASES`. A reading past its budget
+     (`_MAX_VARIANTS`, `_MAX_GLOB` names by curl's output directories) holds the write; it
+     is never cut short.
+     Since 1.3.4: `_Walk.of` runs, after the segments, `_refuse_descriptor_links` (a word
+     read through a link the line makes toward a descriptor, `_descriptor_tail` for an
+     undecided chain), `_interpreter_values_again`, `_interpreter_run_time_words` (`_RunTime`:
+     `$_`, positionals and run-time setters whose values may come from the line's words;
+     `_may_be_option`, where `_PATTERN_SYNTAX` counts as the shell deciding the word),
+     `_refuse_re_evaluated` (arithmetic, `_math_texts` with `_MODULE_MATH` for zsh/system,
+     subscripts, `${X@P}`, `compgen -W`, quoted compound values) and
+     `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held). An
+     interpreter's script or preload matching `_STDIN_FILE` is refused; `_python_module`
+     follows `runpy`, `trace --module` and the profilers, and `_python_stdin_scripts` refuses
+     `-` or a descriptor as their script. `_dangerous_assignment` refuses `_CODE_TABLES`
+     elements and arrays, `_SHELL_LOADER_VARIABLES` and `STTY` (in `_LAUNCH_ENV_VARS`);
+     `_named_by_command` reads the zsh builtins in `_NAME_PLACES` by their name positions
+     (`_placed_names`), so `strftime '%Y' $EPOCHSECONDS` stays allowed. `_sqlite_files`
+     reads sqlite3's database and dot-command files after each `.cd`, in sqlite3's order and
+     the line's; `_sysopen_writes` and `_PYTHON_CLIS` `uu` / `json` add writers. Nested
+     expansions, keys and subscripts are read within a work budget of `4 * len(word) + 4096`
+     characters, refused past it, and `((` counts its parentheses
+     Since 1.3.5 a removal is read as a write: `_REMOVERS` (rm, unlink, shred and their `g`
+     names, `_REMOVER_READINGS`, GNU's and BSD's getopt) are `_NEW_WRITERS` whose paths are
+     `quiet` `_Destination`s, and so are mv's sources and `rsync --remove-source-files`'s
+     (`_copier_writes`, `late`, a loopback source through `_loopback_path`) and what find's
+     `-delete` removes (`_find_action_writes`, which also reads `-fprint*` / `-fls` files as
+     writes; a root start is skipped, since the write-action tests pin `find / -delete`). A
+     quiet write is read against `redirect_deny` in every form the line gives it but never
+     held for a value the shell decides (`_redirect`), so `rm -f "$tmp"` stays allowed; the
+     removers are in `_UNHELD_WORDS` for the same reason. It is held only where it was
+     not read whole (`_write_text` returns `""` for a quiet write only then: a glob past
+     `_MAX_GLOB`, `_INPUT_TARGET` from `_through_links`, a link whose target holds a `$`;
+     `_write_texts`' fourth value, `lost`, for brace forms `_brace_glob` cannot read, which
+     the walk's brace hold misses for find's starts and names). `_judged_once` puts quiet
+     writes and find's action writes (`_Write.added`) after the others and each only once,
+     so they never spend the link budget the other writes were read with in 1.3.4 (the
+     round-2 and round-3 fail-open reviews each found that lowering a deny) and a name find
+     gives every remover in its chain is read once (reading it per remover was quadratic:
+     300 `-name n -exec rm {} +` pairs ran past two minutes); `_name_written` reads the
+     globs `_name_parts` works out once per policy, each find name once per line
+     (`_WritePlaces.names`), holds one past `_MAX_GLOB`, and `_globs_meet` keeps a deny
+     glob's tokens (`_deny_tokens`). `_write_texts` reads a quiet `$` value as the plain
+     name `x` and as empty (`_UNDECIDED_VALUE`: `rm ".github/hooks/$f"` and `rm
+     ".codex/hooks.json$x"` are refused, `rm "$f"` is not; no empty reading that leaves no
+     path or makes a relative word absolute, so `rm -rf "$d"/*` keeps rm's verdict) and a
+     brace word past `_MAX_EXPANSIONS` as a glob (`_brace_glob`, None for an empty or
+     dot-led alternative; the walk's blanket hold is skipped when every writer is a remover,
+     `_brace_removals_read`). A quiet glob whose name starts with a wildcard is read whole
+     against the globs whose cuts its directory meets (`_holding`, `_swept`: `rm .codex/*`
+     refused, `rm .github/*.md` not), else only for its dot files under dot globbing, the
+     line's own directory included (`rm -f *.json` beside an `opencode.json` is a
+     documented limit). A wildcard-led directory part does not reach a plain-named directory
+     a glob holds whole anywhere (`_plain_directory`, `_swept_past`: only sshd's
+     `authorized_keys/*` and `*/authorized_keys/*`) unless the path spells it, so `rm -f
+     */*.o` stays allowed, as 1.3.4 left it. find's `{}` given to a remover (`_with_marker`,
+     `_Walk.find_starts` from `_find_starts`: GNU's and BSD's leading options together; a
+     lone `-` and a leading `,` or `)` are starts, `_expression_start`; None for
+     `-files0-from`) is read as find's start directories and, with `anywhere`, as each name
+     test that starts with no wildcard meeting a relative deny glob's last part or a
+     dot-led directory (`_name_written`); xargs input to a remover is held (`_INPUT_TARGET`,
+     not quiet), and so is a find that xargs runs or that holds the input marker in its
+     words (an `added` `_INPUT_TARGET` write). A link to `$PWD/...` / `$HOME/...` is read
+     through `_tilde_form`. An rsync or scp source on a bracketed host (`[::1]:`,
+     `_BRACKETED_HOST`) is read as remote only where it is removed: a destination keeps
+     1.3.4's undecided reading. rm keeps `/` unless the reading carries
+     `--no-preserve-root` (`_is_root`), as GNU and BSD rm do; a pinned `sh -c 'rm -rf /'`
+     verdict depends on it. `_directory_glob` first tries `_cuts_pattern`, every cut as one
+     compiled pattern: reading each removed operand cut by cut made `rm` with 20,000
+     operands ten times slower
    - 2.78 call guards (0.13.0, `guards.py`, inert while `SecurityPolicy.guards` is empty;
      0.17.0 adds `ComputerUseGuard`, `MemoryWriteGate`, `EgressVolumeGuard` and
      `AP2MandateGuard`, bound the same way; their text patterns come from
@@ -558,20 +914,33 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    decimal, hex, octal, short and IPv6-transition forms) meets the private and metadata
    checks (`_is_private_ip` counts `100.64.0.0/10`, multicast and IPv6 site-local as private
    since 0.10.36, and `SafeURL`'s literal and post-resolution checks count site-local since
-   0.10.37: four predicates, `network._is_private_ip`, `ssrf_egress_guard._blocked_reason`,
+   0.10.37 and the shared space and multicast since 1.2.1, as the LAN guard does, mapped
+   addresses included: four predicates, `network._is_private_ip`, `ssrf_egress_guard._blocked_reason`,
    `safe_types._resolved_ip_is_internal` and the LAN guard's `_is_lan_bound`, so a range
    added to one goes into each;
    the metadata set is `safe_types._CANONICAL_METADATA_IPS`, which `SSRFEgressGuard` reads
    too, and the metadata host names are `safe_types._METADATA_HOSTNAMES`, which `SafeURL` and
    `supply_chain` read too), and a hostname that passes `allowed_endpoints` is then resolved
    (`resolve_hostnames`, `resolver`) and refused on an internal or missing answer; a name
-   the allowlist refuses is never looked up. `EndpointPolicy.allowed_url_prefixes` (empty
+   the allowlist refuses is never looked up. Since 1.2.0 the deny checks (blocked patterns,
+   metadata names, the private and localhost checks) read every spelling
+   `_url_host.host_spellings` gives (lower case, trailing dots dropped, NFKC and case
+   folded with IDNA's dots and ignored characters, percent-decoded; `*.localhost` is
+   localhost), and so do `SafeURL`'s (its private check decodes each through
+   `metadata_ip_candidates`) and the MCP bridge's metadata names; allowlists match the host
+   as written. `_url_host.DOTS` is the one table, shared with `shell_command_policy`. Since
+   1.2.1 the deny checks also read `safe_types._transition_candidates` (the IPv4 a NAT64 or
+   SIIT address carries) and `_url_host.decimal_ipv4` (a leading-zero part read as decimal,
+   as macOS and Java read it); allowlists and the airgap's `allowed_private_ips` read only
+   `metadata_ip_candidates`, so neither widens one. A resolver answer counts only as
+   `safe_types._answer_address` reads it (canonical, IPv6 zone dropped; anything else is
+   refused), and `_check_answers` serves both the rebinding check and `resolve_and_pin`. `EndpointPolicy.allowed_url_prefixes` (empty
    means no path scope) adds a last check on scheme, host, port and the path resolved by
    `_url_paths`, and refuses `%2f`, `%5c`, `\` and `%00` in the path, and a
    raw control character anywhere in the URL (0.10.36). Redirects and rebinds
    inside the tool are the airgap's, with `NetworkPolicy(block_private_ips=True)`
 
-   Steps 2.7, 2.75, 2.76, 3 and 5 read every argument the call passes (`_arg_walk`): positional ones
+   Steps 2.7, 2.74, 2.75, 2.76, 3 and 5 read every argument the call passes (`_arg_walk`): positional ones
    by parameter name (`*args` under the parameter's own name; a `**kwargs` key never hides
    a same-named positional-only or `*args` value), down through mappings (every key too,
    URL objects, tuples and frozensets included), sequences, sets and mapping views, and into
@@ -775,9 +1144,24 @@ budgets are operational controls.
   call.
 - **Path deny lists.** In `SafePathValidator` only the entries of `PERSISTENCE_DENY_PATTERNS`
   and `AGENT_CONFIG_DENY_PATTERNS` match whatever the case (`_CASELESS_PATTERNS`); the older
-  ones stay case-sensitive, or `SYSTEM` would refuse a file named `system`. It and
+  ones stay case-sensitive, or `SYSTEM` would refuse a file named `system`. An
+  `AGENT_CONFIG_DENY_PATTERNS` entry with a directory in it starts with a dot, or with `*/`
+  when its first directory has a plain name (`*/AppData/...`, `*/Library/Application
+  Support/...`): the writers' check cuts an entry at each `/`, and a cut at a plain name
+  held a project's own directory of that name (`cp -r assets AppData/`). A
+  `_SECRET_AGENT_CONFIG` entry starts with a dot: `read_deny` meets globs with globs, and a
+  plain-named entry met `cat *` (goose's Windows path there broke 73 tests).
+  A new door host's file joins the list, and its MCP file `_SECRET_AGENT_CONFIG` too
+  (`tests/test_agent_config_door_hosts_1_3_5.py` fails until it does). It and
   `FilesystemPolicy` also match the path with each component's trailing dots and spaces
-  dropped (`filesystem._fold_trailing_dots`). `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath`
+  dropped (`filesystem._fold_trailing_dots`), and since 1.3.5 in every spelling a file
+  system opens as the same file: `safe_types._opened_forms` (separators collapsed, `.`
+  dropped, `filesystem._windows_form` dropping an NTFS stream suffix, and
+  `filesystem.short_name_forms` reading each 8.3 short name as each listed name it may
+  stand for; past `_MAX_SHORT_FORMS` the path is refused as `SHORT_NAME_LIMIT`); the shell's
+  read and write checks read the same forms within the line's budget, and
+  `shell_command_policy._holds_nul` refuses a line or argv holding a NUL character.
+  `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath`
   arguments (step 7); step 3 reads only `FilesystemPolicy.deny_patterns`, empty by default.
 - **Preset surfaces** (0.13.0). Every `@preset` declares
   `surface=` (`call`, `output`, `manifest`, `spawn`, `transport`, `config`, `policy`) and

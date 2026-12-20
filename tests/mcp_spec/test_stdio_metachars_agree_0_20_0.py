@@ -116,6 +116,7 @@ class TestTheTwoChecksAgree:
 
 
 class TestLinearTime:
+    @pytest.mark.timing
     def test_a_long_element_is_read_in_linear_time(self) -> None:
         """The metacharacter check is a substring scan per token: a 2 MB element with none
         of them costs one pass per token."""

@@ -338,7 +338,7 @@ class ExtMcpPolicy:
         try:
             services, method, body = decode_request(data)
             if method == "tools/list" and body:
-                self._record(services, read_json(body))
+                self._record(services, read_json(body, numbers="as_sent"))
         except Exception as exc:  # noqa: BLE001 - a listing it cannot read records nothing
             logger.warning("ext_mcp_listing_unread", error_type=type(exc).__name__, error=str(exc))
         return _encode_pass()

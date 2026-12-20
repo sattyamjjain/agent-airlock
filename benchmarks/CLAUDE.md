@@ -54,6 +54,18 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   through the gateway with Airlock's Docker MCP `before` interceptor in front is recorded
   separately: `gateway_harness/plus_airlock.py` (same Docker prerequisites as `regen.py`)
   writes `gateway_plus_airlock_measurement.json` and never touches the gateway-only file.
+- **`vs_agt/`** (first run 2026-12-19) — Airlock beside Microsoft's Agent Governance
+  Toolkit, pre-registered: everything above the `VS-AGT-RUNS` marker of `RESULTS.md` was
+  committed before the toolkit ran, so change the corpus, a configuration or the scoring
+  rule only with a note under "Changes after pre-registration". Parts G and B are frozen in
+  `corpus.json` (`python -m benchmarks.vs_agt corpus --write` rebuilds it; a test diffs it
+  against the two source corpora). The toolkit's arm (`agt_arm.py`) imports the toolkit only
+  inside functions and runs only in a throwaway venv built from the hash lock
+  `requirements-agt.txt`, with this checkout on `PYTHONPATH`; each arm is its own process.
+  `render --write` writes `outcomes.json` and the dated block; `tests/test_vs_agt_bench.py`
+  re-renders that block from `outcomes.json` and re-runs Airlock's arm against it, so a
+  change to an Airlock gate that flips a case fails until the comparison is re-run. Part (b)
+  times nothing at a load average of 3 or more. Docs-only row in `DOCS_ONLY_BENCHMARKS`.
 - **`mcp_conformance/run.py`** — runs the `mcp_spec.conformance` cases; exits 1 on a failure.
 - **`overhead/`** (0.15.0) — per-call latency of `@Airlock` under its defaults and with each
   common gate, plus `DecisionEngine.check` and `telemetry="otel"`: each call timed alone,

@@ -642,24 +642,28 @@ _SLOWDOWN = 6.0 if coverage_active() else 1.0
 
 
 class TestLinearTime:
+    @pytest.mark.timing
     def test_a_long_line_is_decided_quickly(self) -> None:
         line = "cat " + " ".join(f"src/file{n}.py" for n in range(20000))
         started = time.perf_counter()
         assert OPEN.decide(line).verdict == "allow"
         assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
+    @pytest.mark.timing
     def test_a_long_glob_is_decided_quickly(self) -> None:
         word = "*q" * 500 + "*"  # 1,001 characters: compared
         started = time.perf_counter()
         assert OPEN.decide(f"cat {word}").verdict == "allow"
         assert time.perf_counter() - started < 5.0 * _SLOWDOWN
 
+    @pytest.mark.timing
     def test_a_glob_longer_than_it_compares_is_held(self) -> None:
         started = time.perf_counter()
         decision = OPEN.decide("cat " + "*a" * 100_000)
         assert decision.rule == "read (undecided path)"
         assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "command",
         [
@@ -675,6 +679,7 @@ class TestLinearTime:
         OPEN.decide(command)
         assert time.perf_counter() - started < 3.0 * _SLOWDOWN
 
+    @pytest.mark.timing
     def test_many_braces_stop_at_the_expansion_limit(self) -> None:
         started = time.perf_counter()
         decision = OPEN.decide("cat " + "{a,b}" * 200)
@@ -1096,6 +1101,7 @@ class TestWhatTheThirdReviewFound:
     def test_a_zsh_glob_group_is_unreadable(self, command: str) -> None:
         assert OPEN.decide(command).rule == "unanalyzable"
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "command",
         [
@@ -1264,6 +1270,7 @@ class TestTheWorkDoublesWithTheInput:
     """Each shape at n and 2n: the second costs at most about twice the first (a quadratic
     one costs four times), and stays under a second."""
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "make",
         [

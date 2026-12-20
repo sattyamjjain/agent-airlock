@@ -116,6 +116,7 @@ def guard_sdk_tool(tool: Any, *, policy: SecurityPolicy | None = None) -> Any:
         return tool
     fields, open_ended = _schema_fields(tool.input_schema, name=tool.name)
     proxy = _spread_proxy(tool.handler, name=tool.name, fields=fields, open_ended=open_ended)
+    _adopt_schema_roles(proxy, tool.input_schema, name=tool.name)
     airlocked: Any = (Airlock(policy=policy) if policy is not None else Airlock())(proxy)
 
     async def handler(args: Mapping[str, Any] | None) -> Any:
@@ -126,6 +127,24 @@ def guard_sdk_tool(tool: Any, *, policy: SecurityPolicy | None = None) -> Any:
     guarded = copy.copy(tool)
     guarded.handler = handler
     return guarded
+
+
+def _adopt_schema_roles(proxy: Any, schema: Any, *, name: str) -> None:
+    """Give ``proxy`` the roles a JSON Schema ``input_schema`` declares (``x-airlock-role``,
+    1.3.0) beside the handler's own (:func:`..roles.merge_roles`): until then a role there
+    was read only by the doors, and the call ran unchecked.
+
+    Raises:
+        AirlockError: The schema's roles cannot be read (``ContractError``).
+    """
+    if not (isinstance(schema, Mapping) and _is_json_schema(schema)):
+        return
+    from ..doors.contract import schema_roles
+    from ..roles import ROLES_ATTRIBUTE, merge_roles, roles_of
+
+    declared = schema_roles(name, schema)
+    if declared:
+        setattr(proxy, ROLES_ATTRIBUTE, merge_roles(declared, roles_of(proxy)))
 
 
 def _spread_proxy(

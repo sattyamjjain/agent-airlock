@@ -76,7 +76,7 @@ like one, nested values and URL objects included, and of any string that starts 
 | `egress_bytes` | a run passing `max_bytes_per_window` to one host within `window_seconds` |
 | `egress_calls` | a run passing `max_calls_per_window` to one host |
 | `egress_spread` | a run reaching more than `max_hosts_per_run` distinct hosts |
-| `egress_unreadable` | a URL whose host parsers could read differently (a backslash, `%5c` or user information in its authority, no `//` before the host), or input nested too deep to read |
+| `egress_unreadable` | a URL whose host parsers could read differently (a backslash, `%5c` or user information in its authority, no `//` before the host), input nested too deep to read, or a value it cannot measure as UTF-8 (a lone surrogate, a value that holds itself, one whose `str()` raises) |
 
 A run is the call's session id, else its agent id. `exempt_hosts` are not metered. The meter
 is per process, like rate limits, and a call another gate then refuses still counts (see

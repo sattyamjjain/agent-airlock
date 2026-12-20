@@ -100,9 +100,14 @@ class TestNonWebSchemes:
         assert decision.verdict is V.ALLOW
         assert decision.checked_ips == (PUBLIC,)
 
-    @pytest.mark.parametrize("url", ["x.example", "x.example:8080/a", "localhost:8080", "//x/"])
+    @pytest.mark.parametrize("url", ["x.example", "x.example:8080/a", "//x/"])
     def test_a_target_with_no_scheme_is_judged_by_address(self, url: str) -> None:
         assert _guard().check_url(url).verdict is V.ALLOW
+
+    def test_a_host_and_port_is_no_scheme(self) -> None:
+        # `localhost:` is not read as a scheme; since 1.3.8 localhost is refused by its
+        # name before any lookup, whatever the resolver answers
+        assert _guard().check_url("localhost:8080").verdict is V.DENY_LOOPBACK
 
     def test_refused_before_any_lookup(self) -> None:
         decision = SSRFEgressGuard(resolver=_never).check_url("gopher://x:70/_")

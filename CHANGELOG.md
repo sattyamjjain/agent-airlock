@@ -11,6 +11,665 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.9] - 2026-12-20
+
+A patch release: the coding-agent hooks read every path among a call's arguments where the
+host opens it, `FilesystemPolicy`'s deny patterns read the places a path passes through on its
+way, and `EgressVolumeGuard` refuses a body it cannot encode. Each reading moves a verdict
+toward refusal. A differential against 1.3.8's code, identical on Python 3.12 and 3.13, moved
+2,299 of 30,000 generated hook calls to refusal and none to admission, and 152 of 48,720
+generated paths to refusal in `validate_path` and none to admission.
+
+### Fixed
+
+- The coding-agent hooks (`airlock hook`, the hook routes of `airlock serve` and Docker MCP
+  Gateway's interceptor) and `airlock permission-prompt` read each path among a call's
+  arguments under the call's working directory wherever it sits: nested in objects and
+  lists, as a mapping key, as an argument's own name, and under every argument role the
+  path check reads (`url`, `secret_ok` and `path_segment` too). A string led or ended by
+  whitespace or U+FEFF is also read trimmed, as a host that trims it opens it, and a path
+  written with a leading `~` both as a home path and under the working directory. A `file:`
+  URI is read as the path it names and, as a tool that opens it as a path would, as written
+  under the working directory; a relative one, or a relative path in a call with no working
+  directory, is refused, and so is one no URL parser reads (rule `door_path_unreadable`).
+  The engine decides each call first, with the arguments it got in 1.3.8, so a call it
+  refuses is refused with 1.3.8's reason and reaches its alerts, quarantine, run budget,
+  sequence history and decision log as before; the hook's own readings refuse a call only
+  once the engine has admitted it.
+- A hook refuses a call where an argument its host adapter works out for the check (the
+  files a Codex patch names) differs from an argument of the same name the call carries.
+- `FilesystemPolicy.deny_patterns` are also matched against the path as written (made
+  absolute) and against the place of each symlink met on the way, so a link inside a
+  denied directory is refused wherever it points. The places of one path share a budget of
+  8.3 short-name spellings; past it the path is refused as `SHORT_NAME_LIMIT`. A list of
+  eight patterns or more is first asked as one regular expression whether any pattern
+  meets a path: against 8,000 patterns a path with no links takes 0.03 s (0.31 s in
+  1.3.8), and one reached through 30 links 0.6 s (0.19 s in 1.3.8).
+- `validate_path` gives the same refusal reason on every supported Python for a path it
+  cannot resolve.
+- `EgressVolumeGuard` refuses a body it cannot encode (a lone surrogate, a value whose
+  `str()` raises, one nested too deep) as `egress_unreadable`, where it raised.
+
+### Changed
+
+- `airlock permission-prompt` receives no working directory from its host, so under a
+  filesystem policy it now refuses a `~` path and a `file:` URI, as it refused a relative
+  path; so does Docker MCP Gateway's interceptor run without `--cwd`.
+- On Windows, where paths resolve through `os.path.realpath`, deny patterns read the
+  written and the resolved path only (stated on `FilesystemPolicy`).
+
+### Tests
+
+- Hypothesis property suites for URL and endpoint parsing, the shell command policy's host
+  check, `CodeSandboxBridgeGuard`, `ReadOnlySQLGuard` and path validation
+  (`tests/fuzz/test_pbt_*.py`), and Atheris harnesses for the same five under `fuzz/`, run
+  by ClusterFuzzLite.
+- agent-audit-kit's example starter policy is held under `tests/fixtures/agent_audit_kit/`
+  and checked with `airlock policy check` (`tests/test_scan_then_enforce_page.py`).
+
+### Benchmarks
+
+- Every dated row but the harness row re-run on 2026-12-20 against 1.3.8. Block rate p50
+  0.0036 ms (README now "~4µs"); per-call overhead under the defaults 108 µs p50 (94 µs on
+  2026-12-06); MCPTox, ToolPrivBench, the AgentDojo bound, conformance and both gateway
+  arms reproduced, with one MCPTox split moving (52/257, was 51/258).
+
+### Documentation
+
+- SECURITY.md lists GHSA-22h9-6w6j-qh7f and GHSA-vq24-84hq-jwp7, fixed in 1.3.8, with
+  their VEX documents.
+- The concepts page, the shell guide and the shadow-mode page describe what 1.3.8 reads.
+- `docs/security/review-wanted.md`: where outside review of the parsers helps most and how
+  to report, linked from SECURITY.md and GOVERNANCE.md.
+- The OWASP Agentic, LLM and MCP Top 10 matrices re-verified on 2026-12-20; the MCP08
+  OpenTelemetry row now says 1.0.0 removed the `audit_otel_*` settings.
+
+## [1.3.8] - 2026-12-20
+
+A patch release: the URL checks and the shell policy read a URL's host in more of the
+forms the clients that connect read it, and `SafePath` and `FilesystemPolicy` resolve a
+path the same way on every supported Python. Each reading only moves a verdict toward
+refusal. A differential against 1.3.7's code for these checks on Python 3.13, over 1,327,182
+decisions (8,000 URLs through six URL checks, 138,174 generated shell lines under nine
+policies and 35,616 path decisions), moved 175,489 toward refusal (an ask or a refusal),
+406 of them where 1.3.7 raised, and none the other way. Six URLs holding a lone surrogate,
+which 1.3.7's `EgressVolumeGuard` did not read as URLs, now make its check raise, as 30
+others did in 1.3.7; `@Airlock` refuses a call whose guard raises.
+
+### Fixed
+
+- `SSRFEgressGuard`, `validate_endpoint`, `SafeURL` and `URLValidatorAdapter` read a URL's
+  host in more of the forms a WHATWG client reads it, and refuse an authority two parsers
+  read differently before any allowlist or lookup. Allowlists still match the host as
+  written.
+- `SSRFEgressGuard.check` reads every container the core value gates read, and refuses
+  input it cannot read instead of raising.
+- The shell policy reads a URL's host in more of the forms curl, wget, httpie and xh read
+  it. Request data (curl's `-d` family and `-e`, wget's `--post-data`, httpie's and xh's
+  request items) is read as data, as 1.3.5 read it.
+- The checked facts the external policy engines read, and the egress meter, read the same
+  hosts, `ws` and `wss` hosts included.
+- `SafePath` and `FilesystemPolicy` resolve a path one link at a time, the same way on
+  every supported Python: a symlink loop, a chain of more than 40 links or a link that
+  cannot be read is refused on every version, where 3.13 and later admitted a loop. Both
+  also read more of the paths that name a file another way.
+
+### Changed
+
+- A URL whose host no check can read is refused as unreadable before any other reason, by
+  every URL check and the shell policy, and shadow mode enforces that refusal, as it
+  enforces other input a gate cannot read.
+- The shell policy refuses inline code given to `deno eval`, `deno repl --eval`, bun's and
+  tsx's `-e` and `-p`, and a `data:` URL that deno or bun runs, as it refuses `node -e`.
+- URL and path refusals name the kind of problem, never the host, the root directory,
+  where a link leads or the operating system's message. The rebinding refusal names the
+  resolved address, and step 5 names the argument and its list positions.
+- `validate_path` refuses a written path of `PATH_MAX` bytes or more before resolving it.
+
+### Documentation
+
+- SECURITY.md lists GHSA-jvmx-vq39-vhr2, GHSA-mh2j-rp3q-r4rv and GHSA-hx2g-hwg8-gpxx,
+  fixed in 1.3.7, with their VEX documents.
+- The SQL and bridge guard pages, the shell guide and the concepts page describe what
+  1.3.7 reads.
+
+## [1.3.7] - 2026-12-20
+
+A patch release: the path checks read a path in more of the forms a file system opens and in
+more of the arguments that hold one, `ReadOnlySQLGuard` reads more of what a condition field
+can hold, and `CodeSandboxBridgeGuard` reads more of the places code keeps a loader. Each
+reading is added beside the 1.3.6 one, so a verdict only moves toward refusal. A
+differential against 1.3.6's code for these checks, over 356,000 generated decisions
+(`SafePath`, `validate_path`, the SQL and bridge guards, and 8,000 shell lines under two
+policies), moved 37,399 to a refusal, 6,559 of them where 1.3.6 raised, and none the other
+way.
+
+### Added
+
+- `benchmarks/vs_agt/`: Airlock beside Microsoft's Agent Governance Toolkit 5.0.0,
+  pre-registered and deterministic. Under each project's strictest documented setting,
+  Airlock refused 12/12 malformed calls and 106/106 block-rate attacks; the toolkit refused
+  2/12 and 100/106; neither refused a benign call. Both handled 11/11 identity, delegation,
+  Cedar and approval scenarios. Per-call overhead not measured (`n=0`, host load 19.8).
+- `docs/explanation/vs-agent-governance-toolkit.md`: what the toolkit does better, what the
+  run shows, and what it does not.
+- `examples/agt_policy_backend.py`: Airlock's argument contract as a policy backend inside
+  the toolkit's `PolicyEvaluator`. An example, not a shipped adapter.
+
+### Fixed
+
+- `SafePath`, `FilesystemPolicy` and the shell policy read a path in more of the spellings
+  a file system opens as the same file.
+- The `@Airlock` filesystem step reads more of the arguments that hold a path. Bytes under
+  an argument that names no path stay content, as before.
+- `ReadOnlySQLGuard` reads more of what a condition field and the keys of a mapping under a
+  fragment field can hold, and refuses text it cannot read as held.
+- `CodeSandboxBridgeGuard` reads a loader kept as a value in more places and literal names
+  in more spellings.
+
+### Changed
+
+- A condition field (`where`, `filter`, `having` and their aliases) that starts with a
+  statement word is read as a statement, so a bare `end`, `begin` or `analyze` there is
+  refused, and so is plain text that starts with one (`Install guide`, `Reset password
+  requests`). An operator with its operand keeps the word a column (`end > 5`,
+  `commit IS NULL`).
+- A path refusal of bytes names the argument and the kind of problem, not the bytes. A
+  step-3 refusal's `to_dict()` no longer carries `resolved_path`; the log keeps it.
+
+### Documentation
+
+- "Scan, then enforce": agent-audit-kit in CI, a starter policy run in shadow mode, the
+  refusals read from the audit log, then enforcement. A test runs each step against the
+  page's own policy file.
+- "Where Airlock fits": what OpenAI Agents SDK guardrails, Codex auto-review, AgentCore
+  Policy and Claude Code auto mode cover and where each stops, each row sourced and dated
+  (a test fails once a row is more than 92 days old), and where Airlock and the gateway
+  plug-ins sit beside them.
+- The skill, the marketplace listing and the awesome-list draft name all 13 `airlock hook`
+  hosts and all 19 frameworks. The README's framework table has a row for each of the 19
+  and links Cedar, Rego and CEL to the external-policies guide.
+- Every client README gives its registry install line (the Rust client from crates.io, not
+  git), and `docs/COMPATIBILITY.md` gives each framework the floor its extra requires.
+- Tests: one table of frameworks, and `cli/hook._HOSTS`, hold every outward list of
+  frameworks and hook hosts. The compatibility floors, the client install lines, the
+  red-team adapter count and the release named beside the distribution test count are
+  gated too.
+
+## [1.3.6] - 2026-12-19
+
+A patch release: the door decision engine, its tool contracts and `airlock run` read a
+call's numbers, object keys, listed values and JSON-RPC messages the way the tool and the
+client will read them, and refuse or withhold what two readers could read differently. A
+differential against 1.3.5 over 72,738 checks allowed no call 1.3.5 refused, except 37
+whose schemas 1.3.5 could not read and refused whole; jsonschema 4.26.0 (Draft 2020-12)
+accepts the arguments forwarded for each of the 37, and for all 12,772 calls 1.3.6 allows.
+Through `airlock run`, 16,722 client lines and 15,000 server lines forwarded nothing 1.3.5
+refused and passed no answer 1.3.5 withheld.
+
+### Added
+
+- `benchmarks/benign_cost` replays AgentDojo's and AgentDyn's benign ground-truth calls
+  through each preset with no model and publishes the share refused per suite, a
+  deterministic bound (docs row "Benign-call cost", first run 2026-12-19).
+
+### Fixed
+
+- Every door (`airlock check`, `serve`, `hook`, `run` and the in-process adapters) refuses
+  an argument number past 2^53 that a double does not hold exactly, and one past a
+  double's range, as `number_reading`: the tool and the policy could otherwise read two
+  different values. Ordinary decimals, `-0` and integers up to 2^53 pass as before, and a
+  CPython built without libmpdec reads them as one built with it does.
+- An object with two keys equal under casefold is refused at any depth, and an argument
+  nested more than 512 levels deep is refused on every Python (from 3.14 `json` writes
+  what 3.13 could not).
+- A schema's `const` and `enum` are compared as the JSON values the tool receives, in
+  linear time, beside other keywords and at the root; keywords without a `type` apply to
+  the kinds they govern; a nested optional property no longer admits a `null` its schema
+  excludes.
+- `airlock run` reads every JSON-RPC message shape a client or server can send, never
+  writes NaN or Infinity, masks the strings of a server's answers (the tools it lists pass
+  as sent), and withholds an answer it cannot read.
+- `airlock hook-lint` reports a hook timeout past a double as a finding, and
+  `airlock red-team` picks baseline numbers every reader reads alike.
+
+### Changed
+
+- A tool listing whose schema puts `const` or `enum` beside other keywords is now read
+  instead of being refused whole.
+- Through `airlock run`, a server's handshake and ping answers are masked except the
+  protocol version and capabilities, and an answer whose id matches no request in flight
+  (including `7.0` for a request sent as `7`) is withheld.
+
+## [1.3.5] - 2026-12-19
+
+A patch release: the path deny lists hold the hook, plugin and MCP files of every host
+Airlock has a door for, the shell policy reads a removal as a write, and the path checks read
+a path in more of the spellings a file system opens as the same file. Each change only adds
+refusals: two differentials against 1.3.4, of 406,470 and 380,833 decisions, found no
+verdict lowered. Some ordinary lines are now asked about or denied; Changed says which
+kinds.
+
+### Fixed
+
+- `SafePath` and the shell policy's `redirect_deny` refuse the hook, plugin and MCP files
+  of every door host (Codex, Cursor, Copilot, Gemini CLI, Droid, Augment, Devin, Kiro, Amp,
+  OpenCode, Kilo Code, Junie, Warp, Cline, goose, Zed), VS Code's workspace and user
+  settings and Airlock's own policy and state directories. 1.3.3 held Claude Code's hook
+  files but none of these, so `allow=("tee *",)` admitted `tee .codex/hooks.json`.
+- `read_deny` holds the MCP files that carry a server's environment (`.codex/config.toml`,
+  `.gemini/settings.json`, Junie's, Warp's, Cline's and goose's), as it has held `.mcp.json`
+  since 0.21.0.
+- The shell policy reads a removal as a write: the files `rm`, `unlink` and `shred` name, a
+  source `mv` moves away, what `rsync --remove-source-files` sends and what `find -delete`
+  removes meet `redirect_deny` (`rm .codex/hooks.json`, `mv .cursor/hooks.json /tmp/x`).
+  find's `-fprint`, `-fprint0`, `-fprintf` and `-fls` files are read as writes.
+- `SafePath`, `FilesystemPolicy` and the shell policy read a path in more of the spellings
+  a file system opens as the same file.
+- A shell line holding a character that no shell passes on as written is refused as
+  `unanalyzable`.
+
+### Changed
+
+- `cp settings.json .vscode/` is denied (it writes `.vscode/settings.json`), and so is a
+  command that may fill one of the listed directories (`mv dependabot.yml .github/`,
+  `cp -r workflows .github/`), as `cp -r rules .cursor/` has been since 1.3.2. Naming the
+  target (`mv dependabot.yml .github/dependabot.yml`) is allowed.
+- Removing a directory that holds a listed file is denied (`rm -r .github`, `rm -rf .git`),
+  and so are `rm .codex/*` and `rm -f .github/*.json`; under the allow-everything preset
+  the paths xargs hands a remover or a find are asked about (`ls *.tmp | xargs rm`,
+  `ls | xargs find`).
+- `read_deny` refuses `cat .codex/config.toml`, `cat .gemini/settings.json`,
+  `git add .codex/config.toml` and a recursive read of those directories. Hook and plugin
+  files stay readable.
+- `SafePath` and `FilesystemPolicy` refuse, and the shell policy asks about, a path that
+  holds more spellings than the check reads, and a few file names that may be another
+  spelling of a listed name are refused.
+- The digest of every `SecurityPolicy` with a default shell policy moves, since the default
+  `redirect_deny` and `read_deny` grew (as in 0.10.41).
+
+### Documentation
+
+- The shell-commands guide lists the door hosts' files, the removal reading and what it does
+  not see; the API page lists the new `AGENT_CONFIG_DENY_PATTERNS` entries; the Gemini and
+  Zed door pages say where each host keeps the files the lists hold.
+
+## [1.3.4] - 2026-12-19
+
+A patch release: shell rules read more of the values the shell gives a command, and more of
+the files some programs write. The change only adds refusals: a differential against 1.3.3
+(3.4 million decisions under ten policies) found no verdict lowered. Some ordinary lines are now
+asked about or denied; Changed says which kinds.
+
+### Fixed
+
+- A glob a `for` or `select` loop or an assignment hands an interpreter's options
+  (`for f in *.js; do node "$f"; done`, `X=*.js; node $X`) is held as `node *.js` has been
+  since 1.3.3 (rule `option (undecided glob)`); `./*.js` still admits it.
+- `ShellCommandPolicy` reads more of the values the shell gives an interpreter's options
+  and its program, the names some builtins assign and the files some programs write, in
+  more of the ways the shell and the programs read them.
+- A line whose brackets, expansions or subscripts nest deeply is read in time that grows
+  with its length; past a nesting budget it is refused as `unanalyzable`.
+
+### Changed
+
+- Stricter under an allow rule for the program or `default="allow"`: more lines whose
+  meaning depends on values the shell decides only when it runs are denied as
+  `unanalyzable`, a line that sets one more variable that changes what a command runs is
+  denied, and some lines whose words a shell option the line sets may change, or that run
+  a program writing files beside its inputs, are asked about. Where the policy's
+  `default` is `"ask"` with no rule naming them, the lines now asked about were asked about
+  before, and the lines now denied were asked about.
+
+## [1.3.3] - 2026-12-19
+
+A patch release: shell rules read where more programs write, and what the runner programs
+start. The change only adds refusals: a differential against 1.3.2 found no verdict lowered.
+Some ordinary lines are now asked about or denied; Changed lists them.
+
+### Fixed
+
+- `ShellCommandPolicy` checks the paths more programs write against `redirect_deny`, as it
+  checks a redirection: `curl -o`, `-O`, `--output-dir` and an upload to a `file:` URL
+  (its path read without the query and fragment curl drops),
+  `wget -O`, `-P` and the file a plain `wget URL` saves, `sort -o`, `uniq`, `perl -i` and
+  `ruby -i`, `patch`, `split`, `csplit`, `base64 -o`, `iconv -o`, `truncate`, `sponge`,
+  `xxd`, openssl's `-out` and serial files, `ssh-keygen -f`, and the compressors (gzip,
+  bzip2, xz, zstd, lz4, pigz, pbzip2, lbzip2, the lzip family, lzop), whose output is read
+  under every suffix each takes off, in any case, and `cpio` and `pax` (the archive, a copy's
+  directory, and an extraction that may write absolute paths, which is held). The 1.3.2
+  guide listed these as not read.
+- A link the line makes and then writes through (`ln -s .git/hooks h && cp x h/pre-commit`)
+  is followed, also when `rsync` or `ditto` carries it or a copy of `.` or of a glob takes
+  it along; a write into a copy `cpio -p`, `pax -rw` or an archive made after a link is
+  held. ssh's control and forwarded sockets (`-S`, `-L`, `-D`) are write targets.
+- An option list a writer or valgrind reads from its environment (`GZIP`, `PIGZ`, `LZOP`,
+  `XZ_OPT`, `VALGRIND_OPTS` and the like), set on the line, holds the command; for unzip and
+  the compressors a value the line shows is read as options instead
+  (`GZIP='-S rc' gzip -k ~/.bash` is denied). A `.valgrindrc` the line writes, or a file in
+  `~/.config/firejail` on a line that runs firejail without `--noprofile`, holds it too.
+- An unquoted glob before `--` that may expand to a file named like an option is held for
+  writers and for programs whose options run a command (`./*` or `--` admits it); a `--`
+  that is an option's value (`sort -o -- *`) ends nothing.
+- The command `unshare`, `nsenter`, `flock`, `systemd-run`, `bwrap`, `firejail`,
+  `fakeroot`, `script` and the other runners start is walked, and the paths they write or
+  bind are write targets; with no command, those that would start a shell are refused.
+- zsh's `=sort` is read as `sort` for the checks 1.3.1 added (`sort --compress-program`,
+  the stdin tools and the rest).
+- `ShellCommandPolicy` reads interpreter options and names, `~` write targets, glob
+  brackets, option variables and the variables a line sets in more of the ways the
+  programs and the shell do.
+
+### Changed
+
+- Stricter under an allow rule for the program or `default="allow"`: `curl -OJ`, `wget -r`,
+  `lzop -x`, `truncate -s0 *.log` and a `$` operand of `truncate`, `sponge` or `split`
+  are held; `mv ~/.bashrc ~/.bashrc.bak`,
+  `fakeroot -l`, `dbus-run-session --config-file`, a `firejail --profile` file outside
+  `/etc/firejail`, `firejail --join`, a `bwrap --symlink` beside a writable bind, a
+  `systemd-run -p` property outside the read list and an unknown runner option are denied;
+  `cp * dist/`, `tar czf a.tgz *`, `gzip *.log`, `sed -n p *.txt`, `sort *.txt`, `vim *.py`,
+  `unzip -- *`, `curl -s -- *`, `python3 *`, `cpio -i < a.cpio`, `pax -r -f a.pax`,
+  `GZIP=-9 gzip f` and a line that writes a firejail profile and runs firejail are asked
+  about. Each is asked about where the policy's `default` is `"ask"` with no rule naming
+  it.
+
+### Documentation
+
+- The shell guide describes the new writers, links, option-named globs and runners, and
+  what is still not read.
+
+## [1.3.2] - 2026-12-18
+
+A patch release: shell rules read where a writer such as `cp`, `tee` or `dd` writes, as they
+read a redirection. The change only adds refusals: a differential against 1.3.1 found no
+verdict lowered. Some ordinary lines are now asked about or denied; Changed lists them.
+
+### Fixed
+
+- `ShellCommandPolicy` checks where `cp`, `mv`, `install`, `ln`, `rsync`, `scp`, `tee`,
+  `dd of=`, `sed -i`, `tar -C`, `unzip -d` and `7z -o` write against `redirect_deny`
+  and `redirect_allow`, as it checks a redirection, reading each destination as a file,
+  and as a directory when the command may fill it. 1.3.1 judged them by their rules only,
+  so `allow=("cp *", "tee *")` admitted `cp evil.cfg sub/.git/config` and `tee ~/.bashrc`.
+  Agentica's CVE-2026-154724 is the class. `install` into `/usr/local/bin` now needs
+  `redirect_allow`, as a redirection there did.
+- `redirect_deny` also holds a `.git` file, `.git/modules/*/config`,
+  `.git/modules/*/hooks/*` and `.git/config.worktree`.
+- The reviews of this change added more of the same: backups and other files an option
+  names (`cp -S`, `install -B`, `rsync --suffix`, `--write-batch`), GNU, BSD and
+  `POSIXLY_CORRECT` option readings, tar's archive and renamings, `link`, `ditto`,
+  `coreutils cp` and zsh's `=cp`, brace words, a source's name inside its destination and
+  find's name tests as `{}`, scp and rsync to a loopback host, ssh's `-E` and
+  `UserKnownHostsFile`, `commondir`, a worktree's or submodule's `config.worktree`, and
+  the system `gitconfig` of a Homebrew, MacPorts or conda git. The shell guide lists them
+  all.
+
+### Changed
+
+- Stricter under an allow rule for the writer or `default="allow"` (with the preset's
+  `default="ask"` and no such rule, these lines were asked about already): a writer's path
+  given through a variable (`tee "$LOG"`, `mv "$tmp" "$out"`,
+  `for f in *.txt; do cp "$f" backup/; done`) or a glob (`sed -i s/a/b/ *.py`), and a
+  relative write after `cd "$D"`, are asked about when the policy can ask, else denied, as
+  `> "$LOG"` already was. Filling `/` or `~` itself (`cp -r payload ~/`), `mv x /dev/null`
+  and a glob copied into a guarded directory (`cp *.json .vscode/`) are denied.
+
+### Documentation
+
+- The shell guide describes the writers' destinations and the git metadata it guards.
+
+## [1.3.1] - 2026-12-17
+
+A patch release: shell rules that follow the program an option starts, and refuse prompt
+strings and tool shell escapes they cannot read. The change only adds refusals: a
+differential against 1.3.0 found no verdict lowered.
+
+### Added
+
+- `examples/hr_dismissal_escalation.py`: an HR agent's dismissal and warning tools run only
+  after a person approves that exact call, once, through `SQLiteApprovalLedger`.
+  `docs/compliance/eu-quality-jobs-act.md` quotes the European Commission's Quality Jobs Act
+  proposal (15 December 2026, Article 4(1)), an EU proposal that is not yet law.
+
+### Fixed
+
+- `ShellCommandPolicy` follows the program an option starts for `sort
+  --compress-program`, `split --filter`, `sdiff` and `diff3 --diff-program`, `cpio
+  --rsh-command`, `dpkg --pre-invoke` / `--post-invoke`, apt's `-o` hooks
+  (`Pre-Invoke`, `Post-Invoke`, `Pre-Install-Pkgs`), and an `strace` or `ltrace -o`
+  that starts with a pipe, and the program `SYSTEMD_PAGER` and `SYSTEMD_EDITOR` name.
+  1.3.0 judged only the outer command, so `allow=("sort *",)` admitted
+  `sort --compress-program='rm -rf /tmp/x' f`. apt's `-c` is refused. Kiro CLI's
+  CVE-2026-152905 is the class.
+- A `PS0` to `PS4` value that holds a command substitution is refused, in front of a
+  command, on its own or through `export`.
+- The shell escapes of gdb, psql, mysql, sqlite3 (`.shell`, `.system`), an `rpm --eval`
+  with `%(` and `make --eval` or a `SHELL=` argument are refused as commands the policy
+  cannot read.
+- The reviews of this change added more of the same: mysql `pager`, `source` and
+  `--defaults-file`, psql `\o |` and `COPY ... PROGRAM`, sqlite3 `.load`, `.output |`,
+  `edit()` and `load_extension()`, startup-file variables such as `PSQLRC` and `HOME=`
+  in front of these tools, the tools when a pipe, `xargs` or `find -exec` hands them their
+  commands, and make's program variables (`CC=`) read with their flags. The shell guide
+  lists them all.
+
+### Documentation
+
+- The shell guide lists the new options and refusals.
+
+## [1.3.0] - 2026-12-16
+
+A minor release: an argument role for an ID a tool puts into a URL path, shell rules that meet
+a command hidden in a variable the line sets, and an origin guard that reads the peer address.
+The shell change only adds refusals: a differential against 1.2.1 found no verdict lowered.
+
+### Added
+
+- An argument role, `path_segment`, for an argument a tool puts into a URL path
+  (`@argument_roles(attachment_id="path_segment")`, or `x-airlock-role: path_segment` in a
+  door's or an adapter's schema). A value with `/`, `\`, `?`, `#` or a control character, a
+  `.` or `..` segment, or one that turns into any of these once percent-decoded, NFKC-folded
+  or read as IIS and overlong UTF-8 escapes, is refused as `path_segment_escape` (step 2.74),
+  whatever the policy. mcp-atlassian's CVE-2026-152952 is the class: a `../` in
+  `attachment_id` reached other Confluence REST paths. `airlock red-team` attacks ID-named
+  arguments this way (SARIF rule `RT008`).
+- `McpOriginHostGuard.check_headers(headers, peer=...)` and the preset's `check` take the
+  peer address and refuse a `Host` that names this machine, in any spelling, from a peer
+  that is not loopback (`deny_remote_peer`), the ORBIT CVE-2026-152634 case.
+
+### Changed
+
+- `ShellCommandPolicy` deny and ask rules meet a command word that is a variable the line
+  surely sets (`X=rm; $X -rf /tmp/x`, `${X:-ls}`, after `then`, `command` or `!`), with the
+  value bash uses: the latest assignment the line's own shell surely ran, with no reset
+  between. Each such command is decided as a written one. 1.2.1 left it to `default`.
+- Argument roles are read again on every call from the whole decorator chain: above
+  `@Airlock`, above a decorator that copies attributes, above `MCPAirlock` or `secure_tool`,
+  or set after decoration. A `path_segment` role stands against any other role another layer
+  gives the same argument. A role naming no parameter warns.
+- The Claude Agent SDK and LangGraph adapters read `x-airlock-role` in the tool's own
+  schema, as a door does. A door schema with a `path_segment` role where no check reads it
+  (a nested property, the schema's own `allOf`, an unused `$defs` entry) is refused.
+- `FilesystemPolicy(bind_resolved_paths=True)` never rebinds a `path_segment` argument.
+
+### Documentation
+
+- Argument roles, the shell guide and a new "HTTP transports: Origin and Host" section of
+  the MCP guide: what `path_segment` refuses, which `$NAME` command words the rules read, and
+  why the origin guard is no login.
+
+## [1.2.1] - 2026-12-16
+
+A patch release: `ShellCommandPolicy`, the URL checks and `airlock run` read what a shell or a
+client will run or connect to in more of the ways it does. Every change only adds refusals: a
+differential against 1.2.0 found no verdict lowered.
+
+### Changed
+
+- `airlock run` refuses a server command its package checks cannot follow, once the checks
+  they can run admit it (`package_check_error`); 1.2.0 read such a command as one argv. A
+  server started from inline code (`python -c`, `node -e`), an empty command and an `env` or
+  `sudo` prefix that sets only `PATH`, `PYTHONPATH`, `PYTHONUSERBASE` or `HOME` keep their
+  reading. Another loader variable in that prefix (`LD_PRELOAD`, `NODE_OPTIONS`) and a
+  program `xargs` or `find` names from its input (`xargs -a names.txt -I{} {} serve`) refuse
+  the launch.
+- `EndpointPolicy` and the CIMD guard refuse a resolver answer that is not a canonical
+  address (`010.0.0.1`, `8.8.8.8 127.0.0.1`, an IPv4 address with a zone) whatever
+  `deny_on_resolution_failure` says. Only a custom `resolver` returns one.
+- `ShellCommandPolicy` reads a variable's value only where the shell surely has it: a
+  `NAME=value` in front of a command, in a pipeline, a subshell, the background, after `&&`
+  or `||`, in a compound body or later in the line no longer stands for the variable
+  elsewhere, so `F=x true; cat "$F"` is asked about or denied. `read`, `mapfile`,
+  `printf -v`, `unset`, a nameref, zsh's setters and `${NAME:=WORD}` reset a value; a sourced
+  file, an `eval` or `trap` of an expanded value, and a builtin naming its variable with a
+  `$` (`read "$G"`) reset every value.
+
+### Fixed
+
+- `SafeURL`, `EndpointPolicy`, `SSRFEgressGuard`, the shell host check, the CIMD guard and
+  the network airgap's connect check read a numeric host with a leading-zero part as
+  decimal, as macOS's resolver and Java's `InetAddress` do (`https://010.0.0.1/` is 10.0.0.1
+  to them; 1.2.0 read it only as 8.0.0.1), and check the IPv4 address a NAT64
+  (`64:ff9b::/96`, `64:ff9b:1::/48`) or SIIT (`::ffff:0:0/96`) address carries
+  (`https://[64:ff9b::a9fe:a9fe]/`, `https://[::ffff:0:a9fe:a9fe]/`). Allowlists and the
+  airgap's `allowed_private_ips` read neither, so no allowlist widens.
+- `SafeURL` counts the shared address space (`100.64.0.0/10`) and multicast as internal, as
+  the other address checks do, and the LAN guard counts an IPv4-mapped bind in the shared
+  space.
+- `SafeURLValidator.resolve_and_pin` applies the rebinding check's rules to the answer it
+  pins: an empty answer, an answer that is not a list, `127.1` and `010.0.0.1` are refused.
+- `airlock run`'s installed-command check records a line it cannot read as an unread owner,
+  never as no owner, and the install reading behind the publish-window guard raises where a
+  further reading fails or its budget runs out, instead of leaving that reading out.
+- `ShellCommandPolicy` refuses `su`, `runuser`, `newgrp` and `sg` opening a shell on a line
+  with a pipe or input redirection, a shell behind a program known to run its arguments on
+  such a line (`pkexec`, `ssh`, `strace`, `caffeinate`, `arch` and others), `.` or `source`
+  of stdin in any spelling, and a shell line `find -exec` or `xargs -I` fills in.
+- `ShellCommandPolicy` deny and ask rules meet a program reached through `//`, `/./` or
+  `..`, the text of `eval`, `trap`, `alias` and a `mapfile -C` callback, what the time
+  program and `toybox` run, and the line run by `rbash`, `ksh93` and other shells it did not
+  know, versioned names included.
+- `ShellCommandPolicy` rule matching takes linear time: an ask rule `* --force` over 16,000
+  words took 32 s, now 0.07 s.
+
+### Documentation
+
+- The shell guide, `airlock run`, the configuration guide and the `SafeURL` reference: what
+  1.2.1 reads, and what is still not read, including one known over-refusal
+  (`echo x | docker run -i img grep bash`).
+
+## [1.2.0] - 2026-12-15
+
+A minor release: one new verdict, `deny_known_malicious_dependency`, and one new setting,
+`check_dependencies_for_malware`, on by default, plus fixes to how `SafeURL`, `EndpointPolicy`
+and `ShellCommandPolicy` read what a client or a shell will use.
+
+### Added
+
+- The publish-window guard asks the malware lookup about each dependency an npm
+  manifest pins to an exact version (dependencies, optionalDependencies and
+  peerDependencies, one hop). A listed one refuses the install as
+  `deny_known_malicious_dependency`, naming the dependency and the advisory.
+  @ttsc/graph 0.39.8 pins @ttsc/graph-darwin-arm64 0.39.8, listed as malware on
+  13 December (MAL-2026-21803). `check_dependencies_for_malware=False` turns it off.
+- Runnable Microsoft Agent Framework and Claude Agent SDK examples
+  (`examples/microsoft_agent_framework_integration.py`,
+  `examples/claude_agent_sdk_integration.py`), contributed by @ashishdhillon (#694, #696).
+
+### Changed
+
+- An npm install the publish-window guard checks takes longer, since it now asks OSV about
+  each exact pin of the resolved version (up to 64, in parallel): `npm install
+  @ttsc/graph@0.39.8` took a median of 1.5 s against 0.9 s on 1.1.0, and `npm install
+  esbuild@0.25.0`, whose manifest pins 26 platform binaries, 2.1 s against 1.0 s (three
+  cold runs each, live registry and OSV, 2026-12-15).
+- `SafeURL` and `EndpointPolicy` refuse a host they cannot read as `unreadable_host`: one
+  holding a control character (`%00`), a lone surrogate or a code point this Python's
+  Unicode data does not assign, or one that folds to nothing (`.`, `%2e`).
+
+### Fixed
+
+- `SafeURL` refuses a private or loopback address written in integer, short, octal or
+  hex form (`https://2130706433/`, `https://127.1/`, `https://10.1/`), and matches its
+  blocked names, `extra_blocked_hosts` and `localhost` with trailing dots dropped and
+  after NFKC folding (`https://metadata.google.internal./`, `https://ｌｏｃａｌｈｏｓｔ/`).
+  1.1.0 passed all of these. CVE-2026-151921 is the same class.
+- `EndpointPolicy.blocked_patterns` and its metadata names match the NFKC-folded host,
+  so `ｅｖｉｌ.example.com` and `evil。example。com` meet `evil.example.com`.
+- Both, and the MCP bridge's metadata names, also read a host with every character IDNA
+  maps to nothing dropped (RFC 3454 table B.1 and the default-ignorable code points),
+  percent-decoded, through the WHATWG IPv4 parser (`0x` is 0.0.0.0 to Node's `fetch`),
+  and in its IDN forms both ways (IDNA2003 and nontransitional, so `faß.de` meets an
+  `xn--fa-hia.de` entry); both read `*.localhost` as localhost (RFC 6761), match a deny
+  entry that is an address at every form of it, and see through a zone id on the IPv6
+  metadata address. Allowlists still match the host as written.
+- `ShellCommandPolicy` rules meet a command word written with `$'...'` or `$"..."` as
+  bash reads it, and it follows the line inside `su -c` and `runuser -c`.
+- The same reading takes zsh's text too, stops at a NUL and wraps octal escapes as both
+  shells do, decodes a `NAME=value` word before its value is followed (`PAGER=$'...'`),
+  covers such a word anywhere in a command and the install check's reading, and reads a
+  command after a keyword or precommand word (`time`, `!`, `{`, `then`, `exec`,
+  `command`). It is a further reading: the line is still judged as written and the
+  stricter verdict stands. `su` and `runuser` are read with getopt's rules, with and
+  without permutation, and the command they run is judged on its own.
+- `ShellCommandPolicy` follows the line a shell runs when options come after `-c`
+  (`sh -c -- LINE`, `sh -co posix LINE`), and a `$"F"` word no longer lifts the hold on
+  `"$F"`; both were so before 1.2.0 too.
+- The publish-window guard reads a dependency spec's package name in linear time, and a
+  manifest holding a lone surrogate no longer makes its non-registry dependency refusal
+  raise. An endpoint refusal whose URL holds a lone surrogate no longer raises out of the
+  call.
+
+### Documentation
+
+- Publish-window guard: dependencies pinned to a listed version, and what it skips.
+- SafeURL, endpoint policies and the shell guide: which spellings are read, and what
+  still passes.
+
+## [1.1.0] - 2026-12-13
+
+A minor release: one new setting, `startup_hook_import_owners`, and one fix to the
+release-age lookup. Nothing in the covered surface changes.
+
+### Fixed
+
+- The release-age lookup reads npm registry answers up to 128 MiB (32 MiB before).
+  vite's packument is 39 MB, so the preset refused every vite version as an unknown
+  publish time, including 8.3.7, a fixed release for CVE-2026-140097 (on CISA KEV since
+  2026-12-11). An answer over the limit is refused with the limit in the reason
+  (`registry document over 134217728 bytes`).
+
+### Added
+
+- The startup check reports a `shadowed_import` finding when a distribution other than
+  the expected one owns the files of `anthropic`, `openai`, `mcp` or `agent_airlock`
+  (MAL-2026-21797, anthropic-utils). `startup_hook_import_owners` accepts a fork or
+  turns a module off. `warn` by default, like the hook check; under `deny` the guarded call
+  is refused with `block_reason` `startup_hook`. It reads `RECORD` files, so a file no
+  `RECORD` names passes (an editable install, a file copied in by hand, a file uv installed
+  that the wheel's own `RECORD` left out), and it reads the four packages' own files, not
+  their dependencies.
+
+### Changed
+
+- The unknown-age refusal of the publish-window guard, and its `dependency check
+  unavailable` and `malware lookup unavailable` notes, say why the registry's answer could
+  not be read: an exception's class name, or that the answer was over the size limit.
+- The once-per-process startup walk takes longer now that it reads the four packages: a
+  median of 106 ms against 6 ms in a virtual environment holding the newest anthropic,
+  openai, mcp and fastmcp, and 383 ms against 106 ms in a conda environment of 1,062
+  distributions (2026-12-13). `airlock serve` still runs it before it listens.
+- An `AirlockConfig` whose `startup_hook_allowlist` is not a mapping (an empty list or
+  string) raises `ValueError` when it is built while the check is on, instead of on every
+  guarded call.
+
+### Documentation
+
+- Startup guide: SDK imports another package installed. Publish-window guard: large
+  packuments, and the Vite advisory that OSV does not list.
+
 ## [1.0.0] - 2026-12-13
 
 The first stable release. The semantic-versioning promise in `RELEASES.md` applies from this

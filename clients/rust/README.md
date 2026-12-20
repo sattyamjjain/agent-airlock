@@ -1,5 +1,11 @@
 # agent-airlock-client
 
+Status: maintenance. Since 19 December 2026 this client gets fixes and moves with the wire
+schema (`airlock.check/v1` and `airlock.verdict/v1`); it gets no new features. It still
+takes every release's version. The [TypeScript
+client](https://github.com/sattyamjjain/agent-airlock/tree/main/clients/typescript) is the
+one in active development.
+
 Ask [agent-airlock](https://github.com/sattyamjjain/agent-airlock) whether an AI agent's
 tool call may run, from Rust. The client talks to `airlock serve` (a local decision
 service) over loopback HTTP or a Unix socket and gets back Airlock's verdict: allow, deny
@@ -33,9 +39,10 @@ supported. The token is `with_token`, else the first token in `with_token_file`
 state directory), read on each check. A token file must not be a symlink and must have
 mode 0600, or be root's and writable by no one else.
 
-```toml
-[dependencies]
-agent-airlock-client = { git = "https://github.com/sattyamjjain/agent-airlock" }
+Install it from crates.io:
+
+```sh
+cargo add agent-airlock-client
 ```
 
 The tests start a real `airlock serve` from the repository (`$AIRLOCK_PYTHON`, default the

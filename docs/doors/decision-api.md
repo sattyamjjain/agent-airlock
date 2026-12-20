@@ -50,6 +50,27 @@ dropped, and so is a `$ref` outside the document, which would make a lookup fetc
 A property whose name cannot be a Python parameter (`-A`, `target-org`) keeps its name:
 policies name it as the schema does.
 
+Since 1.3.6 `const` and `enum` compare the JSON values the tool receives (`enum: [1]`
+does not admit `true`, `const: 0` does not admit `false`), and a `const` or `enum` on the
+arguments object itself applies. A keyword in a schema with no `type` applies to the JSON
+kinds it governs (`maximum` to numbers, `maxLength` to strings), and a nested optional
+property admits `null` only where its schema does. An object with two keys equal under
+casefold (`path` and `Path`) is refused at any depth. A door reading JSON refuses nesting
+past 32 levels (64 for `airlock run`); an in-process adapter refuses an argument nested
+more than 512 levels deep, on every Python.
+
+### Numbers
+
+A door decides a number only where every reader reads the same value (1.3.6). An integer
+below 2^53 passes, and so does a number whose decimal value is that of its double's
+shortest spelling (`0.1`, `19.99`, `2.5e-8`, `-0`). From 2^53 on, a number must be a
+double's exact value (`9007199254740992`, `1e22`). Any other number is refused as
+`number_reading` (`airlock check` exits 1): `1.0000000000000001`, `9007199254740993` and
+`1e23` each read as one value in Python's `Decimal` or Java's `BigDecimal` and as another
+in JavaScript or a `double`. A number past a double's range (`1e400`) or an integer longer
+than 4,300 digits is unreadable input (`airlock check` exits 2). Send a number whose exact
+digits matter as a string.
+
 ### `x-airlock`: role and limits
 
 `x-airlock` on a top-level property is an object (0.17.0): `role` (as `x-airlock-role`),
@@ -78,6 +99,7 @@ read it right (the same roles as [`@argument_roles`](../guide/argument-roles.md)
 | `command` | a shell command by design: not screened for shell syntax, not read as a path or URL |
 | `free_text` | prose or code: not read as a path, URL, serialized object or shell syntax; still screened for secrets |
 | `secret_ok` | may carry a credential: not screened for secrets |
+| `path_segment` | one URL path segment (1.3.0): a value with `/`, `\`, `?`, `#`, a control character, `.` or `..`, as written or once decoded, is refused as `path_segment_escape` |
 
 ## The verdict
 

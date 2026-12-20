@@ -57,7 +57,7 @@ Shadow mode does not record these; they refuse as they would under `"enforce"`:
 | a frozen policy that was changed | the change could be the switch to shadow mode itself |
 | an approver's denial or timeout | a person decided |
 | a [quarantine](../cli/quarantine.md) (a call guard's `quarantined` refusal) | it is containment, like the kill switch: the agent, run or tool stays out of service until it is released or the quarantine expires |
-| `policy_indeterminate` (a gate that could not decide), and input a gate could not read (nested too deeply, self-containing, an unreadable shape) | nothing decided |
+| `policy_indeterminate` (a gate that could not decide), and input a gate could not read (nested too deeply, self-containing, an unreadable shape, and since 1.3.8 a URL whose host no check can read) | nothing decided |
 | a step-2 denial of a tool an approver would be asked about (`escalate_tools`, or an irreversible tool under `EffectGuard(require_approval_for_irreversible=True)`) | step 2 denies before it weighs the escalation, so shadowing the denial would skip the approver |
 | validation errors and sandbox failures | the tool cannot run as called |
 

@@ -243,7 +243,14 @@ The airgap follows the call's context, which sets its limits:
   included; `allowed_private_ips` exempts named addresses). `EndpointPolicy` and the SSRF
   egress guard check the argument URLs before the call. A lookup the allowlist did not check
   admits nothing, and an empty host, which reaches this machine, is refused under a host
-  allowlist (`http://:8080/` reached a local service until 0.10.28).
+  allowlist (`http://:8080/` reached a local service until 0.10.28). Since 1.3.8 both, with
+  `SafeURL`, read a URL's host in more of the forms a WHATWG client reads it
+  (`http:169.254.169.254/latest/`, with no `//`, names the metadata address) and refuse an
+  authority two parsers read differently (an unbracketed IPv6 address with a port, text
+  outside the brackets, a bracket in the user information) before any allowlist or lookup;
+  allowlists still match the host as written. `SSRFEgressGuard.check` reads URLs inside
+  sets, mapping keys, `bytes` and the other containers the core value gates read, and
+  refuses input it cannot read instead of raising.
 - A Unix-domain socket has a path, not a host: `allow_egress=False` refuses it, and a host
   or port allowlist does not apply to it.
 
@@ -255,6 +262,40 @@ and, with `allow_symlinks=False` (the default), go through no symlink. Since 0.1
 includes the ancestors of a file that does not exist yet, so on macOS a path under `/tmp` or
 `/var` (both symlinks into `/private`) is refused whether or not the file exists: pass the
 resolved path.
+
+Since 1.3.7 step 3 also reads a path given as `bytes`, `bytearray` or `memoryview` under a
+path-named argument (as the path it decodes to), a string nested anywhere under a
+path-named argument (`files={"x": ".env"}`), and the names a `**kwargs` call passes
+(`tool(**{".env": 1})`). Bytes under an argument that names no path are content and are
+not read, and a refusal of a path read from bytes names the argument, not the bytes. A deny
+pattern with a dot-led component (`*.env`, `**/.ssh/**`, `*.pem`) and the system patterns
+(`/etc/**`, `/proc/**`) are matched whatever the case, since APFS and NTFS open `.ENV` as
+`.env`, and against the path as a file system opens it: escaped bytes as the bytes they
+stand for (`.\udcc5\udcbfsh` is `.ſsh`, which APFS opens as `.ssh`), the dotless `ı` as
+NTFS compares it, and macOS's `/private`, `/System/Volumes/Data`, `/.nofollow/` and
+`/.resolve/<N>/` as the path they open. A path under `/.vol`, which names a file by its
+volume and inode, is refused while a deny pattern is set. `SafePath` reads the same
+spellings, and an unrooted `SafePath` resolves symbolic links as a rooted one does.
+
+Since 1.3.8 both resolve a path one link at a time, the same way on every supported Python:
+a symlink loop, a chain of more than 40 links, or a component or link that cannot be read
+is refused on every version, where 3.13 and later admitted a loop. A written path of
+`PATH_MAX` bytes or more is refused before it is resolved. While a deny pattern is set, a
+descriptor path (`/dev/fd/N`, `/dev/stdin`, Linux's `/proc/<pid>/fd/N`) is refused whether
+it is written, resolved or reached through a link, since no pattern can tell which file it
+opens, and macOS's `/.resolve/<N>/` is read with the `..` after it as the kernel reads it.
+An unrooted relative `SafePath` is read with the working directory (`.ssh/id_rsa` from the
+home directory meets `**/.ssh/**`). A refusal names the kind of problem, never where a link
+leads, the root or the operating system's message.
+
+Since 1.3.9 `deny_patterns` are matched against the path as written (made absolute) and
+against the place of each symlink met on the way, as well as against the resolved path. With
+`allow_symlinks=True`, a link inside a denied directory is refused wherever it points
+(`.git/hooks/pre-commit -> ../../scripts/hook.sh` meets `**/.git/hooks/**`), and so is a
+path through a denied directory that is itself a link. A path whose places spend the budget
+of 8.3 short-name spellings is refused as `SHORT_NAME_LIMIT`. On Windows, where a path
+resolves through `os.path.realpath`, the patterns read the written and the resolved path
+only.
 
 That check is not atomic. `validate_path` checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own

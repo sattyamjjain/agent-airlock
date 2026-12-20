@@ -53,6 +53,7 @@ class TestTheBridgeReferenceAfterSeed1:
     def test_does_not_confirm(self, code: str) -> None:
         assert not _has_sandbox_bridge({"code": code})
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "code",
         [
@@ -166,6 +167,7 @@ class TestTheBridgeReferenceAfterTheSeed1Review:
         ]
         assert disagree == []
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "code",
         [

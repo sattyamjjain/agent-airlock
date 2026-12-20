@@ -1,0 +1,28 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://raw.githubusercontent.com/sattyamjjain/agent-airlock/main/vex/GHSA-w7qh-w6q2-hcr8.openvex.json",
+  "author": "agent-airlock maintainers (https://github.com/sattyamjjain/agent-airlock/blob/main/MAINTAINERS.md)",
+  "role": "Project maintainer",
+  "timestamp": "2026-12-15T08:20:44Z",
+  "version": 1,
+  "tooling": "scripts/gen_vex.py, from the fixed-advisory table in SECURITY.md",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/sattyamjjain/agent-airlock/security/advisories/GHSA-w7qh-w6q2-hcr8",
+        "name": "GHSA-w7qh-w6q2-hcr8",
+        "description": "SafeURL (SafeURLValidator, to v1.1.0) and EndpointPolicy's deny lists read a URL's host as written, so a loopback or private address in integer, short, octal or hex form (https://2130706433/, https://127.1/) and names a client connects to through a trailing dot, fullwidth letters, IDNA's dots or ignored characters, or percent-encoding (https://localhost./, https://ｌｏｃａｌｈｏｓｔ/, https://metadata.google.internal./) passed, so a tool fetching a model-supplied URL could reach loopback services, private hosts or cloud metadata."
+      },
+      "products": [
+        {
+          "@id": "pkg:pypi/agent-airlock@1.2.0",
+          "identifiers": {
+            "purl": "pkg:pypi/agent-airlock@1.2.0"
+          }
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "SECURITY.md lists GHSA-w7qh-w6q2-hcr8 (severity medium) as fixed in v1.2.0. Upgrade to the newest release on a supported minor line (SECURITY.md, Supported Versions)."
+    }
+  ]
+}

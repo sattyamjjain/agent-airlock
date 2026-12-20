@@ -44,9 +44,11 @@ Options are read from git 2.56.1's own tables (``git <subcommand> -h``): short o
 cluster, a long one takes its value after ``=`` or as the next word, an optional value only
 after ``=``, and ``--no-NAME`` none. An option not in the table is refused rather than
 guessed at, abbreviations included: whether it takes the next word decides which word is the
-repository. Not read: a ``.git/config`` written by a program other than a shell redirection
-(the redirect check already refuses ``> .git/config``), and the configuration of another
-repository a later ``cd`` or ``git -C`` moves into.
+repository. Not read: a git config at a path with no git name, which
+``git init --separate-git-dir`` or an existing ``gitdir:`` line points to (since 1.3.2 the
+redirect check refuses a ``.git/config`` that ``cp``, ``tee``, ``dd`` or another writer
+names, as it refuses ``> .git/config``), and the configuration of another repository a later
+``cd`` or ``git -C`` moves into.
 """
 
 from __future__ import annotations

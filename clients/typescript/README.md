@@ -1,5 +1,9 @@
 # @agent-airlock/client
 
+Status: active. This is the client in active development. The Go, Rust, Java and .NET
+clients are in maintenance since 19 December 2026: they get fixes and move with the wire
+schema, and get no new features.
+
 Ask [agent-airlock](https://github.com/sattyamjjain/agent-airlock) whether an AI agent's
 tool call may run, from TypeScript. The client talks to `airlock serve` (a local decision
 service) and gets back Airlock's verdict: allow, deny or ask, the reason and fix hints a
@@ -7,6 +11,10 @@ model can read, and the arguments the checks passed on.
 
 It fails closed: no server, a refused token, a timeout or an answer that is not a verdict
 all come back as a `deny`. No runtime dependencies; Node 18 or later.
+
+```sh
+npm install @agent-airlock/client
+```
 
 ```ts
 import { AirlockClient } from "@agent-airlock/client";

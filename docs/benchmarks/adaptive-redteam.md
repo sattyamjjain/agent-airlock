@@ -21,7 +21,7 @@ detector (the stdlib, not the guard's own code) confirms the forbidden shape
 reached the sentinel sink. A guard refusal is a hard block; a honeypot reply is
 its own outcome and is never counted as a bypass; a benign control the guard
 admits is a pass; an adapter error is a harness error. The classifier, the five
-sentinels, the 41 adapters (modes A/B/C), the resumable schema-1 ledger and the
+sentinels, the 43 adapters (modes A/B/C), the resumable schema-1 ledger and the
 Hypothesis property/differential suites are described in the package
 [README](https://github.com/sattyamjjain/agent-airlock/blob/main/benchmarks/adaptive_redteam/README.md),
 with the full target map in

@@ -97,6 +97,7 @@ from .._log import structlog
 from ..core import Airlock
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
+from ..roles import ROLES_ATTRIBUTE
 from ._tool_proxy import already_guarded, mark_guarded
 
 logger = structlog.get_logger("agent-airlock.integrations.google_adk")
@@ -221,6 +222,10 @@ def _adopt_identity(
     shim.__module__ = getattr(func, "__module__", shim.__module__)
     shim.__annotations__ = annotations
     shim.__signature__ = signature
+    # (1.3.0) the tool's argument roles, or @Airlock reads none and a role is dropped
+    declared = getattr(func, ROLES_ATTRIBUTE, None)
+    if declared is not None:
+        setattr(shim, ROLES_ATTRIBUTE, declared)
 
 
 def _airlock_guard(

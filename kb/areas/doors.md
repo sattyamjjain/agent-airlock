@@ -29,7 +29,7 @@ carries the rulings, the reasons and the traps.
 | `airlock run -- <server>` | any stdio MCP server, every `tools/call` checked | 0.16.0 |
 | Gateway plug-ins | Docker MCP Gateway, LiteLLM, IBM ContextForge, agentgateway | 0.16.0 |
 | AuthZEN 1.0 and OWASP ACS v0.1.0 routes on serve | standard decision requests | 0.16.0 |
-| Clients | TypeScript (`@agent-airlock/client`), Go, Rust, Java, .NET | 0.16.0, 0.18.0 |
+| Clients | TypeScript (`@agent-airlock/client`, active), Go, Rust, Java, .NET (maintenance: fixes and wire-schema moves only, [why](../decisions/2026-12-19-clients-in-maintenance.md)) | 0.16.0, 0.18.0 |
 
 Hook hosts (`--host`): `claude-code`, `codex`, `copilot`, `cursor`, `gemini` (0.14.0),
 `docker-mcp` (0.16.0), `kiro`, `droid`, `augment`, `devin` (Devin and Windsurf), `amp`,
@@ -88,7 +88,8 @@ sidecar" stays true of the decorator, not of the doors.
 - `Host` and `Origin` are checked; an Origin nobody configured is refused, since only a
   browser sends one.
 - The body needs `Content-Length` (no chunked bodies), at most 1 MiB, strict JSON (no
-  repeated key, no `NaN`, depth 32). A stalled socket is dropped after 5 s.
+  repeated key, no `NaN`, no number past a double's range or integer past 4,300 digits,
+  depth 32). A stalled socket is dropped after 5 s.
 - At capacity or past the decision deadline the answer is 503. Clients treat any non-200 as
   deny.
 - SIGHUP and a changed file reload the policy, including its `[airlock]` table. Before the
@@ -123,6 +124,18 @@ sidecar" stays true of the decorator, not of the doors.
 - **Relative paths.** A relative path with no working directory in the payload is refused.
   Relative paths in arguments are anchored to the hook's cwd only when the policy checks
   filesystem paths ([why](../decisions/2026-12-06-relative-paths-anchored-only-under-a-path-policy.md)).
+- **The engine decides first.** Since 1.3.9 the engine runs on the arguments 1.3.8 gave it
+  (a top-level relative path made absolute against `cwd`), and the door's own readings
+  (`hosts/_base._door_reading_refusal`) refuse only a call the engine admitted, so an engine
+  refusal keeps its reason and reaches alerts, quarantine, the run budget, sequence history
+  and the decision log. Those readings take every path among the arguments where the host
+  opens it: nested, as a key or an argument's name, under every role the path check reads,
+  `~` also under `cwd`, a string also trimmed of whitespace and U+FEFF, and a `file:` URI
+  also as written; what they cannot read is refused (`door_path_unreadable`). A derived
+  argument (a Codex patch's `files`) that differs from the call's own is refused. Do not move
+  a door refusal ahead of the engine: a call the engine also refuses would skip its records.
+  Only a top-level relative path with no working directory is refused first, as in 1.3.8
+  ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
 - **Built-in tool schemas** come from a dated snapshot,
   `data/host_tool_schemas_2026_12_06.json`, with a role on each argument. Amp, OpenCode and
   Kilo have no snapshot, so every tool is pinned on first use. A refresh is a new dated file.
@@ -191,7 +204,12 @@ A line handler between an MCP client and a stdio server it starts, after the std
 command guard, with `Popen(shell=False)`. Lines are parsed strictly and re-serialised, so
 the server reads exactly what was checked. Batches are refused. A `tools/call` is decided
 against the `inputSchema` the server listed; a tool no listing showed is refused. Tool
-definitions are pinned on first listing (`--pins tofu`), and results are masked.
+definitions are pinned on first listing (`--pins tofu`). Every string of a server's
+answers is masked, bar the listed tools, the listing's cursor and the handshake's
+`protocolVersion` and `capabilities`; an answer it cannot read is withheld, and a client
+message without an `id` goes on only when its method is a `notifications/` one. A
+server's own requests and notifications other than log messages pass as sent: whether
+to mask them is an open question for Sattyam.
 `--container` runs the server with no network, read-only, all capabilities dropped, as
 user 65534. MCP Apps rules arrived in 0.17.0. The package check before launch is
 [package install checks](package-install-checks.md).

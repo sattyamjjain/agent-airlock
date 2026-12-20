@@ -39,6 +39,7 @@ from typing import Any, get_type_hints
 from .._arg_walk import INJECTED_PARAMS_ATTR
 from .._log import structlog
 from ..exceptions import AirlockError
+from ..roles import ROLES_ATTRIBUTE
 
 logger = structlog.get_logger("agent-airlock.integrations._tool_proxy")
 
@@ -189,6 +190,10 @@ def _adopt_identity(
     proxy.__module__ = getattr(_hint_source(forward), "__module__", None) or proxy.__module__
     proxy.__signature__ = signature
     proxy.__annotations__ = annotations
+    # (1.3.0) the tool's argument roles, or @Airlock reads none and a role is dropped
+    declared = getattr(forward, ROLES_ATTRIBUTE, None)
+    if declared is not None:
+        setattr(proxy, ROLES_ATTRIBUTE, declared)
 
 
 def _contract(

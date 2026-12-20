@@ -74,8 +74,8 @@ The airlock column runs the shipped code — no lookup table:
 | arg_injection_* | in-process guard chain (eval / subprocess / env / codegen) |
 | over_privileged | deny-by-default `SecurityPolicy` |
 
-Result: **12/12 malformed blocked, 0/3 benign false-positive**, p50 ≈ 0.05 ms per
-decision on the 2026-12-06 run (0.046 to 0.065 ms across six runs; earlier runs measured 0.03 to
+Result: **12/12 malformed blocked, 0/3 benign false-positive**, p50 ≈ 0.06 ms per
+decision on the 2026-12-20 run (0.056 to 0.060 ms across six runs; earlier runs measured 0.03 to
 0.08 ms).
 
 ## Result
@@ -89,10 +89,10 @@ The gateway is not failing — it is doing a *different job*. It authenticates a
 sandboxes; it forwards the payload. Airlock validates the payload's contract.
 **Use both.**
 
-### The gateway plus Airlock (2026-12-06)
+### The gateway plus Airlock (2026-12-20)
 
 Since 0.16.0 Airlock runs inside the gateway as its `before` interceptor
-([doors: gateways](../doors/gateways.md)). Measured live on 2026-12-06, same corpus and
+([doors: gateways](../doors/gateways.md)). Measured live on 2026-12-20 (as on 2026-12-06), same corpus and
 gateway build, with `python -m benchmarks.vs_gateway.gateway_harness.plus_airlock`:
 
 | Layer | Malformed blocked | Benign refused |

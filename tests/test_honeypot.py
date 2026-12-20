@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
 from agent_airlock.honeypot import (
     MONITORING_CONFIG,
     STRICT_HONEYPOT_CONFIG,
@@ -471,6 +473,7 @@ class TestEdgeCases:
         result = generator.generate("load", {"file": "notes.txt"}, str)
         assert isinstance(result, str)
 
+    @pytest.mark.timing
     def test_zero_delay(self) -> None:
         """Test with zero delay."""
         config = HoneypotConfig(

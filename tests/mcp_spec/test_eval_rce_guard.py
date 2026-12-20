@@ -152,6 +152,7 @@ class TestEachParseExprCallNeedsItsOwnPin:
     def test_every_call_pinned_is_allowed(self, text: str) -> None:
         assert EvalRCEGuard().evaluate({"expression": text}).allowed is True, text
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "text",
         [

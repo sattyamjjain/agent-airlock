@@ -10,7 +10,11 @@ filesystem paths, and the actions of computer-use, memory, egress and payment to
 network airgap and the DNS pin then hold a running tool to what was checked. Each gate is
 off until a policy turns it on.
 
-The mechanics are steps 2.75 to 2.78, 3, 5 and 7 in `src/agent_airlock/CLAUDE.md`, and the
+One gate is the tool's, not the policy's: step 2.74 (1.3.0) holds an argument the tool marks
+`path_segment` to one URL path segment, whether or not there is a policy (a shadow-mode
+policy records it instead of refusing, as it does step 2.75).
+
+The mechanics are steps 2.74 to 2.78, 3, 5 and 7 in `src/agent_airlock/CLAUDE.md`, and the
 guides `docs/guide/shell-commands.md`, `shell-and-installer-arguments.md`,
 `dispatch-arguments.md`, `argument-secrets.md` and `agent-actions.md`. How arguments are
 walked, and argument roles, are on [call path](call-path.md). The read-only SQL guard and
@@ -52,9 +56,63 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
   `default` says, and `find -delete` needs an allow rule naming it
   ([why](../decisions/2026-11-14-shell-write-targets-checked.md)). The default deny list
   covers system paths, every persistence pattern and, since 0.10.41, every agent-config
-  pattern, `.git/hooks/*`, `.git/config` and `.husky/*` among them.
+  pattern, `.git/hooks/*`, `.git/config` and `.husky/*` among them, since 1.3.5 the hook,
+  plugin and MCP files the door hosts' docs name, VS Code's settings and Airlock's own
+  policy and state directories
+  ([why](../decisions/2026-12-19-door-host-files-held.md)), and since 1.3.2 git's
+  metadata (`.git`, `commondir`, `config.worktree`, a submodule's or worktree's config and
+  hooks) and the Homebrew, Linuxbrew, MacPorts and conda system `gitconfig`. Since 1.3.2
+  the paths writers name in their arguments (`cp`, `mv`, `install`, `ln`, `rsync`, `scp`,
+  `tee`, `dd of=`, `sed -i`, `tar -C` / `-c`, `unzip -d`, `7z`, and their backups and
+  option-named files) meet the same check, each read as a file, and as a directory when the
+  command may fill it with names the line does not show (mv, ln, ditto, an extraction, a
+  recursive or archive copy, a glob or unnamed `find` `{}` source; the root and a home
+  included). A plain copy of named files is read by those names (`cp x ~/` and
+  `cp extensions.json .vscode/` are allowed), and a backup named after its source as that
+  file; a redirection stays file-only. Brace words, zsh's `=cp` and loopback scp / rsync
+  targets are read for writers only: deny rules keep 1.2.0's reading of a word the shell
+  makes. ssh's `-E` and `UserKnownHostsFile` are read where the line spells them, and
+  ssh's `$` words never hold it. A relative write under a directory
+  the line cannot follow is held, as a read there is, and so is a writer's word the shell
+  decides (`mv $X`, `tee "$LOG"`, `cp "$f" dir/`: it may become an option, several words
+  or a name like `.git` inside `dir/`). A `$HOME` or `$PWD` path is no option and is read
+  for the deny list, but as a target it stays undecided, as `> "$HOME/x"` was: deciding it
+  would lower a 1.3.1 verdict. A value the line gives is put in
+  ([why](../decisions/2026-12-18-writers-destinations-meet-redirect-deny.md)). Since 1.3.3
+  more writers (curl, wget, sort, uniq, perl / ruby `-i`, patch, split, csplit, base64,
+  iconv, truncate, sponge, xxd, openssl, ssh-keygen, the compressors) are read, judged
+  after the URL, git-remote and quantum checks so a 1.3.2 rule keeps naming its line;
+  a `$` path of ssh-keygen or openssl is left to the quantum check. A link the line makes
+  and writes through is followed, ssh's sockets are writes, a backup-named destination of a
+  filling command is a directory too, an option-named glob is held (`./*` and `--` are the
+  way out; `unzip` reads an option after `--`, so only `./*` helps there; since 1.3.4 also
+  a glob a loop or assignment hands an interpreter's options, `X=*.js; node $X`), and a runner
+  (`unshare`, `flock`, `systemd-run`, `script` ...) has its command walked, a bare shell it
+  would start refused; `bwrap` / `firejail` binds and made paths are writes, and a program a
+  runner option starts is judged as a command. A decompressor's output is read under every
+  suffix it takes off, case-folded (folding only adds names). cpio and pax are writers too,
+  links rsync, ditto, cpio, pax and archives may carry are followed or held (a copy of `.`
+  or a glob source carries every link the line made), an option list a writer reads from
+  its environment (`GZIP`, `PIGZ`, `VALGRIND_OPTS` ...) holds the line unless the line
+  shows its value, which is then read as options (unzip and the compressors), and a
+  reading too large to finish is held, never cut short
+  ([why](../decisions/2026-12-19-writer-limits-closed-as-hardening.md)).
 - A shell given a script file asks or denies; an interpreter is judged as itself
-  ([why](../decisions/2026-11-28-shell-script-files-ask-or-deny.md)).
+  ([why](../decisions/2026-11-28-shell-script-files-ask-or-deny.md)). Since 1.3.3 inline
+  code is found with each interpreter's own option grammar (perl, ruby, node, python,
+  versioned names and PyPy), the old reading kept beside it; a `$` option word is read with
+  each value the line assigns it. Those fixes, with the `~` write target after the line sets
+  `HOME`, negated and quoted bracket members, and the other setters of refused variables,
+  went through a private advisory
+  ([why](../decisions/2026-12-19-shell-readings-private-advisory.md)). Since 1.3.4 the words
+  the shell supplies when the line runs are read too (`$_`, positional parameters, run-time
+  setters, unset and unexported variables, words `nullglob` or `{,}` removes), and so are an
+  interpreter reading its program from a descriptor or an empty script word, a substitution
+  a builtin performs from a single-quoted value, the shell's command, function and directory
+  tables, `STTY`, and the setters arithmetic and zsh's builtins give. They went through a
+  private advisory the same way; the `python -m` modules and the sqlite3, `python -m json`
+  / `uu` and `sysopen` writes the release also reads are documented limits it closed, and
+  stayed out of it ([why](../decisions/2026-12-19-shell-134-advisory-scope.md)).
 - Options that name a program are followed
   ([why](../decisions/2026-11-30-shell-follows-program-naming-options.md)), and so are git
   subcommand options, sed and awk scripts, pagers, vim and tar containment
@@ -67,6 +125,22 @@ anywhere in the line; every innermost command must match an allow rule, or `defa
 - `quantum_vulnerable` is opt-in ([why](../decisions/2026-12-05-shell-quantum-check-opt-in.md)).
 - An allow rule like `make *` needs at least one more word, so it does not match a bare
   `make`.
+- Since 1.2.0 a line holding a `$'...'` / `$"..."` word, or a command after a keyword or
+  precommand word (`time`, `!`, `{`, `then`, `exec`, `command`), is judged again in further
+  readings (bash's text, and zsh's where it differs, one occurrence at a time), and the
+  command `su` / `runuser` run with `-c` and a shell's operand after options that follow
+  `-c` are judged on their own. The worse verdict stands, so each only adds refusals; one
+  decision judges at most 64 such commands and four times the line's length of their text
+  ([why public](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
+- Since 1.2.1 the items #712 left open are read: a system directory spelled another way
+  (`/bin//rm`, `/usr/bin/../bin/rm`) in a further reading of its own; the text of `eval`,
+  `trap` and `alias`, the time program, `toybox` and the shells it did not know (`rbash`,
+  `ksh93`, `bash5.2`) walked beside the command, which an allow rule must still name; a
+  shell line `find -exec` or `xargs -I` fills in, refused; `su`, `runuser`, `newgrp` and
+  `sg` opening a shell on a line with a pipe or input redirection, refused; and a line's
+  value counts only after a plain assignment earlier in the same shell (a prefix
+  `NAME=value cmd` sets only the command's environment). The install checks read a line
+  strictly, and `airlock run` refuses a server command it cannot follow.
 
 Accepted false positives and stated limits:
 
@@ -76,11 +150,18 @@ Accepted false positives and stated limits:
   the program anyway.
 - `command`, `builtin` and `exec` are judged as programs, not followed as wrappers. A
   wrapper not in the table is judged as itself; only deny and ask rules look past it.
-- A program that writes to a path in its own arguments (`tee`, `dd of=`, `cp`, `sed -i`)
-  is judged by its rules, not by `redirect_deny`. A relative target is not resolved and a
-  symbolic link is not followed.
-- The system paths in `redirect_deny` are Linux's. On macOS `/etc` is `/private/etc`: add
-  the paths you need.
+- A writer the policy does not read is judged by its rules, not by `redirect_deny`. Nor are
+  the names inside a copied directory, a `$` path of ssh-keygen or openssl (the
+  quantum check reads those lines), an option-named glob for scp, ssh, ssh-keygen, dd,
+  find or a program that writes nothing (`rm *`), a `ControlMaster` from an ssh config file,
+  or a link an earlier call made. `find` with no name test in the action's own
+  chain reads the destination as a directory (`find . -type f -exec cp {} out/ +` stays
+  allowed, `... {} .claude/ +` is refused). A relative target is read under the directories the
+  line changes to, not under the shell's own: a climb of one or two levels is judged as
+  written (a cwd like `/app` is that shallow), and a link the line did not make is not
+  followed.
+- The system paths in `redirect_deny` are Linux's; macOS's `/private/etc`, `/private/var`
+  and `/private/tmp` are read as `/etc`, `/var` and `/tmp`.
 - `git_remotes` trusts whatever `origin` points to: `git -C other-repo push origin` uses
   that repository's origin.
 - Keystrokes piped into a plain vim are not read.
@@ -216,11 +297,27 @@ out: they reach internal addresses as routine work.
   multicast and IPv6 site-local
   ([CGNAT and Alibaba](../decisions/2026-11-20-ssrf-refuses-cgnat-multicast-alibaba.md),
   [site-local](../decisions/2026-11-26-site-local-refused-outside-the-signed-range-list.md)).
+- Since 1.3.8 the URL checks and the shell read a host as a WHATWG client or curl reads it
+  (`_url_host`: `web_url_host` for a web scheme with no `//`, `authority_problem` for an
+  unbracketed IPv6 address with a port or text outside the brackets), and refuse an
+  authority two parsers read differently, or that no reading decides, before any allowlist
+  or lookup. That refusal is an unreadable-input reason (`guards.UNDECIDABLE_REASONS`), so
+  shadow mode enforces it. Allowlists still match the host as written: a reading only adds
+  refusals ([1.3.8](../decisions/2026-12-20-hosts-paths-138-advisory-scope.md)).
 - Trap: Python's `ipaddress` calls 100.100.100.200 neither private, global nor reserved,
   and calls `fec0::/10` site-local but neither private nor reserved. A check built on those
   flags misses both.
 - Side effect: `NetworkPolicy(block_private_ips=True)` refuses 100.64.0.0/10, the range
   Tailscale uses. A tailnet host needs `allowed_private_ips`.
+- Deny checks read more forms of an address than allowlists do. The IPv4 a NAT64 or SIIT
+  address carries (`safe_types._transition_candidates`) and a leading-zero part read as
+  decimal (`_url_host.decimal_ipv4`: macOS's resolver and Java's `InetAddress` read
+  `010.0.0.1` as 10.0.0.1) are refusal readings only. `metadata_ip_candidates` stays
+  without them, because the airgap's `allowed_private_ips` expands it: putting NAT64 there
+  once let an allowed NAT64 entry exempt the plain metadata address. A resolver's answer
+  counts only as a canonical address (`safe_types._answer_address`); an odd one is refused,
+  never read the way `inet_aton` reads it (`8.8.8.8 127.0.0.1` is 8.8.8.8 to it)
+  ([GHSA-5rvj-qjm9-6f48](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
 - Four predicates must agree, so a new range goes into each: `network._is_private_ip`,
   `ssrf_egress_guard._blocked_reason`, `safe_types._resolved_ip_is_internal` and the LAN
   guard's `_is_lan_bound`. Never into `network.is_blocked_ipv6_range`, whose range count a
@@ -242,6 +339,13 @@ out: they reach internal addresses as routine work.
 - `EndpointPolicy.allowed_url_prefixes` refuses `%2f`, `%5c`, `\` and `%00` in the path,
   and a raw control character anywhere in the URL. A raw NUL once passed where `%00` was
   refused (fixed in #537).
+- Since 1.2.0 the deny checks of `SafeURL`, `EndpointPolicy` and the MCP bridge read every
+  spelling `_url_host.host_spellings` gives (folded, IDNA's ignored characters dropped,
+  percent-decoded, IDN forms both ways, the WHATWG IPv4 reading), and a host none of them
+  can read is `unreadable_host`. Allowlists still match the host as written. `SafeURL`
+  resolves nothing unless `dns_rebinding_guard=True`, so a public name that resolves to an
+  internal address passes it
+  ([GHSA-w7qh-w6q2-hcr8](../decisions/2026-12-15-safeurl-spellings-private-advisory-shell-public.md)).
 
 ## Filesystem paths
 
@@ -249,9 +353,61 @@ out: they reach internal addresses as routine work.
   `DEFAULT_PATH_DENY_PATTERNS` guards `SafePath` arguments (step 7) and nothing else.
 - In `SafePath` the persistence and agent-config patterns match whatever the case. The
   older patterns stay case-sensitive, or `SYSTEM` would refuse a file named `system`.
-  Trailing dots and spaces on each path component are dropped before matching.
+  Trailing dots and spaces on each path component are dropped before matching, and since
+  1.3.5 `SafePath`, `FilesystemPolicy` and the shell's `read_deny` / `redirect_deny` also
+  match the spellings a file system opens as the same file: separators collapsed and `.`
+  dropped (`_collapsed`), an NTFS stream suffix dropped (`filesystem._windows_form`), and
+  each 8.3 short name read as each listed name it may stand for (`short_name_forms`, at most
+  `_MAX_SHORT_FORMS` spellings; past it the path is refused, `SHORT_NAME_LIMIT`). A shell
+  line or argv holding a NUL character is refused as unanalyzable (bash drops it).
+  ([why private first](../decisions/2026-12-19-path-spellings-135-advisory-scope.md))
+- Since 1.3.7 a dot-led pattern and the system patterns match whatever the case in `SafePath`
+  and `FilesystemPolicy` too (`safe_types._reads_folded`, `filesystem._reads_whatever_the_case`), with the dotless `ı` read as NTFS compares it
+  (`_upcase_fold`); escaped bytes are read as the bytes they stand for (`filesystem._byte_form`,
+  and in the shell `$'\xHH'`, `$'\NNN'`, `printf %b` and `echo -e`); `/private`,
+  `/System/Volumes/Data`, `/.nofollow/` and `/.resolve/<N>/` are read as the path they open
+  (`_unaliased`), and a `/.vol` path is refused while a deny pattern is set. Step 3 reads
+  bytes under a path-named argument, strings nested under one and `**kwargs` names; bytes
+  elsewhere stay content. A bytes refusal names the argument, never the bytes, and a step-3
+  refusal's `to_dict()` drops `resolved_path`. Since 1.3.8 both resolve through
+  `filesystem._resolve_strictly` (iterative, `lstat` per component, 40 links), never
+  `realpath` or `Path.resolve()`, whose loop handling differs between 3.12 and 3.13: a loop,
+  too many links or an unreadable link is refused on every version. `followed` records each
+  link the walk reads, and the descriptor check reads those too (Linux's `/dev/fd` is a link
+  to `/proc/self/fd`). Test path code on 3.12 and 3.13, and on Linux for `/proc`.
+  ([why private first](../decisions/2026-12-20-paths-sql-bridge-137-advisory-scope.md))
+  ([1.3.8](../decisions/2026-12-20-hosts-paths-138-advisory-scope.md))
+- Since 1.3.9 `FilesystemPolicy.deny_patterns` meet the path as written (made absolute) and
+  the place of each link the walk reads, as well as the resolved path, so with
+  `allow_symlinks=True` a link inside a denied directory is refused wherever it points. The
+  places of one path share one short-name budget. Eight patterns or more are first asked as
+  one compiled expression; keep a new pattern form expressible there or the fast path and the
+  per-pattern match disagree. Windows reads the written and the resolved path only
+  ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
-  `~/.config/git/config` were added that way.
+  `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
+  the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot
+  CLI, VS Code and Claude Code's plugin directory, and a new door host's file joins them.
+- Trap: an agent-config entry with a directory in it starts with a dot, or with `*/` when
+  its first directory has a plain name (`*/AppData/...`): the writers' check cuts entries
+  at each `/`, and an unanchored `AppData/...` held `cp -r assets AppData/` in a project.
+  Every `_SECRET_AGENT_CONFIG` entry starts with a dot: a plain name in `read_deny` met
+  `cat *` (goose's Windows path broke 73 tests). So a project's root `opencode.json` and
+  `kilo.json` are held from writes but stay readable, and the home-only files are read
+  only below a directory.
+- Since 1.3.5 a removal is a write: `rm`, `unlink`, `shred`, mv's source, `rsync
+  --remove-source-files` and `find -delete` meet `redirect_deny`, but a removed path the
+  line does not give is never held (`rm -f "$tmp"` stays allowed) unless it was not read
+  whole (a budget, brace forms, a link the shell decides, a find xargs feeds); a value the
+  shell decides is read as `x` and as empty; a sweep (`rm dist/*.json`, `find . -name
+  '*.json'`, `rm -f */*.o`) is refused only when it meets a listed path inside a held
+  directory, never through a plain-named directory it does not spell, and in the line's own
+  directory only for dot files; removals are judged after every other write, each once;
+  and rm's `/` is read only with `--no-preserve-root`
+  ([why](../decisions/2026-12-19-removals-read-as-writes.md)).
+- Instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules`), `.envrc` and
+  `devcontainer.json` stay out of the list
+  ([why](../decisions/2026-12-19-door-host-files-held.md)).
 - The `.pth` deny is scoped to `site-packages` and `dist-packages`, so model checkpoints
   such as `resnet50.pth` stay allowed. `sitecustomize.py` and `usercustomize.py` are denied
   (CVE-2026-120338).
@@ -284,7 +440,8 @@ out: they reach internal addresses as routine work.
   data sent. The meter is in memory per process; a one-shot door starts every call empty,
   so meter behind a long-running `airlock serve`
   ([why](../decisions/2026-12-06-one-shot-doors-refuse-stateful-policies.md)). A call
-  another gate then refuses still counts, so the budget errs low.
+  another gate then refuses still counts, so the budget errs low. A value the meter cannot
+  measure as UTF-8 is refused as `egress_unreadable`, never raised or skipped.
 - AP2 payments: verifying the mandate is the host's job, and the guard refuses with no
   verifier. A constraint it does not read refuses unless listed in `unchecked_constraints`.
   Spend is kept in memory or in SQLite.
@@ -304,6 +461,23 @@ out: they reach internal addresses as routine work.
   stays green unchanged. They are refusals no approver lifts. Adding an entry to the
   default `read_deny` must not refuse ordinary coding work (run the quantum, git-remote and
   write-target tests); a new entry also goes into a `SafePath` list, so the two agree.
+- A further reading or a command judged on its own (su's line, a shell's operand) is
+  walked in a `_Walk` of its own, never inside the outer one: walked inside, its
+  assignments lifted holds on the outer line and su's own words stopped being read
+  (1.2.0's review). Keep the reading keyed per occurrence, not by spelling (`$"rm"` and the
+  variable `$rm` are written alike).
+- A URL deny check reads `host_spellings`; an allowlist reads the host as written. A new
+  fold may only add spellings.
+- A shell change only adds refusals, and a passing test suite does not show it: 1.2.1's
+  first draft passed every test and still lowered verdicts (reading `/./bin/cd` as `cd`
+  left its operand unread; a newly walked line unlisted words the outer read checked). Run a
+  differential against the last release before shipping: generated lines that touch the
+  change under several policies (an open default, deny rules, an allow list, the preset),
+  plus every `(policy, command)` the shell and install test modules decide, replayed on both
+  trees. Any verdict that drops is a bug.
+- A new wrapper-like program is a `_LAUNCHING_OPTIONS` reader (judged itself, its text
+  walked beside it, left out of `_Walk.lines`), not a `_WRAPPERS` entry: a wrapper needs no
+  allow rule of its own, so making one lowers verdicts under an allow list.
 - `ShellCommandPolicy.canonical()` carries the 0.21.0 fields only when they leave their
   defaults, so a default policy keeps its digest; `shell_command_defaults()` sets
   `allow_internal_hosts`, so its digest moved in 0.21.0.

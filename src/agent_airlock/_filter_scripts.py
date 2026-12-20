@@ -404,7 +404,8 @@ def substitution_replacements(text: str, *, leading_s: bool) -> list[str]:
 
     GNU tar's ``--transform`` takes ``s/regex/replacement/flags`` expressions separated by
     ``;`` (``leading_s``); bsdtar's ``-s`` takes ``/regex/replacement/flags``. Any
-    character may be the delimiter.
+    character may be the delimiter. GNU tar's case escapes (``\\L``, ``\\l``, ``\\U``,
+    ``\\u``, ``\\E``) change the case of what follows and put no text in.
 
     Raises:
         ValueError: Text that is not such a substitution.
@@ -426,7 +427,7 @@ def substitution_replacements(text: str, *, leading_s: bool) -> list[str]:
             raise ValueError("a substitution with no delimiter")
         delimiter = text[pos]
         _, pos = _substitution_part(text, pos + 1, delimiter)
-        replacement, pos = _substitution_part(text, pos, delimiter)
+        replacement, pos = _substitution_part(text, pos, delimiter, case_escapes=leading_s)
         out.append(replacement)
         while pos < len(text) and text[pos].isalnum():
             pos += 1  # flags
@@ -434,9 +435,12 @@ def substitution_replacements(text: str, *, leading_s: bool) -> list[str]:
             raise ValueError("text after a bsdtar substitution")
 
 
-def _substitution_part(text: str, pos: int, delimiter: str) -> tuple[str, int]:
+def _substitution_part(
+    text: str, pos: int, delimiter: str, *, case_escapes: bool = False
+) -> tuple[str, int]:
     """One part of a substitution up to ``delimiter``, with ``\\X`` read as ``X`` (bar a
-    back-reference digit), and the position after the delimiter."""
+    back-reference digit, and with ``case_escapes`` GNU's case escapes, which give no
+    text), and the position after the delimiter."""
     part: list[str] = []
     while pos < len(text):
         char = text[pos]
@@ -444,7 +448,8 @@ def _substitution_part(text: str, pos: int, delimiter: str) -> tuple[str, int]:
             return "".join(part), pos + 1
         if char == "\\" and pos + 1 < len(text):
             escaped = text[pos + 1]
-            part.append("\\" + escaped if escaped.isdigit() else escaped)
+            if not (case_escapes and escaped in "LlUuE"):
+                part.append("\\" + escaped if escaped.isdigit() else escaped)
             pos += 2
             continue
         part.append(char)

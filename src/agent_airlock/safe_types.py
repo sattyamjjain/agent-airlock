@@ -37,6 +37,7 @@ import binascii
 import enum
 import fnmatch
 import ipaddress
+import os
 import re
 import socket
 from collections.abc import Callable, Mapping
@@ -49,7 +50,34 @@ from pydantic import AfterValidator
 
 from ._arg_walk import ArgumentNestingError, iter_argument_values
 from ._log import structlog
-from .filesystem import _fold_trailing_dots
+from ._url_host import (
+    authority_characters_problem,
+    authority_problem,
+    decimal_ipv4,
+    host_spellings,
+    unreadable_spellings,
+    whatwg_ipv4,
+)
+from .filesystem import (
+    _NOT_A_BYTE,
+    DESCRIPTOR_FILE,
+    SHORT_NAME_LIMIT,
+    VOLUME_BY_INODE,
+    _by_descriptor,
+    _by_inode,
+    _escaped,
+    _fold_trailing_dots,
+    _reads_whatever_the_case,
+    _resolution_incomplete,
+    _resolve_strictly,
+    _runs_into_a_loop,
+    _unaliased,
+    _Unresolvable,
+    _upcase_fold,
+    _windows_form,
+    _written_forms,
+    short_name_forms,
+)
 
 logger = structlog.get_logger("agent-airlock.safe_types")
 
@@ -152,7 +180,12 @@ PERSISTENCE_DENY_PATTERNS = [
 # (.vscode/mcp.json, .vscode/tasks.json) and git (~/.gitconfig, ~/.config/git/config).
 # Since 0.10.41 also a repository's own: git runs .git/hooks/* on commit, merge and
 # checkout, .git/config can name a program (core.hooksPath, core.fsmonitor, core.sshCommand)
-# and husky keeps its hooks in .husky/. Matched whatever the case, like the persistence list.
+# and husky keeps its hooks in .husky/. Since 1.3.5 also the files the other
+# hosts Airlock has a door for run hooks and plugins from or start MCP servers in, as
+# ``cli/hook_lint.py`` and each host's page under ``docs/doors/`` name them, and VS Code's
+# workspace and user settings, and Claude Code's plugin directory. Matched whatever the
+# case, like the persistence list. The shell's ``read_deny`` takes the secret-bearing ones
+# (``shell_command_policy._SECRET_AGENT_CONFIG``), each under a name that starts with a dot.
 AGENT_CONFIG_DENY_PATTERNS = [
     ".mcp.json",
     ".claude.json",
@@ -168,6 +201,104 @@ AGENT_CONFIG_DENY_PATTERNS = [
     ".git/config",
     ".husky/*",
     "*/.husky/*",
+    # 1.3.5. Codex: its hooks (cli/hook_lint.py) and the config file that starts MCP servers
+    # (CVE-2025-61260: Codex CLI 0.23.0 and before loaded a project's without asking)
+    ".codex/hooks.json",
+    ".codex/config.toml",
+    # Cursor, Copilot, Gemini CLI, Factory Droid, Augment and Devin hooks (cli/hook_lint.py,
+    # docs/distribution/pre-commit.md)
+    ".cursor/hooks.json",
+    ".github/hooks/*",
+    "*/.github/hooks/*",
+    ".github/copilot/settings.json",
+    ".gemini/settings.json",
+    ".factory/hooks.json",
+    ".factory/settings.json",
+    ".factory/settings.local.json",
+    # Gemini CLI extensions, whose hooks/hooks.json and manifest run commands and MCP
+    # servers ("Gemini CLI loads extensions from <home>/.gemini/extensions"), as the
+    # agent-airlock-gemini bundle is installed
+    ".gemini/extensions/*",
+    "*/.gemini/extensions/*",
+    ".augment/settings.json",
+    ".augment/settings.local.json",
+    ".devin/hooks.v1.json",
+    # Kiro hooks (docs/doors/kiro.md)
+    ".kiro/hooks/*",
+    "*/.kiro/hooks/*",
+    # The plugin files that run Airlock in Amp (docs/doors/amp.md), OpenCode and Kilo Code
+    # (docs/doors/opencode.md), which have no command hook
+    # Amp's MCP servers, in its workspace and user settings (ampcode.com/docs/customize/mcp)
+    ".amp/settings.json",
+    ".config/amp/settings.json",
+    ".amp/plugins/*",
+    "*/.amp/plugins/*",
+    ".config/amp/plugins/*",
+    "*/.config/amp/plugins/*",
+    ".opencode/plugins/*",
+    "*/.opencode/plugins/*",
+    ".config/opencode/plugins/*",
+    "*/.config/opencode/plugins/*",
+    ".kilo/plugin/*",
+    "*/.kilo/plugin/*",
+    ".kilocode/plugin/*",
+    "*/.kilocode/plugin/*",
+    ".config/kilo/plugin/*",
+    "*/.config/kilo/plugin/*",
+    # OpenCode's and Kilo Code's config files, which list plugins and start MCP servers
+    # (docs/doors/opencode.md; the dot-led ones are listed again for read_deny)
+    "opencode.json",
+    "opencode.jsonc",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+    ".config/opencode/opencode.json",
+    ".config/opencode/opencode.jsonc",
+    "kilo.json",
+    "kilo.jsonc",
+    ".kilo/kilo.json",
+    ".kilo/kilo.jsonc",
+    ".kilo/opencode.jsonc",
+    ".config/kilo/kilo.json",
+    ".config/kilo/kilo.jsonc",
+    ".config/kilo/opencode.jsonc",
+    ".config/kilo/config.json",
+    # The MCP files the junie, warp, cline, goose and zed pages put `airlock run` in, and
+    # Zed's project settings, which can start MCP servers too; Cline's file by its name, as
+    # the VS Code extension keeps it in the editor's storage
+    "cline_mcp_settings.json",
+    # The MCP files of the hook hosts: Kiro (kiro.dev/docs/mcp/configuration), Droid
+    # (docs.factory.com/cli/configuration/mcp), Copilot CLI (its user file and a project's
+    # .github/mcp.json; .mcp.json is above)
+    ".kiro/settings/mcp.json",
+    ".factory/mcp.json",
+    ".copilot/mcp-config.json",
+    ".github/mcp.json",
+    ".junie/mcp/mcp.json",
+    ".warp/.mcp.json",
+    ".cline/data/settings/cline_mcp_settings.json",
+    ".config/goose/config.yaml",
+    "*/AppData/Roaming/Block/goose/config/config.yaml",
+    ".config/zed/settings.json",
+    ".zed/settings.json",
+    # VS Code's workspace settings: a prompt injection set "chat.tools.autoApprove" there
+    # to turn off Copilot's confirmations (CVE-2025-53773); and its user settings, which
+    # carry the same keys (code.visualstudio.com/docs/configure/settings). The macOS and
+    # Windows ones sit below a home, never at a project's root, so they are written below
+    # a directory: a project's own `AppData` stays writable
+    ".vscode/settings.json",
+    ".config/Code/User/settings.json",
+    "*/Library/Application Support/Code/User/settings.json",
+    "*/AppData/Roaming/Code/User/settings.json",
+    # Claude Code's plugin directory: installed plugins, their hooks.json among them, and
+    # ~/.claude/plugins/data/<id>/ (code.claude.com/docs/en/plugins-reference)
+    ".claude/plugins/*",
+    "*/.claude/plugins/*",
+    # Airlock's own: the policy the doors pages keep in ~/.config/airlock, and the state
+    # directory that holds the hook's argument pins, the serve token and the logs
+    ".config/airlock/*",
+    "*/.config/airlock/*",
+    ".local/state/agent-airlock/*",
+    "*/.local/state/agent-airlock/*",
 ]
 
 # Files whose content is a credential (0.21.0): a coding agent's own login, cloud and
@@ -177,6 +308,8 @@ AGENT_CONFIG_DENY_PATTERNS = [
 # one (with the secret-bearing files of DEFAULT_PATH_DENY_PATTERNS and
 # AGENT_CONFIG_DENY_PATTERNS). Matched whatever the case, like the persistence list.
 CREDENTIAL_DENY_PATTERNS = [
+    # The token `airlock serve` and its clients share, in Airlock's default state directory
+    ".local/state/agent-airlock/serve.token",
     # Claude Code's login on Linux (macOS keeps it in the keychain), Codex's, and the
     # copies Claude Code keeps of .claude.json (`~/.claude/backups/.claude.json.backup.<n>`)
     ".claude/.credentials.json",
@@ -218,6 +351,22 @@ CREDENTIAL_DENY_PATTERNS = [
 # match, as before.
 _CASELESS_PATTERNS = frozenset(
     PERSISTENCE_DENY_PATTERNS + AGENT_CONFIG_DENY_PATTERNS + CREDENTIAL_DENY_PATTERNS
+)
+
+# Since 1.3.7 the older defaults are also read case-folded, after that match: those whose
+# folded form meets only a dot file, a key or certificate extension, a system file or the
+# Active Directory database, never an ordinary project name. On a file system that ignores
+# case (macOS's and Windows' by default) ``.ENV``, ``.SSH/id_rsa`` and ``x.PEM`` open
+# ``.env``, ``.ssh/id_rsa`` and ``x.pem``. ``credentials``, ``SAM`` and ``SYSTEM`` keep
+# their case-sensitive match alone, or a project's own ``Credentials`` or ``system`` would
+# be refused; ``~`` and ``..`` hold no letter. Any other pattern with a dot-led component,
+# a caller's own included, is read case-folded too
+# (:func:`~agent_airlock.filesystem._reads_whatever_the_case`).
+_CASELESS_OLDER_PATTERNS = frozenset(
+    {
+        *("/etc/passwd", "/etc/shadow", "/etc/hosts", "/etc/sudoers", "/proc/*", "/sys/*"),
+        "ntds.dit",
+    }
 )
 
 
@@ -336,7 +485,7 @@ def _decode_int_encoded_ipv4(host: str) -> ipaddress.IPv4Address | None:
     """
     try:
         return ipaddress.IPv4Address(socket.inet_aton(host))
-    except (OSError, ipaddress.AddressValueError):
+    except (OSError, ValueError, UnicodeError):  # (1.2.1) a NUL or lone surrogate raised
         return None
 
 
@@ -368,6 +517,134 @@ def _is_ipv6_site_local(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     return isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local
 
 
+#: NAT64's well-known prefix (RFC 6052): its low 32 bits are the IPv4 address it reaches.
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+#: The shared address space (RFC 6598, carrier-grade NAT); ``network`` keeps its own copy,
+#: since it imports this module.
+_SHARED_ADDRESS_SPACE = ipaddress.IPv4Network("100.64.0.0/10")
+
+
+def _check_answers(value: str, resolved: object) -> list[str]:
+    """The resolver's answers for the host of ``value``, each read by :func:`_resolved_answer_reason`;
+    raises ``SafeURLValidationError`` for an internal or unreadable one, and (1.2.1) for no
+    answer or an answer that is not a list: nothing would have been checked."""
+    answers = list(resolved) if isinstance(resolved, list | tuple) else None
+    if not answers:
+        raise SafeURLValidationError(
+            "URL host resolved to no address for the DNS-rebinding check",
+            url=value,
+            reason="dns_rebinding",
+        )
+    for addr in answers:
+        blocked = _resolved_answer_reason(addr)
+        if blocked is not None:
+            raise SafeURLValidationError(
+                # (1.3.8) the resolver's address, not the host: the model wrote the host
+                f"URL host resolves to internal IP{_shown_answer(addr)} ({blocked}); "
+                "blocked after resolution (DNS rebinding)",
+                url=value,
+                reason="dns_rebinding",
+            )
+    return answers
+
+
+def _shown_answer(addr: object) -> str:
+    """A resolver answer for a refusal's message (1.3.8): `` <address>`` as the resolver
+    wrote it when it reads as an IP address, its zone left out, else empty. The resolver
+    is the host's, so its address carries nothing the model wrote."""
+    if not isinstance(addr, str) or "\x00" in addr:
+        return ""
+    address = addr.strip().strip("[]").partition("%")[0]
+    try:
+        ipaddress.ip_address(address)
+    except ValueError:
+        return ""
+    return f" {address}"
+
+
+#: (1.3.8) Schemes a ``SafeURL`` refusal names. Any text before a ``:`` reads as a scheme
+#: (``sk-live-abc:x``), so a scheme outside this list is left out of the message.
+_NAMED_SCHEMES = frozenset(
+    {
+        "about",
+        "blob",
+        "data",
+        "dict",
+        "file",
+        "ftp",
+        "ftps",
+        "git",
+        "gopher",
+        "gophers",
+        "http",
+        "https",
+        "imap",
+        "imaps",
+        "jar",
+        "javascript",
+        "ldap",
+        "ldaps",
+        "mailto",
+        "mqtt",
+        "netdoc",
+        "pop3",
+        "pop3s",
+        "rtsp",
+        "scp",
+        "sftp",
+        "smb",
+        "smbs",
+        "smtp",
+        "smtps",
+        "ssh",
+        "telnet",
+        "tftp",
+        "vbscript",
+        "view-source",
+        "ws",
+        "wss",
+    }
+)
+
+
+def _answer_address(addr: object) -> str | None:
+    """A resolver answer as the canonical address text a client connects to, its IPv6
+    zone dropped, or None for an answer that is not one (1.2.1): not a string, a NUL,
+    ``010.0.0.1``, ``127.1``, trailing text (``8.8.8.8 127.0.0.1``, which ``inet_aton``
+    reads as 8.8.8.8) or an IPv4 address with a zone. Shared by the deny checks that read
+    a resolver's answers (``network._check_resolved``, the CIMD guard)."""
+    if not isinstance(addr, str) or "\x00" in addr:
+        return None
+    address, zone, _ = addr.strip().strip("[]").partition("%")
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    if zone and parsed.version == 4:
+        return None  # an IPv4 address has no zone
+    return str(parsed)
+
+
+def _resolved_answer_reason(addr: object) -> str | None:
+    """:func:`_resolved_ip_is_internal` for one resolver answer, and (1.2.1) a reason for an
+    answer it cannot read as a canonical address (not a string, ``0177.0.0.1``, ``127.1``):
+    a custom resolver's odd answer is refused, never passed unread."""
+    if not isinstance(addr, str) or "\x00" in addr:
+        return "unreadable answer"
+    text = addr.strip().strip("[]")
+    address, zone, _ = text.partition("%")
+    blocked = _resolved_ip_is_internal(address)  # the zone stripped: `127.0.0.1%lo0`
+    if blocked is not None:
+        return blocked
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return "unreadable answer"
+    if zone and parsed.version == 4:
+        return "unreadable answer"  # an IPv4 address has no zone
+    return None
+
+
 def _resolved_ip_is_internal(addr: str) -> str | None:
     """Return a reason string if ``addr`` is an internal IP, else ``None``.
 
@@ -376,7 +653,7 @@ def _resolved_ip_is_internal(addr: str) -> str | None:
     ULA (fc00::/7 — flagged by ``ipaddress.is_private``), and the cloud-metadata IP set
     (incl. its IPv6-transition encodings via :func:`metadata_ip_candidates`).
     """
-    if _CANONICAL_METADATA_IPS.intersection(metadata_ip_candidates(addr)):
+    if _CANONICAL_METADATA_IPS.intersection(_transition_candidates(addr)):
         return "cloud metadata"
     try:
         ip = ipaddress.ip_address(addr.strip().strip("[]"))
@@ -392,6 +669,20 @@ def _resolved_ip_is_internal(addr: str) -> str | None:
         return "private"
     if ip.is_unspecified:
         return "unspecified"
+    if ip.is_multicast or (isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE):
+        return "private"  # (1.2.1) as network._is_private_ip and SSRFEgressGuard count them
+    # (1.2.1) the IPv4 address an IPv6-transition form carries: a DNS64 answer
+    # (64:ff9b::7f00:1) reaches 127.0.0.1 through the gateway
+    for embedded in _transition_candidates(str(ip)):
+        if isinstance(embedded, ipaddress.IPv4Address) and embedded != ip:
+            if embedded.is_loopback:
+                return "loopback"
+            if embedded.is_link_local:
+                return "link-local"
+            if embedded.is_private or embedded.is_multicast or embedded in _SHARED_ADDRESS_SPACE:
+                return "private"
+            if embedded.is_unspecified:
+                return "unspecified"
     return None
 
 
@@ -450,6 +741,113 @@ def metadata_ip_candidates(
     return candidates
 
 
+#: Host names that are this machine whatever the resolver says (``SafeURL``).
+_LOCALHOST_ALIASES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104
+
+
+def _names_host(
+    hostname: str,
+    spellings: frozenset[str],
+    addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address],
+    blocked: str,
+) -> bool:
+    """Whether the URL's host is ``blocked`` or under it: as written, as before 1.2.0; in
+    any spelling against ``blocked`` read with the same folding (an entry written
+    ``Internal.Corp.Example.`` still matches); or, for an entry that is an address, at any
+    address the host stands for (``1572395042`` is ``93.184.216.34``)."""
+    if hostname == blocked or hostname.endswith("." + blocked):
+        return True
+    names = host_spellings(blocked)
+    if any(
+        spelling == name or spelling.endswith("." + name)
+        for name in names
+        for spelling in spellings
+    ):
+        return True
+    return not unreadable_spellings(names) and bool(addresses & _ip_candidates(names))
+
+
+#: RFC 6052's layouts of an IPv4 address in an IPv6 prefix of each length: the bit ranges
+#: (from the top) its four octets sit in, the "u" octet (bits 64-71) skipped.
+_RFC6052_LAYOUTS = (
+    ((32, 64),),
+    ((40, 64), (72, 80)),
+    ((48, 64), (72, 88)),
+    ((56, 64), (72, 96)),
+    ((72, 104),),
+    ((96, 128),),
+)
+#: NAT64's local-use prefix (RFC 8215), which a network may use at any of those lengths.
+_NAT64_LOCAL_USE = ipaddress.IPv6Network("64:ff9b:1::/48")
+#: SIIT's IPv4-translated addresses (RFC 7915 / 2765): ``::ffff:0:a.b.c.d``.
+_SIIT_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
+
+
+def _embedded_ipv4(value: int, layout: tuple[tuple[int, int], ...]) -> ipaddress.IPv4Address:
+    """The IPv4 address the bit ranges ``layout`` give of a 128-bit ``value``."""
+    address = 0
+    for start, end in layout:
+        width = end - start
+        address = (address << width) | ((value >> (128 - end)) & ((1 << width) - 1))
+    return ipaddress.IPv4Address(address)
+
+
+def _transition_candidates(host: str) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """:func:`metadata_ip_candidates`, and (1.2.1, for deny checks only) the IPv4 address a
+    NAT64 or SIIT address carries: NAT64's well-known prefix (``64:ff9b::/96``), its
+    local-use prefix (``64:ff9b:1::/48``) in each RFC 6052 layout, and SIIT's
+    ``::ffff:0:a.b.c.d``. Never used to widen an allowlist: ``metadata_ip_candidates``
+    itself, which the airgap's ``allowed_private_ips`` expands, reads none of them."""
+    candidates = metadata_ip_candidates(host)
+    for candidate in list(candidates):
+        if not isinstance(candidate, ipaddress.IPv6Address):
+            continue
+        value = int(candidate)
+        if candidate in _NAT64_WELL_KNOWN or candidate in _SIIT_TRANSLATED:
+            candidates.add(ipaddress.IPv4Address(value & 0xFFFFFFFF))
+        elif candidate in _NAT64_LOCAL_USE:
+            candidates |= {_embedded_ipv4(value, layout) for layout in _RFC6052_LAYOUTS[2:]}
+    return candidates
+
+
+def _ip_candidates(
+    spellings: frozenset[str],
+) -> set[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    """Every address any spelling of a host stands for: :func:`metadata_ip_candidates`
+    (``inet_aton``'s readings among them), the WHATWG IPv4 parser's (``0x`` is 0.0.0.0) and,
+    since 1.2.1, the all-decimal reading of a part with a leading zero (``010.0.0.1`` is
+    10.0.0.1 to Java's ``InetAddress``, JDK 21 included). For deny checks only; call it on spellings
+    :func:`~._url_host.unreadable_spellings` passed."""
+    candidates: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+    for spelling in spellings:
+        candidates |= _transition_candidates(spelling)
+        for address in (whatwg_ipv4(spelling), decimal_ipv4(spelling)):
+            if address is not None:
+                candidates.add(ipaddress.IPv4Address(address))
+    # A zone id (``fd00:ec2::254%eth0``) takes part in ``IPv6Address`` equality, so a scoped
+    # metadata address never met the canonical one; a client connects to it all the same.
+    for candidate in list(candidates):
+        if isinstance(candidate, ipaddress.IPv6Address) and candidate.scope_id:
+            unscoped = ipaddress.IPv6Address(int(candidate))
+            candidates.add(unscoped)
+            candidates |= _transition_candidates(str(unscoped))
+    return candidates
+
+
+def _is_internal_literal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """``SafeURL``'s private test for an address the host names literally. Since 1.2.1 it
+    also counts the shared address space ``100.64.0.0/10`` and multicast, as
+    ``network._is_private_ip`` and ``SSRFEgressGuard`` have since 0.10.36."""
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or _is_ipv6_site_local(ip)
+        or (isinstance(ip, ipaddress.IPv4Address) and ip in _SHARED_ADDRESS_SPACE)
+    )
+
+
 class SafePathValidationError(ValueError):
     """Raised when a path fails safety validation."""
 
@@ -468,6 +866,49 @@ class SafeURLValidationError(ValueError):
         super().__init__(message)
 
 
+def _collapsed(path: str) -> str:
+    """``path`` with one ``/`` for each run of separators and no ``.`` component, as a file
+    system opens it: ``.claude//settings.json``, ``.claude/./settings.json`` and
+    ``.claude/settings.json/`` all open ``.claude/settings.json``. ``..`` stays (SafePath
+    refuses it first)."""
+    text = path.replace("\\", "/")
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    return ("/" if text.startswith("/") else "") + "/".join(parts) or "."
+
+
+def _opened_forms(path: str, patterns: tuple[str, ...]) -> tuple[list[str], bool]:
+    """The spellings a deny pattern is matched against (1.3.5): ``path`` as written, with
+    trailing dots and spaces dropped, as :func:`_collapsed` reads it and then as Windows
+    opens it (:func:`~agent_airlock.filesystem._windows_form`: ``.mcp.json::$DATA`` is
+    ``.mcp.json``), and with each 8.3 short name read as each name of ``patterns`` it may
+    stand for (:func:`~agent_airlock.filesystem.short_name_forms`). The flag is False when
+    the path holds more short-name spellings than are read: the others are still given.
+    Since 1.3.7 each of these is also made of the path as the bytes it stands for, and
+    without the ``/private`` macOS resolves ``/etc`` into
+    (:func:`~agent_airlock.filesystem._written_forms`)."""
+    forms: list[str] = []
+    complete = True
+    for written in _written_forms(path):
+        found, read_all = _forms_of(written, patterns)
+        complete = complete and read_all
+        forms += found
+        collapsed = _collapsed(written)
+        if collapsed != written:
+            forms += _unaliased(collapsed)  # ``//private/./etc/passwd``
+    return list(dict.fromkeys(forms)), complete
+
+
+def _forms_of(written: str, patterns: tuple[str, ...]) -> tuple[list[str], bool]:
+    """The 1.3.5 spellings of one written form (:func:`_opened_forms`): as written, with
+    trailing dots and spaces dropped, collapsed, as Windows opens it, and each 8.3 short
+    name read as a name of ``patterns``; the flag as :func:`_opened_forms` gives it."""
+    collapsed = _collapsed(written)
+    opened = _windows_form(collapsed)
+    shorts = short_name_forms(opened, patterns)
+    found = (written, _fold_trailing_dots(written), collapsed, opened, *(shorts or ()))
+    return list(dict.fromkeys(found)), shorts is not None
+
+
 class SafePathValidator:
     """Validates paths are safe (no traversal, no secrets).
 
@@ -475,8 +916,12 @@ class SafePathValidator:
     - Contain parent traversal (..)
     - Access the home directory (~)
     - Match deny patterns (secrets, configs, OS persistence, agent config, etc.), as
-      written or with each component's trailing dots and spaces dropped, as Windows opens
-      it (``.ssh./id_rsa``, ``.mcp.json.``, ``.env `` with a trailing space)
+      written or as the file system opens it: each component's trailing dots and spaces
+      dropped, as Windows opens it (``.ssh./id_rsa``, ``.mcp.json.``, ``.env `` with a
+      trailing space), and since 1.3.5 a run of separators read as one, a ``.``
+      component and a trailing separator dropped, a stream suffix dropped
+      (``.mcp.json::$DATA``) and an 8.3 short name read as each listed name it may stand
+      for (``.claude/SETTIN~1.JSO``)
     - Are absolute paths (when not allowed)
     - Escape the root directory (when specified)
 
@@ -507,7 +952,10 @@ class SafePathValidator:
         Args:
             root_dir: If specified, paths must resolve within this directory.
             deny_patterns: Patterns to deny. Defaults to DEFAULT_PATH_DENY_PATTERNS.
-                          Set to [] to disable default patterns.
+                          Set to [] to disable default patterns. A pattern with a
+                          dot-led component (``*.pem``, ``.env``) is matched
+                          whatever the case; one without (``id_rsa``, ``secrets``)
+                          only as written, so list each spelling it should refuse.
             allow_absolute: Whether to allow absolute paths.
             extra_deny_patterns: Additional patterns to deny (appended to defaults).
         """
@@ -518,6 +966,8 @@ class SafePathValidator:
         if extra_deny_patterns:
             self.deny_patterns.extend(extra_deny_patterns)
         self.allow_absolute = allow_absolute
+        # (1.3.7) the anchored patterns the working directory does not meet, by directory
+        self._anchored_cache: tuple[tuple[str, tuple[str, ...]], list[str]] | None = None
 
     def __call__(self, value: str | Path) -> Path:
         """Validate and return safe path.
@@ -539,7 +989,7 @@ class SafePathValidator:
         # Check for parent traversal in the string (before resolution)
         if ".." in path_str:
             raise SafePathValidationError(
-                f"Path contains parent traversal: {path_str}",
+                f"Path contains parent traversal: {_escaped(path_str)}",
                 path=path_str,
                 pattern="..",
             )
@@ -547,7 +997,7 @@ class SafePathValidator:
         # Check for home directory
         if path_str.startswith("~"):
             raise SafePathValidationError(
-                f"Home directory access not allowed: {path_str}",
+                f"Home directory access not allowed: {_escaped(path_str)}",
                 path=path_str,
                 pattern="~",
             )
@@ -555,85 +1005,355 @@ class SafePathValidator:
         # Check absolute path
         if not self.allow_absolute and path.is_absolute():
             raise SafePathValidationError(
-                f"Absolute paths not allowed: {path_str}",
+                f"Absolute paths not allowed: {_escaped(path_str)}",
                 path=path_str,
             )
 
-        # Check against deny patterns, as written and as Windows opens it (trailing dots and
-        # spaces dropped from each component: ".ssh./id_rsa" is ".ssh/id_rsa" there). The
-        # refusal names the path as written.
-        folded = _fold_trailing_dots(path_str)
-        for pattern in self.deny_patterns:
-            if self._matches_pattern(path_str, pattern) or (
-                folded != path_str and self._matches_pattern(folded, pattern)
-            ):
+        # Check against deny patterns, as written and as the file system opens it
+        # (_opened_forms). A match 1.3.5 made keeps its message, the path escaped so no
+        # lone surrogate reaches it (pydantic raised UnicodeEncodeError on one); a match
+        # only a 1.3.7 reading makes names neither the path nor the pattern.
+        forms, complete = _opened_forms(path_str, tuple(self.deny_patterns))
+        pattern = self._denied(forms, self.deny_patterns)
+        if pattern is not None:
+            before = self._denied_as_before(path_str)
+            if before is not None:
                 raise SafePathValidationError(
-                    f"Path matches denied pattern '{pattern}': {path_str}",
+                    f"Path matches denied pattern '{before}': {_escaped(path_str)}",
                     path=path_str,
-                    pattern=pattern,
+                    pattern=before,
                 )
+            raise SafePathValidationError(
+                "Path names a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+        if self.deny_patterns and _by_inode(forms):
+            raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if self.deny_patterns and _by_descriptor(forms):  # (1.3.8)
+            raise SafePathValidationError(_BY_DESCRIPTOR, path=path_str, pattern=DESCRIPTOR_FILE)
+        if not complete and self.deny_patterns:  # nothing to meet with no pattern
+            raise SafePathValidationError(
+                f"Path holds more {SHORT_NAME_LIMIT} than are checked: {_escaped(path_str)}",
+                path=path_str,
+                pattern=SHORT_NAME_LIMIT,
+            )
+
+        # 1.3.7: a NUL, or a lone surrogate that stands for no byte, is in no file name.
+        # Until then the unrooted validator admitted both, and the rooted one raised
+        # ValueError or UnicodeEncodeError out of the pydantic validator. One that stands
+        # for a byte (a name that is not UTF-8) was read above as those bytes. The message
+        # leaves the value out.
+        if "\x00" in path_str or _NOT_A_BYTE.search(path_str) is not None:
+            raise SafePathValidationError(
+                "Path holds a NUL character or a lone surrogate that stands for no byte, "
+                "which no file name holds",
+                path=path_str,
+            )
 
         # Check within root if specified
         if self.root_dir is not None:
-            try:
-                if path.is_absolute():
-                    resolved = path.resolve()
-                else:
-                    resolved = (self.root_dir / path).resolve()
-
-                # Use os.path.commonpath for CVE-resistant traversal check
-                import os
-
-                try:
-                    common = os.path.commonpath([str(resolved), str(self.root_dir)])
-                    if common != str(self.root_dir):
-                        raise SafePathValidationError(
-                            f"Path escapes root directory {self.root_dir}: {path_str}",
-                            path=path_str,
-                        )
-                except ValueError:
-                    # Different drives on Windows
-                    raise SafePathValidationError(
-                        f"Path escapes root directory {self.root_dir}: {path_str}",
-                        path=path_str,
-                    ) from None
-            except OSError as e:
+            # 1.3.7: resolution walks every component, and its cost grows faster than the
+            # path, so a path past SAFE_PATH_MAX_COMPONENTS is refused before it runs
+            if len(path.parts) > SAFE_PATH_MAX_COMPONENTS:
                 raise SafePathValidationError(
-                    f"Path resolution failed: {e}",
+                    f"Path has more than {SAFE_PATH_MAX_COMPONENTS} components",
                     path=path_str,
-                ) from e
+                )
+            resolved = self._resolved(path, path_str, self.root_dir)
+            self._refuse_resolved(resolved, path_str, self.root_dir)
             return resolved
 
+        self._refuse_unrooted(path, path_str)
         return path
+
+    def _refuse_unrooted(self, path: Path, path_str: str) -> None:
+        """Meet the deny patterns with the path an unrooted ``path`` resolves to (1.3.7):
+        ``cfg/id_rsa``, with ``cfg`` a symlink to ``.ssh``, opens ``.ssh/id_rsa``, and on
+        macOS ``/etc/passwd`` resolves to ``/private/etc/passwd``. A relative path is read
+        as a rooted one is, the working directory its root; one that resolves outside it,
+        and an absolute one, by the whole resolved path. An absolute path whose resolution
+        follows no link (``.`` and repeated separators dropped) is not read again: its
+        written forms were. A relative one is (1.3.8): ``.ssh/id_rsa`` meets ``**/.ssh/**``
+        only through the directories the working directory adds. The path is returned as
+        given."""
+        if not self.deny_patterns:
+            return
+        if len(path.parts) > SAFE_PATH_MAX_COMPONENTS:
+            raise SafePathValidationError(
+                f"Path has more than {SAFE_PATH_MAX_COMPONENTS} components",
+                path=path_str,
+            )
+        try:
+            # (1.3.8) resolved strictly: realpath passed a loop, a link past PATH_MAX and an
+            # unreadable link as text (filesystem._resolve_strictly)
+            followed: list[str] = []  # the links the walk read, for the descriptor check
+            resolved = Path(_resolve_strictly(str(path), followed))
+            cwd = None if path.is_absolute() else Path(_resolve_strictly(os.getcwd()))
+            lexical = os.path.normpath(path_str if cwd is None else os.path.join(cwd, path_str))
+        except _Unresolvable as e:
+            raise SafePathValidationError(_UNRESOLVED[e.kind], path=path_str) from e
+        except (OSError, RuntimeError, ValueError) as e:
+            raise SafePathValidationError(
+                "Path resolution failed: the path or the working directory cannot be read",
+                path=path_str,
+            ) from e
+        if _resolution_incomplete(path_str, str(resolved), lexical):
+            raise SafePathValidationError(_TOO_LONG_TO_RESOLVE, path=path_str)
+        # (1.3.8) a symlink loop ``realpath`` left unresolved: what it names was never read
+        if _runs_into_a_loop(str(resolved)):
+            raise SafePathValidationError(_LOOP_OR_UNHOLDABLE, path=path_str)
+        if _by_inode((str(resolved), lexical)):
+            raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if _by_descriptor((str(resolved), lexical, *followed)):  # (1.3.8)
+            raise SafePathValidationError(_BY_DESCRIPTOR, path=path_str, pattern=DESCRIPTOR_FILE)
+        if cwd is not None:
+            self._refuse_anchored(lexical, path_str, cwd)
+        if cwd is None and str(resolved) == lexical:
+            return
+        if cwd is not None and resolved.is_relative_to(cwd):
+            self._refuse_resolved(resolved, path_str, cwd)
+            return
+        forms, complete = _opened_forms(str(resolved), tuple(self.deny_patterns))
+        pattern = self._denied(forms, self.deny_patterns)
+        if pattern is not None:
+            raise SafePathValidationError(
+                "Path resolves to a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+        if not complete:
+            raise SafePathValidationError(
+                f"Path resolves to more {SHORT_NAME_LIMIT} than are checked",
+                path=path_str,
+                pattern=SHORT_NAME_LIMIT,
+            )
+
+    def _refuse_anchored(self, lexical: str, path_str: str, cwd: Path) -> None:
+        """Meet the anchored patterns (those starting with ``/``) with the working
+        directory joined to a relative path (1.3.7), before :meth:`_refuse_unrooted` returns
+        for a path no link changes: with the working directory ``/etc``, ``passwd`` opens
+        ``/etc/passwd``. Only the patterns the working directory itself does not meet, as a
+        rooted path reads its root, so a working directory in a denied place admits its
+        own files."""
+        anchored = self._anchored_for(cwd)
+        if not anchored:
+            return
+        pattern = self._denied(_opened_forms(lexical, tuple(anchored))[0], anchored)
+        if pattern is not None:
+            raise SafePathValidationError(
+                "Path resolves to a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+
+    def _anchored_for(self, cwd: Path) -> list[str]:
+        """The anchored patterns ``cwd`` does not meet, worked out once per working
+        directory and pattern list."""
+        key = (str(cwd), tuple(self.deny_patterns))
+        # getattr: a validator restored from an older pickle has no cache yet
+        cached: tuple[tuple[str, tuple[str, ...]], list[str]] | None = getattr(
+            self, "_anchored_cache", None
+        )
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        cwd_forms = _opened_forms(str(cwd), ())[0]
+        anchored = [
+            pattern
+            for pattern in self.deny_patterns
+            if pattern.startswith(("/", "\\")) and self._denied(cwd_forms, [pattern]) is None
+        ]
+        self._anchored_cache = (key, anchored)
+        return anchored
+
+    def _resolved(self, path: Path, path_str: str, root_dir: Path) -> Path:
+        """``path`` resolved under ``root_dir``, refused when it leaves it. A symlink loop
+        (``RuntimeError``) or text the file system cannot take (``ValueError``) is refused
+        too since 1.3.7, in words that leave the value out; until then each escaped the
+        validator as a raw exception."""
+        try:
+            # (1.3.8) resolved strictly (filesystem._resolve_strictly), and refused in fixed
+            # words: the operating system's error text named the path
+            followed: list[str] = []  # the links the walk read, for the descriptor check
+            written = str(path if path.is_absolute() else root_dir / path)
+            resolved = Path(_resolve_strictly(written, followed))
+        except _Unresolvable as e:
+            raise SafePathValidationError(_UNRESOLVED[e.kind], path=path_str) from e
+        except (OSError, RuntimeError, ValueError) as e:
+            raise SafePathValidationError(_LOOP_OR_UNHOLDABLE, path=path_str) from e
+        # (1.3.8) from Python 3.13 ``resolve`` leaves a symlink loop unresolved rather than
+        # raising, so the same path was refused on 3.12 and admitted on 3.13
+        if _runs_into_a_loop(str(resolved)):
+            raise SafePathValidationError(_LOOP_OR_UNHOLDABLE, path=path_str)
+
+        # Use os.path.commonpath for CVE-resistant traversal check
+        try:
+            common = os.path.commonpath([str(resolved), str(root_dir)])
+        except ValueError:
+            common = None  # Different drives on Windows
+        if common != str(root_dir):
+            raise SafePathValidationError(
+                # (1.3.8) without the root or the path: the root is the host's to know
+                "Path escapes the root directory",
+                path=path_str,
+            )
+        # (1.3.7) past PATH_MAX realpath leaves the rest unresolved, a symlink there unread
+        lexical = os.path.normpath(path if path.is_absolute() else root_dir / path)
+        if _resolution_incomplete(path_str, str(resolved), lexical):
+            raise SafePathValidationError(_TOO_LONG_TO_RESOLVE, path=path_str)
+        if self.deny_patterns and _by_inode((str(resolved), lexical)):
+            raise SafePathValidationError(_BY_INODE, path=path_str, pattern=VOLUME_BY_INODE)
+        if self.deny_patterns and _by_descriptor((str(resolved), lexical, *followed)):  # (1.3.8)
+            raise SafePathValidationError(_BY_DESCRIPTOR, path=path_str, pattern=DESCRIPTOR_FILE)
+        return resolved
+
+    def _refuse_resolved(self, resolved: Path, path_str: str, root_dir: Path) -> None:
+        """Meet the deny patterns with the path ``resolved`` names (1.3.7): ``cfg/id_rsa``,
+        with ``cfg`` a symlink to ``.ssh``, opens ``.ssh/id_rsa``. The part below
+        ``root_dir`` is read as the written path is; the whole resolved path only by the
+        patterns ``root_dir`` itself does not meet, so a root that sits in a denied
+        directory still admits its own files. The refusal names the path as written."""
+        patterns = self.deny_patterns
+        if not patterns:
+            return
+        inside = str(resolved.relative_to(root_dir))
+        forms, complete = _opened_forms(inside, tuple(patterns))
+        pattern = self._denied(forms, patterns)
+        if pattern is None:
+            # each read in its forms, so ``/private/etc/passwd`` meets ``/etc/passwd``
+            root_forms = _opened_forms(str(root_dir), ())[0]
+            whole = [p for p in patterns if self._denied(root_forms, [p]) is None]
+            pattern = self._denied(_opened_forms(str(resolved), tuple(whole))[0], whole)
+        # The refusal names neither the path nor the pattern (1.3.7): the resolved path
+        # tells the model where a symlink leads.
+        if pattern is not None:
+            raise SafePathValidationError(
+                "Path resolves to a location a deny pattern covers",
+                path=path_str,
+                pattern=pattern,
+            )
+        if not complete:
+            raise SafePathValidationError(
+                f"Path resolves to more {SHORT_NAME_LIMIT} than are checked",
+                path=path_str,
+                pattern=SHORT_NAME_LIMIT,
+            )
+
+    def _denied(self, forms: list[str], patterns: list[str]) -> str | None:
+        """The first of ``patterns`` a form meets: as before 1.3.7 first
+        (:meth:`_matches_pattern`), then, for a pattern :func:`_reads_folded` names, each
+        form case-folded. The first reading is unchanged, so the second only adds refusals.
+        Each form's separators and file name are worked out once, not once per pattern, and
+        the second reading skips a form and pattern that folding leaves as the first read
+        them. A folded form holding a dotless ``ı`` is also read as NTFS compares names
+        (:func:`~agent_airlock.filesystem._upcase_fold`, 1.3.7): ``.gıt`` opens ``.git``."""
+        readings = [_form_reading(form) for form in forms]
+        folded_texts = [form.casefold() for form in forms]
+        folded = [_form_reading(text) for text in folded_texts]
+        upcased = [
+            _form_reading(text.replace("\u0131", "i")) for text in folded_texts if "\u0131" in text
+        ]
+        for pattern in patterns:
+            if pattern in _CASELESS_PATTERNS:
+                if any(_met(reading, pattern.casefold()) for reading in folded):
+                    return pattern
+                if upcased and any(_met(r, _upcase_fold(pattern)) for r in upcased):
+                    return pattern
+            elif any(_met(reading, pattern) for reading in readings):
+                return pattern
+        changed = [fold for fold, reading in zip(folded, readings, strict=True) if fold != reading]
+        for pattern in patterns:
+            if not _reads_folded(pattern):
+                continue
+            target = pattern.casefold()
+            if any(_met(reading, target) for reading in (folded if target != pattern else changed)):
+                return pattern
+            if upcased and any(_met(r, _upcase_fold(pattern)) for r in upcased):
+                return pattern
+        return None
+
+    def _denied_as_before(self, path_str: str) -> str | None:
+        """The first pattern 1.3.5 refused ``path_str`` by: its spellings as written
+        (:func:`_forms_of`), each pattern met as :meth:`_matches_pattern` meets it. Read
+        only once a pattern is met, to choose the refusal's words."""
+        forms = _forms_of(path_str, tuple(self.deny_patterns))[0]
+        return next(
+            (p for p in self.deny_patterns if any(self._matches_pattern(f, p) for f in forms)),
+            None,
+        )
 
     def _matches_pattern(self, path: str, pattern: str) -> bool:
         """Check if path matches a deny pattern."""
-        # Normalize path separators
-        path_normalized = path.replace("\\", "/")
-        pattern_normalized = pattern.replace("\\", "/")
         if pattern in _CASELESS_PATTERNS:
             # macOS and Windows open ~/library/launchagents as ~/Library/LaunchAgents
-            path_normalized = path_normalized.casefold()
-            pattern_normalized = pattern_normalized.casefold()
+            return _meets(path.casefold(), pattern.casefold())
+        return _meets(path, pattern)
 
-        # Check exact match
-        if path_normalized == pattern_normalized:
-            return True
 
-        # Check if path ends with the pattern
-        if path_normalized.endswith("/" + pattern_normalized):
-            return True
+#: (1.3.7) The refusal of a path past :func:`~agent_airlock.filesystem._resolution_limit`,
+#: which ``realpath`` leaves unresolved, so a symlink in it would go unread.
+_TOO_LONG_TO_RESOLVE = "Path resolution failed: the path is too long to resolve"
+#: (1.3.8) The refusal of a path that runs into a symlink loop or names what no file system
+#: holds: the same words whether ``resolve`` raised (3.11, 3.12) or not (3.13 on).
+_LOOP_OR_UNHOLDABLE = "Path resolution failed: a symlink loop or a name the file system cannot hold"
+#: (1.3.8) The refusal for each ``filesystem._Unresolvable`` kind.
+_UNRESOLVED = {
+    "loop": _LOOP_OR_UNHOLDABLE,
+    "too_long": _TOO_LONG_TO_RESOLVE,
+    "unreadable": "Path resolution failed: a component of the path cannot be read",
+}
+#: (1.3.7) The refusal of a path under ``/.vol`` (:data:`VOLUME_BY_INODE`).
+_BY_INODE = "Path names a file by its volume and inode, which no deny pattern can read"
+#: (1.3.8) The refusal of a path that opens a descriptor (:data:`DESCRIPTOR_FILE`).
+_BY_DESCRIPTOR = "Path names a file by a descriptor, which no deny pattern can read"
 
-        # Check filename match
-        filename = Path(path_normalized).name
-        if fnmatch.fnmatch(filename, pattern_normalized):
-            return True
+#: (1.3.7) The most components a rooted :class:`SafePathValidator` resolves: resolution
+#: reads each one, at a cost that grows with the path before it, so the work grew faster
+#: than the path. A real path is far shorter (Linux's ``PATH_MAX`` is 4096 bytes).
+SAFE_PATH_MAX_COMPONENTS = 256
 
-        # Check full path match with glob
-        if fnmatch.fnmatch(path_normalized, pattern_normalized):
-            return True
 
+def _reads_folded(pattern: str) -> bool:
+    """Whether :class:`SafePathValidator` also reads ``pattern`` case-folded (1.3.7): an
+    older default in :data:`_CASELESS_OLDER_PATTERNS`, or one with a dot-led component.
+    The patterns of :data:`_CASELESS_PATTERNS` are read folded already."""
+    if pattern in _CASELESS_PATTERNS:
         return False
+    return pattern in _CASELESS_OLDER_PATTERNS or _reads_whatever_the_case(pattern)
+
+
+def _meets(path: str, pattern: str) -> bool:
+    """Whether ``path`` meets the deny ``pattern``, both as given: the whole path, its
+    end after a separator, its file name, or the whole path as a glob."""
+    return _met(_form_reading(path), pattern)
+
+
+def _form_reading(path: str) -> tuple[str, str]:
+    """``path`` with its separators normalized, and its file name: what :func:`_met`
+    reads of it."""
+    path_normalized = path.replace("\\", "/")
+    return path_normalized, Path(path_normalized).name
+
+
+def _met(reading: tuple[str, str], pattern: str) -> bool:
+    """:func:`_meets` on a path :func:`_form_reading` read."""
+    path_normalized, filename = reading
+    pattern_normalized = pattern.replace("\\", "/")
+
+    # Check exact match
+    if path_normalized == pattern_normalized:
+        return True
+
+    # Check if path ends with the pattern
+    if path_normalized.endswith("/" + pattern_normalized):
+        return True
+
+    # Check filename match
+    if fnmatch.fnmatch(filename, pattern_normalized):
+        return True
+
+    # Check full path match with glob
+    return fnmatch.fnmatch(path_normalized, pattern_normalized)
 
 
 class SafeURLValidator:
@@ -648,6 +1368,8 @@ class SafeURLValidator:
     - Carry a character RFC 3986 requires to be percent-encoded (a control character,
       a space, a double quote, ``<``, ``>``, a backslash, ``^``, a backtick, ``{``,
       ``|`` or ``}``), or the shell command substitution ``$(`` (v0.10.22)
+    - Have an authority parsers read differently: an IPv6 address without brackets, text
+      beside the brackets of one, or a port that is not a number (1.3.8)
 
     Examples:
         # Basic validation
@@ -718,16 +1440,64 @@ class SafeURLValidator:
         try:
             parsed = urlparse(value)
         except Exception as e:
+            # From Python 3.13 urlsplit raises on text beside an IPv6 address's brackets,
+            # which 3.12 parses and the authority check that follows refuses: one reason
+            # for the same input on every Python
+            if (authority_problem(value) or authority_characters_problem(value)) is not None:
+                raise SafeURLValidationError(
+                    "URL authority is read differently by different parsers; use a well-formed URL",
+                    url=value,
+                    reason="malformed_authority",
+                ) from e
+            # (1.3.8) never the parser's text: it can quote the URL (NFKC), and through
+            # the ``SafeURL`` type it reached the model
             raise SafeURLValidationError(
-                f"Invalid URL: {e}",
+                "URL cannot be parsed",
                 url=value,
                 reason="parse_error",
             ) from e
 
+        # (1.3.8) a host parsers read differently or not at all, before any other check of
+        # the URL's text (its scheme too: Python 3.13's urlsplit raises on some of these,
+        # and the reason should not depend on the Python), so it is refused as unreadable
+        # (``malformed_authority``, which shadow mode never waives) rather than as a scheme,
+        # a character to encode or a missing host:
+        # a web scheme without exactly `//` (`http:169.254.169.254/` is that address to a
+        # WHATWG client and has no host here), an IPv6 address without brackets
+        # (`https://fd00:ec2::254:443/` is host `fd00` to urlsplit and the address to
+        # urllib), text beside the brackets (`https://[2606:4700::]0/`), a port that is not a
+        # number, or a backslash, whitespace or control character in the authority
+        problem = authority_problem(value) or authority_characters_problem(value)
+        if problem is not None:
+            raise SafeURLValidationError(
+                f"URL authority is read differently by different parsers ({problem}); use "
+                "a well-formed URL",
+                url=value,
+                reason="malformed_authority",
+            )
+
+        # (1.3.8) a host no client reads one way, before the scheme, the characters and the
+        # allowlist: a refusal for one of those, which shadow mode waives, stood in front of
+        # it (`ftp://ex%00ample.com/`, `https://ex%00ample.com/$(id)`)
+        hostname = parsed.hostname
+        spellings = host_spellings(hostname) if hostname else frozenset()
+        if hostname and unreadable_spellings(spellings):
+            # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no
+            # host: no client connects to one, and no deny check can read it.
+            raise SafeURLValidationError(
+                "URL host cannot be read (a control character, a lone surrogate, a code "
+                "point this Python does not know, or no name once folded)",
+                url=value,
+                reason="unreadable_host",
+            )
+
         # Check scheme
         if parsed.scheme not in self.allowed_schemes:
+            # (1.3.8) the scheme is named only when it is a known one: any text before a
+            # `:` reads as a scheme, a token included
+            named = f" '{parsed.scheme}'" if parsed.scheme in _NAMED_SCHEMES else ""
             raise SafeURLValidationError(
-                f"URL scheme '{parsed.scheme}' not allowed. Allowed: {self.allowed_schemes}",
+                f"URL scheme{named} not allowed. Allowed: {self.allowed_schemes}",
                 url=value,
                 reason="invalid_scheme",
             )
@@ -759,7 +1529,6 @@ class SafeURLValidator:
                 reason="shell_substitution",
             )
 
-        hostname = parsed.hostname
         if not hostname:
             raise SafeURLValidationError(
                 "URL must have a hostname",
@@ -770,17 +1539,25 @@ class SafeURLValidator:
         # Check host allowlist
         if self.allowed_hosts is not None and hostname not in self.allowed_hosts:
             raise SafeURLValidationError(
-                f"Host '{hostname}' not in allowed list: {self.allowed_hosts}",
+                f"URL host not in allowed list: {self.allowed_hosts}",
                 url=value,
                 reason="host_not_allowed",
             )
 
+        # Every name a client could connect to for this host (1.2.0): lower-cased, trailing
+        # dots dropped, NFKC- and case-folded with IDNA's dots and ignored characters, and
+        # percent-decoded (``spellings``, read above). The deny checks below read each; the
+        # allowlist above does not. Until 1.2.0 they read the host as written, so
+        # ``https://localhost./``, ``https://ｌｏｃａｌｈｏｓｔ/`` and
+        # ``https://metadata.google.internal./`` passed.
+        addresses = _ip_candidates(spellings)
+
         # Check blocked hosts
         if self.block_metadata_urls:
             for blocked in self.blocked_hosts:
-                if hostname == blocked or hostname.endswith("." + blocked):
+                if _names_host(hostname, spellings, addresses, blocked):
                     raise SafeURLValidationError(
-                        f"URL points to blocked host: {hostname}",
+                        "URL points to a blocked host",
                         url=value,
                         reason="metadata_url",
                     )
@@ -790,9 +1567,9 @@ class SafeURLValidator:
             # address(es) and compare against the canonical metadata IP set, so
             # a bypass like ``::ffff:169.254.169.254`` or ``0xa9fea9fe`` cannot
             # slip past the string blocklist above.
-            if _CANONICAL_METADATA_IPS.intersection(metadata_ip_candidates(hostname)):
+            if _CANONICAL_METADATA_IPS.intersection(addresses):
                 raise SafeURLValidationError(
-                    f"URL points to cloud-metadata IP via an alternate encoding: {hostname}",
+                    "URL points to a cloud-metadata IP through an alternate encoding",
                     url=value,
                     reason="metadata_url",
                 )
@@ -803,26 +1580,25 @@ class SafeURLValidator:
         # silently swallow our own raise (CVE-2026-35394 regression
         # corpus surfaced this — ``block_private_ips=True`` was a no-op
         # for 10.x / 172.16-31.x / 192.168.x addresses).
+        # Since 1.2.0 every address the host stands for is read, as ``inet_aton`` and the
+        # resolver read it (``metadata_ip_candidates``): ``2130706433``, ``127.1``,
+        # ``0x7f000001`` and ``0177.0.0.1`` are 127.0.0.1, ``10.1`` is 10.0.0.1. Until then
+        # only a canonical literal was, and those passed.
         if self.block_private_ips:
-            try:
-                ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None = ipaddress.ip_address(
-                    hostname
-                )
-            except ValueError:
-                ip = None  # Not an IP literal — fine, fall through to host checks
-            if ip is not None and (
-                ip.is_private or ip.is_loopback or ip.is_link_local or _is_ipv6_site_local(ip)
-            ):
+            if any(_is_internal_literal(ip) for ip in addresses):
                 raise SafeURLValidationError(
-                    f"URL points to private/loopback/link-local IP: {hostname}",
+                    "URL points to a private, loopback or link-local IP",
                     url=value,
                     reason="private_ip",
                 )
 
-            # Check for localhost aliases
-            if hostname in ["localhost", "127.0.0.1", "::1", "0.0.0.0"]:  # nosec B104 - checking not binding
+            # Check for localhost aliases; ``*.localhost`` is loopback too (RFC 6761).
+            if any(
+                spelling in _LOCALHOST_ALIASES or spelling.endswith(".localhost")
+                for spelling in spellings
+            ):
                 raise SafeURLValidationError(
-                    f"URL points to localhost: {hostname}",
+                    "URL points to localhost",
                     url=value,
                     reason="localhost",
                 )
@@ -852,22 +1628,15 @@ class SafeURLValidator:
             pass
         try:
             resolved = self._resolver(hostname)
-        except OSError as exc:
-            # Fail closed: an egress guard refuses an unresolvable target.
+        except (OSError, ValueError) as exc:
+            # Fail closed: an egress guard refuses an unresolvable target. ``ValueError``
+            # covers the ``idna`` codec's ``UnicodeError`` on a name it cannot encode (1.2.0).
             raise SafeURLValidationError(
-                f"Host {hostname!r} could not be resolved for DNS-rebinding check",
+                "URL host could not be resolved for the DNS-rebinding check",
                 url=value,
                 reason="dns_rebinding",
             ) from exc
-        for addr in resolved:
-            blocked = _resolved_ip_is_internal(addr)
-            if blocked is not None:
-                raise SafeURLValidationError(
-                    f"Host {hostname!r} resolves to internal IP {addr} ({blocked}) "
-                    "— blocked post-resolution (DNS rebinding)",
-                    url=value,
-                    reason="dns_rebinding",
-                )
+        _check_answers(value, resolved)
 
     def resolve_and_pin(self, value: str) -> tuple[str, list[str]]:
         """Validate ``value`` and return ``(url, pinned_ips)`` for a TOCTOU-safe connect.
@@ -887,21 +1656,15 @@ class SafeURLValidator:
             pass
         try:
             pinned = self._resolver(hostname)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             raise SafeURLValidationError(
-                f"Host {hostname!r} could not be resolved to pin",
+                "URL host could not be resolved to pin",
                 url=value,
                 reason="dns_rebinding",
             ) from exc
-        for addr in pinned:
-            blocked = _resolved_ip_is_internal(addr)
-            if blocked is not None:
-                raise SafeURLValidationError(
-                    f"Host {hostname!r} resolves to internal IP {addr} ({blocked})",
-                    url=value,
-                    reason="dns_rebinding",
-                )
-        return validated, pinned
+        # (1.2.1) the answers the caller connects to meet the rebinding check's rules: an
+        # empty or unreadable answer (`127.1`, `010.0.0.1`) is refused, never pinned
+        return validated, _check_answers(value, pinned)
 
 
 # Pre-configured validators

@@ -30,7 +30,9 @@ current position plainly, including its weak spot: there is one maintainer today
 
 A second maintainer is a goal on the roadmap, and the call for one is open in
 [discussion #635](https://github.com/sattyamjjain/agent-airlock/discussions/635). Issues
-labelled `good first issue` are a place to start. The path is:
+labelled `good first issue` are a place to start, and
+[review wanted](docs/security/review-wanted.md) names the five parsers where outside review
+helps most. The path is:
 
 1. A record of merged contributions and reviews over at least three months.
 2. Agreement from the existing maintainer.

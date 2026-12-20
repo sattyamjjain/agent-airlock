@@ -199,6 +199,7 @@ def my_tool(query: str, limit: int = 10) -> list:
 
 ## Next Steps
 
+- [Where Airlock fits](explanation/where-airlock-fits.md): what platform controls cover, and the calls they do not reach
 - [Installation Guide](getting-started/installation.md)
 - [Quick Start Tutorial](getting-started/quickstart.md)
 - [Configuration Reference](getting-started/configuration.md)

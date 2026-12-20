@@ -177,6 +177,7 @@ class TestTaintStep:
 class TestPerformance:
     """p99 < 2 ms on a 16 KB server spec."""
 
+    @pytest.mark.timing
     def test_meta_chain_under_2ms_p99(self, guard: StdioMetaGuard) -> None:
 
         # Coverage instrumentation (coverage_active()) inflates per-call

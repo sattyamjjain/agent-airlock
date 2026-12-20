@@ -390,6 +390,7 @@ class TestASecondReview:
         with pytest.raises(HookClientError):
             resolve_timeout("26")
 
+    @pytest.mark.timing
     def test_a_slow_in_process_decision_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

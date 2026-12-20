@@ -624,8 +624,18 @@ class TestWhatItDoesNotRead:
         # /tmp/other's origin is whatever its config says; a clone that set it was refused.
         assert ORIGIN.decide("git -C /tmp/other push origin --all").verdict == "allow"
 
-    def test_a_program_writing_git_config_is_judged_by_its_own_rules(self) -> None:
-        assert ORIGIN.decide("tee -a .git/config").verdict == "allow"
+    def test_a_config_at_a_path_with_no_git_name_is_judged_by_its_own_rules(self) -> None:
+        # Since 1.3.2 `tee -a .git/config` meets the redirect check (TestWritersMeetIt);
+        # a directory that `git init --separate-git-dir` or a `gitdir:` line names is not read.
+        assert ORIGIN.decide("tee -a /tmp/meta/config").verdict == "allow"
+
+
+class TestWritersMeetIt:
+    def test_a_program_writing_git_config_meets_the_redirect_check(self) -> None:
+        # 1.3.1 pinned this as allowed (judged by tee's own rules); 1.3.2 reads where a
+        # writer writes as it reads a redirection (CVE-2026-154724 class).
+        decision = ORIGIN.decide("tee -a .git/config")
+        assert decision.verdict == "deny" and decision.rule == "redirect .git/config"
 
 
 class TestThePreset:

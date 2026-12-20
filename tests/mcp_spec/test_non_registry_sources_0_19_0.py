@@ -541,6 +541,7 @@ class TestTheDependencyRule:
         _guard(opener=counting).evaluate({"command": "npm install furukotest"})
         assert asked == [f"{NPM}furukotest"]
 
+    @pytest.mark.timing
     def test_a_2000_dependency_manifest_stays_inside_the_lookup_timeout(self) -> None:
         dependencies = {f"dep-{index}": "^1.0.0" for index in range(1999)}
         dependencies["last"] = "git+https://example.test/last.git"
@@ -567,9 +568,10 @@ class TestAManifestThatCannotBeRead:
     def test_deny_keeps_the_age_refusal_and_records_the_note(self) -> None:
         decision = _guard(opener=self._offline).evaluate({"package": "furukotest@4.7.0"})
         assert decision.verdict is V.DENY_RELEASE_AGE_UNKNOWN
+        # 1.1.0: the note says why the answer could not be read.
         assert decision.notes == (
             "dependency check unavailable for furukotest@4.7.0: the registry's answer could "
-            "not be read",
+            "not be read (URLError)",
         )
 
     def test_deny_without_the_age_check_refuses_it(self) -> None:
@@ -590,7 +592,7 @@ class TestAManifestThatCannotBeRead:
         assert decision.allowed
         assert (
             "dependency check unavailable for furukotest@4.7.0: the registry's answer could "
-            "not be read"
+            "not be read (URLError)"
         ) in decision.notes
 
     def test_a_removed_version_has_no_manifest_to_read(self) -> None:

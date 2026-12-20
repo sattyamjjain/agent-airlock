@@ -55,8 +55,9 @@ make help          # every target, the claim gates included (scripts/CLAUDE.md)
 Docker integration tests are **opt-in** (default `addopts` carries `-m 'not docker'`; run
 them with `pytest -m docker`). CI is `ci.yml` (`test`, `lint`, `docs`, `bare-install`,
 `docker-sandbox`, `security`, `plugin-validate`, `version-tag-guard`, and since 0.15.0
-`integrations`, one entry per agent SDK, not required) on PRs and pushes to
-`main`, plus `publish.yml` on a published release (PyPI, release assets and, since 0.14.0,
+`integrations`, one entry per agent SDK, not required) on PRs, pushes to `main` and nightly
+(a PR runs `integrations` and the client jobs only when it changes their paths, the `changes`
+job; a newer push cancels the run it replaces), plus `publish.yml` on a published release (PyPI, release assets and, since 0.14.0,
 the signed `serve` image), and `codeql.yml` / `scorecard.yml` (0.12.1). The `main` ruleset
 is active and requires `test (3.x)`, `lint`, `docs`, `bare-install`, `security`,
 `docker-sandbox`, `typescript (node 20/22)` and CodeQL's `Analyze` jobs (`gh api repos/sattyamjjain/agent-airlock/rulesets`
@@ -91,7 +92,8 @@ and conda-forge), `deploy/dashboards/` and `deploy/sentinel/`, and `vex/` (OpenV
 2. Policy and caller identity → 2.1 a delegated run's ceiling → 2.2 the transport's
    post-quantum key exchange, as the host declares it → 2.3 loops in the run → 2.4
    source-to-sink data flow → 2.5 tool-call sequence guard → 2.6 action-time contradiction
-   gate → 2.7 unsafe-deserialization guard → 2.75 shell syntax, option-shaped values, package
+   gate → 2.7 unsafe-deserialization guard → 2.74 one URL path segment for an argument with
+   the `path_segment` role (1.3.0) → 2.75 shell syntax, option-shaped values, package
    specs and function names in string arguments → 2.76 secrets and personal data in arguments
    → 2.77 shell commands by rule → 2.78 call guards bound to the policy
    (`SecurityPolicy.guards`, `guards.py`, 0.13.0) → 2.8 per-run amplification budget

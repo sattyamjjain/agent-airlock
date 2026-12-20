@@ -73,7 +73,9 @@ frameworks" line is gated by `_ADAPTER_SHIPPED_MODULES` in
   real-SDK test joins the matrix in the same PR. Layout and the no-skip step are in
   `tests/CLAUDE.md` ("Key Dependencies").
 - The job is not a required check
-  ([why](../decisions/2026-12-06-integrations-job-not-required.md)). A red entry after an
+  ([why](../decisions/2026-12-06-integrations-job-not-required.md)). A PR runs it only when it
+  changes an adapter or the call path they run through; `main` and the nightly run always do
+  ([why](../decisions/2026-12-20-ci-runner-budget.md)). A red entry after an
   upstream release means: look at that SDK and fix the adapter. Do not skip the test and do
   not make the job required.
 - Stub tests do not count as proof. LangChain and openai-agents got real entries in 0.18.3

@@ -54,6 +54,8 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`conversation_tracking.py`](conversation_tracking.py) | Multi-agent conversation validation |
 | [`workspace_pii.py`](workspace_pii.py) | Workspace-specific PII masking |
 | [`error_hooks.py`](error_hooks.py) | Error recovery hooks (on_validation_error, on_blocked, on_rate_limit) |
+| [`hr_dismissal_escalation.py`](hr_dismissal_escalation.py) | Dismissal and discipline run only after a person approves that exact call, once (approval ledger; EU Quality Jobs Act proposal, not yet law) |
+| [`agt_policy_backend.py`](agt_policy_backend.py) | Airlock's argument contract as a policy backend inside Microsoft's Agent Governance Toolkit (`PolicyEvaluator.add_backend`). An example, not a shipped adapter; it needs the toolkit's pinned environment (`benchmarks/vs_agt/requirements-agt.txt`) |
 
 ### MCP Integration
 
@@ -74,11 +76,14 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`llamaindex_integration.py`](llamaindex_integration.py) | LlamaIndex | FunctionTool, ReActAgent, QueryEngineTool |
 | [`smolagents_integration.py`](smolagents_integration.py) | smolagents | CodeAgent, @tool decorator, E2B native |
 | [`anthropic_integration.py`](anthropic_integration.py) | Anthropic Claude | Tool schemas, programmatic tool calling |
+| [`anthropic_tool_registry.py`](anthropic_tool_registry.py) | Anthropic Messages API | `ToolRegistry` on hand-written `tool_use` blocks, no API key: masked output, refused tool, mistyped argument |
 | [`strands_agents_integration.py`](strands_agents_integration.py) | AWS Strands Agents | AirlockStrandsHooks, @tool, BeforeToolCallEvent / AfterToolCallEvent |
 | [`semantic_kernel_integration.py`](semantic_kernel_integration.py) | Semantic Kernel | `AirlockKernelFilter`, scripted model (no API key), refused call |
 | [`haystack_integration.py`](haystack_integration.py) | Haystack | `AirlockToolHooks`, `MockChatGenerator` (no API key), refused call |
 | [`dspy_integration.py`](dspy_integration.py) | DSPy | `AirlockDSPyTools`, `DummyLM` (no API key), refused call |
 | [`agno_integration.py`](agno_integration.py) | Agno | `AirlockAgnoHook`, `ScriptedModel` (no API key), refused call |
+| [`microsoft_agent_framework_integration.py`](microsoft_agent_framework_integration.py) | Microsoft Agent Framework | `AirlockFunctionMiddleware`, scripted client (no API key), refused call |
+| [`claude_agent_sdk_integration.py`](claude_agent_sdk_integration.py) | Claude Agent SDK | `wrap_tools`, `create_sdk_mcp_server` (no API key), PII masking, refused calls |
 | [`litellm_guardrail_integration.py`](litellm_guardrail_integration.py) | LiteLLM Proxy | `AirlockGuardrail`, `pre_mcp_call` (no API key), ghost-arg stripping, refused calls |
 
 ## Common Patterns

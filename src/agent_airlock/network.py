@@ -61,11 +61,21 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
 from ._log import structlog
+from ._url_host import (
+    authority_problem,
+    decimal_ipv4,
+    host_spellings,
+    unreadable_spellings,
+    whatwg_trimmed,
+)
 from ._url_paths import normalize_url_path
 from .safe_types import (
     _CANONICAL_METADATA_IPS,
     _METADATA_HOSTNAMES,
+    _answer_address,
     _default_host_resolver,
+    _ip_candidates,
+    _transition_candidates,
     metadata_ip_candidates,
 )
 
@@ -357,16 +367,25 @@ def _logged(value: str) -> str:
     can carry a token, and until 0.10.29 it was logged as given."""
     from .audit import masked_for_log
 
-    return masked_for_log(value)
+    return _printable(masked_for_log(value))
+
+
+def _printable(value: str) -> str:
+    """``value`` with a lone surrogate written as its escape, so a log line or an audit
+    record can be encoded (a JSON ``\\ud800`` in a URL made the refusal's own log line
+    raise, 1.2.0)."""
+    return value.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
     """Validate a URL against an endpoint policy.
 
     Checks in order:
-    1. Parse URL and extract hostname; refuse a parser-differential authority, and (since
+    1. Parse URL and extract hostname; refuse a parser-differential authority, (since
        0.10.41) a scheme ``allowed_schemes`` does not name (by default not ``http``,
-       ``https``, ``ws`` or ``wss``)
+       ``https``, ``ws`` or ``wss``), and (since 1.3.8) an authority parsers read
+       differently (``_url_host.authority_problem``: an IPv6 address without brackets, text
+       beside the brackets, a port that is not a number)
     2. Check blocked patterns
     3. Check metadata URL and private IP blocking, on every IP the host could stand for:
        until 0.10.29 only the literal string was compared, so ``http://2130706433/``,
@@ -391,7 +410,38 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
         )
         validate_endpoint("https://api.example.com/data", policy)  # OK
         validate_endpoint("https://evil.com/steal", policy)  # Raises
+
+    Since 1.3.8 ``url`` is also validated as a WHATWG client reads it (tabs and newlines
+    dropped, C0 controls and spaces trimmed at its ends): ``http://localhost `` is host
+    ``localhost `` to ``urlsplit``, which no deny check named, and localhost to such a client.
     """
+    _validate_one(url, policy)
+    trimmed = whatwg_trimmed(url)
+    if trimmed != url:
+        _validate_one(trimmed, policy)
+
+
+def _validate_one(url: str, policy: EndpointPolicy) -> None:
+    """:func:`validate_endpoint` for one reading of ``url``."""
+    # (1.3.8) a host parsers read differently: `http://fd00:ec2::254:80/` is host `fd00`
+    # to urlsplit and the IPv6 address to urllib's connection; `http://[2606:4700::]0/`
+    # and `http://169.254.169.254[2606:4700::]/` are that bracketed address to urlsplit,
+    # and WHATWG and curl refuse both. Before any host check, so no allowlist admits one,
+    # and (1.3.8) before urlsplit reads the URL at all: from Python 3.13 it raises on text
+    # beside the brackets, where 3.12 read a host and the scheme check ran first, so the
+    # reason was `parse_error` on one Python and `scheme_not_allowed` on another
+    problem = authority_problem(url)
+    if problem is not None:
+        logger.warning(
+            "endpoint_blocked", url=_logged(url), reason="malformed_authority", problem=problem
+        )
+        raise NetworkBlockedError(
+            "URL authority is read differently by different parsers; use a well-formed URL",
+            operation="endpoint_validation",
+            target=_printable(url),
+            details={"reason": "malformed_authority"},
+        )
+
     hostname = _endpoint_hostname(url)
 
     # Before any host check: an allowed host does not make gopher:// to it safe (V0.10.41).
@@ -408,12 +458,41 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
         )
 
     # ``metadata.google.internal.`` is the same host. Only the deny lists read it without the
-    # dot (V0.10.36): an allowlist entry still has to match the host as written.
-    bare = hostname.rstrip(".")
+    # dot (V0.10.36), and since 1.2.0 in every spelling a client connects to
+    # (``_url_host.host_spellings``: NFKC- and case-folded, IDNA's dots and ignored
+    # characters, percent-decoded), so ``ｅｖｉｌ.example.com`` meets ``evil.example.com``. An
+    # allowlist entry still has to match the host as written.
+    spellings = host_spellings(hostname)
+    if unreadable_spellings(spellings):
+        # ``%00`` decodes to a NUL, a JSON ``\ud800`` to a lone surrogate, ``.`` to no host.
+        _refuse_endpoint(
+            url,
+            hostname,
+            "unreadable_host",
+            "URL host cannot be read (a control character, a lone surrogate, an unassigned "
+            "code point, or no name)",
+        )
 
-    # Check blocked patterns first
+    addresses = _ip_candidates(spellings)
+
+    # Check blocked patterns first: as written (and without the dot, V0.10.36), as before
+    # 1.2.0, in every folded spelling, and at every address for a pattern that is one
     for pattern in policy.blocked_patterns:
-        if _matches_endpoint_pattern(hostname, pattern) or _matches_endpoint_pattern(bare, pattern):
+        folded_pattern = host_spellings(pattern)
+        if (
+            _matches_endpoint_pattern(hostname, pattern)
+            or _matches_endpoint_pattern(hostname.rstrip("."), pattern)
+            or any(
+                _matches_endpoint_pattern(spelling, folded)
+                for folded in folded_pattern
+                for spelling in spellings
+            )
+            or (
+                not pattern.startswith("*.")
+                and not unreadable_spellings(folded_pattern)
+                and bool(addresses & _ip_candidates(folded_pattern))
+            )
+        ):
             logger.warning(
                 "endpoint_blocked",
                 url=_logged(url),
@@ -432,13 +511,16 @@ def validate_endpoint(url: str, policy: EndpointPolicy) -> None:
                 },
             )
 
-    if not policy.allow_metadata_urls and bare in _METADATA_HOSTS:
+    if not policy.allow_metadata_urls and not spellings.isdisjoint(_METADATA_HOSTS):
         _refuse_endpoint(url, hostname, "metadata_url", "Cloud metadata endpoint blocked")
-    _check_internal(url, hostname, metadata_ip_candidates(hostname), policy)
+    _check_internal(url, hostname, addresses, policy)
 
-    # Check localhost aliases
+    # Check localhost aliases; ``*.localhost`` is loopback too (RFC 6761, since 1.2.0)
     # nosec B104 - "0.0.0.0" is being blocklisted here, not used as a bind address
-    if not policy.allow_private_ips and bare in ("localhost", "0.0.0.0"):  # nosec B104
+    if not policy.allow_private_ips and any(
+        spelling in ("localhost", "0.0.0.0") or spelling.endswith(".localhost")  # nosec B104
+        for spelling in spellings
+    ):
         raise NetworkBlockedError(
             f"Localhost blocked: {hostname}",
             operation="endpoint_validation",
@@ -553,7 +635,8 @@ def _check_url_prefix(url: str, hostname: str, policy: EndpointPolicy) -> None:
         hostname,
         "outside_url_prefix",
         "URL is outside every allowed path prefix",
-        resolved_path=resolved_path,
+        # (1.3.8) masked and escaped: a lone surrogate in the path made this line raise
+        resolved_path=_logged(resolved_path),
         closest=closest,
         allowed_url_prefixes=policy.allowed_url_prefixes,
     )
@@ -607,11 +690,12 @@ def _refuse_endpoint(url: str, hostname: str, reason: str, message: str, **logge
     logger.warning(
         "endpoint_blocked", url=_logged(url), hostname=_logged(hostname), reason=reason, **logged
     )
+    shown = _printable(hostname)
     raise NetworkBlockedError(
-        f"{message}: {hostname}",
+        f"{message}: {shown}",
         operation="endpoint_validation",
-        target=url,
-        details={"reason": reason, "hostname": hostname},
+        target=_printable(url),
+        details={"reason": reason, "hostname": shown},
     )
 
 
@@ -651,7 +735,23 @@ def _check_resolved(url: str, hostname: str, policy: EndpointPolicy) -> None:
         addresses, error = [], type(exc).__name__
     else:
         error = "no address" if not addresses else ""
-    decoded = [(address, metadata_ip_candidates(address)) for address in addresses]
+    if not error and any(_answer_address(address) is None for address in addresses):
+        # (1.2.1) an answer that is not a canonical address (`010.0.0.1`, trailing text,
+        # an IPv4 zone) is refused whatever deny_on_resolution_failure says: it resolved,
+        # and nothing here can say to what
+        _refuse_endpoint(
+            url,
+            hostname,
+            "unresolvable_host",
+            "Host resolved to an answer that is not an IP address",
+            error="not a canonical IP address",
+        )
+    # (1.2.1) a NAT64 or SIIT answer is read for the IPv4 it carries, as SafeURL reads it,
+    # and a zoned IPv6 answer for its address
+    decoded = [
+        (address, _transition_candidates(_answer_address(address) or address))
+        for address in addresses
+    ]
     if error or not all(candidates for _address, candidates in decoded):
         if policy.deny_on_resolution_failure:
             _refuse_endpoint(
@@ -891,19 +991,29 @@ def _internal_address_kind(host: str | None, policy: NetworkPolicy) -> str | Non
     text = host.split("%", 1)[0].strip("[]")
     if not text:
         return "this machine"
-    candidates = metadata_ip_candidates(text)
+    exempt = {
+        str(ip) for entry in policy.allowed_private_ips for ip in metadata_ip_candidates(entry)
+    }
+    # (1.2.1) the target is read for the IPv4 a NAT64 or SIIT address carries, unless the
+    # address as written is exempt (an operator who lists `64:ff9b::a00:1` admits it), and
+    # as a client that reads a leading-zero part as decimal reads it (macOS's connect reads
+    # `010.0.0.1` as 10.0.0.1); the exempt list reads neither, so an allowed NAT64 form
+    # never exempts the plain address
+    candidates = set(metadata_ip_candidates(text))
+    if not candidates or not all(str(ip) in exempt for ip in candidates):
+        candidates |= _transition_candidates(text)
+    decimal = decimal_ipv4(text)
+    if decimal is not None:
+        candidates.add(ipaddress.IPv4Address(decimal))
     if not candidates:
         try:
             infos = _original("getaddrinfo")(text, None)
         except (OSError, UnicodeError, ValueError):
             return "unresolvable name"
         for info in infos:
-            candidates |= metadata_ip_candidates(str(info[4][0]).split("%", 1)[0])
+            candidates |= _transition_candidates(str(info[4][0]).split("%", 1)[0])
         if not candidates:
             return "unresolvable name"
-    exempt = {
-        str(ip) for entry in policy.allowed_private_ips for ip in metadata_ip_candidates(entry)
-    }
     internal = {ip for ip in candidates if str(ip) not in exempt}
     if _CANONICAL_METADATA_IPS.intersection(internal):
         return "cloud metadata"

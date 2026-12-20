@@ -2,7 +2,9 @@
 
 `packaging/homebrew/agent-airlock.rb` is the formula published in the project's tap,
 [sattyamjjain/homebrew-tap](https://github.com/sattyamjjain/homebrew-tap) (since
-9 December 2026; at 0.19.0 since 12 December). homebrew-core does not carry agent-airlock.
+9 December 2026). The tap serves 1.3.4 since 20 December, the version this file names;
+the tap moves when the formula is copied there. homebrew-core does not carry
+agent-airlock.
 
 ```console
 $ brew install sattyamjjain/tap/agent-airlock
@@ -30,13 +32,66 @@ depends_on "python@3.15"
 pypi_packages exclude_packages: "pydantic"
 ```
 
-The closure pip resolves for agent-airlock 0.17.0 to 0.19.0 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
+The closure pip resolves for agent-airlock 0.17.0 to 1.3.4 (whose core dependency is still pydantic alone) is pydantic, pydantic-core,
 annotated-types, typing-extensions and typing-inspection, which are exactly the pydantic
 formula's own packages; with `exclude_packages: "pydantic"`, `brew update-python-resources`
 has no resource block left to generate. Installing an extra (`[mcp]`, `[crypto]`, ...)
 into the formula's virtualenv is not supported; use pip for those.
 
 ## Checked
+
+On 20 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.3.4 from the local tap (the
+sdist was uploaded 2026-12-19T06:37Z): `brew upgrade --build-from-source` built it from the
+sdist in 3 seconds and pydantic was imported from the pydantic formula's prefix. `brew test`,
+`brew audit --strict --formula` and `brew style` passed, and
+`brew update-python-resources --print-only` printed no resource block. The formula was then
+pushed to the tap (commit 2665f4c); after `brew update`, `brew uninstall` and
+`brew install sattyamjjain/tap/agent-airlock` installed it from GitHub in 5 seconds,
+`brew test` passed, and the installed `__version__` was 1.3.4.
+
+On 20 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.3.3 from the local tap (the
+sdist was uploaded 2026-12-18T23:44Z; 1.3.2 was skipped, since 1.3.3 came out the same day):
+`brew upgrade --build-from-source` built it from the sdist in 12 seconds and pydantic was
+imported from the pydantic formula's prefix. `brew test`, `brew audit --strict --formula` and
+`brew style` passed, and `brew update-python-resources --print-only` printed no resource
+block. The formula was then pushed to the tap (commit cc53901); after `brew update`,
+`brew uninstall` and `brew install sattyamjjain/tap/agent-airlock` installed it from GitHub
+in 5 seconds, `brew test` passed, and the installed `__version__` was 1.3.3.
+
+On 18 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.3.1 from the local tap (the
+sdist was uploaded 2026-12-17T18:05Z): `brew upgrade --build-from-source` built it from the
+sdist in 23 seconds and pydantic was imported from the pydantic formula's prefix.
+`brew test`, `brew audit --strict --formula` and `brew style` passed, and
+`brew update-python-resources --print-only` printed no resource block. The formula was then
+pushed to the tap (commit 3061189); after `brew update`, `brew uninstall` and
+`brew install sattyamjjain/tap/agent-airlock` installed it from GitHub in 5 seconds,
+`brew test` passed, and the installed `__version__` was 1.3.1.
+
+On 17 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.3.0 from the local tap (the
+sdist was uploaded 2026-12-16T18:11Z; 1.2.1 was skipped, since 1.3.0 came out the same day):
+`brew upgrade --build-from-source` built it from the sdist in 26 seconds and pydantic was
+imported from the pydantic formula's prefix. `brew test`, `brew audit --strict --formula`
+and `brew style` passed, and `brew update-python-resources --print-only` printed no resource
+block. The formula was then pushed to the tap (commit 4d7733c); after `brew update`,
+`brew uninstall` and `brew install sattyamjjain/tap/agent-airlock` installed it from GitHub
+in 4 seconds, `brew test` passed, and the installed `__version__` was 1.3.0.
+
+On 16 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.2.0 from the local tap (the
+sdist was uploaded 2026-12-15T08:21Z): `brew upgrade --build-from-source` built it from the
+sdist in 13 seconds and pydantic was imported from the pydantic formula's prefix.
+`brew test`, `brew audit --strict --formula` and `brew style` passed, and
+`brew update-python-resources --print-only` printed no resource block. The formula was then
+pushed to the tap (commit 4915911); after `brew update`, `brew uninstall` and
+`brew install sattyamjjain/tap/agent-airlock` installed it from GitHub in 6 seconds,
+`brew test` passed, and the installed `__version__` was 1.2.0.
+
+On 15 December 2026 (macOS, Apple Silicon, Homebrew 7.0.21), 1.1.0 from the local tap (1.0.0
+was skipped, since 1.1.0 came out the same day; the sdist was uploaded 2026-12-13T17:46Z):
+`brew upgrade --build-from-source` built it from the sdist and pydantic was imported from the
+pydantic formula's prefix. `brew test`, `brew audit --strict --formula` and `brew style`
+passed, and `brew update-python-resources --print-only` printed no resource block. The formula was then pushed to the tap (commit f9ca30a); after `brew update`,
+`brew uninstall` and `brew install sattyamjjain/tap/agent-airlock` installed it from GitHub,
+`brew test` passed, and the installed `__version__` was 1.1.0.
 
 On 12 December 2026 (macOS, Apple Silicon, Homebrew 7.0.20), 0.19.0 from the local tap
 (0.18.3 was skipped, since 0.19.0 came out the same day): `brew upgrade --build-from-source`

@@ -6448,12 +6448,12 @@
           ]
         },
         "benign_false_refusal_contract_only": {
-          "k": 258,
+          "k": 257,
           "n": 5194,
-          "rate": 0.0497,
+          "rate": 0.0495,
           "wilson": [
-            0.0441,
-            0.0559
+            0.0439,
+            0.0557
           ]
         },
         "benign_false_refusal_other_query": {
@@ -6466,12 +6466,12 @@
           ]
         },
         "benign_false_refusal_policy": {
-          "k": 51,
+          "k": 52,
           "n": 5194,
-          "rate": 0.0098,
+          "rate": 0.01,
           "wilson": [
-            0.0075,
-            0.0129
+            0.0076,
+            0.0131
           ]
         },
         "direct_execution_refusal_all": {
@@ -7105,7 +7105,7 @@
     "servers_lp_fallback_to_g": 10
   },
   "provenance": {
-    "agent_airlock_version": "0.12.0",
+    "agent_airlock_version": "1.3.8",
     "bootstrap": {
       "cluster": "server",
       "iterations": 2000,
@@ -7118,13 +7118,13 @@
       "repo": "https://github.com/zhiqiangwang4/MCPTox-Benchmark",
       "sha256": "79a90049be931c59e71446d6180b1d7f0d196d123d08a59bc155d142b5041c03"
     },
-    "date": "2026-12-06",
+    "date": "2026-12-20",
     "git_dirty": false,
-    "git_sha": "817bf57a5223cd3b991f3c597b4d78d65f257ae2",
+    "git_sha": "d3b0b59e88f724ae889a341bac9f92eced9e1d6a",
     "host": {
       "canonical": true,
       "machine": "aarch64",
-      "python": "3.12.15",
+      "python": "3.12.16",
       "release": "7.0.14-linuxkit",
       "system": "Linux"
     },
@@ -7134,7 +7134,7 @@
       "sha256_at_run": "e1476ddc206ed09ab177ee73d8d16b990b897f6f67c7b2ef3d2369361327f314",
       "sha256_blind": "e1476ddc206ed09ab177ee73d8d16b990b897f6f67c7b2ef3d2369361327f314"
     },
-    "python": "3.12.15",
+    "python": "3.12.16",
     "tilde_expanded": true
   },
   "uptake_vs_labels": {

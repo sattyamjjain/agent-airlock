@@ -1,5 +1,11 @@
 # agent-airlock client for Java
 
+Status: maintenance. Since 19 December 2026 this client gets fixes and moves with the wire
+schema (`airlock.check/v1` and `airlock.verdict/v1`); it gets no new features. It still
+takes every release's version. The [TypeScript
+client](https://github.com/sattyamjjain/agent-airlock/tree/main/clients/typescript) is the
+one in active development.
+
 Ask [agent-airlock](https://github.com/sattyamjjain/agent-airlock) whether an AI agent's
 tool call may run, from Java. The client talks to `airlock serve` (a local decision service)
 and gets back Airlock's verdict: allow, deny or ask, the reason and fix hints a model can
@@ -31,6 +37,16 @@ if (!verdict.isAllowed()) {
 TCP goes through `java.net.http.HttpClient` (HTTP/1.1, no proxy, no redirects); a Unix
 socket (`unix:/path`) through a `StandardProtocolFamily.UNIX` socket channel. `timeout`
 (default 5 seconds) is a deadline for the whole check.
+
+Install it from Maven Central (use the agent-airlock release's version):
+
+```xml
+<dependency>
+  <groupId>io.github.sattyamjjain</groupId>
+  <artifactId>agent-airlock-client</artifactId>
+  <version>X.Y.Z</version>
+</dependency>
+```
 
 Build and test (the tests start `airlock serve` from this checkout; `AIRLOCK_PYTHON` names
 an interpreter with agent-airlock installed, default `../../.venv/bin/python`, else

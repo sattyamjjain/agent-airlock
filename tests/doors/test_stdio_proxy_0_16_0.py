@@ -142,10 +142,10 @@ class TestToolCalls:
         _listed(proxy, [LOOKUP])
         proxy.from_client(_b({"jsonrpc": "2.0", "id": "7", "method": "ping"}))
         _call(proxy, "lookup", {"city": "Pune"}, request_id=7)
-        (out,) = proxy.from_server(
-            _b({"jsonrpc": "2.0", "id": "7", "result": {"text": "bob@example.com"}})
-        )
-        assert "bob@example.com" in out.decode()  # the string id is the ping, not the call
+        (out,) = proxy.from_server(_b({"jsonrpc": "2.0", "id": "7", "result": {}}))
+        assert json.loads(out)["id"] == "7"  # the string id is the ping, not the call
+        (out,) = proxy.from_server(_b({"jsonrpc": "2.0", "id": 7, "result": {"content": []}}))
+        assert json.loads(out) == {"jsonrpc": "2.0", "id": 7, "result": {"content": []}}
 
 
 class TestTheWire:

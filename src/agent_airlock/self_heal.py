@@ -14,8 +14,11 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from ._log import structlog
 from ._pq import PQ_KEY_EXCHANGE_GROUPS
 from .validator import GhostArgumentError, format_validation_error
+
+logger = structlog.get_logger("agent-airlock.self_heal")
 
 
 class BlockReason(str, Enum):
@@ -106,6 +109,12 @@ class BlockReason(str, Enum):
     # as JSON, not the declared return type, or a confidentiality marker), so it is withheld.
     OUTPUT_REFUSED = "output_refused"
 
+    # 1.3.0: an argument with the path_segment role (an ID the tool puts into a URL path)
+    # stepped out of its segment: a separator, a query or fragment mark, a control
+    # character or a dot segment, as written or once decoded (step 2.74, CVE-2026-152952).
+    # The tool is allowed; the value is not, so a plain ID passes on a retry.
+    PATH_SEGMENT_ESCAPE = "path_segment_escape"
+
 
 #: Whether a refusal with this block reason can pass on a retry, when the reason alone
 #: says. A rate limit says only with its reset time, so handle_rate_limit sets it, and a
@@ -123,6 +132,7 @@ _RETRYABLE: dict[BlockReason, bool] = {
     BlockReason.VALIDATION_ERROR: True,
     BlockReason.TOOL_ARG_SINK: True,
     BlockReason.ARGUMENT_SECRET: True,
+    BlockReason.PATH_SEGMENT_ESCAPE: True,
 }
 
 
@@ -188,7 +198,11 @@ class AirlockResponse:
             data["warnings"] = self.warnings
 
         if self.metadata:
-            data["metadata"] = self.metadata
+            data["metadata"] = (
+                {k: v for k, v in self.metadata.items() if k not in _RESOLVED_PATH_DETAILS}
+                if self.block_reason is BlockReason.PATH_VIOLATION
+                else self.metadata
+            )
 
         if self.retryable is not None:
             data["retryable"] = self.retryable
@@ -1019,6 +1033,11 @@ def handle_rate_limit(
 #: its coverage helps a search for the gaps. ``on_blocked`` still gets the full message.
 _WITHHELD_PATH_DETAILS = frozenset({"pattern", "symlink_location"})
 
+#: (1.3.7) Path-refusal details :meth:`AirlockResponse.to_dict` leaves out: where the path
+#: resolved to tells the model where a symlink leads. They stay on ``metadata`` for the
+#: host, and step 3 logs them.
+_RESOLVED_PATH_DETAILS = frozenset({"resolved_path"})
+
 #: Path refusals whose hints need nothing from the refusal's details.
 _STATIC_PATH_FIX_HINTS: dict[str, list[str]] = {
     "denied_pattern": [
@@ -1074,11 +1093,18 @@ def _path_fix_hints(violation_type: str, details: dict[str, Any]) -> list[str]:
     ]
 
 
+#: (1.3.7) The details a refusal of a path read from bytes keeps: none of them holds the
+#: bytes or anything read from them.
+_BYTES_PATH_DETAILS = frozenset({"allowed_roots", "max_depth"})
+
+
 def handle_path_violation(
     func_name: str,
     path: str,
     violation_type: str,
     details: dict[str, Any] | None = None,
+    *,
+    argument: str | None = None,
 ) -> AirlockResponse:
     """Create a response for filesystem path violations.
 
@@ -1093,11 +1119,35 @@ def handle_path_violation(
             the argument walk stopped, e.g. ``"paths[0]"``).
         violation_type: Type of path violation (e.g., "outside_allowed_roots").
         details: Additional details about the violation.
+        argument: (1.3.7) For a path read from bytes, the argument that held them: the
+            refusal names it and the kind of problem, and keeps only
+            :data:`_BYTES_PATH_DETAILS`, never the path, since the bytes may hold content
+            (a token in a file name, a whole upload).
 
     Returns:
         AirlockResponse explaining the path violation.
     """
     details = details or {}
+    if argument is not None:
+        argument = argument.encode("utf-8", "backslashreplace").decode("utf-8")
+        kept = {key: value for key, value in details.items() if key in _BYTES_PATH_DETAILS}
+        return AirlockResponse.blocked_response(
+            reason=BlockReason.PATH_VIOLATION,
+            error=(
+                f"AIRLOCK_BLOCK: Bytes in argument '{argument}' of '{func_name}' name a path "
+                f"the policy refuses ({violation_type})"
+            ),
+            fix_hints=_path_fix_hints(violation_type, kept),
+            metadata={
+                "function": func_name,
+                "argument": argument,
+                "violation_type": violation_type,
+                **kept,
+            },
+        )
+    # (1.3.7) a path read from bytes may hold a lone surrogate, which a UTF-8 encoder of
+    # the refusal raises on: written as its escape
+    path = path.encode("utf-8", "backslashreplace").decode("utf-8")
     error = (
         f"AIRLOCK_BLOCK: Argument '{path}' of '{func_name}' could not be inspected for paths"
         if violation_type == "uninspectable_argument"
@@ -1160,16 +1210,30 @@ def handle_endpoint_violation(
 
     Args:
         func_name: Name of the function that was blocked.
-        url: The URL that violated the policy.
-        hostname: The hostname that was blocked.
+        url: The URL that violated the policy; only the log reads it, masked.
+        hostname: The hostname that was blocked; only the log reads it, masked.
         reason: The reason for blocking.
         allowed_endpoints: List of allowed endpoints (for fix hints).
 
     Returns:
         AirlockResponse explaining the endpoint violation with fix hints.
     """
+    from .audit import masked_for_log
+
+    # (1.3.8) the refused value is copied into neither the error, the hints nor the
+    # metadata, all of which to_dict() hands to the model: a value read as a URL by its
+    # shape once came back whole, personal data and all, and a masked preview still kept a
+    # query token. The log keeps the masked preview, and the audit record the masked
+    # arguments.
+    logger.info(
+        "endpoint_refusal",
+        function=func_name,
+        url=masked_for_log(url),
+        hostname=masked_for_log(hostname),
+        reason=reason,
+    )
     fix_hints = [
-        f"The URL '{url}' is not permitted by the endpoint policy for this tool",
+        "This URL is not permitted by the endpoint policy for this tool",
     ]
     if allowed_endpoints:
         fix_hints.append(f"Allowed endpoints for this tool: {', '.join(allowed_endpoints)}")
@@ -1177,12 +1241,13 @@ def handle_endpoint_violation(
 
     return AirlockResponse.blocked_response(
         reason=BlockReason.ENDPOINT_BLOCKED,
-        error=f"AIRLOCK_BLOCK: Endpoint blocked for '{func_name}': {hostname}",
+        error=(
+            f"AIRLOCK_BLOCK: Endpoint blocked for '{func_name}': a URL in its arguments is "
+            "outside this tool's endpoint policy"
+        ),
         fix_hints=fix_hints,
         metadata={
             "function": func_name,
-            "url": url,
-            "hostname": hostname,
             "block_reason": reason,
             "allowed_endpoints": allowed_endpoints or [],
         },

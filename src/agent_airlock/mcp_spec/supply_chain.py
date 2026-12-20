@@ -41,6 +41,7 @@ from urllib.parse import urlparse
 
 from .._log import structlog
 from .._nesting import encode_problem
+from .._url_host import host_spellings, unreadable_spellings
 from ..exceptions import AirlockError
 from ..safe_types import _METADATA_HOSTNAMES
 
@@ -267,7 +268,18 @@ def check_mcp_bridge_target(
         raise TypeError(f"allowed_hosts must be a collection of host strings: {allowed_hosts!r}")
     host = _bridge_host(target_url).lower()
     allowed = {name.strip().lower() for name in allowed_hosts}
-    if host in _METADATA_HOSTS and host not in allowed:
+    # Every spelling a client connects to (1.2.0): ``metadata.google.internal.`` and its
+    # fullwidth form name the same host before any lookup; a host no check can read (a
+    # lone surrogate made the address check raise) is refused here.
+    spellings = host_spellings(host)
+    if unreadable_spellings(spellings):
+        raise MCPBridgeSSRFBlocked(
+            target_url=target_url.encode("utf-8", "backslashreplace").decode("utf-8"),
+            resolved="<unreadable>",
+            reason="the host cannot be read (a control character, a lone surrogate, an "
+            "unassigned code point, or no name)",
+        )
+    if host not in allowed and not spellings.isdisjoint(_METADATA_HOSTS):
         raise MCPBridgeSSRFBlocked(
             target_url=target_url,
             resolved=host,

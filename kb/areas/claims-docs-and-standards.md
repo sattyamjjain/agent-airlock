@@ -58,7 +58,8 @@ claims too; their rules are on the [benchmarks page](benchmarks-and-red-team.md)
 The README is gated by `tests/test_readme_shape.py`: at most 3,000 words (whitespace split,
 so a markdown link counts as one word), at most 400 lines, the first code block within 50
 lines, no table of contents. Its framework and version-pin claims are gated too. As of
-2026-12-12 it stands at 2,995 words and 378 lines (0.20.0 work): there is almost no room.
+2026-12-19 it stands at 2,998 words and 381 lines (W1 of the Q1 2027 programme): there is
+almost no room.
 
 - **The ceiling is never raised to fit new text.** New material goes to `docs/`
   ([why](../decisions/2026-09-12-readme-size-ceiling.md)). The README has no per-guard,
@@ -78,7 +79,17 @@ lines, no table of contents. Its framework and version-pin claims are gated too.
   ([why](../decisions/2026-11-16-readme-limitations-section.md)). The longer list is
   `docs/security/limits.md`, which says Airlock does not detect prompt injection.
 - The test-count badge block is generated; its procedure is on the
-  [releases page](releases-and-distribution.md#the-release-checklist).
+  [releases page](releases-and-distribution.md#the-release-checklist). A release named
+  beside a test count in `docs/distribution/` must be the badge's
+  (`test_distribution_test_count_versions_match_the_badge`).
+- **Lists the code owns are read from their owner, never from a copy.** Frameworks:
+  `_FRAMEWORKS` in `tests/test_readme_framework_claims.py` is the one table (19 frameworks,
+  23 modules, every other `integrations/` module excused by name with a reason), and the
+  README counts, its Complete Examples table, both skill copies and `listing.json` are
+  checked against it. Hook hosts: `cli/hook._HOSTS`, read by `tests/test_outward_surfaces.py`
+  for the skill, `listing.json` and the awesome-list draft; the same module holds each
+  client's registry install line and the `docs/COMPATIBILITY.md` floors to the pyproject
+  extras. A new adapter, host or client moves those surfaces in the same PR.
 
 ## The docs site
 
@@ -168,6 +179,11 @@ software or support for it, so a paid offer must not appear anywhere while it st
 not the June draft (Id=5089). They say what the linked test shows and does not show, and
 claim nobody meets the guidance. A testing cadence they suggest is labelled as Airlock's
 suggestion.
+
+**Platform controls** (`docs/explanation/where-airlock-fits.md`) quote four vendors on
+what their controls cover. Each row carries its source link and the day it was read, and
+`tests/test_where_airlock_fits_page.py` fails once a row is more than 92 days old (rows read
+2026-12-19, so from 2027-03-22). Re-read the source and fix the row before moving its date.
 
 **Watching for new standards** is Sattyam's own process. No watch tooling or scheduler is
 built in the repo ([why](../decisions/2026-12-05-no-standards-watch-scheduler.md)).

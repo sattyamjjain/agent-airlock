@@ -108,6 +108,8 @@ nav:
   - Explanation:
     - Architecture: explanation/architecture.md
     - Threat model: explanation/threat-model.md
+    - Where Airlock fits: explanation/where-airlock-fits.md
+    - Beside Agent Governance Toolkit: explanation/vs-agent-governance-toolkit.md
     - Hardening guide: security/hardening.md
     - FAQ: faq.md
   - User Guide:
@@ -117,6 +119,7 @@ nav:
     - Policy files: guide/policy-file.md
     - Call guards: guide/guards.md
     - Shadow mode: guide/shadow-mode.md
+    - Scan, then enforce: guide/scan-then-enforce.md
     - Argument roles: guide/argument-roles.md
     - PII Masking: guide/sanitization.md
     - E2B Sandbox: guide/sandbox.md
@@ -238,6 +241,7 @@ nav:
     - NIST SSDF (SP 800-218): compliance/ssdf.md
     - RBI MRM suspension drill: compliance/rbi-mrm-suspension.md
     - RBI MRM access review: compliance/rbi-mrm-access-review.md
+    - EU Quality Jobs Act (proposal): compliance/eu-quality-jobs-act.md
   # Every file under docs/benchmarks/ must appear below. mkdocs publishes a page
   # whether or not it is in nav, so three of these built and were reachable only
   # by direct URL for months, with nothing linking to them. That gap is now a
@@ -247,9 +251,11 @@ nav:
     - Overview: benchmarks/index.md
     - Cross-tool block rate: benchmarks/blockrate.md
     - Per-call overhead: benchmarks/overhead.md
+    - Benign-call cost: benchmarks/benign-cost.md
     - Guard-suite corpus: benchmarks/full-corpus.md
     - Multi-harness prompt injection: benchmarks/injection-multi-harness.md
     - Native MCP gateway head-to-head: benchmarks/vs-native-mcp-gateway.md
+    - Agent Governance Toolkit head-to-head: benchmarks/vs-agent-governance-toolkit.md
     - MCP gateway payload gap: benchmarks/mcp-gateway-payload-gap.md
     - "Tool poisoning: MCPTox": benchmarks/mcptox.md
     - fix_hints recovery: benchmarks/fix-hints-recovery.md
@@ -275,6 +281,7 @@ nav:
     - LlamaIndex: integrations/llamaindex.md
   - CLI:
     - Check: cli/check.md
+    - Doctor: cli/doctor.md
     - Red team: cli/red-team.md
     - Scan skills: cli/scan-skills.md
     - Quarantine: cli/quarantine.md
@@ -314,6 +321,7 @@ nav:
     - What it does not stop: security/limits.md
     - Cryptography: security/cryptography.md
     - Code scanning: security/code-scanning.md
+    - Review wanted: security/review-wanted.md
     - Detour hijacking: security/detour-hijacking.md
     - Agent egress bench: security/egress-bench.md
     - "Fixed: freeze() dropped fields": security/freeze-dropped-security-fields.md

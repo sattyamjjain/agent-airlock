@@ -55,7 +55,6 @@ import dataclasses
 import functools
 import inspect
 import numbers
-import os
 import re
 import threading
 import time
@@ -72,6 +71,7 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
+from os import PathLike
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any, Literal, ParamSpec, TypeVar, overload
@@ -83,8 +83,10 @@ from pydantic import BaseModel, ValidationError
 from . import telemetry as _telemetry
 from ._arg_walk import (
     MAX_DEPTH,
+    ArgumentName,
     ArgumentNestingError,
     ArgumentValue,
+    argument_walks,
     bind_arguments,
     injected_params,
     is_framework_object,
@@ -98,10 +100,12 @@ from ._arg_walk import (
 )
 from ._coro import is_coroutine_function
 from ._log import structlog
+from ._path_segment import segment_problem
 from ._pq import is_pq_key_exchange
 from ._sandbox_errors import SandboxError
 from ._sandbox_errors import SandboxExecutionError as SandboxExecutionError
 from ._sandbox_errors import SandboxUnavailableError as SandboxUnavailableError
+from ._url_host import file_url_with_host, web_url_host, whatwg_trimmed
 from .approvals import args_digest, unserializable_arguments
 from .audit import (
     AuditLogger,
@@ -143,8 +147,8 @@ from .data_flow import DataFlowPolicy, TaintEntry, flow_tags, output_provenance
 from .delegation import ceiling_chain, delegation_agents
 from .effect_guard import EffectTicket, get_reversibility
 from .exceptions import AirlockError
-from .filesystem import PathValidationError, validate_path
-from .guards import GuardBinding, GuardCall, GuardResult
+from .filesystem import FilesystemPolicy, PathValidationError, validate_path
+from .guards import UNDECIDABLE_REASONS, GuardBinding, GuardCall, GuardResult
 from .honeypot import (
     create_honeypot_response,
     create_honeypot_response_async,
@@ -166,7 +170,7 @@ from .policy import (
     SecurityPolicy,
     ViolationType,
 )
-from .roles import names_with, role_for, roles_of
+from .roles import ROLES_ATTRIBUTE, merge_roles, names_with, role_for, roles_of
 from .sanitizer import (
     _rebuild_like,
     sanitize_output,
@@ -496,10 +500,13 @@ _NEVER_SHADOWED_POLICIES = frozenset({"DelegationCeiling"})
 #: Guard rules a shadow-mode policy still enforces: a quarantine is a person's containment
 #: decision, like the kill switch and the halt latch (0.17.0).
 _NEVER_SHADOWED_GUARD_RULES = frozenset({"quarantined"})
-#: A refusal of input a gate could not read (too deep, self-containing, an unreadable
-#: shape), by its verdict, violation type or rule: nothing judged the call, so shadow mode
-#: does not record it in place of the refusal (0.13.0 review).
-_UNDECIDABLE = frozenset({"deny_uninspectable", "uninspectable_argument"})
+#: Shadow mode's set of unreadable-input refusals lives in ``guards`` (1.3.8), which the
+#: URL adapter reads too.
+_UNDECIDABLE = UNDECIDABLE_REASONS
+
+
+#: The shell policy's rule for a URL whose host it cannot read (1.3.8).
+_SHELL_UNREADABLE_HOST = "url (unreadable host)"
 
 
 def _undecidable(refusal: AirlockResponse) -> bool:
@@ -1031,36 +1038,176 @@ def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None
     string does when :func:`_looks_like_path` says so (unchanged); a nested string or a
     mapping key when :func:`_looks_like_nested_path` does. A ``path`` role makes a
     top-level string one whatever its shape; ``free_text`` or ``command`` means none
-    (``roles.py``, 0.14.0). Bytes count only under a
-    path-named key and only when they are shaped like a path (absolute or traversing, no
-    NUL): ``open(b"/etc/passwd")`` works, but most bytes arguments are content, and an
-    upload's bytes under ``file=`` are not a path.
+    (``roles.py``, 0.14.0). Bytes are read by :func:`_bytes_paths`, not here. Since 1.3.7
+    a string is read by its own text (``str.__str__``), whatever a subclass's methods say,
+    and a string or key nested anywhere in a path-named argument is read as one under a
+    path-named key (``files={"x": ".env"}``).
     """
     value = item.value
     if role in ("free_text", "command"):
         return None  # 0.14.0: text the tool stores or a command line, not a path
+    if isinstance(value, str):
+        value = str.__str__(value)  # (1.3.7) its own text, whatever a subclass overrides
     if role == "path" and item.depth == 0 and not item.is_key and isinstance(value, str):
         return value
     pathlike = path_text(value)
     if pathlike is not None:
-        return pathlike
+        return str.__str__(pathlike)
     url = url_text(value)
     if url is not None:
-        return _file_uri_path(url)
-    if isinstance(value, (bytes, bytearray)):
-        raw = bytes(value)
-        if item.key.lower() not in PATH_PARAM_NAMES or b"\x00" in raw or len(raw) > 4096:
-            return None
-        decoded = os.fsdecode(raw)
-        return decoded if _is_absolute_or_escaping(decoded) else None
+        return _file_uri_path(str.__str__(url))
     if not isinstance(value, str):
         return None
     file_path = _file_uri_path(value)
     if file_path is not None:
         return file_path
-    if item.depth == 0 and not item.is_key:
+    if item.depth == 0:  # a top-level argument, or (1.3.7) an argument's own name
         return value if _looks_like_path(item.key, value) else None
-    return value if _looks_like_nested_path(item.key, value) else None
+    # (1.3.7) in a path-named argument, whatever the key nearest it
+    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+    return value if _looks_like_nested_path(named, value) else None
+
+
+class _UnreadableBytes(Exception):
+    """Bytes step 3 cannot read from their own storage (1.3.7): the call is refused."""
+
+
+#: (1.3.7) The values step 3 reads as bytes.
+_BYTES_TYPES = (bytes, bytearray, memoryview)
+
+
+def _bytes_readings(value: bytes | bytearray | memoryview) -> tuple[bytes, ...]:
+    """The bytes a bytes value holds (1.3.7), read from its own storage: ``bytes.__bytes__``
+    for a bytes subclass, bytearray's own copy for a bytearray subclass,
+    ``memoryview.tobytes``, never a method a subclass can override (``__bytes__``,
+    ``__buffer__``, ``decode``), which may say one thing while ``open`` reads another. For
+    a subclass also what ``bytes()`` gives (1.3.5's reading), when it differs.
+
+    Raises:
+        _UnreadableBytes: A reading failed: a released view, or a subclass whose
+            ``bytes()`` raises or gives no bytes.
+    """
+    try:
+        if isinstance(value, memoryview):
+            return (memoryview.tobytes(value),)
+        exact = bytes.__bytes__(value) if isinstance(value, bytes) else bytes(bytearray.copy(value))
+        if type(value) in (bytes, bytearray):
+            return (exact,)
+        told = bytes(value)
+        if not isinstance(told, bytes):  # pragma: no cover - bytes() checks it
+            raise TypeError("bytes() gave no bytes")
+        told = bytes.__bytes__(told)
+    except Exception as e:  # noqa: BLE001 - any failure is a value step 3 cannot read
+        raise _UnreadableBytes(type(e).__name__) from e
+    return (exact,) if told == exact else (exact, told)
+
+
+def _bytes_name_a_path(item: ArgumentValue) -> bool:
+    """Whether bytes at ``item`` are read as a path (1.3.7): under a path-named key, the
+    argument's own at the top level, and nested ones by the key they sit under as a string
+    nested there is (in a path-named argument, whatever the key nearest them). Bytes
+    anywhere else are content, an upload's ``data=b"..."``, and are not read, as in 1.3.5."""
+    if item.depth == 0:
+        return item.key.lower() in PATH_PARAM_NAMES
+    named = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+    return named.lower() in PATH_PARAM_NAMES
+
+
+def _bytes_paths(item: ArgumentValue, role: str | None) -> tuple[str, ...]:
+    """The paths a bytes value at ``item`` names (1.3.7): each of its
+    :func:`_bytes_readings` read as text (:func:`_bytes_text`) and shaped as a path where a
+    string there would be. An ``os.PathLike`` bytes subclass always names one, also as
+    ``os.fspath`` gives it (as 1.3.5 read it). A subclass's own reading is tried under any
+    key (1.3.5 called ``bytes()`` on every bytes value), and a released view is read only
+    where bytes name a path.
+
+    Raises:
+        _UnreadableBytes: A reading the value needs failed.
+    """
+    if role in ("free_text", "command"):
+        return ()
+    value = item.value
+    pathlike = isinstance(value, PathLike)
+    named = _bytes_name_a_path(item)
+    if not named and not pathlike and type(value) in _BYTES_TYPES:
+        return ()  # content, read by nothing here (1.3.5 read none of it as a path)
+    readings = _bytes_readings(value)
+    texts = [text for text in map(_bytes_text, readings) if text is not None]
+    if pathlike:
+        try:
+            told = path_text(value)
+        except Exception as e:  # noqa: BLE001 - 1.3.5 raised here: a value it cannot read
+            raise _UnreadableBytes(type(e).__name__) from e
+        return tuple(dict.fromkeys([*texts, *([str.__str__(told)] if told is not None else [])]))
+    if not named:
+        return ()  # read only to see that it can be: 1.3.5 called bytes() on it
+    # a ``file:`` URI names its path, as a string's does
+    uris = [uri for uri in map(_file_uri_path, texts) if uri is not None]
+    texts = [text for text in texts if _file_uri_path(text) is None]
+    if item.depth == 0:
+        shaped = [text for text in texts if _looks_like_path(item.key, text)]
+    else:
+        key = item.argument if item.argument.lower() in PATH_PARAM_NAMES else item.key
+        shaped = [text for text in texts if _looks_like_nested_path(key, text)]
+    return tuple(dict.fromkeys([*uris, *shaped]))
+
+
+def _bytes_word(item: ArgumentValue, text: str) -> bool:
+    """Whether ``item`` holds bytes that are not shaped like a path (1.3.7): no absolute,
+    home-relative or traversing shape, no separator and no file extension. Such bytes may
+    be what a tool stores, an upload's ``file=b"hello world"``, so step 3 reads them
+    against the deny rules (a pattern, where a link leads) but not against the allowed
+    roots. Every bytes value 1.3.5 read as a path (under a path-named key, absolute or
+    escaping) is shaped, so it still meets the roots."""
+    if not isinstance(item.value, (bytes, bytearray, memoryview)):
+        return False
+    return not _looks_like_path("", text)
+
+
+def _without_roots(policy: FilesystemPolicy) -> FilesystemPolicy:
+    """``policy`` with no allowed roots (1.3.7, for :func:`_bytes_word` values). A policy
+    that cannot be copied is returned whole: its roots then apply."""
+    try:
+        return dataclasses.replace(policy, allowed_roots=[])
+    except Exception:  # noqa: BLE001 - a subclass whose copy fails keeps its roots
+        return policy
+
+
+def _bytes_text(raw: bytes) -> str | None:
+    """The text bytes name a path as (1.3.7), read as a POSIX name is: UTF-8, each byte
+    that is not as its surrogate escape. None for bytes holding a NUL or longer than 4096
+    bytes: no ``open`` takes either, so they are content."""
+    if b"\x00" in raw or len(raw) > 4096:
+        return None
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def _with_argument_names(
+    arguments: Mapping[str, Any],
+    roles: Mapping[str, str] | None,
+    passed_names: Iterable[Any] = (),
+) -> Iterator[tuple[ArgumentValue, str | None]]:
+    """Every leaf value of ``arguments`` (:func:`iter_argument_values`) with its role, and
+    (1.3.7) first each argument's name, read with no role as a top-level string under a
+    key that names no path is: a ``**kwargs`` item's name is the model's to choose, and a
+    tool may open it (``f(**{".env": 1})``). A parameter's own name is an identifier, which
+    names no path. A name is read by its own text (``str.__str__``), and so is each str
+    subclass among ``passed_names`` (the keyword names as the call passed them), beside the
+    name the argument walk bound it under, which its ``__str__`` gave."""
+    for name in arguments:
+        text = name.key if isinstance(name, ArgumentName) else name
+        # (1.3.7) a name's own text, whatever a str subclass's ``__str__`` says
+        text = str.__str__(text) if isinstance(text, str) else str(text)
+        label = str.__str__(name) if isinstance(name, str) else str(name)
+        # depth 0 with ``is_key``: read by the top-level rule, never rebound to a path
+        name_item = ArgumentValue(key="kwargs", path=label, value=text, depth=0, is_key=True)
+        yield name_item, None
+    for name in passed_names:
+        if isinstance(name, str) and type(name) is not str:
+            text = str.__str__(name)
+            yield ArgumentValue(key="kwargs", path=text, value=text, depth=0, is_key=True), None
+    for item in iter_argument_values(arguments):
+        yield item, role_for(item, roles)
 
 
 def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
@@ -1071,7 +1218,7 @@ def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
     the path, and any other ``os.PathLike``, whose type cannot be rebuilt.
     """
     if isinstance(value, str):
-        return str(resolved) if value == path else None
+        return str(resolved) if str.__eq__(value, path) is True else None
     if isinstance(value, PurePath):
         return type(value)(resolved)
     return None
@@ -1091,6 +1238,33 @@ def _call_args(args: tuple[Any, ...], gated_kwargs: Mapping[str, Any]) -> tuple[
     """The positional arguments to call the tool with: ``args``, or the rebound ones."""
     rebound = getattr(gated_kwargs, "call_args", None)
     return args if rebound is None else rebound
+
+
+def _segment_arguments(
+    arguments: Mapping[str, Any],
+    segments: frozenset[str],
+    signature: inspect.Signature | None,
+) -> list[str]:
+    """The bound names of ``arguments`` that step 2.74 holds to one URL path segment
+    (1.3.0): each named by a ``path_segment`` role, and, when the role is on the
+    ``**kwargs`` parameter, every item it collected (a bound name that is no parameter, or
+    an :class:`~._arg_walk.ArgumentName` beside a same-named one)."""
+    if not segments:
+        return []
+    parameters = signature.parameters if signature is not None else {}
+    var_keyword = next(
+        (n for n, p in parameters.items() if p.kind is inspect.Parameter.VAR_KEYWORD), None
+    )
+    every_extra = var_keyword is not None and var_keyword in segments
+    found: list[str] = []
+    for name in arguments:
+        argument = getattr(name, "key", name)
+        from_extra = every_extra and (
+            argument not in parameters or getattr(name, "key", None) is not None
+        )
+        if argument in segments or from_extra:
+            found.append(name)
+    return found
 
 
 def _rebind_arguments(
@@ -1132,27 +1306,88 @@ def _endpoint_url(item: ArgumentValue, role: str | None = None) -> str | None:
 
     A URL object (pydantic ``AnyUrl``, ``urllib.parse`` results, ``httpx.URL``) always
     names one. A string or bytes value does when it starts with a ``scheme://`` (any
-    scheme, any case, after whitespace) or, for a value rather than a mapping key, when it
+    scheme, any case, after whitespace; since 1.3.8 also after a WHATWG parser's trimming,
+    and a web scheme with no ``//`` before a host a WHATWG client reads,
+    ``http:169.254.169.254/``) or, for a value rather than a mapping key, when it
     sits under a URL-named key. A ``url`` role makes a top-level string one whatever its
     shape; a ``free_text``, ``command`` or ``path`` role means none (``roles.py``).
     """
     value = item.value
     if role in ("free_text", "command", "path"):
         return None  # 0.14.0: the tool declares it is not a URL
+    if isinstance(value, str):
+        # (1.3.8) a str subclass is read as its text: its own strip() is never called
+        value = str.__str__(value)
     if role == "url" and item.depth == 0 and not item.is_key and isinstance(value, str):
         return value.strip()
     url = url_text(value)
     if url is not None:
-        return url
+        return str.__str__(url)
     if isinstance(value, (bytes, bytearray)):
         value = bytes(value).decode("utf-8", "replace")
     if not isinstance(value, str):
         return None
     if _URL_SCHEME_PREFIX.match(value) is not None:
         return value.strip()
+    if (
+        _URL_SCHEME_PREFIX.match(whatwg_trimmed(value)) is not None
+        or web_url_host(value)
+        or file_url_with_host(value)
+    ):
+        # (1.3.8) a URL once a WHATWG parser trims it, a web scheme with no `//` before a
+        # host such a client reads (`http:169.254.169.254/`), or a `file:` URL with two of
+        # `/` and `\\` before its host (`file:\\\\10.0.0.5\\c$`), as SSRFEgressGuard reads
+        # them; validate_endpoint refuses each. Text whose "host" holds whitespace
+        # (`https:payroll note ...`) is no URL.
+        return value.strip()
     if not item.is_key and item.key.lower() in URL_PARAM_NAMES:
         return value.strip()
     return None
+
+
+#: (1.3.8) What a walk path may add to its argument and still be shown: list positions.
+_POSITIONS = re.compile(r"(?:\[[0-9]+\])*")
+
+
+def _positions_only(path: str, argument: str) -> bool:
+    """Whether ``path`` is ``argument`` followed only by list positions (1.3.8)."""
+    return path.startswith(argument) and _POSITIONS.fullmatch(path[len(argument) :]) is not None
+
+
+def _endpoint_unreadable(
+    func_name: str, path: str, reason: str, hint: str, allowed: list[str] | None
+) -> AirlockResponse:
+    """Step 5's refusal of an argument it cannot read whole (too deep, holding itself, or,
+    since 1.3.8, raising when read): the argument's path and the kind of problem, never a
+    value."""
+    logger.warning(
+        "endpoint_policy_violation",
+        function=func_name,
+        argument=masked_for_log(path),
+        reason="uninspectable_argument",
+    )
+    # Until 0.10.26 this went through ``handle_endpoint_violation`` with the hostname
+    # "unknown", so the model read "Endpoint blocked: unknown" and a hint about a URL that
+    # was never found. Say what the other value gates say.
+    return AirlockResponse.blocked_response(
+        reason=BlockReason.ENDPOINT_BLOCKED,
+        error=(
+            f"AIRLOCK_BLOCK: Endpoint policy for '{func_name}' could not check "
+            f"argument {path!r}: {reason}"
+        ),
+        fix_hints=[
+            f"Argument {path!r} {hint}, so the URLs in it cannot be read",
+            "Pass URLs as strings, or in containers nested no deeper than "
+            f"{MAX_DEPTH} levels with no self-references",
+            *([f"Allowed endpoints for this tool: {', '.join(allowed)}"] if allowed else []),
+        ],
+        metadata={
+            "function": func_name,
+            "argument": path,
+            "block_reason": f"uninspectable_argument: {reason}",
+            "allowed_endpoints": list(allowed) if allowed else [],
+        },
+    )
 
 
 def _extract_token_usage(result: Any) -> TokenUsage | None:
@@ -2345,6 +2580,37 @@ def _model_safe_policy_reason(func_name: str, violation: PolicyViolation) -> str
     return violation.message
 
 
+def _role_chain(func: Any) -> list[Any]:
+    """``func`` and each function its ``__wrapped__`` chain reaches, at most 64 (1.3.0)."""
+    chain: list[Any] = []
+    seen: set[int] = set()
+    current = func
+    while current is not None and id(current) not in seen and len(chain) < 64:
+        seen.add(id(current))
+        chain.append(current)
+        current = getattr(current, "__wrapped__", None)
+    return chain
+
+
+def _chain_roles(func: Any) -> dict[str, str]:
+    """The roles a tool declares on itself or on any function its ``__wrapped__`` chain
+    reaches (1.3.0), the outer one winning, except that a ``path_segment`` role anywhere
+    stands: it only adds a check, so an outer ``free_text`` cannot drop it. A decorator
+    between ``@Airlock`` and ``@argument_roles`` that sets ``__wrapped__`` but copies no
+    attributes hid them."""
+    return merge_roles(*(roles_of(layer) for layer in reversed(_role_chain(func))))
+
+
+def _role_snapshot(func: Any) -> list[Any]:
+    """What each function on ``func``'s chain holds as its roles, copied, so a change
+    (roles set above ``@Airlock`` or after decoration, a map changed in place) shows."""
+    snapshot: list[Any] = []
+    for layer in _role_chain(func):
+        declared = getattr(layer, ROLES_ATTRIBUTE, None)
+        snapshot.append(dict(declared) if isinstance(declared, Mapping) else declared)
+    return snapshot
+
+
 class Airlock:
     """Decorator that secures function calls with validation, sandboxing, and policies.
 
@@ -2506,8 +2772,30 @@ class Airlock:
         # 0.14.0: what each argument is (``roles.py``), read once: a free-text argument is
         # never read as a path, URL, shell input or payload; a path or URL role forces the
         # check whatever the value's shape.
-        roles = roles_of(func)
+        roles = _chain_roles(func)
         free_text = names_with(roles, "free_text")
+        # 1.3.0: the arguments step 2.74 holds to one URL path segment. A tool with one
+        # binds its arguments whatever else is on, so a positional ID is read too.
+        segments = names_with(roles, "path_segment")
+
+        role_cache: list[Any] = [None, (roles, free_text, segments)]
+
+        def _call_roles() -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
+            """The tool's roles for this call, read again from the wrapper's chain (1.3.0):
+            ``@argument_roles`` applied above ``@Airlock`` (directly, or through a
+            decorator that copies the wrapper's attributes) sets them on the wrapper after
+            this decorator has run, and a role set or changed after decoration counts; until
+            1.3.0 all of these were silently dropped. Worked out again only on a change."""
+            snapshot = _role_snapshot(wrapper)
+            if snapshot != role_cache[0]:
+                merged = _chain_roles(wrapper)
+                role_cache[:] = [
+                    snapshot,
+                    (merged, names_with(merged, "free_text"), names_with(merged, "path_segment")),
+                ]
+            cached: tuple[dict[str, str], frozenset[str], frozenset[str]] = role_cache[1]
+            return cached
+
         is_async = is_coroutine_function(func)
         # The wrapper this decorator returns: assigned below, read by the capability gate
         # at call time, because ``@requires`` applied above ``@Airlock`` sets its attribute
@@ -2823,6 +3111,7 @@ class Airlock:
             # An agent framework's own model is walked where the tool's annotations name
             # its class, the only place pydantic builds one from the model's JSON
             # (`_arg_walk.NamedModels`); one in host-injected state is left alone.
+            call_roles, call_free_text, call_segments = _call_roles()
             arguments = (
                 bind_arguments(
                     call_signature,
@@ -2831,9 +3120,23 @@ class Airlock:
                     skip_first=skip_first,
                     named=named_models(func),
                 )
-                if self._reads_argument_values(func_name, resolved_policy)
+                if call_segments or self._reads_argument_values(func_name, resolved_policy)
                 else cleaned_kwargs
             )
+
+            # Step 2.74: one URL path segment (1.3.0, CVE-2026-152952). An argument the
+            # tool marks `path_segment` (an ID it puts into a REST path) is refused when it
+            # steps out of that segment, as written or once percent-decoded or NFKC-folded:
+            # mcp-atlassian put `attachment_id` into a Confluence REST path, and a `../` in
+            # it reached other endpoints. Runs whether or not there is a policy (the role is the
+            # tool's); a shadow-mode policy records it instead, as it does step 2.75.
+            segment_error = self._check_path_segments(
+                func_name, arguments, call_segments, call_signature
+            )
+            if segment_error is not None:
+                context._refused_at = "2.74:path_segment"
+                if not self._shadowed(func_name, context, resolved_policy, segment_error):
+                    return arguments, start_time, context, segment_error, None, None
 
             # Step 2.7: Unsafe-deserialization content guard (V0.8.19,
             # CVE-2026-25874). Inspects argument VALUES for pickle /
@@ -2844,7 +3147,7 @@ class Airlock:
             deser_error = self._check_deserialization_guard(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=without_arguments(arguments, free_text),
+                arguments=without_arguments(arguments, call_free_text),
                 context=context,
             )
             if deser_error is not None:
@@ -2863,7 +3166,9 @@ class Airlock:
             sink_error = self._check_tool_arg_sinks(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=without_arguments(arguments, names_with(roles, "free_text", "command")),
+                arguments=without_arguments(
+                    arguments, names_with(call_roles, "free_text", "command")
+                ),
                 context=context,
             )
             if sink_error is not None:
@@ -2879,7 +3184,7 @@ class Airlock:
             secret_error = self._check_argument_secrets(
                 func_name=func_name,
                 resolved_policy=resolved_policy,
-                arguments=without_arguments(arguments, names_with(roles, "secret_ok")),
+                arguments=without_arguments(arguments, names_with(call_roles, "secret_ok")),
                 kwargs=cleaned_kwargs,
                 call=call,
             )
@@ -2908,7 +3213,7 @@ class Airlock:
                 resolved_policy=resolved_policy,
                 arguments=arguments,
                 context=context,
-                roles=roles,
+                roles=call_roles,
             )
             if guard_error is not None:
                 context._refused_at = "2.78:guards"
@@ -2938,11 +3243,17 @@ class Airlock:
             # str or pathlib argument is then rebound to the absolute path it resolved to
             # when checked, so the tool opens what was checked (GHSA-52hc-jp32-qrr3).
             path_bindings: dict[str, tuple[str, Any]] = {}
-            fs_error = self._validate_filesystem_paths(func_name, arguments, path_bindings, roles)
+            fs_error = self._validate_filesystem_paths(
+                func_name, arguments, path_bindings, call_roles, passed_names=cleaned_kwargs
+            )
             if fs_error is not None:
                 context._refused_at = "3:filesystem_paths"
                 if not self._shadowed(func_name, context, resolved_policy, fs_error):
                     return arguments, start_time, context, fs_error, None, None
+            # (1.3.0) one URL path segment is never rebound: the bindings are keyed by the
+            # bound name, a **kwargs item's own included
+            for name in _segment_arguments(arguments, call_segments, call_signature):
+                path_bindings.pop(str(name), None)
             if path_bindings:
                 gated = _rebind_arguments(call_signature, args, cleaned_kwargs, path_bindings)
 
@@ -2974,7 +3285,7 @@ class Airlock:
                     return kwargs, start_time, context, lease_error, None, None
 
             # Step 5: Validate endpoint policies (V0.4.1)
-            ep_error = self._validate_endpoint_policies(func_name, arguments, roles)
+            ep_error = self._validate_endpoint_policies(func_name, arguments, call_roles)
             if ep_error is not None:
                 context._refused_at = "5:endpoint_policies"
                 if not self._shadowed(func_name, context, resolved_policy, ep_error):
@@ -4025,7 +4336,9 @@ class Airlock:
         process, on the first call admitted with the check on; hooks every install has are
         recognised and pass, each other hook is logged once and the process gets one
         ``RuntimeWarning``; each config judges that one walk against its own
-        ``startup_hook_allowlist``. ``deny`` then refuses every call to a tool guarded by
+        ``startup_hook_allowlist`` and, since 1.1.0, ``startup_hook_import_owners`` (an
+        ``anthropic``, ``openai``, ``mcp`` or ``agent_airlock`` import another distribution
+        installed is a finding too). ``deny`` then refuses every call to a tool guarded by
         this config, naming the files. A tool guarded by a config that does not set
         ``deny`` still runs in the same process. The
         hooks ran before this did; the check reports them and keeps the tools this config
@@ -4046,24 +4359,32 @@ class Airlock:
             process_startup_hook_report,
         )
 
-        report = process_startup_hook_report(self.config.startup_hook_allowlist)
+        report = process_startup_hook_report(
+            self.config.startup_hook_allowlist, self.config.startup_hook_import_owners
+        )
         if report.clean:
             return None
         announce_startup_hook_findings(report, mode=mode)
         if mode == "warn":
             return None
 
-        names = list(dict.fromkeys(finding.name for finding in report.findings))
+        names = list(dict.fromkeys(finding.label for finding in report.findings))
         hooks = [finding.to_dict() for finding in report.findings]
+        what = (
+            "startup hooks or imports its startup check does not allow"
+            if any(finding.module for finding in report.findings)
+            else "startup hooks no allowlist covers"
+        )
         response = AirlockResponse.blocked_response(
             reason=BlockReason.STARTUP_HOOK,
             error=(
-                f"AIRLOCK_BLOCK: '{func_name}' refused: this interpreter runs startup hooks "
-                f"no allowlist covers ({', '.join(names)})"
+                f"AIRLOCK_BLOCK: '{func_name}' refused: this interpreter runs {what} "
+                f"({', '.join(names)})"
             ),
             fix_hints=[
                 "The process this tool runs in started with code its allowlist does not "
-                "cover, so this tool, and every tool guarded the same way, does not run in it",
+                "cover, or imports a package another distribution installed, so this tool, "
+                "and every tool guarded the same way, does not run in it",
                 "This is not a per-call denial: retrying or changing arguments will not "
                 "help; tell the user the tool host needs attention",
             ],
@@ -4073,7 +4394,11 @@ class Airlock:
             self.config.on_blocked,
             "on_blocked",
             func_name,
-            "startup hooks not allowlisted: "
+            (
+                "startup hooks or imports not allowed: "
+                if any(finding.module for finding in report.findings)
+                else "startup hooks not allowlisted: "
+            )
             + ", ".join(finding.path for finding in report.findings),
             {"violation_type": "startup_hook", "startup_hooks": hooks},
         )
@@ -5101,12 +5426,38 @@ class Airlock:
         arguments: dict[str, Any],
         bindings: dict[str, tuple[str, Any]] | None = None,
         roles: Mapping[str, str] | None = None,
+        *,
+        passed_names: Iterable[Any] = (),
     ) -> AirlockResponse | None:
         """Validate every filesystem path the call's arguments carry.
 
         Reads every argument (``_arg_walk``): positional and keyword, down through
         mappings, lists, tuples and sets. :func:`_filesystem_path` decides which values
         are paths. Input the walk cannot read (too deep, self-containing) is refused.
+
+        Bytes (1.3.7, :func:`_bytes_paths`). Bytes under a key that names no path are
+        content, an upload's ``data=b"..."``, and are not read as a path, as in 1.3.5;
+        nested ones follow the key they sit under as a string does (in a path-named
+        argument, whatever the key nearest them). Under a path-named key they are read
+        exactly as the text they decode to (UTF-8, each byte that is not UTF-8 as its
+        surrogate escape, as ``os.fsdecode`` reads a POSIX name), in every rule a string
+        there meets: ``open(b".netrc")`` opens what ``open(".netrc")`` does; until 1.3.7
+        only an absolute or escaping shape was read. There, bytes not shaped like a path
+        (:func:`_bytes_word`) are read against every deny rule but not the allowed roots.
+        Bytes holding a NUL, or longer than any path (4096 bytes), name no file (``open``
+        refuses both) and stay content. Bytes are read from their own storage
+        (``bytes.__bytes__``, bytearray's own copy), never through a method a subclass
+        overrides, and a subclass also as ``bytes()`` gives it; a value whose reading
+        fails (``bytes()`` raises, a released view under a path-named key) is refused as
+        one step 3 cannot read, never content. A refusal of a path read from bytes names
+        the argument and the kind of problem, never the bytes.
+
+        Honest scope. The argument walk names a mapping key or keyword name by ``str()``,
+        so a str subclass whose ``__str__`` says something else classes the values under
+        it by that (a keyword name itself is also read by its own text); a ``UserString``
+        is read as ``str()`` gives it; a container whose ``__iter__``, ``items()`` or
+        ``values()`` hides its items is read as empty; and a refused str path is named in
+        the refusal's ``error``.
 
         A violation is refused under the honeypot strategy too: the wrapper turns the
         refusal into the honeypot's fake response. Until 0.10.24 the honeypot branch here
@@ -5119,6 +5470,9 @@ class Airlock:
             bindings: Filled, when the policy sets ``bind_resolved_paths``, with each
                 top-level argument to rebind: its bound name, mapped to the name it was
                 passed under and the resolved path (:func:`_bound_path_value`).
+            roles: The tool's argument roles.
+            passed_names: (1.3.7) The keyword names the call passed, as passed: a str
+                subclass among them is read by its own text too (:func:`_with_argument_names`).
 
         Returns:
             Error response if validation failed, None otherwise.
@@ -5127,31 +5481,40 @@ class Airlock:
         if policy is None:
             return None
         bind = bindings is not None and policy.bind_resolved_paths
+        names_only: list[FilesystemPolicy] = []  # the policy without its roots, made once
 
         try:
-            for item in iter_argument_values(arguments):
-                path = _filesystem_path(item, role_for(item, roles))
-                if path is None:
-                    continue
+            for item, role in _with_argument_names(arguments, roles, passed_names):
+                from_bytes = isinstance(item.value, _BYTES_TYPES)
                 try:
-                    resolved = validate_path(path, policy)
-                    if bind and bindings is not None and item.depth == 0 and not item.is_key:
-                        bound = _bound_path_value(item.value, path, resolved)
-                        if bound is not None:
-                            bindings[item.path] = (item.key, bound)
-                except PathValidationError as e:
+                    if from_bytes:
+                        paths = _bytes_paths(item, role)
+                    else:
+                        path = _filesystem_path(item, role)
+                        paths = () if path is None else (path,)
+                except _UnreadableBytes as e:
+                    # (1.3.7) bytes whose own storage cannot be read: never content
                     logger.warning(
                         "path_validation_failed",
                         function=func_name,
                         argument=masked_for_log(item.path),
-                        path=masked_for_log(e.path),
-                        violation_type=e.violation_type,
+                        violation_type="uninspectable_argument",
+                        error=str(e),
                     )
-                    if should_soft_block(self.config.honeypot_config):
-                        continue
+                    reason = {"reason": "its bytes could not be read"}
                     return self._refuse_path(
-                        func_name, e.path, e.violation_type, e.details, e.message
+                        func_name, item.path, "uninspectable_argument", reason, str(e)
                     )
+                for path in paths:
+                    checked = policy
+                    if policy.allowed_roots and _bytes_word(item, path):
+                        names_only = names_only or [_without_roots(policy)]
+                        checked = names_only[0]
+                    refusal = self._check_one_path(
+                        func_name, item, path, checked, bind, bindings, from_bytes=from_bytes
+                    )
+                    if refusal is not None:
+                        return refusal
         except ArgumentNestingError as e:
             logger.warning(
                 "path_validation_failed",
@@ -5164,6 +5527,45 @@ class Airlock:
             )
         return None
 
+    def _check_one_path(
+        self,
+        func_name: str,
+        item: ArgumentValue,
+        path: str,
+        policy: FilesystemPolicy,
+        bind: bool,
+        bindings: dict[str, tuple[str, Any]] | None,
+        *,
+        from_bytes: bool,
+    ) -> AirlockResponse | None:
+        """Step 3 for one path an argument value names: the refusal, or None (rebinding it
+        when ``bind``). A refusal of a path read from bytes names the argument, never the
+        bytes (1.3.7): host code made them, and they may hold content."""
+        try:
+            resolved = validate_path(path, policy)
+        except PathValidationError as e:
+            logger.warning(
+                "path_validation_failed",
+                function=func_name,
+                argument=masked_for_log(item.path),
+                path=masked_for_log(e.path),
+                violation_type=e.violation_type,
+                # (1.3.7) logged here, left out of the refusal the model reads
+                resolved_path=masked_for_log(e.details.get("resolved_path", "")),
+            )
+            if should_soft_block(self.config.honeypot_config):
+                return None
+            if from_bytes:
+                return self._refuse_path(
+                    func_name, e.path, e.violation_type, e.details, e.message, argument=item.path
+                )
+            return self._refuse_path(func_name, e.path, e.violation_type, e.details, e.message)
+        if bind and bindings is not None and item.depth == 0 and not item.is_key:
+            bound = _bound_path_value(item.value, path, resolved)
+            if bound is not None:
+                bindings[item.path] = (item.key, bound)
+        return None
+
     def _refuse_path(
         self,
         func_name: str,
@@ -5171,22 +5573,29 @@ class Airlock:
         violation_type: str,
         details: dict[str, Any] | None,
         message: str,
+        *,
+        argument: str | None = None,
     ) -> AirlockResponse:
-        """The refusal for a path violation, after telling ``on_blocked``."""
+        """The refusal for a path violation, after telling ``on_blocked``. With
+        ``argument`` (1.3.7, a path read from bytes) the refusal and ``on_blocked`` name that
+        argument and the kind of problem, never the path."""
         response = handle_path_violation(
             func_name,
             path=path,
             violation_type=violation_type,
             details=details,
+            argument=argument,
         )
         response.rule_id = str((details or {}).get("pattern") or violation_type)
-        self._safe_invoke_callback(
-            self.config.on_blocked,
-            "on_blocked",
-            func_name,
-            f"Path violation: {message}",
-            {"path": path, "violation_type": violation_type},
+        told = (
+            (f"Path violation: {message}", {"path": path, "violation_type": violation_type})
+            if argument is None
+            else (
+                f"Path violation in bytes of argument '{argument}': {violation_type}",
+                {"argument": argument, "violation_type": violation_type},
+            )
         )
+        self._safe_invoke_callback(self.config.on_blocked, "on_blocked", func_name, *told)
         return response
 
     def _check_shell_command(
@@ -5245,12 +5654,17 @@ class Airlock:
             decision.detail,
             {"violation_type": violation.value, "rule": decision.rule},
         )
-        return handle_policy_violation(
+        response = handle_policy_violation(
             func_name,
             policy_name="ShellCommandPolicy",
             reason=f"{decision.detail} (argument '{decision.argument}')",
             violation_type=violation.value,
         )
+        if decision.rule == _SHELL_UNREADABLE_HOST:
+            # (1.3.8) a URL whose host the shell reading cannot read is unreadable input,
+            # which shadow mode never waives (`_UNDECIDABLE`); the rule id is the operator's
+            response.rule_id = "shell_command:unreadable_host"
+        return response
 
     def _check_pq_key_exchange(
         self,
@@ -5830,6 +6244,68 @@ class Airlock:
             response.rule_id = "uninspectable_argument"
         return response
 
+    def _check_path_segments(
+        self,
+        func_name: str,
+        arguments: Mapping[str, Any],
+        segments: frozenset[str],
+        signature: inspect.Signature | None = None,
+    ) -> AirlockResponse | None:
+        """Step 2.74 (1.3.0): refuse an argument with the ``path_segment`` role that is not
+        one URL path segment.
+
+        A string is read by :func:`._path_segment.segment_problem` (as written,
+        percent-decoded and NFKC-folded); a list or tuple has each item read so; any
+        other value, and a non-string item, is refused, since a tool that pastes it into
+        a path pastes its ``str()``. The refusal names the argument and the kind of
+        problem, never the value.
+
+        Returns:
+            A blocked :class:`AirlockResponse` (block reason ``path_segment_escape``), or
+            None when every such argument is one segment or the tool declares none.
+        """
+        if not segments:
+            return None
+        for name in _segment_arguments(arguments, segments, signature):
+            argument, value = getattr(name, "key", name), arguments[name]
+            items = value if isinstance(value, list | tuple) else (value,)
+            problem: str | None = None
+            for item in items:
+                problem = segment_problem(item) if isinstance(item, str) else "is not a string"
+                if problem is not None:
+                    break
+            if problem is None:
+                continue
+            detail = f"argument '{argument}' must be one URL path segment, and it {problem}"
+            logger.warning(
+                "airlock_path_segment_block",
+                function=func_name,
+                argument=argument,
+                problem=problem,
+            )
+            response = AirlockResponse.blocked_response(
+                reason=BlockReason.PATH_SEGMENT_ESCAPE,
+                error=f"AIRLOCK_BLOCK: Tool '{func_name}' blocked: {detail}",
+                fix_hints=[
+                    f"Pass '{argument}' as the one plain ID the tool asks for, with nothing "
+                    "that reaches another part of the URL path, as written or once decoded.",
+                ],
+                metadata={
+                    "function": func_name,
+                    "argument": argument,
+                    "problem": problem,
+                },
+            )
+            self._safe_invoke_callback(
+                self.config.on_blocked,
+                "on_blocked",
+                func_name,
+                detail,
+                {"violation_type": "path_segment_escape", "argument": argument},
+            )
+            return response
+        return None
+
     def _check_tool_arg_sinks(
         self,
         *,
@@ -6147,68 +6623,55 @@ class Airlock:
             return None
 
         from .network import NetworkBlockedError as _NetworkBlockedError
-        from .network import validate_endpoint
+        from .network import _printable, validate_endpoint
 
         allowed = policy.allowed_endpoints or None
+        argument = "arguments"
         try:
-            for item in iter_argument_values(arguments):
-                url = _endpoint_url(item, role_for(item, roles))
-                if url is None:
-                    continue
-                try:
-                    validate_endpoint(url, policy)
-                except _NetworkBlockedError as e:
-                    reason = e.details.get("reason", "unknown")
-                    logger.warning(
-                        "endpoint_policy_violation",
-                        function=func_name,
-                        argument=masked_for_log(item.path),
-                        url=masked_for_log(url),
-                        reason=reason,
-                    )
-                    response = handle_endpoint_violation(
-                        func_name,
-                        url=url,
-                        hostname=e.details.get("hostname", "unknown"),
-                        reason=reason,
-                        allowed_endpoints=allowed,
-                    )
-                    response.rule_id = str(e.details.get("pattern") or reason)
-                    return response
+            for walk in argument_walks(arguments):
+                argument, leaves = walk  # the except clauses below name it
+                for item in leaves:
+                    url = _endpoint_url(item, role_for(item, roles))
+                    if url is None:
+                        continue
+                    try:
+                        validate_endpoint(url, policy)
+                    except _NetworkBlockedError as e:
+                        reason = e.details.get("reason", "unknown")
+                        # A lone surrogate (a JSON "\ud800") is written as its escape: the raw
+                        # URL made this log line raise out of the call (1.2.0).
+                        shown = _printable(url)
+                        logger.warning(
+                            "endpoint_policy_violation",
+                            function=func_name,
+                            argument=masked_for_log(item.path),
+                            url=masked_for_log(shown),
+                            reason=reason,
+                        )
+                        response = handle_endpoint_violation(
+                            func_name,
+                            url=shown,
+                            hostname=_printable(str(e.details.get("hostname", "unknown"))),
+                            reason=reason,
+                            allowed_endpoints=allowed,
+                        )
+                        response.rule_id = str(e.details.get("pattern") or reason)
+                        return response
         except ArgumentNestingError as e:
-            logger.warning(
-                "endpoint_policy_violation",
-                function=func_name,
-                argument=masked_for_log(e.path),
-                reason="uninspectable_argument",
-            )
-            # Until 0.10.26 this went through ``handle_endpoint_violation`` with the
-            # hostname "unknown", so the model read "Endpoint blocked: unknown" and a hint
-            # about a URL that was never found. Say what the other value gates say.
-            return AirlockResponse.blocked_response(
-                reason=BlockReason.ENDPOINT_BLOCKED,
-                error=(
-                    f"AIRLOCK_BLOCK: Endpoint policy for '{func_name}' could not check "
-                    f"argument {e.path!r}: {e.reason}"
-                ),
-                fix_hints=[
-                    f"Argument {e.path!r} is nested too deeply or contains itself, so the "
-                    "URLs in it cannot be read",
-                    "Pass URLs as strings, or in containers nested no deeper than "
-                    f"{MAX_DEPTH} levels with no self-references",
-                    *(
-                        [f"Allowed endpoints for this tool: {', '.join(allowed)}"]
-                        if allowed
-                        else []
-                    ),
-                ],
-                metadata={
-                    "function": func_name,
-                    "argument": e.path,
-                    "block_reason": f"uninspectable_argument: {e.reason}",
-                    "allowed_endpoints": list(allowed) if allowed else [],
-                },
-            )
+            # (1.3.8) the path inside the argument only through list positions (`urls[1]`):
+            # a mapping key or a field there is text the model may have written, and could
+            # hold a token, so such a path is named by its top-level argument
+            hint = "is nested too deeply or contains itself"
+            shown = e.path if _positions_only(e.path, argument) else argument
+            return _endpoint_unreadable(func_name, shown, e.reason, hint, allowed)
+        except Exception as exc:  # noqa: BLE001 - a value that raises when read is refused
+            # (1.3.8) a URL object whose __str__ raises, or a value whose own code raises
+            # while it is walked, raised out of the call: it is refused as unreadable.
+            # (1.3.8) named by the argument being read: the last leaf's path, which this
+            # named until then, could be another argument's and hold a mapping key
+            reason = f"{type(exc).__name__} while reading it"
+            hint = "raised an error when it was read"
+            return _endpoint_unreadable(func_name, argument, reason, hint, allowed)
         return None
 
     def _check_model_tier_budget(

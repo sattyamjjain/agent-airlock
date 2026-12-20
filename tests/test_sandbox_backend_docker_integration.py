@@ -112,6 +112,7 @@ class TestDockerBackendIntegration:
         assert result.success is True, result.error
         assert result.result == 5
 
+    @pytest.mark.timing
     def test_timeout_kills_runaway_container(self) -> None:
         """Regression for the timeout TODO — infinite loop must be killed."""
         backend = _skip_unless_docker()
