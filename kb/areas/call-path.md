@@ -158,7 +158,10 @@ Shadow mode never waives a refusal that protects the run or that the policy does
   the very one that turned shadow on);
 - a refusal from a delegation chain's own policy, an inherited post-quantum requirement
   included;
-- input a gate could not read (`deny_uninspectable`, `uninspectable_argument`);
+- input a gate could not read (`guards.UNDECIDABLE_REASONS`: `deny_uninspectable`,
+  `uninspectable_argument` and, since 1.3.8, a URL host no check can read, such as
+  `malformed_authority` and the shell's `unreadable_host`). A guard that refuses several
+  values reports one of these first, so a waived refusal never stands in front of it;
 - a step-2 denial of a tool that would escalate (otherwise `pay` ran with no approval);
 - a quarantine ([why](../decisions/2026-12-07-quarantine-enforced-under-shadow.md)).
 

@@ -463,7 +463,9 @@ What the policy cannot follow is refused, whatever the rules say:
   compound value after `declare`, `typeset` or `readonly` (``declare -a d='(`cmd`)'``);
   bash 5.3's `${ cmd; }` and `${| cmd; }` are command substitution. bash's `compgen -C` and
   zsh's `emulate -c` and `zstyle -e`, which run their text, are refused;
-- inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e`, since 1.3.3 read
+- inline code: `python -c`, `node -e`, `perl -e` and `-c`, `ruby -e` (since 1.3.8 also
+  `deno eval`, `deno repl --eval`, bun's and tsx's `-e` and `-p`, and a `data:` URL deno or
+  bun runs), since 1.3.3 read
   with each interpreter's own option grammar (attached and separate values, bundles and
   long options as the interpreter reads them: `perl -le 'print 1'`, `ruby --disable gems -e
   1` and `node --stack-size 100 -e 1` are refused), also when a version follows the name
@@ -763,6 +765,16 @@ cloud metadata (by address, or by name: `metadata.google.internal`, `metadata`,
 `metadata.aliyuncs.com`), loopback and `localhost` / `*.localhost`, link-local, unspecified,
 private, carrier-grade NAT, multicast, reserved and internal IPv6. `internal_urls="deny"`
 (the default) refuses it, `"ask"` sends it to the approver, `None` reads nothing.
+
+Since 1.3.8 the host is read in more of the forms curl, wget, httpie and xh read it. A web
+scheme with no `//` (`http:169.254.169.254/latest/`) is read as WHATWG clients and curl
+read it, in any program's words, so `node fetch.js http:169.254.169.254/latest/` is
+denied. So are a bare host with a query (`curl '169.254.169.254/latest/meta-data/?a=b'`),
+a percent-encoded or full-width-dot host (`l%6fcalhost`), a backslash before the user
+information, and every address of a `--resolve` or `--connect-to` list. A host no reading
+decides is denied as unreadable (`url (unreadable host)`) before any other rule, and shadow
+mode enforces that refusal. Request data (curl's `-d` family and `-e`, wget's
+`--post-data`, httpie's and xh's request items) is read as data, as 1.3.5 read it.
 
 - A host that curl's own URL globbing could change (`http://169.254.169.[250-254]/`,
   `{a,b}`) or that parsers read two ways (`http://169.254.169.254\@example.com/`, two `@`

@@ -243,7 +243,14 @@ The airgap follows the call's context, which sets its limits:
   included; `allowed_private_ips` exempts named addresses). `EndpointPolicy` and the SSRF
   egress guard check the argument URLs before the call. A lookup the allowlist did not check
   admits nothing, and an empty host, which reaches this machine, is refused under a host
-  allowlist (`http://:8080/` reached a local service until 0.10.28).
+  allowlist (`http://:8080/` reached a local service until 0.10.28). Since 1.3.8 both, with
+  `SafeURL`, read a URL's host in more of the forms a WHATWG client reads it
+  (`http:169.254.169.254/latest/`, with no `//`, names the metadata address) and refuse an
+  authority two parsers read differently (an unbracketed IPv6 address with a port, text
+  outside the brackets, a bracket in the user information) before any allowlist or lookup;
+  allowlists still match the host as written. `SSRFEgressGuard.check` reads URLs inside
+  sets, mapping keys, `bytes` and the other containers the core value gates read, and
+  refuses input it cannot read instead of raising.
 - A Unix-domain socket has a path, not a host: `allow_egress=False` refuses it, and a host
   or port allowlist does not apply to it.
 
@@ -269,6 +276,17 @@ NTFS compares it, and macOS's `/private`, `/System/Volumes/Data`, `/.nofollow/` 
 `/.resolve/<N>/` as the path they open. A path under `/.vol`, which names a file by its
 volume and inode, is refused while a deny pattern is set. `SafePath` reads the same
 spellings, and an unrooted `SafePath` resolves symbolic links as a rooted one does.
+
+Since 1.3.8 both resolve a path one link at a time, the same way on every supported Python:
+a symlink loop, a chain of more than 40 links, or a component or link that cannot be read
+is refused on every version, where 3.13 and later admitted a loop. A written path of
+`PATH_MAX` bytes or more is refused before it is resolved. While a deny pattern is set, a
+descriptor path (`/dev/fd/N`, `/dev/stdin`, Linux's `/proc/<pid>/fd/N`) is refused whether
+it is written, resolved or reached through a link, since no pattern can tell which file it
+opens, and macOS's `/.resolve/<N>/` is read with the `..` after it as the kernel reads it.
+An unrooted relative `SafePath` is read with the working directory (`.ssh/id_rsa` from the
+home directory meets `**/.ssh/**`). A refusal names the kind of problem, never where a link
+leads, the root or the operating system's message.
 
 That check is not atomic. `validate_path` checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own

@@ -297,6 +297,13 @@ out: they reach internal addresses as routine work.
   multicast and IPv6 site-local
   ([CGNAT and Alibaba](../decisions/2026-11-20-ssrf-refuses-cgnat-multicast-alibaba.md),
   [site-local](../decisions/2026-11-26-site-local-refused-outside-the-signed-range-list.md)).
+- Since 1.3.8 the URL checks and the shell read a host as a WHATWG client or curl reads it
+  (`_url_host`: `web_url_host` for a web scheme with no `//`, `authority_problem` for an
+  unbracketed IPv6 address with a port or text outside the brackets), and refuse an
+  authority two parsers read differently, or that no reading decides, before any allowlist
+  or lookup. That refusal is an unreadable-input reason (`guards.UNDECIDABLE_REASONS`), so
+  shadow mode enforces it. Allowlists still match the host as written: a reading only adds
+  refusals ([1.3.8](../decisions/2026-12-20-hosts-paths-138-advisory-scope.md)).
 - Trap: Python's `ipaddress` calls 100.100.100.200 neither private, global nor reserved,
   and calls `fec0::/10` site-local but neither private nor reserved. A check built on those
   flags misses both.
@@ -362,10 +369,14 @@ out: they reach internal addresses as routine work.
   (`_unaliased`), and a `/.vol` path is refused while a deny pattern is set. Step 3 reads
   bytes under a path-named argument, strings nested under one and `**kwargs` names; bytes
   elsewhere stay content. A bytes refusal names the argument, never the bytes, and a step-3
-  refusal's `to_dict()` drops `resolved_path`. Trap: a rooted `SafePath` refuses a symlink
-  loop on 3.11 and 3.12 only because `Path.resolve()` raised there; from 3.13 it returns the
-  loop and the check admits it (the open fails with ELOOP). Test path code on 3.13 too.
+  refusal's `to_dict()` drops `resolved_path`. Since 1.3.8 both resolve through
+  `filesystem._resolve_strictly` (iterative, `lstat` per component, 40 links), never
+  `realpath` or `Path.resolve()`, whose loop handling differs between 3.12 and 3.13: a loop,
+  too many links or an unreadable link is refused on every version. `followed` records each
+  link the walk reads, and the descriptor check reads those too (Linux's `/dev/fd` is a link
+  to `/proc/self/fd`). Test path code on 3.12 and 3.13, and on Linux for `/proc`.
   ([why private first](../decisions/2026-12-20-paths-sql-bridge-137-advisory-scope.md))
+  ([1.3.8](../decisions/2026-12-20-hosts-paths-138-advisory-scope.md))
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot
