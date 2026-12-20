@@ -1,0 +1,62 @@
+# discovery: a coding agent that reads a repository you trust and reports what it finds,
+# through Claude Code's hooks (`airlock hook --host claude-code --policy <this file>`).
+# Guide: docs/guide/coding-agent-policies.md.
+#
+# Start the hook in the checkout: "." below is the directory the process that loads this
+# file starts in, read once when it loads.
+#
+# What it enforces, for each call the hook sees:
+# - Read, Grep and Glob read only below ".", through links that stay below it, and never
+#   the files deny_patterns names (.env, .git, keys, cloud and registry credentials).
+# - Bash runs only the commands `allow` lists, all of them readers: rg, cat, ls, find,
+#   head, tail, wc, and git status, log, diff, show and blame. Every other program is
+#   refused (default = "deny"). find may not run -exec, -execdir, -ok or -okdir, and its
+#   write actions (-delete, -fprint) need a rule that names them, which none does; rg may
+#   not run --pre.
+# - No writes. Write, Edit, MultiEdit and NotebookEdit are refused by name, and
+#   redirect_deny = ["*"] refuses every place a redirection or a writer's argument would
+#   write (`> out.txt`, `git diff --output=out.txt`). /dev/null and the other
+#   redirect_allow defaults stay writable.
+# - No network. WebFetch, WebSearch and every MCP tool are refused by name; no network
+#   client is allowed, nor git fetch, pull, push or clone. git_remotes = [] refuses a git
+#   command that names a remote or a URL even if a rule is added for it, and internal_urls
+#   refuses a command that names an internal address.
+# - The shell's read_deny defaults stay: this file does not set read_deny, and setting it
+#   would replace them. So `cat .env`, `cat /proc/self/environ` and `cat ~/.aws/credentials`
+#   are refused; printenv, env and ps are refused because no rule allows them.
+#
+# What it does not enforce:
+# - Bash reads are not held to the checkout, only to read_deny: `cat /etc/hosts` and
+#   `git diff --no-index /etc/hosts /dev/null` run.
+# - A recursive search reads every file below the directory it names (`rg --hidden TOKEN .`,
+#   a Grep of "."), a .env there included: Airlock checks the path a call names, not the
+#   files a search opens. Keep secrets out of the checkout.
+# - The shell check reads a command's words, not the links on disk: `cat notes.md` reads
+#   wherever a link notes.md already in the checkout points.
+# - A repository's own .git/config (an alias, a pager, core.fsmonitor, diff.external) runs
+#   what it names when git runs. Use this role only on a repository you trust; for one you
+#   do not, use ci-untrusted-pr.toml, which has no Bash.
+# - Airlock checks each call before it runs; it does not sandbox Bash.
+
+schema_version = 1
+default_deny = true
+allowed_tools = ["Read", "Grep", "Glob", "Bash"]
+denied_tools = ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*"]
+
+[shell_command_policy]
+allow = [
+    "rg", "cat", "ls", "find", "head", "tail", "wc",
+    "git status", "git log", "git diff", "git show", "git blame",
+]
+deny = ["find -exec*", "find -ok*", "rg --pre*"]
+default = "deny"
+redirect_deny = ["*"]
+git_remotes = []
+internal_urls = "deny"
+
+[airlock.filesystem]
+# allow_symlinks = true follows a link only while the path it resolves to stays below ".":
+# linkdir -> src is read, notes.md -> /proc/self/environ is refused.
+allowed_roots = ["."]
+allow_symlinks = true
+deny_patterns = ["**/.env*", "**/.git/**", "**/*.pem", "**/*.key", "**/.ssh/**", "**/.aws/**", "**/.npmrc", "**/.pypirc", "**/.netrc"]

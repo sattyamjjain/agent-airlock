@@ -64,6 +64,12 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`fastmcp_integration.py`](fastmcp_integration.py) | FastMCP server with all security features |
 | [`airlock_run/`](airlock_run/) | `airlock run` in front of a FastMCP stdio server: a policy file, a client, one call refused |
 
+### Coding-agent hooks
+
+| File | Description |
+|------|-------------|
+| [`coding-agent-policies/`](coding-agent-policies/) | Five policy files for `airlock hook --host claude-code`, one per role (discovery, validation, patching, reporting, a CI review of an untrusted pull request), each commented with what it enforces and what it does not ([guide](../docs/guide/coding-agent-policies.md)) |
+
 ### Framework Integrations
 
 | File | Framework | Key Features |
