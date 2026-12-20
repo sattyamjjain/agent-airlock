@@ -11,6 +11,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.9] - 2026-12-20
+
+A patch release: the coding-agent hooks read every path among a call's arguments where the
+host opens it, `FilesystemPolicy`'s deny patterns read the places a path passes through on its
+way, and `EgressVolumeGuard` refuses a body it cannot encode. Each reading moves a verdict
+toward refusal. A differential against 1.3.8's code, identical on Python 3.12 and 3.13, moved
+2,299 of 30,000 generated hook calls to refusal and none to admission, and 152 of 48,720
+generated paths to refusal in `validate_path` and none to admission.
+
+### Fixed
+
+- The coding-agent hooks (`airlock hook`, the hook routes of `airlock serve` and Docker MCP
+  Gateway's interceptor) and `airlock permission-prompt` read each path among a call's
+  arguments under the call's working directory wherever it sits: nested in objects and
+  lists, as a mapping key, as an argument's own name, and under every argument role the
+  path check reads (`url`, `secret_ok` and `path_segment` too). A string led or ended by
+  whitespace or U+FEFF is also read trimmed, as a host that trims it opens it, and a path
+  written with a leading `~` both as a home path and under the working directory. A `file:`
+  URI is read as the path it names and, as a tool that opens it as a path would, as written
+  under the working directory; a relative one, or a relative path in a call with no working
+  directory, is refused, and so is one no URL parser reads (rule `door_path_unreadable`).
+  The engine decides each call first, with the arguments it got in 1.3.8, so a call it
+  refuses is refused with 1.3.8's reason and reaches its alerts, quarantine, run budget,
+  sequence history and decision log as before; the hook's own readings refuse a call only
+  once the engine has admitted it.
+- A hook refuses a call where an argument its host adapter works out for the check (the
+  files a Codex patch names) differs from an argument of the same name the call carries.
+- `FilesystemPolicy.deny_patterns` are also matched against the path as written (made
+  absolute) and against the place of each symlink met on the way, so a link inside a
+  denied directory is refused wherever it points. The places of one path share a budget of
+  8.3 short-name spellings; past it the path is refused as `SHORT_NAME_LIMIT`. A list of
+  eight patterns or more is first asked as one regular expression whether any pattern
+  meets a path: against 8,000 patterns a path with no links takes 0.03 s (0.31 s in
+  1.3.8), and one reached through 30 links 0.6 s (0.19 s in 1.3.8).
+- `validate_path` gives the same refusal reason on every supported Python for a path it
+  cannot resolve.
+- `EgressVolumeGuard` refuses a body it cannot encode (a lone surrogate, a value whose
+  `str()` raises, one nested too deep) as `egress_unreadable`, where it raised.
+
+### Changed
+
+- `airlock permission-prompt` receives no working directory from its host, so under a
+  filesystem policy it now refuses a `~` path and a `file:` URI, as it refused a relative
+  path; so does Docker MCP Gateway's interceptor run without `--cwd`.
+- On Windows, where paths resolve through `os.path.realpath`, deny patterns read the
+  written and the resolved path only (stated on `FilesystemPolicy`).
+
+### Tests
+
+- Hypothesis property suites for URL and endpoint parsing, the shell command policy's host
+  check, `CodeSandboxBridgeGuard`, `ReadOnlySQLGuard` and path validation
+  (`tests/fuzz/test_pbt_*.py`), and Atheris harnesses for the same five under `fuzz/`, run
+  by ClusterFuzzLite.
+- agent-audit-kit's example starter policy is held under `tests/fixtures/agent_audit_kit/`
+  and checked with `airlock policy check` (`tests/test_scan_then_enforce_page.py`).
+
+### Benchmarks
+
+- Every dated row but the harness row re-run on 2026-12-20 against 1.3.8. Block rate p50
+  0.0036 ms (README now "~4µs"); per-call overhead under the defaults 108 µs p50 (94 µs on
+  2026-12-06); MCPTox, ToolPrivBench, the AgentDojo bound, conformance and both gateway
+  arms reproduced, with one MCPTox split moving (52/257, was 51/258).
+
+### Documentation
+
+- SECURITY.md lists GHSA-22h9-6w6j-qh7f and GHSA-vq24-84hq-jwp7, fixed in 1.3.8, with
+  their VEX documents.
+- The concepts page, the shell guide and the shadow-mode page describe what 1.3.8 reads.
+- `docs/security/review-wanted.md`: where outside review of the parsers helps most and how
+  to report, linked from SECURITY.md and GOVERNANCE.md.
+- The OWASP Agentic, LLM and MCP Top 10 matrices re-verified on 2026-12-20; the MCP08
+  OpenTelemetry row now says 1.0.0 removed the `audit_otel_*` settings.
+
 ## [1.3.8] - 2026-12-20
 
 A patch release: the URL checks and the shell policy read a URL's host in more of the
