@@ -55,8 +55,9 @@ make help          # every target, the claim gates included (scripts/CLAUDE.md)
 Docker integration tests are **opt-in** (default `addopts` carries `-m 'not docker'`; run
 them with `pytest -m docker`). CI is `ci.yml` (`test`, `lint`, `docs`, `bare-install`,
 `docker-sandbox`, `security`, `plugin-validate`, `version-tag-guard`, and since 0.15.0
-`integrations`, one entry per agent SDK, not required) on PRs and pushes to
-`main`, plus `publish.yml` on a published release (PyPI, release assets and, since 0.14.0,
+`integrations`, one entry per agent SDK, not required) on PRs, pushes to `main` and nightly
+(a PR runs `integrations` and the client jobs only when it changes their paths, the `changes`
+job; a newer push cancels the run it replaces), plus `publish.yml` on a published release (PyPI, release assets and, since 0.14.0,
 the signed `serve` image), and `codeql.yml` / `scorecard.yml` (0.12.1). The `main` ruleset
 is active and requires `test (3.x)`, `lint`, `docs`, `bare-install`, `security`,
 `docker-sandbox`, `typescript (node 20/22)` and CodeQL's `Analyze` jobs (`gh api repos/sattyamjjain/agent-airlock/rulesets`

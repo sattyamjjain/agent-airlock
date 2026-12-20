@@ -121,6 +121,7 @@ class TestTheFirstReview:
         assert ALLOW.decide(line).verdict == "allow"
         assert ASK.decide(line).verdict == "ask"
 
+    @pytest.mark.timing
     def test_many_known_program_words_stay_linear(self) -> None:
         """Round 1: every bare `$NAME` scanned every variable name, about 4x per doubling
         (14 ms at 500, 212 ms at 2,000 on eb53c56e). Only this reading is timed: the
@@ -224,6 +225,7 @@ class TestTheSecondReview:
         assert ALLOW.decide(line).verdict == "allow", line
         assert ASK.decide(line).verdict == "ask", line
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "shape",
         [

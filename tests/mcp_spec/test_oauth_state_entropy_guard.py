@@ -114,6 +114,7 @@ class TestEvaluateOrRaise:
 
 
 class TestPerformance:
+    @pytest.mark.timing
     def test_p99_under_0_8ms(self, guard: OAuthStateEntropyGuard) -> None:
         """p99 < 0.8 ms as the best of five 100-sample batches (0.10.28).
 

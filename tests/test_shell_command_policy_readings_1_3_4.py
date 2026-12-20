@@ -135,6 +135,7 @@ class TestRunTimeValues:
     def test_a_value_read_from_input_is_refused(self, command: str) -> None:
         _refused(command)
 
+    @pytest.mark.timing
     def test_many_positional_words_are_read_quickly(self) -> None:
         start = time.perf_counter()
         words = " ".join(f"a{i}.js" for i in range(5000))
@@ -203,12 +204,14 @@ class TestUnsetWords:
     def test_ordinary_use_is_allowed(self, command: str) -> None:
         _allowed(command)
 
+    @pytest.mark.timing
     def test_more_readings_than_the_budget_are_refused_quickly(self) -> None:
         start = time.perf_counter()
         decision = OPEN.decide("node " + " ".join(["$X"] * 1300) + " -e1")
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
         assert time.perf_counter() - start < 5 * _SLOWDOWN
 
+    @pytest.mark.timing
     def test_many_unset_words_without_code_are_allowed_quickly(self) -> None:
         start = time.perf_counter()
         decision = OPEN.decide("node " + " ".join(["$X"] * 1300))

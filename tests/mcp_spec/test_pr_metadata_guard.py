@@ -163,6 +163,7 @@ class TestPerformance:
     only catches order-of-magnitude regressions.
     """
 
+    @pytest.mark.timing
     def test_sanitize_4kb_under_1ms(self) -> None:
 
         ceiling_ms = 6.0 if coverage_active() else 1.0

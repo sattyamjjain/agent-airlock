@@ -255,6 +255,7 @@ class TestHostSpellings:
 
         assert shell_command_policy._DOTS is DOTS
 
+    @pytest.mark.timing
     def test_linear_time(self) -> None:
         """Best of three runs, at four times the input: linear is about 4x. Coverage slows
         both sizes alike."""

@@ -38,12 +38,22 @@ make check-registry-parity              # declared version must not outrun PyPI
 make check-registry-parity-distance     # release-only: refuse to skip a version
 ```
 
-What CI runs — `ci.yml` jobs, on PRs and pushes to `main`:
+What CI runs — `ci.yml` jobs, on PRs, pushes to `main` and nightly (21:30 UTC). A newer
+push to the same PR or to `main` cancels the run it replaces (`concurrency`; `codeql.yml` too):
+the account runs at most 20 jobs at once across all its repositories.
+
+- `changes` — on a PR, the files it changes (`git diff HEAD^1 HEAD` on the merge commit);
+  `integrations` and the client jobs (`typescript`, `go`, `rust`, `java`, `dotnet`) run only
+  when one matches their list in that job, and always on `main`, nightly and by hand. A job
+  skipped by `if` reports success, so a required check (`typescript`) can be gated this way;
+  never gate one with `paths:`, which leaves it pending. If `changes` fails, they all run.
 
 - `test` (full Python matrix) — installs `.[dev,redis,mcp,crypto]`, imports the redis,
   FastMCP and cryptography extras, then runs the extra-backed test files and fails
   unless their summary is passes only (a skip, xfail, error or failure fails it); ruff
-  check, mypy, pytest with the coverage floor; on 3.11 only, `generate_benchmark.py
+  check, mypy, pytest on every core (`-n auto`, `-m "not docker and not timing"`) with the
+  coverage floor, then the `timing` tests one at a time, under coverage with no floor (their
+  ceilings widen under coverage, and CI's are those); on 3.11 only, `generate_benchmark.py
   --check` and a pytest-benchmark smoke run that asserts the suite executes (deliberately
   not a latency threshold). Why those extras: `tests/CLAUDE.md`.
 - `lint` — `ruff format --check` only.

@@ -541,6 +541,7 @@ class TestTheDependencyRule:
         _guard(opener=counting).evaluate({"command": "npm install furukotest"})
         assert asked == [f"{NPM}furukotest"]
 
+    @pytest.mark.timing
     def test_a_2000_dependency_manifest_stays_inside_the_lookup_timeout(self) -> None:
         dependencies = {f"dep-{index}": "^1.0.0" for index in range(1999)}
         dependencies["last"] = "git+https://example.test/last.git"

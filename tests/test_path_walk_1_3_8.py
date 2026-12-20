@@ -328,6 +328,7 @@ class TestDescriptorPaths:
     def test_other_paths_are_not_read_so(self, value: str) -> None:
         validate_path(value, FilesystemPolicy(deny_patterns=["x"], allow_symlinks=True))
 
+    @pytest.mark.timing
     def test_read_in_linear_time(self) -> None:
         """Runs of ``./`` between the parts (review round 2: the pattern backtracked, so a
         2 KB value took seconds and a 4 KB one most of a minute)."""

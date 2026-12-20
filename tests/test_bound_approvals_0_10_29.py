@@ -458,6 +458,7 @@ class TestApprovalLedger:
             thread.join()
         assert sorted(won) == [False, True]
 
+    @pytest.mark.timing
     def test_two_processes_sharing_a_sqlite_ledger_one_claim_wins(self, tmp_path: Path) -> None:
         db = tmp_path / "ledger.db"
         ledger = SQLiteApprovalLedger(db)

@@ -175,6 +175,7 @@ class TestSizeCap:
 
 
 class TestPerformance:
+    @pytest.mark.timing
     def test_p99_under_1_5ms(self, guard: ElicitationGuard) -> None:
         """p99 < 1.5 ms, measured as the best of five batches.
 

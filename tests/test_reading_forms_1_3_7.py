@@ -2203,6 +2203,7 @@ class TestKernelPrefixReadingTime:
         shell = ShellCommandPolicy(default="allow", read_deny=("/etc/*",))
         _linear(make, lambda text: shell.evaluate({"command": text}), 500)
 
+    @pytest.mark.timing
     def test_bytes_read_in_linear_time(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -169,6 +169,7 @@ class TestApproverTimeout:
 
         return approver
 
+    @pytest.mark.timing
     def test_sync_refuses_at_the_deadline_and_ignores_the_late_grant(self, events: _Events) -> None:
         pay, ran = _gated(self._late(0.6), timeout=0.2)
         started = time.monotonic()
@@ -181,6 +182,7 @@ class TestApproverTimeout:
         time.sleep(0.6)  # the approver answers GRANT now; nothing reads it
         assert ran == []
 
+    @pytest.mark.timing
     def test_async_refuses_at_the_deadline_and_ignores_the_late_grant(self) -> None:
         ran: list[str] = []
         policy = SecurityPolicy(
@@ -346,6 +348,7 @@ class TestResolverAndFrozenPolicy:
 class TestOversightDecorator:
     """``requires_human_oversight`` enforces its timeout and flags an unreadable answer."""
 
+    @pytest.mark.timing
     def test_the_timeout_is_enforced(self) -> None:
         def approver(request: Any) -> OversightResponse:
             time.sleep(0.6)

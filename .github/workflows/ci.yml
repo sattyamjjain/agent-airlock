@@ -5,12 +5,67 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # Nightly (03:00 IST), so the jobs a pull request skips (`changes` below) still run every
+  # day against the newest SDK and toolchain releases.
+  schedule:
+    - cron: "30 21 * * *"
+  workflow_dispatch:
 
 # Every job reads the repository and nothing more (OpenSSF Scorecard: Token-Permissions).
 permissions:
   contents: read
 
+# A newer push to the same pull request, or a newer merge to main, cancels the run it
+# replaces. The account runs at most 20 jobs at once across all its repositories (GitHub
+# Free), and on 2026-12-20 two merges nine seconds apart ran two full main runs of 37 jobs.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    # Which optional jobs a pull request needs: `integrations` and the client jobs run only
+    # when it changes a path they test (lists below), and always on main, nightly and by
+    # hand. A job skipped by its `if` reports success, which is why `typescript` can be
+    # gated while it is a required check (a workflow skipped by `paths:` would leave the
+    # check pending instead). If this job fails, every gated job runs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      integrations: ${{ steps.paths.outputs.integrations }}
+      clients: ${{ steps.paths.outputs.clients }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # A pull request checks out its merge commit: HEAD^1 is main, so the diff
+          # below is what the pull request changes.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Read the paths the pull request changes
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "integrations=true" >> "$GITHUB_OUTPUT"
+            echo "clients=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git diff --name-only HEAD^1 HEAD > changed.txt
+          cat changed.txt
+          # The adapters, what they wrap and the call path they run through.
+          if grep -qE '^(src/agent_airlock/(integrations|mcp|doors)/|src/agent_airlock/(core|context|_arg_walk|roles|validator)\.py$|tests/integrations/|tests/test_framework_integrations_extended\.py$|tests/test_call_path_0_10_28\.py$|pyproject\.toml$|\.github/workflows/ci\.yml$)' changed.txt; then
+            echo "integrations=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "integrations=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The clients, the server and wire schemas they talk to, and the door vectors.
+          if grep -qE '^(clients/|src/agent_airlock/(doors|schemas)/|conformance/|scripts/export_door_vectors\.py$|pyproject\.toml$|\.github/workflows/ci\.yml$)' changed.txt; then
+            echo "clients=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "clients=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     runs-on: ubuntu-latest
     # A run took 7 to 19 minutes over eight runs in December 2026 (3.11 and 3.12 the
@@ -109,8 +164,23 @@ jobs:
           mypy src/
 
       - name: Run tests with coverage
+        # On every core of the runner (4 for a public repository). One at a time this step
+        # took 14 to 18 minutes (December 2026), most of the time a pull request waited for;
+        # four workers with coverage took 3 min 12 s locally against 14.5 min. The `timing`
+        # tests run in the next step.
         run: |
-          pytest tests/ -v --cov=agent_airlock --cov-report=xml --cov-report=term-missing --cov-fail-under=82
+          pytest tests/ -n auto -m "not docker and not timing" --cov=agent_airlock --cov-report=xml --cov-report=term-missing --cov-fail-under=82
+
+      - name: Run the timing tests one at a time
+        # Each asserts how long something took (`@pytest.mark.timing`; the marker's test,
+        # tests/test_timing_tests_marked.py, fails on one left unmarked), so none runs while
+        # other workers hold the cores. Under coverage, as they always ran in CI: each widens
+        # its ceiling while coverage runs (tests/_coverage_state.py), and the tight ceilings
+        # are for a local run (without coverage on a runner, 3.15 measured 1.007 ms against
+        # 1.0). No floor and no report here: the step above holds the coverage floor.
+        if: ${{ !cancelled() }}
+        run: |
+          pytest tests/ -m "timing and not docker" --cov=agent_airlock --cov-report= --cov-fail-under=0 -p no:cacheprovider
 
       - name: Benchmark drift gate
         if: matrix.python-version == '3.11'
@@ -176,6 +246,8 @@ jobs:
     # check: an upstream release can break an entry without any change here, and the red
     # entry names the SDK to look at.
     name: integrations (${{ matrix.sdk }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.integrations == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -276,6 +348,8 @@ jobs:
     # airlock serve (started from this checkout) and read the verdicts back through the
     # client, so the client and the Python decision cannot drift apart.
     name: typescript (node ${{ matrix.node }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -310,6 +384,8 @@ jobs:
     # vector through a real airlock serve (started from this checkout) over TCP and a Unix
     # socket, and hold its types to the wire schemas. 1.22 is go.mod's floor.
     name: go (${{ matrix.go }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -343,6 +419,8 @@ jobs:
     # 0.18.0: the Rust client for airlock serve (clients/rust), held to the same door
     # vectors and wire schemas, against a real airlock serve started from this checkout.
     name: rust
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -376,6 +454,8 @@ jobs:
     # door vector through a real airlock serve (started from this checkout) over a Unix
     # socket and over TCP, and fail when the client's records drift from the wire schemas.
     name: java (jdk ${{ matrix.java }})
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -408,6 +488,8 @@ jobs:
   dotnet:
     # 0.18.0: the .NET client for airlock serve (clients/dotnet), tested the same way.
     name: dotnet (net8.0)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

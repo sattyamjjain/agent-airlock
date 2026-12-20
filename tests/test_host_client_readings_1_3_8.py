@@ -446,6 +446,7 @@ class TestTheArgumentScanReadsEverything:
         assert not decision.allowed
         assert decision.verdict.value == "deny_uninspectable"
 
+    @pytest.mark.timing
     def test_a_huge_range_is_read_at_once(self) -> None:
         started = time.perf_counter()
         assert GUARD.check({"u": range(10**12)}).allowed

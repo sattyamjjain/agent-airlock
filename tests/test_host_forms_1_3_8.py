@@ -394,6 +394,7 @@ class TestAnAuthorityParsersReadDifferently:
         assert "secret-path" not in " ".join([*decision.explain, *decision.fix_hints])
         assert "fd00" not in " ".join(decision.fix_hints)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "make",
         [
@@ -473,6 +474,7 @@ class TestTheShellPolicyReadsTheHost:
     def test_array_assignments_stay_as_they_were(self, line: str) -> None:
         assert ShellCommandPolicy(default="allow").decide(line).verdict == "allow"
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         "make",
         [

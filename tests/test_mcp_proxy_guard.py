@@ -65,6 +65,7 @@ class TestMCPSession:
         assert session.session_id == "sess-123"
         assert session.user_id == "user-001"
 
+    @pytest.mark.timing
     def test_with_created_at(self) -> None:
         """Test session with creation timestamp."""
         session = MCPSession(

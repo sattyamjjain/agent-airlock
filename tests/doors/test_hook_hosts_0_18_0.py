@@ -686,6 +686,7 @@ class TestTheWholeExchangeDeadline:
     kept ``airlock-hook`` and ``airlock hook --serve`` past their host's hook timeout, and a
     host that runs the call when its hook times out ran it (0.18.0)."""
 
+    @pytest.mark.timing
     def test_forward_refuses_a_trickled_allow(self, trickler: Callable[[bytes], _Trickler]) -> None:
         server = trickler(ALLOW)
         started = time.monotonic()
@@ -693,6 +694,7 @@ class TestTheWholeExchangeDeadline:
             airlock_hook_client.forward("kiro", b"{}", server.url, None, 0.5)
         assert time.monotonic() - started < 2.5
 
+    @pytest.mark.timing
     def test_the_self_test_is_bounded_too(self, trickler: Callable[[bytes], _Trickler]) -> None:
         server = trickler(json.dumps({"version": "x", "hosts": ["kiro"]}).encode())
         started = time.monotonic()
@@ -700,6 +702,7 @@ class TestTheWholeExchangeDeadline:
             airlock_hook_client.self_test("kiro", server.url, None, 0.5)
         assert time.monotonic() - started < 2.5
 
+    @pytest.mark.timing
     def test_airlock_hook_refuses_in_time(
         self, tmp_path: Path, trickler: Callable[[bytes], _Trickler]
     ) -> None:
@@ -718,6 +721,7 @@ class TestTheWholeExchangeDeadline:
         assert result.returncode == 2 and b"within 0.5 seconds" in result.stderr
         assert time.monotonic() - started < 4.5
 
+    @pytest.mark.timing
     def test_airlock_hook_serve_refuses_in_time(
         self,
         tmp_path: Path,

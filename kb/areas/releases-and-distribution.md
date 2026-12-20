@@ -180,6 +180,12 @@ lower case, so tools can find it.
   ([why](../decisions/2026-12-06-integrations-job-not-required.md)).
 - `ci.yml` runs only on PRs whose base is `main`, so a stacked PR keeps base `main`. After
   `main` moves, wait for a PR to read MERGEABLE before merging.
+- **CI's runner budget.** The account runs at most 20 jobs at once, shared with its other
+  repositories. A PR runs the integration and client jobs only when it changes their paths
+  (they run on `main` and nightly), a newer push cancels the run it replaces, and the suite
+  runs on every core with the `timing` tests apart
+  ([why](../decisions/2026-12-20-ci-runner-budget.md)). Gate a required check with a job
+  `if`, never `paths:`. Open one PR at a time and merge one at a time.
 - Every action is pinned to a commit SHA, and tool installs use hash-pinned locks. CI checks
   that every tool lock installs on Python 3.11; Dependabot leaves base-image Python versions
   and `@types/node` majors alone

@@ -569,6 +569,7 @@ class TestTheSecondReview:
     def test_a_value_the_shell_decides_alone_decides_nothing(self, command: str) -> None:
         assert ALLOW.decide(command).verdict == "allow", ALLOW.decide(command)
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("program", "count", "seconds"), [("rm", 20000, 3.0), ("mv", 10000, 4.0)]
     )
@@ -716,6 +717,7 @@ class TestTheThirdReview:
         assert ALLOW.decide(command).verdict == "allow", ALLOW.decide(command)
         assert shell_command_defaults()["shell_policy"].decide(command).verdict == "ask"
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("line", "seconds"),
         [
