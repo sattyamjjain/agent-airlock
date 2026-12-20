@@ -11,6 +11,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (no entries yet)
 
+## [1.3.7] - 2026-12-20
+
+A patch release: the path checks read a path in more of the forms a file system opens and in
+more of the arguments that hold one, `ReadOnlySQLGuard` reads more of what a condition field
+can hold, and `CodeSandboxBridgeGuard` reads more of the places code keeps a loader. Each
+reading is added beside the 1.3.6 one, so a verdict only moves toward refusal. A
+differential against 1.3.6's code for these checks, over 356,000 generated decisions
+(`SafePath`, `validate_path`, the SQL and bridge guards, and 8,000 shell lines under two
+policies), moved 37,399 to a refusal, 6,559 of them where 1.3.6 raised, and none the other
+way.
+
+### Added
+
+- `benchmarks/vs_agt/`: Airlock beside Microsoft's Agent Governance Toolkit 5.0.0,
+  pre-registered and deterministic. Under each project's strictest documented setting,
+  Airlock refused 12/12 malformed calls and 106/106 block-rate attacks; the toolkit refused
+  2/12 and 100/106; neither refused a benign call. Both handled 11/11 identity, delegation,
+  Cedar and approval scenarios. Per-call overhead not measured (`n=0`, host load 19.8).
+- `docs/explanation/vs-agent-governance-toolkit.md`: what the toolkit does better, what the
+  run shows, and what it does not.
+- `examples/agt_policy_backend.py`: Airlock's argument contract as a policy backend inside
+  the toolkit's `PolicyEvaluator`. An example, not a shipped adapter.
+
+### Fixed
+
+- `SafePath`, `FilesystemPolicy` and the shell policy read a path in more of the spellings
+  a file system opens as the same file.
+- The `@Airlock` filesystem step reads more of the arguments that hold a path. Bytes under
+  an argument that names no path stay content, as before.
+- `ReadOnlySQLGuard` reads more of what a condition field and the keys of a mapping under a
+  fragment field can hold, and refuses text it cannot read as held.
+- `CodeSandboxBridgeGuard` reads a loader kept as a value in more places and literal names
+  in more spellings.
+
+### Changed
+
+- A condition field (`where`, `filter`, `having` and their aliases) that starts with a
+  statement word is read as a statement, so a bare `end`, `begin` or `analyze` there is
+  refused, and so is plain text that starts with one (`Install guide`, `Reset password
+  requests`). An operator with its operand keeps the word a column (`end > 5`,
+  `commit IS NULL`).
+- A path refusal of bytes names the argument and the kind of problem, not the bytes. A
+  step-3 refusal's `to_dict()` no longer carries `resolved_path`; the log keeps it.
+
+### Documentation
+
+- "Scan, then enforce": agent-audit-kit in CI, a starter policy run in shadow mode, the
+  refusals read from the audit log, then enforcement. A test runs each step against the
+  page's own policy file.
+- "Where Airlock fits": what OpenAI Agents SDK guardrails, Codex auto-review, AgentCore
+  Policy and Claude Code auto mode cover and where each stops, each row sourced and dated
+  (a test fails once a row is more than 92 days old), and where Airlock and the gateway
+  plug-ins sit beside them.
+- The skill, the marketplace listing and the awesome-list draft name all 13 `airlock hook`
+  hosts and all 19 frameworks. The README's framework table has a row for each of the 19
+  and links Cedar, Rego and CEL to the external-policies guide.
+- Every client README gives its registry install line (the Rust client from crates.io, not
+  git), and `docs/COMPATIBILITY.md` gives each framework the floor its extra requires.
+- Tests: one table of frameworks, and `cli/hook._HOSTS`, hold every outward list of
+  frameworks and hook hosts. The compatibility floors, the client install lines, the
+  red-team adapter count and the release named beside the distribution test count are
+  gated too.
+
 ## [1.3.6] - 2026-12-19
 
 A patch release: the door decision engine, its tool contracts and `airlock run` read a
