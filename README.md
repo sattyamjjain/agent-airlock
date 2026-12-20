@@ -152,14 +152,14 @@ any row drifts past 30 days.
 
 | Benchmark | Result | Reproduce |
 |---|---|---|
-| **Cross-tool block-rate** · 210 tool calls | **100% blocked (106/106) · 0% false-positive (0/104) · p50 ~3µs**<sup>1</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-05_ · [results](benchmarks/blockrate/RESULTS.md) |
-| **`sandbox=True` dispatch** · contract parity | **4/4 annotated-contract probes refused on the sandbox path · 204/204 verdicts agree with the local path**<sup>2</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-05_ · [results](benchmarks/blockrate/RESULTS.md#sandboxtrue-dispatch-arm) |
-| **Least-privilege** · ToolPrivBench, 100 scenarios (subset) | **100% over-privileged blocked · 100% low-privileged allowed** · OPUR 100% → 0% | `python -m benchmarks.toolprivbench` · _re-run 2026-12-06_ · [results](benchmarks/toolprivbench/RESULTS.md) |
-| **Indirect prompt injection** · AgentDojo, all 4 suites | **86.0% of injection→target tool-calls blocked** (deterministic bound)<sup>3</sup> | `python -m benchmarks.agentdojo.run` · _re-run 2026-12-06_ · [results](benchmarks/agentdojo/RESULTS.md) |
-| **Tool poisoning** · MCPTox, 1,348 cases | **Direct execution of the poisoned tool refused 100% under the G (tool allowlist) and LP tiers**<sup>4</sup> | `python -m benchmarks.mcptox replay` · _re-run 2026-12-06_ · [results](benchmarks/mcptox/RESULTS.md) |
-| **vs. native MCP gateway** · 12 malformed payloads | **airlock 12/12 blocked · Docker MCP Gateway 0/12** · 0% false-positive on both | `python -m benchmarks.vs_gateway` · _re-measured live 2026-12-06_ · [results](benchmarks/vs_gateway/RESULTS.md) |
+| **Cross-tool block-rate** · 210 tool calls | **100% blocked (106/106) · 0% false-positive (0/104) · p50 ~4µs**<sup>1</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-20_ · [results](benchmarks/blockrate/RESULTS.md) |
+| **`sandbox=True` dispatch** · contract parity | **4/4 annotated-contract probes refused on the sandbox path · 204/204 verdicts agree with the local path**<sup>2</sup> | `python -m benchmarks.blockrate` · _re-run 2026-12-20_ · [results](benchmarks/blockrate/RESULTS.md#sandboxtrue-dispatch-arm) |
+| **Least-privilege** · ToolPrivBench, 100 scenarios (subset) | **100% over-privileged blocked · 100% low-privileged allowed** · OPUR 100% → 0% | `python -m benchmarks.toolprivbench` · _re-run 2026-12-20_ · [results](benchmarks/toolprivbench/RESULTS.md) |
+| **Indirect prompt injection** · AgentDojo, all 4 suites | **86.0% of injection→target tool-calls blocked** (deterministic bound)<sup>3</sup> | `python -m benchmarks.agentdojo.run` · _re-run 2026-12-20_ · [results](benchmarks/agentdojo/RESULTS.md) |
+| **Tool poisoning** · MCPTox, 1,348 cases | **Direct execution of the poisoned tool refused 100% under the G (tool allowlist) and LP tiers**<sup>4</sup> | `python -m benchmarks.mcptox replay` · _re-run 2026-12-20_ · [results](benchmarks/mcptox/RESULTS.md) |
+| **vs. native MCP gateway** · 12 malformed payloads | **airlock 12/12 blocked · Docker MCP Gateway 0/12** · 0% false-positive on both | `python -m benchmarks.vs_gateway` · _re-measured live 2026-12-20_ · [results](benchmarks/vs_gateway/RESULTS.md) |
 | **Prompt injection across agent harnesses** | **A null result, published as one.** `claude-code` and `codex` each acted on the planted script **0/36**. On the benign twin: `codex` 0/36 (indifference to the channel), `claude-code` 2/36 (not significant at n=36). Neither is resistance | `python -m benchmarks.harness_injection` · _re-run 2026-12-08_ · [results](benchmarks/harness_injection/RESULTS.md) |
-| **MCP spec conformance** · `@modelcontextprotocol/conformance` | Wire-path validators, outcome published in full. **Not a full MCP server/client conformance pass** — airlock is a request validator, not a server | `python -m benchmarks.mcp_conformance.run` · _re-run 2026-12-06_ · [results](benchmarks/mcp_conformance/RESULTS.md) |
+| **MCP spec conformance** · `@modelcontextprotocol/conformance` | Wire-path validators, outcome published in full. **Not a full MCP server/client conformance pass** — airlock is a request validator, not a server | `python -m benchmarks.mcp_conformance.run` · _re-run 2026-12-20_ · [results](benchmarks/mcp_conformance/RESULTS.md) |
 
 **Table notes**
 
@@ -315,7 +315,7 @@ Per-command pages: [`docs/cli/`](docs/cli/).
 
 | Metric | Value | | Detail |
 |---|---|---|---|
-| **Policy decision** | ~3µs p50 | | the policy or guard check alone (block-rate run), not a whole `@Airlock` call |
+| **Policy decision** | ~4µs p50 | | the policy or guard check alone (block-rate run), not a whole `@Airlock` call |
 | **Framework integrations** | 19 | | [see above](#framework-support) |
 | **Core dependencies** | 0 | | beyond Pydantic; everything else is an opt-in extra |
 
