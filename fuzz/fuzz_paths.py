@@ -4,11 +4,6 @@ Each may only return a path or refuse it with its documented error: the validato
 ``SafePathValidationError`` and ``validate_path`` ``PathValidationError``; anything else
 escaping is a crash. The rooted checks run against a small private tree (files, a deny-named
 file, a symlinked directory and a symlink out of the root) made once at start.
-
-Two inputs are held back while their properties in ``tests/fuzz/test_pbt_path_checks.py``
-are pending: the rooted validator is handed the text without NUL and lone surrogates
-(``test_with_a_root_any_text_and_symlink_loops``), and ``validate_path`` runs without
-``must_exist`` (``test_any_text_that_must_exist``). Drop each hold when its property passes.
 """
 
 from __future__ import annotations
@@ -49,15 +44,14 @@ _POLICIES = (
 def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name libFuzzer calls
     provider = atheris.FuzzedDataProvider(data)
     text = provider.ConsumeUnicode(len(data))
-    with contextlib.suppress(SafePathValidationError):
-        _UNROOTED(text)
-    readable = "".join(c for c in text if c != "\x00" and not "\ud800" <= c <= "\udfff")
-    with contextlib.suppress(SafePathValidationError):
-        _ROOTED(readable)
+    for validator in (_UNROOTED, _ROOTED):
+        with contextlib.suppress(SafePathValidationError):
+            validator(text)
     for policy in _POLICIES:
         for path in (text, os.path.join(str(_ROOT), text)):
-            with contextlib.suppress(PathValidationError):
-                validate_path(path, policy)
+            for must_exist in (False, True):
+                with contextlib.suppress(PathValidationError):
+                    validate_path(path, policy, must_exist=must_exist)
 
 
 def main() -> None:
