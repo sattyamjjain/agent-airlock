@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -114,25 +115,27 @@ class TestAVerifiedIdentityRuns:
 
 
 class TestAForgedIdentityIsRefused:
+    # Each case builds its envelope when it runs: one signed at collection expired before a
+    # slow CI run reached it (300 s), and the expiry check then answered first.
     @pytest.mark.parametrize(
-        ("signed", "call", "code"),
+        ("make", "call", "code"),
         [
-            (None, {}, "identity_missing"),
-            ("not an envelope", {}, "identity_malformed"),
-            ({"agent_id": "billing-agent"}, {}, "identity_malformed"),
-            (_signed(key=OTHER_KEY), {}, "identity_unknown_signer"),
-            (_signed(), {"agent_id": "admin-helper"}, "identity_mismatch"),
-            (_signed(), {"session_id": "s-2"}, "identity_mismatch"),
-            (_signed(), {"roles": ("reader", "admin")}, "identity_mismatch"),
-            (_signed(expires_in=None), {}, "identity_no_expiry"),
-            (_signed(expires_in=-120), {}, "identity_expired"),
+            (lambda: None, {}, "identity_missing"),
+            (lambda: "not an envelope", {}, "identity_malformed"),
+            (lambda: {"agent_id": "billing-agent"}, {}, "identity_malformed"),
+            (lambda: _signed(key=OTHER_KEY), {}, "identity_unknown_signer"),
+            (_signed, {"agent_id": "admin-helper"}, "identity_mismatch"),
+            (_signed, {"session_id": "s-2"}, "identity_mismatch"),
+            (_signed, {"roles": ("reader", "admin")}, "identity_mismatch"),
+            (lambda: _signed(expires_in=None), {}, "identity_no_expiry"),
+            (lambda: _signed(expires_in=-120), {}, "identity_expired"),
         ],
     )
     def test_it_is_refused_before_the_tool_runs(
-        self, signed: Any, call: dict[str, Any], code: str
+        self, make: Callable[[], Any], call: dict[str, Any], code: str
     ) -> None:
         ran: list[str] = []
-        result = _call(_tool(_policy(), ran), signed, **call)
+        result = _call(_tool(_policy(), ran), make(), **call)
         assert _refused(result), result
         assert ran == []
         assert code in result["error"]
