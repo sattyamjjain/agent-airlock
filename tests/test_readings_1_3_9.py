@@ -499,3 +499,120 @@ class TestComponentsAreComparedOnce:
     ) -> None:
         path = Path(("/" if absolute else "") + "/".join(names))
         assert filesystem._pattern_met(path, patterns) == _every_component(path, patterns)
+
+
+# ---- round two: what a door reads as a path is read where the host opens it ---------- #
+
+
+class TestAnchoredKeysNeverMeet:
+    @pytest.fixture
+    def setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DecisionEngine, Path]:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / "a").mkdir()
+        (work / "a" / "b.txt").write_text("x")
+        monkeypatch.chdir(work)
+        return engine, work
+
+    @pytest.mark.parametrize("relative_first", [True, False])
+    def test_two_keys_that_name_one_path_are_refused(
+        self, setup: tuple[DecisionEngine, Path], relative_first: bool
+    ) -> None:
+        engine, work = setup
+        relative, absolute = "a/b.txt", str(work / "a" / "b.txt")
+        # the value outside the roots sits under the key that comes first, so a mapping
+        # rebuilt key by key would drop it
+        first, second = (relative, absolute) if relative_first else (absolute, relative)
+        files = {first: "/etc/passwd", second: "x"}
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"files": files}, str(work)))
+        assert answer.exit_code == 2
+
+    def test_keys_that_name_different_paths_are_allowed(
+        self, setup: tuple[DecisionEngine, Path]
+    ) -> None:
+        engine, work = setup
+        files = {"a/b.txt": "x", "a/c.txt": "y"}
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"files": files}, str(work)))
+        assert answer.exit_code == 0
+
+
+class TestAPathLedByWhitespaceIsReadTrimmed:
+    @pytest.fixture
+    def setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DecisionEngine, Path]:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / ".ssh").mkdir()
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "lnk").symlink_to(work / ".ssh")
+        monkeypatch.chdir(work)
+        return engine, work
+
+    @pytest.mark.parametrize("path", [" /etc/passwd", "\t/etc/passwd", "\n lnk/config"])
+    def test_a_top_level_path(self, setup: tuple[DecisionEngine, Path], path: str) -> None:
+        engine, work = setup
+        answer = decide_hook(engine, HOSTS["claude-code"], _read(path, str(work)))
+        assert answer.exit_code == 2
+
+    @pytest.mark.parametrize("path", [" /etc/passwd", "\tlnk/config"])
+    def test_a_nested_path(self, setup: tuple[DecisionEngine, Path], path: str) -> None:
+        engine, work = setup
+        answer = decide_hook(
+            engine, HOSTS["claude-code"], _mcp({"opts": {"path": path}}, str(work))
+        )
+        assert answer.exit_code == 2
+
+    def test_one_that_meets_nothing_is_allowed(self, setup: tuple[DecisionEngine, Path]) -> None:
+        engine, work = setup
+        answer = decide_hook(engine, HOSTS["claude-code"], _read(" docs/notes.md", str(work)))
+        assert answer.exit_code == 0
+
+
+class TestEveryRoleStepThreeReadsIsAnchored:
+    def test_a_relative_file_uri_under_a_url_role(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / ".ssh").mkdir()
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "lnk").symlink_to(work / ".ssh")
+        (work / "elsewhere").mkdir()
+        monkeypatch.chdir(work / "elsewhere")  # read from here, the URI names nothing denied
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "WebFetch",
+            "tool_input": {"url": "file:lnk/config", "prompt": "p"},
+            "cwd": str(work),
+        }
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+
+    def test_a_web_url_under_a_url_role_is_allowed(self, tmp_path: Path) -> None:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "WebFetch",
+            "tool_input": {"url": "https://example.com/docs/a.txt", "prompt": "p"},
+            "cwd": str(work),
+        }
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 0
+
+
+class TestAnArgumentsOwnNameIsReadUnderTheWorkingDirectory:
+    @pytest.fixture
+    def setup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DecisionEngine, Path]:
+        engine, work = _door(tmp_path, ["**/.ssh/**"])
+        (work / ".ssh").mkdir()
+        (work / ".ssh" / "config").write_text("Host x\n")
+        (work / "lnk").symlink_to(work / ".ssh")
+        (work / "elsewhere").mkdir()
+        monkeypatch.chdir(work / "elsewhere")
+        return engine, work
+
+    def test_a_name_through_a_link_into_a_denied_directory(
+        self, setup: tuple[DecisionEngine, Path]
+    ) -> None:
+        engine, work = setup
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"lnk/config": 1}, str(work)))
+        assert answer.exit_code == 2
+
+    def test_a_name_that_meets_nothing_is_allowed(self, setup: tuple[DecisionEngine, Path]) -> None:
+        engine, work = setup
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"docs/a.md": 1}, str(work)))
+        assert answer.exit_code == 0

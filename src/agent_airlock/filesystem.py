@@ -71,6 +71,9 @@ class FilesystemPolicy:
                       resolved path and, since 1.3.9, the path as written (made
                       absolute) and the place of each symlink met on the way, so a
                       link inside a denied directory is refused wherever it points.
+                      On Windows the path is resolved with ``os.path.realpath``,
+                      which reports no link it met, so there the patterns read only
+                      the written and the resolved path.
                       Supports ** for recursive matching. A pattern
                       with a dot-led component (``*.env``, ``**/.ssh/**``) is also
                       matched case-folded; one without (``id_rsa``,

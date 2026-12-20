@@ -23,6 +23,7 @@ from ..._log import structlog
 from ...core import _file_uri_path, _filesystem_path, _looks_like_path
 from ...exceptions import AirlockError
 from ...filesystem import PathValidationError, validate_path
+from ..contract import _own_parameter
 from ..engine import DecisionEngine
 from ..pins import PinStore
 from ..schema import CheckRequest, Verdict
@@ -231,12 +232,14 @@ def _path_reading(
     """The path step 3 reads in one string of the call's arguments, or None for none.
 
     A ``path`` role makes a top-level string a path as written (no ``file:`` URI is read
-    there, as step 3 reads it); any other role but None makes nothing one. Elsewhere a
-    ``file:`` URI is read as the path it names, and a string is a path when step 3 reads
-    one there (``core._filesystem_path``) or, at a ``legacy`` place (a top-level string or
-    an item of a top-level list), when the door's own wider test says so, as it did before
-    1.3.9."""
-    if role not in (None, "path"):
+    there, as step 3 reads it); ``free_text`` and ``command`` make nothing one, and every
+    other role is read as step 3 reads it (until round two of 1.3.9's reviews only None
+    and ``path`` were, so a ``url`` role's relative ``file:`` URI was read from the door's
+    own directory). Elsewhere a ``file:`` URI is read as the path it names, and a string is
+    a path when step 3 reads one there (``core._filesystem_path``) or, at a ``legacy``
+    place (a top-level string or an item of a top-level list), when the door's own wider
+    test says so, as it did before 1.3.9."""
+    if role in ("free_text", "command"):
         return None
     if depth == 0 and role == "path" and not is_key:
         return text
@@ -258,13 +261,17 @@ class _Anchoring:
     A relative path is made absolute against ``cwd`` at any depth (until 1.3.9 only a
     top-level string or an item of a top-level list was, so a nested one was read against
     the door's own directory). A ``~`` path, led by whitespace or not, is left for step 3
-    to expand and kept in ``homes`` for the door to read under ``cwd`` too. A relative
-    ``file:`` URI is refused: the check cannot say which of its readings the tool opens.
+    to expand and kept in ``homes`` for the door to read under ``cwd`` too. A path led or
+    ended by whitespace is also kept in ``trimmed`` as a host that trims it opens it, made
+    absolute. A relative ``file:`` URI is refused: the check cannot say which of its
+    readings the tool opens. So is a mapping two of whose keys are made the same path
+    (``door_key_clash``): the check would read one value where the host has two.
     """
 
     cwd: str
     usable: bool
     homes: list[str] = field(default_factory=list)
+    trimmed: list[str] = field(default_factory=list)
 
     def text(
         self, text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
@@ -279,6 +286,7 @@ class _Anchoring:
         if reading.lstrip().startswith("~"):
             self.homes.append(reading)
             return text
+        self.note_trimmed(reading)
         if os.path.isabs(reading):
             return text
         if reading != text:
@@ -286,6 +294,41 @@ class _Anchoring:
         if not self.usable:
             raise _Unanchorable("door_relative_path")
         return os.path.join(self.cwd, text)
+
+    def name(self, key: str, role: Any) -> None:
+        """Read a top-level argument name step 3 reads as a path, under ``cwd``.
+
+        Step 3 reads it from the directory the door runs in, so the door reads it where the
+        host opens it and keeps it in ``trimmed``; ``~`` names go to ``homes``."""
+        reading = _path_reading(
+            key, argument=key, key=key, depth=0, is_key=True, role=role, legacy=False
+        )
+        if not reading:
+            return
+        if reading.lstrip().startswith("~"):
+            self.homes.append(reading)
+            return
+        self.note_trimmed(reading)
+        if os.path.isabs(reading):
+            return
+        if reading != key:
+            raise _Unanchorable("door_relative_uri")
+        if not self.usable:
+            raise _Unanchorable("door_relative_path")
+        self.trimmed.append(os.path.join(self.cwd, reading))
+
+    def note_trimmed(self, reading: str) -> None:
+        """Keep ``reading`` as a host that trims whitespace opens it, when that differs.
+
+        A relative one is kept only against a usable ``cwd``: with none, the reading as
+        written is relative too, and refused as ``door_relative_path``."""
+        trimmed = reading.strip()
+        if not trimmed or trimmed == reading:
+            return
+        if os.path.isabs(trimmed):
+            self.trimmed.append(trimmed)
+        elif self.usable:
+            self.trimmed.append(os.path.join(self.cwd, trimmed))
 
     def value(
         self, value: Any, *, argument: str, key: str, depth: int, role: Any, legacy: bool
@@ -314,6 +357,8 @@ class _Anchoring:
                     )  # fmt: skip
                 else:
                     name_read = name
+                if name_read in anchored:
+                    raise _Unanchorable("door_key_clash")
                 anchored[name_read] = self.value(
                     item, argument=argument, key=name if isinstance(name, str) else key,
                     depth=depth + 1, role=role, legacy=False,
@@ -340,9 +385,10 @@ def _home_path_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
 
 def _checked_arguments(
     call: HookCall, schema: Mapping[str, Any], *, anchor: bool = True
-) -> tuple[dict[str, Any], dict[str, Any], list[str]] | str:
+) -> tuple[dict[str, Any], dict[str, Any], _Anchoring] | str:
     """The arguments to check, the originals of those changed for the check only, and the
-    ``~`` paths among them; or the rule a refusal names.
+    anchoring that read them (its ``~`` paths and the further paths the door checks
+    itself); or the rule a refusal names.
 
     Derived arguments are added, and every relative path (in a ``path`` argument, or
     shaped like one in an argument with no role, at any depth) is made absolute against
@@ -350,12 +396,16 @@ def _checked_arguments(
     absolute ``cwd`` to anchor to is refused (``door_relative_path``), since the check
     would read the wrong directory, and so is a relative ``file:`` URI
     (``door_relative_uri``). With ``anchor`` False (no filesystem policy, so no path is
-    checked) nothing is anchored."""
+    checked) nothing is anchored.
+
+    An argument's own name that step 3 reads as a path (one that cannot be a parameter of
+    its own, so it reaches the tool through ``**extra``) cannot be renamed for the check:
+    the door reads it under ``cwd`` itself, through ``trimmed``."""
     arguments = {**call.arguments, **call.derived}
-    if not anchor:
-        return arguments, {}, []
     usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
     anchoring = _Anchoring(cwd=call.cwd or "", usable=usable)
+    if not anchor:
+        return arguments, {}, anchoring
     properties = schema.get("properties") or {}
     originals: dict[str, Any] = {}
     for key, value in list(arguments.items()):
@@ -364,6 +414,8 @@ def _checked_arguments(
         if key in call.derived:
             role = "path"  # an adapter derives an argument only to have it path-checked
         try:
+            if key not in call.derived and not _own_parameter(key):
+                anchoring.name(key, role)
             anchored = anchoring.value(value, argument=key, key=key, depth=0, role=role,
                                        legacy=True)  # fmt: skip
         except _Unanchorable as exc:
@@ -371,7 +423,7 @@ def _checked_arguments(
         if anchored != value:
             originals[key] = value
             arguments[key] = anchored
-    return arguments, originals, anchoring.homes
+    return arguments, originals, anchoring
 
 
 def _relative_refusal(call: HookCall) -> Verdict:
@@ -402,6 +454,43 @@ def _uri_refusal(call: HookCall) -> Verdict:
         retryable=True,
         input_digest="-",
     )
+
+
+def _key_clash_refusal(call: HookCall) -> Verdict:
+    return Verdict(
+        request_id=call.tool_call_id or "key-clash",
+        decision="deny",
+        reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a mapping with two keys that name the "
+        "same path from the working directory, so the call is refused",
+        fix_hints=["Name each path once, as an absolute path."],
+        block_reason="path_violation",
+        rule_id="door_key_clash",
+        policy_layer="contract",
+        retryable=True,
+        input_digest="-",
+    )
+
+
+def _trimmed_path_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
+    return Verdict(
+        request_id=call.tool_call_id or "trimmed-path",
+        decision="deny",
+        reason=f"AIRLOCK_BLOCK: '{call.tool}' was given a path that, read where the tool "
+        f"opens it, is refused ({problem.violation_type})",
+        fix_hints=["Call the tool with an absolute path, with no space around it."],
+        block_reason="path_violation",
+        rule_id="door_path_reading",
+        policy_layer="contract",
+        retryable=True,
+        input_digest="-",
+    )
+
+
+_ANCHOR_REFUSALS = {
+    "door_relative_path": _relative_refusal,
+    "door_relative_uri": _uri_refusal,
+    "door_key_clash": _key_clash_refusal,
+}
 
 
 def _door_refusal(text: str, rule_id: str) -> Verdict:
@@ -475,14 +564,26 @@ def hook_verdict(
     derived = set(call.derived)
     checked = _checked_arguments(call, schema, anchor=engine.checks_paths())
     if isinstance(checked, str):
-        refused = _relative_refusal(call) if checked == "door_relative_path" else _uri_refusal(call)
+        refused = _ANCHOR_REFUSALS[checked](call)
         engine.audit_refusal(call.tool, refused, principal=principal)
         logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                        decision="deny", rule_id=refused.rule_id)  # fmt: skip
         return refused
-    arguments, originals, homes = checked
+    arguments, originals, anchoring = checked
     policy = engine.config.filesystem_policy
-    for home in homes:
+    if policy is not None:
+        # (1.3.9) a path as a host that trims it opens it, and an argument's own name, each
+        # read under ``cwd``: neither can be handed to the engine in place of the original
+        for form in dict.fromkeys(anchoring.trimmed):
+            try:
+                validate_path(form, policy)
+            except PathValidationError as problem:
+                refused = _trimmed_path_refusal(call, problem)
+                engine.audit_refusal(call.tool, refused, principal=principal)
+                logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
+                               decision="deny", rule_id=refused.rule_id)  # fmt: skip
+                return refused
+    for home in anchoring.homes:
         home_refusal: Verdict | None = None
         if not (call.cwd and os.path.isabs(call.cwd)):
             home_refusal = _relative_refusal(call)
