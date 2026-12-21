@@ -146,12 +146,10 @@ def _installs(command: list[str]) -> list[Any]:
     from ..shell_command_policy import (
         _InlineCode,
         _innermost_argvs,
-        _Interpreter,
-        _program,
+        _names_an_interpreter,
         _SetsVariable,
         _Unanalyzable,
     )
-    from ..shell_command_policy import _wrapper as _shell_wrapper
 
     if not command:
         return []
@@ -162,7 +160,7 @@ def _installs(command: list[str]) -> list[Any]:
     try:
         return specs(_innermost_argvs(command, strict=True))
     except _InlineCode as why:
-        if isinstance(_shell_wrapper(_program(command[0])), _Interpreter):
+        if _names_an_interpreter(command[0]):
             return specs([(command, False)])  # the server is inline code: it names nothing
         why.specs = specs([(command, False)])  # type: ignore[attr-defined]
         raise
@@ -176,7 +174,7 @@ def _installs(command: list[str]) -> list[Any]:
             try:
                 return specs(_innermost_argvs(remainder, strict=True))
             except _InlineCode:
-                if remainder and isinstance(_shell_wrapper(_program(remainder[0])), _Interpreter):
+                if remainder and _names_an_interpreter(remainder[0]):
                     return specs([(command, False)])
             except _Unanalyzable:
                 pass

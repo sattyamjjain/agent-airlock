@@ -5432,13 +5432,20 @@ def _free_threaded(name: str) -> str | None:
 def _named_interpreter(word: str) -> _Interpreter | None:
     """(1.3.10) The interpreter a program word names by a path :func:`_program` keeps
     whole (``./venv/bin/python``), read by its file's name, or by a free-threaded Python's
-    name (``python3.13t``); None for any other word. Only an interpreter's readings use it
-    (:meth:`_Walk.command`): the word stays no wrapper, so a rule for ``python`` admits no
-    such program and its commands are judged as before."""
+    name (``python3.13t``); None for any other word. :meth:`_Walk.command` reads it as that
+    interpreter, but it stays no wrapper: a rule for ``python`` admits no such program, and
+    an allow rule reads its command as written."""
     _directory, slash, name = word.rpartition("/")
     plain = _free_threaded(name)
     reader = _wrapper(plain or name) if (slash and name) or plain else None
     return reader if isinstance(reader, _Interpreter) else None
+
+
+def _names_an_interpreter(word: str) -> bool:
+    """(1.3.10) Whether a program word names an interpreter: by its name (``python3``,
+    ``/usr/bin/node``) or as :func:`_named_interpreter` reads it. The install readers keep
+    the reading of inline code such a program runs at the top of a command."""
+    return isinstance(_wrapper(_program(word)), _Interpreter) or bool(_named_interpreter(word))
 
 
 # ------------------------------------------------------------------------------------ git
@@ -17412,6 +17419,11 @@ class _Walk:
     #: (:func:`_operand_values`): a deny rule reads them as it reads the command
     #: (``X=-R; chmod $X 777 /tmp/x``)
     operand_forms: list[list[str]] = field(default_factory=list)
+    #: (1.3.10) the innermost commands an interpreter named by a path or a free-threaded
+    #: name runs (``.venv/bin/python -m pip install x``), with whether they are fed: the
+    #: install checks read them (:func:`_innermost_argvs`); allow rules read the command
+    #: as written, as before
+    beside_leaves: list[tuple[list[str], bool]] = field(default_factory=list)
     #: (1.3.10) in a reading that drops keywords and precommand words, the values the words
     #: after them assign (``{ X=-e1``, ``then M=-m``): an interpreter's readings read them
     #: (:meth:`_line_values`), as the first reading does from the words with the keywords
@@ -18267,6 +18279,7 @@ class _Walk:
             argv = [_aliased_program(word) or word for word in argv]
         inner: list[Inner] = []
         valued: list[Inner] = []  # (1.3.10) what a `$` program's wrapper value runs here
+        named_inner: list[Inner] = []  # (1.3.10) what a path-named interpreter runs
         feeds, appends = fed, extended
         program = ""
         new_reader = False
@@ -18479,6 +18492,12 @@ class _Walk:
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
+            # (1.3.10) `.venv/bin/python -c 1`, `python3.13t -`: an interpreter named by a
+            # path or a free-threaded name refuses where its name does, and what it runs is
+            # walked beside it; it stays no wrapper, so allow rules read it as written
+            path_reader = _named_interpreter(argv[0]) if wrapper is None else None
+            if path_reader is not None:
+                named_inner = path_reader(argv)
             # (1.3.10) where an interpreter's readings run their modules: where `inner` runs
             place = _InterpreterPlace(
                 depth,
@@ -18493,7 +18512,7 @@ class _Walk:
                 self._elsewhere,
             )
             # (1.3.10) `./venv/bin/python $NOPE -m venv DIR`: read as the Python it names
-            interpreter = wrapper if wrapper is not None else _named_interpreter(argv[0])
+            interpreter = wrapper if wrapper is not None else path_reader
             if isinstance(interpreter, _Interpreter):
                 if (
                     marker
@@ -18569,7 +18588,8 @@ class _Walk:
             self.find_named = None  # an xargs marker is stdin's now
             self.find_starts = _find_starts(argv) if finding else None
         elsewhere = _find_elsewhere(argv) if finding else []
-        for items, appended in ((inner, appends), (launched, False), (valued, appends)):
+        groups = ((inner, appends), (launched, False), (valued, appends), (named_inner, appends))
+        for items, appended in groups:
             for item in items:
                 if isinstance(item, str) and marker and marker in item:
                     raise _Unanalyzable(
@@ -18584,7 +18604,7 @@ class _Walk:
                 pieces = _segments(item, self, placed, beside) if isinstance(item, str) else [item]
                 if isinstance(item, str):
                     self._tokenized()
-                start = len(self.writes)
+                start, kept = len(self.writes), len(self.leaves)
                 away, self._elsewhere = self._elsewhere, self._elsewhere or item in elsewhere
                 stdin = self._fed_stdin
                 self._fed_stdin = stdin or (items is launched and feeds_launched)
@@ -18597,6 +18617,9 @@ class _Walk:
                     self.writes[start:] = [
                         replace(write, elsewhere=True) for write in self.writes[start:]
                     ]
+                if items is named_inner:  # (1.3.10) read by the install checks only
+                    self.beside_leaves += zip(self.leaves[kept:], self.fed[kept:], strict=True)
+                    del self.leaves[kept:], self.fed[kept:]
         self.find_named, self.find_starts = named, starts
 
 
@@ -18914,7 +18937,7 @@ def _innermost_argvs(
     walk = _Walk.of(command, lenient_vars=lenient_vars)
     if strict and walk.input_program:
         raise _Unanalyzable("it runs a program its input names")
-    leaves = list(zip(walk.leaves, walk.fed, strict=True))
+    leaves = [*zip(walk.leaves, walk.fed, strict=True), *walk.beside_leaves]
     # Since 1.2.0 also as bash reads `$'...'` words (`$'npm' install x`) and the commands su
     # and runuser run; best effort, so those readings never refuse what the first admits.
     # The install checks pass `strict` (1.2.1): there a reading that fails, or the budget
@@ -18964,6 +18987,7 @@ def _further_leaves(
         modes += sorted(meant.byte_readings - set(modes))  # (1.3.7)
         _schedule_alias(modes, mode, meant)
         found += zip(meant.leaves, meant.fed, strict=True)
+        found += meant.beside_leaves
     if depth >= _MAX_DEPTH and not strict:
         return found
     for inner in _su_commands(readings, skip_unreadable=not strict):
@@ -18980,6 +19004,7 @@ def _further_leaves(
                 raise
             continue
         found += zip(inner_walk.leaves, inner_walk.fed, strict=True)
+        found += inner_walk.beside_leaves
         found += _further_leaves(
             inner,
             inner_walk,

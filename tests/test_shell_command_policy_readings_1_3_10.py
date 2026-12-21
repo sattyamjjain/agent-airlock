@@ -7,6 +7,7 @@ a module; its commands are walked where the interpreter sits. Each refusal here 
 
 from __future__ import annotations
 
+import pathlib
 import time
 
 import pytest
@@ -475,7 +476,6 @@ class TestAnInterpreterNamedByPath:
     @pytest.mark.parametrize(
         "command",
         [
-            ".venv/bin/python -c 1",
             ".venv/bin/python $SCRIPT --flag x",
             ".venv/bin/python -m pytest $ARGS",
             "./bin/tool $NOPE -m venv .git/hooks",
@@ -483,6 +483,107 @@ class TestAnInterpreterNamedByPath:
     )
     def test_what_python_would_run_is_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+#: Words after an interpreter, each read the same after ``python3`` and after a Python
+#: named by a path or a free-threaded name.
+_PYTHON_WORDS = [
+    "-c 1",
+    "-I -c 1",
+    "",
+    "-",
+    "--version",
+    "/dev/stdin",
+    "-i x.py",
+    "-m code",
+    "-m timeit 1",
+    "-m runpy cp a .git/hooks/x",
+    "-m venv .git/hooks",
+    "x.py",
+    "-W ignore x.py",
+    "-m pytest",
+    "-m http.server",
+    "-m pytest $ARGS",
+    "$NOPE -c 1",
+    "-W $O -m runpy cp a .git/hooks/x",
+    "-W $O -m venv $D",
+]
+
+
+class TestAPathNamedInterpreterWrittenOut:
+    """A Python, node, perl or ruby named by a path the policy keeps whole, or a
+    free-threaded Python's name, is read as that interpreter in the line as written too:
+    refused where its name is, with what it runs walked beside it. It stays no wrapper, so
+    allow rules read the command as written."""
+
+    @pytest.mark.parametrize("words", _PYTHON_WORDS)
+    @pytest.mark.parametrize("program", [".venv/bin/python", "python3.13t"])
+    def test_it_is_judged_as_python3_is(self, program: str, words: str) -> None:
+        for policy in (OPEN, ALLOW):
+            named = policy.decide(f"{program} {words}".strip())
+            plain = policy.decide(f"python3 {words}".strip())
+            assert (named.verdict, named.rule) == (plain.verdict, plain.rule), words
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ".venv/bin/python -c 1",
+            "echo x | .venv/bin/python",
+            "./node_modules/.bin/node -e1",
+            "./bin/perl -e1",
+            "~/.rbenv/shims/ruby -e1",
+        ],
+    )
+    def test_inline_code_and_stdin_are_refused(self, command: str) -> None:
+        _denied(command, "unanalyzable", POLICIES)
+
+    @pytest.mark.parametrize(
+        "command", [".venv/bin/python -m pytest", ".venv/bin/python -m runpy cp a b"]
+    )
+    def test_allow_rules_read_the_command_as_written(self, command: str) -> None:
+        policy = ShellCommandPolicy(allow=(".venv/bin/python *",), default="deny")
+        assert policy.decide(command).verdict == "allow", command
+
+    def test_the_install_checks_read_what_it_runs(self) -> None:
+        leaves = module._innermost_argvs(".venv/bin/python -m pip install x", strict=True)
+        assert (["pip", "install", "x"], False) in [(list(leaf), fed) for leaf, fed in leaves]
+
+
+class TestTheInstallReadersReadAPathNamedInterpreter:
+    """``airlock run``'s readers read a server command a path-named or free-threaded
+    interpreter starts as they read one ``python3`` or ``node`` starts."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["/opt/app/.venv/bin/python", "-m", "pip", "install", "evilpkg==1.0"],
+            ["sh", "-c", ".venv/bin/python -m pip install evilpkg==1.0"],
+            ["python3.13t", "-m", "pip", "install", "evilpkg==1.0"],
+        ],
+    )
+    def test_the_packages_it_installs_are_checked(self, command: list[str]) -> None:
+        from agent_airlock.cli.run import _installs
+
+        assert [spec.spec for spec in _installs(command)] == ["evilpkg==1.0"]
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            [".venv/bin/python", "-c", "from srv import main; main()"],
+            ["/opt/app/.venv/bin/python", "-c", "import srv"],
+            ["python3.13t", "-c", "import srv"],
+            ["./node_modules/.bin/node", "-e", "require('./srv')"],
+            ["env", "PATH=/usr/bin", ".venv/bin/python", "-c", "import srv"],
+        ],
+    )
+    def test_a_server_it_starts_from_inline_code_keeps_its_reading(
+        self, command: list[str], tmp_path: pathlib.Path
+    ) -> None:
+        from agent_airlock.cli.run import _installs
+        from agent_airlock.mcp_spec.installed_command import installed_owners
+
+        assert _installs(command) == []
+        assert installed_owners(command, env={"PATH": str(tmp_path)}, cwd=str(tmp_path)) == ()
 
 
 class TestAFreeThreadedPython:

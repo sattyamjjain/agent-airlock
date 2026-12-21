@@ -686,10 +686,8 @@ class _Reader:
         from ..shell_command_policy import (
             _InlineCode,
             _innermost_argvs,
-            _Interpreter,
-            _program,
+            _names_an_interpreter,
             _Unanalyzable,
-            _wrapper,
         )
 
         # (1.2.1) a wrapper this walk knows, behind one it does not (`time env -C DIR
@@ -702,7 +700,7 @@ class _Reader:
         try:
             leaves = [list(leaf) for leaf, _fed in _innermost_argvs(argv, strict=True)]
         except _InlineCode:
-            if not isinstance(_wrapper(_program(argv[0])), _Interpreter):
+            if not _names_an_interpreter(argv[0]):
                 self._unread(argv, "inline code inside a line")
             return
         except _Unanalyzable as why:
@@ -732,11 +730,9 @@ class _Reader:
         from ..shell_command_policy import (
             _InlineCode,
             _innermost_argvs,
-            _Interpreter,
-            _program,
+            _names_an_interpreter,
             _SetsVariable,
             _Unanalyzable,
-            _wrapper,
         )
 
         try:
@@ -744,7 +740,7 @@ class _Reader:
         except _SetsVariable:
             return  # `env PATH=...`: the walk above follows it with that PATH
         except _InlineCode:
-            if isinstance(_wrapper(_program(argv[0])), _Interpreter):
+            if _names_an_interpreter(argv[0]):
                 return  # inline code: the interpreter, judged above, is what runs
             self._unread(argv, "inline code inside a line")
             return
