@@ -24,6 +24,7 @@ from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.egress_volume_guard import EgressVolumeGuard
+from agent_airlock.filesystem import FilesystemPolicy
 from agent_airlock.guards import GuardBinding, GuardCall
 from agent_airlock.identity import AgentIdentity
 from agent_airlock.policy import PolicyViolation
@@ -445,9 +446,9 @@ class _Edited(PolicyFile):
         self._next()
         return super().__call__(context)
 
-    def current_load(self) -> Any:
+    def _current_load(self) -> Any:
         self._next()
-        return super().current_load()
+        return super()._current_load()
 
 
 class TestADoorCheckReadsOneLoad:
@@ -512,7 +513,7 @@ class TestADoorCheckReadsOneLoad:
         _write(path, _v2(roots))  # allows the tool, under roots
         files = PolicyFile(path, check_interval=0)
         engine = DecisionEngine(files, state_dir=tmp_path / "state")
-        with engine.one_reading():
+        with engine._one_reading():
             _write(path, V1)  # denies the tool, no roots
             contextvars.Context().run(engine.check, self.REQUEST)
             assert engine.config.filesystem_policy is not None
@@ -540,6 +541,78 @@ class TestADoorCheckReadsOneLoad:
         assert engine.checks_paths()
         assert engine.config.filesystem_policy is not None
         assert files.config is not None and files.config.filesystem_policy is not None
+
+
+def _rooted(roots: Path, tmp_path: Path) -> AirlockConfig:
+    return AirlockConfig(
+        filesystem_policy=FilesystemPolicy(allowed_roots=[roots]),
+        audit_log_path=tmp_path / "assigned.jsonl",
+    )
+
+
+class TestAssigningTheEngineConfig:
+    """``engine.config = ...`` works as the plain attribute did in 1.3.9: the next check runs
+    under it, and a policy file's reload replaces it unless the engine was given one."""
+
+    REQUEST = TestADoorCheckReadsOneLoad.REQUEST
+    ALL = 'schema_version = 1\nallowed_tools = ["*"]\n'
+
+    def _inside(self, roots: Path) -> dict[str, Any]:
+        return {**self.REQUEST, "arguments": {"path": str(roots / "notes.txt")}}
+
+    def test_it_takes_effect_outside_a_reading(self, tmp_path: Path) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "s")
+        assert not engine.checks_paths()
+        config = _rooted(roots, tmp_path)
+        engine.config = config
+        assert engine.config is config
+        assert engine.checks_paths()
+        assert engine.check(self.REQUEST).decision == "deny"
+        assert engine.check(self._inside(roots)).decision == "allow"
+
+    def test_a_tool_checked_before_it_meets_it(self, tmp_path: Path) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "s")
+        assert engine.check(self.REQUEST).decision == "allow"
+        engine.config = _rooted(roots, tmp_path)
+        assert engine.check(self.REQUEST).decision == "deny"
+
+    def test_it_holds_until_the_file_loads_another_table(self, tmp_path: Path) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        path = tmp_path / "policy.toml"
+        _write(path, self.ALL)
+        engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "s")
+        config = _rooted(roots, tmp_path)
+        engine.config = config
+        assert engine.check(self.REQUEST).decision == "deny"
+        assert engine.config is config
+        _write(path, self.ALL + "# the same policy\n")  # reloaded, no [airlock] table still
+        assert engine.check(self.REQUEST).decision == "deny"
+        assert engine.config is config
+        other = (tmp_path / "other").resolve()
+        other.mkdir()
+        _write(path, _v2(other))
+        assert engine.check(self._inside(other)).decision == "allow"
+        assert engine.config is not config
+
+    def test_a_config_given_to_the_engine_is_never_replaced(self, tmp_path: Path) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        path = tmp_path / "policy.toml"
+        _write(path, self.ALL)
+        files = PolicyFile(path, check_interval=0)
+        engine = DecisionEngine(files, config=AirlockConfig(), state_dir=tmp_path / "s")
+        config = _rooted(roots, tmp_path)
+        engine.config = config
+        other = (tmp_path / "other").resolve()
+        other.mkdir()
+        _write(path, _v2(other))  # the file's table would allow it
+        assert engine.check(self._inside(other)).decision == "deny"
+        assert engine.config is config
 
 
 # -- the SSRF guard reads a plain object ---------------------------------------------------

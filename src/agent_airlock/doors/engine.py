@@ -596,7 +596,7 @@ class DecisionEngine:
 
     @property
     def config(self) -> AirlockConfig:
-        """The configuration a check runs under: inside :meth:`one_reading`, that reading's
+        """The configuration a check runs under: inside :meth:`_one_reading`, that reading's
         (a policy file's ``[airlock]`` table from the load its policy came from), else the
         one the engine follows now."""
         reading = _READING.get()
@@ -604,16 +604,27 @@ class DecisionEngine:
             return reading.config
         return self._config
 
+    @config.setter
+    def config(self, value: AirlockConfig) -> None:
+        """Set the configuration the engine follows, as assigning the attribute did before
+        1.3.10: it holds until a policy file loads another ``[airlock]`` table (a config
+        passed to the engine is never replaced), and a check already in progress keeps the
+        one it read. Proxies built under the replaced one are dropped, so the next check of
+        every tool runs under it."""
+        with self._lock:
+            self._config = value
+            self._tools.clear()
+
     @contextmanager
-    def one_reading(self, *, refresh: bool = True) -> Iterator[None]:
-        """Read the policy source once for everything inside (1.3.10): a check, and a door's
-        own readings around it, use one load of a policy file, its policy and its
-        ``[airlock]`` config together, however often the file changes meanwhile. Nested
-        uses share the outer reading. A policy, a fixed config, or a resolver that is no
-        :class:`~agent_airlock.policy_file.PolicyFile` is read as before: with ``refresh``,
-        its ``[airlock]`` table is followed first (``_refresh_config``); ``check()`` passes
-        False, since it asks such a resolver once, in the call's context, and follows the
-        table from that answer."""
+    def _one_reading(self, *, refresh: bool = True) -> Iterator[None]:
+        """Read the policy source once for everything inside (1.3.10; private until a minor
+        release): a check, and a door's own readings around it, use one load of a policy
+        file, its policy and its ``[airlock]`` config together, however often the file
+        changes meanwhile. Nested uses share the outer reading. A policy, a fixed config,
+        or a resolver that is no :class:`~agent_airlock.policy_file.PolicyFile` is read as
+        before: with ``refresh``, its ``[airlock]`` table is followed first
+        (``_refresh_config``); ``check()`` passes False, since it asks such a resolver
+        once, in the call's context, and follows the table from that answer."""
         held = _READING.get()
         if held is not None and held.engine is self:
             yield
@@ -635,7 +646,7 @@ class DecisionEngine:
                 self._refresh_config()
             return None
         try:
-            loaded = source.current_load()
+            loaded = source._current_load()
         except Exception as exc:  # noqa: BLE001 - the check refuses it as the resolver's failure
             return _Reading(engine=self, policy=None, error=exc, config=self._config)
         with self._lock:
@@ -690,7 +701,7 @@ class DecisionEngine:
             return
         reading = _READING.get()
         if reading is not None and reading.engine is self:
-            return  # one load's policy and table, read together (one_reading)
+            return  # one load's policy and table, read together (_one_reading)
         if asked is None:
             try:
                 self._current(None)  # a resolver reloads a changed file when called
@@ -765,7 +776,7 @@ class DecisionEngine:
         """Whether this engine's configuration checks filesystem paths (step 3), after
         following a reloaded policy file: only then does where a relative path points
         matter to a door."""
-        with self.one_reading():
+        with self._one_reading():
             return self.config.filesystem_policy is not None
 
     # -- policy -------------------------------------------------------------------------
@@ -1077,9 +1088,9 @@ class DecisionEngine:
         """
         if not isinstance(request, CheckRequest):
             request = CheckRequest.model_validate(request)
-        # 1.3.10: one load of a policy file for the whole check (one_reading); a resolver
+        # 1.3.10: one load of a policy file for the whole check (_one_reading); a resolver
         # that is not read that way is asked once below, in the call's context (_ask).
-        with self.one_reading(refresh=False):
+        with self._one_reading(refresh=False):
             return self._check(
                 request,
                 principal=principal,

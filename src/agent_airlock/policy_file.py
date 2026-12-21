@@ -968,13 +968,13 @@ class PolicyFile:
 
     def __call__(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:  # noqa: ARG002 - a resolver takes the call's context
         """The policy for a call: reloaded first when the file changed."""
-        return self.current_load().policy
+        return self._current_load().policy
 
-    def current_load(self) -> LoadedPolicy:
-        """What a call resolves (1.3.10): the load whose policy :meth:`__call__` returns,
-        its ``[airlock]`` config with it, reloaded first when the file changed. A caller
-        that needs both reads them here, from one load: ``policy`` and ``config`` read one
-        after the other can straddle a reload.
+    def _current_load(self) -> LoadedPolicy:
+        """What a call resolves (1.3.10; private until a minor release): the load whose
+        policy :meth:`__call__` returns, its ``[airlock]`` config with it, reloaded first
+        when the file changed. A caller that needs both reads them here, from one load:
+        ``policy`` and ``config`` read one after the other can straddle a reload.
 
         Raises:
             PolicyFileError: The file did not load and ``on_reload_error`` is ``"deny"``.
