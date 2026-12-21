@@ -97,6 +97,12 @@ class PolicyFileInternalError(PolicyFileError):
     """
 
 
+class _ChangedWhileRead(PolicyFileError):
+    """The file changed while it was read (1.3.10): what was read may be part of each
+    version, so it is not loaded, and a :class:`PolicyFile` reads it again at its next
+    check, whatever the file's stamp says then (a coarse mtime can hide the change)."""
+
+
 class _Unresolved(Exception):
     """``{ ref = ... }`` values met while checking a file with no refs to look them up in."""
 
@@ -261,12 +267,17 @@ def _finite(value: Any, where: str) -> None:
             _finite(item, f"{where}[{index}]")
 
 
+def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    """What a change to a file changes: its inode, device, size, mode and mtime."""
+    return (info.st_ino, info.st_dev, info.st_size, info.st_mode, info.st_mtime_ns)
+
+
 def _read(path: Path) -> tuple[dict[str, Any], str]:
     """The file's document and the SHA-256 of its bytes.
 
     Raises:
         PolicyFileError: It is missing, writable by group or others, too large, not
-            ``.toml`` or ``.json``, or does not parse.
+            ``.toml`` or ``.json``, does not parse, or changed while it was read.
     """
     try:
         info = path.stat()
@@ -281,8 +292,18 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
         raise PolicyFileError(f"{path}: over {MAX_FILE_BYTES} bytes")
     try:
         raw = path.read_bytes()
+        # 1.3.10: read twice and stat again. A file rewritten in place while it was read
+        # gave a mix of two versions, a policy neither of them spells; a file swapped
+        # after the check above was read unchecked.
+        again = path.read_bytes()
+        after = path.stat()
     except OSError as exc:
         raise PolicyFileError(f"{path}: cannot read: {exc.strerror or exc}") from exc
+    if raw != again or _stamp(after) != _stamp(info) or len(raw) != info.st_size:
+        raise _ChangedWhileRead(
+            f"{path}: changed while it was read; write the new policy to another file and "
+            "rename it over this one"
+        )
     suffix = path.suffix.lower()
     try:
         if suffix == ".toml":
@@ -794,9 +815,11 @@ def load_policy_file(
             policy = policy._with_guards_of(previous)
         if document.freeze:
             policy = policy.freeze()
-        if previous is not None:
-            policy._adopt_state(previous)
         config = _config(document.airlock, str(file_path))
+        if previous is not None:
+            # Last: from here ``previous`` forwards new state to this policy (1.3.10), so
+            # nothing after it may fail and leave ``previous`` in use.
+            policy._adopt_state(previous)
     except PolicyFileError:
         raise
     except (AirlockError, ValueError, TypeError, OverflowError) as exc:
@@ -930,6 +953,8 @@ class PolicyFile:
             )
         except Exception as exc:  # noqa: BLE001 - any failed reload is a broken file
             self._broken = True
+            if isinstance(exc, _ChangedWhileRead):
+                self._stamp = None  # read it again at the next check
             logger.error(
                 "policy_file_reload_failed",
                 path=str(self.path),
@@ -943,6 +968,17 @@ class PolicyFile:
 
     def __call__(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:  # noqa: ARG002 - a resolver takes the call's context
         """The policy for a call: reloaded first when the file changed."""
+        return self.current_load().policy
+
+    def current_load(self) -> LoadedPolicy:
+        """What a call resolves (1.3.10): the load whose policy :meth:`__call__` returns,
+        its ``[airlock]`` config with it, reloaded first when the file changed. A caller
+        that needs both reads them here, from one load: ``policy`` and ``config`` read one
+        after the other can straddle a reload.
+
+        Raises:
+            PolicyFileError: The file did not load and ``on_reload_error`` is ``"deny"``.
+        """
         now = self._clock()
         with self._lock:
             if now - self._checked >= self._interval:
@@ -956,7 +992,7 @@ class PolicyFile:
                     f"{self.path}: the policy file did not load; every call is refused until "
                     "it does (on_reload_error='deny')"
                 )
-            return self._loaded.policy
+            return self._loaded
 
 
 # -----------------------------------------------------------------------------

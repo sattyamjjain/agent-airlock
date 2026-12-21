@@ -64,10 +64,12 @@ from __future__ import annotations
 
 import dataclasses
 import enum
+import inspect
 import ipaddress
 import itertools
 import re
 import socket
+import types
 from collections import UserString
 from collections.abc import (
     Callable,
@@ -674,10 +676,11 @@ class SSRFEgressGuard:
             pin the addresses for a fetch, call :meth:`check_url` on the URL you fetch.
 
         Honest scope (1.3.8): a non-dict mapping that gives the same false answer from
-        every view, a ``SimpleNamespace`` or plain object, an ``Enum`` whose value is not a
-        ``str``, a generator or iterator, an ``array``, and a custom iterable that raises
-        are not read; a ``Sequence`` whose ``__getitem__`` raises ``SystemExit`` or
-        ``KeyboardInterrupt`` lets it propagate.
+        every view, an ``Enum`` whose value is not a ``str``, a generator or iterator, an
+        ``array``, and a custom iterable that raises are not read; a ``Sequence`` whose
+        ``__getitem__`` raises ``SystemExit`` or ``KeyboardInterrupt`` lets it propagate.
+        Since 1.3.10 a ``SimpleNamespace`` or plain object is read by its own attributes
+        (:func:`_attributes`); one that holds itself, or past the walk's limits, is refused.
         """
         if args is None:
             return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW)
@@ -1112,7 +1115,7 @@ class _CandidateWalk:
             return None
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             return [(f.name, getattr(value, f.name)) for f in dataclasses.fields(value)]
-        return None
+        return _attributes(value)
 
     def _members(self, value: Iterable[object]) -> list[object]:
         """The items of a sequence, set or view, one past the budget at most (so one that
@@ -1150,6 +1153,45 @@ class _CandidateWalk:
                 read.add(id(item))
                 pairs[(id(None), id(item))] = (None, item)
         return list(pairs.values())
+
+
+#: Values with no attributes of their own to read, skipped before the walk looks.
+_SCALARS = frozenset({int, float, bool, complex, type(None)})
+
+
+def _attributes(value: object) -> list[tuple[str | None, object]] | None:
+    """A plain object's own attributes (1.3.10): a ``SimpleNamespace`` or an instance of a
+    class, by its instance ``__dict__`` and the ``__slots__`` its classes declare, each value
+    under its attribute's name. None for an object that holds none that way (``int``,
+    ``datetime``), a class, a module, a function or method, and an ``Enum`` member.
+
+    A ``__dict__`` that is not a ``dict`` raises ``TypeError``, which the walk refuses.
+    """
+    if type(value) in _SCALARS:
+        return None
+    if isinstance(value, type | types.ModuleType | enum.Enum) or inspect.isroutine(value):
+        return None
+    found: list[tuple[str | None, object]] = []
+    for kind in type(value).__mro__:
+        slots = kind.__dict__.get("__slots__", ())
+        for name in (slots,) if isinstance(slots, str) else slots:
+            if name in ("__dict__", "__weakref__"):
+                continue
+            if name.startswith("__") and not name.endswith("__"):
+                name = f"_{kind.__name__.lstrip('_')}{name}"  # a private slot's mangled name
+            try:
+                found.append((name, object.__getattribute__(value, name)))
+            except AttributeError:
+                continue  # a slot never set holds nothing
+    try:
+        own = object.__getattribute__(value, "__dict__")
+    except AttributeError:
+        own = None
+    if own is not None:
+        if type(own) is not dict:
+            raise TypeError("an instance __dict__ that is not a dict")
+        found += [(name if isinstance(name, str) else None, item) for name, item in own.items()]
+    return found or None
 
 
 def _field_names(value: object) -> tuple[str, ...]:

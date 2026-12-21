@@ -1581,8 +1581,8 @@ class TestHonestScope:
         with pytest.raises(raised):
             GUARD.check({"u": _Stops()})
 
-    @pytest.mark.xfail(strict=True, reason="held for the next release: plain objects")
     def test_a_plain_objects_attribute_is_read(self) -> None:
+        # read since 1.3.10 (tests/test_readings_1_3_10.py)
         import types
 
         assert not GUARD.check({"u": types.SimpleNamespace(url=METADATA)}).allowed

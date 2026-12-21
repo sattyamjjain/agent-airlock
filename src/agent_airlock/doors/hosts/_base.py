@@ -697,9 +697,20 @@ def hook_verdict(
     its alerts, budgets, sequence history and decision log. The door's own readings
     (1.3.9) refuse only a call the engine admits.
 
+    The whole decision reads the policy source once (:meth:`DecisionEngine.one_reading`,
+    1.3.10): whether paths are anchored, the check and the door's own path readings use one
+    load of a policy file.
+
     Raises:
         PinError: The pin store cannot be read or written.
     """
+    with engine.one_reading():
+        return _hook_verdict(engine, adapter, call, principal)
+
+
+def _hook_verdict(
+    engine: DecisionEngine, adapter: HostAdapter, call: HookCall, principal: str | None
+) -> Verdict:
     clash = sorted(set(call.derived) & set(call.arguments))
     schema = host_schemas().get(adapter.snapshot or "", {}).get(call.tool)
     if schema is None:

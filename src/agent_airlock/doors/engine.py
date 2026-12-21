@@ -52,7 +52,8 @@ import threading
 import uuid
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -127,6 +128,22 @@ class _Answer:
 #: The resolver's answer for the call the proxy is deciding: ``check()`` asks it once, in
 #: the call's context, and the proxy's ``@Airlock`` reads the same answer (``_resolve``).
 _RESOLVED: ContextVar[_Answer | None] = ContextVar("airlock_door_resolved", default=None)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Reading:
+    """One reading of a policy file, for everything one check does (1.3.10): the policy its
+    load gave (or the error the file raised) and that load's ``[airlock]`` config, placed.
+    Read one after the other, the two could come from two loads, a policy checked under
+    another version's config."""
+
+    engine: DecisionEngine
+    policy: SecurityPolicy | None
+    error: Exception | None
+    config: AirlockConfig
+
+
+_READING: ContextVar[_Reading | None] = ContextVar("airlock_door_reading", default=None)
 
 PolicySource = SecurityPolicy | Callable[..., SecurityPolicy | None]
 
@@ -545,7 +562,7 @@ class DecisionEngine:
         )
         if refuse_at_start and tags_unseen:
             _refuse_unapplied(None, config or self._config_from)
-        self.config = self._placed(config or self._config_from or AirlockConfig())
+        self._config = self._placed(config or self._config_from or AirlockConfig())
         self._lock = threading.Lock()
         self._logged_refusals: OrderedDict[tuple[str, str | None], None] = OrderedDict()
         self._tools: OrderedDict[tuple[Any, ...], tuple[ToolContract, Callable[..., Any]]] = (
@@ -576,6 +593,63 @@ class DecisionEngine:
         return _unapplied(policy, config) if self._tags_unseen else ()
 
     # -- configuration ------------------------------------------------------------------
+
+    @property
+    def config(self) -> AirlockConfig:
+        """The configuration a check runs under: inside :meth:`one_reading`, that reading's
+        (a policy file's ``[airlock]`` table from the load its policy came from), else the
+        one the engine follows now."""
+        reading = _READING.get()
+        if reading is not None and reading.engine is self:
+            return reading.config
+        return self._config
+
+    @contextmanager
+    def one_reading(self, *, refresh: bool = True) -> Iterator[None]:
+        """Read the policy source once for everything inside (1.3.10): a check, and a door's
+        own readings around it, use one load of a policy file, its policy and its
+        ``[airlock]`` config together, however often the file changes meanwhile. Nested
+        uses share the outer reading. A policy, a fixed config, or a resolver that is no
+        :class:`~agent_airlock.policy_file.PolicyFile` is read as before: with ``refresh``,
+        its ``[airlock]`` table is followed first (``_refresh_config``); ``check()`` passes
+        False, since it asks such a resolver once, in the call's context, and follows the
+        table from that answer."""
+        held = _READING.get()
+        if held is not None and held.engine is self:
+            yield
+            return
+        reading = self._read_source(refresh)
+        if reading is None:
+            yield
+            return
+        token = _READING.set(reading)
+        try:
+            yield
+        finally:
+            _READING.reset(token)
+
+    def _read_source(self, refresh: bool = True) -> _Reading | None:
+        source = self._source
+        if self._fixed_config or not isinstance(source, PolicyFile):
+            if refresh:
+                self._refresh_config()
+            return None
+        try:
+            loaded = source.current_load()
+        except Exception as exc:  # noqa: BLE001 - the check refuses it as the resolver's failure
+            return _Reading(engine=self, policy=None, error=exc, config=self._config)
+        with self._lock:
+            if loaded.config is self._config_from:
+                return _Reading(engine=self, policy=loaded.policy, error=None, config=self._config)
+            placed = self._placed(loaded.config or AirlockConfig())
+            if source.loaded is loaded:
+                # The newest load: the engine follows it. An older one (another check read
+                # the file again since) serves this check only.
+                self._config_from = loaded.config
+                self._config = placed
+                self._tools.clear()
+                logger.info("door_config_reloaded")
+        return _Reading(engine=self, policy=loaded.policy, error=None, config=placed)
 
     @property
     def state_dir(self) -> Path:
@@ -614,6 +688,9 @@ class DecisionEngine:
         file when called)."""
         if self._fixed_config:
             return
+        reading = _READING.get()
+        if reading is not None and reading.engine is self:
+            return  # one load's policy and table, read together (one_reading)
         if asked is None:
             try:
                 self._current(None)  # a resolver reloads a changed file when called
@@ -627,7 +704,7 @@ class DecisionEngine:
         with self._lock:
             if current is not self._config_from:
                 self._config_from = current
-                self.config = self._placed(current or AirlockConfig())
+                self._config = self._placed(current or AirlockConfig())
                 self._tools.clear()
                 logger.info("door_config_reloaded")
 
@@ -688,8 +765,8 @@ class DecisionEngine:
         """Whether this engine's configuration checks filesystem paths (step 3), after
         following a reloaded policy file: only then does where a relative path points
         matter to a door."""
-        self._refresh_config()
-        return self.config.filesystem_policy is not None
+        with self.one_reading():
+            return self.config.filesystem_policy is not None
 
     # -- policy -------------------------------------------------------------------------
 
@@ -724,6 +801,11 @@ class DecisionEngine:
     def _current(self, context: AirlockContext[Any] | None) -> SecurityPolicy | None:
         if isinstance(self._source, SecurityPolicy):
             return self._source
+        reading = _READING.get()
+        if reading is not None and reading.engine is self:
+            if reading.error is not None:
+                raise reading.error
+            return reading.policy
         return self._source(context)
 
     def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
@@ -798,16 +880,21 @@ class DecisionEngine:
         contract = ToolContract.from_json_schema(name, schema, strict=self._strict)
         tags = dict(tags or {})
         key = (name, contract.digest, tags_key(tags))
+        config = self.config
         with self._lock:
-            cached = self._tools.get(key)
+            # The cache holds proxies built under the config the engine follows; a check
+            # whose reading has another (a load since replaced) builds its own.
+            current = config is self._config
+            cached = self._tools.get(key) if current else None
             if cached is not None:
                 self._tools.move_to_end(key)
                 return cached
             body = self._body(contract, tags)
-            wrapped = Airlock(policy=self._resolve, config=self.config)(body)
-            self._tools[key] = (contract, wrapped)
-            while len(self._tools) > MAX_CACHED_CONTRACTS:
-                self._tools.popitem(last=False)
+            wrapped = Airlock(policy=self._resolve, config=config)(body)
+            if current:
+                self._tools[key] = (contract, wrapped)
+                while len(self._tools) > MAX_CACHED_CONTRACTS:
+                    self._tools.popitem(last=False)
             return contract, wrapped
 
     @staticmethod
@@ -990,6 +1077,32 @@ class DecisionEngine:
         """
         if not isinstance(request, CheckRequest):
             request = CheckRequest.model_validate(request)
+        # 1.3.10: one load of a policy file for the whole check (one_reading); a resolver
+        # that is not read that way is asked once below, in the call's context (_ask).
+        with self.one_reading(refresh=False):
+            return self._check(
+                request,
+                principal=principal,
+                ambient=ambient,
+                tags=tags,
+                session_names_identity=session_names_identity,
+                tenant=tenant,
+                resumed=resumed,
+                base_dir=base_dir,
+            )
+
+    def _check(
+        self,
+        request: CheckRequest,
+        *,
+        principal: str | None,
+        ambient: AirlockContext[Any] | None,
+        tags: Mapping[str, Any] | None,
+        session_names_identity: bool,
+        tenant: str | None,
+        resumed: bool,
+        base_dir: str | None,
+    ) -> Verdict:
         own_run = session_names_identity  # with no session, no run at all
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})

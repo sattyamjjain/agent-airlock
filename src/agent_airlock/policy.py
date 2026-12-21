@@ -749,6 +749,12 @@ class SecurityPolicy:
     _revoked_grants: set[str] = field(default_factory=set, repr=False)
     # V0.10.29: per-agent buckets under rate_limit_scope="agent", by (pattern, agent id).
     _agent_limiters: dict[tuple[str, str], RateLimit] = field(default_factory=dict, repr=False)
+    # 1.3.10: the newest policy of this one's reload lineage (one item, empty until a reload
+    # replaces it): one list shared by every policy of the lineage (``_adopt_state``) and
+    # a door's copies (``_share_state``). A call that resolved an older policy and reaches
+    # the rate check or a revocation after a reload writes to the newest too, or its bucket
+    # or revocation would be missing from the policy that replaced the one it holds.
+    _successor: list[SecurityPolicy] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         """Check the tool lists, the post-quantum flag and the escalation deadline, then
@@ -862,8 +868,12 @@ class SecurityPolicy:
             known = any(grant.grant_id == grant_id for grant in self.standing_grants)
             fresh = known and grant_id not in self._revoked_grants
             self._revoked_grants.add(grant_id)
+            newest = self._newest()
         if fresh:
             logger.info("standing_grant_revoked", grant_id=grant_id)
+        if newest is not None:
+            # 1.3.10: a reload replaced this policy; the revocation holds there too.
+            newest.revoke_standing_grant(grant_id)
         return fresh
 
     def _matches_pattern(self, tool_name: str, pattern: str) -> bool:
@@ -982,16 +992,39 @@ class SecurityPolicy:
         return charge
 
     def _limiter_for(self, pattern: str, agent: AgentIdentity | None) -> RateLimit:
-        """The bucket a call draws on for ``pattern``: the policy's, or its agent's."""
+        """The bucket a call draws on for ``pattern``: the policy's, or its agent's.
+
+        An agent's first bucket on a policy a reload has replaced is the replacement's
+        (when it carries the pattern unchanged), so the call is counted where the agent's
+        next call looks.
+        """
         if self.rate_limit_scope == "policy":
             return self._rate_limiters[pattern]
         key = (pattern, agent.agent_id if agent is not None else "")
         with self._lock:
             limiter = self._agent_limiters.get(key)
-            if limiter is None:
+            if limiter is not None:
+                return limiter
+            newest = self._newest()
+            if newest is None or not newest._carries_limit(self, pattern):
                 limiter = RateLimit.parse(self.rate_limits[pattern])
                 self._agent_limiters[key] = limiter
-            return limiter
+                return limiter
+        # Outside this policy's lock: the newest takes its own (one more step only when a
+        # reload landed meanwhile).
+        limiter = newest._limiter_for(pattern, agent)
+        with self._lock:
+            return self._agent_limiters.setdefault(key, limiter)
+
+    def _newest(self) -> SecurityPolicy | None:
+        """The newest policy of this one's reload lineage, unless it is this one."""
+        newest = self._successor[0] if self._successor else None
+        return None if newest is None or newest is self else newest
+
+    def _carries_limit(self, previous: SecurityPolicy, pattern: str) -> bool:
+        """Whether a reload from ``previous`` carries ``pattern``'s agent buckets here."""
+        same_scope = self.rate_limit_scope == previous.rate_limit_scope
+        return same_scope and self.rate_limits.get(pattern) == previous.rate_limits.get(pattern)
 
     def _raise_rate_limited(self, tool_name: str, pattern: str, limiter: RateLimit) -> NoReturn:
         raise PolicyViolation(
@@ -1509,12 +1542,20 @@ class SecurityPolicy:
         Rate-limit buckets of every pattern whose limit is unchanged (per agent too),
         every revoked standing grant, and the run ledgers of an unchanged amplification
         budget. None of it is in the digest, so a frozen policy can take it. Without it a
-        reload would hand every agent a full rate-limit bucket.
+        reload would hand every agent a full rate-limit bucket. Since 1.3.10 this policy also
+        becomes the newest of ``previous``'s lineage, so what a call still holding an older
+        policy takes after the reload is carried too: call this last, once the replacement
+        is certain to be used.
         """
         with previous._lock:
             limiters = dict(previous._rate_limiters)
             agent_limiters = dict(previous._agent_limiters)
             revoked = set(previous._revoked_grants)
+            # 1.3.10: in the same hold, so a bucket or revocation ``previous`` (or any older
+            # policy of the lineage) takes from now on reaches this policy
+            # (``_limiter_for``, ``revoke_standing_grant``).
+            self._successor = previous._successor
+            self._successor[:] = [self]
         unchanged = {
             pattern
             for pattern, limit in self.rate_limits.items()
@@ -1526,7 +1567,7 @@ class SecurityPolicy:
             if self.rate_limit_scope == previous.rate_limit_scope:
                 for key, bucket in agent_limiters.items():
                     if key[0] in unchanged:
-                        self._agent_limiters[key] = bucket
+                        self._agent_limiters.setdefault(key, bucket)
             self._revoked_grants |= revoked
         if (
             previous._amplification_guard is not None
@@ -1548,6 +1589,7 @@ class SecurityPolicy:
         self._agent_limiters = source._agent_limiters
         self._revoked_grants = source._revoked_grants
         self._amplification_guard = source._amplification_guard
+        self._successor = source._successor
 
     def is_frozen(self) -> bool:
         """Whether this policy was produced by :meth:`freeze`."""

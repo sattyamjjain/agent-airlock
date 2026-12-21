@@ -1,0 +1,649 @@
+"""1.3.10: a buffer is metered as its bytes; a policy-file reload keeps what a call in flight
+takes, a door check reads one load, a file read while it changes is not loaded; the SSRF
+guard reads a plain object's attributes."""
+
+from __future__ import annotations
+
+import array
+import contextvars
+import ctypes
+import enum
+import json
+import mmap
+import os
+import pickle
+import types
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock.doors.engine import DecisionEngine
+from agent_airlock.doors.hosts import HOSTS, decide_hook
+from agent_airlock.egress_volume_guard import EgressVolumeGuard
+from agent_airlock.guards import GuardBinding, GuardCall
+from agent_airlock.identity import AgentIdentity
+from agent_airlock.policy import PolicyViolation
+from agent_airlock.policy_file import PolicyFile, PolicyFileError, load_policy_file
+from agent_airlock.ssrf_egress_guard import SSRFEgressGuard, SSRFEgressVerdict
+
+URL = "https://example.com/upload"
+DATA = b"x" * 5_000
+LINK = URL.encode()
+
+
+def _call(**arguments: Any) -> GuardCall:
+    return GuardCall(tool="send", arguments=arguments, session_id="run-1", metadata={})
+
+
+def _mapped(data: bytes) -> mmap.mmap:
+    region = mmap.mmap(-1, len(data))
+    region.write(data)
+    return region
+
+
+@dataclass
+class _Envelope:
+    payload: Any
+
+
+#: Each makes a buffer holding ``data``.
+BUFFERS: dict[str, Callable[[bytes], Any]] = {
+    "memoryview": memoryview,
+    "memoryview of a bytearray": lambda data: memoryview(bytearray(data)),
+    "memoryview cast": lambda data: memoryview(data).cast("I"),
+    "memoryview slice": lambda data: memoryview(b"-" + data)[1:],
+    "mmap": _mapped,
+    "PickleBuffer": pickle.PickleBuffer,
+    "ctypes array": lambda data: (ctypes.c_char * len(data)).from_buffer_copy(data),
+    "array of doubles": lambda data: array.array("d", bytes(data)),
+}
+
+#: Each puts a buffer where an argument walk reaches it.
+PLACES: dict[str, Callable[[Any], Any]] = {
+    "top level": lambda buffer: buffer,
+    "in a list": lambda buffer: [buffer],
+    "in a dict": lambda buffer: {"part": buffer},
+    "in a tuple in a dict": lambda buffer: {"parts": ("a", buffer)},
+    "in a dataclass": _Envelope,
+}
+
+
+class TestTheEgressMeterCountsABuffersBytes:
+    @pytest.mark.parametrize("make", list(BUFFERS.values()), ids=list(BUFFERS))
+    def test_over_the_budget(self, make: Callable[[bytes], Any]) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        result = guard.check_call(_call(url=URL, body=make(DATA)))
+        assert not result.allowed
+        assert result.rule == "egress_call_bytes"
+
+    @pytest.mark.parametrize("place", list(PLACES.values()), ids=list(PLACES))
+    def test_wherever_it_sits(self, place: Callable[[Any], Any]) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        result = guard.check_call(_call(url=URL, body=place(memoryview(DATA))))
+        assert result.rule == "egress_call_bytes"
+
+    def test_in_a_set_and_as_a_key(self) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        held = memoryview(DATA)  # read-only bytes: hashable
+        assert guard.check_call(_call(url=URL, body={held})).rule == "egress_call_bytes"
+        assert guard.check_call(_call(url=URL, body=frozenset({held}))).rule == "egress_call_bytes"
+        # a key JSON cannot write: the size is unknown, refused as in 1.3.9
+        assert not guard.check_call(_call(url=URL, body={held: 1})).allowed
+
+    @pytest.mark.parametrize("make", list(BUFFERS.values()), ids=list(BUFFERS))
+    def test_a_small_one_passes(self, make: Callable[[bytes], Any]) -> None:
+        assert (
+            EgressVolumeGuard(max_bytes_per_call=1_000)
+            .check_call(_call(url=URL, body=make(b"12345678")))
+            .allowed
+        )
+
+    def test_the_count_is_its_text_and_its_bytes(self) -> None:
+        body = memoryview(DATA)
+        text = len(json.dumps({"url": URL, "body": body}, default=str).encode())
+        exact = EgressVolumeGuard(max_bytes_per_call=text + len(DATA))
+        assert exact.check_call(_call(url=URL, body=body)).allowed
+        under = EgressVolumeGuard(max_bytes_per_call=text + len(DATA) - 1)
+        assert under.check_call(_call(url=URL, body=body)).rule == "egress_call_bytes"
+
+    def test_plain_bytes_count_as_before(self) -> None:
+        """bytes and bytearray were metered by their text, which shows every byte."""
+        for body in (DATA, bytearray(DATA)):
+            text = len(json.dumps({"url": URL, "body": body}, default=str).encode())
+            assert (
+                EgressVolumeGuard(max_bytes_per_call=text)
+                .check_call(_call(url=URL, body=body))
+                .allowed
+            )
+
+    def test_the_window_counts_it_too(self) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=None, max_bytes_per_window=8_000)
+        assert guard.check_call(_call(url=URL, body=memoryview(DATA))).allowed
+        assert guard.check_call(_call(url=URL, body=memoryview(DATA))).rule == "egress_bytes"
+
+
+class TestABufferIsReadForItsURL:
+    @pytest.mark.parametrize(
+        "make",
+        [_mapped, pickle.PickleBuffer, lambda d: array.array("B", d), BUFFERS["ctypes array"]],
+        ids=["mmap", "PickleBuffer", "array", "ctypes array"],
+    )
+    def test_its_host_is_metered(self, make: Callable[[bytes], Any]) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        result = guard.check_call(_call(to=make(LINK), body="y" * 5_000))
+        assert result.rule == "egress_call_bytes"
+
+    def test_by_a_url_role(self) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        call = GuardCall(
+            tool="send",
+            arguments={"target": _mapped(b"http:example.com/"), "body": "y" * 5_000},
+            roles={"target": "url"},
+        )
+        assert not guard.check_call(call).allowed
+
+
+class TestABufferItCannotReadIsRefused:
+    def _released(self) -> memoryview:
+        view = memoryview(DATA)
+        view.release()
+        return view
+
+    def _closed(self) -> mmap.mmap:
+        region = _mapped(DATA)
+        region.close()
+        return region
+
+    @pytest.mark.parametrize("which", ["released view", "closed map"])
+    def test_refused(self, which: str) -> None:
+        body = self._released() if which == "released view" else self._closed()
+        result = EgressVolumeGuard(max_bytes_per_call=1_000_000).check_call(
+            _call(url=URL, body=body)
+        )
+        assert not result.allowed
+        assert result.rule == "egress_unreadable"
+
+    def test_deep_input_is_refused(self) -> None:
+        from agent_airlock._arg_walk import ArgumentNestingError
+        from agent_airlock.egress_volume_guard import _buffers
+
+        nested: Any = memoryview(DATA)
+        for _ in range(40):
+            nested = _Envelope(nested)
+        result = EgressVolumeGuard().check_call(_call(url=URL, body=nested))
+        assert result.rule == "egress_unreadable"
+        # the buffer walk holds its own limit, whatever reads the arguments first
+        with pytest.raises(ArgumentNestingError):
+            list(_buffers({"body": nested}))
+        loop: list[Any] = [memoryview(DATA)]
+        loop.append(loop)
+        with pytest.raises(ArgumentNestingError):
+            list(_buffers({"body": loop}))
+
+
+class TestThroughTheDecorator:
+    @pytest.fixture
+    def send(self) -> Iterator[Callable[..., Any]]:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            guards=(GuardBinding(EgressVolumeGuard(max_bytes_per_call=1_000), id="egress"),),
+        )
+
+        @Airlock(policy=policy, config=AirlockConfig(enable_audit_log=False))
+        def send(url: str, body: Any) -> str:
+            return "sent"
+
+        yield send
+
+    def test_a_memoryview_body_is_refused(self, send: Callable[..., Any]) -> None:
+        refused = send(url=URL, body=memoryview(DATA))
+        assert isinstance(refused, dict) and refused["success"] is False
+        assert send(url=URL, body=memoryview(b"small")) == "sent"
+
+
+# -- a policy-file reload ------------------------------------------------------------------
+
+LIMITED = """schema_version = 1
+allowed_tools = ["*"]
+rate_limits = { "send" = "1/hour" }
+rate_limit_scope = "agent"
+
+[[standing_grants]]
+tool = "send"
+arguments = { to = "ops" }
+grant_id = "sg-ops"
+"""
+
+
+def _write(path: Path, text: str) -> None:
+    """Replace ``path`` whole, as a rename does: no reader sees part of it."""
+    staged = path.with_name(path.name + ".new")
+    staged.write_text(text, encoding="utf-8")
+    os.chmod(staged, 0o600)
+    os.replace(staged, path)
+
+
+@pytest.fixture
+def limited(tmp_path: Path) -> PolicyFile:
+    path = tmp_path / "policy.toml"
+    _write(path, LIMITED)
+    return PolicyFile(path, check_interval=0)
+
+
+class TestAReloadKeepsWhatACallInFlightTakes:
+    """A call resolves the policy, a reload replaces it, then the call reaches the check."""
+
+    AGENT = AgentIdentity(agent_id="agent-1")
+
+    def test_an_agents_first_bucket(self, limited: PolicyFile) -> None:
+        in_flight = limited()
+        assert in_flight is not None
+        _write(limited.path, LIMITED + "# edited\n")
+        replaced = limited()
+        assert replaced is not None and replaced is not in_flight
+        in_flight.check_rate_limit("send", self.AGENT)
+        with pytest.raises(PolicyViolation):
+            replaced.check_rate_limit("send", self.AGENT)
+
+    def test_through_two_reloads(self, limited: PolicyFile) -> None:
+        in_flight = limited()
+        assert in_flight is not None
+        for n in range(2):
+            _write(limited.path, LIMITED + f"# edit {n}\n")
+            limited()
+        in_flight.check_rate_limit("send", self.AGENT)
+        with pytest.raises(PolicyViolation):
+            limited.policy.check_rate_limit("send", self.AGENT)
+
+    def test_after_many_reloads(self) -> None:
+        """An old policy reaches the newest in one step, however many reloads came between,
+        and holds none of the policies between alive."""
+        import gc
+        import weakref
+
+        limits = {"rate_limits": {"send": "1/hour"}, "rate_limit_scope": "agent"}
+        oldest = SecurityPolicy(allowed_tools=["*"], **limits)
+        current, between = oldest, []
+        for _ in range(2_000):
+            replaced = SecurityPolicy(allowed_tools=["*"], **limits)
+            replaced._adopt_state(current)
+            between.append(weakref.ref(current))
+            current = replaced
+        oldest.check_rate_limit("send", self.AGENT)
+        with pytest.raises(PolicyViolation):
+            current.check_rate_limit("send", self.AGENT)
+        assert oldest.revoke_standing_grant("sg-none") is False
+        assert "sg-none" in current._revoked_grants
+        gc.collect()
+        assert sum(ref() is not None for ref in between[1:]) == 0
+
+    def test_a_changed_limit_starts_fresh(self, limited: PolicyFile) -> None:
+        in_flight = limited()
+        assert in_flight is not None
+        _write(limited.path, LIMITED.replace('"1/hour"', '"2/hour"'))
+        replaced = limited()
+        assert replaced is not None
+        in_flight.check_rate_limit("send", self.AGENT)
+        replaced.check_rate_limit("send", self.AGENT)  # its own bucket, as a reload gives
+        replaced.check_rate_limit("send", self.AGENT)
+        with pytest.raises(PolicyViolation):
+            replaced.check_rate_limit("send", self.AGENT)
+
+    def test_a_revocation(self, limited: PolicyFile) -> None:
+        in_flight = limited()
+        assert in_flight is not None
+        _write(limited.path, LIMITED + "# edited\n")
+        replaced = limited()
+        assert replaced is not None
+        assert in_flight.revoke_standing_grant("sg-ops")
+        assert replaced.standing_grant_for("send", {"to": "ops"}) is None
+
+    def test_a_doors_copy(self, limited: PolicyFile, tmp_path: Path) -> None:
+        engine = DecisionEngine(limited, state_dir=tmp_path / "state")
+        in_flight = limited()
+        assert in_flight is not None
+        copy = engine._with_deferral(in_flight)
+        assert copy is not in_flight
+        _write(limited.path, LIMITED + "# edited\n")
+        replaced = limited()
+        assert replaced is not None
+        copy.check_rate_limit("send", self.AGENT)
+        with pytest.raises(PolicyViolation):
+            engine._with_deferral(replaced).check_rate_limit("send", self.AGENT)
+
+    def test_through_the_decorator(self, limited: PolicyFile) -> None:
+        from agent_airlock import AirlockContext
+
+        reloads = iter(range(1_000))
+
+        def resolve(context: Any) -> SecurityPolicy | None:
+            policy = limited(context)
+            # another call reloads the file before this one reaches the rate check
+            _write(limited.path, LIMITED + f"# {next(reloads)}\n")
+            limited(context)
+            return policy
+
+        @Airlock(policy=resolve, config=AirlockConfig(enable_audit_log=False))
+        def send(to: str) -> str:
+            return "sent"
+
+        with AirlockContext(agent_id="agent-1"):
+            assert send(to="dev") == "sent"
+            refused = send(to="dev")
+        assert isinstance(refused, dict) and refused["success"] is False
+
+
+class TestAFileReadWhileItChanges:
+    X = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["x_tool_old"]\n'
+    A = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["a_tool_one"]\n'
+    B = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["b_tool_two"]\n'
+
+    def _reading(
+        self, monkeypatch: pytest.MonkeyPatch, path: Path, change: Callable[[], bytes]
+    ) -> None:
+        """The first read of ``path`` returns what ``change`` gives, the file being changed
+        under it, as a writer does while a reader reads."""
+        real = Path.read_bytes
+        first = [True]
+
+        def read_bytes(self: Path) -> bytes:
+            if self == path and first[0]:
+                first[0] = False
+                return change()
+            return real(self)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+    def test_a_mix_of_two_versions_is_not_loaded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, self.X)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, self.A)
+
+        def rewritten() -> bytes:
+            # read up to "a_t" before a writer rewrote the file in place, the rest after
+            path.write_text(self.B, encoding="utf-8")
+            cut = self.A.index("a_tool") + 3
+            return self.A.encode()[:cut] + self.B.encode()[cut:]
+
+        self._reading(monkeypatch, path, rewritten)
+        policy = files()
+        assert policy is not None and policy.denied_tools == ["x_tool_old"]  # kept: no mix
+        policy = files()  # the next check reads it whole
+        assert policy is not None and policy.denied_tools == ["b_tool_two"]
+
+    def test_a_rewrite_a_coarse_clock_hides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Same size, same mtime (a file system that stamps in coarse ticks): only the
+        bytes show the change, and the next check reads the file again all the same."""
+        path = tmp_path / "policy.toml"
+        _write(path, self.X)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, self.A)
+
+        def rewritten() -> bytes:
+            before = path.stat()
+            path.write_text(self.B, encoding="utf-8")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            cut = self.A.index("a_tool") + 3
+            return self.A.encode()[:cut] + self.B.encode()[cut:]
+
+        self._reading(monkeypatch, path, rewritten)
+        policy = files()
+        assert policy is not None and policy.denied_tools == ["x_tool_old"]
+        policy = files()
+        assert policy is not None and policy.denied_tools == ["b_tool_two"]
+
+    def test_a_file_swapped_after_its_mode_was_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, self.A)
+
+        def swapped() -> bytes:
+            loose = tmp_path / "loose.toml"
+            loose.write_text(self.B, encoding="utf-8")
+            os.chmod(loose, 0o666)  # anyone may write it
+            os.replace(loose, path)
+            return path.read_bytes()
+
+        self._reading(monkeypatch, path, swapped)
+        with pytest.raises(PolicyFileError, match="changed while it was read"):
+            load_policy_file(path)
+
+
+V1 = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["write_file", "Write"]\n'
+
+
+def _v2(roots: Path) -> str:
+    return (
+        'schema_version = 1\nallowed_tools = ["*"]\n\n'
+        f'[airlock.filesystem]\nallowed_roots = ["{roots}"]\n'
+    )
+
+
+class _Edited(PolicyFile):
+    """A policy file another writer replaces just before its ``at``-th read."""
+
+    def __init__(self, path: Path, text: str, at: int) -> None:
+        super().__init__(path, check_interval=0)
+        self.text, self.at, self.reads = text, at, 0
+
+    def _next(self) -> None:
+        self.reads += 1
+        if self.reads == self.at:
+            _write(self.path, self.text)
+
+    def __call__(self, context: Any = None) -> SecurityPolicy | None:
+        self._next()
+        return super().__call__(context)
+
+    def current_load(self) -> Any:
+        self._next()
+        return super().current_load()
+
+
+class TestADoorCheckReadsOneLoad:
+    """Version 1 denies the tool; version 2 allows it under a filesystem root. Each alone
+    refuses the call; a check that took its policy from one and its config from the other
+    allowed it."""
+
+    REQUEST = {
+        "schema": "airlock.check/v1",
+        "tool": {
+            "name": "write_file",
+            "input_schema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+        "arguments": {"path": "/etc/cron.d/job"},
+    }
+
+    @pytest.mark.parametrize("at", [1, 2, 3, 4])
+    def test_a_check(self, tmp_path: Path, at: int) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        path = tmp_path / "policy.toml"
+        _write(path, V1)
+        files = _Edited(path, _v2(roots), at=0)
+        engine = DecisionEngine(files, state_dir=tmp_path / "state")
+        warm = {**self.REQUEST, "arguments": {"path": str(roots / "warm")}}
+        assert engine.check(warm).decision == "deny"
+        files.reads, files.at = 0, at
+        assert engine.check(self.REQUEST).decision == "deny"
+        assert engine.check(self.REQUEST).decision == "deny"  # version 2, whole
+
+    @pytest.mark.parametrize("at", [1, 2, 3, 4])
+    def test_a_hook_call(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: int) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        elsewhere = (tmp_path / "elsewhere").resolve()
+        elsewhere.mkdir()
+        monkeypatch.chdir(roots)  # the door runs inside the roots; the agent does not
+        path = tmp_path / "policy.toml"
+        _write(path, V1)
+        files = _Edited(path, _v2(roots), at=at)
+        engine = DecisionEngine(files, state_dir=tmp_path / "state")
+        files.reads = 0
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Write",
+            "tool_input": {"file_path": "notes.txt", "content": "x"},
+            "cwd": str(elsewhere),
+        }
+        assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+        assert files.reads == 1  # one load for the whole decision
+
+    def test_a_check_that_read_an_older_load(self, tmp_path: Path) -> None:
+        """Another check reads a newer version and the engine follows it; a check still
+        holding the older reading keeps that version's config with its policy."""
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        path = tmp_path / "policy.toml"
+        _write(path, _v2(roots))  # allows the tool, under roots
+        files = PolicyFile(path, check_interval=0)
+        engine = DecisionEngine(files, state_dir=tmp_path / "state")
+        with engine.one_reading():
+            _write(path, V1)  # denies the tool, no roots
+            contextvars.Context().run(engine.check, self.REQUEST)
+            assert engine.config.filesystem_policy is not None
+            assert engine.check(self.REQUEST).decision == "deny"
+        assert engine.config.filesystem_policy is None  # the engine follows the newest
+
+    def test_a_broken_file_under_deny_is_refused(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, _v2(tmp_path))
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        engine = DecisionEngine(files, state_dir=tmp_path / "state")
+        _write(path, "schema_version = 1\nallowed_tools = [\n")
+        verdict = engine.check({**self.REQUEST, "arguments": {"path": str(tmp_path / "x")}})
+        assert verdict.decision == "deny"
+
+    def test_the_engine_follows_the_newest_load(self, tmp_path: Path) -> None:
+        roots = (tmp_path / "roots").resolve()
+        roots.mkdir()
+        path = tmp_path / "policy.toml"
+        _write(path, V1)
+        files = PolicyFile(path, check_interval=0)
+        engine = DecisionEngine(files, state_dir=tmp_path / "state")
+        assert engine.config.filesystem_policy is None
+        _write(path, _v2(roots))
+        assert engine.checks_paths()
+        assert engine.config.filesystem_policy is not None
+        assert files.config is not None and files.config.filesystem_policy is not None
+
+
+# -- the SSRF guard reads a plain object ---------------------------------------------------
+
+METADATA = "http://169.254.169.254/latest/meta-data/"
+SSRF = SSRFEgressGuard(resolver=lambda _host: ["93.184.216.34"])
+
+
+class _Plain:
+    def __init__(self, endpoint: str) -> None:
+        self.endpoint = endpoint
+
+
+class _Slotted:
+    __slots__ = ("url",)
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+
+class _Private:
+    __slots__ = ("__url",)
+
+    def __init__(self, url: str) -> None:
+        self.__url = url
+
+
+class _Node:
+    def __init__(self) -> None:
+        self.parent: _Node | None = None
+        self.children: list[_Node] = []
+
+
+class _FakeDict:
+    @property
+    def __dict__(self) -> Any:  # type: ignore[override]
+        return types.MappingProxyType({"url": METADATA})
+
+
+class _WithAClassURL:
+    url = METADATA  # the class's, not an instance's
+
+
+_MODULE = types.ModuleType("holding")
+_MODULE.url = METADATA  # type: ignore[attr-defined]
+
+
+def _function() -> None:
+    return None
+
+
+_function.url = METADATA  # type: ignore[attr-defined]
+
+
+class _Targets(enum.Enum):
+    METADATA = (METADATA,)
+
+
+class TestTheSSRFGuardReadsAPlainObject:
+    """What it reads, and what it leaves as before: a class, a module, a function and an
+    ``Enum`` member are not data a call sends."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            types.SimpleNamespace(url=METADATA),
+            _Plain(METADATA),
+            _Slotted(METADATA),
+            _Private(METADATA),
+            [types.SimpleNamespace(inner=_Plain(METADATA))],
+            {"k": (_Slotted(METADATA),)},
+        ],
+        ids=["namespace", "attribute", "slot", "private slot", "nested", "in a tuple"],
+    )
+    def test_its_url_is_checked(self, value: Any) -> None:
+        decision = SSRF.check({"u": value})
+        assert decision.verdict is SSRFEgressVerdict.DENY_METADATA
+
+    def test_a_bare_target_under_a_url_name(self) -> None:
+        decision = SSRF.check({"u": types.SimpleNamespace(url="169.254.169.254/latest/")})
+        assert not decision.allowed
+
+    def test_one_holding_itself_is_refused(self) -> None:
+        root, child = _Node(), _Node()
+        child.parent = root
+        root.children.append(child)
+        assert SSRF.check({"u": root}).verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
+
+    def test_a_dict_that_is_not_its_own_is_refused(self) -> None:
+        assert SSRF.check({"u": _FakeDict()}).verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            types.SimpleNamespace(url="https://example.com/x"),
+            _WithAClassURL,
+            _MODULE,
+            len,
+            _function,
+            _Targets.METADATA,
+            1.5,
+            None,
+        ],
+        ids=["public", "class", "module", "builtin", "function", "enum", "float", "none"],
+    )
+    def test_what_holds_no_target_passes(self, value: Any) -> None:
+        assert SSRF.check({"u": value}).allowed
