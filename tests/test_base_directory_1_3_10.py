@@ -376,6 +376,45 @@ class TestStepThreeReadsARelativePathUnderTheWorkingDirectory:
         assert "updatedInput" not in answer.stdout
 
 
+class _Forwarding(DecisionEngine):
+    """A subclass that passes on only the principal."""
+
+    def check(self, request: Any, **kw: Any) -> Any:
+        return super().check(request, principal=kw.get("principal"))
+
+
+class _OldSignature(DecisionEngine):
+    """A subclass written against 1.3.9's signature."""
+
+    def check(self, request: Any, *, principal: str | None = None) -> Any:
+        return super().check(request, principal=principal)
+
+
+class TestAnEngineSubclassReadsUnderTheWorkingDirectory:
+    @pytest.mark.parametrize("cls", [_Forwarding, _OldSignature])
+    def test_a_policy_engine_fact(self, tmp_path: Path, work: Path, cls: type) -> None:
+        binding = GuardBinding(ExternalPolicyGuard(_NoPathIn("/.ssh/")), tools=("*",))
+        engine = cls(
+            SecurityPolicy(allowed_tools=["*"], guards=(binding,)),
+            config=AirlockConfig(),
+            state_dir=tmp_path / "state",
+        )
+        assert _exit(engine, _mcp({"opts": {"path": "lnk/config"}}, work)) == 2
+        assert _exit(engine, _mcp({"opts": {"path": "docs/a.txt"}}, work)) == 0
+        assert _exit(engine, _mcp({"opts": {"path": "docs/a.txt"}}, None)) == 2
+
+    @pytest.mark.parametrize("cls", [_Forwarding, _OldSignature])
+    def test_step_three(self, tmp_path: Path, work: Path, cls: type) -> None:
+        fs = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+        engine = cls(
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(filesystem_policy=fs),
+            state_dir=tmp_path / "state",
+        )
+        assert _exit(engine, _mcp({"opts": {"path": "docs/a.txt"}}, work)) == 0
+        assert _exit(engine, _mcp({"opts": {"path": "lnk/config"}}, work)) == 2
+
+
 class TestACallOutsideADoorReadsPathsAsBefore:
     def test_no_base_directory_is_set(self) -> None:
         from agent_airlock._base_dir import current_base

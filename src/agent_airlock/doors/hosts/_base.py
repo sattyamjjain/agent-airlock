@@ -20,6 +20,7 @@ from importlib import resources
 from typing import Any, ClassVar
 
 from ..._arg_walk import ArgumentValue
+from ..._base_dir import reading_under
 from ..._base_dir import trimmed as _trimmed
 from ..._log import structlog
 from ...core import _file_uri_path, _filesystem_path, _looks_like_path
@@ -666,7 +667,10 @@ def hook_verdict(
     )
     # The host's name is not a fallback identity: under airlock serve the request chooses
     # it through the route. The in-process CLI gives the engine the host name it was run for.
-    verdict = engine.check(request, principal=principal or engine.agent_id, base_dir=call.cwd or "")
+    # The base directory is set around the call, not passed in, so an engine subclass that
+    # overrides check() reads relative paths under it too, whatever it passes on.
+    with reading_under(call.cwd or ""):
+        verdict = engine.check(request, principal=principal or engine.agent_id)
     if verdict.decision != "deny":
         door = _door_reading_refusal(engine, call, anchoring, clash)
         if door is not None:
