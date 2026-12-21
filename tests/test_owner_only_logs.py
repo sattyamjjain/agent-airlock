@@ -252,7 +252,9 @@ class TestTheAuditLogIsNeverTruncated:
         (``O_EXCL``) and before the header is written."""
         real_open = os.open
 
-        def peer(name: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        # The stand-in's default mode is owner-only: every create in these tests passes
+        # its own mode, and a wider default would be the opposite of what they check.
+        def peer(name: Any, flags: int, mode: int = 0o600, *, dir_fd: int | None = None) -> int:
             fd = real_open(name, flags, mode, dir_fd=dir_fd)
             if os.fspath(name) == str(path) and flags & os.O_EXCL:
                 other = real_open(path, os.O_WRONLY | os.O_APPEND)
