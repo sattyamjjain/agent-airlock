@@ -2250,7 +2250,15 @@ def _inherit_ambient_identity(context: AirlockContext[Any]) -> None:
     calls: the per-run amplification ledger and the session-keyed guards folded every
     such run into one anonymous key.
     """
-    ambient = get_current_context()
+    inherit_identity_from(context, get_current_context())
+
+
+def inherit_identity_from(
+    context: AirlockContext[Any], ambient: AirlockContext[Any] | None
+) -> None:
+    """:func:`_inherit_ambient_identity` from a given context set around the call: also run by
+    ``DecisionEngine`` for an in-process adapter, which decides a call under the context its
+    host set around the run."""
     if ambient is None or ambient is context:
         return
     if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
@@ -2281,7 +2289,14 @@ def _run_context(context: AirlockContext[Any]) -> AirlockContext[Any] | None:
     )
     if wrapper is not None and isinstance(wrapper.context, AirlockContext):
         return wrapper.context
-    ambient = get_current_context()
+    return ambient_run(context, get_current_context())
+
+
+def ambient_run(
+    context: AirlockContext[Any], ambient: AirlockContext[Any] | None
+) -> AirlockContext[Any] | None:
+    """``ambient``, the context set around a call, when it is that call's run: not the call's
+    own context and not one naming a different agent. None otherwise."""
     if ambient is None or ambient is context:
         return None
     if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
@@ -2302,6 +2317,15 @@ def _share_run_state(context: AirlockContext[Any]) -> AirlockContext[Any] | None
     run = _run_context(context)
     if run is None:
         return None
+    join_run(context, run)
+    return run
+
+
+def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
+    """Point ``context`` at ``run``'s guard state by reference, and put ``run``'s metadata
+    under its own (:func:`_share_run_state`). The one list of what a run shares: the
+    untrusted-output counts, the ``authorize_once`` grants, the data-flow taint, the halt
+    latch and call history, and the delegation chain."""
     context.untrusted_reinvocation_count = run.untrusted_reinvocation_count
     context._authorized_once = run._authorized_once
     context._flow = run._flow
@@ -2309,7 +2333,6 @@ def _share_run_state(context: AirlockContext[Any]) -> AirlockContext[Any] | None
     context._ceiling = run._ceiling
     context._delegation_agents = run._delegation_agents
     context.metadata = {**run.metadata, **context.metadata}
-    return run
 
 
 # The keyword arguments a router once tagged a call with. See _warn_on_retired_control_arguments.

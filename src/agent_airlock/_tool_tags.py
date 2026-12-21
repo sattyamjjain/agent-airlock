@@ -7,11 +7,12 @@ of ``@lease_scoped`` and the reversibility of ``@reversibility``.
 
 Some callers hand ``@Airlock`` a stand-in instead of the tool: the walkers' name-retagging
 proxy (``integrations._tool_proxy``), the Claude Agent SDK's spread handler, Google ADK's
-relaxed shim and LangGraph's ToolNode proxy. None of those decorators touched the
-stand-in, and it
-sets no ``__wrapped__`` (its signature and annotations are its own), so :func:`carry_tags`
-copies every declaration onto it, merged across the tool's callables the way the call path
-merges a ``__wrapped__`` chain. :data:`TAG_ATTRIBUTES` lists them;
+relaxed shim, LangGraph's ToolNode proxy and ``DecisionEngine``'s proxy for a tool an
+in-process engine adapter decides (``tool_tags``, through ``ToolCallGate.check``). None of
+those decorators touched the stand-in, and it sets no ``__wrapped__`` (its signature and
+annotations are its own), so :func:`carry_tags` copies every declaration onto it, merged
+across the tool's callables the way the call path merges a ``__wrapped__`` chain.
+:data:`TAG_ATTRIBUTES` lists them;
 ``tests/integrations/test_proxy_tags.py`` fails when a decorator module sets an
 ``__airlock_*__`` attribute it does not list.
 """

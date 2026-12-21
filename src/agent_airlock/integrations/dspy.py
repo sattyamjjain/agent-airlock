@@ -51,7 +51,7 @@ from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
-from ._engine_hooks import ToolCallGate, message
+from ._engine_hooks import ToolCallGate, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.dspy")
 
@@ -256,7 +256,9 @@ class AirlockDSPyTools:
             DSPyToolRefused: the call is refused.
         """
         name = str(getattr(tool, "name", "") or "")
-        verdict = self._gate.check(name, _input_schema(tool), dict(arguments))
+        verdict = self._gate.check(
+            name, _input_schema(tool), dict(arguments), tags_from=tool_objects(tool, "func")
+        )
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
             logger.info("dspy_call_refused", tool=name, decision=verdict.decision)

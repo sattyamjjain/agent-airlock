@@ -48,6 +48,7 @@ from agent_airlock import (  # noqa: E402
     SecurityPolicy,
 )
 from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.integrations.semantic_kernel import (  # noqa: E402
     AirlockKernelFilter,
     SemanticKernelMissingError,
@@ -495,3 +496,41 @@ class TestNonTextContent:
         )
         _masked, refusal = strict._masked_value(image, "Files-lookup")
         assert refusal is not None and refusal.startswith("AIRLOCK_BLOCK")
+
+
+class Shell:
+    @kernel_function(description="Run a command.")
+    @requires(Capability.PROCESS_SHELL)
+    def run_shell(self, command: Annotated[str, "The command"]) -> str:
+        RAN.append({"tool": "run_shell", "command": command})
+        return "ran"
+
+
+class TestTheRun:
+    """The run set around the agent, and the function's own declarations, reach the
+    decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        service = ScriptedService(ai_model_id="scripted", turns=[[("Files-lookup", {"city": "P"})]])
+        airlock = AirlockKernelFilter(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            _run(service, airlock)
+        assert RAN == []
+        assert "was halted" in service.text()
+
+    def test_the_functions_declarations_apply(self, tmp_path: Path) -> None:
+        service = ScriptedService(
+            ai_model_id="scripted", turns=[[("Shell-run_shell", {"command": "ls"})]]
+        )
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        airlock = AirlockKernelFilter(policy, config=_config(tmp_path))
+        kernel = Kernel()
+        kernel.add_plugin(Shell(), "Shell")
+        airlock.register(kernel)
+        agent = ChatCompletionAgent(service=service, kernel=kernel, name="planner")
+        asyncio.run(agent.get_response(messages="go"))
+        assert RAN == []
+        assert "capabilit" in service.text()

@@ -23,8 +23,17 @@ the engine never saw (a schema or arguments the adapter could not read, a check 
 failed, a result withheld after the tool ran) gets a record of its own. The record is the
 decision, not the tool's run: its result preview says the check ran the tool no further.
 
-A call's identity is the adapter's ``agent_id``, else the agent id of the
-``AirlockContext`` set around the run; its session is the framework's, else that context's.
+**The run.** A call is decided as ``@Airlock`` decides one inside the ``AirlockContext`` set
+around the run: its identity is the adapter's ``agent_id`` and ``agent_roles``, else that
+context's agent and roles; its session is the framework's, else that context's; it reads
+that context's workspace and user ids and metadata (a policy resolver's tags, token claims,
+a transport declaration, budget tags); and, unless that context names a different agent,
+it runs inside it as its run: the halt latch, loop history, data-flow taint,
+untrusted-output counts, ``authorize_once`` grants and delegation chain are the run's, so a
+call the run guard, the re-authorisation rule or the data-flow gate would refuse under
+``@Airlock`` is refused here too. The declarations of the tool's own function and object
+(``@requires``, ``@source`` / ``@sink``, ``@lease_scoped``, ``@reversibility``, argument
+roles), when the adapter can see them (``tags_from=``), apply as under ``@Airlock``.
 """
 
 from __future__ import annotations
@@ -33,9 +42,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from .._log import structlog
+from .._tool_tags import tool_tags
 from ..audit import AuditLogger
 from ..config import AirlockConfig
-from ..context import get_current_context
+from ..context import AirlockContext, get_current_context
 from ..doors.engine import DecisionEngine, PolicySource
 from ..doors.schema import Verdict
 from ..self_heal import refusal_text
@@ -89,13 +99,16 @@ class ToolCallGate:
         return self.engine.config
 
     def identity(self, session_id: str | None) -> tuple[str | None, str | None]:
-        """The call's agent id and session: the adapter's, else the context's."""
+        """The call's agent id and session: the adapter's, else those of the context set
+        around the run, as ``@Airlock`` takes them (``core.inherit_identity_from``): that
+        context's session only when it names no other agent."""
         ambient = get_current_context()
         agent = self.engine.agent_id
         if agent is None and ambient is not None and ambient.agent_id:
             agent = ambient.agent_id
         if session_id is None and ambient is not None:
-            session_id = ambient.session_id
+            if not (ambient.agent_id and agent and ambient.agent_id != agent):
+                session_id = ambient.session_id
         return agent, session_id
 
     def check(
@@ -106,12 +119,25 @@ class ToolCallGate:
         *,
         tool_call_id: str | None = None,
         session_id: str | None = None,
+        tags_from: tuple[Any, ...] = (),
     ) -> Verdict:
         """Decide one call. Never raises: what cannot be checked is denied, an input schema
         the adapter could not read (``None``) included: both frameworks describe every
         tool's input as an object schema, so a missing one is a shape the adapter does not
         know, and checking against "no arguments" would strip every argument and run the
-        tool on its defaults."""
+        tool on its defaults.
+
+        Args:
+            name: The tool's name, as the policy lists it.
+            schema: The JSON Schema of its input.
+            arguments: What the model sent.
+            tool_call_id: The framework's id for the call.
+            session_id: The framework's session for the run, if it has one.
+            tags_from: The framework's tool object and the function it runs, outermost
+                first: their declarations apply to the call. One whose declarations cannot
+                be read (a roles map that is not one) refuses the call.
+        """
+        ambient = get_current_context()
         agent, session_id = self.identity(session_id)
         if schema is None:
             return self._refused(
@@ -126,9 +152,17 @@ class ToolCallGate:
             "arguments": dict(arguments),
             "context": {"session_id": session_id, "tool_call_id": tool_call_id},
         }
-        principal = agent if self.engine.agent_id is None else None
         try:
-            return self.engine.check(request, principal=principal)
+            tags = tool_tags(*tags_from)
+        except (TypeError, ValueError) as exc:
+            logger.warning(
+                "tool_call_gate_tags_unreadable", host=self.host, tool=name, error=str(exc)
+            )
+            return self._refused(
+                name, f"the declarations on the tool '{name}' could not be read", session_id
+            )
+        try:
+            return self._decide(request, ambient, agent, tags)
         except Exception as exc:  # noqa: BLE001 - a call that cannot be checked never runs
             logger.error(
                 "tool_call_gate_failed",
@@ -137,6 +171,19 @@ class ToolCallGate:
                 error_type=type(exc).__name__,
             )
             return self._refused(name, f"Airlock could not check the call to '{name}'", session_id)
+
+    def _decide(
+        self,
+        request: dict[str, Any],
+        ambient: AirlockContext[Any] | None,
+        agent: str | None,
+        tags: Mapping[str, Any],
+    ) -> Verdict:
+        if ambient is not None:
+            # The engine takes the agent, roles and run from the context as @Airlock does.
+            return self.engine.check(request, ambient=ambient, tags=tags)
+        principal = agent if self.engine.agent_id is None else None
+        return self.engine.check(request, principal=principal, tags=tags)
 
     def record(
         self,
@@ -219,6 +266,15 @@ class ToolCallGate:
         return verdict
 
 
+def tool_objects(tool: Any, *attributes: str) -> tuple[Any, ...]:
+    """``tool`` and the callables it holds under ``attributes`` (its function), the objects
+    whose declarations apply to a call (``ToolCallGate.check(tags_from=...)``)."""
+    if tool is None:
+        return ()
+    held = (getattr(tool, attribute, None) for attribute in attributes)
+    return (tool, *(item for item in held if item is not None))
+
+
 def message(verdict: Verdict) -> str:
     """What the model reads for a verdict that stops the call: its reason, then its hints."""
     return refusal_text({"error": verdict.reason, "fix_hints": verdict.fix_hints})
@@ -249,4 +305,4 @@ def _deny(reason: str) -> Verdict:
     )
 
 
-__all__ = ["APPROVED_ANSWERS", "ToolCallGate", "approved", "message"]
+__all__ = ["APPROVED_ANSWERS", "ToolCallGate", "approved", "message", "tool_objects"]

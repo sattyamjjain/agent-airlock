@@ -50,7 +50,7 @@ from ..context import AirlockContext, get_current_context
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
-from ._engine_hooks import ToolCallGate, approved, message
+from ._engine_hooks import ToolCallGate, approved, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.strands_agents")
 
@@ -253,6 +253,7 @@ class AirlockStrandsHooks:
             tool_use.get("input", {}),
             tool_call_id=use_id,
             session_id=session,
+            tags_from=tool_objects(event.selected_tool, "_tool_func"),
         )
         if verdict.decision == "deny":
             event.cancel_tool = message(verdict)

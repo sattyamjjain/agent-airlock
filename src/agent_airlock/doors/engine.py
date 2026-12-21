@@ -16,7 +16,14 @@ for a Python tool, and
   path rebound to where the check looked), come back as ``updated_arguments``.
 
 The caller's identity comes from the engine's configuration or the serve token's
-principal, never from the request. Audit records go to the state directory
+principal, never from the request. An in-process adapter (``integrations._engine_hooks``)
+also hands over the ``AirlockContext`` its host set around the run (``ambient=``): the call
+is then decided as ``@Airlock`` decides one under that context, with its identity, roles,
+session, workspace and user ids and metadata, and inside its run (the halt latch and call
+history, the data-flow taint, untrusted-output counts, ``authorize_once`` grants and
+delegation chain, shared by reference); and the declarations of the tool's own function
+(``tags=``, :func:`agent_airlock._tool_tags.tool_tags`) are carried onto the proxy. Audit
+records go to the state directory
 (``$AIRLOCK_STATE_DIR``, else ``$XDG_STATE_HOME/agent-airlock``, else
 ``~/.local/state/agent-airlock``), never to the working directory a hook runs in.
 """
@@ -39,12 +46,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from .._log import structlog
+from .._tool_tags import tags_key
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
 from ..context import AirlockContext, get_current_context
-from ..core import _REFUSAL_OBSERVER, Airlock
+from ..core import _REFUSAL_OBSERVER, Airlock, ambient_run, inherit_identity_from, join_run
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import SecurityPolicy
-from ..roles import ROLES_ATTRIBUTE
+from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, handle_validation_error
 from .contract import ToolContract
 from .schema import CheckRequest, Verdict
@@ -192,7 +200,7 @@ class DecisionEngine:
         )
         self.config = self._placed(config or self._config_from or AirlockConfig())
         self._lock = threading.Lock()
-        self._tools: OrderedDict[tuple[str, str], tuple[ToolContract, Callable[..., Any]]] = (
+        self._tools: OrderedDict[tuple[Any, ...], tuple[ToolContract, Callable[..., Any]]] = (
             OrderedDict()
         )
         self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy]] = {}
@@ -324,22 +332,33 @@ class DecisionEngine:
 
     # -- tools --------------------------------------------------------------------------
 
-    def _tool(self, name: str, schema: Mapping[str, Any] | None) -> tuple[ToolContract, Any]:
+    def _tool(
+        self,
+        name: str,
+        schema: Mapping[str, Any] | None,
+        tags: Mapping[str, Any] | None = None,
+    ) -> tuple[ToolContract, Any]:
         contract = ToolContract.from_json_schema(name, schema, strict=self._strict)
-        key = (name, contract.digest)
+        tags = dict(tags or {})
+        key = (name, contract.digest, tags_key(tags))
         with self._lock:
             cached = self._tools.get(key)
             if cached is not None:
                 self._tools.move_to_end(key)
                 return cached
-            wrapped = Airlock(policy=self._resolve, config=self.config)(self._body(contract))
+            body = self._body(contract, tags)
+            wrapped = Airlock(policy=self._resolve, config=self.config)(body)
             self._tools[key] = (contract, wrapped)
             while len(self._tools) > MAX_CACHED_CONTRACTS:
                 self._tools.popitem(last=False)
             return contract, wrapped
 
     @staticmethod
-    def _body(contract: ToolContract) -> Callable[..., Any]:
+    def _body(contract: ToolContract, tags: Mapping[str, Any]) -> Callable[..., Any]:
+        """The proxy for ``contract``: it records the arguments it is handed and carries the
+        schema's roles and the tool's own declarations (``tags``; a role there wins over
+        the schema's, except that a ``path_segment`` role in either stands)."""
+
         def body(**kwargs: Any) -> str:
             captured = _CAPTURED.get()
             if captured is not None:
@@ -355,7 +374,9 @@ class DecisionEngine:
         proxy.__annotations__ = {
             name: param.annotation for name, param in contract.signature.parameters.items()
         }
-        setattr(proxy, ROLES_ATTRIBUTE, dict(contract.roles))
+        for attribute, value in tags.items():
+            setattr(proxy, attribute, value)
+        setattr(proxy, ROLES_ATTRIBUTE, merge_roles(contract.roles, tags.get(ROLES_ATTRIBUTE, {})))
         return body
 
     # -- refusals no gate audited --------------------------------------------------------
@@ -386,15 +407,38 @@ class DecisionEngine:
     # -- checks -------------------------------------------------------------------------
 
     def check(
-        self, request: CheckRequest | Mapping[str, Any], *, principal: str | None = None
+        self,
+        request: CheckRequest | Mapping[str, Any],
+        *,
+        principal: str | None = None,
+        ambient: AirlockContext[Any] | None = None,
+        tags: Mapping[str, Any] | None = None,
     ) -> Verdict:
         """Decide one call.
+
+        Args:
+            request: An ``airlock.check/v1`` request.
+            principal: The caller's identity (a serve token's principal), else the
+                engine's ``agent_id``.
+            ambient: For an in-process adapter only: the ``AirlockContext`` its host set
+                around the run. The call takes its identity, roles and ids as ``@Airlock``
+                takes them from such a context, reads its metadata (token claims, transport
+                declaration, budget tags), and runs inside it as its run when it is one (not
+                naming a different agent). A door outside the caller's process passes none.
+            tags: The declarations of the tool's own function and object
+                (:func:`agent_airlock._tool_tags.tool_tags`), for an adapter that can see
+                them: carried onto the proxy, so ``@requires``, ``@source`` / ``@sink``,
+                ``@lease_scoped``, ``@reversibility`` and argument roles apply.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
         """
         if not isinstance(request, CheckRequest):
             request = CheckRequest.model_validate(request)
+        # Who a refusal before the gates is recorded against: the gates read the same.
+        recorded = principal
+        if recorded is None and self.agent_id is None and ambient is not None:
+            recorded = ambient.agent_id
         self._refresh_config()
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
@@ -402,10 +446,10 @@ class DecisionEngine:
         if problem is not None:
             refused = self._unreadable(problem, request_id, input_digest)
             logger.warning("door_reading_refused", tool=request.tool.name, problem=problem[1])
-            self.audit_refusal(request.tool.name, refused, principal=principal)
+            self.audit_refusal(request.tool.name, refused, principal=recorded)
             return refused
         try:
-            contract, wrapped = self._tool(request.tool.name, request.tool.input_schema)
+            contract, wrapped = self._tool(request.tool.name, request.tool.input_schema, tags)
         except Exception as exc:  # noqa: BLE001 - a schema that does not build is refused
             logger.error(
                 "door_contract_refused",
@@ -425,7 +469,7 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
-            self.audit_refusal(request.tool.name, refused, principal=principal)
+            self.audit_refusal(request.tool.name, refused, principal=recorded)
             return refused
         try:
             contract.check_extras(request.arguments)
@@ -434,7 +478,7 @@ class DecisionEngine:
             refusal = handle_validation_error(exc, contract.name)
             logger.warning("door_arguments_refused", tool=request.tool.name)
             refused = self._denied([refusal], request_id, input_digest, None)
-            self.audit_refusal(request.tool.name, refused, principal=principal)
+            self.audit_refusal(request.tool.name, refused, principal=recorded)
             return refused
         limits = contract.limit_violations(request.arguments)
         if limits:
@@ -454,10 +498,18 @@ class DecisionEngine:
                 input_digest=input_digest,
             )
             logger.warning("door_limits_refused", tool=request.tool.name, count=len(limits))
-            self.audit_refusal(request.tool.name, refused, principal=principal)
+            self.audit_refusal(request.tool.name, refused, principal=recorded)
             return refused
         try:
-            return self._run(request, contract, wrapped, request_id, input_digest, principal)
+            return self._run(
+                request,
+                contract,
+                wrapped,
+                request_id,
+                input_digest,
+                principal,
+                ambient,
+            )
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
             logger.error(
                 "door_check_failed",
@@ -475,7 +527,7 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
-            self.audit_refusal(request.tool.name, refused, principal=principal)
+            self.audit_refusal(request.tool.name, refused, principal=recorded)
             return refused
 
     @staticmethod
@@ -502,6 +554,7 @@ class DecisionEngine:
         request_id: str,
         input_digest: str,
         principal: str | None,
+        ambient: AirlockContext[Any] | None = None,
     ) -> Verdict:
         captured: list[dict[str, Any]] = []
         asked: list[OversightRequest] = []
@@ -516,13 +569,9 @@ class DecisionEngine:
         metadata = dict(request.context.metadata)
         if request.context.tool_call_id is not None:
             metadata["tool_call_id"] = request.context.tool_call_id
+        call = self._call_context(request, principal, metadata, ambient)
         try:
-            with AirlockContext(
-                agent_id=principal or self.agent_id,
-                roles=list(self.agent_roles),
-                session_id=request.context.session_id,
-                metadata=metadata,
-            ):
+            with call:
                 wrapped(**request.arguments)
         finally:
             for var, token in zip(
@@ -549,7 +598,7 @@ class DecisionEngine:
                 input_digest=input_digest,
             )
             logger.warning("door_listed_arguments_refused", tool=request.tool.name)
-            self.audit_refusal(request.tool.name, refused, principal=principal)
+            self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
             return refused
         sent = json.loads(json.dumps(request.arguments, default=str))
         return Verdict(
@@ -561,6 +610,33 @@ class DecisionEngine:
             policy_digest=policy_digest,
             input_digest=input_digest,
         )
+
+    def _call_context(
+        self,
+        request: CheckRequest,
+        principal: str | None,
+        metadata: dict[str, Any],
+        ambient: AirlockContext[Any] | None,
+    ) -> AirlockContext[Any]:
+        """The context the proxy is called in: the door's identity and the request's session
+        and metadata; with an in-process ``ambient`` context, also what ``@Airlock`` takes
+        from one (``core.inherit_identity_from``), its metadata under the door's, and its run
+        state when it is the call's run (``core.ambient_run``, shared by ``core.join_run``)."""
+        call: AirlockContext[Any] = AirlockContext(
+            agent_id=principal or self.agent_id,
+            roles=list(self.agent_roles),
+            session_id=request.context.session_id,
+            metadata=metadata,
+        )
+        if ambient is None:
+            return call
+        inherit_identity_from(call, ambient)
+        run = ambient_run(call, ambient)
+        if run is not None:
+            join_run(call, run)
+        else:
+            call.metadata = {**ambient.metadata, **call.metadata}
+        return call
 
     @staticmethod
     def _denied(

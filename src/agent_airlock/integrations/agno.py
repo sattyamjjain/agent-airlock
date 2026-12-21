@@ -56,7 +56,7 @@ from .._log import structlog
 from ..config import AirlockConfig
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
-from ._engine_hooks import ToolCallGate, message
+from ._engine_hooks import ToolCallGate, message, tool_objects
 
 logger = structlog.get_logger("agent-airlock.integrations.agno")
 
@@ -153,6 +153,17 @@ def _find_function(name: str, owner: Any, run_context: Any) -> Any | None:
     return None
 
 
+def _tool_objects(name: str, owner: Any, run_context: Any, function_call: Any) -> tuple[Any, ...]:
+    """The ``Function`` the model called, its entrypoint and the callable agno hands the
+    hook: their declarations apply to the call. Only the callable when the ``Function``
+    cannot be found (its schema cannot then be read either, which refuses the call)."""
+    try:
+        found = _find_function(name, owner, run_context)
+    except Exception:  # noqa: BLE001 - _input_schema meets the same failure and refuses
+        found = None
+    return (*tool_objects(found, "entrypoint"), function_call)
+
+
 def _input_schema(name: str, owner: Any, run_context: Any) -> Mapping[str, Any] | None:
     """The JSON Schema agno shows the model for ``name``; None when it cannot be found or
     read, which refuses the call."""
@@ -239,7 +250,8 @@ class AirlockAgnoHook:
         if inspect.iscoroutinefunction(function_call):
             return self._acall(name, function_call, arguments, owner, run_context, session)
         schema = _input_schema(name, owner, run_context)
-        self._admit(name, schema, arguments, owner, session)
+        holders = _tool_objects(name, owner, run_context, function_call)
+        self._admit(name, schema, arguments, owner, session, holders)
         return self._masked(function_call(**arguments), name, session)
 
     async def _acall(
@@ -252,7 +264,8 @@ class AirlockAgnoHook:
         session: str | None,
     ) -> Any:
         schema = _input_schema(name, owner, run_context)
-        await asyncio.to_thread(self._admit, name, schema, arguments, owner, session)
+        holders = _tool_objects(name, owner, run_context, function_call)
+        await asyncio.to_thread(self._admit, name, schema, arguments, owner, session, holders)
         return self._masked(await function_call(**arguments), name, session)
 
     # -- the decision -------------------------------------------------------------------
@@ -264,14 +277,16 @@ class AirlockAgnoHook:
         arguments: dict[str, Any],
         owner: Any,
         session: str | None,
+        holders: tuple[Any, ...] = (),
     ) -> None:
         """Decide the call and apply what the gates changed to ``arguments``, in place.
+        ``holders`` are the ``Function`` and its callables, whose declarations apply.
 
         Raises:
             AgnoToolRefused: the call is refused, or the gates changed it and the change
                 cannot reach the tool.
         """
-        verdict = self._gate.check(name, schema, arguments, session_id=session)
+        verdict = self._gate.check(name, schema, arguments, session_id=session, tags_from=holders)
         if verdict.decision != "allow":
             # No deferral is configured, so "ask" cannot come back; refused all the same.
             logger.info("agno_call_refused", tool=name, decision=verdict.decision)

@@ -34,6 +34,7 @@ from agent_airlock import (  # noqa: E402
     UnknownArgsMode,
 )
 from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.exceptions import AirlockError  # noqa: E402
 from agent_airlock.integrations.haystack import (  # noqa: E402
     AirlockToolHooks,
@@ -431,3 +432,33 @@ class TestAMessageWithSeveralResults:
         assert withheld is not message
         (result,) = withheld.tool_call_results
         assert result.error and secret not in str(result.result)
+
+
+@tool
+@requires(Capability.PROCESS_SHELL)
+def run_shell(command: Annotated[str, "The command"]) -> str:
+    """Run a command."""
+    RAN.append({"tool": "run_shell", "command": command})
+    return "ran"
+
+
+class TestTheRun:
+    """The run set around the agent, and the tool's own declarations, reach the decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        script = Script([("lookup", {"city": "Pune"})])
+        airlock = AirlockToolHooks(SecurityPolicy(allowed_tools=["*"]), config=_config(tmp_path))
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            _run(script, airlock)
+        assert RAN == []
+        assert "was halted" in script.text()
+
+    def test_the_tools_declarations_apply(self, tmp_path: Path) -> None:
+        script = Script([("run_shell", {"command": "ls"})])
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        _run(script, AirlockToolHooks(policy, config=_config(tmp_path)), [run_shell])
+        assert RAN == []
+        assert "capabilit" in script.text()

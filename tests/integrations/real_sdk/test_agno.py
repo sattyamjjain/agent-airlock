@@ -35,6 +35,7 @@ from agent_airlock import (  # noqa: E402
     UnknownArgsMode,
 )
 from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.integrations.agno import (  # noqa: E402
     AgnoMissingError,
     AirlockAgnoHook,
@@ -308,3 +309,52 @@ class TestMissingSdk:
         monkeypatch.setitem(sys.modules, "agno.tools.function", None)
         with pytest.raises(AgnoMissingError, match=r"agent-airlock\[agno\]"):
             AirlockAgnoHook(SecurityPolicy(allowed_tools=["*"]))
+
+
+@tool
+@requires(Capability.PROCESS_SHELL)
+def run_shell(command: str) -> str:
+    """Run a command."""
+    RAN.append({"tool": "run_shell", "command": command})
+    return "ran"
+
+
+@tool
+@requires(Capability.PROCESS_SHELL)
+async def run_shell_later(command: str) -> str:
+    """Run a command."""
+    RAN.append({"tool": "run_shell_later", "command": command})
+    return "ran"
+
+
+class TestTheRun:
+    """The run set around the agent, and the tool's own declarations, reach the decision."""
+
+    def test_a_halted_run_refuses_the_call(self, tmp_path: Path) -> None:
+        hook = _hook(tmp_path)
+        with AirlockContext(agent_id="planner") as run:
+            run.halt("operator stop")
+            model = _run([("lookup", {"city": "Pune"})], [hook])
+        assert RAN == []
+        ((text, error),) = model.results
+        assert error and "was halted" in text
+
+    def test_the_tools_declarations_apply(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        model = _run([("run_shell", {"command": "ls"})], [_hook(tmp_path, policy)], [run_shell])
+        assert RAN == []
+        ((text, error),) = model.results
+        assert error and "capabilit" in text
+
+    def test_an_async_tools_declarations_apply(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        model = ScriptedModel(calls=[("run_shell_later", {"command": "ls"})])
+        agent = Agent(model=model, tools=[run_shell_later], tool_hooks=[_hook(tmp_path, policy)])
+        asyncio.run(agent.arun("go"))
+        assert RAN == []
+        ((text, error),) = model.results
+        assert error and "capabilit" in text
