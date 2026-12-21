@@ -1047,6 +1047,8 @@ class PolicyFile:
         self._hashed: tuple[tuple[int, int, int, int, int, int], str] | None = None
         #: The wall clock (``_wall_ns``) when that hash was taken.
         self._hashed_at = 0
+        #: The error text and SHA-256 of the last failed reload logged (1.3.10), or None.
+        self._failure: tuple[str, str | None] | None = None
         # 1.3.10: stamped before the load, so an edit landing during it is seen as a change
         # at the next check (stamped after, it was taken as loaded and never loaded).
         self._stamp: _FileStamp = self._file_stamp()
@@ -1197,18 +1199,24 @@ class PolicyFile:
             # error, a write in progress), and without waiting for it to settle again.
             self._stamp = _NONE_SEEN
             self._seen = _NONE_SEEN if stamp is None else _content(stamp)
-            logger.error(
-                "policy_file_reload_failed",
-                path=str(self.path),
-                error=str(exc),
-                keeping="none" if self._on_error == "deny" else "last good policy",
-            )
+            # Logged once per error and file: tried again at every check, it would log a
+            # line per call at ``check_interval=0``.
+            failure = (str(exc), None if stamp is None else stamp[-1])
+            if failure != self._failure:
+                self._failure = failure
+                logger.error(
+                    "policy_file_reload_failed",
+                    path=str(self.path),
+                    error=str(exc),
+                    keeping="none" if self._on_error == "deny" else "last good policy",
+                )
             return False
         finally:
             _EXPECTED_SHA256.reset(token)
         self._stamp = stamp
         self._pending_since = None
         self._broken = False
+        self._failure = None
         logger.info("policy_file_reloaded", path=str(self.path), sha256=self._loaded.sha256)
         return True
 

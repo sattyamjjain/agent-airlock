@@ -1187,6 +1187,42 @@ class TestACheckThatFindsNoFile:
         assert served[-1] == "deploy"
 
 
+class TestAFailedReloadIsLoggedOnce:
+    """A reload that fails is tried at every check but logged once per error and file:
+    until round 3 a broken file at ``check_interval=0`` logged an error line per call."""
+
+    BROKEN = 'schema_version = 1\nallowed_tools = ["*"\n'
+
+    def test_per_error_and_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import agent_airlock.policy_file as policy_file
+
+        events: list[str] = []
+
+        class _Recorder:
+            def __getattr__(self, level: str) -> Callable[..., None]:
+                return lambda event, **_: events.append(f"{level}:{event}")
+
+        monkeypatch.setattr(policy_file, "logger", _Recorder())
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        failed = "error:policy_file_reload_failed"
+        _write(path, self.BROKEN)
+        for _ in range(20):
+            _served(files)
+        assert events.count(failed) == 1
+        _write(path, self.BROKEN + "# another\n")  # another file, the same error
+        for _ in range(5):
+            _served(files)
+        assert events.count(failed) == 2
+        _write(path, TIGHT)
+        assert _served(files) == "deploy"
+        _write(path, self.BROKEN)  # broken again after a load: logged again
+        for _ in range(5):
+            _served(files)
+        assert events.count(failed) == 3
+
+
 class TestAFailedReloadEndsTheWait:
     """A failed reload ends the wait for the change it tried: the next change waits to
     settle afresh. Until round 3 the wait's start was kept, so the next change was past
