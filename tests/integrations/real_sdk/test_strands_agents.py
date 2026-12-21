@@ -192,6 +192,19 @@ class TestIdentityAndRuns:
         _agent(ScriptedModel([("lookup", {"city": "Pune"})]), hooks)("go")
         assert len(RAN) == 3
 
+    def test_a_host_context_of_another_agent_leaves_the_invocation_its_run(
+        self, tmp_path: Path
+    ) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+        )
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path), agent_id="mine")
+        model = ScriptedModel([("lookup", {"city": "Pune"})] * 3)
+        with AirlockContext(agent_id="theirs", session_id="host-run"):
+            _agent(model, hooks)("go")
+        assert len(RAN) == 2 and model.results[2]["status"] == "error"
+        assert len(hooks._gate.engine._runs) == 0  # dropped when the invocation ended
+
     def test_each_invocation_is_one_run(self, tmp_path: Path) -> None:
         seen: list[str | None] = []
         policy = SecurityPolicy(allowed_tools=["*"])

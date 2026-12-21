@@ -495,3 +495,89 @@ class TestACallContextThatCannotBeBuilt:
         with broken:
             verdict = gate.check("tool", SCHEMA, {"x": "v"})
         assert (verdict.decision, verdict.rule_id) == ("deny", "door_error")
+
+
+class TestAHostContextOfAnotherAgent:
+    """A context set around the call that names another agent is not the call's run, as
+    under ``@Airlock``: the call takes the path it takes with no context (the run its
+    session names, else none), and the context's delegation ceiling still applies."""
+
+    RUN_GUARD = SecurityPolicy(
+        allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+    )
+
+    def test_with_no_session_the_call_is_in_no_run(self) -> None:
+        gate = _gate(self.RUN_GUARD, agent_id="mine")
+        with AirlockContext(agent_id="theirs"):
+            said = [_gate_says(gate) for _ in range(2)]
+        assert said == ["policy_violation"] * 2
+        with AirlockContext(agent_id="theirs"):
+            verdict = gate.check("tool", SCHEMA, {"x": "v"})
+        assert "belongs to no run" in str(verdict.reason)
+
+    def test_with_a_session_the_call_joins_the_sessions_run(self) -> None:
+        gate = _gate(self.RUN_GUARD, agent_id="mine")
+        with AirlockContext(agent_id="theirs", session_id="host"):
+            said = [_gate_says(gate, session_id="fw") for _ in range(4)]
+        alone = _gate(self.RUN_GUARD, agent_id="mine")
+        assert said == [_gate_says(alone, session_id="fw") for _ in range(4)]
+        assert said[0] == "allow" and said[-1] != "allow"
+
+    def test_a_reauth_count_needs_a_run(self) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            reauth_on_untrusted_reinvocation=True,
+            untrusted_reinvocation_threshold=1,
+        )
+        with AirlockContext(agent_id="theirs"):
+            assert _gate_says(_gate(policy, agent_id="mine")) != "allow"
+
+    def test_a_sink_outside_a_run_is_refused(self) -> None:
+        @sink
+        def send(x: str) -> str:
+            return "sent"
+
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        with AirlockContext(agent_id="theirs"):
+            said = _gate_says(_gate(policy, agent_id="mine"), "send", tags_from=(send,))
+        assert said == "policy_violation"
+
+    def test_the_contexts_delegation_ceiling_still_applies(self) -> None:
+        parent = SecurityPolicy(allowed_tools=["read_*"])
+        wide = SecurityPolicy(allowed_tools=["*"])
+        gate = _gate(wide, agent_id="mine")
+        with AirlockContext(agent_id="planner").delegate(
+            parent.narrow(), parent_policy=parent, agent_id="researcher"
+        ):
+            assert _gate_says(gate, "delete_db") == "policy_violation"
+            assert _gate_says(gate, "delete_db", session_id="fw") == "policy_violation"
+            assert _gate_says(gate, "read_file") == "allow"
+
+    def test_the_record_names_the_contexts_delegation_chain(self, tmp_path: Path) -> None:
+        parent = SecurityPolicy(allowed_tools=["read_*"])
+        gate = _gate(
+            SecurityPolicy(allowed_tools=["*"]),
+            agent_id="mine",
+            config=AirlockConfig(audit_log_path=str(tmp_path / "audit.json")),
+        )
+        with AirlockContext(agent_id="planner").delegate(
+            parent.narrow(), parent_policy=parent, agent_id="researcher"
+        ):
+            assert _gate_says(gate, "read_file") == "allow"
+        lines = (tmp_path / "audit.json").read_text().splitlines()
+        records = [json.loads(line) for line in lines if line.startswith("{")]
+        assert records[-1]["delegation_chain"] == ["planner", "researcher"]
+
+    def test_the_gate_names_the_host_run_only_for_its_own_agent(self) -> None:
+        gate = _gate(self.RUN_GUARD, agent_id="mine")
+        with AirlockContext(agent_id="theirs", session_id="host"):
+            assert gate.host_run() is None
+            assert gate.identity(None) == ("mine", None)
+        with AirlockContext(agent_id="mine", session_id="host") as run:
+            assert gate.host_run() is run
+            assert gate.identity(None) == ("mine", "host")
+        no_run = AirlockContext(agent_id="mine", session_id="host")
+        no_run._not_a_run = True
+        with no_run:
+            assert gate.host_run() is None
+            assert gate.identity(None) == ("mine", None)

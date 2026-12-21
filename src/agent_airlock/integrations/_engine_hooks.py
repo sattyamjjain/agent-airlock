@@ -115,10 +115,21 @@ class ToolCallGate:
         agent = self.engine.agent_id
         if agent is None and ambient is not None and ambient.agent_id:
             agent = ambient.agent_id
-        if session_id is None and ambient is not None:
-            if not (ambient.agent_id and agent and ambient.agent_id != agent):
-                session_id = ambient.session_id
+        if session_id is None and self.host_run() is not None:
+            session_id = ambient.session_id if ambient is not None else None
         return agent, session_id
+
+    def host_run(self) -> AirlockContext[Any] | None:
+        """The context set around the call when it is the call's run, as the engine joins
+        it (``core.ambient_run``): None when there is none, when it names another agent than
+        the adapter's, or when it belongs to no run."""
+        ambient = get_current_context()
+        if ambient is None or ambient._not_a_run:
+            return None
+        agent = self.engine.agent_id
+        if ambient.agent_id and agent and ambient.agent_id != agent:
+            return None
+        return ambient
 
     def check(
         self,

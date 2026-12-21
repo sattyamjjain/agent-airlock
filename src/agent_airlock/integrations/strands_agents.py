@@ -46,7 +46,7 @@ from typing import Any, Literal
 
 from .._log import structlog
 from ..config import AirlockConfig
-from ..context import AirlockContext, get_current_context
+from ..context import AirlockContext
 from ..doors.engine import PolicySource
 from ..exceptions import AirlockError
 from ..policy import SecurityPolicy
@@ -205,8 +205,8 @@ class AirlockStrandsHooks:
     # -- runs ---------------------------------------------------------------------------
 
     def _start_run(self, event: Any) -> None:
-        ambient = get_current_context()
-        if ambient is not None and ambient.session_id:
+        host = self._gate.host_run()
+        if host is not None and host.session_id:
             return  # the host named the run; its state is the host's to drop
         with self._lock:
             # A run an interrupt or a hook's resume paused is the same run when it goes on.

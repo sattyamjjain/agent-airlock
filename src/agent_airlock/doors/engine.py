@@ -1049,19 +1049,26 @@ class DecisionEngine:
         self, call: AirlockContext[Any], request: CheckRequest, ambient: AirlockContext[Any] | None
     ) -> None:
         """Join ``call`` to its run: the in-process ``ambient`` context when it is the call's
-        run (``core.ambient_run``); with none, the run the principal and session name
-        (:class:`.runs.RunStore`), or, with no session, none: ``_not_a_run`` makes the
-        proxy's call runless. Shared by reference (``core.join_run``)."""
+        run (``core.ambient_run``); else, as with no context around the call, the run the
+        principal and the request's session name (:class:`.runs.RunStore`), or, with no
+        session, none: ``_not_a_run`` makes the proxy's call runless. Shared by reference
+        (``core.join_run``). An ``ambient`` context that is not the call's run (it names
+        another agent, or belongs to no run) still lends its delegation ceiling, as
+        ``delegation.ceiling_chain`` reads the context set around an ``@Airlock`` call."""
         if ambient is not None:
             run = ambient_run(call, ambient)
             if run is not None:
                 join_run(call, run)
-            return
+                return
         session = request.context.session_id
         if session is None:
             call._not_a_run = True  # as a call with no context around it
         else:
             join_run(call, self._runs.run(call.agent_id, session))
+        if ambient is not None:
+            held = call._ceiling
+            call._ceiling = (*held, *(p for p in ambient._ceiling if all(p is not q for q in held)))
+            call._delegation_agents = call._delegation_agents or ambient._delegation_agents
 
     def _run(
         self,
