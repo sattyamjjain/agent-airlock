@@ -277,9 +277,17 @@ _EXPECTED_SHA256: ContextVar[str | None] = ContextVar(
 )
 
 
-def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int]:
-    """What a change to a file changes: its inode, device, size, mode and mtime."""
-    return (info.st_ino, info.st_dev, info.st_size, info.st_mode, info.st_mtime_ns)
+def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    """What a change to a file changes: its inode, device, size, mode, mtime and ctime (the
+    time of its last change, which a write or a ``utime`` sets and nothing sets back)."""
+    return (
+        info.st_ino,
+        info.st_dev,
+        info.st_size,
+        info.st_mode,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
 
 
 def _read(path: Path) -> tuple[dict[str, Any], str]:
@@ -906,8 +914,41 @@ _PENDING_LIMIT_SECONDS = 10.0
 #: A stamp no file has: the state after a failed reload, or no change seen yet.
 _NONE_SEEN: Any = object()
 
-#: A file's inode, device, size, mode, mtime and SHA-256, or None (it cannot be read).
-_FileStamp = tuple[int, int, int, int, int, str] | None
+#: A file's inode, device, size, mode, mtime, ctime and SHA-256, or None (it cannot be read).
+_FileStamp = tuple[int, int, int, int, int, int, str] | None
+
+#: A file whose mtime and ctime are both older than this is not hashed again while its stat
+#: stays the same: a write after them lands in a later timestamp tick, which its stat shows.
+#: Within it, a rewrite of the same size in the same tick shows only in its bytes.
+_TICK_SECONDS = 3.0
+
+#: Whether ``st_ctime`` is the time of a file's last change. On Windows Python 3.11 to 3.13
+#: give its creation time, which a rewrite does not move, so every check hashes the file.
+_CTIME_IS_CHANGE = os.name != "nt"
+
+
+def _hashed_stamp(path: Path) -> tuple[tuple[int, int, int, int, int, int], str] | None:
+    """The stat of the regular file at ``path`` and the SHA-256 of its bytes, read through
+    one descriptor opened without blocking; None when it cannot be opened, is not a regular
+    file, or is over :data:`MAX_FILE_BYTES` (a load refuses each of those)."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        handle = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(handle)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
+            return None
+        digest, left = hashlib.sha256(), MAX_FILE_BYTES + 1
+        while left > 0 and (chunk := os.read(handle, min(left, 65_536))):
+            digest.update(chunk)
+            left -= len(chunk)
+    except OSError:
+        return None
+    finally:
+        os.close(handle)
+    return _stamp(info), digest.hexdigest()
 
 
 def _wall_ns() -> int:
@@ -966,6 +1007,8 @@ class PolicyFile:
         self._on_error = on_reload_error
         self._clock = clock
         self._lock = threading.Lock()
+        #: The stat of the file the last time it was hashed, and the hash (1.3.10).
+        self._hashed: tuple[tuple[int, int, int, int, int, int], str] | None = None
         # 1.3.10: stamped before the load, so an edit landing during it is seen as a change
         # at the next check (stamped after, it was taken as loaded and never loaded).
         self._stamp: _FileStamp = self._file_stamp()
@@ -981,27 +1024,31 @@ class PolicyFile:
         self._broken = False
 
     def _file_stamp(self) -> _FileStamp:
-        """What a change to the file changes: its inode, device, size, mode and mtime, and
-        the SHA-256 of its bytes. None when it cannot be opened, is not a regular file, or
-        is over :data:`MAX_FILE_BYTES` (a load refuses each of those)."""
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        """What a change to the file changes: its inode, device, size, mode, mtime and
+        ctime, and the SHA-256 of its bytes. None when it cannot be opened, is not a regular
+        file, or is over :data:`MAX_FILE_BYTES` (a load refuses each of those).
+
+        The bytes are hashed again only when the stat moved since the last hash, or the
+        file's mtime or ctime is within ``_TICK_SECONDS`` of now (1.3.10: hashing at every
+        check took 0.4 ms a call for a 1 MB file at ``check_interval=0``)."""
         try:
-            handle = os.open(self.path, flags)
+            info = os.stat(self.path)
         except OSError:
             return None
-        try:
-            info = os.fstat(handle)
-            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
-                return None
-            digest, left = hashlib.sha256(), MAX_FILE_BYTES + 1
-            while left > 0 and (chunk := os.read(handle, min(left, 65_536))):
-                digest.update(chunk)
-                left -= len(chunk)
-        except OSError:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
             return None
-        finally:
-            os.close(handle)
-        return (*_stamp(info), digest.hexdigest())
+        known = self._hashed
+        latest = max(info.st_mtime_ns, info.st_ctime_ns)
+        if (
+            _CTIME_IS_CHANGE
+            and known is not None
+            and known[0] == _stamp(info)
+            and _wall_ns() - latest >= _TICK_SECONDS * 1_000_000_000
+        ):
+            return (*known[0], known[1])
+        hashed = _hashed_stamp(self.path)
+        self._hashed = hashed
+        return None if hashed is None else (*hashed[0], hashed[1])
 
     def _settled(self, stamp: tuple[Any, ...]) -> bool:
         """Whether a changed file may be loaded now: its bytes and mode as the last check

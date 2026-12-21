@@ -1083,6 +1083,71 @@ class TestARewriteInTheSameTick:
         assert _denies_deploy(files)
 
 
+class TestHashingAtACheck:
+    """A check hashes the file only when its stat moved since the last hash, or its mtime
+    or ctime is within ``_TICK_SECONDS`` of now (where a rewrite of the same size in the same
+    tick shows only in the bytes). Until the round-2 review every check hashed the whole
+    file, 0.4 ms a call for a 1 MB file at ``check_interval=0``."""
+
+    def _counted(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+        import agent_airlock.policy_file as policy_file
+
+        calls: list[Path] = []
+        real = policy_file._hashed_stamp
+
+        def counted(path: Path) -> Any:
+            calls.append(path)
+            return real(path)
+
+        monkeypatch.setattr(policy_file, "_hashed_stamp", counted)
+        return calls
+
+    def _a_minute_on(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import agent_airlock.policy_file as policy_file
+
+        monkeypatch.setattr(policy_file, "_wall_ns", lambda: time.time_ns() + 60_000_000_000)
+
+    @pytest.mark.skipif(os.name == "nt", reason="st_ctime is the creation time on Windows")
+    def test_an_unchanged_file_is_not_hashed_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        calls = self._counted(monkeypatch)
+        self._a_minute_on(monkeypatch)
+        for _ in range(5):
+            files()
+        assert calls == []
+
+    def test_a_file_changed_within_the_tick_is_hashed_at_every_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        calls = self._counted(monkeypatch)
+        for _ in range(3):
+            files()
+        assert len(calls) == 3
+
+    def test_a_rewrite_with_its_times_set_back_is_loaded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The same size, the mtime set back, long after the last write: the ctime the
+        rewrite set is what the stat shows."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        self._a_minute_on(monkeypatch)
+        files()
+        before = path.stat()
+        with open(path, "r+", encoding="utf-8") as handle:
+            handle.write(TIGHT)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert _denies_deploy(files)
+
+
 class TestAModeChangeAlone:
     """The stamp holds the file's mode: a chmod with the bytes and times unchanged is a
     change the next check loads."""
