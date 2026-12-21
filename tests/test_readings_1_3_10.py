@@ -19,6 +19,7 @@ import mmap
 import os
 import pickle
 import sqlite3
+import sys
 import threading
 import time
 import types
@@ -164,6 +165,49 @@ class TestABufferIsReadForItsURL:
             roles={"target": "url"},
         )
         assert not guard.check_call(call).allowed
+
+
+class _AsksForFormat:
+    """Exports its bytes to a plain request (``PyBUF_SIMPLE``, what ``file.write`` asks)
+    but raises ``TypeError`` when asked for their format, as ``memoryview()`` asks."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = bytearray(data)
+
+    def __buffer__(self, flags: int) -> memoryview:
+        if flags & 0x0004:  # PyBUF_FORMAT
+            raise TypeError("no format")
+        return memoryview(self._data)
+
+
+class _AlwaysTypeError:
+    def __buffer__(self, flags: int) -> memoryview:
+        raise TypeError("never")
+
+
+class _ExportsBytes:
+    def __buffer__(self, flags: int) -> Any:
+        return DATA  # not a memoryview: memoryview() raises TypeError
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="a class defines __buffer__ from 3.12")
+class TestAClassWhoseExportFails:
+    """A class defining ``__buffer__`` whose export to ``memoryview()`` fails with
+    ``TypeError`` was read as no buffer at all, its bytes counted as 0 (round 2)."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [_AsksForFormat(DATA), _AlwaysTypeError(), _ExportsBytes()],
+        ids=["flags-dependent", "always TypeError", "returns bytes"],
+    )
+    def test_is_refused(self, value: Any) -> None:
+        result = EgressVolumeGuard(max_bytes_per_call=1_000).check_call(_call(url=URL, body=value))
+        assert result.rule == "egress_unreadable"
+
+    def test_its_bytes_reach_a_tool_that_asks_plainly(self) -> None:
+        sink = io.BytesIO()
+        sink.write(_AsksForFormat(DATA))  # type: ignore[arg-type]
+        assert len(sink.getvalue()) == len(DATA)
 
 
 class TestABufferItCannotReadIsRefused:

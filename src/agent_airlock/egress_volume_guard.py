@@ -106,7 +106,10 @@ def _own_view(value: Any) -> memoryview | None:
     ``bytearray``, ``mmap``, ``array.array``, ctypes), through that type's own slot: a
     subclass's ``__buffer__`` (Python 3.12+), or a slot it borrows from another type, cannot
     report other bytes than the ones it holds. A class with no built-in buffer type is read
-    through its own ``__buffer__``.
+    through its own ``__buffer__``; when it defines one (Python 3.12+), any failure to
+    export, a ``TypeError`` or an export that is not a ``memoryview`` included, is a buffer
+    that cannot be read, not "no buffer": the same object may export its bytes to a tool
+    that asks for less (``PyBUF_SIMPLE``, as ``file.write`` does).
 
     Raises:
         _UnreadableBuffer: It is a buffer, but its bytes cannot be read.
@@ -122,9 +125,12 @@ def _own_view(value: Any) -> memoryview | None:
                 raise _UnreadableBuffer(type(exc).__name__) from None
             break
     else:
+        exports = sys.version_info >= (3, 12) and hasattr(type(value), "__buffer__")
         try:
             view = memoryview(value)
         except TypeError:
+            if exports:  # its __buffer__ refused memoryview's request, or returned no view
+                raise _UnreadableBuffer("an export that raised TypeError") from None
             return None
         except Exception as exc:  # an export that raised
             raise _UnreadableBuffer(type(exc).__name__) from None
