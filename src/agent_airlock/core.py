@@ -4950,7 +4950,9 @@ class Airlock:
             return None
 
         decision = guard.record_and_check(
-            session_key=context.session_id,
+            # A door run's key (doors/runs.py): two principals naming one session have two
+            # runs, so two ledgers.
+            session_key=context._door_session_key or context.session_id,
             tool_name=func_name,
             input_tokens=input_tokens,
         )
@@ -6111,9 +6113,11 @@ class Airlock:
 
         gate = resolved_policy.action_contradiction_gate
 
-        # Resolve the session key the same way the sequence guard does:
-        # caller-preferred id first, fall back, fall back to anonymous.
-        if gate.session_key_kind == "session_id":
+        # Resolve the session key the same way the sequence guard does: a door run's
+        # key, else caller-preferred id first, fall back, fall back to anonymous.
+        if context._door_session_key is not None:
+            session_key = context._door_session_key
+        elif gate.session_key_kind == "session_id":
             session_key = context.session_id or context.agent_id or "__anonymous__"
         else:
             session_key = context.agent_id or context.session_id or "__anonymous__"
