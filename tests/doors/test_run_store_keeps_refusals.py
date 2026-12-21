@@ -1,7 +1,8 @@
 """A door's run store never drops a run that holds state that refuses calls to make room
 (``doors/runs.py``): a count bound drops the least recently used run holding none, and
 when every run it could drop holds some, the new session is refused (``door_runs_full``)
-rather than a halt, a counted loop, a taint or a reauth count lost."""
+rather than a halt, a counted loop, a taint or a reauth refusal lost. A run holding only
+reauth counts is dropped after the runs holding nothing and before any that refuses."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_airlock import SecurityPolicy
+from agent_airlock import Airlock, AirlockContext, SecurityPolicy
 from agent_airlock.audit_summary import iter_audit_records
 from agent_airlock.config import AirlockConfig
 from agent_airlock.doors import runs
@@ -210,3 +211,117 @@ class TestTheEngine:
         records = list(iter_audit_records(audit))
         full = [r for r in records if r.get("rule_id") == "door_runs_full"]
         assert len(full) == 1 and full[0]["blocked"] is True
+
+
+REAUTH = SecurityPolicy(
+    allowed_tools=["*"], reauth_on_untrusted_reinvocation=True, untrusted_reinvocation_threshold=1
+)
+
+
+def _reauth_check(engine: DecisionEngine, session: str, principal: str | None = None) -> str:
+    verdict = engine.check(
+        {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "read", "input_schema": SCHEMA},
+            "arguments": {"x": "v"},
+            "context": {"session_id": session},
+        },
+        principal=principal,
+    )
+    return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+
+def _counted(run: Any) -> Any:
+    run.untrusted_reinvocation_count["read"] = 1
+    return run
+
+
+def _kept(store: RunStore) -> set[tuple[str | None, str]]:
+    """The runs ``store`` keeps, read without touching them (``run()`` would make one)."""
+    return set(store._order)
+
+
+class TestReauthCounts:
+    """A reauth count holds a run only once the reauth guard refused a call in it: until
+    then a count bound drops the run after every run holding nothing, and before any run
+    that holds refusals, and the idle hour drops it as any other."""
+
+    def test_a_principals_1025th_session_is_admitted(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path)
+        assert {_reauth_check(engine, f"s{i}") for i in range(runs.MAX_RUNS_PER_PRINCIPAL)} == {
+            "allow"
+        }
+        first = engine._runs.run(None, "s1")
+        assert runs.holds_counts(first) and not holds_refusals(first)
+        assert _reauth_check(engine, "s-new") == "allow"
+        # The least recently used run, s0, went, and its count with it.
+        assert _reauth_check(engine, "s0") == "allow"
+
+    def test_a_fifth_principal_is_admitted(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path, _runs=RunStore(max_runs=4))
+        for principal in ("a", "b", "c", "d"):
+            assert _reauth_check(engine, "s", principal) == "allow"
+        assert _reauth_check(engine, "s", "e") == "allow"
+        assert len(engine._runs) == 4
+
+    def test_a_counted_run_goes_after_plain_runs_and_before_refusing_ones(self) -> None:
+        store, _ = _store(max_per_principal=3)
+        counted = _counted(store.run("p", "1"))
+        halted = store.run("p", "2")
+        halted.halt("stop")
+        store.run("p", "3")
+        _counted(store.run("p", "4"))  # drops the plain run, though the counted one is older
+        assert _kept(store) == {("p", "1"), ("p", "2"), ("p", "4")}
+        store.run("p", "5")  # no plain run left: the least recently used counted one goes
+        assert _kept(store) == {("p", "2"), ("p", "4"), ("p", "5")}
+        assert store.run("p", "2") is halted and counted is not store.run("p", "4")
+        _counted(store.run("p", "5"))._run_state.mark_reauth_refused()
+        store.run("p", "4")._run_state.mark_reauth_refused()
+        with pytest.raises(runs.RunsFull):  # every run holds refusals
+            store.run("p", "6")
+
+    def test_the_store_wide_bound_takes_plain_runs_then_counted_ones(self) -> None:
+        store, _ = _store(max_runs=3)
+        _counted(store.run("p", "1"))
+        store.run("q", "1")
+        store.run("r", "1").halt("stop")
+        _counted(store.run("s", "1"))  # drops the plain run, though the counted one is older
+        assert _kept(store) == {("p", "1"), ("r", "1"), ("s", "1")}
+        store.run("t", "1")  # no plain run left: the least recently used counted one goes
+        assert _kept(store) == {("r", "1"), ("s", "1"), ("t", "1")}
+
+    def test_an_adapters_store_drops_plain_then_counted_then_refusing(self) -> None:
+        store, _ = _store(guard_keys=False, max_runs=3)
+        store.run("app", "1").halt("stop")
+        _counted(store.run("app", "2"))
+        store.run("app", "3")
+        _counted(store.run("app", "4"))
+        assert _kept(store) == {("app", "1"), ("app", "2"), ("app", "4")}
+        store.run("app", "5")  # no plain run left: the least recently used counted one goes
+        assert _kept(store) == {("app", "1"), ("app", "4"), ("app", "5")}
+
+    def test_a_run_whose_reauth_guard_refused_is_kept(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path, _runs=RunStore(max_per_principal=1))
+        assert [_reauth_check(engine, "s1") for _ in range(2)] == ["allow", "reauth_required"]
+        run = engine._runs.run(None, "s1")
+        assert run._run_state.reauth_refused and holds_refusals(run)
+        assert _reauth_check(engine, "s2") == "door_runs_full"
+        assert _reauth_check(engine, "s1") == "reauth_required"
+
+    def test_a_counted_run_dropped_for_another_loses_its_count(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path, _runs=RunStore(max_per_principal=1))
+        assert _reauth_check(engine, "s1") == "allow"
+        assert _reauth_check(engine, "s2") == "allow"
+        assert _reauth_check(engine, "s1") == "allow"  # a new run: the cost of admitting s2
+
+    def test_the_guard_marks_the_run_set_around_an_airlock_call(self) -> None:
+        @Airlock(policy=REAUTH)
+        def read(x: str) -> str:
+            return x
+
+        with AirlockContext(agent_id="agent") as run:
+            read(x="v")
+            assert not run._run_state.reauth_refused
+            refused = read(x="v")
+        assert isinstance(refused, dict) and refused["success"] is False
+        assert run._run_state.reauth_refused

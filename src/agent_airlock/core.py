@@ -4757,6 +4757,10 @@ class Airlock:
                 )
             )
         except PolicyViolation as e:
+            if e.violation_type == ViolationType.REAUTH_REQUIRED.value and run_context is not None:
+                # The run's state, shared by reference: a door's run store keeps a run whose
+                # reauth guard refused a call (doors.runs.holds_refusals); counts alone do not.
+                run_context._run_state.mark_reauth_refused()
             return self._policy_violation_response(func_name, e, policy_name)
         return None
 

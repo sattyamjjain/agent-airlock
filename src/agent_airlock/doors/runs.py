@@ -20,23 +20,32 @@ under a ``data_flow_policy`` is refused.
 The bounds, per engine (a ``without_deferral()`` sibling shares its engine's store):
 
 - :data:`MAX_RUNS_PER_PRINCIPAL` runs per principal. A principal opening one more drops
-  its own least recently used run that holds no state that refuses calls. That gives the
-  principal nothing it lacked: it names its sessions, so it could have named a new one.
-- :data:`MAX_RUNS` runs in all. One more drops the least recently used run that holds no
-  such state of the principal holding the most (then the next), never of a principal
-  holding fewer runs than the one opening the session, so one principal's sessions cannot
-  push out another's while it holds fewer than they do.
+  its own least recently used run that holds nothing, else its own least recently used run
+  that holds only reauth counts. That gives the principal nothing it lacked: it names its
+  sessions, so it could have named a new one.
+- :data:`MAX_RUNS` runs in all. One more drops the least recently used run that holds
+  nothing of the principal holding the most (then the next), never of a principal holding
+  fewer runs than the one opening the session, so one principal's sessions cannot push out
+  another's while it holds fewer than they do; else, in that order, one that holds only
+  reauth counts.
 - A count bound never drops a run that holds state that refuses calls (halted, a loop the
-  run guard counted, tainted by an untrusted source, untrusted output counted for reauth).
+  run guard counted, tainted by an untrusted source, a call the reauth guard refused).
   When it would have to, the new session is refused (:class:`RunsFull`): a principal
   whose runs all hold such state gets no new session until one of them expires or the
   host ends it.
+- A run that holds untrusted output counted for reauth, with no call refused yet, is
+  dropped after every run that holds nothing and before any that holds state that refuses
+  calls. Its counts go with it: that session's next call of a counted tool needs no grant,
+  as in 1.3.9, where a door kept no run. The counts hold a run only once the reauth guard
+  has refused a call in it, so counts cannot fill the store and refuse new sessions.
 - An in-process adapter's store (``tenants=False``: its agent id is the application's, not
   a tenant's credential) has no per-principal bound, and at :data:`MAX_RUNS` drops the
-  least recently used run holding no such state, else the least recently used run, with a
-  warning: an adapter's new session is never refused.
-- A run unused for :data:`IDLE_SECONDS` is dropped, unless it holds such state: that run
-  is kept until it has been unused for :data:`KEPT_SECONDS`. A model can make a run go
+  least recently used run holding nothing, else the least recently used holding only reauth
+  counts, else the least recently used run, with a warning: an adapter's new session is
+  never refused.
+- A run unused for :data:`IDLE_SECONDS` is dropped, reauth counts and all, unless it holds
+  state that refuses calls: that run is kept until it has been unused for
+  :data:`KEPT_SECONDS`. A model can make a run go
   quiet (one slow tool call), so the state that refuses outlasts any tool's run time a
   host allows; a day is far past every host's tool timeout.
 - A halted run is dropped :data:`KEPT_SECONDS` after it was halted, used since or not: a
@@ -105,18 +114,39 @@ class RunsFull(AirlockError):
         self.principal = principal
         super().__init__(
             "every run this session could replace holds state that refuses calls (a halt, a "
-            "counted loop, a taint or a reauth count), so no new session is opened until one "
-            "of them expires or the host ends it"
+            "counted loop, a taint or a reauth refusal), so no new session is opened until "
+            "one of them expires or the host ends it"
         )
 
 
 def holds_refusals(run: AirlockContext[Any]) -> bool:
     """Whether ``run`` holds state that refuses later calls: a halt, a loop its run guard
     counted (the next one halts it), an untrusted source's taint (completed or still
-    running), or untrusted output counted for reauth."""
-    if run.halted or run._run_state._trips > 0 or run._flow.sources() or run._flow.running():
-        return True
+    running), or a call ``reauth_on_untrusted_reinvocation`` refused. Untrusted output
+    counted for reauth, with no call refused yet, is :func:`holds_counts`."""
+    state = run._run_state
+    return (
+        run.halted
+        or state._trips > 0
+        or state.reauth_refused
+        or bool(run._flow.sources())
+        or run._flow.running() > 0
+    )
+
+
+def holds_counts(run: AirlockContext[Any]) -> bool:
+    """Whether ``run`` holds untrusted output counted for ``reauth_on_untrusted_reinvocation``.
+    A count bound drops such a run after every run holding nothing and before any that
+    :func:`holds_refusals`; the idle hour drops it as it drops a run holding nothing."""
     return any(dict(run.untrusted_reinvocation_count).values())
+
+
+def _tier(run: AirlockContext[Any]) -> int:
+    """The order a count bound drops runs in: 0, a run holding nothing; 1, one holding only
+    reauth counts; 2, one that :func:`holds_refusals`, never dropped by a door's bound."""
+    if holds_refusals(run):
+        return 2
+    return 1 if holds_counts(run) else 0
 
 
 def effect_scope(principal: str | None, session_id: str | None) -> str:
@@ -291,36 +321,41 @@ class RunStore:
 
     @staticmethod
     def _droppable(principal: str | None, own: OrderedDict[str, _Entry]) -> str:
-        """The least recently used of ``own``'s runs that holds no state that refuses
-        calls."""
-        for session_id, entry in own.items():
-            if not holds_refusals(entry.run):
-                return session_id
+        """The least recently used of ``own``'s runs holding nothing, else the least
+        recently used holding only reauth counts (:func:`_tier`)."""
+        for tier in (0, 1):
+            for session_id, entry in own.items():
+                if _tier(entry.run) == tier:
+                    return session_id
         raise RunsFull(principal)
 
     def _droppable_anywhere(self, principal: str | None, holds: int) -> RunKey:
         """The run the store-wide bound drops for ``principal``'s new session, while
-        ``principal`` holds ``holds`` runs: the least recently used run holding no state
-        that refuses calls, of the principal holding the most runs (``principal`` first
-        among equals), then the next, never of one holding fewer runs than ``principal``."""
+        ``principal`` holds ``holds`` runs: the least recently used run holding nothing, of
+        the principal holding the most runs (``principal`` first among equals), then the
+        next, never of one holding fewer runs than ``principal``; else, in the same order,
+        one holding only reauth counts (:func:`_tier`)."""
         ranked = sorted(
             self._by_principal.items(), key=lambda item: (-len(item[1]), item[0] != principal)
         )
-        for owner, runs in ranked:
-            if len(runs) < holds:
-                break
-            for session_id, entry in runs.items():
-                if not holds_refusals(entry.run):
-                    return owner, session_id
+        for tier in (0, 1):
+            for owner, runs in ranked:
+                if len(runs) < holds:
+                    break
+                for session_id, entry in runs.items():
+                    if _tier(entry.run) == tier:
+                        return owner, session_id
         raise RunsFull(principal)
 
     def _least_recently_used(self) -> RunKey:
         """The run an adapter's store drops for a new session: the least recently used
-        holding no state that refuses calls, else the least recently used, said in a
-        warning, since an in-process adapter's new session is never refused."""
-        for key, entry in self._order.items():
-            if not holds_refusals(entry.run):
-                return key
+        holding nothing, else the least recently used holding only reauth counts, else the
+        least recently used, said in a warning, since an in-process adapter's new session
+        is never refused."""
+        for tier in (0, 1):
+            for key, entry in self._order.items():
+                if _tier(entry.run) == tier:
+                    return key
         key = next(iter(self._order))
         logger.warning("run_dropped_holding_refusals", principal=key[0], session_id=key[1])
         return key

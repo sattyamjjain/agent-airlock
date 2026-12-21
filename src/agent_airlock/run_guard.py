@@ -121,6 +121,9 @@ class RunState:
         self._halted_at: float | None = None
         self._history: deque[tuple[str, str]] = deque(maxlen=1000)
         self._trips = 0
+        # Whether reauth_on_untrusted_reinvocation refused a call of this run: a door's run
+        # store keeps such a run as it keeps a halted one (doors.runs.holds_refusals).
+        self._reauth_refused = False
         # The clock a halt is timed by: a door's run store sets its own, which it reads.
         self.clock: Callable[[], float] = time.monotonic
 
@@ -147,6 +150,17 @@ class RunState:
             if self._halted is None:
                 self._halted = reason
                 self._halted_at = self.clock()
+
+    @property
+    def reauth_refused(self) -> bool:
+        """Whether ``reauth_on_untrusted_reinvocation`` refused a call of this run."""
+        with self._lock:
+            return self._reauth_refused
+
+    def mark_reauth_refused(self) -> None:
+        """Record that ``reauth_on_untrusted_reinvocation`` refused a call of this run."""
+        with self._lock:
+            self._reauth_refused = True
 
     def record(self, key: tuple[str, str], guard: RunGuard) -> tuple[int, int] | None:
         """Add a call to the history; on a loop, return ``(its period, this run's trips)``."""

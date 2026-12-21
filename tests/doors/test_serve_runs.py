@@ -340,7 +340,7 @@ class TestTheStore:
         now[0] = runs.IDLE_SECONDS
         assert store.run("p", "s") is not run
 
-    @pytest.mark.parametrize("state", ["halted", "tainted", "counted"])
+    @pytest.mark.parametrize("state", ["halted", "tainted", "reauth_refused"])
     def test_an_idle_run_that_refuses_is_kept_for_longer(self, state: str) -> None:
         store, now = self._store()
         run = store.run("p", "s")
@@ -349,11 +349,20 @@ class TestTheStore:
         elif state == "tainted":
             run._flow._taint.append(object())  # type: ignore[arg-type]
         else:
-            run.untrusted_reinvocation_count["send"] = 1
+            run.untrusted_reinvocation_count["send"] = 2
+            run._run_state.mark_reauth_refused()
         assert holds_refusals(run)
         now[0] = runs.KEPT_SECONDS - 1
         assert store.run("p", "s") is run
         now[0] += runs.KEPT_SECONDS
+        assert store.run("p", "s") is not run
+
+    def test_an_idle_run_holding_only_reauth_counts_is_dropped_after_an_hour(self) -> None:
+        store, now = self._store()
+        run = store.run("p", "s")
+        run.untrusted_reinvocation_count["send"] = 1
+        assert not holds_refusals(run)
+        now[0] = runs.IDLE_SECONDS
         assert store.run("p", "s") is not run
 
     def test_a_sweep_frees_idle_runs_no_call_names(self) -> None:

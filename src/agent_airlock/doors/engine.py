@@ -1165,7 +1165,7 @@ class DecisionEngine:
             reason=(
                 "AIRLOCK_BLOCK: no new session is opened while every run it would replace "
                 "holds state that refuses calls (a halt, a counted loop, a taint or a reauth "
-                "count)"
+                "refusal)"
             ),
             fix_hints=[
                 "Continue in an existing session, or wait until one of its runs expires",
