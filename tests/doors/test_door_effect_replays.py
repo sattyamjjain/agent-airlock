@@ -69,12 +69,20 @@ class TestWhoseCallIdItIs:
         assert _says(engine, "c1", "bob", "s9") == "effect_replayed"
         assert _says(engine, "c1", "alice") == "effect_replayed"
 
-    def test_another_sessions_call_id_is_its_own_first_attempt(self, tmp_path: Path) -> None:
+    def test_a_replay_under_another_session_is_refused(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
         assert _says(engine, "c1", session="s1") == "allow"
-        assert _says(engine, "c1", session="s2") == "allow"
-        assert _says(engine, "c1", session=None) == "allow"
-        assert _says(engine, "c1", session=None) == "effect_replayed"
+        assert _says(engine, "c1", session="s2") == "door_replay_not_admitted"
+        assert _says(engine, "c1", session=None) == "door_replay_not_admitted"
+        assert _says(engine, "c1", session="s1") == "effect_replayed"
+
+    def test_a_replay_under_a_new_session_after_a_restart_is_refused(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], effect_guard=EffectGuard(store_path=str(tmp_path / "fx.db"))
+        )
+        assert _says(_engine(tmp_path, policy), "c1", session="s1") == "allow"
+        restarted = _engine(tmp_path, policy)
+        assert _says(restarted, "c1", session="s2") == "door_replay_not_admitted"
 
     def test_a_record_this_door_did_not_admit_is_not_called_a_replay(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
@@ -82,38 +90,38 @@ class TestWhoseCallIdItIs:
         assert _says(first, "c1") == "allow"
         assert _says(restarted, "c1") == "door_replay_not_admitted"
 
-    def test_the_record_is_kept_under_the_principal_and_session(self, tmp_path: Path) -> None:
+    def test_the_record_is_kept_under_the_principal(self, tmp_path: Path) -> None:
         store = SQLiteEffectStore(tmp_path / "effects.db")
         policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard(store=store))
         assert _says(_engine(tmp_path, policy), "c1") == "allow"
         assert store.get("c1") is None
-        assert store.get(runs_scoped("alice", "s1", "c1")) is not None
+        assert store.get(runs_scoped("alice", "c1")) is not None
 
 
 class TestTheRecordsKey:
-    """A door keeps a call's record under ``door:``, the SHA-256 of its principal and
-    session, a colon and the ``tool_call_id`` as sent: one fixed-length scope, and the id
-    never escaped, so the key costs the id's own length and no more."""
+    """A door keeps a call's record under ``door:``, the SHA-256 of its principal, a colon
+    and the ``tool_call_id`` as sent: one fixed-length scope, and the id never escaped, so
+    the key costs the id's own length and no more."""
 
     def test_the_scope_has_one_length_whatever_it_names(self) -> None:
-        long_pair = runs.effect_scope("p" * 256, "\U0001f600" * 256)
-        assert len(long_pair) == len(runs.effect_scope(None, None)) == 69
-        assert long_pair.startswith("door:")
+        long_one = runs.effect_scope("\U0001f600" * 256)
+        assert len(long_one) == len(runs.effect_scope(None)) == 69
+        assert long_one.startswith("door:")
 
-    def test_no_two_pairs_share_a_scope(self) -> None:
-        pairs = [("a:b", "c"), ("a", "b:c"), ("a", None), (None, "a"), ("a", "null")]
-        assert len({runs.effect_scope(*pair) for pair in pairs}) == len(pairs)
+    def test_no_two_principals_share_a_scope(self) -> None:
+        principals = ["a", "b", None, "null", "a:b", ""]
+        assert len({runs.effect_scope(name) for name in principals}) == len(principals)
 
     def test_the_id_is_kept_as_sent(self, tmp_path: Path) -> None:
         store = SQLiteEffectStore(tmp_path / "effects.db")
         policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard(store=store))
         call_id = "\U0001f600" * 3 + '"\\'
         assert _says(_engine(tmp_path, policy), call_id) == "allow"
-        assert store.get(f"{runs.effect_scope('alice', 's1')}:{call_id}") is not None
+        assert store.get(f"{runs.effect_scope('alice')}:{call_id}") is not None
 
 
-def runs_scoped(principal: str, session: str | None, call_id: str) -> str:
-    return f"{runs.effect_scope(principal, session)}:{call_id}"
+def runs_scoped(principal: str, call_id: str) -> str:
+    return f"{runs.effect_scope(principal)}:{call_id}"
 
 
 def _verdict(engine: DecisionEngine, call_id: str, tool: str = "send_email") -> Any:

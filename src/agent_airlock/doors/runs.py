@@ -189,14 +189,15 @@ def holds_counts(run: AirlockContext[Any]) -> bool:
     return any(dict(run.untrusted_reinvocation_count).values())
 
 
-def effect_scope(principal: str | None, session_id: str | None) -> str:
-    """The scope a door keeps a call's effect record under: its principal and session, so
-    one principal's ``tool_call_id`` never names another's call, nor another session's.
-    ``door:`` and the SHA-256 of the pair, 69 characters whatever the pair holds: the record
-    is kept under the scope, a colon and the ``tool_call_id`` as sent (``core._admit_effect``),
-    which reads one way since the scope's length is fixed."""
-    pair = json.dumps([principal, session_id]).encode("ascii")
-    return "door:" + hashlib.sha256(pair).hexdigest()
+def effect_scope(principal: str | None) -> str:
+    """The scope a door keeps a call's effect record under: its principal, so one
+    principal's ``tool_call_id`` never names another's call, while a replay of it under
+    another session of the same principal (a host resuming its log under a new session) is
+    refused, as 1.3.9 refused it. ``door:`` and the SHA-256 of the principal, 69 characters
+    whatever it holds: the record is kept under the scope, a colon and the ``tool_call_id``
+    as sent (``core._admit_effect``), which reads one way since the scope's length is fixed."""
+    named = json.dumps([principal]).encode("ascii")
+    return "door:" + hashlib.sha256(named).hexdigest()
 
 
 def guard_key(principal: str | None, session_id: str | None) -> str:

@@ -82,7 +82,9 @@ class TestASessionNamingAnIdentity:
 
         assert send("litellm-key:a") == "allow"
         assert send("litellm-key:a") == "effect_replayed"
-        assert send("litellm-key:b") == "allow"  # another key's id is its own
+        # The record is the principal's: another session of it is refused, whatever it names
+        # (the LiteLLM guardrail keeps each key apart as a tenant of its own).
+        assert send("litellm-key:b") == "door_replay_not_admitted"
 
     def test_keys_the_session_scoped_guards_per_principal(self, tmp_path: Path) -> None:
         from agent_airlock.sequence_guard import SequenceGuard

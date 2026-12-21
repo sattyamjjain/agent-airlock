@@ -1302,10 +1302,10 @@ class DecisionEngine:
         session = request.context.session_id
         if call_id is not None:
             # The effect guard's terms for a door's call (core._admit_effect): its record is
-            # kept under its principal and session, and a replay is refused, named a replay
-            # only when this engine admitted that call.
+            # kept under its principal, and a replay is refused, named a replay only when
+            # this engine admitted that call in this session.
             if self._runs.guard_keys:
-                call._effect_scope = effect_scope(call.agent_id, session)
+                call._effect_scope = effect_scope(call.agent_id)
             admitted = self._runs.admitted(call.agent_id, session, call_id)
             call._replay_refusal = _replay_refusal(request.tool.name, admitted=admitted)
         tokens = (
