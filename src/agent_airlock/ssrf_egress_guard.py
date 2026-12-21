@@ -679,9 +679,9 @@ class SSRFEgressGuard:
         a client a host passes), an ``Enum`` whose value is not a ``str``, a generator or
         iterator, an ``array``, and a custom iterable that raises are not read; a
         ``Sequence`` whose ``__getitem__`` raises ``SystemExit`` or ``KeyboardInterrupt``
-        lets it propagate. Since 1.3.10 a ``SimpleNamespace`` is read by its own attributes
-        (:func:`_namespace_attributes`); one that holds itself, or past the walk's limits,
-        is refused.
+        lets it propagate. Since 1.3.10 a ``SimpleNamespace`` (that class, not a subclass) is
+        read by its attributes (:func:`_namespace_attributes`); one that holds itself, or
+        past the walk's limits, is refused.
         """
         if args is None:
             return SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW)
@@ -1157,36 +1157,20 @@ class _CandidateWalk:
 
 
 def _namespace_attributes(value: object) -> list[tuple[str | None, object]] | None:
-    """A ``SimpleNamespace``'s own attributes (1.3.10), a subclass's too: its instance
-    ``__dict__`` and the ``__slots__`` its classes declare, each value under its attribute's
-    name. None for any other object: an instance of another class is a host's (a logger, a
+    """A ``SimpleNamespace``'s attributes (1.3.10): its instance ``__dict__``, each value
+    under its attribute's name. None for any other object, a subclass of
+    ``SimpleNamespace`` included: an instance of another class is a host's (a logger, a
     client, a tree with parent links), read by no other value gate either, so it stays
-    unread here.
+    unread here, as in 1.3.9.
 
     A ``__dict__`` that is not a ``dict`` raises ``TypeError``, which the walk refuses.
     """
-    if not isinstance(value, types.SimpleNamespace):
+    if type(value) is not types.SimpleNamespace:
         return None
-    found: list[tuple[str | None, object]] = []
-    for kind in type(value).__mro__:
-        slots = kind.__dict__.get("__slots__", ())
-        for name in (slots,) if isinstance(slots, str) else slots:
-            if name in ("__dict__", "__weakref__"):
-                continue
-            if name.startswith("__") and not name.endswith("__"):
-                name = f"_{kind.__name__.lstrip('_')}{name}"  # a private slot's mangled name
-            try:
-                found.append((name, object.__getattribute__(value, name)))
-            except AttributeError:
-                continue  # a slot never set holds nothing
-    try:
-        own = object.__getattribute__(value, "__dict__")
-    except AttributeError:
-        own = None
-    if own is not None:
-        if type(own) is not dict:
-            raise TypeError("an instance __dict__ that is not a dict")
-        found += [(name if isinstance(name, str) else None, item) for name, item in own.items()]
+    own = object.__getattribute__(value, "__dict__")
+    if type(own) is not dict:
+        raise TypeError("an instance __dict__ that is not a dict")
+    found = [(name if isinstance(name, str) else None, item) for name, item in own.items()]
     return found or None
 
 

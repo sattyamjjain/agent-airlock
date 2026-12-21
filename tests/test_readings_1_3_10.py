@@ -1000,8 +1000,10 @@ SSRF = SSRFEgressGuard(resolver=lambda _host: ["93.184.216.34"])
 
 
 class _Namespace(types.SimpleNamespace):
-    """A subclass is a namespace too, a private slot of its own included."""
+    """A subclass is a class of its own: unread, as in 1.3.9."""
 
+
+class _SlottedNamespace(types.SimpleNamespace):
     __slots__ = ("__url",)
 
     def __init__(self, url: str) -> None:
@@ -1085,11 +1087,11 @@ class TestTheSSRFGuardReadsASimpleNamespace:
         "value",
         [
             types.SimpleNamespace(url=METADATA),
-            _Namespace(METADATA),
             [types.SimpleNamespace(inner=types.SimpleNamespace(url=METADATA))],
             {"k": (types.SimpleNamespace(url=METADATA),)},
+            types.SimpleNamespace(**{"not an identifier": METADATA}),
         ],
-        ids=["namespace", "subclass slot", "nested", "in a tuple"],
+        ids=["namespace", "nested", "in a tuple", "any attribute name"],
     )
     def test_its_url_is_checked(self, value: Any) -> None:
         decision = SSRF.check({"u": value})
@@ -1104,9 +1106,8 @@ class TestTheSSRFGuardReadsASimpleNamespace:
         root.children.append(types.SimpleNamespace(parent=root))
         assert SSRF.check({"u": root}).verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
 
-    def test_a_dict_that_is_not_its_own_is_refused(self) -> None:
-        verdict = SSRF.check({"u": _FakeNamespace()}).verdict
-        assert verdict is SSRFEgressVerdict.DENY_UNINSPECTABLE
+    def test_an_empty_one_passes(self) -> None:
+        assert SSRF.check({"u": types.SimpleNamespace()}).allowed
 
 
 class TestTheSSRFGuardLeavesOtherObjectsAsBefore:
@@ -1123,6 +1124,9 @@ class TestTheSSRFGuardLeavesOtherObjectsAsBefore:
             [types.SimpleNamespace(inner=_Plain(METADATA))],
             _tree(),
             _FakeDict(),
+            _Namespace(url=METADATA),
+            _SlottedNamespace(METADATA),
+            _FakeNamespace(),
             _Repository("http://10.0.0.5:8080/api"),
             _Repository("http://127.0.0.1:9000"),
             logging.getLogger("tests.readings_1_3_10"),
@@ -1138,6 +1142,9 @@ class TestTheSSRFGuardLeavesOtherObjectsAsBefore:
             "inside a namespace",
             "parent link",
             "a dict not its own",
+            "namespace subclass",
+            "namespace subclass slot",
+            "namespace subclass dict property",
             "internal client",
             "loopback client",
             "named logger",
