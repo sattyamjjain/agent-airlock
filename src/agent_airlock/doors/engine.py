@@ -78,7 +78,7 @@ from ..policy_file import PolicyFile
 from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, handle_validation_error
 from .contract import ToolContract
-from .runs import RunStore
+from .runs import RunsFull, RunStore
 from .schema import CheckRequest, Verdict
 from .wire import ArgumentProblem, argument_problem
 
@@ -982,6 +982,10 @@ class DecisionEngine:
             self._join_run(call, request, ambient)
             joined = True
             return self._run(request, contract, wrapped, request_id, input_digest, call, answer)
+        except RunsFull as exc:
+            refused = self._runs_full(request, exc, request_id, input_digest)
+            self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
+            return refused
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
             refused = self._check_failed(request, exc, request_id, input_digest)
             return self._refused_outside(request, refused, call, ambient, answer, joined=joined)
@@ -1066,6 +1070,31 @@ class DecisionEngine:
             input_digest=input_digest,
         )
         return refused
+
+    @staticmethod
+    def _runs_full(
+        request: CheckRequest, exc: RunsFull, request_id: str, input_digest: str
+    ) -> Verdict:
+        """The refusal of a session no run can be kept for (rule ``door_runs_full``): every
+        run the bounds would drop for it holds state that refuses calls."""
+        logger.warning("door_runs_full", tool=request.tool.name, principal=exc.principal)
+        return Verdict(
+            request_id=request_id,
+            decision="deny",
+            reason=(
+                "AIRLOCK_BLOCK: no new session is opened while every run it would replace "
+                "holds state that refuses calls (a halt, a counted loop, a taint or a reauth "
+                "count)"
+            ),
+            fix_hints=[
+                "Continue in an existing session, or wait until one of its runs expires",
+                "The host can end a session it is done with",
+            ],
+            block_reason="rate_limit",
+            rule_id="door_runs_full",
+            retryable=True,
+            input_digest=input_digest,
+        )
 
     @staticmethod
     def _unreadable(problem: ArgumentProblem, request_id: str, input_digest: str) -> Verdict:

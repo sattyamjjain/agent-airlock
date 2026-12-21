@@ -20,16 +20,21 @@ under a ``data_flow_policy`` is refused.
 The bounds, per engine (a ``without_deferral()`` sibling shares its engine's store):
 
 - :data:`MAX_RUNS_PER_PRINCIPAL` runs per principal. A principal opening one more drops
-  its own least recently used run. That gives the principal nothing it lacked: it names its
-  sessions, so it could have named a new one.
-- :data:`MAX_RUNS` runs in all. One more drops the least recently used run of the principal
-  holding the most, so one principal's sessions cannot push out another's while it holds
-  fewer than they do.
-- A run unused for :data:`IDLE_SECONDS` is dropped, unless it holds state that refuses
-  calls (halted, tainted by an untrusted source, untrusted output counted for reauth):
-  that run is kept until it has been unused for :data:`KEPT_SECONDS`. A model can make a
-  run go quiet (one slow tool call), so the state that refuses outlasts any tool's run
-  time a host allows; a day is far past every host's tool timeout.
+  its own least recently used run that holds no state that refuses calls. That gives the
+  principal nothing it lacked: it names its sessions, so it could have named a new one.
+- :data:`MAX_RUNS` runs in all. One more drops the least recently used run that holds no
+  such state of the principal holding the most (then the next), never of a principal
+  holding fewer runs than the one opening the session, so one principal's sessions cannot
+  push out another's while it holds fewer than they do.
+- A count bound never drops a run that holds state that refuses calls (halted, a loop the
+  run guard counted, tainted by an untrusted source, untrusted output counted for reauth).
+  When it would have to, the new session is refused (:class:`RunsFull`): a principal
+  whose runs all hold such state gets no new session until one of them expires or the
+  host ends it.
+- A run unused for :data:`IDLE_SECONDS` is dropped, unless it holds such state: that run
+  is kept until it has been unused for :data:`KEPT_SECONDS`. A model can make a run go
+  quiet (one slow tool call), so the state that refuses outlasts any tool's run time a
+  host allows; a day is far past every host's tool timeout.
 
 A run is dropped whole: what remains of a session afterwards starts a new run.
 """
@@ -45,6 +50,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..context import AirlockContext
+from ..exceptions import AirlockError
 
 #: The runs kept per principal: about a busy day of separate agent sessions on one token.
 MAX_RUNS_PER_PRINCIPAL = 1024
@@ -62,10 +68,27 @@ _SWEEP_SECONDS = 60.0
 RunKey = tuple[str | None, str]
 
 
+class RunsFull(AirlockError):
+    """A new session would drop a run that holds state that refuses calls.
+
+    Attributes:
+        principal: The principal whose session was refused.
+    """
+
+    def __init__(self, principal: str | None) -> None:
+        self.principal = principal
+        super().__init__(
+            "every run this session could replace holds state that refuses calls (a halt, a "
+            "counted loop, a taint or a reauth count), so no new session is opened until one "
+            "of them expires or the host ends it"
+        )
+
+
 def holds_refusals(run: AirlockContext[Any]) -> bool:
-    """Whether ``run`` holds state that refuses later calls: a halt, an untrusted source's
-    taint (completed or still running), or untrusted output counted for reauth."""
-    if run.halted or run._flow.sources() or run._flow.running():
+    """Whether ``run`` holds state that refuses later calls: a halt, a loop its run guard
+    counted (the next one halts it), an untrusted source's taint (completed or still
+    running), or untrusted output counted for reauth."""
+    if run.halted or run._run_state._trips > 0 or run._flow.sources() or run._flow.running():
         return True
     return any(dict(run.untrusted_reinvocation_count).values())
 
@@ -121,7 +144,11 @@ class RunStore:
             return len(self._order)
 
     def run(self, principal: str | None, session_id: str) -> AirlockContext[Any]:
-        """The run ``(principal, session_id)`` names, made when there is none."""
+        """The run ``(principal, session_id)`` names, made when there is none.
+
+        Raises:
+            RunsFull: A new run would drop one that holds state that refuses calls.
+        """
         now = self._clock()
         key = (principal, session_id)
         with self._lock:
@@ -132,7 +159,11 @@ class RunStore:
                 self._drop(key)
                 entry = None
             if entry is None:
-                entry = self._add(key, now)
+                try:
+                    entry = self._add(key, now)
+                except RunsFull:
+                    self._sweep(now)  # a run past its time makes room before a refusal
+                    entry = self._add(key, now)
             entry.used = now
             self._order.move_to_end(key)
             self._by_principal[principal].move_to_end(session_id)
@@ -146,12 +177,11 @@ class RunStore:
 
     def _add(self, key: RunKey, now: float) -> _Entry:
         principal, session_id = key
-        own = self._by_principal.setdefault(principal, OrderedDict())
+        own = self._by_principal.get(principal, OrderedDict())
         if len(own) >= self._max_per_principal:
-            self._drop((principal, next(iter(own))))
+            self._drop((principal, self._droppable(principal, own)))
         if len(self._order) >= self._max_runs:
-            busiest = max(self._by_principal, key=lambda p: len(self._by_principal[p]))
-            self._drop((busiest, next(iter(self._by_principal[busiest]))))
+            self._drop(self._droppable_anywhere(principal, len(own)))
         run: AirlockContext[Any] = AirlockContext(agent_id=principal, session_id=session_id)
         if self.guard_keys:
             run._door_session_key = guard_key(principal, session_id)
@@ -160,6 +190,31 @@ class RunStore:
         # _drop may have emptied and removed the principal's map.
         self._by_principal.setdefault(principal, own)[session_id] = entry
         return entry
+
+    @staticmethod
+    def _droppable(principal: str | None, own: OrderedDict[str, _Entry]) -> str:
+        """The least recently used of ``own``'s runs that holds no state that refuses
+        calls."""
+        for session_id, entry in own.items():
+            if not holds_refusals(entry.run):
+                return session_id
+        raise RunsFull(principal)
+
+    def _droppable_anywhere(self, principal: str | None, holds: int) -> RunKey:
+        """The run the store-wide bound drops for ``principal``'s new session, while
+        ``principal`` holds ``holds`` runs: the least recently used run holding no state
+        that refuses calls, of the principal holding the most runs (``principal`` first
+        among equals), then the next, never of one holding fewer runs than ``principal``."""
+        ranked = sorted(
+            self._by_principal.items(), key=lambda item: (-len(item[1]), item[0] != principal)
+        )
+        for owner, runs in ranked:
+            if len(runs) < holds:
+                break
+            for session_id, entry in runs.items():
+                if not holds_refusals(entry.run):
+                    return owner, session_id
+        raise RunsFull(principal)
 
     def _expired(self, entry: _Entry, now: float) -> bool:
         idle = now - entry.used
