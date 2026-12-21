@@ -257,3 +257,31 @@ class TestWhatPythonDoesBeforeItStops:
     )
     def test_what_runs_nothing_more_is_allowed(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestALaunchedCommandReadsTheStdinItIsFed:
+    """A command an option or a pager variable starts reads the stdin the program that
+    starts it feeds (a filter, a pager, a compressor): a reading of its words that reads
+    its program from stdin is refused there, as ``echo x | python3 $NOPE -`` is."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "split --filter='python3 $NOPE -' x",
+            "split --filter='python3 $NOPE' x",
+            "git -c filter.x.clean='python3 $NOPE -' add .",
+            "git -c core.pager='python3 $NOPE -' log",
+            "tar -I 'python3 $NOPE -' -cf a.tar x",
+            "PAGER='python3 $NOPE -' git log",
+            "split --filter='env python3 $NOPE -' x",
+            "split --filter='python3 $A -m runpy python3 $B -' x",
+        ],
+    )
+    def test_its_stdin_program_is_refused(self, command: str) -> None:
+        _denied(command, "unanalyzable", [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command", ["split --filter='python3 $NOPE x.py' x", "python3 $NOPE -", "python3 $A $B"]
+    )
+    def test_a_stdin_nothing_feeds_reads_nothing(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command

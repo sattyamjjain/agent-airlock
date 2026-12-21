@@ -17085,7 +17085,8 @@ class _InterpreterPlace(NamedTuple):
     """(1.3.10) Where :meth:`_Walk.command` met an interpreter command, as it walks the
     commands the command runs: the depth, the input a wrapper adds (``fed``,
     ``extended``, ``marker``), the scope, whether it is walked beside the line, and the
-    names and starts ``find`` gives ``{}`` there."""
+    names and starts ``find`` gives ``{}`` there; and whether a command that starts it
+    feeds its stdin (``split --filter=CMD``, ``git -c core.pager=CMD``)."""
 
     depth: int
     fed: bool
@@ -17095,6 +17096,7 @@ class _InterpreterPlace(NamedTuple):
     beside: bool
     find_named: tuple[str, ...] | None
     find_starts: tuple[str, ...] | None
+    stdin: bool = False
 
 
 #: (1.3.10) The characters of command text the walk of a line's readings' modules may walk,
@@ -17299,6 +17301,9 @@ class _Walk:
     _line_length: int = field(default=0, repr=False)
     #: (1.3.10) while a find action that runs elsewhere (``-execdir``) is walked
     _elsewhere: bool = field(default=False, repr=False)
+    #: (1.3.10) while a command an option or a pager variable starts is walked, or what it
+    #: runs: the program that starts it feeds its stdin
+    _fed_stdin: bool = field(default=False, repr=False)
     #: (1.3.4) the functions the lines the walk scanned define (:attr:`_Line.functions`)
     functions: set[str] = field(default_factory=set)
     #: (1.3.4) The variables each command has the shell evaluate again
@@ -17673,6 +17678,7 @@ class _Walk:
         named, starts = self.find_named, self.find_starts
         self.find_named, self.find_starts = place.find_named, place.find_starts
         walking, self._module_walk, self._module_clean = self._module_walk, True, True
+        stdin, self._fed_stdin = self._fed_stdin, place.stdin
         context = (place.fed, place.extended, place.marker, at, place.scope, place.beside)
         if all(
             isinstance(item, list) and self._walked_already(item, place.depth + 1, context)
@@ -17680,6 +17686,7 @@ class _Walk:
         ):  # each walked already: a walk that records no variable leaves them as they were
             self.find_named, self.find_starts = named, starts
             self._module_walk, self._module_clean = walking, False
+            self._fed_stdin = stdin
             return
         state = {name: _copied(getattr(self, name)) for name in _VARIABLE_STATE}
         try:
@@ -17707,6 +17714,7 @@ class _Walk:
         finally:
             self.find_named, self.find_starts = named, starts
             self._module_walk, self._module_clean = walking, False
+            self._fed_stdin = stdin
             for name, kept in state.items():
                 setattr(self, name, kept)
             self._may_set = None
@@ -17747,6 +17755,7 @@ class _Walk:
             self.find_named,
             self.find_starts,
             self._elsewhere,
+            self._fed_stdin,
             self._module_texts,
             self._module_mark,
         )
@@ -17839,7 +17848,7 @@ class _Walk:
                 owner=owner,
                 sure=sure,
                 plain=plain,
-                stdin_fed=self.stdin_fed,
+                stdin_fed=self.stdin_fed or place.stdin,
             )
             self._readings += [(place, at, reading) for reading in found]
         return values
@@ -18130,6 +18139,7 @@ class _Walk:
         feeds, appends = fed, extended
         program = ""
         new_reader = False
+        feeds_launched = False  # (1.3.10) the program feeds what an option starts its stdin
         if argv:
             raw = argv
             self.raw.append(raw)
@@ -18154,7 +18164,8 @@ class _Walk:
                 or program in _READ_AS_BEFORE
                 or _tool_name(argv[0]) in _READ_AS_BEFORE
             )
-            if not (program in _WALKED_BESIDE or other_shell or runner):
+            feeds_launched = not (program in _WALKED_BESIDE or other_shell or runner)
+            if feeds_launched:
                 # (1.3.1) a command an option or a PAGER= starts reads what the program
                 # feeds it: `sort --compress-program=sqlite3`, `PAGER=sqlite3 git log`
                 for item in launched:
@@ -18337,7 +18348,15 @@ class _Walk:
             inner = wrapper(argv) if wrapper is not None else []
             # (1.3.10) where an interpreter's readings run their modules: where `inner` runs
             place = _InterpreterPlace(
-                depth, fed, extended, marker, scope, beside_walk, self.find_named, self.find_starts
+                depth,
+                fed,
+                extended,
+                marker,
+                scope,
+                beside_walk,
+                self.find_named,
+                self.find_starts,
+                self._fed_stdin,
             )
             if isinstance(wrapper, _Interpreter):
                 readings = _interpreter_values(wrapper, argv, self.values, self.arrays)
@@ -18421,11 +18440,13 @@ class _Walk:
                     self._tokenized()
                 start = len(self.writes)
                 away, self._elsewhere = self._elsewhere, self._elsewhere or item in elsewhere
+                stdin = self._fed_stdin
+                self._fed_stdin = stdin or (items is launched and feeds_launched)
                 try:
                     for segment in pieces:
                         self.command(segment, depth + 1, feeds, appended, marker, at, scope, beside)
                 finally:
-                    self._elsewhere = away
+                    self._elsewhere, self._fed_stdin = away, stdin
                 if item in elsewhere:
                     self.writes[start:] = [
                         replace(write, elsewhere=True) for write in self.writes[start:]
