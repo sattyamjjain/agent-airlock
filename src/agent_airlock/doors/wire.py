@@ -395,7 +395,8 @@ def read_json(raw: bytes | str, *, numbers: NumberReading = "exact") -> Any:
 
 def stateful_features(policy: SecurityPolicy) -> list[str]:
     """The settings of ``policy`` that count across calls, which a door that runs once per
-    call (``airlock check``, an in-process hook) would reset every time and so never apply."""
+    call (``airlock check``, an in-process hook) would reset every time and so never apply.
+    A long-lived door keeps them per principal and session (``runs.py``)."""
     found = []
     if policy.rate_limits:
         found.append("rate_limits")

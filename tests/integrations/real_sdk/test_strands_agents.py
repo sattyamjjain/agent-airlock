@@ -34,6 +34,7 @@ from agent_airlock.integrations.strands_agents import (  # noqa: E402
     RUN_KEY_PREFIX,
     AirlockStrandsHooks,
 )
+from agent_airlock.run_guard import RunGuard  # noqa: E402
 
 
 class ScriptedModel(Model):
@@ -178,6 +179,18 @@ class TestIdentityAndRuns:
         with AirlockContext(agent_id="planner"):
             _agent(model, hooks)("go")
         assert RAN == [{"tool": "lookup", "city": "Pune", "limit": 3}]
+
+    def test_an_invocation_is_the_run_the_engine_keeps(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+        )
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path))
+        model = ScriptedModel([("lookup", {"city": "Pune"})] * 3)
+        _agent(model, hooks)("go")
+        assert len(RAN) == 2 and model.results[2]["status"] == "error"
+        assert len(hooks._gate.engine._runs) == 0  # dropped when the invocation ended
+        _agent(ScriptedModel([("lookup", {"city": "Pune"})]), hooks)("go")
+        assert len(RAN) == 3
 
     def test_each_invocation_is_one_run(self, tmp_path: Path) -> None:
         seen: list[str | None] = []

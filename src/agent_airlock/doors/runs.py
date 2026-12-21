@@ -1,0 +1,185 @@
+"""The runs a ``DecisionEngine`` keeps between calls: one per principal and session.
+
+``@Airlock`` keeps a run's state on the ``AirlockContext`` a host sets around the run: the
+halt latch and call history ``RunGuard`` reads, the data-flow taint, the untrusted-output
+counts ``reauth_on_untrusted_reinvocation`` reads, the ``authorize_once`` grants. A door
+has no such context: each request names a session (``context.session_id``) and the engine
+takes the principal from its own configuration or the serve token. :class:`RunStore` keeps
+one run context per ``(principal, session_id)``, which every call naming that pair joins
+(``core.join_run``), so ``airlock serve``, ``airlock run`` and the gateway doors apply those
+settings across calls. (The data-flow taint needs the tool's ``@source`` / ``@sink``
+declarations, which only an in-process adapter hands the engine, ``check(tags=)``; a door
+request carries none.) A one-shot door (``airlock check``, an in-process ``airlock hook``)
+builds a new engine per call and so keeps nothing; it still refuses a policy that needs
+state unless ``--stateless-ok``.
+
+A call that names no session belongs to no run, as an ``@Airlock`` call made with no
+context around it: ``run_guard`` refuses it, a reauth policy refuses it, and a ``@sink``
+under a ``data_flow_policy`` is refused.
+
+The bounds, per engine (a ``without_deferral()`` sibling shares its engine's store):
+
+- :data:`MAX_RUNS_PER_PRINCIPAL` runs per principal. A principal opening one more drops
+  its own least recently used run. That gives the principal nothing it lacked: it names its
+  sessions, so it could have named a new one.
+- :data:`MAX_RUNS` runs in all. One more drops the least recently used run of the principal
+  holding the most, so one principal's sessions cannot push out another's while it holds
+  fewer than they do.
+- A run unused for :data:`IDLE_SECONDS` is dropped, unless it holds state that refuses
+  calls (halted, tainted by an untrusted source, untrusted output counted for reauth):
+  that run is kept until it has been unused for :data:`KEPT_SECONDS`. A model can make a
+  run go quiet (one slow tool call), so the state that refuses outlasts any tool's run
+  time a host allows; a day is far past every host's tool timeout.
+
+A run is dropped whole: what remains of a session afterwards starts a new run.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from ..context import AirlockContext
+
+#: The runs kept per principal: about a busy day of separate agent sessions on one token.
+MAX_RUNS_PER_PRINCIPAL = 1024
+#: The runs kept in all, four principals' worth. Each is an ``AirlockContext`` with a
+#: call history of at most 1,000 entries (``run_guard.RunState``).
+MAX_RUNS = 4096
+#: A run unused this long is dropped, unless it holds state that refuses calls.
+IDLE_SECONDS = 3600.0
+#: A run that holds state that refuses calls is dropped once unused this long.
+KEPT_SECONDS = 86400.0
+#: How often, at most, the store looks for idle runs to drop. A run is also checked for
+#: idleness when a call names it, so this only frees memory sooner.
+_SWEEP_SECONDS = 60.0
+
+RunKey = tuple[str | None, str]
+
+
+def holds_refusals(run: AirlockContext[Any]) -> bool:
+    """Whether ``run`` holds state that refuses later calls: a halt, an untrusted source's
+    taint (completed or still running), or untrusted output counted for reauth."""
+    if run.halted or run._flow.sources() or run._flow.running():
+        return True
+    return any(dict(run.untrusted_reinvocation_count).values())
+
+
+def guard_key(principal: str | None, session_id: str) -> str:
+    """The key the session-scoped guards keep a door run's trace under: the principal and
+    the session together, written so that no two pairs give one key."""
+    return json.dumps(["door-run", principal, session_id])
+
+
+@dataclass
+class _Entry:
+    run: AirlockContext[Any]
+    used: float
+
+
+class RunStore:
+    """One ``AirlockContext`` per ``(principal, session_id)``, within the module's bounds.
+
+    Args:
+        guard_keys: Put :func:`guard_key` on each run, so the sequence guard keeps one
+            trace per principal and session (a door, whose principal is a credential that
+            many sessions share). False keeps the guard's own keying (an in-process
+            adapter, whose agent id names one agent).
+        clock: Seconds, for the idle bounds (tests pass a fake).
+    """
+
+    def __init__(
+        self,
+        *,
+        guard_keys: bool = True,
+        max_runs: int = MAX_RUNS,
+        max_per_principal: int = MAX_RUNS_PER_PRINCIPAL,
+        idle_seconds: float = IDLE_SECONDS,
+        kept_seconds: float = KEPT_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if max_runs < 1 or max_per_principal < 1:
+            raise ValueError("a run store keeps at least one run")
+        self.guard_keys = guard_keys
+        self._max_runs = max_runs
+        self._max_per_principal = max_per_principal
+        self._idle = idle_seconds
+        self._kept = kept_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._order: OrderedDict[RunKey, _Entry] = OrderedDict()
+        self._by_principal: dict[str | None, OrderedDict[str, _Entry]] = {}
+        self._swept = clock()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._order)
+
+    def run(self, principal: str | None, session_id: str) -> AirlockContext[Any]:
+        """The run ``(principal, session_id)`` names, made when there is none."""
+        now = self._clock()
+        key = (principal, session_id)
+        with self._lock:
+            if now - self._swept >= _SWEEP_SECONDS:
+                self._sweep(now)
+            entry = self._order.get(key)
+            if entry is not None and self._expired(entry, now):
+                self._drop(key)
+                entry = None
+            if entry is None:
+                entry = self._add(key, now)
+            entry.used = now
+            self._order.move_to_end(key)
+            self._by_principal[principal].move_to_end(session_id)
+            return entry.run
+
+    def end(self, principal: str | None, session_id: str) -> None:
+        """Drop the run, if kept: the host says the session is over."""
+        with self._lock:
+            if (principal, session_id) in self._order:
+                self._drop((principal, session_id))
+
+    def _add(self, key: RunKey, now: float) -> _Entry:
+        principal, session_id = key
+        own = self._by_principal.setdefault(principal, OrderedDict())
+        if len(own) >= self._max_per_principal:
+            self._drop((principal, next(iter(own))))
+        if len(self._order) >= self._max_runs:
+            busiest = max(self._by_principal, key=lambda p: len(self._by_principal[p]))
+            self._drop((busiest, next(iter(self._by_principal[busiest]))))
+        run: AirlockContext[Any] = AirlockContext(agent_id=principal, session_id=session_id)
+        if self.guard_keys:
+            run._door_session_key = guard_key(principal, session_id)
+        entry = _Entry(run=run, used=now)
+        self._order[key] = entry
+        # _drop may have emptied and removed the principal's map.
+        self._by_principal.setdefault(principal, own)[session_id] = entry
+        return entry
+
+    def _expired(self, entry: _Entry, now: float) -> bool:
+        idle = now - entry.used
+        if idle < self._idle:
+            return False
+        return idle >= self._kept or not holds_refusals(entry.run)
+
+    def _sweep(self, now: float) -> None:
+        self._swept = now
+        for key, entry in list(self._order.items()):
+            if now - entry.used < self._idle:
+                break  # the rest were used later
+            if self._expired(entry, now):
+                self._drop(key)
+
+    def _drop(self, key: RunKey) -> None:
+        principal, session_id = key
+        self._order.pop(key, None)
+        own = self._by_principal.get(principal)
+        if own is not None:
+            own.pop(session_id, None)
+            if not own:
+                del self._by_principal[principal]

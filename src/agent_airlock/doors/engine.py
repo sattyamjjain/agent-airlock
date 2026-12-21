@@ -22,7 +22,9 @@ is then decided as ``@Airlock`` decides one under that context, with its identit
 session, workspace and user ids and metadata, and inside its run (the halt latch and call
 history, the data-flow taint, untrusted-output counts, ``authorize_once`` grants and
 delegation chain, shared by reference); and the declarations of the tool's own function
-(``tags=``, :func:`agent_airlock._tool_tags.tool_tags`) are carried onto the proxy. Audit
+(``tags=``, :func:`agent_airlock._tool_tags.tool_tags`) are carried onto the proxy. Any
+other call joins the run its principal and ``context.session_id`` name, which the engine
+keeps between calls (:mod:`.runs`), or, naming no session, belongs to no run. Audit
 records go to the state directory
 (``$AIRLOCK_STATE_DIR``, else ``$XDG_STATE_HOME/agent-airlock``, else
 ``~/.local/state/agent-airlock``), never to the working directory a hook runs in.
@@ -55,6 +57,7 @@ from ..policy import SecurityPolicy
 from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, handle_validation_error
 from .contract import ToolContract
+from .runs import RunStore
 from .schema import CheckRequest, Verdict
 from .wire import ArgumentProblem, argument_problem
 
@@ -169,6 +172,10 @@ class DecisionEngine:
             not where its log belongs; an in-process framework adapter keeps it, as
             ``@Airlock`` does.
         state_dir: Overrides :func:`default_state_dir`; the audit log and tool pins live here.
+        door_session_guards: Keep the sequence guard's trace per principal and session
+            (the default, for a door: its principal is a credential that many sessions
+            share). False (an in-process adapter, whose agent id names one agent) keeps the
+            guard's own ``session_key_kind``.
 
     Every engine refuses arguments that readers of the same JSON would read differently
     (:func:`.wire.argument_problem`), in-process adapters' too: a tool an adapter hands on
@@ -186,6 +193,8 @@ class DecisionEngine:
         state_dir: Path | None = None,
         keep_audit_path: bool = False,
         defer_to_host: bool = True,
+        door_session_guards: bool = True,
+        _runs: RunStore | None = None,
     ) -> None:
         self._source = policy
         self.agent_id = agent_id
@@ -204,6 +213,7 @@ class DecisionEngine:
             OrderedDict()
         )
         self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy]] = {}
+        self._runs = _runs if _runs is not None else RunStore(guard_keys=door_session_guards)
 
     # -- configuration ------------------------------------------------------------------
 
@@ -281,7 +291,15 @@ class DecisionEngine:
             state_dir=self._state_dir,
             keep_audit_path=self._keep_audit_path,
             defer_to_host=False,
+            door_session_guards=self._runs.guard_keys,
+            _runs=self._runs,
         )
+
+    def end_run(self, session_id: str, *, principal: str | None = None) -> None:
+        """Drop the run ``session_id`` names for ``principal`` (else the engine's
+        ``agent_id``), when the host knows the session is over. A later call naming it
+        starts a new run."""
+        self._runs.end(principal or self.agent_id, session_id)
 
     def checks_paths(self) -> bool:
         """Whether this engine's configuration checks filesystem paths (step 3), after
@@ -572,13 +590,20 @@ class DecisionEngine:
         call = self._call_context(request, principal, metadata, ambient)
         try:
             with call:
-                wrapped(**request.arguments)
+                result = wrapped(**request.arguments)
         finally:
             for var, token in zip(
                 (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED), tokens, strict=True
             ):
                 var.reset(token)  # type: ignore[attr-defined]
         policy_digest = used[0]._compute_policy_digest() if used else None
+        if not refusals and not captured and isinstance(result, str) and result == NOT_RUN:
+            # Only the effect guard answers with a value the body returned before: this
+            # tool_call_id was admitted once already (step 6.5 is the last gate).
+            refused = _replayed(request, request_id, input_digest, policy_digest)
+            logger.warning("door_effect_replay_refused", tool=request.tool.name)
+            self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
+            return refused
         if refusals or not captured:
             return self._denied(refusals, request_id, input_digest, policy_digest)
         received = contract.to_wire(captured[0]["arguments"])
@@ -619,9 +644,11 @@ class DecisionEngine:
         ambient: AirlockContext[Any] | None,
     ) -> AirlockContext[Any]:
         """The context the proxy is called in: the door's identity and the request's session
-        and metadata; with an in-process ``ambient`` context, also what ``@Airlock`` takes
+        and metadata. With an in-process ``ambient`` context, also what ``@Airlock`` takes
         from one (``core.inherit_identity_from``), its metadata under the door's, and its run
-        state when it is the call's run (``core.ambient_run``, shared by ``core.join_run``)."""
+        state when it is the call's run (``core.ambient_run``, shared by ``core.join_run``).
+        Without one, the run the principal and session name (:class:`.runs.RunStore`), or,
+        with no session, none: ``_not_a_run`` makes the proxy's call runless."""
         call: AirlockContext[Any] = AirlockContext(
             agent_id=principal or self.agent_id,
             roles=list(self.agent_roles),
@@ -629,6 +656,11 @@ class DecisionEngine:
             metadata=metadata,
         )
         if ambient is None:
+            session = request.context.session_id
+            if session is None:
+                call._not_a_run = True  # as a call with no context around it
+            else:
+                join_run(call, self._runs.run(call.agent_id, session))
             return call
         inherit_identity_from(call, ambient)
         run = ambient_run(call, ambient)
@@ -671,6 +703,32 @@ class DecisionEngine:
             policy_digest=policy_digest,
             input_digest=input_digest,
         )
+
+
+def _replayed(
+    request: CheckRequest, request_id: str, input_digest: str, policy_digest: str | None
+) -> Verdict:
+    """The answer to a call whose ``tool_call_id`` the effect guard already admitted: a door
+    has no stored result to hand back, and the host already has the first attempt's."""
+    return Verdict(
+        request_id=request_id,
+        decision="deny",
+        reason=(
+            f"AIRLOCK_BLOCK: '{request.tool.name}' was already admitted once under this "
+            "tool_call_id, so it is not admitted again"
+        ),
+        fix_hints=[
+            "The first attempt under this tool_call_id was admitted: use its outcome rather "
+            "than run the tool again",
+            "A new call gets a new tool_call_id",
+        ],
+        block_reason="policy_violation",
+        rule_id="effect_replayed",
+        policy_layer="6.5:effect_guard",
+        retryable=False,
+        policy_digest=policy_digest,
+        input_digest=input_digest,
+    )
 
 
 def _ask_reason(asked: list[OversightRequest]) -> str:

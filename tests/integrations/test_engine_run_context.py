@@ -27,6 +27,7 @@ from agent_airlock.data_flow import sink, source
 from agent_airlock.integrations._engine_hooks import ToolCallGate, tool_objects
 from agent_airlock.roles import argument_roles
 from agent_airlock.run_guard import RunGuard
+from agent_airlock.sequence_guard import SequenceGuard
 
 SCHEMA = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
 AUDIENCE = "https://mcp.example.test"
@@ -279,3 +280,28 @@ class TestTheToolsDeclarations:
         tool = Tool()
         assert tool_objects(tool, "func", "other", "missing") == (tool, function)
         assert tool_objects(None, "func") == ()
+
+
+class TestWithNoContextAround:
+    """No ``AirlockContext`` around the run: the framework's session is the run."""
+
+    def test_a_session_is_a_run_the_engine_keeps(self) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+        )
+        gate = _gate(policy, agent_id="a")
+        said = [_gate_says(gate, session_id="s1") for _ in range(4)]
+        assert said[:2] == ["allow", "allow"] and said[3] == "run_halted"
+        assert _gate_says(gate, session_id="s2") == "allow"
+        gate.end_run("s1")
+        assert _gate_says(gate, session_id="s1") == "allow"
+
+    def test_a_call_naming_no_session_belongs_to_no_run(self) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard())
+        assert _gate_says(_gate(policy, agent_id="a")) == "policy_violation"
+
+    def test_the_sequence_guard_keeps_its_own_keying(self) -> None:
+        guard = SequenceGuard(mode="declared", dag={"__entry__": ["Read"], "Read": ["Bash"]})
+        gate = _gate(SecurityPolicy(allowed_tools=["*"], sequence_guard=guard), agent_id="a")
+        assert _gate_says(gate, "Read", session_id="s1") == "allow"
+        assert _gate_says(gate, "Bash", session_id="s2") == "allow"  # the agent's trace

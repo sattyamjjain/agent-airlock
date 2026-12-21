@@ -222,6 +222,7 @@ class AirlockStrandsHooks:
             key = self._runs.pop(id(event.agent), None)
         if key is None:
             return
+        self._gate.end_run(key)
         try:
             policy: SecurityPolicy | None
             if isinstance(self._policy, SecurityPolicy):

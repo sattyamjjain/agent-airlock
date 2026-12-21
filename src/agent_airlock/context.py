@@ -138,6 +138,12 @@ class AirlockContext(Generic[T]):
     # run was started from a DelegationLease), for the audit and decision records; shared
     # like _ceiling.
     _delegation_agents: tuple[str, ...] = field(default=(), repr=False)
+    # A context a door sets around a call that names no session: the call belongs to no
+    # run (core.ambient_run), as a call with no context around it. Copied by with_metadata.
+    _not_a_run: bool = field(default=False, repr=False)
+    # The key a door run's session-scoped guards keep its trace under
+    # (doors.runs.guard_key): set on a door run, shared like _ceiling.
+    _door_session_key: str | None = field(default=None, repr=False)
     # V0.12.0: one entry per approval fact on this call (an approver's answer, a ledger
     # claim, a standing grant), in the order they happened, for the audit and decision
     # records. Per call: never shared with the run or a with_metadata() clone.
@@ -224,6 +230,8 @@ class AirlockContext(Generic[T]):
         clone._run_state = self._run_state
         clone._ceiling = self._ceiling
         clone._delegation_agents = self._delegation_agents
+        clone._not_a_run = self._not_a_run
+        clone._door_session_key = self._door_session_key
         return clone
 
     @property

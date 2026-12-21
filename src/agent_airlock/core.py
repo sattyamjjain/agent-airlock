@@ -2296,8 +2296,9 @@ def ambient_run(
     context: AirlockContext[Any], ambient: AirlockContext[Any] | None
 ) -> AirlockContext[Any] | None:
     """``ambient``, the context set around a call, when it is that call's run: not the call's
-    own context and not one naming a different agent. None otherwise."""
-    if ambient is None or ambient is context:
+    own context, not one naming a different agent, and not one a door marked as belonging
+    to no run (``_not_a_run``). None otherwise."""
+    if ambient is None or ambient is context or ambient._not_a_run:
         return None
     if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
         return None
@@ -2325,13 +2326,14 @@ def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
     """Point ``context`` at ``run``'s guard state by reference, and put ``run``'s metadata
     under its own (:func:`_share_run_state`). The one list of what a run shares: the
     untrusted-output counts, the ``authorize_once`` grants, the data-flow taint, the halt
-    latch and call history, and the delegation chain."""
+    latch and call history, the delegation chain, and a door run's guard key."""
     context.untrusted_reinvocation_count = run.untrusted_reinvocation_count
     context._authorized_once = run._authorized_once
     context._flow = run._flow
     context._run_state = run._run_state
     context._ceiling = run._ceiling
     context._delegation_agents = run._delegation_agents
+    context._door_session_key = run._door_session_key
     context.metadata = {**run.metadata, **context.metadata}
 
 
@@ -5980,7 +5982,11 @@ class Airlock:
         # guard logs a warning in that case but does not error, so
         # deployments without identity still record (just all into one
         # bucket).
-        if guard.session_key_kind == "session_id":
+        if context._door_session_key is not None:
+            # A door run (doors/runs.py): the door's principal is a credential many
+            # sessions share, so the trace is the principal's session, whatever the kind.
+            session_key = context._door_session_key
+        elif guard.session_key_kind == "session_id":
             session_key = context.session_id or context.agent_id or "__anonymous__"
         else:
             session_key = context.agent_id or context.session_id or "__anonymous__"

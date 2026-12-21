@@ -34,6 +34,10 @@ call the run guard, the re-authorisation rule or the data-flow gate would refuse
 ``@Airlock`` is refused here too. The declarations of the tool's own function and object
 (``@requires``, ``@source`` / ``@sink``, ``@lease_scoped``, ``@reversibility``, argument
 roles), when the adapter can see them (``tags_from=``), apply as under ``@Airlock``.
+With no context around the run, a call that names a session (the framework's) joins the
+run the engine keeps for the agent and that session (``doors/runs.py``; Strands drops it
+when the invocation ends, ``end_run``), and one that names none belongs to no run, as an
+``@Airlock`` call with no context around it.
 """
 
 from __future__ import annotations
@@ -92,6 +96,7 @@ class ToolCallGate:
             strict_contracts=strict_contracts,
             keep_audit_path=True,
             defer_to_host=defer_to_host,
+            door_session_guards=False,
         )
 
     @property
@@ -184,6 +189,11 @@ class ToolCallGate:
             return self.engine.check(request, ambient=ambient, tags=tags)
         principal = agent if self.engine.agent_id is None else None
         return self.engine.check(request, principal=principal, tags=tags)
+
+    def end_run(self, session_id: str) -> None:
+        """Drop the run the engine keeps for ``session_id`` (a call with no context around
+        it joins one per adapter agent and session): the framework says the run ended."""
+        self.engine.end_run(session_id)
 
     def record(
         self,
