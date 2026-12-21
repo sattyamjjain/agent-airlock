@@ -942,9 +942,10 @@ _NONE_SEEN: Any = object()
 #: A file's inode, device, size, mode, mtime, ctime and SHA-256, or None (it cannot be read).
 _FileStamp = tuple[int, int, int, int, int, int, str] | None
 
-#: A file whose mtime and ctime are both older than this is not hashed again while its stat
-#: stays the same: a write after them lands in a later timestamp tick, which its stat shows.
-#: Within it, a rewrite of the same size in the same tick shows only in its bytes.
+#: A hash taken at least this long after the file's last change (its ctime) is reused while
+#: its stat stays the same: any write after the hash lands in a later timestamp tick, which
+#: the stat shows. A hash taken sooner may have read a write that a later one in the same
+#: tick (1 s on HFS+, ext3 and many network mounts) replaced unseen, so it is taken again.
 _TICK_SECONDS = 3.0
 
 #: Whether ``st_ctime`` is the time of a file's last change. On Windows Python 3.11 to 3.13
@@ -1034,6 +1035,8 @@ class PolicyFile:
         self._lock = threading.Lock()
         #: The stat of the file the last time it was hashed, and the hash (1.3.10).
         self._hashed: tuple[tuple[int, int, int, int, int, int], str] | None = None
+        #: The wall clock (``_wall_ns``) when that hash was taken.
+        self._hashed_at = 0
         # 1.3.10: stamped before the load, so an edit landing during it is seen as a change
         # at the next check (stamped after, it was taken as loaded and never loaded).
         self._stamp: _FileStamp = self._file_stamp()
@@ -1053,9 +1056,11 @@ class PolicyFile:
         ctime, and the SHA-256 of its bytes. None when it cannot be opened, is not a regular
         file, or is over :data:`MAX_FILE_BYTES` (a load refuses each of those).
 
-        The bytes are hashed again only when the stat moved since the last hash, or the
-        file's mtime or ctime is within ``_TICK_SECONDS`` of now (1.3.10: hashing at every
-        check took 0.4 ms a call for a 1 MB file at ``check_interval=0``)."""
+        The bytes are hashed again unless the stat is the one the last hash saw and that hash
+        was taken ``_TICK_SECONDS`` or more after the file's ctime (1.3.10: hashing at every
+        check took 0.4 ms a call for a 1 MB file at ``check_interval=0``). The ctime alone
+        dates the change: ``utime`` can set an mtime in the future (``cp -p`` from a host
+        whose clock runs ahead) but not a ctime."""
         try:
             info = os.stat(self.path)
         except OSError:
@@ -1063,16 +1068,16 @@ class PolicyFile:
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FILE_BYTES:
             return None
         known = self._hashed
-        latest = max(info.st_mtime_ns, info.st_ctime_ns)
         if (
             _CTIME_IS_CHANGE
             and known is not None
             and known[0] == _stamp(info)
-            and _wall_ns() - latest >= _TICK_SECONDS * 1_000_000_000
+            and self._hashed_at - info.st_ctime_ns >= _TICK_SECONDS * 1_000_000_000
         ):
             return (*known[0], known[1])
+        hashed_at = _wall_ns()  # before the read: a write after it is in a later tick
         hashed = _hashed_stamp(self.path)
-        self._hashed = hashed
+        self._hashed, self._hashed_at = hashed, hashed_at
         return None if hashed is None else (*hashed[0], hashed[1])
 
     def _settled(self, stamp: tuple[Any, ...]) -> bool:
@@ -1174,6 +1179,7 @@ class PolicyFile:
             )
         except Exception as exc:  # noqa: BLE001 - any failed reload is a broken file
             self._broken = True
+            self._hashed = None  # the next check reads the bytes again, whatever its stat
             # 1.3.10: tried again at the next check, whatever failed (a passing read
             # error, a write in progress), and without waiting for it to settle again.
             self._stamp = _NONE_SEEN

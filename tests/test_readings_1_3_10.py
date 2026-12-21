@@ -1149,11 +1149,28 @@ class TestARewriteInTheSameTick:
         assert _denies_deploy(files)
 
 
+class _CoarseStat:
+    """A stat result whose times all read ``at``: a file system that keeps timestamps to a
+    tick (1 s on HFS+ and ext3), every write of the test landing in one tick."""
+
+    def __init__(self, real: Any, at: int) -> None:
+        self._real, self._at = real, at
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("st_mtime_ns", "st_ctime_ns", "st_atime_ns"):
+            return self._at
+        if name in ("st_mtime", "st_ctime", "st_atime"):
+            return self._at / 1e9
+        return getattr(self._real, name)
+
+
 class TestHashingAtACheck:
-    """A check hashes the file only when its stat moved since the last hash, or its mtime
-    or ctime is within ``_TICK_SECONDS`` of now (where a rewrite of the same size in the same
-    tick shows only in the bytes). Until the round-2 review every check hashed the whole
-    file, 0.4 ms a call for a 1 MB file at ``check_interval=0``."""
+    """A check hashes the file again unless its stat is the one the last hash saw and that
+    hash was taken ``_TICK_SECONDS`` or more after the file's ctime (where a rewrite of the
+    same size in the same tick shows only in the bytes). Until the round-2 review every
+    check hashed the whole file, 0.4 ms a call for a 1 MB file at ``check_interval=0``; in
+    round 3 a hash taken inside a change's tick was trusted once that tick was 3 s old, so
+    a same-size rewrite in the same tick was never loaded."""
 
     def _counted(self, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
         import agent_airlock.policy_file as policy_file
@@ -1184,7 +1201,65 @@ class TestHashingAtACheck:
         self._a_minute_on(monkeypatch)
         for _ in range(5):
             files()
-        assert calls == []
+        assert len(calls) == 1  # the first load's hash was taken inside the write's tick
+
+    @pytest.mark.skipif(os.name == "nt", reason="st_ctime is the creation time on Windows")
+    def test_a_future_mtime_is_not_hashed_at_every_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``cp -p`` or ``tar`` from a host whose clock runs ahead: the ctime dates the
+        change, which ``utime`` cannot set."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        ahead = time.time() + 3_600
+        os.utime(path, (ahead, ahead))
+        files = PolicyFile(path, check_interval=0)
+        calls = self._counted(monkeypatch)
+        self._a_minute_on(monkeypatch)
+        for _ in range(5):
+            files()
+        assert len(calls) == 1
+
+    def _in_one_tick(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> Any:
+        """A policy file whose every write lands in one timestamp tick; returns it, the
+        resolver and the wall clock (a list holding nanoseconds) the checks read."""
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        tick = time.time_ns()
+        wall = [tick + 500_000_000]
+        real_stat, real_fstat = os.stat, os.fstat
+        monkeypatch.setattr(os, "stat", lambda *a, **k: _CoarseStat(real_stat(*a, **k), tick))
+        monkeypatch.setattr(os, "fstat", lambda fd: _CoarseStat(real_fstat(fd), tick))
+        monkeypatch.setattr(policy_file, "_wall_ns", lambda: wall[0])
+        files = PolicyFile(path, check_interval=0, on_reload_error=mode)  # type: ignore[arg-type]
+        with open(path, "w", encoding="utf-8") as handle:  # a save, in place
+            handle.write(TIGHT.replace("deploy", "deplo1"))
+        wall[0] = tick + 600_000_000
+        assert _served(files) == "open"  # hashed, too fresh to settle: it waits
+        with open(path, "w", encoding="utf-8") as handle:  # another, the same size and tick
+            handle.write(TIGHT)
+        wall[0] = tick + 10_000_000_000
+        return path, files, wall
+
+    @pytest.mark.skipif(os.name == "nt", reason="st_ctime is the creation time on Windows")
+    @pytest.mark.parametrize("mode", ["keep", "deny"])
+    def test_a_rewrite_in_the_tick_of_a_hash_is_loaded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+    ) -> None:
+        _, files, wall = self._in_one_tick(tmp_path, monkeypatch, mode)
+        for _ in range(3):
+            assert _served(files) == "deploy"
+            wall[0] += 20_000_000_000
+
+    @pytest.mark.skipif(os.name == "nt", reason="st_ctime is the creation time on Windows")
+    def test_a_reload_after_a_rewrite_in_the_tick_of_a_hash(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _, files, _ = self._in_one_tick(tmp_path, monkeypatch, "keep")
+        assert files.reload()
+        assert _served(files) == "deploy"
 
     def test_a_file_changed_within_the_tick_is_hashed_at_every_check(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
