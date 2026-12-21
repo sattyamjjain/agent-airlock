@@ -608,6 +608,56 @@ class TestEveryDoorReadsUnderTheDirectoryItsHostNames:
         )
 
 
+class TestEachRelativePathIsReadOnce:
+    """(1.3.10) The door leaves to step 3 a path string step 3 reads under the same base
+    directory, and still reads what step 3 does not."""
+
+    @pytest.mark.parametrize("shape", ["list", "nested"])
+    def test_a_path_step_three_reads_is_not_read_again(
+        self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+    ) -> None:
+        from agent_airlock.doors.hosts import _base
+
+        reads: list[str] = []
+        door_validate = _base.validate_path
+
+        def counted(path: str, *args: Any, **kwargs: Any) -> Any:
+            reads.append(path)
+            return door_validate(path, *args, **kwargs)
+
+        monkeypatch.setattr(_base, "validate_path", counted)
+        paths = [f"docs/f{i}.txt" for i in range(20)]
+        arguments: dict[str, Any] = (
+            {"files": paths}
+            if shape == "list"
+            else {"o": {f"k{i}": {"path": p} for i, p in enumerate(paths)}}
+        )
+        assert _exit(_engine(tmp_path, work), _mcp(arguments, work)) == 0
+        assert reads == []
+
+    def test_what_step_three_does_not_read_the_door_still_does(
+        self, tmp_path: Path, work: Path
+    ) -> None:
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (work / "-o").symlink_to(outside)
+        # the door's own test reads ``-o`` in a top-level list as a path; step 3 does not
+        assert _exit(_engine(tmp_path, work), _mcp({"files": ["-o"]}, work)) == 2
+
+    def test_under_a_soft_block_honeypot_the_door_reads_every_path(
+        self, tmp_path: Path, work: Path
+    ) -> None:
+        from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (work / "out").symlink_to(outside)
+        honeypot = HoneypotConfig(strategy=BlockStrategy.SOFT_BLOCK)
+        engine = _engine(tmp_path, work, {"honeypot_config": honeypot})
+        # step 3 logs the path and lets it through; the door refuses it, as in 1.3.9
+        assert _exit(engine, _mcp({"o": {"path": "out/a.txt"}}, work)) == 2
+
+
 class TestACallOutsideADoorReadsPathsAsBefore:
     def test_no_base_directory_is_set(self) -> None:
         from agent_airlock._base_dir import current_base

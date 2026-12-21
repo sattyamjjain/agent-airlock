@@ -26,7 +26,8 @@ from ..._log import structlog
 from ...core import _file_uri_path, _filesystem_path, _looks_like_path
 from ...exceptions import AirlockError
 from ...filesystem import PathValidationError, validate_path
-from ..contract import _own_parameter
+from ...honeypot import should_soft_block
+from ..contract import _own_parameter, schema_roles
 from ..engine import DecisionEngine
 from ..pins import PinStore
 from ..schema import CheckRequest, Verdict
@@ -291,8 +292,9 @@ class _Anchoring:
     also as a host that trims it opens it (:func:`_trimmed`); a ``file:`` URI as the path it
     names and as written; and a ``~`` path, which is also kept in ``homes`` to be read under
     ``cwd``. A relative ``file:`` URI is refused: the check cannot say which of its readings
-    the tool opens. The door's refusals (``refusals``, ``own_reads``, ``homes``) apply only
-    to a call the engine admits (:func:`hook_verdict`).
+    the tool opens. A path string step 3 itself reads as written under ``cwd``
+    (``step3_roles``) is left to it (1.3.10). The door's refusals (``refusals``,
+    ``own_reads``, ``homes``) apply only to a call the engine admits (:func:`hook_verdict`).
     """
 
     cwd: str
@@ -300,6 +302,9 @@ class _Anchoring:
     homes: list[str] = field(default_factory=list)
     own_reads: list[str] = field(default_factory=list)
     refusals: list[str] = field(default_factory=list)
+    #: (1.3.10) The engine's roles of the declared arguments whose path strings step 3
+    #: reads under ``cwd`` as the door would, which the door then leaves to it; None: none.
+    step3_roles: Mapping[str, str | None] | None = None
 
     def text(
         self, text: str, *, argument: str, key: str, depth: int, is_key: bool, role: Any,
@@ -341,7 +346,22 @@ class _Anchoring:
         form = self._absolute(reading, text)
         if form == sent or (sent == text and os.path.isabs(reading)):
             return  # step 3 reads this very path
+        if not is_key and reading == text == sent and self._step3_reads(text, argument, key, depth):
+            return  # (1.3.10) and this very string, under the same base directory
         self.own_reads.append(form)
+
+    def _step3_reads(self, text: str, argument: str, key: str, depth: int) -> bool:
+        """(1.3.10) Whether step 3 reads ``text``, a value of the declared argument
+        ``argument`` at ``depth`` under ``key``, as a path, as written: it then reads it
+        under ``cwd``, the call's base directory, against the same policy, and refuses
+        what reading it here would."""
+        roles = self.step3_roles
+        if roles is None or argument not in roles:
+            return False
+        item = ArgumentValue(
+            key=key, path=key, value=text, depth=depth, is_key=False, argument=argument
+        )
+        return _filesystem_path(item, roles[argument]) == text
 
     def name(self, key: str, role: Any) -> None:
         """Read a top-level argument name step 3 reads as a path (step 3 reads it from the
@@ -437,7 +457,11 @@ def _home_path_refusal(call: HookCall, problem: PathValidationError) -> Verdict:
 
 
 def _checked_arguments(
-    call: HookCall, schema: Mapping[str, Any], *, anchor: bool = True
+    call: HookCall,
+    schema: Mapping[str, Any],
+    *,
+    anchor: bool = True,
+    step3_roles: Mapping[str, str | None] | None = None,
 ) -> tuple[dict[str, Any], _Anchoring] | str:
     """The arguments to check and the anchoring that read their paths (its ``~`` paths
     and the further paths the door checks itself); or the rule a refusal names.
@@ -450,11 +474,13 @@ def _checked_arguments(
     1.3.8, since the check would read the wrong directory; what the door's own readings
     refuse (a relative ``file:`` URI, ``door_relative_uri``, among them) is kept in the
     anchoring for :func:`hook_verdict`. With ``anchor`` False (no filesystem policy, so no
-    path is checked at step 3) the door reads no path itself."""
+    path is checked at step 3) the door reads no path itself. ``step3_roles`` (1.3.10,
+    :func:`_step3_roles`) are the arguments whose path strings step 3 reads as the door
+    would, which the door leaves to it."""
     arguments = {**call.arguments, **call.derived}
     # (1.3.10) usable as the engine's base directory is (``_base_dir.usable_directory``)
     usable = bool(usable_directory(call.cwd))
-    anchoring = _Anchoring(cwd=call.cwd or "", usable=usable)
+    anchoring = _Anchoring(cwd=call.cwd or "", usable=usable, step3_roles=step3_roles)
     if not anchor:
         return arguments, anchoring
     properties = schema.get("properties") or {}
@@ -473,6 +499,29 @@ def _checked_arguments(
         except _Unanchorable as exc:
             anchoring.refusals.append(exc.rule_id)  # refused if the engine admits the call
     return arguments, anchoring
+
+
+def _step3_roles(
+    engine: DecisionEngine, call: HookCall, schema: Mapping[str, Any]
+) -> dict[str, str | None] | None:
+    """(1.3.10) The engine's role of each argument the schema declares, when step 3 reads
+    the call's relative paths as the door's own readings would: under the hook's ``cwd``
+    (usable), enforcing every refusal (no soft-blocking honeypot). Derived arguments are
+    left out. None when that cannot be said; the door then reads every path itself."""
+    if not usable_directory(call.cwd) or should_soft_block(engine.config.honeypot_config):
+        return None
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return None
+    try:
+        roles = schema_roles(call.tool, schema)
+    except Exception:  # noqa: BLE001 - roles the engine cannot read: the door reads all
+        return None
+    return {
+        str(name): roles.get(str(name))
+        for name in properties
+        if isinstance(name, str) and name not in call.derived
+    }
 
 
 def _relative_refusal(call: HookCall) -> Verdict:
@@ -644,7 +693,9 @@ def hook_verdict(
                            decision="deny", rule_id=refused.rule_id)  # fmt: skip
             return refused
     derived = set(call.derived)
-    checked = _checked_arguments(call, schema, anchor=engine.checks_paths())
+    anchor = engine.checks_paths()
+    step3 = _step3_roles(engine, call, schema) if anchor else None
+    checked = _checked_arguments(call, schema, anchor=anchor, step3_roles=step3)
     if isinstance(checked, str):
         refused = _ANCHOR_REFUSALS[checked](call)
         _refused(engine, adapter.name, call, refused, principal)
