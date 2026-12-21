@@ -202,3 +202,58 @@ class TestAWalkOnceIsOnlyAWalkAlike:
         assert not walk.planted
         _module_walk(walk, 0, ["ls * | cat", ["node", "*", "x.js"]])
         assert ("node", "*", None, False) in walk.planted
+
+
+class TestWhatPythonDoesBeforeItStops:
+    """A reading that reads its program from a stdin the line does not feed still runs
+    what comes first: the module a console follows, and the output a profiler or trace
+    writes. A profiler's ``-m`` naming no module, or a script after ``--`` named as an
+    option, is refused as the line written that way is."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $NOPE -m cProfile -o .git/hooks/pre-commit /dev/stdin",
+            "python3 $NOPE -m trace --count -C .git/hooks /dev/stdin",
+            "python3 $X -i -m tarfile -e a.tar .git/hooks",
+            "python3 $X -im tarfile -e a.tar .git/hooks",
+            "python3 $X -Bi -m tarfile -e a.tar .git/hooks",
+        ],
+    )
+    def test_its_writes_are_read(self, command: str) -> None:
+        _denied(command, "redirect .git/hooks/*", [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $X -i -m tee .git/hooks/pre-commit",
+            "python3 $X -i -m runpy cp a .git/hooks/pre-commit",
+        ],
+    )
+    def test_the_module_a_console_follows_is_walked(self, command: str) -> None:
+        _denied(command, "redirect .git/hooks/*", [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $X -m cProfile -o .git/hooks/pre-commit -m ''",
+            "python3 $X -m cProfile -o .git/hooks/pre-commit -- -m",
+            "python3 $X -m runpy cProfile -o .git/hooks/pre-commit -m ''",
+            "python3 $SCRIPT -m cProfile -m",
+            "python3 -m cProfile -o .git/hooks/pre-commit -- -m",
+            "python3 -m cProfile -o out.prof -- -m timeit",
+        ],
+    )
+    def test_a_profiler_s_unread_module_is_refused(self, command: str) -> None:
+        _denied(command, "unanalyzable", POLICIES)
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 -m cProfile -o out.prof -- x.py",
+            "python3 $X -i x.py",
+            "python3 $X -m cProfile -o out.prof /dev/stdin",
+        ],
+    )
+    def test_what_runs_nothing_more_is_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command

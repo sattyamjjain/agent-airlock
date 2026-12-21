@@ -3958,14 +3958,36 @@ class _Interpreter:
             index += step
         raise _ReadsStdin(f"{_program(argv[0])} reads its program from stdin")
 
+    def without_console(self, argv: list[str]) -> list[Inner]:
+        """(1.3.10) What ``argv`` runs before its console (:attr:`console`) reads stdin: the
+        words read with the console's letter left out (``python3 -i -m tarfile ...`` runs
+        the module first). Nothing where the words read their program from stdin, or name
+        no module; raises as :meth:`__call__` does otherwise."""
+        args = argv[1:]
+        place = self._console_letter(args) if self.console else None
+        if place is None:
+            return []
+        index, position = place
+        word = args[index][:position] + args[index][position + 1 :]
+        args[index : index + 1] = [word] if word != "-" else []
+        try:
+            return self([argv[0], *args])
+        except (_ReadsStdin, _NamesNoModule):
+            return []
+
     def _opens_a_console(self, args: list[str]) -> bool:
         """(1.3.4) Whether :attr:`console` stands among the options before the program, in
         any cluster (``-Ei``, ``-im MOD``), but as a value letter's value (``-Wi``)."""
+        return self._console_letter(args) is not None
+
+    def _console_letter(self, args: list[str]) -> tuple[int, int] | None:
+        """(1.3.10) Where :attr:`console` stands among the options (:meth:`_opens_a_console`):
+        the word's index and the letter's position in it."""
         index = 0
         while index < len(args):
             word = args[index]
             if word in ("-", "--") or not word.startswith("-"):
-                return False
+                return None
             step = 1
             if word.startswith("--"):
                 takes = word.split("=", 1)[0] in self.long_values and "=" not in word
@@ -3973,14 +3995,14 @@ class _Interpreter:
                 continue
             for position, letter in enumerate(word[1:], start=1):
                 if letter == self.console:
-                    return True
+                    return index, position
                 if letter in self.inline or letter == self.module:
-                    return False
+                    return None
                 if letter in self.values:
                     step = 1 if word[position + 1 :] else 2
                     break
             index += step
-        return False
+        return None
 
     def _option(self, args: list[str], index: int) -> tuple[int, list[Inner] | None]:
         arg = args[index]
@@ -4041,11 +4063,18 @@ def _python_module(module: str, rest: list[str], depth: int = 0) -> list[list[st
         index = 0
         while index < len(rest) and rest[index].startswith("-") and rest[index] != "-":
             word = rest[index]
+            if word == "--":  # (1.3.10) the profiler's options end: a script follows
+                after_end = rest[index + 1] if index + 1 < len(rest) else ""
+                if after_end.startswith("-") and after_end != "-":
+                    raise _Unanalyzable(f"python -m {name} runs a script named as an option")
+                break
             if word == "-m" or (word.startswith("-m") and not word.startswith("--")):
                 inner = word[2:] or (rest[index + 1] if index + 1 < len(rest) else "")
                 after = rest[index + (1 if word[2:] else 2) :]
                 if not inner:
-                    raise _NamesNoModule(f"python -m {name} -m names no module")
+                    # (1.3.10) a refusal, not Python's own `-m` naming none: the profiler
+                    # writes its output (`-o FILE`) when the module fails to run
+                    raise _Unanalyzable(f"python -m {name} -m names no module")
                 return [[module, *rest], *_python_module(inner, after, depth + 1)]
             index += 2 if word in _PYTHON_PROFILERS[name] else 1
     return [[module, *rest]]
@@ -5036,6 +5065,12 @@ def _read_unset(
         except _ReadsStdin:
             if stdin_fed:
                 raise
+            # (1.3.10) a program read from stdin the line does not feed runs nothing, but
+            # what comes first still runs: the module a console follows (`-i -m MOD`), and
+            # the output a profiler or trace writes (`-m cProfile -o FILE /dev/stdin`)
+            inner = reader.without_console(words)
+            if inner or _python_module_writes(words, True):
+                found.append(_ModuleReading(words, inner))
             continue
         except _NamesNoModule:
             continue  # Python stops at a `-m` that names no module: this reading runs nothing
@@ -17603,7 +17638,8 @@ class _Walk:
         while self._readings:
             pending, self._readings = self._readings, []
             for place, at, reading in pending:
-                key = (place, at, _commands_key(reading.commands))
+                words = None if reading.commands else tuple(reading.words)
+                key = (place, at, _commands_key(reading.commands), words)
                 if key in self._walked:
                     continue
                 self._walked.add(key)
@@ -17633,7 +17669,7 @@ class _Walk:
         the line's variables (:data:`_VARIABLE_STATE`) is put back as it was: ``python3
         $NOPE -m mapfile X && cat $X/.env`` still reads ``$X/.env`` as written. A command
         walked already at that place, here or nearer the line, is not walked again
-        (:meth:`_first_walk`)."""
+        (:meth:`_walked_already`)."""
         named, starts = self.find_named, self.find_starts
         self.find_named, self.find_starts = place.find_named, place.find_starts
         walking, self._module_walk, self._module_clean = self._module_walk, True, True
@@ -18307,7 +18343,7 @@ class _Walk:
                 readings = _interpreter_values(wrapper, argv, self.values, self.arrays)
                 if any("$" in word for word in argv[1:]):
                     self._interpreters.append((wrapper, argv, at, plain, id(argv), place))
-                    self._walked.add((place, at, _commands_key(inner)))
+                    self._walked.add((place, at, _commands_key(inner), None))
                     self._readings += [(place, at, reading) for reading in readings]
             for form in _program_values(argv, self.values, self.arrays):
                 # (1.3.4) `X=node; true -e1; $X $_`: an interpreter a value the line gives

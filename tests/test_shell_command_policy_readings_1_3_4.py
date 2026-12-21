@@ -229,12 +229,12 @@ class TestUnsetWords:
             "python3 $SCRIPT -m",
             'python3 "$SCRIPT" -m',
             "python3 $SCRIPT -m ''",
-            "python3 $SCRIPT -m cProfile -m",
         ],
     )
     def test_a_reading_where_python_names_no_module_is_allowed(self, command: str) -> None:
         """Python runs nothing for a ``-m`` with no module, so that reading adds no
-        refusal; the line as written runs the script."""
+        refusal; the line as written runs the script. A profiler's ``-m`` naming none is
+        refused (1.3.10): the profiler writes its output all the same."""
         _allowed(command)
 
     def test_more_readings_than_the_budget_are_refused_quickly(self) -> None:
