@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
 
 # Every job reads the repository and nothing more (OpenSSF Scorecard: Token-Permissions).
 permissions:
