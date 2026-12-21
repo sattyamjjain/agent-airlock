@@ -145,7 +145,16 @@ def _litellm(engine: DecisionEngine, monkeypatch: pytest.MonkeyPatch) -> Any:
     return guardrail
 
 
-def _through_litellm(guardrail: Any, tool: str, schema: Any, arguments: Any, key: str) -> str:
+def _through_litellm(
+    guardrail: Any,
+    tool: str,
+    schema: Any,
+    arguments: Any,
+    key: str,
+    headers: dict[str, str] | None = None,
+) -> str:
+    """One call through the guardrail, as LiteLLM 1.112.2 hands it over: the key's hash,
+    and the request's headers (credentials taken out) under ``metadata``."""
     import asyncio
 
     data = {
@@ -153,6 +162,7 @@ def _through_litellm(guardrail: Any, tool: str, schema: Any, arguments: Any, key
         "mcp_arguments": arguments,
         "mcp_input_schema": schema,
         "user_api_key_hash": key,
+        "metadata": {"headers": headers or {}},
     }
     try:
         asyncio.run(guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool"))
@@ -171,17 +181,29 @@ class TestARefusalOfTheGatewaysOwn:
         [(READ, ["x"]), ({"type": "object", "properties": {}}, {"x": "v"})],
         ids=["litellm_check_failed", "litellm_all_arguments_stripped"],
     )
-    def test_litellms_halts_the_keys_run(
+    def test_litellms_halts_the_sessions_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schema: Any, arguments: Any
     ) -> None:
         engine = DecisionEngine(self.GUARDED, agent_id="litellm", state_dir=tmp_path / "s")
         guardrail = _litellm(engine, monkeypatch)
+        one = {"mcp-session-id": "S1"}
         assert "AIRLOCK_BLOCK" in _through_litellm(
-            guardrail, "transfer", schema, arguments, "k" * 40
+            guardrail, "transfer", schema, arguments, "k" * 40, one
         )
-        assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40)
-        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}").halted
-        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "j" * 40) == "allow"
+        assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40, one)
+        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}:S1").halted
+        other = {"mcp-session-id": "S2"}
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40, other) == "allow"
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40) == "allow"
+
+    def test_litellms_refusal_in_a_call_naming_no_session_halts_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = DecisionEngine(self.GUARDED, agent_id="litellm", state_dir=tmp_path / "s")
+        guardrail = _litellm(engine, monkeypatch)
+        assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "transfer", READ, ["x"], "k" * 40)
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40) == "allow"
+        assert len(engine._runs) == 0  # the key names no run the engine keeps
 
     @pytest.mark.parametrize(
         ("schema", "arguments", "halted"),
@@ -199,8 +221,10 @@ class TestARefusalOfTheGatewaysOwn:
         policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False))
         engine = DecisionEngine(policy, agent_id="litellm", state_dir=tmp_path / "s")
         guardrail = _litellm(engine, monkeypatch)
-        assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "send", schema, arguments, "k" * 40)
-        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}").halted is halted
+        session = {"x-litellm-session-id": "S1"}
+        refused = _through_litellm(guardrail, "send", schema, arguments, "k" * 40, session)
+        assert "AIRLOCK_BLOCK" in refused
+        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}:S1").halted is halted
 
     def test_the_hook_doors_failed_check_halts_the_session(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

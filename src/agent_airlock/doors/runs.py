@@ -39,6 +39,9 @@ The bounds, per engine (a ``without_deferral()`` sibling shares its engine's sto
   is kept until it has been unused for :data:`KEPT_SECONDS`. A model can make a run go
   quiet (one slow tool call), so the state that refuses outlasts any tool's run time a
   host allows; a day is far past every host's tool timeout.
+- A halted run is dropped :data:`KEPT_SECONDS` after it was halted, used since or not: a
+  halt's lifetime counts from when it was set, so calls that keep arriving in a halted
+  session do not keep it halted for ever.
 
 A run is dropped whole: what remains of a session afterwards starts a new run.
 
@@ -76,7 +79,8 @@ MAX_RUNS_PER_PRINCIPAL = 1024
 MAX_RUNS = 4096
 #: A run unused this long is dropped, unless it holds state that refuses calls.
 IDLE_SECONDS = 3600.0
-#: A run that holds state that refuses calls is dropped once unused this long.
+#: A run that holds state that refuses calls is dropped once unused this long, and a
+#: halted run this long after it was halted.
 KEPT_SECONDS = 86400.0
 #: The admitted tool calls a run keeps, as many as its call history: past it the oldest is
 #: forgotten here (the effect guard keeps its record, so its replay is still refused).
@@ -271,6 +275,7 @@ class RunStore:
             if len(self._order) >= self._max_runs:
                 self._drop(self._droppable_anywhere(principal, len(own)))
         run: AirlockContext[Any] = AirlockContext(agent_id=principal, session_id=session_id)
+        run._run_state.clock = self._clock  # a halt is timed as the store times its runs
         if self.guard_keys:
             run._door_session_key = guard_key(principal, session_id)
         entry = _Entry(run=run, used=now)
@@ -316,16 +321,18 @@ class RunStore:
         return key
 
     def _expired(self, entry: _Entry, now: float) -> bool:
+        halted_at = entry.run._run_state.halted_at
+        if halted_at is not None and now - halted_at >= self._kept:
+            return True  # a halt lasts from when it was set, however the run is used
         idle = now - entry.used
         if idle < self._idle:
             return False
         return idle >= self._kept or not holds_refusals(entry.run)
 
     def _sweep(self, now: float) -> None:
+        # Every run, not only the idle ones: a halted run in use expires too.
         self._swept = now
         for key, entry in list(self._order.items()):
-            if now - entry.used < self._idle:
-                break  # the rest were used later
             if self._expired(entry, now):
                 self._drop(key)
 

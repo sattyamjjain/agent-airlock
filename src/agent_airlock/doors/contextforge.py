@@ -30,8 +30,10 @@ arguments are a ``modified_payload`` (``args`` replaced whole); a refusal is
 ``isError`` result. The policy sees the gateway's tool name (``payload.name``, which
 ContextForge may prefix); write rules for those names. An escalation is refused (no person can be asked), and so is anything
 Airlock cannot read or check. The identity is ``--agent-id`` (default ``contextforge``);
-ContextForge's authenticated user goes into the call's metadata and names the run, so per-run
-limits count per user.
+ContextForge's authenticated user goes into the call's metadata and names the session, so
+per-run limits count per user. The external plugin's context carries no session or
+conversation id of the client's, and a user is shared by every run made as that user: each
+call is decided in a run of its own, and a refusal is recorded and halts nothing.
 
 Checked against cpex 0.1.4 (``cpex/framework/external/mcp/client.py``,
 ``framework/models.py``) and ContextForge 1.1.2 at ``1c082902``.
@@ -136,7 +138,8 @@ def _decide(engine: DecisionEngine, payload: Any, context: Any) -> tuple[str, Ve
             "tool": {"name": name, "input_schema": dict(schema)},
             "arguments": dict(arguments),
             "context": request_context,
-        }
+        },
+        session_names_identity=True,
     )
     return name, verdict
 

@@ -55,9 +55,16 @@ def guardrail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AirlockGuardra
 
 
 async def _call(
-    name: str, arguments: dict[str, Any], schema: dict[str, Any] = SCHEMA
+    name: str,
+    arguments: dict[str, Any],
+    schema: dict[str, Any] = SCHEMA,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """One MCP tool call through LiteLLM's pre-call path; the arguments it would send."""
+    """One MCP tool call through LiteLLM's pre-call path; the arguments it would send.
+    ``headers`` are the client's request headers, passed on as LiteLLM's MCP server passes
+    them (``logging_safe_mcp_headers``)."""
+    from litellm.proxy.mcp_server.utils import logging_safe_mcp_headers
+
     proxy = ProxyLogging(user_api_key_cache=DualCache())
     auth = UserAPIKeyAuth(user_id="u-1", team_id="t-1", api_key="hashed-key")
     kwargs = {
@@ -65,6 +72,7 @@ async def _call(
         "user_api_key_auth": auth, "user_api_key_user_id": "u-1",
         "user_api_key_team_id": "t-1", "user_api_key_hash": "hashed-key",
         "tool_description": "Look up a city.", "tool_input_schema": schema,
+        "headers": logging_safe_mcp_headers(headers or {}),
     }  # fmt: skip
     request = proxy.create_mcp_request_object_from_kwargs(kwargs)
     data = proxy.convert_mcp_to_llm_format(request, kwargs)
@@ -104,6 +112,16 @@ class TestAirlockGuardrail:
             await _call("wipe", {"city": "x"})
         (record,) = [r for r in iter_audit_records(tmp_path / "audit.jsonl") if r["blocked"]]
         assert record["agent_id"] == "litellm" and record["tool_name"] == "wipe"
+
+    async def test_the_session_the_client_names_is_the_run(
+        self, guardrail: AirlockGuardrail
+    ) -> None:
+        runs = guardrail.airlock_engine._runs
+        await _call("lookup", {"city": "Pune"})
+        assert len(runs) == 0  # the key alone names an identity, not a run
+        headers = {"Mcp-Session-Id": "S1", "Authorization": "Bearer sk-not-a-real-key"}
+        await _call("lookup", {"city": "Pune"}, headers=headers)
+        assert list(runs._order) == [("litellm", "litellm-key:hashed-key:S1")]
 
     async def test_a_tool_name_over_256_characters_is_refused(
         self, guardrail: AirlockGuardrail

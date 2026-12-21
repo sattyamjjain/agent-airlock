@@ -916,6 +916,7 @@ class DecisionEngine:
         principal: str | None = None,
         ambient: AirlockContext[Any] | None = None,
         tags: Mapping[str, Any] | None = None,
+        session_names_identity: bool = False,
     ) -> Verdict:
         """Decide one call.
 
@@ -934,12 +935,19 @@ class DecisionEngine:
                 ``@lease_scoped``, ``@reversibility`` and argument roles apply (the
                 policy's ``data_flow_policy`` and ``capability_policy`` only in an engine
                 built with ``tags_unseen=False``).
+            session_names_identity: For a gateway whose request names no session of its
+                own: the request's ``session_id`` names an identity (a LiteLLM virtual key,
+                a ContextForge user), which many runs share, not a run. The call is decided
+                in a run of its own, as 1.3.9 decided every door call: nothing it does halts
+                or carries to another call. The session still keys the session-scoped
+                guards (``runs.guard_key``) and the effect guard's records.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
         """
         if not isinstance(request, CheckRequest):
             request = CheckRequest.model_validate(request)
+        own_run = session_names_identity  # with no session, no run at all
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
         # The one context the call is decided in: the resolver is asked in it, once (the
@@ -965,7 +973,7 @@ class DecisionEngine:
         if problem is not None:
             refused = self._unreadable(problem, request_id, input_digest)
             logger.warning("door_reading_refused", tool=request.tool.name, problem=problem[1])
-            return self._refused_outside(request, refused, call, ambient, answer)
+            return self._refused_outside(request, refused, call, ambient, answer, own_run=own_run)
         try:
             contract, wrapped = self._tool(request.tool.name, request.tool.input_schema, tags)
         except Exception as exc:  # noqa: BLE001 - a schema that does not build is refused
@@ -987,7 +995,7 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
-            return self._refused_outside(request, refused, call, ambient, answer)
+            return self._refused_outside(request, refused, call, ambient, answer, own_run=own_run)
         try:
             contract.check_extras(request.arguments)
         except ValidationError as exc:
@@ -995,7 +1003,7 @@ class DecisionEngine:
             refusal = handle_validation_error(exc, contract.name)
             logger.warning("door_arguments_refused", tool=request.tool.name)
             refused = self._denied([refusal], request_id, input_digest, None)
-            return self._refused_outside(request, refused, call, ambient, answer)
+            return self._refused_outside(request, refused, call, ambient, answer, own_run=own_run)
         limits = contract.limit_violations(request.arguments)
         if limits:
             # The schema's own x-airlock limits, before any gate spends a token.
@@ -1014,10 +1022,10 @@ class DecisionEngine:
                 input_digest=input_digest,
             )
             logger.warning("door_limits_refused", tool=request.tool.name, count=len(limits))
-            return self._refused_outside(request, refused, call, ambient, answer)
+            return self._refused_outside(request, refused, call, ambient, answer, own_run=own_run)
         joined = False
         try:
-            self._join_run(call, request, ambient)
+            self._join_run(call, request, ambient, own_run)
             joined = True
             return self._run(request, contract, wrapped, request_id, input_digest, call, answer)
         except RunsFull as exc:
@@ -1026,7 +1034,9 @@ class DecisionEngine:
             return refused
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
             refused = self._check_failed(request, exc, request_id, input_digest)
-            return self._refused_outside(request, refused, call, ambient, answer, joined=joined)
+            return self._refused_outside(
+                request, refused, call, ambient, answer, joined=joined, own_run=own_run
+            )
 
     def _refused_outside(
         self,
@@ -1037,6 +1047,7 @@ class DecisionEngine:
         answer: _Answer,
         *,
         joined: bool = False,
+        own_run: bool = False,
     ) -> Verdict:
         """Audit a refusal ``check()`` made outside the proxy, and halt the call's run when
         the policy's ``RunGuard`` says so (``core.refusal_halt_reason``), as ``@Airlock``
@@ -1047,7 +1058,7 @@ class DecisionEngine:
             halt = refusal_halt_reason(answer.policy, request.tool.name, refused.block_reason)
             if halt is not None:
                 if not joined:
-                    self._join_run(call, request, ambient)
+                    self._join_run(call, request, ambient, own_run)
                 call._run_state.halt(halt)
                 logger.warning("run_halted", function=request.tool.name, halt_reason=halt)
         except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
@@ -1208,7 +1219,11 @@ class DecisionEngine:
         return call
 
     def _join_run(
-        self, call: AirlockContext[Any], request: CheckRequest, ambient: AirlockContext[Any] | None
+        self,
+        call: AirlockContext[Any],
+        request: CheckRequest,
+        ambient: AirlockContext[Any] | None,
+        own_run: bool = False,
     ) -> None:
         """Join ``call`` to its run: the in-process ``ambient`` context when it is the call's
         run (``core.ambient_run``); else, as with no context around the call, the run the
@@ -1219,7 +1234,9 @@ class DecisionEngine:
         spend another's amplification budget nor trip another's contradiction gate. An
         ``ambient`` context that is not the call's run (it names another agent, or belongs
         to no run) still lends its delegation ceiling, as ``delegation.ceiling_chain`` reads
-        the context set around an ``@Airlock`` call."""
+        the context set around an ``@Airlock`` call. With ``own_run`` (the session names an
+        identity, ``check(session_names_identity=True)``), the call stays in a run of its
+        own, the context it is decided in, keyed by the principal and that session."""
         if ambient is not None:
             run = ambient_run(call, ambient)
             if run is not None:
@@ -1230,6 +1247,9 @@ class DecisionEngine:
             call._not_a_run = True  # as a call with no context around it
             if self._runs.guard_keys:
                 call._door_session_key = guard_key(call.agent_id, None)
+        elif own_run:
+            if self._runs.guard_keys:
+                call._door_session_key = guard_key(call.agent_id, session)
         else:
             join_run(call, self._runs.run(call.agent_id, session))
         if ambient is not None:

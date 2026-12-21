@@ -1,0 +1,249 @@
+"""A gateway call whose session names an identity, and how long a halt lasts.
+
+LiteLLM's guardrail names a call's session after its virtual key when the request names no
+session of its own, and ContextForge's plugin after the user: an identity that every run
+made with it shares. Such a call is decided in a run of its own, as 1.3.9 decided every
+door call: nothing it does halts or carries to another call. A request that names its own
+session (LiteLLM's ``x-litellm-session-id`` or MCP's ``mcp-session-id``) belongs to that
+session's run under its key. A halted run in a door's store is dropped a day after the halt
+was set, however often it is used since.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_airlock import SecurityPolicy
+from agent_airlock.doors import runs
+from agent_airlock.doors.engine import DecisionEngine
+from agent_airlock.doors.runs import RunStore
+from agent_airlock.run_guard import RunGuard
+
+from .test_door_refusals_halt_the_run import _litellm, _through_litellm
+
+READ = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
+GUARDED = SecurityPolicy(
+    allowed_tools=["*"],
+    denied_tools=["delete_repo"],
+    run_guard=RunGuard(irreversible_tools=["delete_repo"]),
+)
+KEY = "9f2c" + "0" * 36
+
+
+def _check(engine: DecisionEngine, tool: str, session: str | None, **kwargs: Any) -> str:
+    context: dict[str, Any] = {} if session is None else {"session_id": session}
+    verdict = engine.check(
+        {
+            "schema": "airlock.check/v1",
+            "tool": {"name": tool, "input_schema": READ},
+            "arguments": {"x": "v"},
+            "context": context,
+        },
+        **kwargs,
+    )
+    return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+
+class TestASessionNamingAnIdentity:
+    def test_is_decided_in_a_run_of_its_own(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(GUARDED, state_dir=tmp_path / "s")
+        refused = _check(engine, "delete_repo", "litellm-key:k", session_names_identity=True)
+        assert refused != "allow"  # refused, and an irreversible tool's refusal halts its run
+        assert _check(engine, "read", "litellm-key:k", session_names_identity=True) == "allow"
+        assert len(engine._runs) == 0
+
+    def test_a_session_naming_a_run_is_halted_as_before(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(GUARDED, state_dir=tmp_path / "s")
+        assert _check(engine, "delete_repo", "s1") != "allow"
+        assert _check(engine, "read", "s1") == "run_halted"
+
+    def test_still_keys_the_effect_guards_records(self, tmp_path: Path) -> None:
+        from agent_airlock.effect_guard import EffectGuard
+
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard()),
+            state_dir=tmp_path / "s",
+        )
+
+        def send(session: str) -> str:
+            verdict = engine.check(
+                {
+                    "schema": "airlock.check/v1",
+                    "tool": {"name": "send", "input_schema": READ},
+                    "arguments": {"x": "v"},
+                    "context": {"session_id": session, "tool_call_id": "tu-1"},
+                },
+                session_names_identity=True,
+            )
+            return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+        assert send("litellm-key:a") == "allow"
+        assert send("litellm-key:a") == "effect_replayed"
+        assert send("litellm-key:b") == "allow"  # another key's id is its own
+
+    def test_keys_the_session_scoped_guards_per_principal(self, tmp_path: Path) -> None:
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        guard = SequenceGuard(
+            mode="declared",
+            dag={"__entry__": ["read"], "read": ["send"]},
+            session_key_kind="session_id",
+        )
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], sequence_guard=guard), state_dir=tmp_path / "s"
+        )
+
+        def call(tool: str, principal: str) -> str:
+            return _check(engine, tool, "user:x", principal=principal, session_names_identity=True)
+
+        assert call("read", "alice") == "allow"
+        assert call("send", "bob") != "allow"  # bob's trace has no read
+        assert call("send", "alice") == "allow"  # the trace carries across alice's calls
+
+    def test_a_refusal_before_the_gates_halts_no_run(self, tmp_path: Path) -> None:
+        guard = RunGuard(detect_loops=False, irreversible_tools=["wipe"])
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], run_guard=guard), state_dir=tmp_path / "s"
+        )
+        unreadable = engine.check(
+            {
+                "schema": "airlock.check/v1",
+                "tool": {"name": "wipe", "input_schema": READ},
+                "arguments": {"x": "v", "X": "w"},  # two keys equal under casefold
+                "context": {"session_id": "user:x"},
+            },
+            session_names_identity=True,
+        )
+        assert unreadable.decision == "deny"  # an irreversible tool's refusal halts its run
+        assert _check(engine, "wipe", "user:x", session_names_identity=True) == "allow"
+        assert len(engine._runs) == 0
+
+    def test_a_request_naming_no_session_is_still_runless(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(GUARDED, state_dir=tmp_path / "s")
+        refused = _check(engine, "read", None, session_names_identity=True)
+        assert refused == "policy_violation"  # a run guard and no run: as before
+
+
+class TestLiteLLMsSession:
+    def test_a_key_with_no_session_is_never_halted_by_the_engine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = DecisionEngine(GUARDED, agent_id="litellm", state_dir=tmp_path / "s")
+        guardrail = _litellm(engine, monkeypatch)
+        assert "AIRLOCK_BLOCK" in _through_litellm(guardrail, "delete_repo", READ, {"x": "v"}, KEY)
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY) == "allow"
+        assert len(engine._runs) == 0
+
+    @pytest.mark.parametrize("header", ["x-litellm-session-id", "mcp-session-id", "MCP-Session-Id"])
+    def test_a_session_the_request_names_is_halted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str
+    ) -> None:
+        engine = DecisionEngine(GUARDED, agent_id="litellm", state_dir=tmp_path / "s")
+        guardrail = _litellm(engine, monkeypatch)
+        one = {header: "conv-1"}
+        assert "AIRLOCK_BLOCK" in _through_litellm(
+            guardrail, "delete_repo", READ, {"x": "v"}, KEY, one
+        )
+        assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, one)
+        other = {header: "conv-2"}
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY, other) == "allow"
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, KEY) == "allow"
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "e" * 40, one) == "allow"
+
+    def test_litellms_own_session_header_comes_first(self) -> None:
+        from agent_airlock.integrations.litellm_guardrail import _key_session
+
+        headers = {"mcp-session-id": "mcp", "x-litellm-session-id": "own"}
+        data = {"user_api_key_hash": KEY, "metadata": {"headers": headers}}
+        assert _key_session(data) == (f"litellm-key:{KEY[:32]}:own", True)
+        assert _key_session({"user_api_key_hash": KEY}) == (f"litellm-key:{KEY[:32]}", False)
+        assert _key_session({"metadata": {"headers": headers}}) == (None, False)
+        blank = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": " "}}}
+        assert _key_session(blank) == (f"litellm-key:{KEY[:32]}", False)
+
+    def test_a_long_session_is_named_by_its_digest(self) -> None:
+        from agent_airlock.integrations.litellm_guardrail import _key_session
+
+        def named(value: str) -> str | None:
+            data = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": value}}}
+            return _key_session(data)[0]
+
+        long_one, long_two = "a" * 300, "a" * 299 + "b"
+        assert named(long_one) != named(long_two)
+        assert all(len(named(value) or "") <= 256 for value in (long_one, "\U0001f600" * 200))
+
+
+class TestContextForgesUser:
+    SCHEMA = {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}
+
+    def _invoke(self, engine: DecisionEngine, tool: str) -> dict[str, Any]:
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        record = {"name": tool, "original_name": tool, "input_schema": self.SCHEMA}
+        context = {
+            "state": {},
+            "global_context": {"request_id": "r", "user": "alice", "metadata": {"tool": record}},
+        }
+        payload = {"name": tool, "args": {"path": "/srv/a"}}
+        return invoke_hook(engine, "tool_pre_invoke", "AirlockPolicy", payload, context)
+
+    def test_a_users_calls_are_never_halted_by_the_engine(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(GUARDED, state_dir=tmp_path / "s")
+        refused = self._invoke(engine, "delete_repo")["result"]
+        assert refused["continue_processing"] is False
+        assert self._invoke(engine, "read")["result"] == {"continue_processing": True}
+        assert len(engine._runs) == 0
+
+
+class TestAHaltsLifetime:
+    def test_counts_from_when_it_was_set(self) -> None:
+        now = [0.0]
+        store = RunStore(clock=lambda: now[0])
+        store.run("p", "s").halt("stop")
+        for hour in range(1, 24):
+            now[0] = hour * 3600.0
+            assert store.run("p", "s").halted  # used every hour, still halted
+        now[0] = runs.KEPT_SECONDS
+        assert not store.run("p", "s").halted  # a day after the halt: a new run
+
+    def test_an_unhalted_run_in_use_is_kept(self) -> None:
+        now = [0.0]
+        store = RunStore(clock=lambda: now[0])
+        first = store.run("p", "s")
+        for half_hour in range(1, 60):
+            now[0] = half_hour * 1800.0
+            assert store.run("p", "s") is first
+
+    def test_a_sweep_drops_a_halted_run_past_its_day(self) -> None:
+        now = [0.0]
+        store = RunStore(clock=lambda: now[0])
+        store.run("p", "s").halt("stop")
+        now[0] = runs.KEPT_SECONDS - 1
+        store.run("p", "s")  # used a second before the day is out
+        now[0] = runs.KEPT_SECONDS + 60
+        store.run("p", "other")  # a sweep runs
+        assert len(store) == 1
+
+    def test_a_principal_whose_runs_were_all_halted_a_day_ago_gets_a_new_one(self) -> None:
+        now = [0.0]
+        store = RunStore(clock=lambda: now[0], max_per_principal=2)
+        for session in ("a", "b"):
+            store.run("p", session).halt("stop")
+        now[0] = runs.KEPT_SECONDS - 30
+        for session in ("a", "b"):
+            store.run("p", session)  # in use, so not idle
+        now[0] = runs.KEPT_SECONDS + 1
+        assert not store.run("p", "c").halted  # not refused as RunsFull
+
+    def test_a_halt_is_timed_by_the_stores_clock(self) -> None:
+        now = [5.0]
+        store = RunStore(clock=lambda: now[0])
+        run = store.run("p", "s")
+        now[0] = 7.0
+        run.halt("stop")
+        now[0] = 9.0
+        run.halt("again")
+        assert run._run_state.halted_at == 7.0

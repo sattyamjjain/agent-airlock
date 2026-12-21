@@ -23,8 +23,9 @@ calls, so both are visible.
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from .self_heal import BlockReason
@@ -117,8 +118,11 @@ class RunState:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._halted: str | None = None
+        self._halted_at: float | None = None
         self._history: deque[tuple[str, str]] = deque(maxlen=1000)
         self._trips = 0
+        # The clock a halt is timed by: a door's run store sets its own, which it reads.
+        self.clock: Callable[[], float] = time.monotonic
 
     @property
     def halted(self) -> bool:
@@ -131,11 +135,18 @@ class RunState:
         with self._lock:
             return self._halted
 
+    @property
+    def halted_at(self) -> float | None:
+        """When the run was halted, by :attr:`clock`, or None."""
+        with self._lock:
+            return self._halted_at
+
     def halt(self, reason: str) -> None:
-        """Halt the run. A run already halted keeps its first reason."""
+        """Halt the run. A run already halted keeps its first reason and time."""
         with self._lock:
             if self._halted is None:
                 self._halted = reason
+                self._halted_at = self.clock()
 
     def record(self, key: tuple[str, str], guard: RunGuard) -> tuple[int, int] | None:
         """Add a call to the history; on a loop, return ``(its period, this run's trips)``."""
