@@ -1120,3 +1120,55 @@ class TestAPathStepThreeCannotReadIsRefused:
         assert len(records) == len(calls) and all(record["blocked"] for record in records)
         layers = [d["layer"] for d in (r.details or {} for r in log.records())]
         assert layers == ["3:filesystem_paths"] * len(calls)
+
+
+class TestAGuardReadsARelativePathArgumentUnderTheBase:
+    """(1.3.10) A guard that compares a path argument with roots reads a relative one where
+    the host opens it, as 1.3.9's hook doors handed it over made absolute; with no directory
+    named, or in process, it refuses one as before."""
+
+    def _gitpilot(self, tmp_path: Path, work: Path, repo_path: str, cwd: str | None) -> int:
+        from agent_airlock.policy_presets import gitpilot_mcp_cve_2026_6980_defaults
+
+        (work / "repos" / "clean").mkdir(parents=True, exist_ok=True)
+        bundle = gitpilot_mcp_cve_2026_6980_defaults(safe_repo_roots=(work,))
+        engine = _engine(tmp_path, work, guards=bundle.to_guards())
+        payload = {"Params": {"name": "run_git_command", "arguments": {"repo_path": repo_path}}}
+        answer = decide_hook(engine, HOSTS["docker-mcp"], payload, cwd=cwd)
+        return 0 if answer.exit_code == 0 and not answer.stdout else 2
+
+    def test_the_gitpilot_preset(self, tmp_path: Path, work: Path) -> None:
+        assert self._gitpilot(tmp_path, work, "repos/clean", str(work)) == 0
+        assert self._gitpilot(tmp_path, work, str(work / "repos" / "clean"), str(work)) == 0
+        assert self._gitpilot(tmp_path, work, "../elsewhere", str(work)) == 2
+        assert self._gitpilot(tmp_path, work, "repos/clean", None) == 2
+
+    def test_the_gitpilot_preset_in_process(self, work: Path, monkeypatch: Any) -> None:
+        from agent_airlock.policy_presets import (
+            GitPilotRepoPathInjection,
+            gitpilot_mcp_cve_2026_6980_defaults,
+        )
+
+        monkeypatch.chdir(work)
+        check = gitpilot_mcp_cve_2026_6980_defaults(safe_repo_roots=(work,))["check"]
+        with pytest.raises(GitPilotRepoPathInjection, match="must be absolute"):
+            check("run_git_command", {"repo_path": "repos/clean"})
+
+    def test_the_stdio_command_injection_guard(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.mcp_spec.stdio_command_injection_guard import (
+            StdioCommandInjectionGuard,
+        )
+
+        guard = StdioCommandInjectionGuard(cwd_allowlist=(str(work),))
+        inside = {"command": "node", "args": ["srv/index.js"]}
+        climbing = {"command": "node", "args": ["../elsewhere/index.js"]}
+        with reading_under(str(work)):
+            assert guard.evaluate(inside).allowed
+            assert not guard.evaluate(climbing).allowed
+        for scope in (reading_under(""), contextlib.nullcontext()):
+            with scope:
+                assert not guard.evaluate(inside).allowed  # as before: no directory named
+        engine = _engine(tmp_path, work, guards=(GuardBinding(guard),))
+        assert _exit(engine, _mcp(inside, work)) == 0
+        assert _exit(engine, _mcp(climbing, work, "mcp__srv__u")) == 2

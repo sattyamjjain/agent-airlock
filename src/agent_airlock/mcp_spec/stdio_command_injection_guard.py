@@ -127,6 +127,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .._base_dir import current_base
 from .._log import structlog
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.stdio_command_injection_guard")
@@ -519,7 +520,10 @@ class StdioCommandInjectionGuard:
         A value is "path-shaped" when it contains ``/`` or ``\\``. We
         normalise via ``os.path.abspath`` against a synthetic CWD so
         ``../`` segments are resolved deterministically regardless of
-        the caller's actual CWD.
+        the caller's actual CWD. In a door's call (1.3.10) a relative one is
+        read where the host opens it, under the call's base directory
+        (``_base_dir``), as 1.3.9's hook doors handed it over made absolute;
+        with no directory named it meets the synthetic CWD, as before.
         """
         if "/" not in value and "\\" not in value:
             return False
@@ -531,8 +535,11 @@ class StdioCommandInjectionGuard:
         # ``..`` segments. The literal string below is therefore not a
         # "tmp directory usage" in the Bandit B108 sense.
         _SYNTHETIC_BASE_FOR_NORMPATH = "/airlock-synthetic-base-for-normpath"  # nosec B108
+        base = current_base()
         if os.path.isabs(value):
             normalised = os.path.normpath(value)
+        elif base is not None and base.path:
+            normalised = os.path.normpath(os.path.join(base.path, value))
         else:
             normalised = os.path.normpath(os.path.join(_SYNTHETIC_BASE_FOR_NORMPATH, value))
         return not any(
