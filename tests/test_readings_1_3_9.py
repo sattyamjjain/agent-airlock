@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from agent_airlock import AirlockConfig, SecurityPolicy, filesystem
@@ -868,15 +868,16 @@ def _relative_1_3_8(value: Any) -> bool:
     return False
 
 
-def _checked_1_3_8(
-    call: HookCall, schema: Mapping[str, Any]
-) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """1.3.8's ``_checked_arguments`` with a filesystem policy, as it shipped."""
+def _refused_1_3_8(call: HookCall, schema: Mapping[str, Any]) -> bool:
+    """Whether 1.3.8's ``_checked_arguments``, with a filesystem policy, refused the call
+    before the engine: a top-level argument holding a relative path, and no absolute
+    ``cwd``. (Only the refusal is modelled: 1.3.8 also anchored the arguments it admitted,
+    which 1.3.10 no longer does.)"""
     arguments = {**call.arguments, **call.derived}
-    usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
+    if bool(call.cwd) and os.path.isabs(call.cwd or ""):
+        return False
     properties = schema.get("properties") or {}
-    originals: dict[str, Any] = {}
-    for key, value in list(arguments.items()):
+    for key, value in arguments.items():
         sub = properties.get(key)
         role = sub.get("x-airlock-role") if isinstance(sub, Mapping) else None
         if key in call.derived:
@@ -889,23 +890,9 @@ def _checked_1_3_8(
             anchors = any(_relative_1_3_8(i) and _looks_like_path(key, i) for i in value)
         else:
             anchors = _relative_1_3_8(value) and _looks_like_path(key, value)
-        if not anchors:
-            continue
-        if not usable:
-            return None
-        originals[key] = value
-        cwd = call.cwd or ""
-        arguments[key] = (
-            [
-                os.path.join(cwd, item)
-                if _relative_1_3_8(item) and (role == "path" or _looks_like_path(key, item))
-                else item
-                for item in value
-            ]
-            if isinstance(value, list)
-            else os.path.join(cwd, value)
-        )
-    return arguments, originals
+        if anchors:
+            return True
+    return False
 
 
 _TEXTS = st.sampled_from(
@@ -935,15 +922,18 @@ class TestTheEngineGetsTheArgumentsAsSent:
         st.dictionaries(_KEYS, _ROLES, max_size=4),
         st.sampled_from(["/c", None, "rel"]),
     )
+    # a list inside a path argument's list, which the model of 1.3.8 once tried to join
+    @example({"path": [["a/b.txt"]]}, {"path": "path"}, "/c")
+    @example({"req": [["a/b.txt"]]}, {"req": "path"}, "/c")
+    @example({"path": [["a/b.txt"]]}, {"path": "path"}, None)
     def test_the_arguments_are_the_hosts(
         self, arguments: dict[str, Any], roles: dict[str, Any], cwd: str | None
     ) -> None:
         call = HookCall(tool="t", arguments=arguments, cwd=cwd)
         schema = {"properties": {k: {"x-airlock-role": r} for k, r in roles.items() if r}}
-        before = _checked_1_3_8(call, schema)
         now = _checked_arguments(call, schema, anchor=True)
         # 1.3.8 refused it before the engine, and so does 1.3.10; nothing else is
-        assert isinstance(now, str) == (before is None)
+        assert isinstance(now, str) == _refused_1_3_8(call, schema)
         if not isinstance(now, str):
             assert now[0] == arguments
 
