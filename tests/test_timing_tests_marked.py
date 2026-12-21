@@ -10,7 +10,9 @@ this test finds every such test and fails until it is marked.
 
 The finder reads source, never runs it: a test function (or a helper in the same module or
 class that it calls) calls a clock (``time.perf_counter`` and its kin, ``time.time``,
-``timeit``) and the test asserts a ``<`` / ``<=`` comparison.
+``timeit``) and the test asserts a ``<`` / ``<=`` comparison, or calls a helper that reads a
+clock and asserts one itself (the shell suite's ``_assert_linear``, whose ratio check failed
+under parallel workers on main on 2026-12-20).
 """
 
 from __future__ import annotations
@@ -97,6 +99,11 @@ def unmarked_timing_tests(root: Path = TESTS) -> list[str]:
         helpers = {
             node.name for node in tree.body if isinstance(node, _Function) and _reads_a_clock(node)
         }
+        asserting = {
+            node.name
+            for node in tree.body
+            if isinstance(node, _Function) and _reads_a_clock(node) and _asserts_less_than(node)
+        }
         scopes: list[tuple[str, list[ast.stmt], bool]] = [("", tree.body, False)]
         scopes += [
             (f"{node.name}::", node.body, _marked_timing(node.decorator_list))
@@ -111,13 +118,22 @@ def unmarked_timing_tests(root: Path = TESTS) -> list[str]:
                 and not node.name.startswith("test")
                 and _reads_a_clock(node)
             }
+            local_asserting = asserting | {
+                node.name
+                for node in body
+                if isinstance(node, _Function)
+                and not node.name.startswith("test")
+                and _reads_a_clock(node)
+                and _asserts_less_than(node)
+            }
             for node in body:
                 if not isinstance(node, _Function) or not node.name.startswith("test"):
                     continue
                 if class_marked or _marked_timing(node.decorator_list):
                     continue
                 times = _reads_a_clock(node) or _calls_one_of(node, local)
-                if times and _asserts_less_than(node):
+                bounded = _asserts_less_than(node) or _calls_one_of(node, local_asserting)
+                if times and bounded:
                     found.append(f"{path.relative_to(root.parent)}::{prefix}{node.name}")
     return found
 
@@ -146,6 +162,30 @@ class TestTimingTestsAreMarked:
         assert [entry.split("::", 1)[1] for entry in found] == [
             "TestA::test_direct",
             "TestA::test_through_a_helper",
+        ]
+
+    def test_the_finder_finds_a_bound_inside_the_helper(self, tmp_path: Path) -> None:
+        # The shell suite's linearity tests call `_assert_linear(...)`, which times the
+        # policy and asserts the ratio itself: the test body has no `<` of its own.
+        (tmp_path / "test_fake.py").write_text(
+            "import time\n\n"
+            "def _assert_fast(fn):\n"
+            "    start = time.perf_counter()\n    fn()\n"
+            "    assert time.perf_counter() - start < 1\n\n"
+            "def _timed():\n    return time.perf_counter()\n\n"
+            "class TestA:\n"
+            "    def _assert_quick(self, fn):\n"
+            "        start = time.perf_counter()\n        fn()\n"
+            "        assert time.perf_counter() - start <= 1\n"
+            "    def test_module_helper(self):\n        _assert_fast(print)\n"
+            "    def test_class_helper(self):\n        self._assert_quick(print)\n"
+            "    def test_clock_without_a_bound(self):\n        assert _timed() > 0\n",
+            encoding="utf-8",
+        )
+        found = unmarked_timing_tests(tmp_path)
+        assert [entry.split("::", 1)[1] for entry in found] == [
+            "TestA::test_module_helper",
+            "TestA::test_class_helper",
         ]
 
     def test_a_mark_on_the_test_or_its_class_counts(self, tmp_path: Path) -> None:

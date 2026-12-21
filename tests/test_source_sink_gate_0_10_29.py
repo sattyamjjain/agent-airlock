@@ -274,6 +274,7 @@ class TestParallelBatch:
         send = _async_sender(serialize_batch=True)
         assert asyncio.run(_batch(send(to="a"), send(to="b"))) == ["sent", "sent"]
 
+    @pytest.mark.timing
     def test_a_source_still_running_when_the_wait_ends_counts(self) -> None:
         release = threading.Event()
 
@@ -293,6 +294,7 @@ class TestParallelBatch:
         assert _refusal(result) == "sink_after_untrusted_source"
         assert "a source still running" in result["error"]
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("serialize", [False, True])
     def test_threads_with_and_without_serialize(self, serialize: bool) -> None:
         release = threading.Event()
