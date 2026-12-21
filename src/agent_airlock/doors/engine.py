@@ -109,9 +109,9 @@ _CAPTURED: ContextVar[list[dict[str, Any]] | None] = ContextVar(
     "airlock_door_captured", default=None
 )
 _ASKED: ContextVar[list[OversightRequest] | None] = ContextVar("airlock_door_asked", default=None)
-_POLICY_USED: ContextVar[list[SecurityPolicy] | None] = ContextVar(
-    "airlock_door_policy", default=None
-)
+#: The digest of each policy the proxy's ``@Airlock`` was handed for a call, as it stood
+#: when it was handed over (:meth:`DecisionEngine._resolve`): the first is the verdict's.
+_POLICY_USED: ContextVar[list[str] | None] = ContextVar("airlock_door_policy", default=None)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -533,7 +533,8 @@ class DecisionEngine:
         self._tools: OrderedDict[tuple[Any, ...], tuple[ToolContract, Callable[..., Any]]] = (
             OrderedDict()
         )
-        self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy]] = {}
+        # A source policy's deferral copy, and the source's digest when it was copied.
+        self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy, str]] = {}
         self._runs = _runs if _runs is not None else RunStore(guard_keys=door_session_guards)
         if refuse_at_start and held is not None:
             # A subclass the door cannot copy to defer to the host is refused now, by name
@@ -726,11 +727,17 @@ class DecisionEngine:
         if found:
             raise DoorPolicyError(found)
         used = _POLICY_USED.get()
-        if used is not None:
-            used.append(source)
-        return self._with_deferral(source)
+        if used is None or used:
+            return self._with_deferral(source)
+        policy, digest = self._deferred(source)
+        used.append(digest)
+        return policy
 
     def _with_deferral(self, source: SecurityPolicy) -> SecurityPolicy:
+        """The policy a call through the proxy is handed (:meth:`_deferred`)."""
+        return self._deferred(source)[0]
+
+    def _deferred(self, source: SecurityPolicy) -> tuple[SecurityPolicy, str]:
         """``source``, or, when it names no approver of its own, a copy whose approver
         defers to the host. One copy per source policy (:func:`_rebuilt`: ``source``'s own
         class, its freeze, a change since ``freeze()`` still refused), sharing the source's
@@ -740,21 +747,27 @@ class DecisionEngine:
         since ``freeze()`` made after the copy was built is refused in a copy built anew
         (``frozen_policy_digest``), not decided by the copy built before it.
 
+        Returns:
+            The policy and the digest of the policy it stands for: the source's, as it was
+            when its copy was built (a copy goes on deciding as built), else as it is now.
+            A verdict names that digest: the policy that decided the call.
+
         Raises:
             DoorPolicyError: ``source`` is a subclass whose constructor does not take
                 ``SecurityPolicy``'s fields: refused when the engine is built, and as a
                 failed resolver for a policy a resolver returns.
         """
         if source.approver is not None or not self._defer_to_host:
-            return source
+            return source, source._compute_policy_digest()
         entry = self._derived.get(id(source))
         if entry is not None and entry[0]() is source and _as_frozen(source, entry[1]):
-            return entry[1]
+            return entry[1], entry[2]
         with self._lock:
+            digest = source._compute_policy_digest()
             derived = _rebuilt(source, approver=_DeferToHost())
             self._derived = {k: v for k, v in self._derived.items() if v[0]() is not None}
-            self._derived[id(source)] = (weakref.ref(source), derived)
-            return derived
+            self._derived[id(source)] = (weakref.ref(source), derived, digest)
+            return derived, digest
 
     # -- tools --------------------------------------------------------------------------
 
@@ -1237,7 +1250,7 @@ class DecisionEngine:
         captured: list[dict[str, Any]] = []
         asked: list[OversightRequest] = []
         refusals: list[AirlockResponse] = []
-        used: list[SecurityPolicy] = []
+        used: list[str] = []
         call_id = call.metadata.get("tool_call_id")
         call_id = call_id if isinstance(call_id, str) and call_id else None
         session = request.context.session_id
@@ -1298,7 +1311,7 @@ class DecisionEngine:
         """The verdict on what the proxy saw: a refusal, nothing admitted, the arguments
         its schema's const / enum does not list, an ask, or an allow."""
         captured, asked, refusals, used = seen
-        policy_digest = used[0]._compute_policy_digest() if used else None
+        policy_digest = used[0] if used else None
         if refusals or not captured:
             return self._denied(refusals, request_id, input_digest, policy_digest)
         received = contract.to_wire(captured[0]["arguments"])

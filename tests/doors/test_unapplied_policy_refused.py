@@ -1454,6 +1454,32 @@ class TestAFrozenPolicyChangedAfterFreeze:
         first = engine._with_deferral(frozen)
         assert engine._with_deferral(frozen) is first
 
+    @pytest.mark.parametrize("defer_to_host", [True, False])
+    def test_the_verdict_names_the_policy_that_decided(
+        self, tmp_path: Path, defer_to_host: bool
+    ) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"])
+        engine = DecisionEngine(policy, state_dir=tmp_path / "state", defer_to_host=defer_to_host)
+        before = policy._compute_policy_digest()
+        assert engine.check(_request("read")).policy_digest == before
+        policy.denied_tools.append("nothing_called_this")  # changed in place
+        after = policy._compute_policy_digest()
+        # The copy built before the change decides on, and the verdict says so; without a
+        # copy the changed policy decides, and the verdict names it.
+        named = engine.check(_request("read")).policy_digest
+        assert named == (before if defer_to_host else after)
+
+    def test_a_frozen_policy_changed_after_its_copy_is_named_as_changed(
+        self, tmp_path: Path
+    ) -> None:
+        frozen = SecurityPolicy(allowed_tools=["*"]).freeze()
+        engine = DecisionEngine(frozen, state_dir=tmp_path / "state")
+        assert engine.check(_request("read")).policy_digest == frozen._frozen_digest
+        frozen.denied_tools.append("nothing_called_this")
+        refused = engine.check(_request("read"))
+        assert refused.rule_id == "frozen_policy_digest"
+        assert refused.policy_digest == frozen._compute_policy_digest()
+
     def test_an_unchanged_frozen_policy_still_verifies(self, tmp_path: Path) -> None:
         frozen = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()).freeze()
         stripped, _ = engine_module._without_unapplied(frozen)
