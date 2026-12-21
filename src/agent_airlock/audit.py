@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import threading
 import time
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ._log import structlog
-from ._owner_only import owner_only
+from ._owner_only import keep_mode_and_group, owner_only, owner_only_append
 from .sanitizer import (
     _config_known_secret_values,
     _config_known_secrets,
@@ -442,10 +443,13 @@ class AuditLogger:
             )
             self.enabled = False
 
-    def _write_header(self) -> None:
+    def _write_header(self, like: os.stat_result | None = None) -> None:
         """Write a header comment to a new audit file: only one this call creates, so a log
         another process created, or appended to after a rotation's rename, keeps its
-        records (an exists-then-"w" check truncated them)."""
+        records (an exists-then-"w" check truncated them). The create appends
+        (``O_APPEND``), so a record another process appends between the create and the
+        header lands before the header rather than under it. ``like``: the rotated log,
+        whose mode and group the new one takes."""
         if self.path is None:
             return
         header = (
@@ -454,9 +458,11 @@ class AuditLogger:
             f"# Format: JSON Lines (one record per line)\n"
             f"# \n"
         )
-        # Owner-only when this creates it (rotation's new log too); see _owner_only.
+        # Owner-only when this creates it, or the rotated log's mode; see _owner_only.
         try:
-            with open(self.path, "x", encoding="utf-8", opener=owner_only) as f:
+            with open(self.path, "x", encoding="utf-8", opener=owner_only_append) as f:
+                if like is not None:
+                    keep_mode_and_group(f.fileno(), like, self.path)
                 f.write(header)
         except FileExistsError:
             return
@@ -647,8 +653,9 @@ class AuditLogger:
                         older.unlink(missing_ok=True)
                     elif older.exists():
                         older.rename(self.path.with_name(f"{self.path.name}.{index + 1}"))
+                held = self.path.stat()
                 self.path.rename(self.path.with_name(f"{self.path.name}.1"))
-                self._write_header()
+                self._write_header(like=held)
             self._failing_steps().discard("audit_rotation_failed")
         except OSError as exc:
             self._note_rotation_failure("audit_rotation_failed", exc)

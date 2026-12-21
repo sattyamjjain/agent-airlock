@@ -130,8 +130,10 @@ it broke. After a restart, a log pruned through its head goes on from its last c
 rather than starting again at sequence 0.
 
 A log or checkpoint file the process creates is owner-only: mode 0600, or less when the
-umask takes more away. A file that already exists keeps its mode, and the pruned log keeps
-the mode the log had, and its group where the account that prunes it may give it that group.
+umask takes more away. A file that already exists keeps its mode, and the pruned log takes
+the mode and group the log had. Where the account that prunes it may not give it that group,
+the group's bits are dropped (0640 becomes 0600) and the process logs
+`owner_only_group_not_kept` naming the log.
 
 The CLI reads the key from an environment variable, so it stays out of the command line
 and shell history:

@@ -45,5 +45,5 @@ paths:
 - A new guard preset ships in `warn` mode unless legitimate use never trips it.
 - Approvals bind to the exact arguments; in process, an escalation with no approver refuses. Budget and call-id inputs come from host metadata, never arguments.
 - Quarantine is enforced under shadow mode, its store must open read-only, and add / release keep history and audit records.
-- A SQLite store calls `_owner_only.create_owner_only(path)` before `sqlite3.connect`, so a new store file is 0600 (its `-wal` / `-shm` follow); an existing file keeps its mode.
+- A SQLite store calls `_owner_only.create_owner_only(path)` before every `sqlite3.connect` (a per-call store before each call's connect), so a new store file is 0600 (its `-wal` / `-shm` follow); an existing file keeps its mode. A shared store stays 0600 when Airlock creates it (another account's open raises, which fails closed): the operator creates a shared one. The sequence guard's baseline is rewritten through `tempfile.mkstemp` and `keep_mode_and_group`, never a fixed `.tmp` name.
 Full context: kb/areas/policies-and-presets.md

@@ -167,21 +167,34 @@ checkpoint that Python code records (`DecisionLog.checkpoint()`).
 Every writer of an audit log or a decision log (and its `.checkpoints` file) opens it with
 `opener=_owner_only.owner_only`, so a file the process creates is mode 0600, less where the
 umask takes more away. A file that already exists keeps its mode: Airlock never changes it.
-Rotation's new live log is created 0600 while the rotated file keeps its mode; `prune()`
-gives the pruned log the mode the log had, and its group where the pruning account may
-(best effort, `os.chown`). The audit header is written with `open(..., "x")`, only into a
-log this process creates, so a log another process created, or appended to right after a
-rotation's rename, is never truncated.
+A file that takes another's place (rotation's new live log, the pruned log `prune()` writes,
+the sequence guard's rewritten baseline) is created owner-only and given the old file's mode
+and group by `_owner_only.keep_mode_and_group`, through its descriptor (`fchown`, `fchmod`),
+never by path, so a link swapped in after the close is not followed. Where the group cannot
+be kept (no `os.fchown`, as on Windows, or it raises), the group bits are dropped and
+`owner_only_group_not_kept` names the file: they would go to whatever group the new file
+got. The audit header is written with `open(..., "x")` and `O_APPEND`
+(`owner_only_append`), only into a log this process creates and after anything another
+process appended between the create and the write, so a log another process created, or
+appended to right after a rotation's rename, keeps every record.
 
-The same rule covers the other files that hold call data. The SQLite stores (effect guard,
-approval ledger, quarantine, AP2 mandates, baseline, capability caps, commerce caps, CIMD
-pins) call `_owner_only.create_owner_only(path)` before `sqlite3.connect`, which creates an
-empty 0600 file when nothing is there; SQLite gives `-wal` and `-shm` the database's mode.
+These other files that hold call data are created owner-only too. The SQLite stores (effect
+guard, approval ledger, quarantine, AP2 mandates, baseline, capability caps, commerce caps,
+CIMD pins) call `_owner_only.create_owner_only(path)` before `sqlite3.connect`, which
+resolves a link and creates an empty 0600 file when nothing is there (a name starting with
+`file:` is a path: no store opens with `uri=True`); SQLite gives `-wal` and `-shm` the
+database's mode. The effect, quarantine and AP2 mandate stores connect per call and call it
+before every connect. The sequence guard's baseline is written through `tempfile.mkstemp`.
 `airlock audit summarize` and `export`, `airlock access-review report`,
 `airlock-conformance export` and `airlock attest receipt emit` write `--output` through
-`write_owner_only`. A second account that appends to a log Airlock created gets `EACCES`,
-and its records are dropped with only `audit_log_write_failed`: a shared log is created
-by the operator (`logrotate`'s `create`) ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
+`write_owner_only`.
+
+A file several accounts share stays 0600 when Airlock creates it, because each failure is
+closed: another account's audit appends get `EACCES` and are dropped with only
+`audit_log_write_failed`, `airlock quarantine add` / `release` and `airlock access-review
+record` exit 2 and change nothing, and a SQLite store raises when it is opened. The operator
+creates a shared store or log with the mode and group wanted (`logrotate`'s `create`), and
+Airlock keeps it ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
 
 ## Telemetry
 
@@ -253,6 +266,8 @@ every area's path globs, so this page is its home.
 - A new writer of an audit or decision log file, a new SQLite store or a new `--output` report
   of call data creates its file owner-only (`opener=owner_only`, `create_owner_only`,
   `write_owner_only`) and never chmods an existing file (`tests/test_owner_only_logs.py`).
+  A file that replaces another gets its mode and group from `keep_mode_and_group` on the
+  open descriptor, never from a chmod or chown by path.
 - A new `AuditRecord` field: None by default, appended last, the order test updated,
   mirrored in decision details, passed at every `audit_logger.log(` site, and added to the
   SIEM mapper and its docs pages if it should reach a SIEM.

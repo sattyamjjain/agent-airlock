@@ -67,8 +67,11 @@ Reference
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
+import tempfile
 import threading
 from collections import OrderedDict
 from collections.abc import Iterable, Mapping
@@ -77,6 +80,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ._log import structlog
+from ._owner_only import keep_mode_and_group
 from .policy import PolicyViolation, ViolationType
 
 logger = structlog.get_logger("agent-airlock.sequence_guard")
@@ -492,17 +496,32 @@ class SequenceGuard:
         return coerced
 
     def _persist_baseline(self, baseline: dict[str, dict[str, dict[str, int]]]) -> None:
-        """Atomically rewrite the baseline JSON.
+        """Atomically rewrite the baseline JSON, which names each session's tools in order.
 
-        Tempfile + rename to avoid leaving a partial file on disk if the
-        process is killed mid-write. Caller is expected to hold
-        ``self._lock``.
+        Written to a fresh file beside it (``tempfile.mkstemp``: owner-only, ``O_EXCL``, no
+        fixed name a link could be planted at), given the existing baseline's mode and group
+        (``_owner_only.keep_mode_and_group``), then renamed over it, so a process killed
+        mid-write leaves no partial file. Caller is expected to hold ``self._lock``.
         """
         assert self.baseline_path is not None  # noqa: S101  # nosec B101 - guarded by __post_init__
         self.baseline_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.baseline_path.with_suffix(self.baseline_path.suffix + ".tmp")
-        tmp.write_text(json.dumps(baseline, separators=(",", ":")), encoding="utf-8")
-        tmp.replace(self.baseline_path)
+        try:
+            held: os.stat_result | None = os.stat(self.baseline_path)
+        except FileNotFoundError:
+            held = None
+        fd, temporary = tempfile.mkstemp(
+            dir=self.baseline_path.parent, prefix=f".{self.baseline_path.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                if held is not None:
+                    keep_mode_and_group(handle.fileno(), held, self.baseline_path)
+                handle.write(json.dumps(baseline, separators=(",", ":")))
+            os.replace(temporary, self.baseline_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
 
     def _raise_or_warn(self, exc: SequenceViolation) -> SequenceViolation:
         """Emit the OTel attribute, then either raise or log per ``action``.

@@ -97,7 +97,10 @@ backend, which can then refuse a duplicate the guard never saw.
 - `InMemoryEffectStore` (the default) holds one process's calls. `SQLiteEffectStore` (or
   `store_path=` in Python, `[effect_guard] store_path = "..."` in a policy file) keeps them
   in a file: a restart keeps them, and every process on the host that opens the file
-  shares them; `begin` takes the write lock before it reads. A result JSON cannot hold
+  shares them; `begin` takes the write lock before it reads. Airlock creates the file
+  owner-only (0600), so a process of another account cannot open it (the store raises):
+  create a store several accounts share yourself, with the mode and group you want;
+  Airlock keeps an existing file's mode. A result JSON cannot hold
   replays as `{"airlock_effect": "already ran; its result could not be stored"}`, never as
   a rerun. Replicas on different hosts need a shared `EffectStore` of your own.
 - The guard cannot tell a lost response from a tool that crashed mid-effect: both are

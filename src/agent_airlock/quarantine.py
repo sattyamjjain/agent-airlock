@@ -171,7 +171,6 @@ class QuarantineStore:
         self._last_event: QuarantineEvent | None = None
         self._has_set_by = True
         if self._path is not None:
-            create_owner_only(self._path)
             with self._db() as db:
                 try:
                     _migrate(db)
@@ -187,6 +186,9 @@ class QuarantineStore:
     def _db(self) -> Generator[sqlite3.Connection]:
         """A connection that commits on success, rolls back on error and is closed after."""
         assert self._path is not None  # nosec B101 - narrowing for mypy; only called with a path
+        # Each call connects: a store file removed under a running process comes back
+        # owner-only rather than with the umask's mode.
+        create_owner_only(self._path)
         db = sqlite3.connect(self._path, timeout=30.0)
         try:
             with db:

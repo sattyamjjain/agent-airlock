@@ -73,6 +73,7 @@ class TestADoorWritesTheDecisionLog:
     def test_a_policy_file_door_given_the_config_writes_it(self, tmp_path: Path) -> None:
         policy = tmp_path / "policy.toml"
         policy.write_text('schema_version = 1\nallowed_tools = ["read_*"]\n', encoding="utf-8")
+        policy.chmod(0o600)  # a group-writable policy file is refused (umask 002 makes one)
         log = DecisionLog(tmp_path / "decisions.jsonl")
         engine = _engine(PolicyFile(policy), tmp_path, log)
         engine.check(_request("read_file"))

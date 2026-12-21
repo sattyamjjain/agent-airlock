@@ -22,12 +22,10 @@ separators=(",", ":"))`` then SHA-256) so verifiers see one consistent scheme.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import hmac
 import json
 import os
-import stat
 import threading
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
@@ -35,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from .._owner_only import owner_only
+from .._owner_only import keep_mode_and_group, owner_only
 from ..exceptions import AirlockError
 
 if TYPE_CHECKING:
@@ -540,16 +538,18 @@ class DecisionLog:
             # One left by a prune that stopped part-way goes: written again it would keep its
             # own mode, and through a link it would write wherever the link points.
             staging.unlink(missing_ok=True)
+            try:
+                held: os.stat_result | None = os.stat(self._path)
+            except FileNotFoundError:
+                held = None
             with open(staging, "x", encoding="utf-8", opener=owner_only) as fh:
+                if held is not None:
+                    # The pruned log takes this one's place with its mode and group, set
+                    # through the descriptor: a link swapped in at the staging path after
+                    # the close is never followed.
+                    keep_mode_and_group(fh.fileno(), held, self._path)
                 fh.writelines(record.to_json() + "\n" for record in kept)
                 fh.flush()
                 os.fsync(fh.fileno())
-            if self._path.exists():
-                # The pruned log takes the place of this one, with the mode and group it
-                # had; the group only where this user may give it (a member, or root).
-                held = self._path.stat()
-                with contextlib.suppress(OSError):
-                    os.chown(staging, -1, held.st_gid)
-                os.chmod(staging, stat.S_IMODE(held.st_mode))
             os.replace(staging, self._path)
             return len(records) - len(kept)

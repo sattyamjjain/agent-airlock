@@ -3,15 +3,19 @@
 They name tools, agents, sessions and refused argument values, and the decision log is the
 tamper evidence. A file the process creates gets mode 0600 (less where the umask takes more
 away); a file that already exists keeps the mode it has, so an operator's choice is never
-loosened or reset. Rotation's new live log is created the same way; a pruned decision log
-keeps the mode and group the log had; the audit header never truncates a log another
-process created.
+loosened or reset. A file that takes another's place (rotation's new live log, a pruned
+decision log, a rewritten sequence baseline) gets that file's mode and group, through its
+descriptor, and loses the group bits where the group cannot be kept; the audit header never
+truncates or overwrites what another process wrote.
 """
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import io
 import os
+import sqlite3
 import stat
 from collections.abc import Iterator
 from contextlib import redirect_stderr, redirect_stdout
@@ -24,6 +28,7 @@ from agent_airlock import Airlock, AirlockConfig
 from agent_airlock.audit import AuditLogger
 from agent_airlock.cli.access_review import main as access_review_main
 from agent_airlock.cli.quarantine import main as quarantine_main
+from agent_airlock.conformance import decision_log as decision_log_module
 from agent_airlock.conformance.decision_log import DecisionLog
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
@@ -47,6 +52,30 @@ def _usual_umask() -> Iterator[None]:
 
 def _append(log: DecisionLog, tool: str = "t") -> None:
     log.append(stage="policy", tool_name=tool, decision="allow")
+
+
+def _record_warnings(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """What ``_owner_only`` logs, in place of its logger."""
+    import agent_airlock._owner_only as owner_only_module
+
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    class _Recorder:
+        def __getattr__(self, level: str) -> Any:
+            return lambda event, **fields: events.append((event, fields))
+
+    monkeypatch.setattr(owner_only_module, "logger", _Recorder(), raising=False)
+    return events
+
+
+def _refuse_fchown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``fchown`` (and ``chown``) refused, as for a group this user is not a member of."""
+
+    def refuse(*args: object) -> None:
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(os, "fchown", refuse, raising=False)
+    monkeypatch.setattr(os, "chown", refuse, raising=False)
 
 
 class TestTheAuditLog:
@@ -78,16 +107,19 @@ class TestTheAuditLog:
         assert _mode(path) == mode
         assert '"tool_name": "read_file"' in path.read_text(encoding="utf-8")
 
-    def test_rotation_creates_the_new_log_owner_only(self, tmp_path: Path) -> None:
+    def test_a_log_it_created_stays_owner_only_across_rotation(self, tmp_path: Path) -> None:
+        """Under a umask that takes nothing away, the new live log is still 0600: it takes
+        the rotated log's mode (an operator's own mode: ``TestRotationKeepsTheLogsModeAndGroup``)."""
+        os.umask(0o000)
         path = tmp_path / "audit.jsonl"
-        path.write_text("# an operator's log\n" + "x" * 64 + "\n", encoding="utf-8")
-        path.chmod(0o644)
         logger = AuditLogger(path)
         logger.set_retention(max_bytes=32, backups=2)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("x" * 64 + "\n")
         logger.log("read_file", blocked=False)
         rotated = tmp_path / "audit.jsonl.1"
-        assert _mode(rotated) == 0o644, "the rotated file is the old one, moved"
-        assert _mode(path) == 0o600
+        assert "x" * 64 in rotated.read_text(encoding="utf-8")
+        assert (_mode(rotated), _mode(path)) == (0o600, 0o600)
         assert '"tool_name": "read_file"' in path.read_text(encoding="utf-8")
 
     def test_a_guarded_call_writes_an_owner_only_log(self, tmp_path: Path) -> None:
@@ -213,6 +245,93 @@ class TestTheAuditLogIsNeverTruncated:
         logger.log("read_file", blocked=False)
         text = path.read_text(encoding="utf-8")
         assert self.RECORD in text and '"tool_name": "read_file"' in text
+
+    @staticmethod
+    def _peer_appends_after_the_create(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+        """Another process appends its record just after this one creates ``path``
+        (``O_EXCL``) and before the header is written."""
+        real_open = os.open
+
+        def peer(name: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+            fd = real_open(name, flags, mode, dir_fd=dir_fd)
+            if os.fspath(name) == str(path) and flags & os.O_EXCL:
+                other = real_open(path, os.O_WRONLY | os.O_APPEND)
+                try:
+                    os.write(other, TestTheAuditLogIsNeverTruncated.RECORD.encode())
+                finally:
+                    os.close(other)
+            return fd
+
+        monkeypatch.setattr(os, "open", peer)
+
+    def test_a_record_appended_right_after_the_create_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "audit.jsonl"
+        self._peer_appends_after_the_create(monkeypatch, path)
+        AuditLogger(path).log("read_file", blocked=False)
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        assert self.RECORD in lines, lines
+        assert any('"tool_name": "read_file"' in line for line in lines)
+
+    def test_a_record_appended_right_after_rotation_creates_the_log_is_kept(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "audit.jsonl"
+        path.write_text("# an operator's log\n" + "x" * 64 + "\n", encoding="utf-8")
+        logger = AuditLogger(path)
+        logger.set_retention(max_bytes=32, backups=2)
+        self._peer_appends_after_the_create(monkeypatch, path)
+        logger.log("read_file", blocked=False)
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        assert self.RECORD in lines, lines
+        assert any('"tool_name": "read_file"' in line for line in lines)
+
+
+class TestRotationKeepsTheLogsModeAndGroup:
+    """Rotation's new live log takes the rotated log's mode and group, so an operator's
+    0640 log stays 0640; where the group cannot be kept the group bits go."""
+
+    @staticmethod
+    def _rotating(tmp_path: Path) -> tuple[Path, AuditLogger]:
+        path = tmp_path / "audit.jsonl"
+        logger = AuditLogger(path)
+        logger.set_retention(max_bytes=32, backups=2)
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write("x" * 64 + "\n")
+        return path, logger
+
+    @pytest.mark.parametrize("mode", [0o640, 0o644, 0o600])
+    def test_an_operators_mode_survives_rotation(self, tmp_path: Path, mode: int) -> None:
+        path, logger = self._rotating(tmp_path)
+        path.chmod(mode)
+        logger.log("read_file", blocked=False)
+        assert (tmp_path / "audit.jsonl.1").exists()
+        assert _mode(path) == mode
+
+    def test_the_group_survives_rotation(self, tmp_path: Path) -> None:
+        path, logger = self._rotating(tmp_path)
+        gid = _other_group(path)
+        if gid is None:
+            pytest.skip("this user can give the log no group but the directory's")
+        path.chmod(0o640)
+        logger.log("read_file", blocked=False)
+        assert (path.stat().st_gid, _mode(path)) == (gid, 0o640)
+
+    def test_a_group_it_cannot_keep_loses_the_group_bits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path, logger = self._rotating(tmp_path)
+        gid = _other_group(path)
+        if gid is None:
+            pytest.skip("this user can give the log no group but the directory's")
+        path.chmod(0o640)
+        events = _record_warnings(monkeypatch)
+        _refuse_fchown(monkeypatch)
+        logger.log("read_file", blocked=False)
+        assert _mode(path) == 0o600
+        assert [event for event, _ in events] == ["owner_only_group_not_kept"]
+        assert events[0][1]["path"] == str(path)
         assert "x" * 64 in (tmp_path / "audit.jsonl.1").read_text(encoding="utf-8")
 
 
@@ -244,6 +363,92 @@ class TestAPrunedLogKeepsItsGroup:
         assert log.prune(checkpoint) == 3
         assert (path.stat().st_gid, _mode(path)) == (gid, 0o640)
         assert log.verify().ok
+
+
+def _pruneable(tmp_path: Path, mode: int = 0o640) -> tuple[Path, DecisionLog, Any]:
+    path = tmp_path / "decisions.jsonl"
+    log = DecisionLog(path, checkpoint_key=KEY)
+    for tool in ("a", "b", "c"):
+        _append(log, tool)
+    path.chmod(mode)
+    checkpoint = log.checkpoint()
+    _append(log, "d")
+    return path, log, checkpoint
+
+
+class TestAPruneSetsTheModeThroughItsDescriptor:
+    def test_no_chown_on_os_still_prunes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows has no ``os.chown`` / ``os.fchown``: the AttributeError escaped
+        ``suppress(OSError)`` and left ``.pruning`` behind."""
+        path, log, checkpoint = _pruneable(tmp_path)
+        monkeypatch.delattr(os, "fchown", raising=False)
+        monkeypatch.delattr(os, "chown", raising=False)
+        assert log.prune(checkpoint) == 3
+        assert not (tmp_path / "decisions.jsonl.pruning").exists()
+        assert [record.tool_name for record in log.records()] == ["d"]
+        assert _mode(path) == 0o640  # the same group, so nothing to give back
+
+    def test_a_link_swapped_in_after_the_close_is_not_followed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path, log, checkpoint = _pruneable(tmp_path, mode=0o600)
+        victim = tmp_path / "victim"
+        victim.write_text("someone else's file\n", encoding="utf-8")
+        victim.chmod(0o644)
+        staging = tmp_path / "decisions.jsonl.pruning"
+        real_open = open
+
+        class _SwapOnClose:
+            def __init__(self, handle: Any) -> None:
+                self._handle = handle
+
+            def __enter__(self) -> Any:
+                return self._handle.__enter__()
+
+            def __exit__(self, *exc: object) -> bool:
+                self._handle.__exit__(*exc)
+                staging.unlink()
+                staging.symlink_to(victim)  # another account's link, after the close
+                return False
+
+        def swapping_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            handle = real_open(file, mode, *args, **kwargs)
+            return _SwapOnClose(handle) if Path(file) == staging else handle
+
+        monkeypatch.setattr(decision_log_module, "open", swapping_open, raising=False)
+        log.prune(checkpoint)
+        assert _mode(victim) == 0o644
+
+    def test_a_group_it_cannot_keep_loses_the_group_bits_and_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path, log, checkpoint = _pruneable(tmp_path, mode=0o600)
+        gid = _other_group(path)
+        if gid is None:
+            pytest.skip("this user can give the log no group but the directory's")
+        path.chmod(0o640)
+        events = _record_warnings(monkeypatch)
+        _refuse_fchown(monkeypatch)
+        assert log.prune(checkpoint) == 3
+        assert _mode(path) == 0o600
+        assert [event for event, _ in events] == ["owner_only_group_not_kept"]
+        assert events[0][1]["path"] == str(path)
+
+    def test_without_fchown_a_group_it_cannot_keep_loses_the_group_bits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path, log, checkpoint = _pruneable(tmp_path, mode=0o600)
+        if _other_group(path) is None:
+            pytest.skip("this user can give the log no group but the directory's")
+        path.chmod(0o660)
+        events = _record_warnings(monkeypatch)
+        monkeypatch.delattr(os, "fchown", raising=False)
+        monkeypatch.delattr(os, "chown", raising=False)
+        assert log.prune(checkpoint) == 3
+        assert _mode(path) == 0o600
+        assert [event for event, _ in events] == ["owner_only_group_not_kept"]
 
 
 def _stores() -> list[Any]:
@@ -315,6 +520,92 @@ class TestTheSqliteStores:
                     assert _mode(tmp_path / f"{name}{suffix}") == 0o600, name + suffix
         finally:
             held.close()
+
+    @pytest.mark.parametrize("store", _stores())
+    def test_a_name_that_starts_with_file_is_a_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: Any
+    ) -> None:
+        """No store opens with ``uri=True``, so SQLite creates a file named ``file:x.db``."""
+        monkeypatch.chdir(tmp_path)
+        store("file:x.db")
+        assert _mode(tmp_path / "file:x.db") == 0o600
+
+    @pytest.mark.parametrize("store", _stores())
+    def test_a_dangling_link_creates_its_target_owner_only(
+        self, tmp_path: Path, store: Any
+    ) -> None:
+        target = tmp_path / "elsewhere.db"
+        link = tmp_path / "store.db"
+        link.symlink_to(target)
+        store(link)
+        assert _mode(target) == 0o600
+
+    @pytest.mark.parametrize(
+        ("name", "use"),
+        [
+            pytest.param("effects", "_use_effects", id="effects"),
+            pytest.param("quarantine", "_use_quarantine", id="quarantine"),
+            pytest.param("ap2-mandates", "_use_mandates", id="ap2-mandates"),
+        ],
+    )
+    def test_a_store_removed_under_it_comes_back_owner_only(
+        self, tmp_path: Path, name: str, use: str
+    ) -> None:
+        """These stores connect per call: a store file removed under a running process is
+        created again by the next call's connect."""
+        (store,) = [p.values[0] for p in _stores() if p.id == name]
+        path = tmp_path / "store.db"
+        opened = store(path)
+        for suffix in ("", "-wal", "-shm"):
+            Path(f"{path}{suffix}").unlink(missing_ok=True)
+        # An empty file has no table, so the call fails: the file's mode is the point.
+        with contextlib.suppress(sqlite3.Error):
+            getattr(self, use)(opened)
+        assert _mode(path) == 0o600
+
+    @staticmethod
+    def _use_effects(store: Any) -> None:
+        from agent_airlock.effect_guard import EffectRecord
+
+        store.begin(EffectRecord("call-1", "pay", "k"), rerun=False)
+
+    @staticmethod
+    def _use_quarantine(store: Any) -> None:
+        store.quarantine("agent", "bot", reason="drill")
+
+    @staticmethod
+    def _use_mandates(store: Any) -> None:
+        store.spend("mandate", 1, None)
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores modes")
+    @pytest.mark.parametrize("store", _stores())
+    def test_a_store_another_account_created_fails_to_open(
+        self, tmp_path: Path, store: Any
+    ) -> None:
+        """A store another account created owner-only cannot be opened here: the store
+        raises, so a guard built on it is never built (it fails closed)."""
+        path = tmp_path / "store.db"
+        store(path)
+        path.chmod(0o000)  # as another account's 0600 file is to this one
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                store(path)
+        finally:
+            path.chmod(0o600)
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores modes")
+    def test_the_quarantine_preset_cannot_be_built_on_it(self, tmp_path: Path) -> None:
+        from agent_airlock.policy_presets import quarantine_defaults
+        from agent_airlock.quarantine import QuarantineStore
+
+        path = tmp_path / "q.sqlite"
+        QuarantineStore(path)
+        path.chmod(0o000)
+        try:
+            with pytest.raises(sqlite3.OperationalError):
+                quarantine_defaults(store_path=str(path))
+        finally:
+            path.chmod(0o600)
 
 
 def _quiet(main: Any, argv: list[str]) -> int:
@@ -416,3 +707,63 @@ class TestASecondAccount:
         assert "read_file" not in path.read_text(encoding="utf-8")
         assert [event for event, _ in events] == ["audit_log_write_failed"]
         assert "Permission denied" in events[0][1]["error"]
+
+    @pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root ignores modes")
+    def test_quarantine_add_changes_nothing_and_exits_2(self, tmp_path: Path) -> None:
+        from agent_airlock.quarantine import QuarantineStore
+
+        audit, store = tmp_path / "audit.jsonl", tmp_path / "q.sqlite"
+        AuditLogger(audit)
+        audit.chmod(0o400)  # another account's 0600 log, as this one sees it
+        argv = ["add", "--store", str(store), "--agent", "billing-bot", "--reason", "drill"]
+        assert _quiet(quarantine_main, [*argv, "--by", "ops", "--audit-log", str(audit)]) == 2
+        assert QuarantineStore(store).entries() == []
+
+    @pytest.mark.skipif(os.name != "nt" and os.geteuid() == 0, reason="root ignores modes")
+    def test_access_review_record_records_nothing_and_exits_2(self, tmp_path: Path) -> None:
+        audit = tmp_path / "audit.jsonl"
+        AuditLogger(audit)
+        audit.chmod(0o400)
+        before = audit.read_text(encoding="utf-8")
+        argv = ["record", "--agent", "billing-bot", "--by", "asha", "--audit-log", str(audit)]
+        assert _quiet(access_review_main, argv) == 2
+        audit.chmod(0o600)
+        assert audit.read_text(encoding="utf-8") == before
+
+
+class TestTheSequenceBaseline:
+    """The sequence guard's baseline names each session's tools in order: written to a
+    fresh owner-only file beside it (``mkstemp``), then renamed over it."""
+
+    @staticmethod
+    def _call(path: Path) -> None:
+        from agent_airlock.sequence_guard import SequenceGuard
+
+        guard = SequenceGuard(mode="baseline", baseline_path=path, min_baseline_samples=10)
+        guard.record_and_check(session_key="ag1", tool_name="read", args=(), kwargs={})
+
+    def test_a_new_baseline_is_owner_only(self, tmp_path: Path) -> None:
+        path = tmp_path / "baseline.json"
+        self._call(path)
+        assert _mode(path) == 0o600
+
+    @pytest.mark.parametrize("mode", [0o640, 0o644])
+    def test_an_existing_baseline_keeps_its_mode(self, tmp_path: Path, mode: int) -> None:
+        path = tmp_path / "baseline.json"
+        self._call(path)
+        path.chmod(mode)
+        self._call(path)
+        assert _mode(path) == mode
+        assert '"read":2' in path.read_text(encoding="utf-8")
+
+    def test_a_link_at_the_old_fixed_name_is_not_followed(self, tmp_path: Path) -> None:
+        path = tmp_path / "baseline.json"
+        victim = tmp_path / "victim"
+        victim.write_text("someone else's file\n", encoding="utf-8")
+        (tmp_path / "baseline.json.tmp").symlink_to(victim)
+        self._call(path)
+        assert victim.read_text(encoding="utf-8") == "someone else's file\n"
+        assert not path.is_symlink() and '"read":1' in path.read_text(encoding="utf-8")
+        assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == [
+            "baseline.json.tmp"
+        ]
