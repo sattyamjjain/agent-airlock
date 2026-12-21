@@ -396,6 +396,9 @@ class TestTheEngine:
             "rate_limit",
         )
         assert verdict.retryable is True and verdict.fix_hints
+        # No route ends a session, so the hint names the only way out: a halt's day.
+        assert not any("end a session" in hint for hint in verdict.fix_hints)
+        assert any("a day from when it was set" in hint for hint in verdict.fix_hints)
         assert _check(engine, "s1") == "run_halted"
         records = list(iter_audit_records(audit))
         full = [r for r in records if r.get("rule_id") == "door_runs_full"]

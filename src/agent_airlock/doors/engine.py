@@ -1191,8 +1191,9 @@ class DecisionEngine:
                 "sessions fill the bound a new session needs"
             ),
             fix_hints=[
-                "Continue in an existing session, or wait until one of its runs expires",
-                "The host can end a session it is done with",
+                "Continue in an existing session",
+                "Wait until one of this principal's halted sessions expires: a halt lasts a "
+                "day from when it was set",
             ],
             block_reason="rate_limit",
             rule_id="door_runs_full",
