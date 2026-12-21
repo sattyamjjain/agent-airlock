@@ -1265,7 +1265,7 @@ class TestAFailedReloadIsLoggedOnce:
         assert events.count(failed) == 2
         _write(path, TIGHT)
         assert _served(files) == "deploy"
-        _write(path, self.BROKEN)  # broken again after a load: logged again
+        _write(path, self.BROKEN + "# another\n")  # the same failure, after a load: logged
         for _ in range(5):
             _served(files)
         assert events.count(failed) == 3
@@ -1414,6 +1414,41 @@ class TestHashingAtACheck:
         for _ in range(3):
             assert _served(files) == "deploy"
             wall[0] += 20_000_000_000
+
+    @pytest.mark.skipif(os.name == "nt", reason="st_ctime is the creation time on Windows")
+    def test_a_write_during_a_hash_is_seen(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A hash is dated from before its read: a same-size write landing in the file's tick
+        while the read runs (a long read: the clock moves on) is read at a later check."""
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        tick = time.time_ns()
+        wall = [tick + 500_000_000]
+        real_stat, real_fstat = os.stat, os.fstat
+        monkeypatch.setattr(os, "stat", lambda *a, **k: _CoarseStat(real_stat(*a, **k), tick))
+        monkeypatch.setattr(os, "fstat", lambda fd: _CoarseStat(real_fstat(fd), tick))
+        monkeypatch.setattr(policy_file, "_wall_ns", lambda: wall[0])
+        files = PolicyFile(path, check_interval=0)
+        real = policy_file._hashed_stamp
+        armed = [True]
+
+        def hashed(where: Path) -> Any:
+            found = real(where)
+            if armed[0]:  # the bytes as loaded; a save lands as the read ends
+                armed[0] = False
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(TIGHT)
+                wall[0] = tick + 5_000_000_000
+            return found
+
+        monkeypatch.setattr(policy_file, "_hashed_stamp", hashed)
+        wall[0] = tick + 600_000_000
+        assert _served(files) == "open"
+        wall[0] = tick + 10_000_000_000
+        assert _served(files) == "deploy"
 
     @pytest.mark.skipif(os.name == "nt", reason="st_ctime is the creation time on Windows")
     def test_a_reload_after_a_rewrite_in_the_tick_of_a_hash(
