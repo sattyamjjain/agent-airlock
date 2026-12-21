@@ -99,7 +99,7 @@ from ._arg_walk import (
     without_arguments,
     without_injected,
 )
-from ._base_dir import BaseDirectory, current_base
+from ._base_dir import BaseDirectory, current_base, trimmed
 from ._coro import is_coroutine_function
 from ._log import structlog
 from ._path_segment import segment_problem
@@ -1246,6 +1246,21 @@ def _path_base(path: str, base: BaseDirectory | None) -> str | None:
         path,
         "relative_path",
     )
+
+
+def _other_forms(path: str) -> tuple[str, ...]:
+    """(1.3.10) The other places a tool may open ``path`` (step 3 reads them all): the path
+    as a host that trims it reads it (``_base_dir.trimmed``: whitespace, a BOM), and the
+    path a ``file:`` URI names. Each is read as step 3 reads ``path`` itself: a relative one
+    under the call's base directory."""
+    forms = dict.fromkeys((path, trimmed(path)))
+    for form in tuple(forms):
+        uri = _file_uri_path(form)
+        if uri is not None:
+            forms[uri] = None
+    forms.pop(path)
+    forms.pop("", None)
+    return tuple(forms)
 
 
 def _opened_as_sent(path: str, resolved: Path, directory: str | None) -> bool:
@@ -5689,10 +5704,16 @@ class Airlock:
         its host set one, and refused when the host named none it could be read under. It
         is rebound only where it resolves to somewhere else than where the host opens it as
         sent (a link, a ``..``), so a door's host gets back what it sent unless the check
-        read another place."""
+        read another place. Every other form a tool may open it in (:func:`_other_forms`)
+        is read too, and its refusal names the path as sent."""
         try:
             directory = _path_base(path, base)
             resolved = validate_path(path, policy, base=directory)
+            for form in _other_forms(path):
+                try:
+                    validate_path(form, policy, base=_path_base(form, base))
+                except PathValidationError as e:  # named as sent; the log keeps the place
+                    raise PathValidationError(e.message, path, e.violation_type, e.details) from e
         except PathValidationError as e:
             logger.warning(
                 "path_validation_failed",

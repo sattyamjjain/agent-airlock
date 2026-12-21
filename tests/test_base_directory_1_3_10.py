@@ -658,6 +658,106 @@ class TestEachRelativePathIsReadOnce:
         assert _exit(engine, _mcp({"o": {"path": "out/a.txt"}}, work)) == 2
 
 
+_LED = [" ", "\ufeff", "\u3000", "\t"]
+
+
+def _outside(tmp_path: Path, work: Path) -> Path:
+    outside = (tmp_path / "outside").resolve()
+    outside.mkdir()
+    (outside / "secret.txt").write_text("s\n")
+    (work / "out").symlink_to(outside)
+    return outside
+
+
+def _role_path_check(path: str) -> dict[str, Any]:
+    schema = {
+        "type": "object",
+        "properties": {"path": {"type": "string", "x-airlock-role": "path"}},
+    }
+    return {
+        "schema": "airlock.check/v1",
+        "tool": {"name": "read", "input_schema": schema},
+        "arguments": {"path": path},
+    }
+
+
+class TestStepThreeReadsEveryFormAToolOpens:
+    """(1.3.10) Step 3 reads a path as sent, as a host that trims it reads it, and as the
+    path a ``file:`` URI names, on every route and in process."""
+
+    @pytest.mark.parametrize("lead", _LED, ids=["space", "bom", "ideographic", "tab"])
+    def test_a_trimmed_relative_path_on_every_serve_route(
+        self, serve: Any, tmp_path: Path, work: Path, lead: str
+    ) -> None:
+        _outside(tmp_path, work)
+        value = lead + "../outside/secret.txt"
+        for route, body in (
+            ("/v1/check", _check(value)),
+            ("/access/v1/evaluation", _authzen(value)),
+            ("/v1/acs", _acs(value)),
+        ):
+            status, answer = serve.post(route, body, cwd=str(work))
+            assert status == 200 and not _allowed(route, answer), route
+
+    @pytest.mark.parametrize("tail", [" ", "\t", "\ufeff", "\n"])
+    def test_a_trimmed_absolute_path_in_every_door(
+        self, tmp_path: Path, work: Path, tail: str
+    ) -> None:
+        from agent_airlock.doors import contextforge
+
+        _outside(tmp_path, work)
+        engine = _fs_engine(tmp_path, work)
+        for target in ("lnk", "out"):
+            value = f"{work}/{target}{tail}"
+            assert engine.check(_check(value)).decision == "deny", value
+            _, verdict = contextforge._decide(
+                engine,
+                {"name": "read", "args": {"path": value}},
+                {"tool_metadata": {"input_schema": _PATH_SCHEMA}},
+            )
+            assert not isinstance(verdict, str) and verdict.decision == "deny", value
+
+    def test_in_process(self, tmp_path: Path, work: Path) -> None:
+        _outside(tmp_path, work)
+        policy = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+
+        @Airlock(config=AirlockConfig(filesystem_policy=policy))
+        def read(path: str) -> str:
+            return path
+
+        for value in (f"{work}/lnk ", f"{work}/out\t", f"\t{work}/out/secret.txt"):
+            assert isinstance(read(path=value), dict), value
+        assert read(path=f"{work}/docs/a.txt") == f"{work}/docs/a.txt"
+
+    def test_the_path_a_file_uri_names_under_a_path_role(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        _outside(tmp_path, work)
+        engine = _fs_engine(tmp_path, work)
+        with reading_under(str(work)):
+            assert engine.check(_role_path_check("file:///etc/passwd")).decision == "deny"
+            assert engine.check(_role_path_check("file:out/secret.txt")).decision == "deny"
+
+    @pytest.mark.parametrize("value", [" docs/a.txt", "docs/a.txt ", "\ufeffdocs/a.txt"])
+    def test_a_path_inside_in_every_form_is_allowed(
+        self, tmp_path: Path, work: Path, value: str
+    ) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        engine = _fs_engine(tmp_path, work)
+        with reading_under(str(work)):
+            assert engine.check(_check(value)).decision == "allow"
+
+    def test_the_refusal_names_the_path_as_sent(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        _outside(tmp_path, work)
+        with reading_under(str(work)):
+            verdict = _fs_engine(tmp_path, work).check(_check(" ../outside/secret.txt"))
+        assert verdict.decision == "deny"
+        assert "' ../outside/secret.txt'" in json.dumps(verdict.model_dump(mode="json"))
+
+
 class TestACallOutsideADoorReadsPathsAsBefore:
     def test_no_base_directory_is_set(self) -> None:
         from agent_airlock._base_dir import current_base
