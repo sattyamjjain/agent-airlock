@@ -528,7 +528,8 @@ out: they reach internal addresses as routine work.
   walked in a `_Walk` of its own, never inside the outer one: walked inside, its
   assignments lifted holds on the outer line and su's own words stopped being read
   (1.2.0's review). Keep the reading keyed per occurrence, not by spelling (`$"rm"` and the
-  variable `$rm` are written alike).
+  variable `$rm` are written alike). The modules a reading of an interpreter's words runs
+  are not such a reading: they are walked inside the outer walk (below).
 - A URL deny check reads `host_spellings`; an allowlist reads the host as written. A new
   fold may only add spellings.
 - A shell change only adds refusals, and a passing test suite does not show it: 1.2.1's
@@ -538,6 +539,94 @@ out: they reach internal addresses as routine work.
   change under several policies (an open default, deny rules, an allow list, the preset),
   plus every `(policy, command)` the shell and install test modules decide, replayed on both
   trees. Any verdict that drops is a bug.
+- Since 1.3.10 a reading with unset variables empty (`_read_unset`) refuses the line for
+  every refusal it meets, as the line written that way is refused. It passes over only a
+  stdin program on a line that feeds none and Python's own `-m` naming no module
+  (`_NamesNoModule`), where Python runs nothing; even then what runs first is still read
+  (a profiler's `-o` file, the module before `-i`'s console), as a `_ModuleReading`. Never
+  catch `_Unanalyzable` wholesale there: a nesting limit must stand. The words that name
+  what Python runs (the module, `runpy`'s, `trace`'s and the profilers' arguments,
+  `_module_places`) are read with unset texts as options are.
+- Since 1.3.10 the modules a reading of an interpreter's words runs (with unset variables
+  empty, or given the line's values) are walked inside the outer walk, at the interpreter's
+  place (`_InterpreterPlace`, `_Walk._walk_readings`), as the modules of the words as
+  written are: the directory, the values and the stdin the line feeds exist only there.
+  They are commands the interpreter runs, not a further reading of the line, and as plain
+  argvs they make no value sure. A reading the walk cannot follow (past `_MAX_VARIANTS`, or
+  past the walk's reading budget) refuses where it may run a module. A `$` program's value
+  (`known_argvs`) is decided with the stdin the line feeds.
+- The module commands leave the line's variable state as they found it (`_VARIABLE_STATE`,
+  put back after `_walk_commands`), and so do the commands a path-named interpreter or a
+  `$` program's wrapper runs (`named_inner`, `valued`): a child process sets no shell
+  variable, and a value recorded there turned a later read of the line undecided. The mark
+  is taken before such a text is scanned, so the scanner's arrays and functions are put
+  back too. What a `$` program's eval or precommand value runs (`prefixed`) runs in the
+  line's own shell: it is walked beside the command (`beside=True`, so a scanned array
+  unsures a name rather than hiding its values) at the command's place with `plain`
+  False, and never put back. Placed as plain, its assignment would become the latest sure
+  one and lower 1.3.9's verdict (`D=rm; X=eval; $X 'D=x'; $D -rf /tmp/x`); put back, its
+  scanned array hid a value the line gave (the third review's drop). The
+  state is put back by an undo journal (`_Walk._mark` / `_put_back`): every change to a
+  `_VARIABLE_STATE` field goes through `_add_to`, `_append_to`, `_extend`, `_entry`,
+  `_put` or `_flag`, or it is not undone; a copy of the state per reading made long lines
+  quadratic. Add a new variable-state field to `_VARIABLE_STATE` and change it only
+  through those helpers. A wrapper's own inner command (`python3 -m mapfile D`, `env read
+  D`) still leaves its changes, as 1.3.9 did: putting it back lowers 1.3.9's ask to allow
+  on a benign value.
+- The module walk is bounded by work, not only by readings: a command already walked with
+  the same context at no greater depth is skipped (`_module_key`; any command that records
+  a variable or tokenizes text makes the walk unclean and turns the memo off), and the
+  walk refuses past `4 * len(line) + 1024` characters of walked commands. A refusal met
+  there keeps the walk (`_Unanalyzable.walk`), so an unreadable URL host stays the reason
+  in shadow mode (`_walked_unreadable_url`); never let a waivable refusal replace it. A
+  refusal met in the line's own segments leaves the rest walked (`_Walk.of`), and so does
+  one met in any text or argv a command runs (`_Walk._walk_item`, and the groups loop over
+  what a command runs): the first refusal is raised after, with the walk, so the hosts
+  every command names are read. A reader's unexpected shape (`_READER_ERRORS`) is such a
+  refusal ("it cannot be read"), never an exception that leaves the walk behind. A memo hit
+  counts the skipped walk's reach toward the nesting limit.
+- An interpreter named by a path, or a Python in any spelling `install_command._python_name`
+  folds (a free-threaded name, another case, a Windows suffix, path or drive letter, the
+  windowed and debug builds, zsh's `=`, the `py` launcher with its picking word dropped by
+  `_launcher_words`), is read by `_named_interpreter` as one in the line as written and in
+  its readings: it refuses where its name does, and what it runs is walked beside it
+  (`named_inner` in `_command`), whose leaves are leaves of the line: allow rules read them
+  as they read python3's module commands. It is never made a wrapper, so allow rules read
+  the command itself as written too: making `PYTHON3` or `py` one would let
+  `allow=("pip *",)` admit `PYTHON3 -m pip install x`, which 1.3.9 refused. The same fold decides where a Python's module writes
+  (`_python_module_writes`) and which interpreters a glob among the options holds
+  (`_interpreter_named` in `_planted_globs`, `_valued_globs`, `_shifting_words`). A refusal
+  such an interpreter meets (its words, its readings, what it runs) is kept by
+  `_Walk._defer` and raised by `_Walk.of` once the line is walked, with the walk on it, so
+  an unreadable URL host anywhere in the line stays the reason, as it was while 1.3.9 read
+  no interpreter there; a wrapper's own refusal (`python3 -c 1`) still stops the walk where
+  it stands, as in 1.3.9 (the line's other segments are still walked for their hosts). A
+  `$` program whose value names a wrapper, a precommand word or `eval` walks the command it
+  runs beside the line's own (`valued` and `prefixed` in `_command`, `_prefixed_command`; a
+  value assigned after a keyword read through `_ValuesWith`, built once while
+  `keyword_values` stays the same), never in place of it. A launcher's pick a reading gives
+  (`X=-3.12-arm64; py $X -c 1`) is dropped by `_launcher_words` in `_interpreter_values`
+  and `_read_unset` before the reader sees the words. find's `{}` among an interpreter's
+  options is refused where it may start with `-` (`_Walk._marker_may_be_option`): a start
+  that is an expression word or that the shell decides (`$`, a glob), and under
+  `-execdir` / `-okdir` (BSD passes the bare name) unless `_names_no_option` holds for the
+  action's name tests.
+- Deny and ask rules read `_Walk.operand_forms`: each command with the values the line gives
+  its `$` words, values assigned after a keyword and a literal array's elements
+  (`_array_elements`, `_array_forms`). A command whose `$` words take more values or
+  combinations than `_operand_values` reads goes to `_Walk.operands_cut`; it is refused as
+  unanalyzable where a deny rule names its program and asked about where only ask rules
+  do (`_cut_for_a_rule`, after the held list, so a later deny still stands): a rule is
+  never read against part of the values. The count that decides it (`_past_the_values`,
+  `_forms_count`) mirrors `_with_values`: each expansion as written or as one of its
+  values, so a cut and a full read meet at 32 forms. `_array_forms` reads a negative index
+  from the end and cuts past 32 assignments or `_MAX_ARRAY_ELEMENTS` elements, at an
+  element holding `$` and at an index of more than nine digits (never `int()` of a longer
+  one). Forms are kept once (`_add_operand_forms`) and charged to the decision's character
+  budget; past it the command is a cut. A program value assigned after a keyword is read
+  for writers (`commands`) and in `known_argvs`. Not read: `set --`, `read`,
+  `${X:=WORD}` in another command, computed forms, `$X$NOPE` and an element set after the
+  literal.
 - A new wrapper-like program is a `_LAUNCHING_OPTIONS` reader (judged itself, its text
   walked beside it, left out of `_Walk.lines`), not a `_WRAPPERS` entry: a wrapper needs no
   allow rule of its own, so making one lowers verdicts under an allow list.

@@ -296,6 +296,10 @@ preset, and
   the installer's registry forced as `kinds`, so `installs_from` never skips an install. An
   `_Unanalyzable` line or an `InstallSpec.uninspectable` is `DENY_UNINSPECTABLE`. A new
   installer is a `_READERS` entry plus a `_Syntax`; an unknown option is read as a flag.
+  A `command` beside an `args` list is `[command, *args]` when `_BARE_PROGRAM_RE` takes it,
+  and (1.3.10) both a line and that argv otherwise (a Windows path, a space). What names a
+  Python is `install_command._python_name` with `_launcher_words` (the `py` launcher's
+  picking word), read by the shell walk and `installed_command` alike.
 - **`release_age.py` makes HTTPS requests only through `registry_release_time_lookup()`**
   (GHSA-h82f-cjm4-g22r), which a caller builds, or the preset does by default since 0.10.37
   (`min_release_age_hours=None` stops it; a guard given `installs_from` with no

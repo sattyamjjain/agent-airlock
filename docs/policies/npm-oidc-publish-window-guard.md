@@ -254,12 +254,17 @@ argument. Until 0.10.37 the guard read only `package`, `version` and `url`, so
 2026-11-27) written as `pip install` or `uvx` reached no list and no release-age check.
 
 The guard now reads `command`, `cmd` and `argv` too. A string is a shell line, split and
-followed through its wrappers (`cd x && ...`, `sudo`, `env`, `sh -c`, `python -m pip`) the
-way [`ShellCommandPolicy`](../guide/shell-commands.md) reads it; a list of strings is one
-argv; a bare `command` beside an `args` list (an MCP server launch,
-`{"command": "npx", "args": ["-y", "x"]}`) is the argv `[command, *args]`. Each package an
-install names takes the path a `package` argument takes, in the registry its installer
-names:
+followed through its wrappers (`cd x && ...`, `sudo`, `env`, `sh -c`, `python -m pip`;
+since 1.3.10 also a Python named by a path or a free-threaded name, `.venv/bin/python -m
+pip`, or spelled another way: in another case, with a Windows suffix, path or drive letter,
+as the windowed or a debug build, or through the `py` launcher, `py -3.12 -m pip`) the way
+[`ShellCommandPolicy`](../guide/shell-commands.md) reads it; a list of strings is one argv;
+a bare `command` beside an `args` list (an MCP server launch,
+`{"command": "npx", "args": ["-y", "x"]}`) is the argv `[command, *args]`, and since 1.3.10
+any other `command` beside one (a Windows path such as `C:\Python312\python.exe`, a path
+with a space) is read both as a line and as that argv, since a launch starts its program
+with no shell. Each package an install names takes the path a `package` argument takes,
+in the registry its installer names:
 
 | Installer | Read as |
 |---|---|

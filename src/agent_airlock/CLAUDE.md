@@ -693,7 +693,10 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      (`_Walk.scripts`, `sh FILE`): asked about with an ask rule else denied, like an
      undecided target, unless an allow rule names that exact path with no glob.
      `_innermost_argvs` hands the walk's leaves (with `_Walk.fed`: words `xargs` /
-     `find -exec` add) to `OIDCPublishWindowGuard`'s install reading. A command carrying a
+     `find -exec` add; among them what a path-named interpreter, or a Python spelled any way
+     `mcp_spec.install_command._python_name` folds, runs: `PYTHON3`,
+     `C:\Python312\python.exe`, `python3-dbg`, `py -3.12` through `_launcher_words`) to
+     `OIDCPublishWindowGuard`'s install reading. A command carrying a
      `_ACTION_OPTIONS` option
      (`find -delete`, `-fprint*`, `-fls`) is admitted only by an allow rule naming it, a wrapper
      `find` too. Ask escalates (rule `shell_command`). `quantum_vulnerable` (0.11.0, `"ask"` / `"deny"`,
@@ -876,7 +879,18 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `_may_be_option`, where `_PATTERN_SYNTAX` counts as the shell deciding the word),
      `_refuse_re_evaluated` (arithmetic, `_math_texts` with `_MODULE_MATH` for zsh/system,
      subscripts, `${X@P}`, `compgen -W`, quoted compound values) and
-     `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held). An
+     `_hold_shifting_words` (`_shifting_words`: words `nullglob` or `{,}` removes, held).
+     Since 1.3.10 the two interpreter passes run in `_read_interpreters`, which also walks
+     the commands each reading's modules run (`_ModuleReading`) inside the outer walk at the
+     interpreter's place (`_InterpreterPlace`, `_walk_readings`: once per place, refused past
+     a budget of readings and of `4 * len(line) + 1024` walked characters, commands already
+     walked skipped by `_module_key`, variable state restored after), repeats for
+     interpreters those commands hold, and runs `_refuse_descriptor_links` again when they
+     add links; `_read_unset` passes over only a stdin program with no fed stdin and
+     Python's `-m` naming no module (`_NamesNoModule`), recording what runs first. What a
+     command runs is walked item by item (`_Walk._walk_item`): a refusal, or a reader's
+     exception (`_READER_ERRORS`, refused as "it cannot be read"), leaves the rest walked
+     and the first is raised after, as `_Walk.of` does for the line's segments. An
      interpreter's script or preload matching `_STDIN_FILE` is refused; `_python_module`
      follows `runpy`, `trace --module` and the profilers, and `_python_stdin_scripts` refuses
      `-` or a descriptor as their script. `_dangerous_assignment` refuses `_CODE_TABLES`
