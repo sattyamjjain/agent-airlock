@@ -6,8 +6,9 @@ host's shape; ``hosts/``), ``GET /v1/healthz`` and ``GET /v1/contract`` (the wir
 the version and the current policy digest).
 
 Serve never reads a relative path from the directory it runs in (1.3.10): it reads one
-under ``X-Airlock-Cwd``, the directory the client's tool opens it in (an absolute path,
-else 400), and refuses it when the request names none. A hook payload's own ``cwd``
+under ``X-Airlock-Cwd``, the directory the client's tool opens it in, and refuses it when
+the request names none. The header is sent once, as an absolute path with no surrounding
+whitespace, control character or ``..`` segment, else 400. A hook payload's own ``cwd``
 comes first.
 
 Every request a client cannot trust the answer to gets a non-200 status, and a client
@@ -50,7 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from .._base_dir import reading_under
+from .._base_dir import reading_under, trimmed, usable_directory
 from .._log import structlog
 from ..exceptions import AirlockError
 from ..mcp_spec.bind_address_guard import BindAddressGuardConfig, validate_bind_address
@@ -455,6 +456,21 @@ class DoorServer:
 _Route = Callable[[Any, str | None, str | None], tuple[int, dict[str, Any]]]
 
 
+def _cwd_header_problem(values: list[str]) -> str | None:
+    """Why the ``X-Airlock-Cwd`` values a request carries name no directory, else None
+    (1.3.10): a repeated header, or one that is not an absolute path, or holds surrounding
+    whitespace, a control character or a ``..`` segment, any of which would leave the
+    call's relative paths with no directory to be read under."""
+    if len(values) > 1:
+        return "X-Airlock-Cwd must be sent once"
+    if values and (trimmed(values[0]) != values[0] or usable_directory(values[0]) != values[0]):
+        return (
+            "X-Airlock-Cwd must be an absolute path with no surrounding whitespace, "
+            "control character or '..' segment"
+        )
+    return None
+
+
 def _read_under(
     cwd: str | None, work: Callable[[], tuple[int, dict[str, Any]]]
 ) -> tuple[int, dict[str, Any]]:
@@ -588,12 +604,11 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             # sends no working directory), and since 1.3.10 /v1/check and the standards
             # routes read it too. Serve never reads a relative path from its own directory:
             # with no header one is refused.
-            cwd = self.headers.get("X-Airlock-Cwd") if self.headers else None
-            if cwd is not None and (not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd)):
-                return lambda _document, _principal: (
-                    400,
-                    {"error": "X-Airlock-Cwd must be an absolute path"},
-                )
+            values = (self.headers.get_all("X-Airlock-Cwd") if self.headers else None) or []
+            problem = _cwd_header_problem([str(value) for value in values])
+            if problem is not None:
+                return lambda _document, _principal: (400, {"error": problem})
+            cwd = str(values[0]) if values else None
             return lambda document, principal: route(document, principal, cwd)
 
         def _known_route(self) -> _Route | None:

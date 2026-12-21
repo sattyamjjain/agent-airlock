@@ -438,6 +438,23 @@ class _Serve:
         )
         threading.Thread(target=self.door.serve_forever, daemon=True).start()
 
+    def post_headers(self, route: str, body: Any, cwds: list[str]) -> tuple[int, dict[str, Any]]:
+        """POST with each of ``cwds`` as its own X-Airlock-Cwd header line."""
+        import http.client
+
+        port = int(self.door.server.server_address[1])  # type: ignore[index]
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        data = json.dumps(body).encode()
+        conn.putrequest("POST", route)
+        conn.putheader("Authorization", f"Bearer {_TOKEN}")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(len(data)))
+        for cwd in cwds:
+            conn.putheader("X-Airlock-Cwd", cwd)
+        conn.endheaders(data)
+        response = conn.getresponse()
+        return response.status, json.loads(response.read())
+
     def post(self, route: str, body: Any, cwd: str | None = None) -> tuple[int, dict[str, Any]]:
         import http.client
 
@@ -495,6 +512,17 @@ def _allowed(route: str, body: dict[str, Any]) -> bool:
     return body["decision"] is True
 
 
+_EVERY_ROUTE = (
+    ("/v1/check", _check),
+    ("/access/v1/evaluation", _authzen),
+    ("/v1/acs", _acs),
+    (
+        "/v1/hooks/docker-mcp",
+        lambda path: {"Params": {"name": "read", "arguments": {"path": path}}},
+    ),
+)
+
+
 class TestEveryDoorReadsUnderTheDirectoryItsHostNames:
     """(1.3.10) No door reads a relative path from the directory it runs in, bar those
     that run where their host's tools do (``airlock check``, ``airlock run``, the
@@ -529,6 +557,31 @@ class TestEveryDoorReadsUnderTheDirectoryItsHostNames:
     def test_a_relative_header_is_400(self, serve: _Serve, route: str, body: Any) -> None:
         assert serve.post(route, body("docs/a.txt"), "rel/dir")[0] == 400
         assert serve.post(route, body("docs/a.txt"), "/a/b\x01c")[0] == 400
+
+    @pytest.mark.parametrize(
+        "cwds",
+        [
+            ["{work}", "{work}"],
+            ["{work}", "/elsewhere"],
+            ["{work} "],
+            ["{work}\xa0"],
+            ["{work}/docs/.."],
+            ["{work}/../work"],
+        ],
+        ids=["twice", "two-directories", "trailing-space", "trailing-nbsp", "dotdot-end", "dotdot"],
+    )
+    def test_a_header_that_names_no_directory_is_400(
+        self, serve: _Serve, work: Path, cwds: list[str]
+    ) -> None:
+        headers = [cwd.format(work=work) for cwd in cwds]
+        for route, body in _EVERY_ROUTE:
+            status, answer = serve.post_headers(route, body("docs/a.txt"), headers)
+            assert status == 400 and "X-Airlock-Cwd" in answer["error"], (route, headers)
+
+    def test_a_header_that_names_a_directory_is_read(self, serve: _Serve, work: Path) -> None:
+        for route, body in _EVERY_ROUTE:
+            status, answer = serve.post_headers(route, body("docs/a.txt"), [f"{work}/"])
+            assert status == 200, (route, answer)
 
     def test_contextforge(
         self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
