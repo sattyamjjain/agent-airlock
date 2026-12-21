@@ -311,10 +311,11 @@ def permission_prompt_server(
             request's input too (0.14.0).
         engine: The door engine to decide with (implies ``screen_input``).
 
-    A ``policy`` that sets what no door applies (``data_flow_policy``: the server decides
-    through the door engine or by tool name, and neither reads the tags it needs) still gets
-    a server, which denies every request with the reason: whether Claude Code runs on
-    without a permission-prompt server that exits is not verified.
+    A ``policy`` that sets what no door applies (``data_flow_policy``,
+    ``capability_policy``: the server decides through the door engine or by tool name, and
+    neither reads the tags they need) still gets a server, which denies every request with
+    the reason: whether Claude Code runs on without a permission-prompt server that exits
+    is not verified.
 
     Raises:
         ImportError: FastMCP is not installed (``pip install "agent-airlock[mcp]"``).

@@ -1,9 +1,10 @@
 """A door refuses a policy that sets what no door can apply.
 
 ``data_flow_policy`` (``@Airlock`` step 2.4) reads the ``@source`` / ``@sink`` tags on the
-tool's own Python function. A door checks a call through a proxy built from the tool's JSON
-Schema, which carries none, so under a door the gate never ran and a policy that set it was
-accepted without a word.
+tool's own Python function, and ``capability_policy`` (step 4, on the policy or in the
+``[airlock]`` table) its ``@requires`` capabilities. A door checks a call through a proxy
+built from the tool's JSON Schema, which carries none of them, so under a door both gates
+never ran and a policy that set them was accepted without a word.
 
 Every door now refuses such a policy. A door whose host runs on without it when it fails to
 start (the ContextForge plug-in, Claude Code's permission-prompt server) starts and refuses
@@ -31,6 +32,7 @@ import pytest
 import airlock_hook_client
 from agent_airlock import AirlockConfig, DataFlowPolicy, SecurityPolicy
 from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.capabilities import Capability, CapabilityPolicy
 from agent_airlock.doors import DecisionEngine, DoorPolicyError
 from agent_airlock.doors.server import DoorServer, ServeOptions
 from agent_airlock.doors.wire import stateful_features
@@ -38,11 +40,15 @@ from agent_airlock.policy_file import PolicyFile
 
 PLAIN = 'schema_version = 1\nallowed_tools = ["*"]\n'
 WITH_DATA_FLOW = PLAIN + '\n[data_flow_policy]\non_sink_after_source = "deny"\n'
+WITH_CAPABILITY = PLAIN + '\n[capability_policy]\ndenied = ["PROCESS_SHELL"]\n'
+WITH_AIRLOCK_CAPABILITIES = PLAIN + '\n[airlock.capabilities]\ndenied = ["PROCESS_SHELL"]\n'
 SCHEMA = {"type": "object", "properties": {"to": {"type": "string"}}, "required": ["to"]}
 TOKEN = "t" * 40
 
 VARIANTS = [
     pytest.param("data_flow_policy", WITH_DATA_FLOW, id="data_flow_policy"),
+    pytest.param("capability_policy", WITH_CAPABILITY, id="capability_policy"),
+    pytest.param("capability_policy", WITH_AIRLOCK_CAPABILITIES, id="airlock-capabilities"),
 ]
 STATELESS = pytest.mark.parametrize(
     "extra", [[], ["--stateless-ok"]], ids=["plain", "stateless-ok"]
@@ -113,12 +119,41 @@ def _ask(server: Any, tool: str = "Bash") -> dict[str, Any]:
 
 
 class TestTheEngine:
-    def test_a_policy_that_sets_one_is_refused_at_construction(self, tmp_path: Path) -> None:
-        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+    @pytest.mark.parametrize(
+        ("name", "policy", "config"),
+        [
+            ("data_flow_policy", SecurityPolicy(data_flow_policy=DataFlowPolicy()), None),
+            (
+                "capability_policy",
+                SecurityPolicy(capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)),
+                None,
+            ),
+            (
+                "capability_policy",
+                SecurityPolicy(),
+                AirlockConfig(capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)),
+            ),
+        ],
+        ids=["data_flow_policy", "capability_policy", "config-capability_policy"],
+    )
+    def test_a_policy_that_sets_one_is_refused_at_construction(
+        self, tmp_path: Path, name: str, policy: SecurityPolicy, config: AirlockConfig | None
+    ) -> None:
+        policy = SecurityPolicy(**{**policy._public_kwargs(), "allowed_tools": ["*"]})
+        with pytest.raises(DoorPolicyError) as raised:
+            DecisionEngine(policy, config=config, state_dir=tmp_path)
+        _names_the_setting(str(raised.value), name)
+        assert raised.value.settings == (name,)
+
+    def test_both_are_named_together(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            data_flow_policy=DataFlowPolicy(),
+            capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+        )
         with pytest.raises(DoorPolicyError) as raised:
             DecisionEngine(policy, state_dir=tmp_path)
-        _names_the_setting(str(raised.value))
-        assert raised.value.settings == ("data_flow_policy",)
+        assert raised.value.settings == ("data_flow_policy", "capability_policy")
 
     def test_the_error_is_not_a_value_error(self) -> None:
         """LiteLLM starts the proxy without a guardrail whose constructor raises
@@ -207,9 +242,13 @@ class TestTheEngine:
         refused = sibling.check(_request())
         assert (refused.decision, refused.rule_id) == ("deny", "door_policy_unapplied")
 
-    def test_it_is_not_a_setting_that_counts_across_calls(self) -> None:
-        """A one-shot door must not advise ``airlock serve`` for it: serve refuses it too."""
-        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+    def test_neither_is_a_setting_that_counts_across_calls(self) -> None:
+        """A one-shot door must not advise ``airlock serve`` for them: serve refuses both."""
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            data_flow_policy=DataFlowPolicy(),
+            capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+        )
         assert stateful_features(policy) == []
 
 
@@ -601,13 +640,20 @@ class TestTheCommands:
             assert json.loads(out)["version"] == "2.1.0"
 
 
-def test_the_python_red_team_runs_without_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize("in_config", [False, True], ids=["policy", "config"])
+def test_the_python_red_team_runs_without_them(tmp_path: Path, in_config: bool) -> None:
     from agent_airlock.red_team import red_team
 
-    policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
-    report = red_team([{"name": "send_email", "inputSchema": SCHEMA}], policy=policy)
+    caps = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+    policy = SecurityPolicy(
+        allowed_tools=["*"],
+        data_flow_policy=DataFlowPolicy(),
+        capability_policy=None if in_config else caps,
+    )
+    config = AirlockConfig(capability_policy=caps) if in_config else None
+    report = red_team([{"name": "send_email", "inputSchema": SCHEMA}], policy=policy, config=config)
     assert report.tools and report.tools[0].baseline_allowed
     (note,) = [w for w in report.warnings if "single-call" in w]
-    assert "data_flow_policy" in note
+    assert "data_flow_policy, capability_policy" in note
     with pytest.raises(DoorPolicyError):  # the door engine itself still refuses the policy
         DecisionEngine(policy, state_dir=tmp_path)

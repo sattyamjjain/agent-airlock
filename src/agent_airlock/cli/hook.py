@@ -9,7 +9,8 @@ Augment, Devin, and through Airlock's plugins Amp, OpenCode and Kilo Code (0.18.
 ``$AIRLOCK_POLICY_FILE``. One process per call cannot keep counts across calls, so a
 policy with rate limits, sequence or run guards, budgets or the effect guard is refused
 in-process unless ``--stateless-ok``, and one that sets what no door applies
-(``data_flow_policy``) is refused whatever the flags say, here and under ``airlock serve``.
+(``data_flow_policy``, ``capability_policy``) is refused whatever the flags say, here and
+under ``airlock serve``.
 Any failure is the host's refusal, never an allow,
 and logs go to ``<state dir>/hook.log``, never to the streams the host reads. Either way
 ``--timeout`` bounds the whole decision, the exchange with ``airlock serve`` included

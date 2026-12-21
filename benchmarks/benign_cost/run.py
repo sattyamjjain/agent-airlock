@@ -214,11 +214,14 @@ def _preset_builder(name: str, surface: str) -> Callable[[Task], SecurityPolicy]
 
 
 def replay(arm: Arm, tasks: list[Task], state_dir: Path) -> dict[tuple[str, str], Tally]:
-    from agent_airlock.doors.engine import DecisionEngine
+    from agent_airlock.doors.engine import DecisionEngine, _without_unapplied
 
     tallies: dict[tuple[str, str], Tally] = collections.defaultdict(Tally)
     for task in tasks:
-        engine = DecisionEngine(arm.build(task), agent_id=AGENT_ID, state_dir=state_dir)
+        # What no door applies (five policy presets set capability_policy) could not act on
+        # a replayed call, and the engine refuses a policy that sets it: replay without it.
+        policy, _, _ = _without_unapplied(arm.build(task), None)
+        engine = DecisionEngine(policy, agent_id=AGENT_ID, state_dir=state_dir)
         tally = tallies[(task.family, task.suite)]
         tally.tasks += 1
         hit = False

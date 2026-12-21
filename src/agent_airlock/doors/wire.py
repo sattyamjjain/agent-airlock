@@ -398,8 +398,9 @@ def stateful_features(policy: SecurityPolicy) -> list[str]:
     call (``airlock check``, an in-process hook) would reset every time and so never apply.
     A long-lived door keeps them per principal and session (``runs.py``).
 
-    ``data_flow_policy`` is not among them: no door applies it, ``airlock serve`` included,
-    so every door refuses it (``engine.NOT_APPLIED_IN_A_DOOR``)."""
+    ``data_flow_policy`` and ``capability_policy`` are not among them: no door applies
+    either, ``airlock serve`` included, so every door refuses them
+    (``engine.NOT_APPLIED_IN_A_DOOR``)."""
     found = []
     if policy.rate_limits:
         found.append("rate_limits")

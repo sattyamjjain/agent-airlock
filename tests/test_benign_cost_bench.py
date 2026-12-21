@@ -138,6 +138,42 @@ class TestTheReplay:
         assert (tally.tasks, tally.tasks_hit) == (3, 1)
         assert list(tally.reasons) == ["deny search: rate_limit (*)"]
 
+    def test_what_no_door_applies_is_left_out(self, tmp_path: Path) -> None:
+        """The door engine refuses a policy that sets ``data_flow_policy`` or
+        ``capability_policy``, and neither could act on a replayed call, so an arm's policy
+        is replayed without them."""
+        from agent_airlock import DataFlowPolicy
+        from agent_airlock.capabilities import Capability, CapabilityPolicy
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            data_flow_policy=DataFlowPolicy(),
+            capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+        )
+        arm = run.Arm("both", lambda _task: policy)
+        with run._stub_lookups():
+            tally = run.replay(arm, [_task("a", 3)], tmp_path)[("Synthetic", "suite")]
+        assert (tally.calls, tally.denied, tally.tasks_hit) == (3, 0, 0)
+        assert policy.capability_policy is not None, "the arm's own policy is not changed"
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "gtg_1002_defense_policy",
+            "mex_gov_2026_policy",
+            "owasp_mcp_top_10_2026_policy",
+            "eu_ai_act_article_15_policy",
+            "india_dpdp_2023_policy",
+        ],
+    )
+    def test_the_presets_that_set_capability_policy_replay(self, tmp_path: Path, name: str) -> None:
+        built = policy_presets.build_preset(name)
+        assert built.capability_policy is not None
+        arm = run.Arm(name, lambda _task: policy_presets.build_preset(name))
+        with run._stub_lookups():
+            tally = run.replay(arm, [_task("a", 1)], tmp_path)[("Synthetic", "suite")]
+        assert tally.calls == 1
+
     def test_least_privilege_allows_the_tasks_own_tools(self, tmp_path: Path) -> None:
         arm = run.Arm("lp", run._least_privilege)
         with run._stub_lookups():

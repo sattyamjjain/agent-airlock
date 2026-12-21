@@ -592,16 +592,16 @@ def red_team(
         state_dir: Where the engine keeps its audit log and pins; a fresh temporary
             directory by default, so the attacks never mix with a real audit log.
 
-    Settings no door applies (``data_flow_policy``) are left out of the policy and config
-    the attacks run under, with one warning saying so: each attack is a single call through
-    the door engine, which refuses a policy that sets one, and the gate could not fire on a
-    single call anyway. A resolver is used as it is.
+    Settings no door applies (``data_flow_policy``, ``capability_policy``) are left out of
+    the policy and config the attacks run under, with one warning naming them: each attack
+    is a single call through the door engine, which refuses a policy that sets one, and
+    neither gate could act on it anyway. A resolver is used as it is.
 
     Raises:
         DoorPolicyError: ``policy`` is a ``PolicyFile`` whose last load sets one, which the
             door engine refuses (a resolver that returns one has every attack refused).
     """
-    from .doors.engine import DecisionEngine
+    from .doors.engine import DecisionEngine, _without_unapplied
     from .policy import SecurityPolicy
 
     report = RedTeamReport()
@@ -639,31 +639,6 @@ def _unapplied_note(names: tuple[str, ...]) -> str:
         f"{_NOT_EXERCISED}: {', '.join(names)} (no door applies {them}, so the attacks ran "
         f"without {them})"
     )
-
-
-def _without_unapplied(policy: Any, config: Any) -> tuple[Any, Any, tuple[str, ...]]:
-    """``policy`` (a ``SecurityPolicy``) and ``config`` without the settings no door applies,
-    and their names. The door engine still refuses the originals; these copies are only the
-    red team's own."""
-    import dataclasses
-
-    from .config import AirlockConfig
-    from .doors.engine import _unapplied
-    from .policy import SecurityPolicy
-
-    held = policy if isinstance(policy, SecurityPolicy) else None
-    found = _unapplied(held, config if isinstance(config, AirlockConfig) else None)
-    if not found:
-        return policy, config, ()
-    if held is not None:
-        kwargs: dict[str, Any] = dict(held._public_kwargs())
-        kwargs.update((k, None) for k in found if k in kwargs)
-        policy = SecurityPolicy(**kwargs)
-    if isinstance(config, AirlockConfig):
-        fields = {f.name for f in dataclasses.fields(config)}
-        cleared: dict[str, Any] = {k: None for k in found if k in fields}
-        config = dataclasses.replace(config, **cleared)
-    return policy, config, found
 
 
 _RULES = {

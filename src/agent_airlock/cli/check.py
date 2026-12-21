@@ -8,8 +8,8 @@ or the command line could not be read.
 Each run is one process, so a setting that counts across calls (rate limits, sequence or
 run guards, amplification budgets, the effect guard) would reset on every call and never
 apply: such a policy is refused unless ``--stateless-ok`` says the caller knows. Use
-``airlock serve`` for those. A policy that sets what no door applies (``data_flow_policy``)
-is refused whatever the flags say (``DoorPolicyError``).
+``airlock serve`` for those. A policy that sets what no door applies (``data_flow_policy``,
+``capability_policy``) is refused whatever the flags say (``DoorPolicyError``).
 """
 
 from __future__ import annotations

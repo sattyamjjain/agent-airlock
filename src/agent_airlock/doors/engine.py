@@ -16,11 +16,11 @@ for a Python tool, and
   path rebound to where the check looked), come back as ``updated_arguments``.
 
 A policy that sets what no door can apply (:data:`NOT_APPLIED_IN_A_DOOR`: the
-source-to-sink gate, which reads ``@source`` / ``@sink`` tags a proxy never carries) is
-refused, never run without it: the engine raises :class:`DoorPolicyError` when it is built
-with one (unless told to start anyway), and refuses every call, with the reason and an
-audit record, while its policy sets one (a reloaded policy file);
-:meth:`DecisionEngine.policy_digest` raises too.
+source-to-sink gate and the capability gate, which read ``@source`` / ``@sink`` and
+``@requires`` tags a proxy never carries) is refused, never run without it: the engine
+raises :class:`DoorPolicyError` when it is built with one (unless told to start anyway), and
+refuses every call, with the reason and an audit record, while its policy or ``[airlock]``
+table sets one (a reloaded policy file); :meth:`DecisionEngine.policy_digest` raises too.
 
 The caller's identity comes from the engine's configuration or the serve token's
 principal, never from the request. An in-process adapter (``integrations._engine_hooks``)
@@ -102,6 +102,12 @@ NOT_APPLIED_IN_A_DOOR: dict[str, str] = {
         "out of a policy a door loads and set it on in-process @Airlock tools marked with "
         "@source and @sink"
     ),
+    "capability_policy": (
+        "the capability gate reads the @requires capabilities on the tool's own Python "
+        "function, and a door's proxy carries none, so the gate would never run; leave it "
+        "out of a policy, and of the [airlock] table, a door loads and set it on in-process "
+        "@Airlock tools marked with @requires"
+    ),
 }
 
 
@@ -139,6 +145,28 @@ def _refuse_unapplied(policy: SecurityPolicy | None, config: AirlockConfig | Non
     found = _unapplied(policy, config)
     if found:
         raise DoorPolicyError(found)
+
+
+def _without_unapplied(
+    policy: SecurityPolicy | Any, config: AirlockConfig | None
+) -> tuple[SecurityPolicy | Any, AirlockConfig | None, tuple[str, ...]]:
+    """Copies of ``policy`` (when a ``SecurityPolicy``) and ``config`` without the settings
+    no door applies, and their names; a resolver and a ``None`` pass through. For a caller
+    that knows its calls could not reach those gates anyway (``red_team``, the benign-cost
+    replay): the engine still refuses the originals."""
+    held = policy if isinstance(policy, SecurityPolicy) else None
+    found = _unapplied(held, config)
+    if not found:
+        return policy, config, ()
+    if held is not None:
+        kwargs: dict[str, Any] = dict(held._public_kwargs())
+        kwargs.update((name, None) for name in found if name in kwargs)
+        policy = SecurityPolicy(**kwargs)
+    if config is not None:
+        fields = {spec.name for spec in dataclasses.fields(config)}
+        cleared: dict[str, Any] = {name: None for name in found if name in fields}
+        config = dataclasses.replace(config, **cleared)
+    return policy, config, found
 
 
 def default_state_dir() -> Path:
