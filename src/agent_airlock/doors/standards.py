@@ -96,6 +96,11 @@ def _schema_for(
     return schema
 
 
+def _session(session_id: Any) -> str | None:
+    """The session a call names, as the engine is handed it (:func:`_engine_check`)."""
+    return session_id[:256] if isinstance(session_id, str) and session_id else None
+
+
 def _checked_name(name: Any, what: str) -> str:
     if not isinstance(name, str) or not name:
         raise _BadRequest(f"{what} needs a name")
@@ -113,8 +118,14 @@ def _refusal(
     *,
     block_reason: str = "policy_indeterminate",
     hints: list[str] | None = None,
+    session_id: Any = None,
+    halts_as: str | None = None,
 ) -> Verdict:
-    """A refusal the engine did not decide, audited as the engine's are. Never raises."""
+    """A refusal the engine did not decide, audited as the engine's are, that halts the
+    call's run (the principal's and ``session_id``'s) when the policy's ``RunGuard`` says
+    so, as the engine does for its own (``halt_on_refusal``). ``halts_as`` is the block
+    reason a refusal that decides the call halts with, where its record says
+    ``policy_indeterminate``. Never raises."""
     config = engine.config
     try:
         AuditLogger(
@@ -130,6 +141,9 @@ def _refusal(
         )
     except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
         logger.error("door_standard_unaudited", tool=tool, error_type=type(exc).__name__)
+    engine.halt_on_refusal(
+        tool, halts_as or block_reason, principal=principal, session_id=_session(session_id)
+    )
     return Verdict(
         request_id="standard",
         decision="deny",
@@ -173,6 +187,7 @@ def _decide(
                 principal,
                 block_reason="validation_error",
                 hints=["The operator can review it with: airlock hook pins list"],
+                session_id=session_id,
             )
         return _engine_check(
             engine, host, tool, schema, arguments, principal, session_id, tool_call_id, metadata
@@ -189,6 +204,7 @@ def _decide(
             "AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
             "standard_check_failed",
             principal,
+            session_id=session_id,
         )
 
 
@@ -204,8 +220,9 @@ def _engine_check(
     metadata: Mapping[str, Any] | None,
 ) -> Verdict:
     context: dict[str, Any] = {"metadata": dict(metadata or {})}
-    if isinstance(session_id, str) and session_id:
-        context["session_id"] = session_id[:256]
+    session = _session(session_id)
+    if session is not None:
+        context["session_id"] = session
     if isinstance(tool_call_id, str) and tool_call_id:
         context["tool_call_id"] = tool_call_id[:256]
     return engine.check(
@@ -227,6 +244,13 @@ def _verdict_context(verdict: Verdict) -> dict[str, Any]:
 
 
 # -- AuthZEN ------------------------------------------------------------------------------
+
+
+def _definite(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The halt terms of an AuthZEN request refused for what it asks (an action or a
+    resource Airlock does not decide): its session, halted as a call the policy does not
+    allow, so only ``irreversible_tools`` halts on it, not the default ``halt_on``."""
+    return {"session_id": context.get("session_id"), "halts_as": "policy_violation"}
 
 
 def _typed_entity(value: Any) -> TypeGuard[Mapping[str, Any]]:
@@ -259,11 +283,11 @@ def _authzen_one(
         tool = _checked_name(resource["id"], "resource.id")
         if action["name"] != "tools/call":
             text = "AIRLOCK_BLOCK: Airlock decides the tools/call action only"
-            _refusal(engine, tool, text, "authzen_action", principal)
+            _refusal(engine, tool, text, "authzen_action", principal, **_definite(context))
             return {"decision": False, "context": {"reason": text}}
         if resource["type"] != "tool":
             text = "AIRLOCK_BLOCK: the resource type must be tool"
-            _refusal(engine, tool, text, "authzen_resource_type", principal)
+            _refusal(engine, tool, text, "authzen_resource_type", principal, **_definite(context))
             return {"decision": False, "context": {"reason": text}}
         arguments = context.get("arguments", {})
         if not isinstance(arguments, Mapping):

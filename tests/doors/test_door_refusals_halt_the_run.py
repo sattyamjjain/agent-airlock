@@ -225,6 +225,119 @@ class TestARefusalOfTheGatewaysOwn:
         assert engine._runs.run("svc", "S").halted
 
 
+class TestAStandardsDoorsRefusal:
+    """The AuthZEN and OWASP ACS routes' own refusals halt the session's run as the hook
+    doors' do."""
+
+    WIPE = SecurityPolicy(
+        allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["wipe"], detect_loops=False)
+    )
+
+    @staticmethod
+    def _authzen(
+        engine: DecisionEngine,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        schema: dict[str, Any] | None = None,
+        action: str = "tools/call",
+        session: str | None = "s1",
+    ) -> str:
+        from agent_airlock.doors.standards import authzen_evaluation
+
+        context: dict[str, Any] = {"arguments": arguments}
+        if session is not None:
+            context["session_id"] = session
+        _, answer = authzen_evaluation(
+            engine,
+            {
+                "subject": {"type": "agent", "id": "a"},
+                "action": {"name": action},
+                "resource": {
+                    "type": "tool",
+                    "id": tool,
+                    "properties": {"input_schema": schema} if schema else {},
+                },
+                "context": context,
+            },
+            "p",
+        )
+        airlock = answer["context"].get("airlock") or {}
+        return "allow" if answer["decision"] else str(airlock.get("rule_id") or "refused")
+
+    def _engine(self, tmp_path: Path, policy: SecurityPolicy | None = None) -> DecisionEngine:
+        return DecisionEngine(
+            policy or self.WIPE, state_dir=tmp_path / "state", defer_to_host=False
+        )
+
+    def test_authzens_pin_pending_of_an_irreversible_tool_halts_the_session(
+        self, tmp_path: Path
+    ) -> None:
+        engine = self._engine(tmp_path)
+        assert self._authzen(engine, "wipe", {"x": "1"}) == "allow"  # pins the shape
+        assert self._authzen(engine, "wipe", {"y": "1"}) == "pin_pending"
+        assert self._authzen(engine, "read", {"x": "1"}, schema=READ) == "run_halted"
+        assert self._authzen(engine, "read", {"x": "1"}, schema=READ, session="s2") == "allow"
+
+    def test_acss_pin_pending_of_an_irreversible_tool_halts_the_session(
+        self, tmp_path: Path
+    ) -> None:
+        from agent_airlock.doors.standards import acs_guardian
+
+        engine = self._engine(tmp_path)
+
+        def acs(tool: str, arguments: dict[str, Any], request: int) -> str:
+            params = {
+                "acs_version": "0.1.0",
+                "request_id": f"r{request}",
+                "metadata": {"session_id": "s3", "agent_id": "a"},
+                "payload": {
+                    "tool": {"name": tool},
+                    "arguments": {key: {"value": value} for key, value in arguments.items()},
+                },
+            }
+            document = {"jsonrpc": "2.0", "id": request, "method": "steps/toolCallRequest"}
+            _, answer = acs_guardian(engine, {**document, "params": params}, "p")
+            return str(answer["result"]["decision"])
+
+        assert acs("wipe", {"x": "1"}, 1) == "allow"
+        assert acs("wipe", {"y": "1"}, 2) == "deny"
+        assert acs("read", {"x": "1"}, 3) == "deny"
+        assert engine._runs.run("p", "s3").halted
+
+    def test_a_check_that_failed_halts_under_the_default_halt_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors import standards
+
+        engine = self._engine(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False))
+        )
+
+        def broken(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(standards, "_engine_check", broken)
+            assert self._authzen(engine, "read", {"x": "1"}, schema=READ) == "standard_check_failed"
+        assert self._authzen(engine, "read", {"x": "1"}, schema=READ) == "run_halted"
+
+    @pytest.mark.parametrize(("tool", "halted"), [("wipe", True), ("read", False)])
+    def test_an_action_airlock_does_not_decide_halts_only_an_irreversible_tool(
+        self, tmp_path: Path, tool: str, halted: bool
+    ) -> None:
+        engine = self._engine(tmp_path)
+        assert self._authzen(engine, tool, {"x": "1"}, action="tools/list") == "refused"
+        assert engine._runs.run("p", "s1").halted is halted
+
+    def test_a_refusal_naming_no_session_halts_nothing(self, tmp_path: Path) -> None:
+        engine = self._engine(tmp_path)
+        # Pinned, and refused by the run guard: the call belongs to no run.
+        assert self._authzen(engine, "wipe", {"x": "1"}, session=None) == "policy_violation"
+        assert self._authzen(engine, "wipe", {"y": "1"}, session=None) == "pin_pending"
+        assert len(engine._runs) == 0
+
+
 class TestARefusalBeforeCheck:
     def test_a_hooks_pin_mismatch_halts_the_session(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)
