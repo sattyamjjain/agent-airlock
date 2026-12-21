@@ -1679,6 +1679,49 @@ class TestAFileRewrittenBeforeEveryCheck:
         assert events.count("warning:policy_file_change_pending") == 2
 
 
+class TestASaveWrittenInPlace:
+    """A save written in place can still load cut short when two checks see the same cut
+    bytes, so a reload after an in-place change of size (the same inode) warns, naming the
+    safe way to save (round 2 of the 1.3.10 review)."""
+
+    def _events(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        import agent_airlock.policy_file as policy_file
+
+        events: list[str] = []
+
+        class _Recorder:
+            def __getattr__(self, level: str) -> Callable[..., None]:
+                return lambda event, **_: events.append(f"{level}:{event}")
+
+        monkeypatch.setattr(policy_file, "logger", _Recorder())
+        return events
+
+    def test_a_reload_after_one_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        events = self._events(monkeypatch)
+        with open(path, "w", encoding="utf-8") as handle:  # in place, another size
+            handle.write(OPEN + "# saved in place\n")
+        files()
+        files()
+        assert events.count("warning:policy_file_rewritten_in_place") == 1
+
+    def test_a_rename_into_place_does_not(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        events = self._events(monkeypatch)
+        _write(path, OPEN + "# renamed into place\n")
+        files()
+        assert "info:policy_file_reloaded" in events
+        assert not any("rewritten_in_place" in event for event in events)
+
+
 class _Edited:
     """The clock of a policy file another writer replaces just before its ``at``-th read:
     each read of the file (a call it resolves) asks the clock once, first."""
