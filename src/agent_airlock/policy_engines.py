@@ -6,8 +6,10 @@ model's raw argument strings, which a policy would have to parse (and could pars
 differently from the tool), but **checked facts**, normalised by Airlock first:
 
 - ``paths``: every path value (in an argument with ``x-airlock-role: path``, or under a
-  name like one, nested values, lists and ``os.PathLike`` objects included) expanded and
-  resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
+  name like one, nested values, lists and ``os.PathLike`` objects included; since 1.3.10
+  also, under any key, each value step 3 reads as a path that names a place whatever the
+  key: a ``file:`` URI, an ``os.PathLike``, and an absolute, home-relative or traversing
+  shape in any text a host reads it as) expanded and resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
   ``/etc/passwd``. A relative path resolves under the call's base directory, the directory
   a door's host opens it in (``_base_dir``, 1.3.10), and the call is refused when the host
   named none (rule ``relative_path``); with no base directory set (``@Airlock`` in
@@ -67,6 +69,7 @@ from ._base_dir import (
     UnreadableFileURI,
     current_base,
     file_uri_paths,
+    file_uri_prose,
     path_texts,
     under_base,
 )
@@ -174,6 +177,31 @@ def _path_facts(text: str) -> list[str]:
     return facts
 
 
+def _names_a_place(value: Any, role: str | None) -> bool:
+    """(1.3.10) Whether step 3 reads ``value`` as a path under any key, by what the value
+    is rather than the key it sits under: a ``file:`` URI (in any text a host reads it as,
+    a URL object's included, one no reader can read too), an ``os.PathLike``, or a string
+    whose shape is absolute, home-relative or traversing (``core._is_absolute_or_escaping``,
+    which reads each ``_base_dir.path_texts`` form). A relative value shaped like a path
+    only by a separator or an extension (``owner/name``) is a fact only under a path role
+    or a path-named key, as before, and so is text with whitespace right after ``file:``,
+    which is prose here (``_base_dir.file_uri_prose``); ``free_text`` and ``command``
+    arguments name none."""
+    from .core import _is_absolute_or_escaping
+
+    if role in ("free_text", "command"):
+        return False
+    if path_text(value) is not None:
+        return True
+    text = str.__str__(value) if isinstance(value, str) else url_text(value)
+    if not isinstance(text, str):
+        return False
+    if _is_file_url_text(text):
+        # (1.3.10) whitespace right after ``file:`` under a key that names no path: prose
+        return not (isinstance(value, str) and file_uri_prose(text))
+    return isinstance(value, str) and "://" not in text and _is_absolute_or_escaping(text)
+
+
 def _is_file_url_text(url: str) -> bool:
     """Whether ``url`` (a URL object's text) is a ``file:`` URI, readable or not."""
     try:
@@ -202,6 +230,7 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
         value = leaf.value
         role = roles.get(leaf.argument)
         is_path = role == "path" or (role is None and _PATH_NAME.search(leaf.key) is not None)
+        is_path = is_path or _names_a_place(value, role)
         url = url_text(value) if not isinstance(value, str) else str.__str__(value)
         if url is None and isinstance(value, bytes | bytearray):
             # (1.3.8) a URL in bytes (a memoryview is walked as its bytes) is a URL fact too:

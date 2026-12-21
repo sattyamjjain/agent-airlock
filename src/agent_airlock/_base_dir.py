@@ -43,6 +43,7 @@ __all__ = [
     "UnreadableFileURI",
     "current_base",
     "file_uri_paths",
+    "file_uri_prose",
     "path_texts",
     "reading_under",
     "trimmed",
@@ -211,6 +212,20 @@ def file_uri_paths(text: str) -> tuple[str, ...] | None:
             raise UnreadableFileURI("Python and WHATWG readers name different paths")
         paths += (_python_path(form), python, whatwg)
     return tuple(dict.fromkeys(paths))
+
+
+def file_uri_prose(text: str) -> bool:
+    """(1.3.10) Whether ``text`` reads as prose that starts with ``file:`` rather than as a
+    ``file:`` URI: in each text a host reads it as that is one, whitespace comes right after
+    the scheme (``File: report.pdf attached``). A WHATWG client percent-encodes that
+    whitespace into the first path segment, so it would open a place under a directory
+    named by it at the root, never a path written after it. A reader of an argument that
+    has no path role and no path-named key reads such text as prose; a path argument's
+    readers still read it as a URI, and refuse it."""
+    if not _names_a_file_uri(text):
+        return False
+    forms = [whatwg_trimmed(form) for form in path_texts(text) if _is_file_url(form)]
+    return bool(forms) and all(form[5:6].isspace() for form in forms)
 
 
 @dataclass(frozen=True)

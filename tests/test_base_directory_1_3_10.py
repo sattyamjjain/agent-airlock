@@ -1272,6 +1272,21 @@ class TestOneReaderReadsAFileUriAsEveryClientDoes:
             if row["node_path"] is not None:
                 assert paths is not None and row["node_path"] in paths, row
 
+    def test_prose_names_no_place_node_opens_but_under_a_whitespace_root(self) -> None:
+        """Text read as prose outside a path argument (whitespace right after ``file:``):
+        Node opens such text only under a directory named by that whitespace at the root,
+        never the path written after it, and no spelling it opens otherwise is prose."""
+        from agent_airlock._base_dir import file_uri_prose
+
+        rows = json.loads(_NODE22.read_text(encoding="utf-8"))["spellings"]
+        prose = [row for row in rows if file_uri_prose(row["spelling"])]
+        assert len(prose) >= 8
+        for row in rows:
+            if row["node_path"] is not None and file_uri_prose(row["spelling"]):
+                assert row["node_path"][1:2].isspace(), row
+        assert not file_uri_prose("file:\t/etc/passwd")  # Node drops the tab: /etc/passwd
+        assert not file_uri_prose("file:%20/etc/passwd")
+
     @pytest.mark.parametrize(
         "value",
         ["file:etc/passwd", "FILE:etc/passwd", "file:./etc/passwd", "file:\\etc\\passwd",
@@ -1518,3 +1533,158 @@ class TestAValueAHostTrimsIntoAPathIsSelectedAsOne:
             return "ran"
 
         assert isinstance(tool(**arguments), dict)
+
+
+_N1_URIS = (
+    "file:///etc/passwd",
+    "file:etc/passwd",
+    "FILE:etc/passwd",
+    "file:./etc/passwd",
+    "file:\\etc\\passwd",
+    "file:../../../../../../../etc/passwd",
+    "fi\tle:///etc/passwd",
+    "\x01file:///etc/passwd",
+)
+
+
+class TestThePathsFactReadsAFileUriUnderAnyKey:
+    """(1.3.10) A policy engine's ``paths`` reads a value step 3 reads as a path wherever it
+    names a place whatever the key: a ``file:`` URI, an ``os.PathLike`` and an absolute,
+    home-relative or traversing shape, under any key, nested and in lists."""
+
+    _SHAPES = (
+        ("uri", lambda v: v, "string"),
+        ("opts", lambda v: {"note": v}, "object"),
+        ("items", lambda v: [v], "array"),
+    )
+
+    def _engine(self, tmp_path: Path, work: Path) -> DecisionEngine:
+        binding = GuardBinding(ExternalPolicyGuard(_OnlyUnder(work)), tools=("*",))
+        return _engine(tmp_path, None, guards=(binding,))
+
+    @pytest.mark.parametrize("value", _N1_URIS)
+    def test_check_under_a_base_directory(self, tmp_path: Path, work: Path, value: str) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        engine = self._engine(tmp_path, work)
+        for key, shape, kind in self._SHAPES:
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {
+                    "name": f"t_{key}",
+                    "input_schema": {"type": "object", "properties": {key: {"type": kind}}},
+                },
+                "arguments": {key: shape(value)},
+            }
+            with reading_under(str(work)):
+                assert engine.check(request).decision == "deny", (key, value)
+
+    @pytest.mark.parametrize("value", _N1_URIS)
+    def test_the_hook(self, tmp_path: Path, work: Path, value: str) -> None:
+        engine = self._engine(tmp_path, work)
+        for key, shape, _ in self._SHAPES:
+            payload = _mcp({key: shape(value)}, work, tool=f"mcp__srv__{key}")
+            assert _exit(engine, payload) == 2, (key, value)
+
+    def test_other_shapes_step_three_reads_under_any_key(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock.policy_engines import checked_facts
+
+        for value in ("/etc/passwd", "\ufeff/etc/passwd", "~/.ssh/id_rsa", Path("/etc/passwd")):
+            call = GuardCall(tool="t", arguments={"o": [value]}, session_id=None, metadata={})
+            assert checked_facts(call)["paths"], value
+
+    def test_what_names_no_path_is_no_fact(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        engine = self._engine(tmp_path, work)
+        for index, arguments in enumerate(
+            (
+                {"uri": "https://example.com/a/b.txt"},
+                {"uri": "http://169.254.169.254/x/../y"},
+                {"repo": "owner/name"},
+                {"query": "react/redux"},
+                {"opts": {"note": "see docs/a.txt"}},
+            )
+        ):
+            (key,) = arguments
+            kind = "object" if isinstance(arguments[key], dict) else "string"
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {
+                    "name": f"b{index}",
+                    "input_schema": {"type": "object", "properties": {key: {"type": kind}}},
+                },
+                "arguments": arguments,
+            }
+            for scope in (reading_under(str(work)), reading_under(""), contextlib.nullcontext()):
+                with scope:
+                    assert engine.check(request).decision == "allow", arguments
+
+
+_PROSE = (
+    "File: report.pdf attached",
+    "file: see notes",
+    "FILE: Q3 numbers",
+    "file: see docs/a.txt",
+)
+
+
+class TestProseThatStartsWithFileIsNotAUri:
+    """(1.3.10) Outside a path argument, text with whitespace right after ``file:`` is prose
+    (``_base_dir.file_uri_prose``): step 3 and the ``paths`` fact give it 1.3.9's verdict.
+    A path argument's ``file:`` text is still read as a URI, and the hook door's own reading
+    refuses it, as in 1.3.9."""
+
+    @pytest.mark.parametrize("value", _PROSE)
+    def test_in_process(self, work: Path, value: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(work)
+
+        @Airlock(config=AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[work])))
+        def tool(message: Any = None, opts: Any = None, items: Any = None, path: Any = None) -> str:
+            return "ran"
+
+        for arguments in ({"message": value}, {"opts": {"note": value}}, {"items": [value]}):
+            assert tool(**arguments) == "ran", arguments
+        assert isinstance(tool(path=value), dict)  # a path argument reads it as a URI
+
+    @pytest.mark.parametrize("value", _PROSE)
+    def test_check_under_a_base_directory(self, tmp_path: Path, work: Path, value: str) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        engine = _fs_engine(tmp_path, work)
+        for index, (key, kind, argument) in enumerate(
+            (
+                ("message", "string", value),
+                ("opts", "object", {"note": value}),
+                ("items", "array", [value]),
+                ("path", "string", value),
+            )
+        ):
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {
+                    "name": f"t{index}",
+                    "input_schema": {"type": "object", "properties": {key: {"type": kind}}},
+                },
+                "arguments": {key: argument},
+            }
+            with reading_under(str(work)):
+                expected = "deny" if key == "path" else "allow"
+                assert engine.check(request).decision == expected, (key, value)
+
+    def test_the_hook_door_refuses_it_as_before(self, tmp_path: Path, work: Path) -> None:
+        engine = _fs_engine(tmp_path, work)
+        assert _exit(engine, _mcp({"message": _PROSE[0]}, work)) == 2
+
+    def test_the_paths_fact(self, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.policy_engines import checked_facts
+
+        for value in _PROSE:
+            for arguments in ({"message": value}, {"o": {"note": value}}, {"items": [value]}):
+                call = GuardCall(tool="t", arguments=arguments, session_id=None, metadata={})
+                with reading_under(str(work)):
+                    assert checked_facts(call)["paths"] == [], arguments
+            call = GuardCall(tool="t", arguments={"path": value}, session_id=None, metadata={})
+            with reading_under(str(work)), pytest.raises(ValueError, match="file: URI"):
+                checked_facts(call)

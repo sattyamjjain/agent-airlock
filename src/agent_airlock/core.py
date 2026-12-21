@@ -97,7 +97,7 @@ from ._arg_walk import (
     without_arguments,
     without_injected,
 )
-from ._base_dir import BaseDirectory, current_base, file_uri_paths, path_texts
+from ._base_dir import BaseDirectory, current_base, file_uri_paths, file_uri_prose, path_texts
 from ._coro import is_coroutine_function
 from ._log import structlog
 from ._path_segment import segment_problem
@@ -1036,6 +1036,16 @@ def _nested_path_text(key: str, value: str) -> bool:
     return has_separator and has_extension and "://" not in value
 
 
+def _prose(item: ArgumentValue, role: str | None, text: str) -> bool:
+    """(1.3.10) Whether step 3 reads ``text``, a string that starts with ``file:`` followed
+    by whitespace (``_base_dir.file_uri_prose``), as prose: in an argument with no ``path``
+    role, under no path-named key (the argument's own name, or the key nearest the value).
+    A path argument's ``file:`` text is read as a URI whatever follows the scheme."""
+    if role == "path" or item.key.lower() in PATH_PARAM_NAMES:
+        return False
+    return item.argument.lower() not in PATH_PARAM_NAMES and file_uri_prose(text)
+
+
 def _filesystem_path(item: ArgumentValue, role: str | None = None) -> str | None:
     """The filesystem path one argument value names, or None when it names none
     (:func:`_path_and_text`).
@@ -1082,7 +1092,7 @@ def _path_and_text(item: ArgumentValue, role: str | None = None) -> tuple[str, s
     text = str.__str__(url) if url is not None else value
     if not isinstance(text, str):
         return None
-    uris = file_uri_paths(text)
+    uris = None if url is None and _prose(item, role, text) else file_uri_paths(text)
     if uris is not None:
         return uris[0], text
     if url is not None:
@@ -1278,19 +1288,21 @@ def _path_base(path: str, base: BaseDirectory | None) -> str | None:
     )
 
 
-def _other_forms(path: str, sent: str) -> tuple[str, ...]:
+def _other_forms(path: str, sent: str, *, prose: bool = False) -> tuple[str, ...]:
     """(1.3.10) The other places a tool may open the value ``sent``, which step 3 read as
     ``path`` (step 3 reads them all), built from ``sent`` as the host sent it, so an empty
     or odd ``file:`` URI is refused, never dropped: ``sent`` read as a path, when ``path``
     is ``sent`` itself, as each text a host reads it as (``_base_dir.path_texts``: trimmed,
     prepared as a WHATWG URL parser prepares one); and each path a ``file:`` URI among them
     names (``_base_dir.file_uri_paths``), and its own texts. Each is read as step 3 reads
-    ``path`` itself: a relative one under the call's base directory.
+    ``path`` itself: a relative one under the call's base directory. ``prose`` text
+    (:func:`_prose`) is read as written only.
 
     Raises:
         UnreadableFileURI: A ``file:`` URI that names no single absolute path.
     """
-    forms = [*(path_texts(sent) if path == sent else (path,)), *(file_uri_paths(sent) or ())]
+    uris = () if prose else (file_uri_paths(sent) or ())
+    forms = [*(path_texts(sent) if path == sent else (path,)), *uris]
     found = dict.fromkeys(text for form in forms for text in path_texts(form))
     found.pop(path, None)
     found.pop("", None)
@@ -5692,6 +5704,7 @@ class Airlock:
                 except (ValueError, UnicodeError) as e:
                     return self._unreadable_path(func_name, item, e)
                 for path, sent in paths:
+                    prose = isinstance(item.value, str) and _prose(item, role, sent)
                     checked = policy
                     if policy.allowed_roots and _bytes_word(item, path):
                         names_only = names_only or [_without_roots(policy)]
@@ -5706,6 +5719,7 @@ class Airlock:
                         from_bytes=from_bytes,
                         base=base,
                         sent=sent,
+                        prose=prose,
                     )
                     if refusal is not None:
                         return refusal
@@ -5733,6 +5747,7 @@ class Airlock:
         from_bytes: bool,
         base: BaseDirectory | None = None,
         sent: str | None = None,
+        prose: bool = False,
     ) -> AirlockResponse | None:
         """Step 3 for one path an argument value names: the refusal, or None (rebinding it
         when ``bind``). A refusal of a path read from bytes names the argument, never the
@@ -5748,7 +5763,7 @@ class Airlock:
         try:
             directory = _path_base(path, base)
             resolved = validate_path(path, policy, base=directory)
-            for form in _other_forms(path, path if sent is None else sent):
+            for form in _other_forms(path, path if sent is None else sent, prose=prose):
                 try:
                     validate_path(form, policy, base=_path_base(form, base))
                 except PathValidationError as e:  # named as sent; the log keeps the place
