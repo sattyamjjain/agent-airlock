@@ -1054,6 +1054,11 @@ _STATIC_PATH_FIX_HINTS: dict[str, list[str]] = {
     "path_not_found": [
         "This path does not exist; check the name",
     ],
+    # (1.3.10) a door's host named no working directory to read a relative path under
+    "relative_path": [
+        "This path is relative and the call names no working directory to read it from; "
+        "use an absolute path",
+    ],
 }
 
 

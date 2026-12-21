@@ -1,0 +1,97 @@
+"""Where a call's relative paths are read from (1.3.10).
+
+A door decides a call that its host runs in the host's own working directory, which is
+seldom the directory the door runs in. The door names that directory for the call it checks
+(:func:`reading_under`), and every reader of a path argument reads a relative path there
+(:func:`under_base`): step 3 (``validate_path(base=)``), ``bind_resolved_paths``,
+:func:`~agent_airlock.policy_engines.checked_facts` and a ``WRITE_FILE`` lease scope. The
+arguments themselves reach every gate as the host sent them, so a gate that reads a value as
+text (a command line, a URL, an option, a payload) reads what the host runs.
+
+The directory is set around the call by the host's code and kept in a context variable,
+never read from the arguments, which the model writes. A host that names no absolute
+directory leaves every relative path unreadable: a reader that needs one refuses the call.
+With none set (``@Airlock`` in process, ``airlock check``) a relative path is read from this
+process's working directory, as before.
+
+Stdlib only, like the other underscore helpers.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+
+from .exceptions import AirlockError
+
+__all__ = ["BaseDirectory", "NoBaseDirectory", "current_base", "reading_under", "under_base"]
+
+
+@dataclass(frozen=True)
+class BaseDirectory:
+    """The directory a host opens a call's relative paths in.
+
+    Attributes:
+        path: An absolute directory, or ``""`` when the host named none that is usable (no
+            directory, an empty or relative one, or one holding a NUL): then no relative
+            path can be read.
+    """
+
+    path: str
+
+
+_BASE: ContextVar[BaseDirectory | None] = ContextVar("airlock_base_directory", default=None)
+
+
+class NoBaseDirectory(AirlockError):
+    """A relative path in a call whose host named no absolute directory to read it from."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        super().__init__(
+            "a relative path, and the call names no absolute working directory to read it from"
+        )
+
+
+@contextmanager
+def reading_under(directory: str | None) -> Iterator[BaseDirectory]:
+    """Read the enclosed call's relative paths under ``directory``, the host's working
+    directory. One that is missing, empty, relative or holds a NUL names none: every
+    relative path a reader needs is then refused."""
+    usable = (
+        directory
+        if isinstance(directory, str)
+        and directory
+        and os.path.isabs(directory)
+        and "\x00" not in directory
+        else ""
+    )
+    base = BaseDirectory(usable)
+    token = _BASE.set(base)
+    try:
+        yield base
+    finally:
+        _BASE.reset(token)
+
+
+def current_base() -> BaseDirectory | None:
+    """The base directory of the call in progress, or None when its host set none."""
+    return _BASE.get()
+
+
+def under_base(path: str) -> str:
+    """``path`` where the call's host opens it: a relative one joined onto the base
+    directory; an absolute one, or any path in a call with no base directory, unchanged.
+
+    Raises:
+        NoBaseDirectory: ``path`` is relative and the call's host named no usable directory.
+    """
+    base = _BASE.get()
+    if base is None or os.path.isabs(path):
+        return path
+    if not base.path:
+        raise NoBaseDirectory(path)
+    return os.path.join(base.path, path)

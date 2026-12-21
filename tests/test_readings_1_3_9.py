@@ -857,7 +857,7 @@ class TestManyPatternsAreAskedAtOnce:
             filesystem._pattern_met(path, many)
 
 
-# ---- every gate reads what it read in 1.3.8; the door reads the rest itself ----------- #
+# ---- every gate reads the arguments as sent; 1.3.8's refusals stand ------------------- #
 
 
 def _relative_1_3_8(value: Any) -> bool:
@@ -926,25 +926,26 @@ _VALUES = st.recursive(
 _ROLES = st.sampled_from([None, "path", "url", "free_text", "command", "secret_ok"])
 
 
-class TestTheEngineGetsTheArgumentsItGotBefore:
-    """The engine gets the arguments 1.3.8 gave it, whatever the door reads itself."""
+class TestTheEngineGetsTheArgumentsAsSent:
+    """(1.3.10) The engine gets every argument as the host sent it, whatever the door reads
+    itself, and every call 1.3.8 refused before the engine is refused still."""
 
     @given(
         st.dictionaries(_KEYS, _VALUES, max_size=4),
         st.dictionaries(_KEYS, _ROLES, max_size=4),
         st.sampled_from(["/c", None, "rel"]),
     )
-    def test_the_arguments_match_1_3_8s(
+    def test_the_arguments_are_the_hosts(
         self, arguments: dict[str, Any], roles: dict[str, Any], cwd: str | None
     ) -> None:
         call = HookCall(tool="t", arguments=arguments, cwd=cwd)
         schema = {"properties": {k: {"x-airlock-role": r} for k, r in roles.items() if r}}
         before = _checked_1_3_8(call, schema)
         now = _checked_arguments(call, schema, anchor=True)
-        if before is None:
-            assert isinstance(now, str)  # 1.3.8 refused it, and so does 1.3.9
-        elif not isinstance(now, str):  # a refusal 1.3.9 adds is no change for the engine
-            assert (now[0], now[1]) == before
+        # 1.3.8 refused it before the engine, and so does 1.3.10; nothing else is
+        assert isinstance(now, str) == (before is None)
+        if not isinstance(now, str):
+            assert now[0] == arguments
 
 
 def _b64_pickle() -> str:

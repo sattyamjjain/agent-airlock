@@ -1,0 +1,406 @@
+"""1.3.10: a door hands the engine every argument as its host sent it, and each reader of a
+path argument reads a relative one under the hook's working directory (``_base_dir``).
+
+Every gate that reads a value as text (a command line, a URL, an option, a payload) reads
+what the host runs; step 3, ``bind_resolved_paths``, the policy engines' ``paths`` fact and a
+``WRITE_FILE`` lease read a relative path where the host opens it. A call outside a door
+reads paths as before.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import pickle
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_airlock import Airlock, AirlockConfig, AirlockContext, SecurityPolicy
+from agent_airlock.doors.engine import DecisionEngine
+from agent_airlock.doors.hosts import HOOK_HANDLERS, HOSTS, decide_hook
+from agent_airlock.filesystem import FilesystemPolicy
+from agent_airlock.guards import GuardBinding, GuardCall
+from agent_airlock.policy_engines import ExternalPolicyGuard
+
+_METADATA_URL = "http://169.254.169.254/latest"
+_TEXT_PICKLE = "cos\nsystem\n(S'cat /etc/passwd'\ntR."
+# three secret-named lines: a dump the secret guard reads only from the value's first line
+_ENV_DUMP = "MY_PAT=abc/def\nYOUR_PAT=ghi\nTHEIR_PAT=jkl"
+
+
+def _b64_pickle() -> str:
+    text = base64.b64encode(pickle.dumps(b"\xff" * 6, protocol=4)).decode()
+    assert "/" in text and text.startswith("gA")
+    return text
+
+
+@pytest.fixture
+def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The agent's directory; the door runs in another one."""
+    work = (tmp_path / "work").resolve()
+    (work / ".ssh").mkdir(parents=True)
+    (work / ".ssh" / "config").write_text("Host x\n")
+    (work / "docs").mkdir()
+    (work / "docs" / "a.txt").write_text("x\n")
+    for name in ("-x", "lnk:", "lnk"):
+        (work / name).symlink_to(work / ".ssh")
+    (work / "home").mkdir()
+    monkeypatch.setenv("HOME", str(work / "home"))
+    elsewhere = (tmp_path / "elsewhere").resolve()
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    return work
+
+
+def _engine(
+    tmp_path: Path, work: Path | None, config: Mapping[str, Any] | None = None, **policy: Any
+) -> DecisionEngine:
+    """A door engine; ``work`` set, with a filesystem policy rooted there."""
+    settings: dict[str, Any] = dict(config or {})
+    if work is not None:
+        settings.setdefault("filesystem_policy", FilesystemPolicy(allowed_roots=[work]))
+    return DecisionEngine(
+        SecurityPolicy(allowed_tools=["*"], **policy),
+        config=AirlockConfig(**settings),
+        state_dir=tmp_path / "state",
+    )
+
+
+def _mcp(
+    arguments: dict[str, Any], cwd: Path | str | None, tool: str = "mcp__srv__t"
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": arguments,
+    }
+    if cwd is not None:
+        payload["cwd"] = str(cwd)
+    return payload
+
+
+def _exit(engine: DecisionEngine, payload: dict[str, Any], host: str = "claude-code") -> int:
+    return decide_hook(engine, HOSTS[host], payload).exit_code
+
+
+class TestEveryGateReadsAPathNamedArgumentAsSent:
+    def test_a_shell_command(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock.shell_command_policy import ShellCommandPolicy
+
+        shell = ShellCommandPolicy(deny=("rm",), command_args=("cmd",), default="allow")
+        engine = _engine(tmp_path, work, shell_command_policy=shell)
+        assert _exit(engine, _mcp({"cmd": "rm -rf /tmp/x"}, work)) == 2
+        assert _exit(engine, _mcp({"cmd": "ls -l docs/a.txt"}, work)) == 0
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"source": _METADATA_URL},
+            {"src": _METADATA_URL},
+            {"target": _METADATA_URL},
+            {"destination": _METADATA_URL},
+            {"path": _METADATA_URL},
+            {"paths": [_METADATA_URL]},
+        ],
+        ids=["source", "src", "target", "destination", "path", "paths-list"],
+    )
+    def test_a_url_reaches_the_endpoint_policy(
+        self, tmp_path: Path, work: Path, arguments: dict[str, Any]
+    ) -> None:
+        from agent_airlock.network import EndpointPolicy
+
+        policies = {"mcp__srv__t": EndpointPolicy(allowed_endpoints=["example.com"])}
+        engine = _engine(tmp_path, work, {"endpoint_policies": policies})
+        assert _exit(engine, _mcp(arguments, work)) == 2
+
+    def test_a_url_reaches_a_bound_ssrf_guard(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock.ssrf_egress_guard import SSRFEgressGuard
+
+        guard = SSRFEgressGuard(resolver=lambda _host: ["93.184.216.34"])
+        engine = _engine(tmp_path, work, guards=(guard,))
+        assert _exit(engine, _mcp({"source": _METADATA_URL}, work)) == 2
+
+    def test_a_url_reaches_the_egress_meter(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock.egress_volume_guard import EgressVolumeGuard
+
+        engine = _engine(tmp_path, work, guards=(EgressVolumeGuard(max_bytes_per_call=10),))
+        payload = _mcp({"source": "http://example.com/" + "a" * 50}, work)
+        assert _exit(engine, payload) == 2
+
+    def test_an_option_reaches_the_sink_guard(self, tmp_path: Path, work: Path) -> None:
+        from agent_airlock.tool_arg_sink_guard import ToolArgSinkGuard
+
+        sink = ToolArgSinkGuard(option_args=frozenset({"target"}))
+        engine = _engine(tmp_path, work, tool_arg_sink_guard=sink)
+        assert _exit(engine, _mcp({"target": "--upload-pack=/x"}, work)) == 2
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [{"source": _b64_pickle()}, {"path": _TEXT_PICKLE}],
+        ids=["base64-under-source", "text-under-path"],
+    )
+    def test_a_pickle_reaches_the_deserialization_guard(
+        self, tmp_path: Path, work: Path, arguments: dict[str, Any]
+    ) -> None:
+        from agent_airlock.safe_types import UnsafeDeserializationGuard
+
+        engine = _engine(tmp_path, work, guards=(UnsafeDeserializationGuard(),))
+        assert _exit(engine, _mcp(arguments, work)) == 2
+
+    @pytest.mark.parametrize("key", ["file", "path"])
+    def test_an_env_dump_reaches_the_secret_guard(
+        self, tmp_path: Path, work: Path, key: str
+    ) -> None:
+        from agent_airlock.argument_secret_guard import ArgumentSecretGuard
+
+        engine = _engine(tmp_path, work, argument_secret_guard=ArgumentSecretGuard(mode="block"))
+        assert _exit(engine, _mcp({key: _ENV_DUMP}, work)) == 2
+
+    def test_the_docker_gateway_hook_with_a_working_directory(
+        self, tmp_path: Path, work: Path
+    ) -> None:
+        from agent_airlock.shell_command_policy import ShellCommandPolicy
+
+        shell = ShellCommandPolicy(deny=("rm",), command_args=("cmd",), default="allow")
+        engine = _engine(tmp_path, work, shell_command_policy=shell)
+        call = {"Session": {}, "Params": {"name": "t", "arguments": {}}, "Extra": None}
+        call["Params"]["arguments"] = {"cmd": "rm -rf /tmp/x"}
+        refused = decide_hook(engine, HOSTS["docker-mcp"], call, cwd=str(work))
+        assert json.loads(refused.stdout)["isError"] is True
+        call["Params"]["arguments"] = {"cmd": "ls docs/a.txt"}
+        assert decide_hook(engine, HOSTS["docker-mcp"], call, cwd=str(work)).stdout == ""
+
+    def test_the_serve_hook_route(self, tmp_path: Path, work: Path) -> None:
+        import http.client
+
+        from agent_airlock.doors.server import DoorServer, ServeOptions
+        from agent_airlock.shell_command_policy import ShellCommandPolicy
+
+        shell = ShellCommandPolicy(deny=("rm",), command_args=("cmd",), default="allow")
+        engine = _engine(tmp_path, work, shell_command_policy=shell)
+        token = "b" * 40
+        door = DoorServer(engine, ServeOptions(port=0, tokens={token: None}), hooks=HOOK_HANDLERS)
+        threading.Thread(target=door.serve_forever, daemon=True).start()
+        try:
+            port = door.server.server_address[1]  # type: ignore[index]
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            body = json.dumps(_mcp({"cmd": "rm -rf /tmp/x"}, work))
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            connection.request("POST", "/v1/hooks/claude-code", body=body, headers=headers)
+            answer = json.loads(connection.getresponse().read())
+            connection.close()
+        finally:
+            door.shutdown()
+        assert answer["exit_code"] == 2
+
+
+@dataclass
+class _NoPathIn:
+    """A policy evaluator that refuses any ``paths`` fact holding ``part``."""
+
+    part: str
+
+    def decide(self, facts: Mapping[str, Any]) -> tuple[bool, str]:
+        met = any(self.part in path + "/" for path in facts["paths"])
+        return (not met, "a path in a refused place" if met else "")
+
+
+def _policy_engine(tmp_path: Path, paths_policy: bool) -> DecisionEngine:
+    """A ``paths`` rule; with ``paths_policy``, a filesystem policy whose roots hold both the
+    agent's directory and the door's, so only the rule can refuse."""
+    binding = GuardBinding(ExternalPolicyGuard(_NoPathIn("/.ssh/")), tools=("*",))
+    fs = FilesystemPolicy(allowed_roots=[tmp_path.resolve()], allow_symlinks=True)
+    config = {"filesystem_policy": fs} if paths_policy else None
+    return _engine(tmp_path, None, config, guards=(binding,))
+
+
+class TestAPolicyEngineReadsAPathWhereTheHostOpensIt:
+    @pytest.mark.parametrize("value", ["-x/config", "lnk:/config", "lnk/config"])
+    @pytest.mark.parametrize("paths_policy", [False, True], ids=["no-path-policy", "path-policy"])
+    def test_a_top_level_path(
+        self, tmp_path: Path, work: Path, value: str, paths_policy: bool
+    ) -> None:
+        engine = _policy_engine(tmp_path, paths_policy)
+        assert _exit(engine, _mcp({"path": value}, work)) == 2
+
+    @pytest.mark.parametrize("value", ["-x/config", "lnk:/config"])
+    def test_a_nested_path(self, tmp_path: Path, work: Path, value: str) -> None:
+        engine = _policy_engine(tmp_path, True)
+        assert _exit(engine, _mcp({"opts": {"path": value}}, work)) == 2
+
+    def test_a_path_that_meets_nothing_is_allowed(self, tmp_path: Path, work: Path) -> None:
+        engine = _policy_engine(tmp_path, False)
+        assert _exit(engine, _mcp({"path": "docs/a.txt"}, work)) == 0
+        assert _exit(engine, _mcp({"opts": {"path": "docs/a.txt"}}, work, "mcp__srv__u")) == 0
+
+    def test_a_relative_path_with_no_working_directory_is_refused(
+        self, tmp_path: Path, work: Path
+    ) -> None:
+        engine = _policy_engine(tmp_path, False)
+        assert _exit(engine, _mcp({"path": "docs/a.txt"}, None)) == 2
+        assert _exit(engine, _mcp({"path": str(work / "docs" / "a.txt")}, None)) == 0
+
+
+class TestStepThreeReadsARelativePathUnderTheWorkingDirectory:
+    def test_inside_the_roots(self, tmp_path: Path, work: Path) -> None:
+        # the door runs outside the roots; until 1.3.10 step 3 read a nested relative path
+        # from the door's own directory
+        engine = _engine(tmp_path, work)
+        assert _exit(engine, _mcp({"path": "docs/a.txt"}, work)) == 0
+        assert _exit(engine, _mcp({"opts": {"path": "docs/a.txt"}}, work, "mcp__srv__u")) == 0
+
+    def test_outside_the_roots(self, tmp_path: Path, work: Path) -> None:
+        engine = _engine(tmp_path, work)
+        assert _exit(engine, _mcp({"path": "../elsewhere/a.txt"}, work)) == 2
+
+    def test_through_a_link_into_a_denied_directory(self, tmp_path: Path, work: Path) -> None:
+        fs = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+        engine = _engine(tmp_path, work, {"filesystem_policy": fs})
+        assert _exit(engine, _mcp({"path": "lnk/config"}, work)) == 2
+        assert _exit(engine, _mcp({"opts": {"path": "lnk/config"}}, work, "mcp__srv__u")) == 2
+
+    @pytest.mark.parametrize("text", ["~/config", " ~/config"])
+    def test_a_home_path_is_never_read_where_the_door_runs(
+        self, tmp_path: Path, work: Path, text: str
+    ) -> None:
+        # HOME is inside the roots and the door runs outside them: a tool opens ``~/config``
+        # in HOME or, taken literally, under its own directory, never the door's
+        engine = _engine(tmp_path, work)
+        assert _exit(engine, _mcp({"files": text}, work)) == 0
+        (work / "~").symlink_to(work / ".ssh")
+        fs = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+        engine = _engine(tmp_path / "denied", work, {"filesystem_policy": fs})
+        assert _exit(engine, _mcp({"files": text}, work)) == 2
+
+    @pytest.mark.parametrize(
+        "arguments", [{"path": "docs/a.txt"}, {"opts": {"path": "docs/a.txt"}}]
+    )
+    @pytest.mark.parametrize("cwd", [None, "", "work"], ids=["none", "empty", "relative"])
+    def test_with_no_working_directory_it_is_refused(
+        self, tmp_path: Path, work: Path, arguments: dict[str, Any], cwd: str | None
+    ) -> None:
+        engine = _engine(tmp_path, work)
+        assert _exit(engine, _mcp(arguments, cwd)) == 2
+
+    def test_the_engine_refuses_a_nested_one_itself(self, tmp_path: Path, work: Path) -> None:
+        engine = _engine(tmp_path, work)
+        answer = decide_hook(engine, HOSTS["claude-code"], _mcp({"o": {"path": "a/b.txt"}}, None))
+        assert answer.exit_code == 2
+        assert "relative and the call names no working directory" in answer.stderr
+
+    @pytest.mark.parametrize("host", ["claude-code", "codex"])
+    def test_the_host_gets_its_own_arguments_back(
+        self, tmp_path: Path, work: Path, host: str
+    ) -> None:
+        fs = FilesystemPolicy(allowed_roots=[work], bind_resolved_paths=True)
+        engine = _engine(tmp_path, work, {"filesystem_policy": fs})
+        answer = decide_hook(engine, HOSTS[host], _mcp({"path": "docs/a.txt"}, work))
+        # rebinding to the place it resolved to would change the arguments, which every
+        # host but Claude Code reads as a refusal
+        assert answer.exit_code == 0
+        assert "updatedInput" not in answer.stdout
+
+
+class TestACallOutsideADoorReadsPathsAsBefore:
+    def test_no_base_directory_is_set(self) -> None:
+        from agent_airlock._base_dir import current_base
+
+        assert current_base() is None
+
+    def test_a_relative_path_is_read_from_this_process_directory(
+        self, work: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        @Airlock(config=AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[work])))
+        def read(path: str) -> str:
+            return path
+
+        assert isinstance(read(path="docs/a.txt"), dict)  # this process is elsewhere
+        monkeypatch.chdir(work)
+        assert read(path="docs/a.txt") == "docs/a.txt"
+
+    def test_airlock_check_reads_this_process_directory(
+        self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = _engine(tmp_path, work)
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {
+                "name": "read",
+                "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}},
+            },
+            "arguments": {"path": "docs/a.txt"},
+        }
+        assert engine.check(request).decision == "deny"
+        monkeypatch.chdir(work)
+        assert engine.check(request).decision == "allow"
+
+
+class TestTheReadersOfABaseDirectory:
+    def test_validate_path_reads_a_relative_path_under_it(self, work: Path) -> None:
+        from agent_airlock.filesystem import PathValidationError, validate_path
+
+        policy = FilesystemPolicy(allowed_roots=[work])
+        assert validate_path("docs/a.txt", policy, base=str(work)) == work / "docs" / "a.txt"
+        assert validate_path(str(work / "docs"), policy, base="/nowhere") == work / "docs"
+        with pytest.raises(PathValidationError):
+            validate_path("docs/a.txt", policy)  # this process is elsewhere
+
+    @pytest.mark.parametrize("directory", [None, "", "rel/dir", "/a\x00b", 7])
+    def test_an_unusable_directory_names_none(self, directory: Any) -> None:
+        from agent_airlock._base_dir import NoBaseDirectory, reading_under, under_base
+
+        with reading_under(directory) as base:
+            assert base.path == ""
+            assert under_base("/etc/hosts") == "/etc/hosts"
+            with pytest.raises(NoBaseDirectory):
+                under_base("docs/a.txt")
+
+    def test_the_paths_fact(self, work: Path) -> None:
+        from agent_airlock._base_dir import NoBaseDirectory, reading_under
+        from agent_airlock.policy_engines import checked_facts
+
+        call = GuardCall(tool="t", arguments={"path": "lnk/config"}, session_id=None, metadata={})
+        with reading_under(str(work)):
+            assert checked_facts(call)["paths"] == [str(work / ".ssh" / "config")]
+        with reading_under(""), pytest.raises(NoBaseDirectory):
+            checked_facts(call)
+        guard = ExternalPolicyGuard(_NoPathIn("/nowhere/"))
+        with reading_under(""):
+            assert not guard.check_call(call).allowed
+
+    def test_a_write_lease(self, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.capability_caps import (
+            Capability,
+            CapabilityCapEngine,
+            CapabilityRulesConfig,
+            Lease,
+        )
+        from agent_airlock.lease_scope import lease_scoped
+
+        engine = CapabilityCapEngine(CapabilityRulesConfig(rules=()))
+        for lease_id, target in (("abs", f"{work}/docs/*"), ("rel", "docs/*")):
+            engine.grant_lease(
+                "writer",
+                Lease(lease_id=lease_id, capability="write_file", categories=frozenset(),
+                      target=target),
+            )  # fmt: skip
+
+        @Airlock()
+        @lease_scoped(arg="path", capability=Capability.WRITE_FILE, engine=engine)
+        def save(path: str) -> str:
+            return f"saved {path}"
+
+        with AirlockContext(agent_id="writer"):
+            assert save(path="docs/a.md") == "saved docs/a.md"  # matched as written
+            with reading_under(str(work)):
+                assert save(path="docs/a.md") == "saved docs/a.md"
+                assert isinstance(save(path="src/a.md"), dict)
+            with reading_under(""):
+                refused = save(path="docs/a.md")
+        assert refused["metadata"]["violation_type"] == "lease_scope"

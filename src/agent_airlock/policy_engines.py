@@ -8,8 +8,10 @@ differently from the tool), but **checked facts**, normalised by Airlock first:
 - ``paths``: every path value (in an argument with ``x-airlock-role: path``, or under a
   name like one, nested values, lists and ``os.PathLike`` objects included) expanded and
   resolved (``~``, ``..`` and symlinks), so ``/srv/data/../../etc/passwd`` arrives as
-  ``/etc/passwd``. A relative path resolves against this process's working directory: a
-  door that knows the agent's directory anchors it first;
+  ``/etc/passwd``. A relative path resolves under the call's base directory, the directory
+  a door's host opens it in (``_base_dir``, 1.3.10), and the call is refused when the host
+  named none; with no base directory set (``@Airlock`` in process) it resolves against
+  this process's working directory;
 - ``hosts``: the lower-cased host of every http(s) URL anywhere in the arguments (URL
   objects too), read as every common parser reads it (``_url_host``), so a policy compares
   hosts, not URL strings. Since 1.3.8 a host clients read as another name than it is
@@ -55,6 +57,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ._arg_walk import iter_argument_values, path_text, url_text
+from ._base_dir import under_base
 from ._url_host import (
     UnreadableURL,
     host_spellings,
@@ -179,7 +182,9 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
         if not path:
             continue
         if role == "path" or (role is None and _PATH_NAME.search(leaf.key)):
-            paths.append(os.path.realpath(os.path.expanduser(path)))
+            # (1.3.10) a relative path under the call's base directory, where its host
+            # opens it; refused (NoBaseDirectory) when the host named none
+            paths.append(os.path.realpath(under_base(os.path.expanduser(path))))
         elif role == "url":
             raise UnreadableURL(f"{leaf.path} is declared a URL but is not one Airlock can read")
     return {

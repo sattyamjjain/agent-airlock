@@ -12,7 +12,10 @@ on the ``@Airlock`` path, so a substituted argument reached the effect
 A lease counts for ``capability=Capability.WRITE_FILE`` when its ``capability`` label is
 ``"write_file"``. The value is matched as written, with :func:`fnmatch.fnmatchcase`, so
 ``*`` crosses ``/``; a value with a ``..`` segment or a NUL is refused, and symlinks are
-the filesystem guard's to resolve (step 3).
+the filesystem guard's to resolve (step 3). Since 1.3.10 a relative ``WRITE_FILE`` target is
+matched where its host opens it, under the call's base directory when the host set one
+(``_base_dir``), and refused when the host named none; with none set it is matched as
+written.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from ._base_dir import NoBaseDirectory, under_base
 from .capabilities import _airlock_wrappers_beneath
 from .capability_caps import Capability
 
@@ -130,6 +134,13 @@ def _target(
     text = str.__str__(value)
     if "\x00" in text or ".." in _SEPARATORS.split(text):
         return _refuse(scope, "it has a '..' segment or a NUL character")
+    if scope.capability is Capability.WRITE_FILE:
+        # (1.3.10) a file a tool writes: a relative one where its host opens it, under the
+        # call's base directory (``_base_dir``); none set, it is matched as written
+        try:
+            return under_base(text)
+        except NoBaseDirectory:
+            return _refuse(scope, "it is a relative path and the call names no working directory")
     return text
 
 

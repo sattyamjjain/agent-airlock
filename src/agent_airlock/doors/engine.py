@@ -59,6 +59,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .._base_dir import reading_under
 from .._log import structlog
 from .._tool_tags import tags_key
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
@@ -936,6 +937,7 @@ class DecisionEngine:
         session_names_identity: bool = False,
         tenant: str | None = None,
         resumed: bool = False,
+        base_dir: str | None = None,
     ) -> Verdict:
         """Decide one call.
 
@@ -972,6 +974,13 @@ class DecisionEngine:
                 engine built with ``rechecks_asked_calls`` gives an asked call's record
                 back. The caller withdraws it (``withdraw_admission``) if the person
                 refuses.
+            base_dir: (1.3.10) The directory the host opens the call's relative paths in,
+                as the door's host named it (a hook's working directory), never read from
+                the request. Every reader of a path argument reads a relative one there
+                (``_base_dir``); an empty or relative one names none, and a relative path a
+                reader needs is then refused. None (``airlock check``, ``/v1/check``, the
+                in-process adapters) reads relative paths from this process's working
+                directory, as ``@Airlock`` does.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
@@ -1059,9 +1068,14 @@ class DecisionEngine:
         try:
             self._join_run(call, request, ambient, own_run)
             joined = True
-            return self._run(
-                request, contract, wrapped, request_id, input_digest, call, answer, resumed
-            )
+            if base_dir is None:
+                return self._run(
+                    request, contract, wrapped, request_id, input_digest, call, answer, resumed
+                )
+            with reading_under(base_dir):
+                return self._run(
+                    request, contract, wrapped, request_id, input_digest, call, answer, resumed
+                )
         except RunsFull as exc:
             refused = self._runs_full(request, exc, request_id, input_digest)
             self.audit_refusal(request.tool.name, refused, principal=call.agent_id)

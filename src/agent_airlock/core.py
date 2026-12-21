@@ -55,6 +55,7 @@ import dataclasses
 import functools
 import inspect
 import numbers
+import os
 import re
 import threading
 import time
@@ -98,6 +99,7 @@ from ._arg_walk import (
     without_arguments,
     without_injected,
 )
+from ._base_dir import BaseDirectory, current_base
 from ._coro import is_coroutine_function
 from ._log import structlog
 from ._path_segment import segment_problem
@@ -1222,6 +1224,40 @@ def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
     if isinstance(value, PurePath):
         return type(value)(resolved)
     return None
+
+
+def _path_base(path: str, base: BaseDirectory | None) -> str | None:
+    """The directory step 3 reads ``path`` under (1.3.10): the call's base directory, or
+    None for this process's working directory (no base directory set, or an absolute
+    path).
+
+    Raises:
+        PathValidationError: ``path`` is relative (a ``~`` path's literal form included)
+            and the call's host named no directory to read it under (``relative_path``).
+    """
+    if base is None:
+        return None
+    if base.path:
+        return base.path
+    if os.path.isabs(path):
+        return None
+    raise PathValidationError(
+        "Path is relative, and the call names no absolute working directory to read it from",
+        path,
+        "relative_path",
+    )
+
+
+def _opened_as_sent(path: str, resolved: Path, directory: str | None) -> bool:
+    """Whether a relative ``path`` read under ``directory`` resolved to the very place its
+    host opens it as sent (1.3.10): ``bind_resolved_paths`` then leaves it as sent. A ``~``
+    path never is, since a tool may open it in the home directory instead."""
+    return (
+        directory is not None
+        and not os.path.isabs(path)
+        and not path.lstrip().startswith("~")
+        and str(resolved) == os.path.join(directory, path)
+    )
 
 
 class _GatedKwargs(dict[str, Any]):
@@ -5557,6 +5593,11 @@ class Airlock:
         was a bare ``pass``, so the real tool ran on the forbidden path. Only
         ``SOFT_BLOCK`` (log, then proceed) lets the call through.
 
+        A relative path is read where the tool opens it (1.3.10): under the call's base
+        directory when its host set one (``_base_dir``, a door's host's working directory),
+        else from this process's working directory, as before. With a base directory the
+        host named none for, a relative path is refused (``relative_path``).
+
         Args:
             func_name: Name of the function being called.
             arguments: Every argument of the call, by name (``bind_arguments``).
@@ -5575,6 +5616,7 @@ class Airlock:
             return None
         bind = bindings is not None and policy.bind_resolved_paths
         names_only: list[FilesystemPolicy] = []  # the policy without its roots, made once
+        base = current_base()  # (1.3.10) where the host opens a relative path
 
         try:
             for item, role in _with_argument_names(arguments, roles, passed_names):
@@ -5604,7 +5646,14 @@ class Airlock:
                         names_only = names_only or [_without_roots(policy)]
                         checked = names_only[0]
                     refusal = self._check_one_path(
-                        func_name, item, path, checked, bind, bindings, from_bytes=from_bytes
+                        func_name,
+                        item,
+                        path,
+                        checked,
+                        bind,
+                        bindings,
+                        from_bytes=from_bytes,
+                        base=base,
                     )
                     if refusal is not None:
                         return refusal
@@ -5630,12 +5679,20 @@ class Airlock:
         bindings: dict[str, tuple[str, Any]] | None,
         *,
         from_bytes: bool,
+        base: BaseDirectory | None = None,
     ) -> AirlockResponse | None:
         """Step 3 for one path an argument value names: the refusal, or None (rebinding it
         when ``bind``). A refusal of a path read from bytes names the argument, never the
-        bytes (1.3.7): host code made them, and they may hold content."""
+        bytes (1.3.7): host code made them, and they may hold content.
+
+        (1.3.10) A relative path is read under ``base``, the call's base directory, when
+        its host set one, and refused when the host named none it could be read under. It
+        is rebound only where it resolves to somewhere else than where the host opens it as
+        sent (a link, a ``..``), so a door's host gets back what it sent unless the check
+        read another place."""
         try:
-            resolved = validate_path(path, policy)
+            directory = _path_base(path, base)
+            resolved = validate_path(path, policy, base=directory)
         except PathValidationError as e:
             logger.warning(
                 "path_validation_failed",
@@ -5655,7 +5712,7 @@ class Airlock:
             return self._refuse_path(func_name, e.path, e.violation_type, e.details, e.message)
         if bind and bindings is not None and item.depth == 0 and not item.is_key:
             bound = _bound_path_value(item.value, path, resolved)
-            if bound is not None:
+            if bound is not None and not _opened_as_sent(path, resolved, directory):
                 bindings[item.path] = (item.key, bound)
         return None
 
