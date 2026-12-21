@@ -59,6 +59,13 @@ logger = structlog.get_logger("agent-airlock.integrations._engine_hooks")
 #: Interrupt answers read as a person's approval (case and surrounding space ignored).
 APPROVED_ANSWERS = frozenset({"y", "yes", "approve", "approved", "allow"})
 
+#: An adapter's own refusals whose record says ``policy_indeterminate`` but which decide the
+#: call: the run is halted with the block reason they stand for, so the default ``halt_on``
+#: (answers nobody could read) does not halt on them, while ``irreversible_tools`` still
+#: does. agno would run the model's arguments rather than the admitted ones, as a call
+#: whose arguments its schema refuses.
+_HALTS_AS = {"arguments_not_applied": "validation_error"}
+
 
 class ToolCallGate:
     """One :class:`DecisionEngine` and the rendering an adapter needs around it.
@@ -231,10 +238,19 @@ class ToolCallGate:
         rule_id: str,
         session_id: str | None,
         approver: str | None = None,
+        ran: bool = False,
     ) -> None:
         """Audit what happened to a call after (or instead of) the engine's decision: a
         person's answer, a refusal the engine never saw, a withheld result. Never raises:
-        a record that cannot be written is logged."""
+        a record that cannot be written is logged.
+
+        A refusal of a call that has not run (``blocked``, not ``ran``: a person said no,
+        an approval no longer covers the call, no person could be asked, arguments the
+        framework would not run as admitted, a call the gate could not check) halts the
+        call's run when the policy's ``RunGuard`` says so, as ``@Airlock`` halts it for a
+        refusal before the tool runs: the host's run (:meth:`host_run`), else the engine's
+        for the agent and session. A result withheld after the tool ran (``ran``) halts
+        nothing, as under ``@Airlock``."""
         agent, session_id = self.identity(session_id)
         approvals = None
         if approver is not None:
@@ -257,6 +273,14 @@ class ToolCallGate:
         except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
             logger.error(
                 "tool_call_gate_unaudited", host=self.host, tool=tool, error_type=type(exc).__name__
+            )
+        if blocked and not ran:
+            self.engine.halt_on_refusal(
+                tool,
+                _HALTS_AS.get(rule_id, block_reason),
+                principal=agent,
+                session_id=session_id,
+                run=self.host_run(),
             )
 
     def sanitized(
@@ -285,6 +309,7 @@ class ToolCallGate:
                 block_reason="output_unreadable",
                 rule_id="output_withheld",
                 session_id=session_id,
+                ran=True,
             )
             return None, refusal_text({"error": text})
         return masked, None
@@ -301,14 +326,6 @@ class ToolCallGate:
             block_reason=verdict.block_reason,
             rule_id="adapter_error",
             session_id=session_id,
-        )
-        agent, session_id = self.identity(session_id)
-        self.engine.halt_on_refusal(
-            tool,
-            verdict.block_reason,
-            principal=agent,
-            session_id=session_id,
-            run=self.host_run(),
         )
         return verdict
 

@@ -270,6 +270,20 @@ class TestApprovals:
         assert answers[-1]["approvals"][-1]["approver"] == "strands-interrupt"
         assert answers[-1]["blocked"] is (not runs)
 
+    def test_a_person_refusing_an_irreversible_call_halts_the_run(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            escalate_tools={"lookup": "looks up customer data"},
+            run_guard=RunGuard(irreversible_tools=["lookup"]),
+        )
+        model = ScriptedModel([("lookup", {"city": "Pune"})])
+        hooks = AirlockStrandsHooks(policy, config=_config(tmp_path), on_ask="interrupt")
+        with AirlockContext(agent_id="planner", session_id="run-9") as run:
+            agent = _agent(model, hooks)
+            interrupt = agent("go").interrupts[0]
+            agent([{"interruptResponse": {"interruptId": interrupt.id, "response": "no"}}])
+        assert RAN == [] and run.halted
+
     def test_an_interrupt_does_not_end_the_run(self, tmp_path: Path) -> None:
         resets: list[str] = []
         policy = self._escalating()

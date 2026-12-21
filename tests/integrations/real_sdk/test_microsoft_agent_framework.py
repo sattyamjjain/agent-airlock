@@ -204,6 +204,28 @@ class TestResults:
         assert masked_uri.type == "uri" and "bob@example.com" not in masked_uri.uri
         assert same_data is data  # the base64 payload is left as it is
 
+    def test_a_withheld_result_halts_nothing(self, tmp_path: Path) -> None:
+        from agent_airlock.run_guard import RunGuard
+
+        class Unreadable:
+            type = "data"
+
+            def to_dict(self) -> Any:
+                raise RuntimeError("no")
+
+            @classmethod
+            def from_dict(cls, _: Any) -> Any:
+                return cls()
+
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["t"]))
+        middleware = AirlockFunctionMiddleware(
+            policy, config=_config(tmp_path, withhold_unmaskable_output=True)
+        )
+        with AirlockContext(agent_id="planner") as run:
+            withheld = middleware._masked([Unreadable()], "t", None)
+        assert "withheld" in withheld  # the result is withheld after the tool ran
+        assert not run.halted
+
     def test_a_schema_that_raises_refuses_the_call(self, tmp_path: Path) -> None:
         class Broken:
             name = "broken"

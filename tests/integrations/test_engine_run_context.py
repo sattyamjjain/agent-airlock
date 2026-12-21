@@ -666,3 +666,93 @@ class TestTheGatesOwnRefusal:
         with AirlockContext(agent_id="b", session_id="theirs") as theirs:
             gate.check("transfer", None, {"x": "v"})
         assert not theirs.halted
+
+
+class TestARefusalTheGateRecords:
+    """A refusal an adapter records for a call that has not run (a person said no, an
+    approval that no longer covers the call, no person to ask, arguments the framework
+    would not run as admitted) halts the run under the policy's ``RunGuard``, as
+    ``@Airlock`` halts it when an approver denies; a result withheld after the tool ran
+    halts nothing."""
+
+    IRREVERSIBLE = SecurityPolicy(
+        allowed_tools=["wipe", "read"], run_guard=RunGuard(irreversible_tools=["wipe"])
+    )
+
+    @pytest.mark.parametrize(
+        ("rule_id", "block_reason"),
+        [
+            ("person_refused", "escalation_denied"),
+            ("approval_binding", "escalation_denied"),
+            ("no_approver", "escalation_required"),
+            ("arguments_not_applied", "policy_indeterminate"),
+        ],
+    )
+    def test_of_an_irreversible_tool_halts_the_hosts_run(
+        self, rule_id: str, block_reason: str
+    ) -> None:
+        gate = ToolCallGate(self.IRREVERSIBLE, host="t", agent_id="a")
+        with AirlockContext(agent_id="a", session_id="run-1") as run:
+            gate.record(
+                "wipe", blocked=True, reason="refused", block_reason=block_reason,
+                rule_id=rule_id, session_id=None,
+            )  # fmt: skip
+            assert gate.check("read", SCHEMA, {"x": "v"}).rule_id == "run_halted"
+        assert run.halted
+
+    def test_halts_the_engines_run_for_a_framework_session(self) -> None:
+        gate = ToolCallGate(self.IRREVERSIBLE, host="t", agent_id="a")
+        gate.record(
+            "wipe", blocked=True, reason="refused", block_reason="escalation_denied",
+            rule_id="person_refused", session_id="fw",
+        )  # fmt: skip
+        assert gate.check("read", SCHEMA, {"x": "v"}, session_id="fw").rule_id == "run_halted"
+        assert gate.check("read", SCHEMA, {"x": "v"}, session_id="other").decision == "allow"
+
+    @pytest.mark.parametrize(
+        ("rule_id", "block_reason", "halted"),
+        [
+            ("arguments_not_applied", "policy_indeterminate", False),
+            ("adapter_error", "policy_indeterminate", True),
+            ("person_refused", "escalation_denied", False),
+        ],
+    )
+    def test_under_the_default_halt_on_only_an_undecided_one_halts(
+        self, rule_id: str, block_reason: str, halted: bool
+    ) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False))
+        gate = ToolCallGate(policy, host="t", agent_id="a")
+        with AirlockContext(agent_id="a", session_id="run-2") as run:
+            gate.record(
+                "read", blocked=True, reason="refused", block_reason=block_reason,
+                rule_id=rule_id, session_id=None,
+            )  # fmt: skip
+        assert run.halted is halted
+
+    @pytest.mark.parametrize("ran", [True, False], ids=["withheld_result", "approved"])
+    def test_a_withheld_result_or_an_approval_halts_nothing(self, ran: bool) -> None:
+        gate = ToolCallGate(self.IRREVERSIBLE, host="t", agent_id="a")
+        with AirlockContext(agent_id="a", session_id="run-3") as run:
+            if ran:
+                gate.record(
+                    "wipe", blocked=True, reason="withheld", block_reason="output_unreadable",
+                    rule_id="output_withheld", session_id=None, ran=True,
+                )  # fmt: skip
+            else:
+                gate.record(
+                    "wipe", blocked=False, reason=None, block_reason=None,
+                    rule_id="person_approved", session_id=None, approver="person",
+                )  # fmt: skip
+        assert not run.halted
+
+    def test_a_result_the_gate_withholds_halts_nothing(self) -> None:
+        gate = ToolCallGate(self.IRREVERSIBLE, host="t", agent_id="a")
+
+        class Unreadable(list):  # type: ignore[type-arg]
+            def __iter__(self) -> Any:
+                raise RuntimeError("no")
+
+        with AirlockContext(agent_id="a", session_id="run-4") as run:
+            masked, refusal = gate.sanitized(Unreadable([1]), "wipe")
+        assert refusal is not None and masked is None
+        assert not run.halted

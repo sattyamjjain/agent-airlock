@@ -284,6 +284,6 @@ class AirlockFunctionMiddleware:
         text = f"AIRLOCK_BLOCK: the result of '{tool}' could not be masked, so it is withheld"
         self._gate.record(
             tool, blocked=True, reason=text, block_reason="output_unreadable",
-            rule_id="output_withheld", session_id=session_id,
+            rule_id="output_withheld", session_id=session_id, ran=True,
         )  # fmt: skip
         return None, text
