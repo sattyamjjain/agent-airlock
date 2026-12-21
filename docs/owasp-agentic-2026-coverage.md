@@ -17,3 +17,13 @@ Last verified (global): 2026-12-20
 | ASI08 | Cascading Failures (Partial) | `agent_airlock.run_guard` | `owasp_mcp_top_10_2026_policy` | `tests/test_run_guard_0_10_29.py` | 2026-12-20 | not measured (n=0) | [link](https://genai.owasp.org/agentic-applications-2026/asi08-cascading-failures/) |
 | ASI09 | Human-Agent Trust Exploitation (Partial) | `agent_airlock.honeypot` | `owasp_mcp_top_10_2026_policy` | `tests/test_honeypot.py` | 2026-12-20 | not measured (n=0) | [link](https://genai.owasp.org/agentic-applications-2026/asi09-human-agent-trust-exploitation/) |
 | ASI10 | Rogue Agents (Partial) | `agent_airlock.quarantine` | `quarantine_defaults` | `tests/test_quarantine_0_17_0.py` | 2026-12-20 | not measured (n=0) | [link](https://genai.owasp.org/agentic-applications-2026/asi10-rogue-agents/) |
+
+## What a Partial row leaves out
+
+ASI03 Identity and Privilege Abuse:
+
+- Clearing an agent's memory and cached credentials between tasks or users: the host keeps them (MemoryWriteGate checks writes only)
+- Token intent beyond audience and time: step 0.6 reads aud, exp and nbf, not the token's subject or purpose
+- Device-code phishing that binds a tenant to an attacker's scopes across agents
+- Issuing, rotating and revoking the keys SecurityPolicy.identity_keys trusts: an identity platform's job
+- Permissions an agent gains outside a DelegationLease, and requests between agents that reach no guarded tool

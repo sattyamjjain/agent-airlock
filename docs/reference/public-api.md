@@ -1030,6 +1030,7 @@ The submodules README, `docs/` and `examples/` import from, and a few more. A st
 | `agent_airlock.doors` | provisional | the decision as a service; the Python wire models are provisional, the JSON schemas under `schemas/door/v1/` are covered on their own |  |
 | `agent_airlock.effect_guard` | provisional | at-most-once dispatch (step 6.5) |  |
 | `agent_airlock.frameworks_coverage` | provisional | the MITRE ATLAS, Five Eyes and CSA AICM map loader |  |
+| `agent_airlock.identity` | provisional | Ed25519-signed agent identity and its call-path check (1.4.0) |  |
 | `agent_airlock.integrations.agent_commerce_caps` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.agno` | provisional | a framework adapter; it follows the framework's own API |  |
 | `agent_airlock.integrations.anthropic` | provisional | a framework adapter; it follows the framework's own API |  |

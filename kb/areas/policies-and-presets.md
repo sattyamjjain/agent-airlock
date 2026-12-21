@@ -28,6 +28,12 @@ and the guard protocol are on [call path](call-path.md).
 - With no policy, `@Airlock()` checks no tool name, so the library as a whole is still not
   deny-by-default; a `SecurityPolicy` is ([claims](claims-docs-and-standards.md)).
 - `PERMISSIVE_POLICY` is `allowed_tools=["*"]`: every tool, on purpose.
+- `identity_keys` (1.4.0) makes a policy judge a call only by a host-signed, unexpired
+  identity ([why](../decisions/2026-12-20-signed-identity-on-the-call-path.md)); delegation
+  compares it (a child keeps it and trusts no key its parent does not). A caller that runs
+  only `policy.check()` (the unscreened permission prompt, `ManagedAgentToolGate`) refuses
+  every call under it or `require_pq_key_exchange` (`_call_metadata_requirement`): it has no
+  host metadata to read, and skipping the check would be a silent no-op.
 - `STRICT_POLICY` requires an agent identity and limits rates. It does not restrict tool
   names: its allowlist is `["*"]` (an empty one until 0.20.0). `BUSINESS_HOURS_POLICY` too.
 - Trap: a policy the library builds whose purpose is not tool naming must say

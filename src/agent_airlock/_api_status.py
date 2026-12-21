@@ -858,6 +858,9 @@ SUBMODULES: Final[dict[str, Submodule]] = {
         "schemas under `schemas/door/v1/` are covered on their own",
     ),
     "agent_airlock.effect_guard": Submodule("provisional", "at-most-once dispatch (step 6.5)"),
+    "agent_airlock.identity": Submodule(
+        "provisional", "Ed25519-signed agent identity and its call-path check (1.4.0)"
+    ),
     "agent_airlock.integrations.agent_commerce_caps": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.agno": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.anthropic": Submodule("provisional", _ADAPTER),

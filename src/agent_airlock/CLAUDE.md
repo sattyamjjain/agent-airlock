@@ -384,7 +384,10 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
      `access_token_claims` (`_call_metadata`), never a tool argument; `deny` also refuses a
      call with no claims, and a malformed `aud` (port out of range, unclosed bracket) is
      refused under `deny` and logged under `warn`. The comparison reads a scheme's default
-     port and a root `/` as absent
+     port and a root `/` as absent. Since 1.4.0 an `exp` past or an `nbf` ahead (30 s of
+     leeway, `_token_time_problem`) refuses as `token_expired` / `token_not_yet_valid`, and
+     a non-numeric or non-finite one as `claims_unreadable`; a token with neither is judged
+     by `aud` alone
    - 0.7 the run's halt latch (V0.10.29, `run_guard.py`): a run a `RunGuard` halted refuses
      every later call as `run_halted`, whatever its policy (`context._run_state`, shared by
      `_share_run_state`); checked again at the end of `_pre_execution`, so a call that waited
@@ -409,7 +412,14 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    `AirlockContext` an accepted run wrapper carries, else the one set around the call unless
    it names a different agent than the call does) and merges that context's metadata under
    its own, so a policy with `reauth_on_untrusted_reinvocation` refuses a call that belongs
-   to no run
+   to no run. Since 1.4.0 a policy with `identity_keys` first requires the host's
+   `signed_identity` on context metadata (`_identity_refusal`, in `_check_resolved_policy`
+   after the frozen-drift check, before reauth and `check()`, so the tool's policy and every
+   chain policy): `identity.call_identity_problem` refuses a missing, unreadable,
+   unknown-key, bad-signature, expiry-less or expired identity, or one naming another
+   agent, a signed session the call is not in, or roles beyond those signed, as
+   `policy_violation` (`identity_unverified`, rule `identity_unverified:<problem>`, not
+   retryable), naming no identity value
    - 2.1 the delegation ceiling (V0.10.29, `delegation.py`): a run started from a
      `DelegationLease` carries its delegation chain (`context._ceiling`, outermost first,
      shared by `_share_run_state`; `ceiling_chain` adds the one set around the call). Each
@@ -976,8 +986,10 @@ the CUE schema is vendored under `tests/fixtures/security_insights/`),
    `model_id` at the tracker's own model. A tag that cannot be read (a tier that is not a
    string, a token count that is not an integer of at least 0) refuses as
    `budget_exceeded`. Then an approved call whose arguments changed while the approver
-   decided is refused (`_changed_since_approval`, layer `2:approval_binding`), and 0.7 is
-   checked again
+   decided is refused (`_changed_since_approval`, layer `2:approval_binding`); since 1.4.0 a
+   call that collected an approval (`context._approvals`) has step 0.6 and the signed
+   identity of step 2 and 2.1 checked again (`_late_ceiling_identity_refusal` for 2.1), since a person can
+   take longer than a token or identity lives; then 0.7 is checked again
    - 6.5 at-most-once dispatch (V0.10.29, `effect_guard.py`, inert until the policy sets
      `effect_guard`), the last gate, so a replay meets every gate first. Keyed on the
      `tool_call_id` in context metadata (or the id `tool_call_scope` set), never an argument: a committed id returns its
