@@ -275,6 +275,7 @@ class TestDataFlow:
         engine = DecisionEngine(
             SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()),
             state_dir=tmp_path,
+            tags_unseen=False,  # as an in-process adapter's engine (ToolCallGate)
         )
 
         def check(name: str, function: Any, session: str | None) -> str:

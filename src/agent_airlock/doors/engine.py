@@ -106,6 +106,20 @@ _POLICY_USED: ContextVar[list[SecurityPolicy] | None] = ContextVar(
     "airlock_door_policy", default=None
 )
 
+
+@dataclasses.dataclass(frozen=True)
+class _Answer:
+    """What the policy resolver answered for one call: a policy (None: it gave none), or
+    the exception it raised."""
+
+    policy: SecurityPolicy | None
+    error: Exception | None = None
+
+
+#: The resolver's answer for the call the proxy is deciding: ``check()`` asks it once, in
+#: the call's context, and the proxy's ``@Airlock`` reads the same answer (``_resolve``).
+_RESOLVED: ContextVar[_Answer | None] = ContextVar("airlock_door_resolved", default=None)
+
 PolicySource = SecurityPolicy | Callable[..., SecurityPolicy | None]
 
 #: The ``SecurityPolicy`` settings no door applies and every door refuses, each with why and
@@ -419,9 +433,16 @@ class DecisionEngine:
             starts the engine anyway, refusing every call with the reason: for a door whose
             host runs on without it when it fails to start (a ContextForge plug-in, Claude
             Code's permission-prompt server), and for :meth:`without_deferral`.
+        tags_unseen: The engine's calls carry none of the tool's own declarations, as a
+            door's request carries none (the default), so it refuses what
+            :data:`NOT_APPLIED_IN_A_DOOR` lists and warns of what :data:`WARNED_IN_A_DOOR`
+            lists. False, for an in-process adapter that hands each call the tool's
+            declarations (``check(tags=)``, ``integrations._engine_hooks.ToolCallGate``),
+            applies both as ``@Airlock`` does: neither is refused nor warned of.
 
     Raises:
-        DoorPolicyError: With ``refuse_at_start``, the policy, a ``PolicyFile``'s last load or
+        DoorPolicyError: With ``refuse_at_start`` (and ``tags_unseen``, for a setting), the
+            policy, a ``PolicyFile``'s last load or
             the config sets what every door refuses (:data:`NOT_APPLIED_IN_A_DOOR`), or the
             policy is a subclass the engine cannot copy to defer an escalation to the host
             (its constructor does not take ``SecurityPolicy``'s fields). One that a resolver
@@ -452,8 +473,10 @@ class DecisionEngine:
         door_session_guards: bool = True,
         _runs: RunStore | None = None,
         refuse_at_start: bool = True,
+        tags_unseen: bool = True,
     ) -> None:
         self._source = policy
+        self._tags_unseen = tags_unseen
         # A policy given as is, or a PolicyFile's last load, is judged here, so a door never
         # starts under what it refuses and says at once what it does not apply; another
         # resolver's policy, and a later one, per call (check()). Only a PolicyFile's .policy
@@ -463,7 +486,7 @@ class DecisionEngine:
             held = policy
         elif isinstance(policy, PolicyFile):
             held = policy.policy
-        if refuse_at_start:
+        if refuse_at_start and tags_unseen:
             _refuse_unapplied(held)
         self.agent_id = agent_id
         self.agent_roles = tuple(agent_roles)
@@ -475,7 +498,7 @@ class DecisionEngine:
         self._config_from: AirlockConfig | None = (
             None if self._fixed_config else self._file_config()
         )
-        if refuse_at_start:
+        if refuse_at_start and tags_unseen:
             _refuse_unapplied(None, config or self._config_from)
         self.config = self._placed(config or self._config_from or AirlockConfig())
         self._lock = threading.Lock()
@@ -490,7 +513,21 @@ class DecisionEngine:
             # (DoorPolicyError), rather than on every call as a failed resolver.
             self._with_deferral(held)
         self._notice = _SHARED_NOTICE.get() or _NotAppliedNotice()
-        self._notice.note(_warned(held, config or self._config_from), held, self._load())
+        self._notice.note(self._warned(held, config or self._config_from), held, self._load())
+
+    def _warned(
+        self, policy: SecurityPolicy | None, config: AirlockConfig | None = None
+    ) -> tuple[str, ...]:
+        """What this engine says it does not apply (:func:`_warned`); nothing for one whose
+        calls carry the tool's declarations, which applies it."""
+        return _warned(policy, config) if self._tags_unseen else ()
+
+    def _unapplied(
+        self, policy: SecurityPolicy | None, config: AirlockConfig | None = None
+    ) -> tuple[str, ...]:
+        """What this engine refuses (:func:`_unapplied`); nothing for one whose calls carry
+        the tool's declarations, which applies it."""
+        return _unapplied(policy, config) if self._tags_unseen else ()
 
     # -- configuration ------------------------------------------------------------------
 
@@ -523,15 +560,20 @@ class DecisionEngine:
             return self._source.loaded
         return self._config_from
 
-    def _refresh_config(self) -> None:
+    def _refresh_config(self, asked: _Answer | None = None) -> None:
         """Follow a reloaded policy file's ``[airlock]`` table: the proxies are rebuilt
         under it, so filesystem, network and other config settings apply after a reload
-        too. A config passed to the engine stays fixed."""
+        too. A config passed to the engine stays fixed. ``asked``: the resolver's answer
+        for the call being checked, so it is not asked again (a resolver reloads a changed
+        file when called)."""
         if self._fixed_config:
             return
-        try:
-            self._current(None)  # a resolver reloads a changed file when called
-        except Exception:  # noqa: BLE001 - the call itself refuses a failing resolver
+        if asked is None:
+            try:
+                self._current(None)  # a resolver reloads a changed file when called
+            except Exception:  # noqa: BLE001 - the call itself refuses a failing resolver
+                return
+        elif asked.error is not None:
             return
         current = self._file_config()
         if current is self._config_from:
@@ -584,6 +626,7 @@ class DecisionEngine:
                 # refuses each call with the reason (check()), as this engine does, rather
                 # than fail to build.
                 refuse_at_start=False,
+                tags_unseen=self._tags_unseen,
             )
         finally:
             _SHARED_NOTICE.reset(token)
@@ -612,7 +655,9 @@ class DecisionEngine:
         """
         self._refresh_config()
         source = self._current(None)
-        _refuse_unapplied(source, self.config)
+        found = self._unapplied(source, self.config)
+        if found:
+            raise DoorPolicyError(found)
         return source._compute_policy_digest() if source is not None else None
 
     def not_applied(self) -> tuple[str, ...]:
@@ -625,7 +670,7 @@ class DecisionEngine:
         """
         self._refresh_config()
         current = self._current(None)
-        found = _warned(current, self.config)
+        found = self._warned(current, self.config)
         self._notice.note(found, current, self._load())
         return found
 
@@ -635,14 +680,23 @@ class DecisionEngine:
         return self._source(context)
 
     def _resolve(self, context: AirlockContext[Any] | None = None) -> SecurityPolicy | None:
-        source = self._current(context)
+        answer = _RESOLVED.get()
+        if answer is None:
+            source = self._current(context)
+        else:
+            # check() asked the resolver once, in the call's context: the same answer, or
+            # the same failure (@Airlock refuses it as policy_resolver_error).
+            source = answer.policy
+            if answer.error is not None:
+                raise answer.error
         if source is None:
             return None
-        # check() refuses such a call by name first (_unapplied_refusal, with the call's
-        # context); this is the backstop for a resolver whose answer changed in between,
-        # raised to @Airlock, which refuses the call as a failed resolver
-        # (policy_resolver_error), as it refuses one under a policy file that did not reload.
-        _refuse_unapplied(source)
+        # check() refuses such a call by name first (_unapplied_refusal); this is the
+        # backstop for a policy no check() read, raised to @Airlock, which refuses the call
+        # as a failed resolver (policy_resolver_error).
+        found = self._unapplied(source)
+        if found:
+            raise DoorPolicyError(found)
         used = _POLICY_USED.get()
         if used is not None:
             used.append(source)
@@ -749,26 +803,30 @@ class DecisionEngine:
 
     # -- checks -------------------------------------------------------------------------
 
+    def _ask(self, call: AirlockContext[Any]) -> _Answer:
+        """The resolver's answer for the call, asked once, inside the context the proxy
+        runs in (``call``, passed and entered), so one that answers by caller is judged on
+        this caller's policy whether it reads its argument or ``get_current_context()``.
+        A failure is kept, for the proxy's ``@Airlock`` to refuse (``_resolve``)."""
+        try:
+            with call:
+                return _Answer(self._current(call))
+        except Exception as exc:  # noqa: BLE001 - kept and refused by the call's own check
+            return _Answer(None, exc)
+
     def _unapplied_refusal(
-        self, request: CheckRequest, principal: str | None, request_id: str, input_digest: str
+        self, answer: _Answer, request_id: str, input_digest: str
     ) -> Verdict | None:
         """The refusal of every call while the policy or the ``[airlock]`` table sets what
         every door refuses (an engine started anyway, a reload that added it, a resolver's
-        answer for this call), naming the policy's digest; None otherwise. The resolver is
-        asked inside the context the call runs under, passed and entered, so one that
-        answers by caller is judged on this caller's policy whether it reads its argument
-        or ``get_current_context()``. What a door does not apply but starts under is logged
-        once instead (:class:`_NotAppliedNotice`)."""
-        current: SecurityPolicy | None = None
-        read = False
-        try:
-            with self._context_for(request, principal) as context:
-                current = self._current(context)
-            read = True
-        except Exception:  # noqa: BLE001 - the call's own check refuses a failing resolver
-            current = None
-        self._notice.note(_warned(current, self.config), current, self._load())
-        found = _unapplied(current, self.config)
+        answer for this call), naming the policy's digest; None otherwise, and always None
+        for an engine whose calls carry the tool's declarations (``tags_unseen=False``).
+        What a door does not apply but starts under is logged once instead
+        (:class:`_NotAppliedNotice`)."""
+        current = answer.policy
+        read = answer.error is None
+        self._notice.note(self._warned(current, self.config), current, self._load())
+        found = self._unapplied(current, self.config)
         if not found:
             if read and self._logged_refusals:
                 # Read and refused nothing: a later refusal is logged again.
@@ -828,23 +886,31 @@ class DecisionEngine:
             tags: The declarations of the tool's own function and object
                 (:func:`agent_airlock._tool_tags.tool_tags`), for an adapter that can see
                 them: carried onto the proxy, so ``@requires``, ``@source`` / ``@sink``,
-                ``@lease_scoped``, ``@reversibility`` and argument roles apply.
+                ``@lease_scoped``, ``@reversibility`` and argument roles apply (the
+                policy's ``data_flow_policy`` and ``capability_policy`` only in an engine
+                built with ``tags_unseen=False``).
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
         """
         if not isinstance(request, CheckRequest):
             request = CheckRequest.model_validate(request)
-        # Who a refusal before the gates is recorded against: the gates read the same.
-        recorded = principal
-        if recorded is None and self.agent_id is None and ambient is not None:
-            recorded = ambient.agent_id
-        self._refresh_config()
         request_id = request.request_id or uuid.uuid4().hex
         input_digest = _digest({"tool": request.tool.name, "arguments": request.arguments})
-        unapplied = self._unapplied_refusal(request, principal, request_id, input_digest)
+        # The one context the call is decided in: the resolver is asked in it, once (the
+        # config follows a reload from that answer, and the proxy's @Airlock reads it), a
+        # refusal before the gates is recorded against its agent, and the proxy runs in
+        # it, joined to its run only once nothing before the gates has refused the call.
+        try:
+            call = self._context_for(request, principal, ambient)
+        except Exception as exc:  # noqa: BLE001 - a check that failed never allows
+            return self._check_failed(request, exc, request_id, input_digest, principal)
+        recorded = call.agent_id
+        answer = self._ask(call)
+        self._refresh_config(answer)
+        unapplied = self._unapplied_refusal(answer, request_id, input_digest)
         if unapplied is not None:
-            self.audit_refusal(request.tool.name, unapplied, principal=principal)
+            self.audit_refusal(request.tool.name, unapplied, principal=recorded)
             return unapplied
         problem = argument_problem(request.arguments)
         if problem is not None:
@@ -905,34 +971,38 @@ class DecisionEngine:
             self.audit_refusal(request.tool.name, refused, principal=recorded)
             return refused
         try:
-            return self._run(
-                request,
-                contract,
-                wrapped,
-                request_id,
-                input_digest,
-                principal,
-                ambient,
-            )
+            self._join_run(call, request, ambient)
+            return self._run(request, contract, wrapped, request_id, input_digest, call, answer)
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
-            logger.error(
-                "door_check_failed",
-                tool=request.tool.name,
-                error_type=type(exc).__name__,
-                error=str(exc),
-            )
-            refused = Verdict(
-                request_id=request_id,
-                decision="deny",
-                reason="AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
-                fix_hints=["The operator can find the error in Airlock's log"],
-                block_reason="policy_indeterminate",
-                rule_id="door_error",
-                retryable=False,
-                input_digest=input_digest,
-            )
-            self.audit_refusal(request.tool.name, refused, principal=recorded)
-            return refused
+            return self._check_failed(request, exc, request_id, input_digest, recorded)
+
+    def _check_failed(
+        self,
+        request: CheckRequest,
+        exc: Exception,
+        request_id: str,
+        input_digest: str,
+        recorded: str | None,
+    ) -> Verdict:
+        """The refusal of a call Airlock could not check (rule ``door_error``), audited."""
+        logger.error(
+            "door_check_failed",
+            tool=request.tool.name,
+            error_type=type(exc).__name__,
+            error=str(exc),
+        )
+        refused = Verdict(
+            request_id=request_id,
+            decision="deny",
+            reason="AIRLOCK_BLOCK: Airlock could not check this call, so it is refused",
+            fix_hints=["The operator can find the error in Airlock's log"],
+            block_reason="policy_indeterminate",
+            rule_id="door_error",
+            retryable=False,
+            input_digest=input_digest,
+        )
+        self.audit_refusal(request.tool.name, refused, principal=recorded)
+        return refused
 
     @staticmethod
     def _unreadable(problem: ArgumentProblem, request_id: str, input_digest: str) -> Verdict:
@@ -950,17 +1020,48 @@ class DecisionEngine:
             input_digest=input_digest,
         )
 
-    def _context_for(self, request: CheckRequest, principal: str | None) -> AirlockContext[Any]:
-        """The context a call runs under: what a policy resolver is asked with."""
+    def _context_for(
+        self,
+        request: CheckRequest,
+        principal: str | None,
+        ambient: AirlockContext[Any] | None = None,
+    ) -> AirlockContext[Any]:
+        """The context a call is decided in, which its resolver is asked in and its proxy
+        runs in: the door's identity and the request's session and metadata. With an
+        in-process ``ambient`` context, also what ``@Airlock`` takes from one
+        (``core.inherit_identity_from``) and its metadata under the door's. Its run is
+        joined later (:meth:`_join_run`), once nothing before the gates refused the call."""
         metadata = dict(request.context.metadata)
         if request.context.tool_call_id is not None:
             metadata["tool_call_id"] = request.context.tool_call_id
-        return AirlockContext(
+        call: AirlockContext[Any] = AirlockContext(
             agent_id=principal or self.agent_id,
             roles=list(self.agent_roles),
             session_id=request.context.session_id,
             metadata=metadata,
         )
+        if ambient is not None:
+            inherit_identity_from(call, ambient)
+            call.metadata = {**ambient.metadata, **call.metadata}
+        return call
+
+    def _join_run(
+        self, call: AirlockContext[Any], request: CheckRequest, ambient: AirlockContext[Any] | None
+    ) -> None:
+        """Join ``call`` to its run: the in-process ``ambient`` context when it is the call's
+        run (``core.ambient_run``); with none, the run the principal and session name
+        (:class:`.runs.RunStore`), or, with no session, none: ``_not_a_run`` makes the
+        proxy's call runless. Shared by reference (``core.join_run``)."""
+        if ambient is not None:
+            run = ambient_run(call, ambient)
+            if run is not None:
+                join_run(call, run)
+            return
+        session = request.context.session_id
+        if session is None:
+            call._not_a_run = True  # as a call with no context around it
+        else:
+            join_run(call, self._runs.run(call.agent_id, session))
 
     def _run(
         self,
@@ -969,8 +1070,8 @@ class DecisionEngine:
         wrapped: Callable[..., Any],
         request_id: str,
         input_digest: str,
-        principal: str | None,
-        ambient: AirlockContext[Any] | None = None,
+        call: AirlockContext[Any],
+        answer: _Answer,
     ) -> Verdict:
         captured: list[dict[str, Any]] = []
         asked: list[OversightRequest] = []
@@ -981,17 +1082,16 @@ class DecisionEngine:
             _ASKED.set(asked),
             _REFUSAL_OBSERVER.set(refusals),
             _POLICY_USED.set(used),
+            _RESOLVED.set(answer),
         )
-        metadata = dict(request.context.metadata)
-        if request.context.tool_call_id is not None:
-            metadata["tool_call_id"] = request.context.tool_call_id
-        call = self._call_context(request, principal, metadata, ambient)
         try:
             with call:
                 result = wrapped(**request.arguments)
         finally:
             for var, token in zip(
-                (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED), tokens, strict=True
+                (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED, _RESOLVED),
+                tokens,
+                strict=True,
             ):
                 var.reset(token)  # type: ignore[attr-defined]
         policy_digest = used[0]._compute_policy_digest() if used else None
@@ -1033,40 +1133,6 @@ class DecisionEngine:
             policy_digest=policy_digest,
             input_digest=input_digest,
         )
-
-    def _call_context(
-        self,
-        request: CheckRequest,
-        principal: str | None,
-        metadata: dict[str, Any],
-        ambient: AirlockContext[Any] | None,
-    ) -> AirlockContext[Any]:
-        """The context the proxy is called in: the door's identity and the request's session
-        and metadata. With an in-process ``ambient`` context, also what ``@Airlock`` takes
-        from one (``core.inherit_identity_from``), its metadata under the door's, and its run
-        state when it is the call's run (``core.ambient_run``, shared by ``core.join_run``).
-        Without one, the run the principal and session name (:class:`.runs.RunStore`), or,
-        with no session, none: ``_not_a_run`` makes the proxy's call runless."""
-        call: AirlockContext[Any] = AirlockContext(
-            agent_id=principal or self.agent_id,
-            roles=list(self.agent_roles),
-            session_id=request.context.session_id,
-            metadata=metadata,
-        )
-        if ambient is None:
-            session = request.context.session_id
-            if session is None:
-                call._not_a_run = True  # as a call with no context around it
-            else:
-                join_run(call, self._runs.run(call.agent_id, session))
-            return call
-        inherit_identity_from(call, ambient)
-        run = ambient_run(call, ambient)
-        if run is not None:
-            join_run(call, run)
-        else:
-            call.metadata = {**ambient.metadata, **call.metadata}
-        return call
 
     @staticmethod
     def _denied(

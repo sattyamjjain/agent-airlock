@@ -406,6 +406,11 @@ class TestEveryEngineKeepsItsSettings:
         assert sibling._state_dir == tmp_path / "state" and sibling._defer_to_host is False
         # One store of runs: a session's run is the same whichever route decides its call.
         assert sibling._runs is engine._runs and sibling._runs.guard_keys is False
+        assert sibling._tags_unseen is engine._tags_unseen is True
+        adapter = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "adapter", tags_unseen=False
+        )
+        assert adapter.without_deferral()._tags_unseen is False
         assert set(inspect.signature(DecisionEngine).parameters) == {
             "policy",
             "config",
@@ -417,6 +422,7 @@ class TestEveryEngineKeepsItsSettings:
             "defer_to_host",
             "door_session_guards",
             "_runs",
+            "tags_unseen",
             # Not carried: the sibling, built lazily, never refuses at start; it refuses each
             # call while the policy sets what no door applies (test_unapplied_policy_refused).
             "refuse_at_start",

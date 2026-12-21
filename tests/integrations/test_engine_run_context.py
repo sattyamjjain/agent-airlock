@@ -305,3 +305,193 @@ class TestWithNoContextAround:
         gate = _gate(SecurityPolicy(allowed_tools=["*"], sequence_guard=guard), agent_id="a")
         assert _gate_says(gate, "Read", session_id="s1") == "allow"
         assert _gate_says(gate, "Bash", session_id="s2") == "allow"  # the agent's trace
+
+
+class TestTheScopedRefusal:
+    """A door's request carries none of the tool's own declarations, so every door refuses
+    ``data_flow_policy`` and warns of ``capability_policy``; an adapter hands the engine
+    the declarations (``tags_unseen=False``), so both apply there as under ``@Airlock``."""
+
+    @staticmethod
+    def _flow() -> tuple[Any, Any]:
+        @source(trust="untrusted")
+        def fetch(x: str) -> str:
+            return "page"
+
+        @sink
+        def send(x: str) -> str:
+            return "sent"
+
+        return fetch, send
+
+    def test_an_adapter_refuses_a_sink_after_an_untrusted_source(self) -> None:
+        fetch, send = self._flow()
+        gate = _gate(SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()))
+        with AirlockContext(agent_id="a"):
+            assert _gate_says(gate, "send", tags_from=(send,)) == "allow"
+            assert _gate_says(gate, "fetch", tags_from=(fetch,)) == "allow"
+            assert _gate_says(gate, "send", tags_from=(send,)) == "policy_violation"
+
+    def test_an_adapter_with_no_context_keeps_the_taint_in_its_session(self) -> None:
+        fetch, send = self._flow()
+        gate = _gate(
+            SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()), agent_id="a"
+        )
+        assert _gate_says(gate, "fetch", session_id="s1", tags_from=(fetch,)) == "allow"
+        assert _gate_says(gate, "send", session_id="s1", tags_from=(send,)) == "policy_violation"
+        assert _gate_says(gate, "send", session_id="s2", tags_from=(send,)) == "allow"
+
+    def test_a_door_refuses_the_policy(self, tmp_path: Path) -> None:
+        from agent_airlock.doors import DecisionEngine, DoorPolicyError
+
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        with pytest.raises(DoorPolicyError):
+            DecisionEngine(policy, state_dir=tmp_path)
+        started = DecisionEngine(policy, state_dir=tmp_path, refuse_at_start=False)
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "send", "input_schema": SCHEMA},
+            "arguments": {"x": "v"},
+        }
+        assert started.check(request).rule_id == "door_policy_unapplied"
+        assert started.without_deferral().check(request).rule_id == "door_policy_unapplied"
+
+    def test_an_adapter_applies_a_capability_policy_and_a_door_warns_of_it(
+        self, tmp_path: Path
+    ) -> None:
+        from agent_airlock.doors import DecisionEngine
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        assert _gate(policy).engine.not_applied() == ()
+        assert DecisionEngine(policy, state_dir=tmp_path).not_applied() == ("capability_policy",)
+
+    def test_an_adapters_engine_names_its_policy(self) -> None:
+        """``/v1/contract``'s digest: a door's engine raises under the policy, an adapter's
+        answers it."""
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        assert _gate(policy).engine.policy_digest() == policy._compute_policy_digest()
+
+    def test_a_refused_config_setting_does_not_stop_an_adapter(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The ``[airlock]`` table's start check is scoped as the policy's is: refused for a
+        door, applied in an adapter."""
+        from agent_airlock.doors import DecisionEngine, DoorPolicyError
+        from agent_airlock.doors import engine as engine_module
+
+        monkeypatch.setattr(
+            engine_module, "NOT_APPLIED_IN_A_DOOR", {"capability_policy": "not in a door"}
+        )
+        config = AirlockConfig(
+            audit_log_path=None,
+            capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+        )
+        policy = SecurityPolicy(allowed_tools=["*"])
+        _gate(policy, config=config)
+        with pytest.raises(DoorPolicyError):
+            DecisionEngine(policy, config=config)
+
+    def test_the_sibling_keeps_the_setting(self) -> None:
+        gate = _gate(SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()))
+        sibling = gate.engine.without_deferral()
+        fetch, send = self._flow()
+        with AirlockContext(agent_id="a"):
+            request = {
+                "schema": "airlock.check/v1",
+                "tool": {"name": "fetch", "input_schema": SCHEMA},
+                "arguments": {"x": "v"},
+            }
+            assert sibling.check(request, tags=dict(_tags(fetch))).decision == "allow"
+
+
+def _tags(function: Any) -> Any:
+    from agent_airlock._tool_tags import tool_tags
+
+    return tool_tags(function)
+
+
+class TestTheResolverIsAskedOnce:
+    """``check()`` asks a resolver once per call, in the context the proxy runs in."""
+
+    @staticmethod
+    def _engine(tmp_path: Path, seen: list[Any], answer: Any = None) -> Any:
+        from agent_airlock.context import get_current_context
+        from agent_airlock.doors import DecisionEngine
+
+        policy = answer or SecurityPolicy(allowed_tools=["*"])
+
+        def resolver(context: Any) -> Any:
+            seen.append((context, get_current_context()))
+            if isinstance(policy, Exception):
+                raise policy
+            return policy
+
+        return DecisionEngine(resolver, agent_id="door", state_dir=tmp_path)
+
+    @staticmethod
+    def _request(session: str | None = "s1") -> dict[str, Any]:
+        return {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "t", "input_schema": SCHEMA},
+            "arguments": {"x": "v"},
+            "context": {"session_id": session, "metadata": {"tenant": "t1"}},
+        }
+
+    def test_once_per_call(self, tmp_path: Path) -> None:
+        seen: list[Any] = []
+        engine = self._engine(tmp_path, seen)
+        assert engine.check(self._request()).decision == "allow"
+        assert len(seen) == 1
+        context, current = seen[0]
+        assert context is current
+        assert (context.agent_id, context.session_id) == ("door", "s1")
+        assert context.metadata["tenant"] == "t1"
+
+    def test_a_failure_is_refused_once(self, tmp_path: Path) -> None:
+        seen: list[Any] = []
+        engine = self._engine(tmp_path, seen, RuntimeError("down"))
+        verdict = engine.check(self._request())
+        assert verdict.decision == "deny" and verdict.rule_id == "policy_resolver_error"
+        assert len(seen) == 1
+
+    def test_a_refused_call_joins_no_run(self, tmp_path: Path) -> None:
+        seen: list[Any] = []
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        engine = self._engine(tmp_path, seen, policy)
+        assert engine.check(self._request()).rule_id == "door_policy_unapplied"
+        assert len(engine._runs) == 0
+
+    def test_an_adapters_resolver_sees_the_hosts_identity(self) -> None:
+        seen: list[Any] = []
+
+        def resolver(context: Any) -> Any:
+            seen.append(context)
+            return SecurityPolicy(allowed_tools=["*"])
+
+        gate = _gate(resolver)
+        with AirlockContext(agent_id="host-agent", session_id="run-1", metadata={"k": "v"}):
+            assert _gate_says(gate) == "allow"
+        assert len(seen) == 1
+        assert (seen[0].agent_id, seen[0].session_id) == ("host-agent", "run-1")
+        assert seen[0].metadata["k"] == "v"
+
+
+class TestACallContextThatCannotBeBuilt:
+    def test_is_refused_not_raised(self) -> None:
+        """A host context whose metadata is not a mapping cannot be decided in: the check
+        refuses the call (``door_error``) rather than raise into the host."""
+        gate = _gate(SecurityPolicy(allowed_tools=["*"]))
+        broken = AirlockContext(agent_id="a")
+        broken.metadata = ["not", "a", "mapping"]  # type: ignore[assignment]
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "tool", "input_schema": SCHEMA},
+            "arguments": {"x": "v"},
+        }
+        verdict = gate.engine.check(request, ambient=broken)
+        assert (verdict.decision, verdict.rule_id) == ("deny", "door_error")
+        with broken:
+            verdict = gate.check("tool", SCHEMA, {"x": "v"})
+        assert (verdict.decision, verdict.rule_id) == ("deny", "door_error")

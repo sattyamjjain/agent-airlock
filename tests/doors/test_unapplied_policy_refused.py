@@ -268,12 +268,14 @@ class TestTheEngine:
 
 
 class TestTheInProcessAdapters:
-    def test_the_tool_call_gate_refuses_it(self, tmp_path: Path) -> None:
+    def test_the_tool_call_gate_applies_it(self, tmp_path: Path) -> None:
+        """An adapter hands each call the tool's own declarations, so the gate applies
+        (tests/integrations/test_engine_run_context.py::TestTheScopedRefusal)."""
         from agent_airlock.integrations._engine_hooks import ToolCallGate
 
         policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
-        with pytest.raises(DoorPolicyError):
-            ToolCallGate(policy, host="strands", config=AirlockConfig(audit_log_path=None))
+        gate = ToolCallGate(policy, host="strands", config=AirlockConfig(audit_log_path=None))
+        assert gate.engine.not_applied() == ()
 
     @pytest.mark.parametrize("screen_input", [True, False], ids=["screened", "by-name"])
     def test_the_permission_prompt_server_serves_and_denies_every_request(
@@ -743,7 +745,8 @@ class TestWhatADoorWarnsAbout:
         events = _warnings(monkeypatch)
         DecisionEngine(policy, state_dir=tmp_path)
         ToolCallGate(policy, host="strands", config=AirlockConfig(audit_log_path=None))
-        assert len(_said_not_applied(events)) == 2  # once for each
+        # The door says so; the adapter applies capability_policy, as @Airlock does.
+        assert len(_said_not_applied(events)) == 1
 
     @pytest.mark.parametrize("text", WARNED)
     def test_a_reload_that_adds_it_says_so_once_and_refuses_nothing(
@@ -1585,10 +1588,10 @@ class TestTheRefusalIsLoggedAgain:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         policy = _flow()
-        # One answer per resolver call; a fixed config, so only the check asks it: refused,
-        # then a failed read (the call's own check then refuses it as a failed resolver),
-        # then refused again.
-        answers: list[SecurityPolicy | None] = [policy, None, policy, policy]
+        # One answer per resolver call, one call per check: refused, then a failed read
+        # (the call's own check refuses it as a failed resolver, from the same answer), then
+        # refused again.
+        answers: list[SecurityPolicy | None] = [policy, None, policy]
 
         def flaky(_ctx: Any) -> SecurityPolicy:
             answer = answers.pop(0)

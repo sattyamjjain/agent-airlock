@@ -97,6 +97,10 @@ class ToolCallGate:
             keep_audit_path=True,
             defer_to_host=defer_to_host,
             door_session_guards=False,
+            # Each call hands the engine the tool's own declarations (check(tags=)), so the
+            # gates that read them (data_flow_policy, capability_policy) apply as @Airlock
+            # applies them, where a door refuses or warns of them.
+            tags_unseen=False,
         )
 
     @property
