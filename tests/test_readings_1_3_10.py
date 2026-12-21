@@ -1210,6 +1210,83 @@ class TestAChangeLoadsOnceItSettles:
             files()
 
 
+class TestAReloadLoadsTheBytesItsCheckSaw:
+    """A reload refuses bytes other than those the check that found the change settled saw,
+    before the old policy is linked to anything, and records the stamp of what it loaded.
+    Until the round-2 review the check's stamp was recorded whatever the load read."""
+
+    A = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["drop_db"]\n'
+    B = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["drop_db", "rm"]\n'
+    C = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["drop_db", "rm", "mkfs"]\n'
+
+    def test_a_save_that_starts_after_the_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, self.A)
+        files = PolicyFile(path, check_interval=0)
+        kept = files.policy
+        _write(path, self.B)  # renamed in, dated back: settled at the next check
+        real = policy_file._read
+        armed = [True]
+
+        def read(where: Path) -> Any:
+            if armed[0]:
+                armed[0] = False  # an editor starts saving C in place, after the check
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(self.C[: self.C.index("denied_tools")])
+            return real(where)
+
+        monkeypatch.setattr(policy_file, "_read", read)
+        assert files().denied_tools == ["drop_db"]  # type: ignore[union-attr]
+        assert kept._newest() is None
+        _write(path, self.C)
+        assert files().denied_tools == ["drop_db", "rm", "mkfs"]  # type: ignore[union-attr]
+
+    def test_a_rollback_after_a_change_during_the_load(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``cp -p`` in place keeps the inode and copies the source's mtime: a rollback to
+        the bytes the check saw matched the stamp recorded for another load."""
+        import shutil
+
+        import agent_airlock.policy_file as policy_file
+
+        sources = {}
+        for name, denied, age in (
+            ("v1", '"a", "b"', 300),
+            ("v2", '"deploy"', 200),
+            ("v3", '"noop__"', 100),
+        ):
+            source = tmp_path / f"{name}.toml"
+            source.write_text(
+                f'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = [{denied}]\n',
+                encoding="utf-8",
+            )
+            os.chmod(source, 0o600)
+            dated = time.time() - age
+            os.utime(source, (dated, dated))
+            sources[name] = source
+        path = tmp_path / "policy.toml"
+        shutil.copy2(sources["v1"], path)
+        files = PolicyFile(path, check_interval=0)
+        shutil.copy2(sources["v2"], path)
+        real = policy_file.load_policy_file
+
+        def load(*args: Any, **kwargs: Any) -> Any:
+            monkeypatch.setattr(policy_file, "load_policy_file", real)
+            shutil.copy2(sources["v3"], path)  # lands as the reload reads
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(policy_file, "load_policy_file", load)
+        assert files().denied_tools == ["a", "b"]  # type: ignore[union-attr]
+        assert files().denied_tools == ["noop__"]  # type: ignore[union-attr]
+        shutil.copy2(sources["v2"], path)  # the operator rolls back
+        assert files().denied_tools == ["deploy"]  # type: ignore[union-attr]
+
+
 BROKEN = 'schema_version = 1\nallowed_tools = ["*"\n'
 
 

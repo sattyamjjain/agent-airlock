@@ -48,6 +48,7 @@ import tomllib
 import types
 import typing
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, is_dataclass
 from enum import Enum, Flag
 from pathlib import Path, PurePath
@@ -265,6 +266,15 @@ def _finite(value: Any, where: str) -> None:
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _finite(item, f"{where}[{index}]")
+
+
+#: The SHA-256 a reload expects the file to hold (1.3.10): the bytes the check that found the
+#: change settled saw. Set by ``PolicyFile`` around its reload; a load that reads other bytes
+#: (a save that started after that check) refuses them before ``_adopt_state`` links the old
+#: policy to anything.
+_EXPECTED_SHA256: ContextVar[str | None] = ContextVar(
+    "airlock_policy_expected_sha256", default=None
+)
 
 
 def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int]:
@@ -807,6 +817,12 @@ def load_policy_file(
 
     file_path = Path(path)
     raw, digest = _read(file_path)
+    expected = _EXPECTED_SHA256.get()
+    if expected is not None and digest != expected:
+        raise _ChangedWhileRead(
+            f"{file_path}: changed after the check that found it settled, before it was read; "
+            "write the new policy to another file and rename it over this one"
+        )
     document = _parse(raw, str(file_path))
     try:
         build = _build(document, refs or {})
@@ -954,6 +970,9 @@ class PolicyFile:
         # at the next check (stamped after, it was taken as loaded and never loaded).
         self._stamp: _FileStamp = self._file_stamp()
         self._loaded = load_policy_file(self.path, refs=self._refs)
+        if self._stamp is None or self._stamp[-1] != self._loaded.sha256:
+            # Changed between the stamp and the read: the stamp is not what loaded.
+            self._stamp = _NONE_SEEN
         #: The content (``_content``) of a change a check deferred, or ``_NONE_SEEN``.
         self._seen: Any = _NONE_SEEN
         #: When (on ``clock``) the change being waited for was first deferred, or None.
@@ -1073,6 +1092,10 @@ class PolicyFile:
                 path=str(self.path),
                 hint="write the new policy to another file and rename it over this one",
             )
+        # 1.3.10: the load reads the bytes ``stamp`` saw, or refuses them, so the stamp
+        # recorded below is the stamp of what was loaded (a save that started after the
+        # check was loaded part-written, and a rollback to the checked bytes never loaded).
+        token = _EXPECTED_SHA256.set(None if stamp is None else stamp[-1])
         try:
             self._loaded = load_policy_file(
                 self.path, refs=self._refs, previous=self._loaded.policy
@@ -1090,6 +1113,8 @@ class PolicyFile:
                 keeping="none" if self._on_error == "deny" else "last good policy",
             )
             return False
+        finally:
+            _EXPECTED_SHA256.reset(token)
         self._stamp = stamp
         self._pending_since = None
         self._broken = False
