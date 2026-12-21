@@ -173,10 +173,17 @@ class ToolCallGate:
             "context": {"session_id": session_id, "tool_call_id": tool_call_id},
         }
         try:
+            for holder in tags_from:
+                if isinstance(holder, _UnreadableHolder):
+                    raise holder.error
             tags = tool_tags(*tags_from)
-        except (TypeError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - declarations that cannot be read refuse
             logger.warning(
-                "tool_call_gate_tags_unreadable", host=self.host, tool=name, error=str(exc)
+                "tool_call_gate_tags_unreadable",
+                host=self.host,
+                tool=name,
+                error_type=type(exc).__name__,
+                error=str(exc),
             )
             return self._refused(
                 name, f"the declarations on the tool '{name}' could not be read", session_id
@@ -291,13 +298,31 @@ class ToolCallGate:
         return verdict
 
 
+class _UnreadableHolder:
+    """An attribute :func:`tool_objects` could not read (its getter raised): its
+    declarations are unknown, so ``ToolCallGate.check`` refuses the call."""
+
+    __slots__ = ("error",)
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+
 def tool_objects(tool: Any, *attributes: str) -> tuple[Any, ...]:
     """``tool`` and the callables it holds under ``attributes`` (its function), the objects
-    whose declarations apply to a call (``ToolCallGate.check(tags_from=...)``)."""
+    whose declarations apply to a call (``ToolCallGate.check(tags_from=...)``). Never
+    raises: an attribute whose getter raises stands as one that refuses the call."""
     if tool is None:
         return ()
-    held = (getattr(tool, attribute, None) for attribute in attributes)
-    return (tool, *(item for item in held if item is not None))
+    held: list[Any] = [tool]
+    for attribute in attributes:
+        try:
+            item = getattr(tool, attribute, None)
+        except Exception as exc:  # noqa: BLE001 - refused in check(), never skipped
+            item = _UnreadableHolder(exc)
+        if item is not None:
+            held.append(item)
+    return tuple(held)
 
 
 def message(verdict: Verdict) -> str:
