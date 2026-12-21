@@ -38,7 +38,7 @@ def _airlock_version() -> str:
         import agent_airlock
 
         return getattr(agent_airlock, "__version__", "")
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - no version reads as empty, never fails the session
         return ""
 
 

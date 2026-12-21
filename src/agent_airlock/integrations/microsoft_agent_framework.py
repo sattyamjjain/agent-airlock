@@ -266,7 +266,7 @@ class AirlockFunctionMiddleware:
             masked = {**masked, "uri": payload}
         try:
             return from_dict(masked), None
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - an unreadable item is withheld or reported
             return self._unreadable(item, tool, session_id, exc)
 
     def _unreadable(

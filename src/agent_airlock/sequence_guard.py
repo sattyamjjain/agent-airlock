@@ -554,7 +554,7 @@ class SequenceGuard:
                     "airlock.sequence_guard.observed_probability",
                     float(exc.observed_probability),
                 )
-        except Exception as inner:  # noqa: BLE001
+        except Exception as inner:  # noqa: BLE001 - telemetry must never break the guard
             logger.debug("sequence_guard.otel_emit_failed", error=str(inner))
 
 

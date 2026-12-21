@@ -362,7 +362,7 @@ class TestAzureOpenAIClientSimulation:
             # Safe eval for basic math
             allowed = set("0123456789+-*/.() ")
             if all(c in allowed for c in expression):
-                return float(eval(expression))  # noqa: S307
+                return float(eval(expression))  # noqa: S307 - characters checked to arithmetic above
             return 0.0
 
         # Simulate Azure response with function_call

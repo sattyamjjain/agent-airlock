@@ -126,7 +126,7 @@ class TestMCPAirlockWithContext:
 
     def test_handles_ctx_parameter(self) -> None:
         @MCPAirlock(report_progress=True)
-        def tool_with_ctx(x: int, ctx: object = None) -> int:  # noqa: ARG001
+        def tool_with_ctx(x: int, ctx: object = None) -> int:  # noqa: ARG001 - the ctx parameter is the case under test
             return x * 2
 
         # Should work with or without ctx
@@ -143,7 +143,7 @@ class TestMCPAirlockWithContext:
 
     def test_progress_reporting_no_error_on_failure(self) -> None:
         @MCPAirlock(report_progress=True)
-        def tool_with_ctx(x: int, ctx: object = None) -> int:  # noqa: ARG001
+        def tool_with_ctx(x: int, ctx: object = None) -> int:  # noqa: ARG001 - the ctx parameter is the case under test
             return x
 
         # Context without report_progress method

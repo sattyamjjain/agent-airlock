@@ -116,7 +116,7 @@ class HostAdapter:
         """
         raise NotImplementedError
 
-    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002
+    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002 - the host interface; a subclass may read them
         """The answer that lets the call go on to the host's own permission checks."""
         return HookAnswer(0)
 
@@ -124,7 +124,7 @@ class HostAdapter:
         """The answer that refuses the call, with ``text`` for the model."""
         raise NotImplementedError
 
-    def ask(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002
+    def ask(self, verdict: Verdict, call: HookCall) -> HookAnswer:
         """The answer that asks the person (only where :attr:`supports_ask`)."""
         raise NotImplementedError
 

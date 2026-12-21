@@ -121,7 +121,7 @@ class TestCreateVaccinatedDecorator:
 
     def test_creates_callable(self) -> None:
         """Test that vaccinated decorator is callable."""
-        original = lambda f: f  # noqa: E731
+        original = lambda f: f  # noqa: E731 - the smallest decorator to wrap
         vaccinated = _create_vaccinated_decorator(
             original,
             config=None,

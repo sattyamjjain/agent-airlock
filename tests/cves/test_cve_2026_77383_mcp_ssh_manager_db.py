@@ -90,11 +90,11 @@ def _tool(guard: ToolArgSinkGuard | None) -> Any:
         tables: list[str] | None = None,
         collection: str = "",
         outputFile: str = "",  # noqa: N803 - the tool's own argument names
-        inputFile: str = "",  # noqa: N803
-        dbUser: str = "",  # noqa: N803
-        dbPassword: str = "",  # noqa: N803
-        dbHost: str = "",  # noqa: N803
-        dbPort: int | None = None,  # noqa: N803
+        inputFile: str = "",  # noqa: N803 - the tool's own argument names
+        dbUser: str = "",  # noqa: N803 - the tool's own argument names
+        dbPassword: str = "",  # noqa: N803 - the tool's own argument names
+        dbHost: str = "",  # noqa: N803 - the tool's own argument names
+        dbPort: int | None = None,  # noqa: N803 - the tool's own argument names
     ) -> str:
         return "ran"
 

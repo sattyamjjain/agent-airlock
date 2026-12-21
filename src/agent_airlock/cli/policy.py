@@ -22,11 +22,11 @@ from ..policy_compiler import (
     explain_preset,
     register_llm_backend,
 )
-from ..policy_compiler.compiler import _REGISTRY  # noqa: PLC2701
+from ..policy_compiler.compiler import _REGISTRY  # noqa: PLC2701 - the compiler's backend registry, checked for the stub
 from ..policy_coverage import CoverageReport, airlock_tools, coverage_report
 
 
-def _stub_backend(system_prompt: str, user_text: str) -> str:  # noqa: ARG001
+def _stub_backend(system_prompt: str, user_text: str) -> str:  # noqa: ARG001 - the LLM backend signature; the stub reads only user_text
     """Deterministic stub backend (used when no real backend is registered).
 
     Recognises a small set of keywords so tests + smoke usage can land

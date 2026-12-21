@@ -113,7 +113,7 @@ def fetch(
     try:
         with os.fdopen(fd, "wb") as out:
             request = urllib.request.Request(url, headers={"User-Agent": "agent-airlock-bench"})
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - https only, checked above
                 headers = getattr(response, "headers", None)
                 declared = headers.get("Content-Length") if headers is not None else None
                 if declared is not None and declared.isdigit() and int(declared) > max_bytes:

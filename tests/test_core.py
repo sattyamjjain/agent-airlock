@@ -210,7 +210,7 @@ class TestSignaturePreservation:
         """Verify __annotations__ is correctly preserved."""
 
         @Airlock()
-        def test_func(x: int, y: str) -> bool:  # noqa: ARG001
+        def test_func(x: int, y: str) -> bool:  # noqa: ARG001 - only the annotations are under test
             return True
 
         assert test_func.__annotations__ == {"x": int, "y": str, "return": bool}

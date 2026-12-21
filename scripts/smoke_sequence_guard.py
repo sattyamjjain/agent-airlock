@@ -160,7 +160,7 @@ CHILD_SMOKE_SCRIPT = textwrap.dedent(
 
 def run_child(py: Path) -> int:
     print("$ <venv-python> -c <SMOKE>", flush=True)
-    proc = subprocess.run([str(py), "-c", CHILD_SMOKE_SCRIPT], check=False)  # noqa: S603
+    proc = subprocess.run([str(py), "-c", CHILD_SMOKE_SCRIPT], check=False)  # noqa: S603 - the smoke venv's interpreter and a fixed script
     return proc.returncode
 
 

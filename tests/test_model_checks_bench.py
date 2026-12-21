@@ -154,7 +154,7 @@ class TestClient:
 
     def test_http_error_text_never_carries_the_key(self) -> None:
         class Echo(http.server.BaseHTTPRequestHandler):
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:  # noqa: N802 - http.server's name
                 data = json.dumps({"error": self.headers.get("Authorization")}).encode()
                 self.send_response(401)
                 self.send_header("Content-Length", str(len(data)))

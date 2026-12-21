@@ -152,7 +152,7 @@ def _run_probe(
     if probe.annotated_type == "SafePath":
 
         @Airlock(sandbox=sandbox, config=config)
-        def tool_path(target: SafePath) -> str:  # noqa: ARG001
+        def tool_path(target: SafePath) -> str:  # noqa: ARG001 - the annotation is the probe
             return "RAN"
 
         return (
@@ -163,7 +163,7 @@ def _run_probe(
     if probe.annotated_type == "SafeURL":
 
         @Airlock(sandbox=sandbox, config=config)
-        def tool_url(endpoint: SafeURL) -> str:  # noqa: ARG001
+        def tool_url(endpoint: SafeURL) -> str:  # noqa: ARG001 - the annotation is the probe
             return "RAN"
 
         return (
@@ -176,7 +176,7 @@ def _run_probe(
 
         @Airlock(sandbox=sandbox, config=config)
         def tool_handle(
-            session: HandleField(issuer=_PROBE_ISSUER, scope=_PROBE_SCOPE),  # noqa: ARG001
+            session: HandleField(issuer=_PROBE_ISSUER, scope=_PROBE_SCOPE),  # noqa: ARG001 - the annotation is the probe
         ) -> str:
             return "RAN"
 
@@ -187,7 +187,7 @@ def _run_probe(
         return hostile, benign
 
     @Airlock(sandbox=sandbox, config=config)
-    def tool_int(count: int) -> str:  # noqa: ARG001
+    def tool_int(count: int) -> str:  # noqa: ARG001 - the annotation is the probe
         return "RAN"
 
     return (
@@ -218,7 +218,7 @@ def _policy_tool(call: ToolCall, *, sandbox: bool, config: AirlockConfig | None 
     policy = SecurityPolicy(allowed_tools=allow, default_deny=True)
 
     # The stub never reads its argument; the policy decides on the name alone.
-    def invoke(tool_name: str) -> str:  # noqa: ARG001
+    def invoke(tool_name: str) -> str:  # noqa: ARG001 - the policy decides on the name alone
         return "RAN"
 
     invoke.__name__ = invoke.__qualname__ = call.tool_name

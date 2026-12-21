@@ -104,7 +104,7 @@ def _make_stub_modelarmor_v1(
         DataItem = _DataItem
         SanitizeUserPromptRequest = _SanitizeUserPromptRequest
         SanitizeModelResponseRequest = _SanitizeModelResponseRequest
-        ModelArmorClient = lambda client_options=None: client  # noqa: E731
+        ModelArmorClient = lambda client_options=None: client  # noqa: E731 - stands in for the SDK client's constructor
 
     return _Module, client
 
@@ -357,7 +357,7 @@ class TestMissingDependency:
         # If the google-cloud-modelarmor extra happens to be installed in CI,
         # skip this test — the success path is covered elsewhere.
         try:
-            import google.cloud.modelarmor_v1  # type: ignore[import-not-found]  # noqa: F401
+            import google.cloud.modelarmor_v1  # type: ignore[import-not-found]  # noqa: F401 - skips when the real SDK is installed
 
             pytest.skip("google-cloud-modelarmor installed in this environment")
         except ImportError:

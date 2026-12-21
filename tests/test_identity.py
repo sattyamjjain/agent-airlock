@@ -7,18 +7,18 @@ import pytest
 # Optional dep — skip the whole module if [crypto] isn't installed.
 cryptography = pytest.importorskip("cryptography")
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: E402 - after the cryptography importorskip
     Ed25519PrivateKey,
 )
 
-from agent_airlock.identity import (  # noqa: E402
+from agent_airlock.identity import (  # noqa: E402 - after the cryptography importorskip
     IdentityVerificationError,
     SignedAgentIdentity,
     pubkey_fingerprint,
     sign_identity,
     verify_identity,
 )
-from agent_airlock.policy import AgentIdentity  # noqa: E402
+from agent_airlock.policy import AgentIdentity  # noqa: E402 - after the cryptography importorskip
 
 
 @pytest.fixture

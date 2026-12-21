@@ -330,13 +330,13 @@ class TestSandboxDispatchValidatesFirst:
         """Make ``sandbox=True`` take the real dispatch branch without a real backend."""
         import agent_airlock.core as core_module
 
-        def _sync(self, func, *args, **kwargs):  # noqa: ANN001, ANN202, ARG001
+        def _sync(self, func, *args, **kwargs):  # noqa: ANN001, ANN202, ARG001 - stands in for the sandbox dispatch method
             record["reached"] = True
             record["args"] = args
             record["kwargs"] = kwargs
             return "SANDBOX-RAN"
 
-        async def _async(self, func, *args, **kwargs):  # noqa: ANN001, ANN202, ARG001
+        async def _async(self, func, *args, **kwargs):  # noqa: ANN001, ANN202, ARG001 - stands in for the sandbox dispatch method
             return _sync(self, func, *args, **kwargs)
 
         monkeypatch.setattr(core_module.Airlock, "_execute_in_sandbox", _sync)

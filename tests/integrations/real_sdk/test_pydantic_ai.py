@@ -16,13 +16,13 @@ import pytest
 pytest.importorskip("pydantic_ai")
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-from pydantic import BaseModel, Field  # noqa: E402
-from pydantic_ai import Agent  # noqa: E402
-from pydantic_ai.models.test import TestModel  # noqa: E402
+from pydantic import BaseModel, Field
+from pydantic_ai import Agent
+from pydantic_ai.models.test import TestModel
 
-from agent_airlock import SecurityPolicy  # noqa: E402
-from agent_airlock.core import OutputWithheldError  # noqa: E402
-from agent_airlock.integrations.pydantic_ai import PydanticAIAdapter  # noqa: E402
+from agent_airlock import SecurityPolicy
+from agent_airlock.core import OutputWithheldError
+from agent_airlock.integrations.pydantic_ai import PydanticAIAdapter
 
 
 class Note(BaseModel):
@@ -240,7 +240,7 @@ class TestToolLessModel281:
 
         if wrapped:
             _wrap(agent)
-        with pytest.raises(Exception) as raised:  # noqa: B017 - the type is asserted below
+        with pytest.raises(Exception) as raised:  # the type is asserted below
             agent.run_sync("hi")
         return raised.value
 

@@ -17,7 +17,7 @@ import pytest
 
 pytest.importorskip("agent_framework")
 
-from agent_framework import (  # noqa: E402
+from agent_framework import (
     Agent,
     BaseChatClient,
     ChatMiddlewareLayer,
@@ -29,18 +29,18 @@ from agent_framework import (  # noqa: E402
     tool,
 )
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.microsoft_agent_framework import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.microsoft_agent_framework import (
     AirlockFunctionMiddleware,
 )
-from agent_airlock.oversight import (  # noqa: E402
+from agent_airlock.oversight import (
     OversightRequest,
     OversightResponse,
     OversightVerdict,

@@ -155,7 +155,7 @@ def call_external_api(endpoint: str, method: str = "GET") -> str:
 
 @function_tool
 @Airlock(config=config, policy=API_POLICY)
-def send_notification(user_id: str, message: str, channel: str = "email") -> str:  # noqa: ARG001
+def send_notification(user_id: str, message: str, channel: str = "email") -> str:  # noqa: ARG001 - a demo stub: `message` is never sent
     """Send a notification to a user.
 
     Rate limited to 10 per minute.
@@ -323,7 +323,7 @@ def create_manager_agent():
 
 @function_tool
 @Airlock(config=config)
-async def async_fetch_data(url: str, timeout: int = 30) -> str:  # noqa: ARG001
+async def async_fetch_data(url: str, timeout: int = 30) -> str:  # noqa: ARG001 - a demo stub fetches nothing
     """Fetch data from a URL asynchronously.
 
     Args:

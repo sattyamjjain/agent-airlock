@@ -32,8 +32,8 @@ mcp_types = pytest.importorskip("mcp.types")
 fastmcp_tools = pytest.importorskip("fastmcp.tools")
 
 from agent_airlock import Airlock, AirlockConfig  # noqa: E402 - after the importorskips
-from agent_airlock.integrations.anthropic import ToolRegistry  # noqa: E402
-from agent_airlock.policy_presets import (  # noqa: E402
+from agent_airlock.integrations.anthropic import ToolRegistry  # noqa: E402 - after the importorskips
+from agent_airlock.policy_presets import (  # noqa: E402 - after the importorskips
     capsule_indirect_injection_cve_2026_21520_defaults,
     context7_contextcrush_cve_2026_75130_defaults,
 )

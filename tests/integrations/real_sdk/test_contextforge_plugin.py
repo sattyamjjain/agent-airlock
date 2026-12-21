@@ -19,15 +19,15 @@ import pytest
 pytest.importorskip("cpex.framework")
 # FastMCP is not skipped on: the integrations job installs [mcp], and the plugin needs it.
 
-from cpex.framework import (  # noqa: E402
+from cpex.framework import (
     GlobalContext,
     PluginManager,
     PluginViolationError,
     ToolHookType,
     ToolPreInvokePayload,
 )
-from cpex.framework.hooks.policies import HookPayloadPolicy  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
+from cpex.framework.hooks.policies import HookPayloadPolicy
+from pydantic import BaseModel
 
 SCHEMA = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
 

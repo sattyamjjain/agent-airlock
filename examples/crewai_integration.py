@@ -249,7 +249,7 @@ def create_secure_crew():
 
     @tool("Write Report")
     @Airlock(config=config, policy=OPERATOR_POLICY)
-    def write_report(title: str, content: str, audience: str = "executive") -> str:  # noqa: ARG001
+    def write_report(title: str, content: str, audience: str = "executive") -> str:  # noqa: ARG001 - a demo stub: `content` is never written
         """Write and save a report.
 
         Args:
@@ -303,7 +303,7 @@ def create_secure_crew():
 # =============================================================================
 
 
-def custom_cache_function(args: dict, result: str) -> bool:  # noqa: ARG001
+def custom_cache_function(args: dict, result: str) -> bool:  # noqa: ARG001 - the cache callback's signature; only the result counts
     """Custom cache function - only cache successful results."""
     return "Error" not in result
 

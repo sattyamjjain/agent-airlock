@@ -278,7 +278,7 @@ class TestAfterReview:
         schema = {"type": "object", "properties": {}}
         tools = [{"name": f"t{i}", "inputSchema": schema} for i in range(5)]
         policy.check_response(self._listing(["s"], tools))
-        assert len(policy._schemas) == 2  # noqa: SLF001
+        assert len(policy._schemas) == 2  # noqa: SLF001 - the cache size is visible only inside
 
     def test_the_unix_socket_is_closed_to_others(self, tmp_path: Path) -> None:
         pytest.importorskip("grpc")

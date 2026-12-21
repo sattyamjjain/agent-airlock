@@ -18,18 +18,18 @@ import pytest
 pytest.importorskip("langchain_core.tools")
 pytest.importorskip("langgraph.prebuilt")
 
-from langchain_core.messages import AIMessage, ToolMessage  # noqa: E402
-from langchain_core.tools import StructuredTool  # noqa: E402
-from langgraph.graph import END, START, MessagesState, StateGraph  # noqa: E402
-from langgraph.prebuilt import ToolNode  # noqa: E402
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 
-from agent_airlock import AirlockConfig, UnknownArgsMode  # noqa: E402
-from agent_airlock.integrations.langchain import wrap_langchain_tool  # noqa: E402
-from agent_airlock.integrations.langgraph import (  # noqa: E402
+from agent_airlock import AirlockConfig, UnknownArgsMode
+from agent_airlock.integrations.langchain import wrap_langchain_tool
+from agent_airlock.integrations.langgraph import (
     airlock_awrap_tool_call,
     airlock_wrap_tool_call,
 )
-from agent_airlock.policy import SecurityPolicy  # noqa: E402
+from agent_airlock.policy import SecurityPolicy
 
 RAN: list[str] = []
 POLICY = SecurityPolicy(allowed_tools=["*"], denied_tools=["drop_db"])

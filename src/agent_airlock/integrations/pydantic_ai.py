@@ -431,7 +431,7 @@ class PydanticAIAdapter:
                 "approved call is admitted by claiming the approval recorded there"
             )
         try:
-            from pydantic_ai.exceptions import ApprovalRequired  # noqa: F401
+            from pydantic_ai.exceptions import ApprovalRequired  # noqa: F401 - probes for ApprovalRequired before deferring
         except ImportError as exc:
             raise PydanticAIMissingError(_INSTALL_HINT) from exc
 
@@ -705,7 +705,7 @@ class PydanticAIAdapter:
             )
 
         if target_attr is not None:
-            setattr(tool, target_attr, wrapped)  # noqa: B010
+            setattr(tool, target_attr, wrapped)
             return tool
         return wrapped
 

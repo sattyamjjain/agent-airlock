@@ -72,7 +72,7 @@ def calculator(expression: str) -> str:
     """
     try:
         # Safe eval for math only
-        result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307
+        result = eval(expression, {"__builtins__": {}}, {})  # noqa: S307 - arithmetic only, with no builtins
         return str(result)
     except Exception as e:
         return f"Error: {e}"
@@ -154,7 +154,7 @@ def fetch_url(url: str) -> str:
 
 @tool
 @Airlock(config=config, policy=API_POLICY)
-def send_notification(recipient: str, message: str) -> str:  # noqa: ARG001
+def send_notification(recipient: str, message: str) -> str:  # noqa: ARG001 - a demo stub: `message` is never sent
     """Send a notification to a user.
 
     Rate limited to 10 per minute.

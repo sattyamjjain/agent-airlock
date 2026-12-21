@@ -333,7 +333,7 @@ class TestSmolagentsIntegration:
             Args:
                 expression: A mathematical expression like '2 + 2' or '10 * 5'
             """
-            return str(eval(expression, {"__builtins__": {}}, {}))  # noqa: S307
+            return str(eval(expression, {"__builtins__": {}}, {}))  # noqa: S307 - arithmetic only, with no builtins
 
         result = calculator(expression="2 + 2")
         assert result == "4"

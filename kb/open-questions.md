@@ -29,6 +29,14 @@ answered, record the answer as a decision and delete the question here.
   reaches the client. Masking them changes what the client shows a person and what a
   sampling request hands the model. Ask: Sattyam Jain. Raised 2026-12-19 by the 1.3.6
   release.
+- **Should the `# noqa`s for rules ruff does not select go, with RUF100 turned on in CI?**
+  323 carry a reason (`BLE001` on 163 broad `except`s, `S603`, `ARG001` where a per-file
+  ignore covers it, `N802`, `N803`, `S310` and others) and suppress nothing under the
+  repository's ruff selection; they are kept as markers of intent, and seven of them mark a
+  line their own rule would not flag either. Stripping them (keeping each reason as a plain
+  comment) and adding `RUF100` would stop a dead suppression from coming back
+  ([decision](decisions/2026-12-20-suppressions-carry-a-reason.md)). Ask: Sattyam Jain.
+  Raised 2026-12-20 by the suppression-reasons change.
 
 ## Waiting on others
 

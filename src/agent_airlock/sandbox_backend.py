@@ -224,7 +224,7 @@ class E2BBackend(SandboxBackend):
     def is_available(self) -> bool:
         """Check if E2B SDK is installed."""
         try:
-            import e2b_code_interpreter  # noqa: F401
+            import e2b_code_interpreter  # noqa: F401 - probes the [sandbox] extra
 
             return True
         except ImportError:
@@ -666,7 +666,7 @@ class ManagedSandboxBackend(SandboxBackend):
     def is_available(self) -> bool:
         """Check that the SDK is installed AND an API key is reachable."""
         try:
-            import anthropic  # type: ignore[import-not-found,unused-ignore]  # noqa: F401
+            import anthropic  # type: ignore[import-not-found,unused-ignore]  # noqa: F401 - probes for the anthropic SDK
         except ImportError:
             return False
         import os
@@ -841,7 +841,7 @@ class ModalBackend(SandboxBackend):
         Returns ``True`` iff the operator installed the ``[modal]`` extra.
         """
         try:
-            import modal  # noqa: F401
+            import modal  # noqa: F401 - probes the [modal] extra
 
             return True
         except ImportError:
@@ -958,7 +958,7 @@ class ModalBackend(SandboxBackend):
             sandbox.wait()
             stdout = sandbox.stdout.read()
             stderr = sandbox.stderr.read()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - any sandbox failure becomes a failed result
             return SandboxResult(
                 success=False,
                 error=f"modal sandbox failed: {exc}",

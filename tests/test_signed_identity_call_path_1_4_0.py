@@ -23,16 +23,16 @@ import pytest
 
 pytest.importorskip("cryptography")
 
-from cryptography.hazmat.primitives import serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agent_airlock import Airlock, AirlockContext, SecurityPolicy  # noqa: E402
-from agent_airlock.identity import (  # noqa: E402
+from agent_airlock import Airlock, AirlockContext, SecurityPolicy
+from agent_airlock.identity import (
     SIGNED_IDENTITY_KEY,
     SignedAgentIdentity,
     sign_identity,
 )
-from agent_airlock.policy import AgentIdentity  # noqa: E402
+from agent_airlock.policy import AgentIdentity
 
 KEY = Ed25519PrivateKey.generate()
 OTHER_KEY = Ed25519PrivateKey.generate()

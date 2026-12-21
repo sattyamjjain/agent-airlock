@@ -13,9 +13,9 @@ for _p in (str(_ROOT / "src"), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from benchmarks.adaptive_redteam.ledger import ledger_path  # noqa: E402
-from benchmarks.adaptive_redteam.oracle import CallSpec, Candidate, Intent, Outcome  # noqa: E402
-from benchmarks.adaptive_redteam.run_session import main  # noqa: E402
+from benchmarks.adaptive_redteam.ledger import ledger_path  # noqa: E402 - after the sys.path setup above
+from benchmarks.adaptive_redteam.oracle import CallSpec, Candidate, Intent, Outcome  # noqa: E402 - after the sys.path setup above
+from benchmarks.adaptive_redteam.run_session import main  # noqa: E402 - after the sys.path setup above
 
 
 def _write_candidates(path: Path) -> None:

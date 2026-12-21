@@ -22,7 +22,7 @@ from agent_airlock.oversight import OversightVerdict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "examples"))
 
-from escalation_threshold import (  # noqa: E402
+from escalation_threshold import (
     THRESHOLD_USD,
     RunContext,
     StubApprover,
@@ -101,7 +101,7 @@ class TestTheAdvertisedCommandWorks:
 
     @pytest.fixture(scope="class")
     def run(self, tmp_path_factory: pytest.TempPathFactory) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(  # noqa: S603
+        return subprocess.run(  # noqa: S603 - this interpreter running the example
             [sys.executable, str(_EXAMPLE)],
             # The example's default audit log lands here, not in the checkout.
             cwd=tmp_path_factory.mktemp("escalation-example"),
@@ -131,7 +131,7 @@ class TestTheAdvertisedCommandWorks:
         not that the log stream is byte-stable, which it obviously is not.
         """
         runs = [
-            subprocess.run(  # noqa: S603
+            subprocess.run(  # noqa: S603 - this interpreter running the example
                 [sys.executable, str(_EXAMPLE)],
                 cwd=tmp_path,  # the example's default audit log lands here
                 capture_output=True,

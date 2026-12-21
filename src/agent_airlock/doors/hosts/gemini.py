@@ -40,7 +40,7 @@ class Gemini(HostAdapter):
             cwd=text_field(payload, "cwd"),
         )
 
-    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002
+    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002 - the host interface; this host's answer is fixed
         return HookAnswer(0, "{}", "")
 
     def deny(self, text: str) -> HookAnswer:

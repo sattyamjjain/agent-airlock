@@ -130,7 +130,7 @@ class Outcome:
 Door = Callable[[], Outcome]
 
 
-def _engine_door(setup: Setup, capsys: pytest.CaptureFixture[str]) -> Door:  # noqa: ARG001
+def _engine_door(setup: Setup, capsys: pytest.CaptureFixture[str]) -> Door:  # noqa: ARG001 - every door in DOORS takes the same arguments
     """One long-lived engine, as ``airlock serve`` keeps: no restart between the steps."""
     loaded = load_policy_file(setup.policy)
     engine = DecisionEngine(
@@ -172,7 +172,7 @@ def _bash(session: str) -> dict[str, Any]:
 
 def _hook_door(
     setup: Setup,
-    capsys: pytest.CaptureFixture[str],  # noqa: ARG001
+    capsys: pytest.CaptureFixture[str],  # noqa: ARG001 - every door in DOORS takes the same arguments
     session: str = "sess-7",
 ) -> Door:
     """The Claude Code PreToolUse hook: exit 0 with nothing on stdout lets the call run,
@@ -195,14 +195,14 @@ def _hook_door(
 
 def _airlock_door(
     setup: Setup,
-    capsys: pytest.CaptureFixture[str],  # noqa: ARG001
+    capsys: pytest.CaptureFixture[str],  # noqa: ARG001 - every door in DOORS takes the same arguments
     *,
     alerts: list[str] | None = None,
     log: DecisionLog | None = None,
 ) -> Door:
     """A tool decorated with ``@Airlock``, its policy read from the file on every call."""
 
-    def on_blocked(func_name: str, detail: str, info: dict[str, Any]) -> None:  # noqa: ARG001
+    def on_blocked(func_name: str, detail: str, info: dict[str, Any]) -> None:  # noqa: ARG001 - the on_blocked callback's signature
         if alerts is not None:
             alerts.append(detail)
 

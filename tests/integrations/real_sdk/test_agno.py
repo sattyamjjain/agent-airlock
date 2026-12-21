@@ -20,13 +20,13 @@ import pytest
 
 pytest.importorskip("agno")
 
-from agno.agent import Agent  # noqa: E402
-from agno.models.base import Model  # noqa: E402
-from agno.models.response import ModelResponse  # noqa: E402
-from agno.tools import Toolkit, tool  # noqa: E402
-from agno.tools.function import ToolResult  # noqa: E402
+from agno.agent import Agent
+from agno.models.base import Model
+from agno.models.response import ModelResponse
+from agno.tools import Toolkit, tool
+from agno.tools.function import ToolResult
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     Airlock,
     AirlockConfig,
     AirlockContext,
@@ -34,8 +34,8 @@ from agent_airlock import (  # noqa: E402
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.agno import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.agno import (
     AgnoMissingError,
     AirlockAgnoHook,
 )

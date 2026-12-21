@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOW = shell_command_defaults(default="allow")["shell_policy"]
 #: CUSTOM as the measurement defined it, lists included.
 CUSTOM = ShellCommandPolicy(
-    allow=[p + " *" for p in "git cp mv tee printf echo mkdir ln install dd cat sed".split()],  # noqa: SIM905  # type: ignore[arg-type]
+    allow=[p + " *" for p in "git cp mv tee printf echo mkdir ln install dd cat sed".split()],  # type: ignore[arg-type]  # noqa: SIM905 - as the measurement wrote it
     deny=["rm -*[rR]*", "curl *"],  # type: ignore[arg-type]
     default="ask",
 )

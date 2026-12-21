@@ -100,7 +100,7 @@ def require_otel() -> None:
         TelemetryUnavailableError: ``opentelemetry-api`` is not installed.
     """
     try:
-        import opentelemetry.trace  # noqa: F401
+        import opentelemetry.trace  # noqa: F401 - probes the [otel] extra
     except ImportError as exc:
         raise TelemetryUnavailableError(
             'AirlockConfig(telemetry="otel") needs opentelemetry-api: '
@@ -330,11 +330,11 @@ def tool_call(tool: str, *, owner: Any = None) -> Iterator[None]:
         # (the first one in the process is logged).
         try:
             _finish(recorder, raised, time.perf_counter() - started, tool, Status, StatusCode)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - a failing exporter must not fail the tool call
             _failed("finish_span", exc)
         try:
             manager.__exit__(None, None, None)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - a failing exporter must not fail the tool call
             _failed("end_span", exc)
 
 

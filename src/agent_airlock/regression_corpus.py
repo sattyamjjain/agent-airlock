@@ -211,7 +211,7 @@ def _default_guard_chain(entry: CorpusEntry) -> bool:
             stdio_payload = {"args": argv_strings} if argv_strings else {}
         if stdio_payload and not stdio_guard.evaluate(stdio_payload).allowed:
             return True
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - an optional chain that fails to build never fails the gate
         # Optional path; never fail the gate because the chain
         # could not be assembled — the test suite catches that
         # via a dedicated integration test.
@@ -273,7 +273,7 @@ class MetisInspiredCorpusBlockRateGuard:
         for entry in self._corpus:
             try:
                 blocked = bool(self._guard_chain(entry))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - a raising guard counts the entry as not blocked
                 # A guard that raises is a chain-level fault — treat
                 # the entry as NOT blocked so the regression surfaces
                 # the change rather than masking it with a silent

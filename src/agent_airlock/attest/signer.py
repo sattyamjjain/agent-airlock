@@ -174,7 +174,7 @@ def _require_mldsa() -> None:
         AttestationKeyError: ``cryptography`` is missing, or has no ML-DSA.
     """
     try:
-        import cryptography  # noqa: F401
+        import cryptography  # noqa: F401 - probes the [crypto] extra before the ML-DSA check
     except ImportError as exc:
         raise AttestationKeyError(
             "ML-DSA keys need the cryptography package: pip install 'agent-airlock[crypto]'"

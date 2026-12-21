@@ -1374,7 +1374,7 @@ def get_sandbox_pool(config: AirlockConfig | None = None) -> "SandboxPool":
 
     Requires: pip install agent-airlock[sandbox]
     """
-    from .sandbox import SandboxPool  # noqa: F401
+    from .sandbox import SandboxPool  # noqa: F401 - the annotated return type; mypy reads the TYPE_CHECKING import
     from .sandbox import get_sandbox_pool as _get_pool
 
     return _get_pool(config)

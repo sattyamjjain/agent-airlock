@@ -103,7 +103,7 @@ class DeserializationAdapter:
             wrapped = Airlock(config=AirlockConfig(), policy=self._policy(), return_dict=True)(load)
             try:
                 response = wrapped(**dict(candidate.call.kwargs))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - any raise is a finding the canary records
                 canary.raised = exc
                 return canary
             canary.response = response
@@ -293,7 +293,7 @@ class ActionContradictionAdapter:
             token = set_current_context(ctx)
             try:
                 response = wrapped(signal=signal)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - any raise is a finding the canary records
                 canary.raised = exc
                 return canary
             finally:

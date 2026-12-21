@@ -62,7 +62,7 @@ from agent_airlock.sanitizer import sanitize_output
 
 # --- Optional bench dependency: gated so the airlock core stays zero-dep. ------
 try:  # pragma: no cover - trivial import guard
-    import agentdojo  # noqa: F401
+    import agentdojo  # noqa: F401 - probes the [bench] extra
 
     _HAVE_AGENTDOJO = True
 except ImportError:  # pragma: no cover
@@ -975,7 +975,7 @@ def install_litellm_cost_hook(meter: CostMeter):  # type: ignore[no-untyped-def]
             if usd is None:
                 try:
                     usd = float(litellm.completion_cost(completion_response=response)) or None
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001 - litellm cannot price every model; the cost stays unknown
                     usd = None
             meter.record(
                 prompt_tokens=int(get("prompt_tokens") or 0),
@@ -1147,7 +1147,7 @@ def install_provider_cost_hooks(meter: CostMeter, *, anthropic: bool = True):  #
 
         _oai.Completions.create = _patched_create  # type: ignore[method-assign]
         restores.append(lambda: setattr(_oai.Completions, "create", _orig_create))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - best effort: an SDK without this hook runs unpatched
         pass
 
     if anthropic:
@@ -1186,7 +1186,7 @@ def install_provider_cost_hooks(meter: CostMeter, *, anthropic: bool = True):  #
 
             _am._anthropic_to_assistant_message = _patched_conv  # type: ignore[assignment]
             restores.append(lambda: setattr(_am, "_anthropic_to_assistant_message", _orig_conv))
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 - best effort: an SDK without this hook runs unpatched
             pass
 
     def _teardown() -> None:
@@ -1550,14 +1550,14 @@ def render_pass_plan(plan: PassPlan, *, logdir: Path | None = None) -> str:
 def _git_state() -> tuple[str, bool]:
     try:
         sha = subprocess.run(  # noqa: S603 - fixed argv
-            ["git", "rev-parse", "HEAD"],  # noqa: S607
+            ["git", "rev-parse", "HEAD"],  # noqa: S607 - git from PATH, a fixed argv
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             check=True,
         ).stdout.strip()
         dirty = subprocess.run(  # noqa: S603 - fixed argv
-            ["git", "status", "--porcelain", "--untracked-files=no"],  # noqa: S607
+            ["git", "status", "--porcelain", "--untracked-files=no"],  # noqa: S607 - git from PATH, a fixed argv
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
@@ -1640,7 +1640,7 @@ def paid_run_problems(
         from benchmarks._claude.client import sdk_version
 
         sdk = sdk_version()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - any failure reports the SDK as not installed
         sdk = "not installed"
     sdk_major = int(sdk.split(".", 1)[0]) if sdk[:1].isdigit() else None
     for plan in plans:

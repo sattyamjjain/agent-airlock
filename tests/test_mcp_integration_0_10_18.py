@@ -23,10 +23,10 @@ import pytest
 
 fastmcp = pytest.importorskip("fastmcp")
 
-from fastmcp import Client, Context, FastMCP  # noqa: E402
+from fastmcp import Client, Context, FastMCP  # noqa: E402 - after the fastmcp importorskip
 
-from agent_airlock import SecurityPolicy  # noqa: E402
-from agent_airlock.mcp import MCPContextExtractor, secure_tool  # noqa: E402
+from agent_airlock import SecurityPolicy  # noqa: E402 - after the fastmcp importorskip
+from agent_airlock.mcp import MCPContextExtractor, secure_tool  # noqa: E402 - after the fastmcp importorskip
 
 _FASTMCP_MAJOR = int(fastmcp.__version__.split(".")[0])
 _DENY_ALL = SecurityPolicy(denied_tools=["*"])

@@ -17,13 +17,13 @@ import pytest
 
 pytest.importorskip("litellm.proxy.utils")
 
-import litellm  # noqa: E402
-from litellm.caching.caching import DualCache  # noqa: E402
-from litellm.proxy._types import UserAPIKeyAuth  # noqa: E402
-from litellm.proxy.utils import ProxyLogging  # noqa: E402
+import litellm
+from litellm.caching.caching import DualCache
+from litellm.proxy._types import UserAPIKeyAuth
+from litellm.proxy.utils import ProxyLogging
 
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.litellm_guardrail import AirlockGuardrail  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.litellm_guardrail import AirlockGuardrail
 
 SCHEMA = {
     "type": "object",

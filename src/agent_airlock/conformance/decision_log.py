@@ -131,7 +131,7 @@ class DecisionRecord:
     def from_json(cls, line: str) -> DecisionRecord:
         try:
             raw = json.loads(line)
-        except json.JSONDecodeError as exc:  # noqa: TRY003
+        except json.JSONDecodeError as exc:  # noqa: TRY003 - for the raise below, which quotes the parse error
             raise DecisionLogError(f"malformed decision-log line: {exc}") from exc
         allowed = set(DecisionRecord.__dataclass_fields__)
         missing = {
@@ -185,7 +185,7 @@ def verify_chain(
     prev = start_hash
     # ``expected_seq`` is the count of records verified so far (0-based next seq).
     expected_seq = start_seq
-    for expected_seq, rec in enumerate(records, start=start_seq):  # noqa: B007
+    for expected_seq, rec in enumerate(records, start=start_seq):
         if rec.seq != expected_seq:
             return ChainVerification(
                 ok=False,

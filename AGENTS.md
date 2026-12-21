@@ -83,7 +83,10 @@ Anything weaker (PERMISSIVE_POLICY, `sandbox_required=False`) needs a
 - **Branch naming** — `<type>/<short>`, the commit vocabulary (`feat/`, `fix/`, `chore/`,
   `test/`, `docs/`, `ci/`)
 - **Tests first** — every `feat:` row needs at least one regression test
-- **Coverage floor** — 82% (CI-enforced via `--cov-fail-under=82`)
+- **Coverage floor** — 90% (CI-enforced via `--cov-fail-under=90`)
+- **Suppressions carry a reason** — `# noqa: CODE - <reason>` and `# nosec BXXX - <reason>`
+  (`tests/test_suppression_reasons.py` fails on a bare one); one that a selected rule or
+  bandit no longer needs is removed instead
 - **Squash-merge** PRs into `main`; `main` is always tag-able
 
 ## Primary references

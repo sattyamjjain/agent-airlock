@@ -223,7 +223,7 @@ def test_the_local_servers_answer_requests(tmp_path: Path, argv: list[str], bann
                 url = line.strip().rsplit(" ", 1)[-1]
                 break
         assert url, "the server never printed its address"
-        with urllib.request.urlopen(f"{url}/api/healthz", timeout=10) as response:  # noqa: S310
+        with urllib.request.urlopen(f"{url}/api/healthz", timeout=10) as response:  # noqa: S310 - http to the server the test started
             assert response.status == 200
     finally:
         proc.terminate()

@@ -81,10 +81,10 @@ def _tool(guard: ToolArgSinkGuard) -> Any:
     def ssh_backup(
         database: str = "",
         dbHost: str = "",  # noqa: N803 - the tool's own argument names
-        backupDir: str = "",  # noqa: N803
+        backupDir: str = "",  # noqa: N803 - the tool's own argument names
         paths: list[str] | None = None,
         schedule: str = "",
-        cronComment: str = "",  # noqa: N803
+        cronComment: str = "",  # noqa: N803 - the tool's own argument names
     ) -> str:
         return "ran"
 

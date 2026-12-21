@@ -186,6 +186,17 @@ lower case, so tools can find it.
   runs on every core with the `timing` tests apart
   ([why](../decisions/2026-12-20-ci-runner-budget.md)). Gate a required check with a job
   `if`, never `paths:`. Open one PR at a time and merge one at a time.
+- **The coverage floor is 90%**, per Python version, read from the coverage step alone (the
+  `timing` step does not append). `ci.yml`'s `--cov-fail-under`, `pyproject.toml`'s
+  `fail_under` and the listing's proof point move together; a test fails when they differ
+  ([why](../decisions/2026-12-20-coverage-floor-90.md)).
+- **Every `# noqa` and `# nosec` carries a reason** after its codes (`- <reason>`), in all six
+  Python trees, and `tests/test_suppression_reasons.py` fails on a bare one. A `# noqa` for a
+  selected rule that never fires there, or a `# nosec` bandit no longer needs, is removed; a
+  `# noqa` naming a rule ruff does not select (`BLE001`, `S603`) is a marker of intent and
+  stays. RUF100 is not on in CI
+  ([why](../decisions/2026-12-20-suppressions-carry-a-reason.md)). A nosec reason never names
+  another test id: bandit reads each word as one and would widen the suppression.
 - Every action is pinned to a commit SHA, and tool installs use hash-pinned locks. CI checks
   that every tool lock installs on Python 3.11; Dependabot leaves base-image Python versions
   and `@types/node` majors alone

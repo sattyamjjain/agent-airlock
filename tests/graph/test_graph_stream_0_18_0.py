@@ -433,7 +433,7 @@ class TestTheBindIsLoopbackByDefault:
             pytest.skip("::1 cannot be bound here")
         try:
             port = int(httpd.server_address[1])
-            with urllib.request.urlopen(f"http://[::1]:{port}/api/healthz", timeout=5) as r:  # noqa: S310
+            with urllib.request.urlopen(f"http://[::1]:{port}/api/healthz", timeout=5) as r:  # noqa: S310 - http to the test's own local server
                 assert r.status == 200
         finally:
             httpd.shutdown()
@@ -448,7 +448,7 @@ class TestTheCli:
 
         log = tmp_path / "audit.json"
         log.write_text("", encoding="utf-8")
-        argv = ["serve", "--audit-log", str(log), "--host", "0.0.0.0", "--allow-remote"]  # nosec B104
+        argv = ["serve", "--audit-log", str(log), "--host", "0.0.0.0", "--allow-remote"]  # nosec B104 - the remote bind the CLI must refuse
         assert main(argv) == 2
         assert "no authentication" in capsys.readouterr().err
 

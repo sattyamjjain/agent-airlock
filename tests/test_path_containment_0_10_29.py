@@ -383,7 +383,7 @@ class TestBindResolved:
         assert result["block_reason"] == "path_violation"
 
     @staticmethod
-    def _escalated(root: Path, approver: Any, log: Any = None) -> AirlockConfig:  # noqa: ARG004
+    def _escalated(root: Path, approver: Any, log: Any = None) -> AirlockConfig:  # noqa: ARG004 - the approver goes to _policy; callers pass both alike
         config = TestBindResolved._config(root, bind=True)
         config.decision_log = log
         return config

@@ -177,7 +177,7 @@ class _Builder:
     models: int = 0
     resolving: set[str] = field(default_factory=set)
 
-    def annotation(self, schema: Any, where: str, depth: int = 0) -> Any:  # noqa: PLR0911
+    def annotation(self, schema: Any, where: str, depth: int = 0) -> Any:  # noqa: PLR0911 - one return per JSON Schema shape
         if depth > _MAX_DEPTH:
             raise ContractError(f"{self.tool}: {where} nests more than {_MAX_DEPTH} levels")
         if schema is True or schema == {}:

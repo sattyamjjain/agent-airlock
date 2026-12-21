@@ -131,7 +131,7 @@ class SandboxResult:
 def _check_e2b_available() -> bool:
     """Check if E2B SDK is installed."""
     try:
-        import e2b_code_interpreter  # noqa: F401
+        import e2b_code_interpreter  # noqa: F401 - probes the [sandbox] extra
 
         return True
     except ImportError:
@@ -141,7 +141,7 @@ def _check_e2b_available() -> bool:
 def _check_cloudpickle_available() -> bool:
     """Check if cloudpickle is installed."""
     try:
-        import cloudpickle  # noqa: F401
+        import cloudpickle  # noqa: F401 - probes the [sandbox] extra
 
         return True
     except ImportError:

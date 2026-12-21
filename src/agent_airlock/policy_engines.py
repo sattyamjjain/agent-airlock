@@ -236,7 +236,7 @@ class CedarEvaluator:
 
     def __post_init__(self) -> None:
         try:
-            import cedarpy  # noqa: F401
+            import cedarpy  # noqa: F401 - probes the [cedar] extra
         except ImportError as exc:  # pragma: no cover - exercised without the extra
             raise ImportError("CedarEvaluator needs the [cedar] extra (cedarpy)") from exc
         if bool(self.policies) == bool(self.policies_file):
@@ -296,7 +296,7 @@ class OpaEvaluator:
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         body = json.dumps({"input": dict(facts)}).encode("utf-8")
-        request = urllib.request.Request(target, data=body, headers=headers, method="POST")  # noqa: S310
+        request = urllib.request.Request(target, data=body, headers=headers, method="POST")  # noqa: S310 - http(s) checked in __post_init__
         with urllib.request.urlopen(request, timeout=self.timeout) as response:  # nosec B310 - http(s) checked
             document = json.loads(response.read())
         result = document.get("result") if isinstance(document, Mapping) else None

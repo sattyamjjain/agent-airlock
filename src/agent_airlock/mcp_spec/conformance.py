@@ -100,12 +100,12 @@ def _post(url: str = "https://mcp.example/mcp", **over: str) -> Callable[[], obj
     )
 
 
-def _sample_tool_with_cursor(cursor: str | None = None) -> str:  # noqa: ARG001
+def _sample_tool_with_cursor(cursor: str | None = None) -> str:  # noqa: ARG001 - the declared parameter is the fixture
     """A tool that declares ``cursor`` as an explicit contract parameter."""
     return "ok"
 
 
-def _sample_tool_no_state(query: str) -> str:  # noqa: ARG001
+def _sample_tool_no_state(query: str) -> str:  # noqa: ARG001 - the declared parameter is the fixture
     """A tool that declares no state handle."""
     return "ok"
 

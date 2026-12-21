@@ -15,10 +15,10 @@ import pytest
 
 pytest.importorskip("claude_agent_sdk")
 
-from claude_agent_sdk import create_sdk_mcp_server, tool  # noqa: E402
+from claude_agent_sdk import create_sdk_mcp_server, tool
 
-from agent_airlock import SecurityPolicy  # noqa: E402
-from agent_airlock.integrations.anthropic_claude_agent_sdk import wrap_tools  # noqa: E402
+from agent_airlock import SecurityPolicy
+from agent_airlock.integrations.anthropic_claude_agent_sdk import wrap_tools
 
 CALLS: list[dict[str, Any]] = []
 

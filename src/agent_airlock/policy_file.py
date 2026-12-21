@@ -411,7 +411,7 @@ def _convert_union(value: Any, members: tuple[Any, ...], where: str) -> Any:
     raise PolicyFileError(problems[0] if len(problems) == 1 else f"{where}: {'; '.join(problems)}")
 
 
-def _convert_plain(value: Any, hint: Any, origin: Any, where: str) -> Any:  # noqa: PLR0911
+def _convert_plain(value: Any, hint: Any, origin: Any, where: str) -> Any:  # noqa: PLR0911 - one return per annotation shape
     if origin is re.Pattern:  # re.Pattern[str] is an alias, not a class
         return _convert_type(value, re.Pattern, where)
     args = typing.get_args(hint)
@@ -447,7 +447,7 @@ def _convert_items(value: list[Any], origin: Any, args: tuple[Any, ...], where: 
     return items if origin is list else tuple(items)
 
 
-def _convert_type(value: Any, hint: type, where: str) -> Any:  # noqa: PLR0911
+def _convert_type(value: Any, hint: type, where: str) -> Any:  # noqa: PLR0911 - one return per annotation shape
     if hint is bool:
         if isinstance(value, bool):
             return value
@@ -969,7 +969,7 @@ _REF_SCHEMA = {"$ref": "#/$defs/Ref"}
 _ENV_SCHEMA = {"$ref": "#/$defs/Env"}
 
 
-def _hint_schema(hint: Any, depth: int = 0) -> dict[str, Any]:  # noqa: PLR0911
+def _hint_schema(hint: Any, depth: int = 0) -> dict[str, Any]:  # noqa: PLR0911 - one return per annotation shape
     """The JSON Schema of a value the converter accepts for ``hint``."""
     if depth > 6 or hint is Any:
         return {}
@@ -995,7 +995,7 @@ def _hint_schema(hint: Any, depth: int = 0) -> dict[str, Any]:  # noqa: PLR0911
     return _type_schema(hint, depth)
 
 
-def _type_schema(hint: type, depth: int) -> dict[str, Any]:  # noqa: PLR0911
+def _type_schema(hint: type, depth: int) -> dict[str, Any]:  # noqa: PLR0911 - one return per annotation shape
     simple = {bool: "boolean", int: "integer", float: "number", str: "string"}
     if hint in simple:
         return {"type": simple[hint]}

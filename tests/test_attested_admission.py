@@ -37,17 +37,17 @@ import pytest
 # cryptography is not importable so a base-install CI matrix still runs
 # the rest of the suite cleanly.
 cryptography = pytest.importorskip("cryptography")
-from cryptography.exceptions import InvalidSignature  # noqa: E402
-from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: E402
+from cryptography.exceptions import InvalidSignature  # noqa: E402 - after the cryptography importorskip
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402 - after the cryptography importorskip
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: E402 - after the cryptography importorskip
     Ed25519PrivateKey,
 )
-from cryptography.hazmat.primitives.asymmetric.padding import MGF1, PSS  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.rsa import (  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.padding import MGF1, PSS  # noqa: E402 - after the cryptography importorskip
+from cryptography.hazmat.primitives.asymmetric.rsa import (  # noqa: E402 - after the cryptography importorskip
     generate_private_key as rsa_generate,
 )
 
-from agent_airlock.mcp_spec.attested_admission import (  # noqa: E402
+from agent_airlock.mcp_spec.attested_admission import (  # noqa: E402 - after the cryptography importorskip
     AdmissionDecision,
     AttestedAdmissionConfig,
     ClearanceVerificationError,

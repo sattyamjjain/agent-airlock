@@ -18,28 +18,28 @@ import pytest
 
 pytest.importorskip("haystack")
 
-from haystack import component  # noqa: E402
-from haystack.components.agents import Agent  # noqa: E402
-from haystack.components.agents.state import State  # noqa: E402
-from haystack.components.generators.chat import MockChatGenerator  # noqa: E402
-from haystack.dataclasses import ChatMessage, ImageContent, TextContent, ToolCall  # noqa: E402
-from haystack.hooks import hook  # noqa: E402
-from haystack.tools import ComponentTool, tool  # noqa: E402
+from haystack import component
+from haystack.components.agents import Agent
+from haystack.components.agents.state import State
+from haystack.components.generators.chat import MockChatGenerator
+from haystack.dataclasses import ChatMessage, ImageContent, TextContent, ToolCall
+from haystack.hooks import hook
+from haystack.tools import ComponentTool, tool
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.exceptions import AirlockError  # noqa: E402
-from agent_airlock.integrations.haystack import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.exceptions import AirlockError
+from agent_airlock.integrations.haystack import (
     AirlockToolHooks,
     HaystackMissingError,
 )
-from agent_airlock.oversight import (  # noqa: E402
+from agent_airlock.oversight import (
     OversightRequest,
     OversightResponse,
     OversightVerdict,

@@ -57,7 +57,7 @@ class Cursor(HostAdapter):
             raise HookInputError(f"the event is {event!r}, not a pre-execution hook")
         return HookCall(tool, arguments, session, call_id, cwd)
 
-    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002
+    def allow(self, verdict: Verdict, call: HookCall) -> HookAnswer:  # noqa: ARG002 - the host interface; this host's answer is fixed
         return HookAnswer(0, json.dumps({"permission": "allow"}), "")
 
     def deny(self, text: str) -> HookAnswer:

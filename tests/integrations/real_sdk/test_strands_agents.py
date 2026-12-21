@@ -17,18 +17,18 @@ import pytest
 
 pytest.importorskip("strands")
 
-from strands import Agent, tool  # noqa: E402
-from strands.models import Model  # noqa: E402
+from strands import Agent, tool
+from strands.models import Model
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.strands_agents import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.strands_agents import (
     INTERRUPT_NAME,
     RUN_KEY_PREFIX,
     AirlockStrandsHooks,

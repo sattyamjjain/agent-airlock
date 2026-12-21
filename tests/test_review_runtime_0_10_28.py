@@ -171,7 +171,7 @@ class TestAnEmptyHostIsRefusedUnderAHostAllowlist:
 
     def test_urllib_with_an_empty_host(self, http_port: int) -> None:
         def fetch() -> None:
-            urllib.request.urlopen(f"http://:{http_port}/", timeout=2).read()  # nosec B310
+            urllib.request.urlopen(f"http://:{http_port}/", timeout=2).read()  # nosec B310 - http to the test's own local server
 
         assert _tool_under(_ALLOWLIST, fetch)() in {"refused", "unresolved"}
 
@@ -218,7 +218,7 @@ class TestBlockDnsRefusesOnlyLookupsThatAskDns:
         @Airlock(config=AirlockConfig(network_policy=policy), return_dict=True)
         def fetch() -> str:
             url = f"http://127.0.0.1:{http_port}/"
-            return str(urllib.request.urlopen(url, timeout=2).read().decode())  # nosec B310
+            return str(urllib.request.urlopen(url, timeout=2).read().decode())  # nosec B310 - http to the test's own local server
 
         assert fetch()["result"] == "ok"
 
@@ -502,7 +502,7 @@ class TestAFrameworkModelIsWalkedWhereItsClassIsNamed:
         # Functional syntax keeps the annotation an object: class syntax would make it a
         # string naming a local, which this module's `from __future__` import leaves
         # unresolved. typing_extensions' TypedDict, which pydantic needs before 3.12.
-        state_type = typing_extensions.TypedDict(  # noqa: UP013
+        state_type = typing_extensions.TypedDict(  # noqa: UP013 - functional syntax keeps the annotation an object
             "State", {"messages": list[mcp_types.TextContent]}
         )
         history = {"messages": [mcp_types.TextContent(type="text", text="/etc/passwd")]}
@@ -513,7 +513,7 @@ class TestAFrameworkModelIsWalkedWhereItsClassIsNamed:
         assert _reason(unmarked(text="t", item=history)) == "path_violation"
 
     def test_annotations_that_do_not_resolve_name_every_model(self) -> None:
-        def tool(item: NoSuchType) -> str:  # type: ignore[name-defined]  # noqa: F821
+        def tool(item: NoSuchType) -> str:  # type: ignore[name-defined]  # noqa: F821 - an unresolvable annotation is the case under test
             return "ran"
 
         assert arg_walk.named_models(tool) is None  # the walk then reads every model

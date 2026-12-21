@@ -633,7 +633,7 @@ class TestTheOctober2026Cves:
         # mcp-ffmpeg <= 1.0.5: $(), backticks or a closing double quote in `videoPath` or
         # `outputDir` break out of the child_process.exec string.
         @Airlock(policy=_policy(shell_args={"videoPath", "outputDir"}))
-        def resize_video(videoPath: str, outputDir: str = "/tmp/out") -> str:  # noqa: N803
+        def resize_video(videoPath: str, outputDir: str = "/tmp/out") -> str:  # noqa: N803 - mcp-ffmpeg's own argument names
             return RAN
 
         assert resize_video(videoPath="/media/clip.mp4") == RAN
@@ -645,7 +645,7 @@ class TestTheOctober2026Cves:
         assert resize_video(videoPath=breakout) == RAN
 
         @Airlock(policy=_policy(shell_args={"videoPath"}, extra_metachars={'"'}))
-        def resize_quoted(videoPath: str) -> str:  # noqa: N803
+        def resize_quoted(videoPath: str) -> str:  # noqa: N803 - mcp-ffmpeg's own argument names
             return RAN
 
         _refused(resize_quoted(videoPath=breakout))

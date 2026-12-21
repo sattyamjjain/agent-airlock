@@ -28,7 +28,7 @@ class TestParseLockTopLevelExport:
     """parse_lock is reachable from the top-level package."""
 
     def test_top_level_import_succeeds(self) -> None:
-        from agent_airlock import parse_lock as imported  # noqa: PLC0415
+        from agent_airlock import parse_lock as imported  # noqa: PLC0415 - the import is the assertion
 
         assert callable(imported)
 

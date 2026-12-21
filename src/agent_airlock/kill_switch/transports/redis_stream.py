@@ -87,7 +87,7 @@ class RedisStreamTransport:
             RuntimeError: If the ``redis`` package is not installed.
         """
         try:
-            import redis  # noqa: PLC0415
+            import redis  # noqa: PLC0415 - the [redis] extra loads only when this transport is used
         except ImportError as exc:  # pragma: no cover - exercised by the bare-install job
             raise RuntimeError(
                 'RedisStreamTransport needs the redis package: pip install "agent-airlock[redis]"'

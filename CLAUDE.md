@@ -139,6 +139,10 @@ site through `pymdownx.snippets` includes under `docs/benchmarks/`: never copy t
 - **bandit** reads `[tool.bandit]` in `pyproject.toml` (CI passes `-c pyproject.toml`).
   B101 (`assert`) is deliberately not skipped — it caught narrowing asserts on a security
   path. Where an assert is genuinely fine, use a scoped `# nosec B101 - <reason>`.
+- **Every suppression says why**: `# noqa: CODE - <reason>`, `# nosec BXXX - <reason>`, in
+  every Python tree (`tests/test_suppression_reasons.py`). A `# noqa` for a selected rule
+  that never fires there (RUF100's "unused") or a `# nosec` bandit no longer needs is removed;
+  one naming a rule ruff does not select (`BLE001`, `S603`) stays as a marker, with a reason.
 - **Pydantic V2 strict mode** for validation; `@dataclass` with `field(default_factory=...)`
   for structured data over plain dicts. **Enums** extend `str, Enum` so they serialize to
   JSON (`Capability` is a `Flag`, the one exception).

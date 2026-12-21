@@ -19,31 +19,31 @@ import pytest
 
 pytest.importorskip("llama_index.core")
 
-from llama_index.core.agent.workflow import (  # noqa: E402
+from llama_index.core.agent.workflow import (
     AgentWorkflow,
     FunctionAgent,
     ReActAgent,
 )
-from llama_index.core.base.llms.types import (  # noqa: E402
+from llama_index.core.base.llms.types import (
     ChatMessage,
     MessageRole,
     ToolCallBlock,
 )
-from llama_index.core.llms import MockFunctionCallingLLM  # noqa: E402
-from llama_index.core.tools import FunctionTool, ToolMetadata, ToolOutput  # noqa: E402
-from llama_index.core.tools.calling import call_tool  # noqa: E402
-from llama_index.core.tools.types import AsyncBaseTool  # noqa: E402
-from llama_index.core.workflow import Context  # noqa: E402
+from llama_index.core.llms import MockFunctionCallingLLM
+from llama_index.core.tools import FunctionTool, ToolMetadata, ToolOutput
+from llama_index.core.tools.calling import call_tool
+from llama_index.core.tools.types import AsyncBaseTool
+from llama_index.core.workflow import Context
 
-from agent_airlock import (  # noqa: E402
+from agent_airlock import (
     AirlockConfig,
     AirlockContext,
     FilesystemPolicy,
     SecurityPolicy,
     UnknownArgsMode,
 )
-from agent_airlock.audit_summary import iter_audit_records  # noqa: E402
-from agent_airlock.integrations.llamaindex import (  # noqa: E402
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.integrations.llamaindex import (
     AirlockLlamaIndexTools,
     LlamaIndexMissingError,
     LlamaIndexToolRefused,
@@ -264,7 +264,7 @@ class TestTheTools:
                     content=text, tool_name="search", raw_input={"input": input}, raw_output=text
                 )
 
-            async def acall(self, input: str) -> ToolOutput:  # noqa: A002
+            async def acall(self, input: str) -> ToolOutput:  # noqa: A002 - LlamaIndex's own parameter name
                 return self.call(input)
 
         guarded = _guard(tmp_path).wrap(Search())

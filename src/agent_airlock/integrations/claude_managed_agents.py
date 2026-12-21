@@ -999,7 +999,7 @@ def redact_sse_event(event_data: str) -> str:
     Returns:
         The frame with bearer / JWT / API-key shapes redacted.
     """
-    from .log_redaction import _load_default_patterns  # noqa: PLC2701
+    from .log_redaction import _load_default_patterns  # noqa: PLC2701 - reuses log_redaction's default patterns
 
     redacted = event_data
     for pattern in _load_default_patterns():

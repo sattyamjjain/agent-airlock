@@ -183,6 +183,14 @@ which `make test-badge` also counts as excluded: the docker-marked tests, `tests
   job runs the rest with `-n auto` and these one at a time, still under coverage (a ceiling
   that widens under coverage is tight only for a local run), and
   `tests/test_timing_tests_marked.py` fails on one left unmarked (it reads the source).
+- `tests/test_suppression_reasons.py` reads the comment tokens of every `.py` under `src/`,
+  `tests/`, `scripts/`, `benchmarks/`, `examples/` and `fuzz/` and fails on a `# noqa` or
+  `# nosec` with no reason after its codes (`# noqa: E402 - after the importorskip`); a
+  `# noqa` followed by its `# nosec` twin shares that reason. A nosec reason must not name a
+  test id its codes do not: bandit reads every word up to the next `#` as one.
+- The coverage floor is 90% per Python version, read from the `-n auto` step alone: the
+  `timing` step runs with `--cov-fail-under=0` and does not append. `ci.yml`, `pyproject.toml`
+  and `docs/distribution/listing.json` state it together (`test_coverage_floor_is_consistent`).
 - A job pending for hours while the rest finished: read its `started_at` with `gh api` before
   calling it a stalled runner. #467's five-hour hang was the `_patch_lock` deadlock fixed in #536.
   The `test` job has `timeout-minutes: 30` and `faulthandler_timeout` is 300.

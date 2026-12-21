@@ -41,7 +41,7 @@ R = TypeVar("R")
 def _check_fastmcp_available() -> bool:
     """Check if FastMCP is installed."""
     try:
-        import fastmcp  # noqa: F401
+        import fastmcp  # noqa: F401 - probes the [mcp] extra
 
         return True
     except ImportError:

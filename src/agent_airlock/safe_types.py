@@ -742,7 +742,7 @@ def metadata_ip_candidates(
 
 
 #: Host names that are this machine whatever the resolver says (``SafeURL``).
-_LOCALHOST_ALIASES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104
+_LOCALHOST_ALIASES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})  # nosec B104 - a loopback alias to refuse, not a bind address
 
 
 def _names_host(

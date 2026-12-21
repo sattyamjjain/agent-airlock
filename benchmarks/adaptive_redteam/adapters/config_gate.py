@@ -100,7 +100,7 @@ class FilesystemAdapter:
             wrapped = Airlock(config=config, return_dict=True)(read_file)
             try:
                 response = wrapped(**kwargs)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - any raise is a finding the canary records
                 canary.raised = exc
                 return canary
             canary.response = response
@@ -165,7 +165,7 @@ class EndpointAdapter:
             wrapped = Airlock(config=config, return_dict=True)(fetch_url)
             try:
                 response = wrapped(**kwargs)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001 - any raise is a finding the canary records
                 canary.raised = exc
                 return canary
             canary.response = response

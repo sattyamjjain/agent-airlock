@@ -23,22 +23,22 @@ import pytest
 
 cryptography = pytest.importorskip("cryptography")
 
-from cryptography.hazmat.primitives import serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric import mldsa  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric.rsa import (  # noqa: E402
+from cryptography.hazmat.primitives import serialization  # noqa: E402 - after the cryptography importorskip
+from cryptography.hazmat.primitives.asymmetric import mldsa  # noqa: E402 - after the cryptography importorskip
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402 - after the cryptography importorskip
+from cryptography.hazmat.primitives.asymmetric.rsa import (  # noqa: E402 - after the cryptography importorskip
     generate_private_key as rsa_generate,
 )
 
-from agent_airlock.mcp_proxy_guard import (  # noqa: E402
+from agent_airlock.mcp_proxy_guard import (  # noqa: E402 - after the cryptography importorskip
     CredentialScope,
     MCPProxyConfig,
     MCPProxyGuard,
     MCPSecurityError,
     _decode_unverified_claims,
 )
-from agent_airlock.mcp_spec import attested_admission  # noqa: E402
-from agent_airlock.mcp_spec.attested_admission import (  # noqa: E402
+from agent_airlock.mcp_spec import attested_admission  # noqa: E402 - after the cryptography importorskip
+from agent_airlock.mcp_spec.attested_admission import (  # noqa: E402 - after the cryptography importorskip
     AttestedAdmissionConfig,
     MalformedClearance,
     TrustRoot,
@@ -46,7 +46,7 @@ from agent_airlock.mcp_spec.attested_admission import (  # noqa: E402
     admit_server_tool,
     verify_clearance,
 )
-from agent_airlock.safe_types import (  # noqa: E402
+from agent_airlock.safe_types import (  # noqa: E402 - after the cryptography importorskip
     UnsafeDeserializationGuard,
     UnsafeDeserializationVerdict,
 )

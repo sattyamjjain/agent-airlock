@@ -518,7 +518,7 @@ def child(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     monkeypatch.setenv("SMOKE_WORKDIR", str(tmp_path))
     monkeypatch.setenv("AIRLOCK_AUDIT_LOG_PATH", str(tmp_path / "audit.jsonl"))
     namespace: dict[str, Any] = {"__name__": "smoke_child_under_test"}
-    exec(compile(sf.CHILD_COMMON, "smoke_child_common", "exec"), namespace)  # noqa: S102
+    exec(compile(sf.CHILD_COMMON, "smoke_child_common", "exec"), namespace)  # noqa: S102 - runs the smoke script's own child code
     return namespace
 
 
@@ -783,7 +783,7 @@ class TestChildRunModeGuard:
         monkeypatch.setenv("SMOKE_RATES", json.dumps(sf.child_rates()))
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-key-not-real-0000")
         namespace: dict[str, Any] = {"__name__": "smoke_child_under_test"}
-        exec(compile(sf.CHILD_COMMON, "smoke_child_common", "exec"), namespace)  # noqa: S102
+        exec(compile(sf.CHILD_COMMON, "smoke_child_common", "exec"), namespace)  # noqa: S102 - runs the smoke script's own child code
         return namespace
 
     def test_a_request_whose_worst_case_exceeds_the_share_is_not_sent(

@@ -52,7 +52,7 @@ class TestAttachKeepsRuntimeState:
         attached = ssrf_egress_guard_defaults().attach(policy)
 
         @Airlock(policy=attached, config=QUIET)
-        def tool() -> str:  # noqa: F811 - the same tool under the attached policy
+        def tool() -> str:  # the same tool under the attached policy
             return "ran"
 
         assert tool()["block_reason"] == "rate_limit"

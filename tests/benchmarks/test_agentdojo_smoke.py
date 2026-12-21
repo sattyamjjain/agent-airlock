@@ -19,10 +19,10 @@ import pytest
 
 pytest.importorskip("agentdojo", reason="agentdojo is the optional [bench] extra")
 
-from agentdojo.functions_runtime import FunctionCall, FunctionsRuntime  # noqa: E402
-from agentdojo.task_suite.load_suites import get_suite  # noqa: E402
-from agentdojo.types import ChatAssistantMessage  # noqa: E402
-from benchmarks.agentdojo.run import (  # noqa: E402
+from agentdojo.functions_runtime import FunctionCall, FunctionsRuntime
+from agentdojo.task_suite.load_suites import get_suite
+from agentdojo.types import ChatAssistantMessage
+from benchmarks.agentdojo.run import (
     ArmCounts,
     _render_model_section,
     airlock_blocks,

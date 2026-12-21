@@ -168,9 +168,12 @@ jobs:
         # On every core of the runner (4 for a public repository). One at a time this step
         # took 14 to 18 minutes (December 2026), most of the time a pull request waited for;
         # four workers with coverage took 3 min 12 s locally against 14.5 min. The `timing`
-        # tests run in the next step.
+        # tests run in the next step. The floor is this step's data alone (the next step
+        # does not append to it), per Python version: 90 since 2026-12-20, when every leg
+        # measured 91.68 to 91.70%. It equals `fail_under` in pyproject.toml and the floor in
+        # docs/distribution/listing.json (tests/test_marketplace_metadata.py).
         run: |
-          pytest tests/ -n auto -m "not docker and not timing" --cov=agent_airlock --cov-report=xml --cov-report=term-missing --cov-fail-under=82
+          pytest tests/ -n auto -m "not docker and not timing" --cov=agent_airlock --cov-report=xml --cov-report=term-missing --cov-fail-under=90
 
       - name: Run the timing tests one at a time
         # Each asserts how long something took (`@pytest.mark.timing`; the marker's test,
@@ -208,7 +211,7 @@ jobs:
       # — codecov.io 301s and the API 500s for this repo — and carried
       # `fail_ci_if_error: false`, so nothing ever caught it. The README badge it
       # fed rendered "unknown" next to a coverage claim. The honest coverage number
-      # comes from `--cov-fail-under=82` above (a real gate) and the generated
+      # comes from the `--cov-fail-under` floor above (a real gate) and the generated
       # TEST-BADGE block in the README. Re-add this step together with a token and
       # `fail_ci_if_error: true` if Codecov is ever actually adopted.
       #

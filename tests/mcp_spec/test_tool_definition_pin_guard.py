@@ -805,7 +805,7 @@ class _FastMCPClient:
         self.pages = pages
         self.asked: list[str | None] = []
 
-    async def list_tools(self, max_pages: int = 250) -> list[Any]:  # noqa: ARG002
+    async def list_tools(self, max_pages: int = 250) -> list[Any]:  # noqa: ARG002 - the client's signature; this stub must not be called
         raise AssertionError("list_tools flattens the pages out of sight; read the page call")
 
     async def list_tools_mcp(self, *, cursor: str | None = None) -> Any:
