@@ -7756,7 +7756,9 @@ refusals are the ones you want.</p>
 <li><strong>Keep the audit log</strong> (on by default) and ship it off the machine
   (<a href="../../observability/collector-recipes/">shipping to a SIEM</a>); turn on the hash-chained
   <a href="../../guide/decision-record/">decision log</a> where you need records written before a tool
-  can run.</li>
+  can run. Airlock creates both files owner-only (0600), as it does its SQLite stores and
+  the reports its commands write with <code>--output</code>, and leaves the mode of a file that already
+  exists as it is (<a href="../../guide/results-alerts-retention/#file-modes">file modes</a>).</li>
 <li><strong>Trace it.</strong> <code>AirlockConfig(telemetry="otel")</code> for a span per call
   (<a href="../../observability/telemetry/">telemetry</a>).</li>
 <li><strong>Keep a kill switch ready.</strong> A signed broadcast freezes every guarded call in the fleet

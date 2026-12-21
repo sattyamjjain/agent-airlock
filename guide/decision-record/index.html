@@ -7706,6 +7706,12 @@ had run, carried no policy, rule or argument digest.</p>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="k">def</span><span class="w"> </span><span class="nf">pay</span><span class="p">(</span><span class="n">to</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">amount</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">...</span>
 </code></pre></div>
+<p>In a <a href="../../doors/">door</a>, each tool's check runs through an <code>@Airlock</code> proxy built
+under the engine's config, so a <code>DecisionEngine</code> given
+<code>config=AirlockConfig(decision_log=log)</code> writes the decision entry of every call its gates
+decide, refused ones included, under the caller the door names. The door commands
+(<code>airlock serve</code>, <code>check</code>, <code>hook</code> and the rest) have no setting for it: a policy file's
+<code>[airlock]</code> table has no <code>decision_log</code> key.</p>
 <h2 id="what-a-call-writes">What a call writes<a class="headerlink" href="#what-a-call-writes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -7883,6 +7889,11 @@ record just before its first. <code>verify()</code> also checks:</p>
 <p><code>prune()</code> refuses a log that does not verify, since pruning it would drop the evidence that
 it broke. After a restart, a log pruned through its head goes on from its last checkpoint
 rather than starting again at sequence 0.</p>
+<p>A log or checkpoint file the process creates is owner-only: mode 0600, or less when the
+umask takes more away. A file that already exists keeps its mode, and the pruned log takes
+the mode and group the log had. Where the account that prunes it may not give it that group,
+the group's bits are dropped (0640 becomes 0600) and the process logs
+<code>owner_only_group_not_kept</code> naming the log.</p>
 <p>The CLI reads the key from an environment variable, so it stays out of the command line
 and shell history:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>airlock-conformance<span class="w"> </span>verify<span class="w"> </span>--log<span class="w"> </span>decisions.jsonl<span class="w"> </span>--checkpoint-key-env<span class="w"> </span>AIRLOCK_CHECKPOINT_KEY

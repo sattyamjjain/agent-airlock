@@ -7835,6 +7835,10 @@ it, breaks the chain, and the report then refuses to read reviews from that log.
 written, and that the decision log verifies, before it writes anything. It writes the
 decision log first. If the audit log still fails after that, the command says so and exits
 2, and the decision log keeps the review: check both logs before recording it again.</p>
+<p>Airlock creates both logs owner-only (0600), so <code>record</code> exits 2 and writes nothing when the
+audit log was created by another account. Create a log that several accounts share
+yourself, with the mode and group you want; Airlock keeps an existing file's mode
+(<a href="../../guide/results-alerts-retention/#files-several-accounts-share">file modes</a>).</p>
 <h2 id="what-it-does-not-show">What it does not show<a class="headerlink" href="#what-it-does-not-show" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Only calls that went through Airlock and reached this audit log. A tool the agent called

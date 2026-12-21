@@ -6205,6 +6205,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#a-store-and-log-several-accounts-share" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A store and log several accounts share
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -7582,6 +7593,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#a-store-and-log-several-accounts-share" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A store and log several accounts share
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -7656,6 +7678,13 @@ entry that refused it: <code>kind</code>, <code>value</code>, <code>reason</code
 the name; they are for the operator. Unlike other call guards it is enforced under
 a policy's <code>enforcement = "shadow"</code> too, since a quarantine is containment, like the kill
 switch; only a binding of its own with <code>mode = "shadow"</code> records it instead.</p>
+<h2 id="a-store-and-log-several-accounts-share">A store and log several accounts share<a class="headerlink" href="#a-store-and-log-several-accounts-share" title="Permanent link">&para;</a></h2>
+<p>Airlock creates the store and the audit log owner-only (0600). A guarded process that runs
+as another account cannot open a store the operator's command created: the store raises
+when it opens the file, so <code>quarantine_defaults</code> cannot build the guard. <code>add</code> and <code>release</code>
+exit 2 and change nothing when the audit log was created by another account. Create a store
+or log that several accounts share yourself, with the mode and group you want; Airlock keeps
+an existing file's mode (<a href="../../guide/results-alerts-retention/#files-several-accounts-share">file modes</a>).</p>
 <p>The <a href="../../compliance/rbi-mrm-suspension/">suspension drill</a> tests a quarantine end to end:
 allowed, suspended, refused and recorded, released.</p>
 

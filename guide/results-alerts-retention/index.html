@@ -2050,6 +2050,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Audit retention">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#file-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File modes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-several-accounts-share" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files several accounts share
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -7624,6 +7652,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Audit retention">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#file-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File modes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#files-several-accounts-share" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files several accounts share
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -7724,6 +7780,53 @@ and the record is still written. One log path has one logger, so two decorators 
 it different settings log <code>audit_retention_conflict</code> and the last setting wins. All three
 are <code>[airlock]</code> keys in a policy file. Rotation is for a log one process owns; when several
 processes write one file, rotate it with an external tool (<code>logrotate</code>) instead.</p>
+<h3 id="file-modes">File modes<a class="headerlink" href="#file-modes" title="Permanent link">&para;</a></h3>
+<p>A log file the process creates is owner-only: mode 0600, or less when the umask takes more
+away. A log that already exists keeps its mode. At a rotation the rotated file keeps the
+mode it had and the new live log takes that mode and group, so an operator's 0640 log stays
+0640. Where the account that rotates it may not give the new file that group, the group's
+bits are dropped (0640 becomes 0600) and the process logs <code>owner_only_group_not_kept</code>
+naming the file. The new file's owner always keeps read and write, even when the old file
+was another account's that this one wrote through its group bits (0460 becomes 0660).
+The header goes only into a log this process creates, after anything
+another process appended to it first, so a log another process created first, or appended
+to just after a rotation, keeps its records.</p>
+<p>A file an earlier release created keeps its mode through rotation, prune and the baseline
+rewrite, and under the usual umask (022) that was 0644. After upgrading, run <code>chmod 600</code>
+once on existing audit and decision logs (with <code>.checkpoints</code>), the SQLite stores (with
+their <code>-wal</code> and <code>-shm</code> files) and the sequence guard's baseline, unless you chose their
+mode yourself.</p>
+<p>The same holds for these other files Airlock writes about calls:</p>
+<ul>
+<li>the SQLite stores: the effect guard's, the approval ledger, the quarantine store, and the
+  AP2 mandate, baseline, capability-cap, commerce-cap and CIMD pin stores. SQLite gives their
+  <code>-wal</code> and <code>-shm</code> files the database's mode. The effect, quarantine and AP2 mandate stores
+  connect on every call, so one removed under a running process is created again
+  owner-only, but empty: calls that need it fail (<code>no such table</code>) until it is restored;</li>
+<li>the sequence guard's baseline, rewritten through a fresh owner-only file that takes the
+  old one's mode and group;</li>
+<li>what <code>airlock audit summarize</code>, <code>airlock audit export</code>, <code>airlock access-review report</code>,
+  <code>airlock-conformance export</code> and <code>airlock attest receipt emit</code> write with <code>--output</code>.</li>
+</ul>
+<h3 id="files-several-accounts-share">Files several accounts share<a class="headerlink" href="#files-several-accounts-share" title="Permanent link">&para;</a></h3>
+<p>Create a store or log that several accounts share yourself, with the mode and group you
+want; Airlock keeps an existing file's mode. A file Airlock creates is 0600 even under a
+shared-group umask (002), where it used to be 0664, so another account cannot use it.
+What that account sees:</p>
+<ul>
+<li>a second account's appends to the audit log fail with <code>EACCES</code>: each failed record is
+  dropped, with only an <code>audit_log_write_failed</code> error in that process's log;</li>
+<li><a href="../../cli/quarantine/"><code>airlock quarantine</code></a> <code>add</code> and <code>release</code>, and
+  <a href="../../cli/access-review/"><code>airlock access-review record</code></a>, exit 2 and change nothing;</li>
+<li>a SQLite store raises <code>sqlite3.OperationalError</code> when it is opened, so nothing that needs
+  it is built (<code>quarantine_defaults(store_path=...)</code> raises).</li>
+</ul>
+<p>For several writers, create the log group-writable (<code>logrotate</code>'s
+<code>create 0660 &lt;owner&gt; &lt;group&gt;</code>); for a reader in another account (a log shipper), create it
+with the mode the reader needs (<code>create 0640 &lt;owner&gt; &lt;group&gt;</code>). Airlock appends to it and
+leaves its mode alone. Under a Linux default ACL, a file created 0600 gets an ACL mask with
+no permissions, which masks the named entries: a shipper given access with <code>setfacl -d</code>
+loses it on every file Airlock creates. Pre-create the file, or use <code>logrotate</code>'s <code>create</code>.</p>
 
 
 

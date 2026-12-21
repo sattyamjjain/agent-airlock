@@ -7786,7 +7786,10 @@ example by a human approving in a dashboard, and lets exactly one call spend eac
 </code></pre></div>
 <p>An escalated call claims a matching approval before asking the approver. The claim is
 atomic: <code>SQLiteApprovalLedger</code> runs it in a <code>BEGIN IMMEDIATE</code> transaction, so replicas
-sharing the file never both run one approval. <code>InMemoryApprovalLedger</code> does the same
+sharing the file never both run one approval. Airlock creates the file owner-only (0600), so
+a replica that runs as another account cannot open it (the ledger raises): create a ledger
+several accounts share yourself, with the mode and group you want; Airlock keeps an
+existing file's mode. <code>InMemoryApprovalLedger</code> does the same
 within one process. An approval is expired at <code>now &gt;= expires_at</code>, and a ledger that
 raises claims nothing, so the approver is asked.</p>
 <p><a href="https://github.com/sattyamjjain/agent-airlock/blob/main/examples/hr_dismissal_escalation.py"><code>examples/hr_dismissal_escalation.py</code></a>
