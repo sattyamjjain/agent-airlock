@@ -237,6 +237,20 @@ def _engine_check(
     )
 
 
+def _withdraw(
+    engine: DecisionEngine, principal: str | None, session_id: Any, tool_call_id: Any
+) -> None:
+    """Give back the effect guard's record of a call ``check()`` allowed that the route then
+    refused (arguments the checks changed and the caller does not run as changed), since
+    it never ran: a retry under its id is a first attempt, as the hook doors give one back
+    (``DecisionEngine.withdraw_admission``). The id and session as the engine was handed
+    them (:func:`_engine_check`)."""
+    if isinstance(tool_call_id, str) and tool_call_id:
+        engine.withdraw_admission(
+            tool_call_id[:256], principal=principal, session_id=_session(session_id)
+        )
+
+
 def _verdict_context(verdict: Verdict) -> dict[str, Any]:
     keep = ("decision", "reason", "fix_hints", "block_reason", "rule_id", "updated_arguments")
     data = verdict.model_dump(mode="json")
@@ -314,6 +328,7 @@ def _authzen_one(
     decision = verdict.decision == "allow" and (verdict.updated_arguments is None or applies)
     answer = _verdict_context(verdict)
     if verdict.decision == "allow" and not decision:
+        _withdraw(engine, principal, context.get("session_id"), context.get("tool_call_id"))
         answer["reason"] = (
             "AIRLOCK_BLOCK: the checks changed the call's arguments; send "
             "context.airlock_apply_updated_arguments: true to run it with "
@@ -486,7 +501,10 @@ def acs_guardian(
         )
     except _BadRequest as exc:
         return 200, _rpc_error(request_id, _INVALID_PARAMS, str(exc))
-    return 200, _acs_answer(request_id, acs_request_id, name, arguments, verdict)
+    answer = _acs_answer(request_id, acs_request_id, name, arguments, verdict)
+    if verdict.decision == "allow" and answer["result"]["decision"] == "deny":
+        _withdraw(engine, principal, metadata.get("session_id"), acs_request_id)
+    return 200, answer
 
 
 def _acs_answer(

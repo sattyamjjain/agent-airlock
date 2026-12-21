@@ -241,6 +241,70 @@ class TestACallThatDidNotRun:
         assert hook({"command": patch}) == 2  # now a replay
 
 
+class TestAStandardsRouteRefusingAnAllowedCall:
+    """AuthZEN and ACS refuse a call ``check()`` allowed when the checks changed its
+    arguments and the caller does not run them as changed: the call never ran, so its
+    record is given back and a retry under its id is a first attempt."""
+
+    @staticmethod
+    def _authzen(engine: DecisionEngine, applies: bool) -> dict[str, Any]:
+        from agent_airlock.doors.standards import authzen_evaluation
+
+        context: dict[str, Any] = {
+            "arguments": {"to": "x", "admin": True},
+            "session_id": "s1",
+            "tool_call_id": "tu-1",
+        }
+        if applies:
+            context["airlock_apply_updated_arguments"] = True
+        _, answer = authzen_evaluation(
+            engine,
+            {
+                "subject": {"type": "agent", "id": "a"},
+                "action": {"name": "tools/call"},
+                "resource": {"type": "tool", "id": "send", "properties": {"input_schema": SCHEMA}},
+                "context": context,
+            },
+            "alice",
+        )
+        return answer
+
+    def test_authzen_without_the_changed_arguments_is_retried_as_a_first_attempt(
+        self, tmp_path: Path
+    ) -> None:
+        engine = _engine(tmp_path)
+        assert self._authzen(engine, applies=False)["decision"] is False
+        assert self._authzen(engine, applies=True)["decision"] is True
+        for _ in range(2):  # a refused replay gives nothing back
+            replay = self._authzen(engine, applies=True)
+            assert replay["decision"] is False
+            assert replay["context"]["airlock"]["rule_id"] == "effect_replayed"
+
+    def test_acs_unknown_arguments_is_retried_as_a_first_attempt(self, tmp_path: Path) -> None:
+        from agent_airlock.doors.standards import acs_guardian
+
+        engine = _engine(tmp_path)
+
+        def acs(arguments: dict[str, Any]) -> str:
+            params = {
+                "acs_version": "0.1.0",
+                "request_id": "tu-2",
+                "metadata": {"session_id": "s1", "agent_id": "a"},
+                "payload": {
+                    "tool": {"name": "send", "input_schema": SCHEMA},
+                    "arguments": {key: {"value": value} for key, value in arguments.items()},
+                },
+            }
+            document = {"jsonrpc": "2.0", "id": 1, "method": "steps/toolCallRequest"}
+            _, answer = acs_guardian(engine, {**document, "params": params}, "alice")
+            return str(answer["result"]["decision"])
+
+        assert acs({"to": "x", "admin": True}) == "deny"  # unknown_arguments
+        assert acs({"to": "x"}) == "allow"
+        assert acs({"to": "x"}) == "deny"  # now a replay
+        assert acs({"to": "x"}) == "deny"  # and a refused replay gives nothing back
+
+
 class TestARefusedReplay:
     def test_has_one_audit_record_that_says_so(self, tmp_path: Path) -> None:
         audit = tmp_path / "audit.jsonl"
