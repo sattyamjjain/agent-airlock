@@ -330,3 +330,23 @@ class TestTheWordsNamingWhatPythonRuns:
     )
     def test_a_module_s_own_words_are_its_own(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestAValueAfterAKeyword:
+    """A reading that drops a line's keywords and precommand words (``{``, ``then``,
+    ``!``) records the values the words after them assign, so an interpreter after a
+    keyword is read with them."""
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            ("{ X=-e1; }; ! node $X x.js", "unanalyzable"),
+            ("if :; then X=-c1; fi; while true; do python3 $X x.py; break; done", "unanalyzable"),
+            ("if cd .git; then M=-m; python3 $M venv hooks; fi", "redirect .git/hooks/*"),
+        ],
+    )
+    def test_the_interpreter_after_a_keyword_reads_it(self, command: str, rule: str) -> None:
+        _denied(command, rule, [ALLOW, OPEN])
+
+    def test_a_value_that_runs_nothing_is_allowed(self) -> None:
+        assert OPEN.decide("{ X=a; }; ! node $X x.js").verdict == "allow"

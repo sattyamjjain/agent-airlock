@@ -1680,6 +1680,14 @@ def _without_prefixes(argv: list[str], followed: list[Inner]) -> list[str]:
     (``time -p``, ``exec -la NAME``, ``command -p``, ``! { if``, ``coproc NAME {``,
     ``function NAME {`` (its body, as if called), zsh's ``repeat COUNT``), and the
     ``NAME=value`` words after them handled as :func:`_command_words` does."""
+    rest, stripped = _after_prefixes(argv)
+    return _command_words(rest, followed) if stripped else rest
+
+
+def _after_prefixes(argv: list[str]) -> tuple[list[str], bool]:
+    """(1.3.10) ``argv`` with the keywords and precommand words in front of its command
+    taken out (:func:`_without_prefixes`), and whether there were any: the ``NAME=value``
+    words after them are still there (``{ X=-e1``, ``then M=-m``)."""
     stripped = False
     while argv and argv[0] in _COMMAND_PREFIXES:
         word, argv, stripped = argv[0], argv[1:], True
@@ -1705,7 +1713,7 @@ def _without_prefixes(argv: list[str], followed: list[Inner]) -> list[str]:
             argv = argv[2:] if word == "exec" and argv[0].endswith("a") else argv[1:]
         if argv and argv[0] == "--":
             argv = argv[1:]
-    return _command_words(argv, followed) if stripped else argv
+    return argv, stripped
 
 
 def _declared(words: list[str]) -> list[str]:
@@ -17172,6 +17180,7 @@ _VARIABLE_STATE = (
     *("read_sure", "plain_places", "assign_places", "reset_places", "reset_all_places"),
     *("value_places", "functions", "make_risky", "body_line", "_places_sorted"),
     "_name_lengths",
+    "keyword_values",
 )
 
 
@@ -17345,6 +17354,10 @@ class _Walk:
     #: (1.3.10) while a command an option or a pager variable starts is walked, or what it
     #: runs: the program that starts it feeds its stdin
     _fed_stdin: bool = field(default=False, repr=False)
+    #: (1.3.10) in a reading that drops keywords and precommand words, the values the words
+    #: after them assign (``{ X=-e1``, ``then M=-m``): an interpreter's readings read them
+    #: (:meth:`_line_values`), as the first reading does from the words with the keywords
+    keyword_values: list[tuple[str, str]] = field(default_factory=list)
     #: (1.3.4) the functions the lines the walk scanned define (:attr:`_Line.functions`)
     functions: set[str] = field(default_factory=set)
     #: (1.3.4) The variables each command has the shell evaluate again
@@ -17832,9 +17845,15 @@ class _Walk:
 
     def _line_values(self) -> tuple[dict[str, list[str]], bool]:
         """The values the line gives its variables, with those :meth:`_interpreter_values_again`
-        adds, and whether it added any."""
+        adds, and whether it added any. (1.3.10) In a reading that drops keywords, with the
+        values the words after them assign (:attr:`keyword_values`)."""
         values = {name: list(given) for name, given in self.values.items()}
         added = False
+        for name, value in self.keyword_values:
+            given = values.setdefault(name, [])
+            if value not in given:
+                given.append(value)
+                added = True
         for argv in self.everything:
             index = 0
             while index < len(argv) and (
@@ -18166,7 +18185,12 @@ class _Walk:
         argv = _command_words(argv, launched, lenient=self.lenient_vars)
         if self.decode:
             undecoded = argv
-            argv = _without_prefixes(argv, launched)
+            rest, stripped = _after_prefixes(argv)
+            argv = _command_words(rest, launched) if stripped else rest
+            after_keyword = _assignments(rest) if stripped else []
+            if after_keyword:  # (1.3.10) `{ X=-e1; }`, `then M=-m`: what follows a keyword
+                self.keyword_values += after_keyword
+                self._module_clean = False
             # (1.3.4) `exec -p`, where `exec` is a function: a prefix this reading drops
             dropped = undecoded[: len(undecoded) - len(argv)]
             if dropped[:1] != ["function"] and self.functions & {
