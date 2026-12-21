@@ -18,10 +18,17 @@ nested values and URL objects included, or any string that starts with ``http://
 or user information in the authority) is refused, as is input nested too deep to read. A
 call's size counts every argument, the URL too: data in a query string is data sent.
 Since 1.3.10 a buffer (anything that exports the buffer protocol: a ``memoryview``, an
-``mmap``, an ``array.array``, a ``PickleBuffer``, a ctypes array) is read as its bytes
-wherever it sits, for a URL and for the size, which counts its bytes on top of its text:
-until then the size counted a ``memoryview`` or an ``mmap`` as the few bytes of its
-``str()``. One that cannot be read (a released view, a closed map) is refused.
+``mmap``, an ``array.array``, a ``PickleBuffer``, a ctypes array) in an argument, or in the
+mappings, sequences, sets, named tuples, dataclasses and pydantic models it holds (as the
+argument walk reads them), counts its bytes toward the size, on top of its text: until then
+the size counted a ``memoryview`` or an ``mmap`` as the few bytes of its ``str()``. The
+bytes are the ones its built-in type holds, whatever a subclass's ``__buffer__`` says, and a
+container that also exports a buffer is walked into as well. A buffer is read for a URL as
+a string is: as UTF-8, or by item size for a ``u`` or ``w`` array and a ctypes wide-character
+buffer. One longer than :data:`_URL_READ_BYTES` is not copied: its text is read only as far
+as its first characters after the spaces and controls a client skips, and when those start
+``http:`` or ``https:`` it is refused. A buffer that cannot be read (a released view, a
+closed map), and input the buffer reading cannot walk again, are refused.
 Hosts on ``exempt_hosts`` are not metered. A run is the call's session id, else its agent
 id. The meter is in memory: it counts per process, like the policy's rate limits. A
 policy-file reload keeps it when the binding is unchanged (``SecurityPolicy._with_guards_of``);
@@ -32,10 +39,16 @@ counts, so the budget errs low.
 
 from __future__ import annotations
 
+import array
+import codecs
+import contextlib
+import itertools
 import json
 import re
+import sys
 import threading
 import time
+import types
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -64,47 +77,124 @@ def _text(value: Any) -> str | None:
 #: Plain JSON scalars, which export no buffer (exact types: a subclass may define one).
 _NOT_BUFFERS = (str, int, float, bool, type(None))
 
+#: What ``memoryview()`` asks a buffer for (``PyBUF_FULL_RO``): its format and shape too.
+_FULL_RO = 0x11C
+
+#: The most bytes of a buffer read whole for a URL, as a string is read (1.3.10). A longer
+#: one is read in pieces this size, as far as the start of its text.
+_URL_READ_BYTES = 65_536
+
+#: What a client skips before a URL's scheme: C0 controls, the space and Unicode white space.
+_BLANK = "".join(chr(point) for point in range(0x21)) + "".join(
+    char for char in map(chr, range(0x80, 0x3001)) if char.isspace()
+)
+#: What a WHATWG client drops anywhere in a URL.
+_DROPPED = str.maketrans("", "", "\t\n\r")
+#: The blanks that are one byte in UTF-8, skipped without decoding them.
+_ASCII_BLANKS = re.compile(rb"[\x00-\x20]*")
+
 
 class _UnreadableBuffer(Exception):
-    """A buffer whose bytes cannot be read (a released view, a closed map)."""
+    """A buffer whose bytes cannot be read (a released view, a closed map), or input the
+    buffer reading cannot walk."""
 
 
-def _buffer_size(value: Any) -> int | None:
-    """The bytes ``value`` exports through the buffer protocol, or None when it exports none.
+def _own_view(value: Any) -> memoryview | None:
+    """A view of the bytes ``value`` exports, or None when it exports none.
+
+    The export of the nearest built-in buffer type in its class's MRO (``bytes``,
+    ``bytearray``, ``mmap``, ``array.array``, ctypes), through that type's own slot: a
+    subclass's ``__buffer__`` (Python 3.12+), or a slot it borrows from another type, cannot
+    report other bytes than the ones it holds. A class with no built-in buffer type is read
+    through its own ``__buffer__``.
 
     Raises:
         _UnreadableBuffer: It is a buffer, but its bytes cannot be read.
     """
     if type(value) in _NOT_BUFFERS:
         return None
+    for kind in type(value).__mro__:
+        slot = kind.__dict__.get("__buffer__")
+        if isinstance(slot, types.WrapperDescriptorType) and slot.__objclass__ is kind:
+            try:
+                view = slot(value, _FULL_RO)
+            except Exception as exc:  # released, closed: a buffer type that cannot export
+                raise _UnreadableBuffer(type(exc).__name__) from None
+            break
+    else:
+        try:
+            view = memoryview(value)
+        except TypeError:
+            return None
+        except Exception as exc:  # an export that raised
+            raise _UnreadableBuffer(type(exc).__name__) from None
+    if not isinstance(view, memoryview):
+        raise _UnreadableBuffer(f"an export that is a {type(view).__name__}")
+    return view
+
+
+def _encoding(view: memoryview) -> str:
+    """How a buffer's bytes are read as text: by item size for wide characters (a ``u`` or
+    ``w`` array, a ctypes wide-character buffer), else as UTF-8."""
+    code = view.format.lstrip("@=<>!")
+    if code in ("u", "w") and view.itemsize in (2, 4):
+        order = view.format[:1]
+        little = order == "<" or (order not in (">", "!") and sys.byteorder == "little")
+        return f"utf-{view.itemsize * 8}-{'le' if little else 'be'}"
+    return "utf-8"
+
+
+def _flat(view: memoryview) -> memoryview:
+    """``view`` as one dimension (a multi-dimensional view no byte view can be cast from is
+    copied whole)."""
+    if view.ndim == 1:
+        return view
     try:
-        view = memoryview(value)
-    except TypeError:
-        return None
-    except Exception as exc:  # released, closed, or an export that raised
-        raise _UnreadableBuffer(type(exc).__name__) from None
-    with view:
-        return view.nbytes
+        return view.cast("B") if view.ndim else memoryview(view.tobytes())
+    except (TypeError, ValueError):
+        return memoryview(view.tobytes())
 
 
-def _buffer_bytes(value: Any) -> bytes:
-    """A buffer's bytes.
-
-    Raises:
-        _UnreadableBuffer: They cannot be read.
-    """
-    try:
-        with memoryview(value) as view:
-            return view.tobytes()
-    except Exception as exc:
-        raise _UnreadableBuffer(type(exc).__name__) from None
+def _pieces(flat: memoryview, start: int = 0) -> Iterator[bytes]:
+    """A one-dimensional view's bytes from item ``start`` on, a piece of at most about
+    :data:`_URL_READ_BYTES` at a time."""
+    step = max(1, _URL_READ_BYTES // max(flat.itemsize, 1))
+    for at in range(start, len(flat), step):
+        yield flat[at : at + step].tobytes()
 
 
-def _buffers(arguments: Mapping[Any, Any]) -> Iterator[tuple[str, str, Any, int]]:
-    """``(argument, key, buffer, size)`` for every buffer in ``arguments`` other than a
-    plain ``bytes`` or ``bytearray`` (whose text shows every byte), read where the argument
-    walk reads (mapping keys too), a buffer being read whole, never walked into (an
-    ``array.array`` is its bytes, not its items).
+def _may_start_a_web_url(view: memoryview, encoding: str) -> bool:
+    """Whether a buffer's text, read as far as its start, may begin with an http(s) URL as
+    a client reads one: after the spaces and controls it skips, ``http:`` or ``https:`` in
+    any case, tabs and newlines dropped. Linear in the leading blanks, reading a piece at
+    a time; a text that starts otherwise is no URL to any reading of the guard."""
+    flat = _flat(view)
+    start = 0
+    if encoding == "utf-8" and flat.itemsize == 1:
+        with contextlib.suppress(TypeError, ValueError, BufferError):
+            blanks = _ASCII_BLANKS.match(flat)
+            start = blanks.end() if blanks else 0
+    decoder = codecs.getincrementaldecoder(encoding)("replace")
+    kept, leading = "", True
+    for piece in itertools.chain(_pieces(flat, start), [None]):
+        text = decoder.decode(b"", final=True) if piece is None else decoder.decode(piece)
+        if leading:
+            text = text.lstrip(_BLANK)
+            leading = not text
+        kept += text.translate(_DROPPED)[: 6 - len(kept)]
+        if len(kept) >= 6:
+            break
+    return kept.lower().startswith(("http:", "https:"))
+
+
+def _buffers(
+    arguments: Mapping[Any, Any], visit: Callable[[str, str, Any, memoryview], None]
+) -> None:
+    """Call ``visit(argument, key, value, view)`` for every buffer in ``arguments`` other
+    than a plain ``bytes`` or ``bytearray`` (whose text shows every byte), read where the
+    argument walk reads (mapping keys too), its view held for the call. A ``memoryview`` or
+    an ``array.array`` is its bytes, never walked into; a container that also exports a
+    buffer (a list subclass with ``__buffer__``) is walked into as well.
 
     Raises:
         ArgumentNestingError: Input too deep, or holding itself.
@@ -116,11 +206,13 @@ def _buffers(arguments: Mapping[Any, Any]) -> Iterator[tuple[str, str, Any, int]
         stack.append((argument, argument, value, 0, ()))
     while stack:
         argument, key, value, depth, ancestors = stack.pop()
-        size = _buffer_size(value)
-        if size is not None:
-            if type(value) not in (bytes, bytearray):
-                yield argument, key, value, size
-            continue
+        view = _own_view(value)
+        if view is not None:
+            with view:
+                if type(value) not in (bytes, bytearray):
+                    visit(argument, key, value, view)
+            if isinstance(value, memoryview | array.array):
+                continue
         children = _children(value, key, key)
         if children is None:
             continue
@@ -184,11 +276,26 @@ class EgressVolumeGuard:
         # bytes, but an mmap or a PickleBuffer is a leaf it cannot read, and an array.array
         # a list of numbers.
         held = 0
-        for argument, key, buffer, size in _buffers(call.arguments):
-            held += size
-            text = _buffer_bytes(buffer).decode("utf-8", "replace")
+
+        def visit(argument: str, key: str, value: Any, view: memoryview) -> None:
+            nonlocal held
+            held += view.nbytes
+            encoding = _encoding(view)
+            if type(value) is memoryview and encoding == "utf-8":
+                return  # the walk above read its bytes as this text
             url_named = roles.get(argument) == "url" or bool(_URL_NAME.search(key))
-            self._add_hosts(hosts, text, url_named)
+            if view.nbytes <= _URL_READ_BYTES:
+                text = b"".join(_pieces(_flat(view))).decode(encoding, "replace")
+                self._add_hosts(hosts, text, url_named)
+            elif _may_start_a_web_url(view, encoding):
+                raise _UnreadableBuffer(f"a URL in a buffer past {_URL_READ_BYTES} bytes")
+
+        try:
+            _buffers(call.arguments, visit)
+        except (UnreadableURL, ArgumentNestingError, _UnreadableBuffer):
+            raise
+        except Exception as exc:  # input read once above that fails now, or a buffer read
+            raise _UnreadableBuffer(f"{type(exc).__name__} reading the arguments") from None
         return hosts, held
 
     def _add_hosts(self, hosts: set[str], text: str, url_like: bool) -> None:
@@ -226,7 +333,7 @@ class EgressVolumeGuard:
         except _UnreadableBuffer as exc:
             return GuardResult.deny(
                 "egress_unreadable",
-                "Airlock could not read a buffer this call sends, so it is refused.",
+                "Airlock could not read the data this call sends, so it is refused.",
                 detail=f"buffer: {exc}",
                 fix_hints=("Send the data as text or bytes.",),
             )

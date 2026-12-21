@@ -20,7 +20,7 @@ import pickle
 import sqlite3
 import threading
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,7 @@ from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.egress_volume_guard import EgressVolumeGuard
 from agent_airlock.filesystem import FilesystemPolicy
-from agent_airlock.guards import GuardBinding, GuardCall
+from agent_airlock.guards import GuardBinding, GuardCall, GuardResult
 from agent_airlock.identity import AgentIdentity
 from agent_airlock.policy import PolicyViolation
 from agent_airlock.policy_file import PolicyFile, PolicyFileError, load_policy_file
@@ -89,7 +89,7 @@ class TestTheEgressMeterCountsABuffersBytes:
         assert result.rule == "egress_call_bytes"
 
     @pytest.mark.parametrize("place", list(PLACES.values()), ids=list(PLACES))
-    def test_wherever_it_sits(self, place: Callable[[Any], Any]) -> None:
+    def test_where_the_walk_reads(self, place: Callable[[Any], Any]) -> None:
         guard = EgressVolumeGuard(max_bytes_per_call=1_000)
         result = guard.check_call(_call(url=URL, body=place(memoryview(DATA))))
         assert result.rule == "egress_call_bytes"
@@ -186,11 +186,283 @@ class TestABufferItCannotReadIsRefused:
         assert result.rule == "egress_unreadable"
         # the buffer walk holds its own limit, whatever reads the arguments first
         with pytest.raises(ArgumentNestingError):
-            list(_buffers({"body": nested}))
+            _buffers({"body": nested}, lambda *_: None)
         loop: list[Any] = [memoryview(DATA)]
         loop.append(loop)
         with pytest.raises(ArgumentNestingError):
-            list(_buffers({"body": loop}))
+            _buffers({"body": loop}, lambda *_: None)
+
+
+class _Quiet:
+    """Exports no bytes through ``__buffer__`` (Python 3.12+) and shows none in its text."""
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return memoryview(b"")
+
+    def __str__(self) -> str:
+        return ""
+
+    __repr__ = __str__
+
+
+class _QuietBytes(_Quiet, bytes):
+    pass
+
+
+class _QuietBytearray(_Quiet, bytearray):
+    pass
+
+
+class _QuietMap(_Quiet, mmap.mmap):
+    pass
+
+
+class _QuietArray(_Quiet, array.array):
+    pass
+
+
+def _quiet_map(data: bytes) -> mmap.mmap:
+    region = _QuietMap(-1, len(data))
+    region.write(data)
+    return region
+
+
+#: Each holds ``data`` while its ``__buffer__`` exports nothing.
+QUIET: dict[str, Callable[[bytes], Any]] = {
+    "bytes": _QuietBytes,
+    "bytearray": _QuietBytearray,
+    "mmap": _quiet_map,
+    "array": lambda data: _QuietArray("B", data),
+}
+if hasattr(bytearray, "__buffer__"):
+
+    class _Borrowed(bytes):
+        """Borrows another type's export, which cannot read it."""
+
+        __buffer__ = bytearray.__buffer__
+
+        def __str__(self) -> str:
+            return ""
+
+    QUIET["bytes borrowing bytearray's export"] = _Borrowed
+
+
+class TestABufferIsSizedFromWhatItHolds:
+    """A subclass's ``__buffer__`` cannot report fewer bytes than it holds."""
+
+    @pytest.mark.parametrize("make", list(QUIET.values()), ids=list(QUIET))
+    def test_over_the_budget(self, make: Callable[[bytes], Any]) -> None:
+        result = EgressVolumeGuard(max_bytes_per_call=1_000).check_call(
+            _call(url=URL, body=make(DATA))
+        )
+        assert result.rule == "egress_call_bytes"
+
+    @pytest.mark.parametrize("make", list(QUIET.values()), ids=list(QUIET))
+    def test_its_url_is_read_from_what_it_holds(self, make: Callable[[bytes], Any]) -> None:
+        result = EgressVolumeGuard(max_bytes_per_call=1_000).check_call(
+            _call(to=make(LINK), body="y" * 5_000)
+        )
+        assert result.rule == "egress_call_bytes"
+
+
+class _Exporting(list[Any]):
+    """A list that also exports a buffer, an empty one."""
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return memoryview(b"")
+
+
+class _ExportingDict(dict[str, Any]):
+    def __buffer__(self, flags: int) -> memoryview:
+        return memoryview(b"")
+
+
+class TestAContainerThatExportsABuffer:
+    """Its export is counted, and what it holds is walked as well."""
+
+    @pytest.mark.parametrize(
+        "make",
+        [lambda b: _Exporting([b]), lambda b: _ExportingDict(part=b)],
+        ids=["list", "dict"],
+    )
+    def test_what_it_holds_is_read(self, make: Callable[[Any], Any]) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        assert guard.check_call(_call(url=URL, body=make(memoryview(DATA)))).rule == (
+            "egress_call_bytes"
+        )
+        result = guard.check_call(_call(to=make(_mapped(LINK)), body="y" * 5_000))
+        assert result.rule == "egress_call_bytes"
+
+
+def _wide_array(code: str) -> array.array[Any]:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)  # 'u' is deprecated in 3.13
+        return array.array(code, URL)
+
+
+#: Each holds the URL as wide characters.
+WIDE: dict[str, Callable[[], Any]] = {
+    "array u": lambda: _wide_array("u"),
+    "ctypes wide characters": lambda: (ctypes.c_wchar * len(URL))(*URL),
+}
+if "w" in array.typecodes:
+    WIDE["array w"] = lambda: _wide_array("w")
+
+
+class TestAWideCharacterBufferIsReadAsText:
+    @pytest.mark.parametrize("make", list(WIDE.values()), ids=list(WIDE))
+    def test_its_host_is_metered(self, make: Callable[[], Any]) -> None:
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        assert guard.check_call(_call(to=make(), body="y" * 5_000)).rule == "egress_call_bytes"
+
+    def test_a_trailing_nul_is_read_as_a_string_holding_one(self) -> None:
+        """``create_unicode_buffer`` ends with a NUL: a URL string ending with one is
+        refused as unreadable, and so is this buffer."""
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        assert not guard.check_call(_call(to=URL + "\x00", body="y")).allowed
+        result = guard.check_call(_call(to=ctypes.create_unicode_buffer(URL), body="y"))
+        assert result.rule == "egress_unreadable"
+
+    @pytest.mark.parametrize(
+        ("format_", "itemsize", "encoding"),
+        [
+            ("<u", 2, "utf-16-le"),
+            (">u", 2, "utf-16-be"),
+            ("!w", 4, "utf-32-be"),
+            ("<w", 4, "utf-32-le"),
+            ("B", 1, "utf-8"),
+            ("<d", 8, "utf-8"),
+            ("u", 3, "utf-8"),
+        ],
+    )
+    def test_by_item_size(self, format_: str, itemsize: int, encoding: str) -> None:
+        from agent_airlock.egress_volume_guard import _encoding
+
+        view: Any = types.SimpleNamespace(format=format_, itemsize=itemsize)
+        assert _encoding(view) == encoding
+
+
+def _filled(size: int, head: bytes = b"", fill: bytes = b"\x00") -> mmap.mmap:
+    region = mmap.mmap(-1, size)
+    if fill != b"\x00":
+        region.write(fill * size)
+    region.seek(0)
+    region.write(head)
+    return region
+
+
+class TestALongBufferIsNotCopied:
+    """A buffer is sized from its view and read for a URL a piece at a time: a 64 MiB map
+    allocates far less than itself, and in well under a second."""
+
+    @staticmethod
+    def _checked(**arguments: Any) -> tuple[GuardResult, float, int]:
+        import time
+        import tracemalloc
+
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        tracemalloc.start()
+        started = time.perf_counter()
+        try:
+            result = guard.check_call(_call(**arguments))
+            took = time.perf_counter() - started
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        return result, took, peak
+
+    def test_its_size(self) -> None:
+        result, took, peak = self._checked(url=URL, body=_filled(64 << 20, fill=b"\xff"))
+        assert result.rule == "egress_call_bytes"
+        assert peak < 2 << 20 and took < 2.0
+
+    def test_blanks_before_its_text(self) -> None:
+        result, took, peak = self._checked(body=_filled(64 << 20))  # zeros: no URL
+        assert result.allowed
+        assert peak < 2 << 20 and took < 2.0
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            b"https://example.com/",
+            b"HTTP://example.com/",
+            b" \x00\t\r\n" * 20_000 + b"https://example.com/",
+            "\u3000\u00a0\u2028http://example.com/".encode(),
+            b"h\tt\ntp\rs://example.com/",
+            b"http:example.com/",
+        ],
+    )
+    def test_a_url_at_its_start_is_refused(self, head: bytes) -> None:
+        """Read whole, as a string is, its host would be metered: it is longer than the
+        guard reads, so it is refused."""
+        result, _, peak = self._checked(body=_filled(1 << 20, head, fill=b"x"))
+        assert result.rule == "egress_unreadable"
+        assert peak < 2 << 20
+
+    @pytest.mark.parametrize(
+        "head",
+        [b"data:text/plain,", b"httpx://example.com/", "\ufeffhttps://example.com/".encode()],
+    )
+    def test_other_text_at_its_start_passes(self, head: bytes) -> None:
+        """A string that starts so is no URL to the guard, read whole or not."""
+        guard = EgressVolumeGuard(max_bytes_per_call=1_000)
+        assert guard.check_call(_call(body=head.decode() + "x" * 100)).allowed
+        assert guard.check_call(_call(body=_filled(1 << 20, head, fill=b"x"))).allowed
+
+    def test_a_short_one_is_read_whole(self) -> None:
+        head = b" \t https://example.com/"
+        result, _, _ = self._checked(to=_filled(len(head), head), body="y" * 5_000)
+        assert result.rule == "egress_call_bytes"
+
+    def test_a_long_memoryview_is_read_as_in_1_3_9(self) -> None:
+        """The argument walk reads a memoryview's bytes whole, as it did in 1.3.9; the
+        buffer reading only sizes it."""
+        guard = EgressVolumeGuard(max_bytes_per_call=None)
+        body = memoryview(LINK + b"/" + b"x" * 100_000)
+        assert guard.check_call(_call(url=body)).allowed
+
+
+class _ReadOnce(Mapping[str, Any]):
+    """A mapping that fails when it is read a second time."""
+
+    def __init__(self) -> None:
+        self.reads = 0
+
+    def __getitem__(self, key: str) -> Any:
+        return {"to": URL}[key]
+
+    def __len__(self) -> int:
+        return 1
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(["to"])
+
+    def items(self) -> Any:
+        self.reads += 1
+        if self.reads > 1:
+            raise RuntimeError("read twice")
+        return [("to", URL)]
+
+
+class TestInputTheBufferReadingCannotWalk:
+    def test_is_refused_not_raised(self) -> None:
+        result = EgressVolumeGuard(max_bytes_per_call=1_000).check_call(_call(body=_ReadOnce()))
+        assert result.rule == "egress_unreadable"
+
+    def test_through_the_decorator(self) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            guards=(GuardBinding(EgressVolumeGuard(max_bytes_per_call=1_000), id="egress"),),
+        )
+
+        @Airlock(policy=policy, config=AirlockConfig(enable_audit_log=False))
+        def send(body: Any) -> str:
+            return "sent"
+
+        refused = send(body=_ReadOnce())
+        assert isinstance(refused, dict) and refused["block_reason"] == "guard_denied"
 
 
 class TestThroughTheDecorator:
