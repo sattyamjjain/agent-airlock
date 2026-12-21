@@ -120,6 +120,13 @@ class TestTheEgressMeterCountsABuffersBytes:
         under = EgressVolumeGuard(max_bytes_per_call=text + len(DATA) - 1)
         assert under.check_call(_call(url=URL, body=body)).rule == "egress_call_bytes"
 
+    def test_its_bytes_not_its_items(self) -> None:
+        """A view of 8-byte items counts its 800 bytes, not its 100 items."""
+        body = memoryview(bytes(800)).cast("Q")
+        assert (len(body), body.nbytes) == (100, 800)
+        guard = EgressVolumeGuard(max_bytes_per_call=500)
+        assert guard.check_call(_call(url=URL, body=body)).rule == "egress_call_bytes"
+
     def test_plain_bytes_count_as_before(self) -> None:
         """bytes and bytearray were metered by their text, which shows every byte."""
         for body in (DATA, bytearray(DATA)):
@@ -580,6 +587,18 @@ class TestAReloadKeepsWhatACallInFlightTakes:
         with pytest.raises(PolicyViolation):
             replaced.check_rate_limit("send", self.AGENT)
 
+    def test_a_reload_that_fails_after_its_policy_builds(self, tmp_path: Path) -> None:
+        """The policy builds but its ``[airlock]`` table does not: the old policy stays in
+        use and links to no replacement, since none is used."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        kept = files.policy
+        _write(path, OPEN + "\n[airlock]\nno_such_setting = 1\n")
+        assert files.reload() is False
+        assert files.policy is kept
+        assert kept._newest() is None
+
     def test_a_revocation(self, limited: PolicyFile) -> None:
         in_flight = limited()
         assert in_flight is not None
@@ -985,6 +1004,20 @@ class TestARewriteInTheSameTick:
         with open(path, "r+", encoding="utf-8") as handle:
             handle.write(TIGHT)
         assert _denies_deploy(files)
+
+
+class TestAModeChangeAlone:
+    """The stamp holds the file's mode: a chmod with the bytes and times unchanged is a
+    change the next check loads."""
+
+    def test_a_file_anyone_may_write_is_refused_under_deny(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        assert files() is not None
+        os.chmod(path, 0o666)
+        with pytest.raises(PolicyFileError):
+            files()
 
 
 class TestAChangeLoadsOnceItSettles:
