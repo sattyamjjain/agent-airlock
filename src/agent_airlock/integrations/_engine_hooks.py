@@ -151,6 +151,7 @@ class ToolCallGate:
         tool_call_id: str | None = None,
         session_id: str | None = None,
         tags_from: tuple[Any, ...] = (),
+        resumed: bool = False,
     ) -> Verdict:
         """Decide one call. Never raises: what cannot be checked is denied, an input schema
         the adapter could not read (``None``) included: both frameworks describe every
@@ -167,6 +168,9 @@ class ToolCallGate:
             tags_from: The framework's tool object and the function it runs, outermost
                 first: their declarations apply to the call. One whose declarations cannot
                 be read (a roles map that is not one) refuses the call.
+            resumed: The check of a call a person was asked about, on the framework's
+                resume (``DecisionEngine.check(resumed=)``): its effect record is kept, and
+                :meth:`withdraw` gives it back when the person refuses.
         """
         ambient = get_current_context()
         agent, session_id = self.identity(session_id)
@@ -200,7 +204,7 @@ class ToolCallGate:
                 name, f"the declarations on the tool '{name}' could not be read", session_id
             )
         try:
-            return self._decide(request, ambient, agent, tags)
+            return self._decide(request, ambient, agent, tags, resumed)
         except Exception as exc:  # noqa: BLE001 - a call that cannot be checked never runs
             logger.error(
                 "tool_call_gate_failed",
@@ -216,12 +220,20 @@ class ToolCallGate:
         ambient: AirlockContext[Any] | None,
         agent: str | None,
         tags: Mapping[str, Any],
+        resumed: bool = False,
     ) -> Verdict:
         if ambient is not None:
             # The engine takes the agent, roles and run from the context as @Airlock does.
-            return self.engine.check(request, ambient=ambient, tags=tags)
+            return self.engine.check(request, ambient=ambient, tags=tags, resumed=resumed)
         principal = agent if self.engine.agent_id is None else None
-        return self.engine.check(request, principal=principal, tags=tags)
+        return self.engine.check(request, principal=principal, tags=tags, resumed=resumed)
+
+    def withdraw(self, tool_call_id: str | None, session_id: str | None = None) -> None:
+        """Give back the effect record of a resumed call a person refused, or whose approval
+        no longer covers it (``check(resumed=True)`` kept it): it never runs, so a retry
+        under its id is a first attempt. Never raises."""
+        agent, session_id = self.identity(session_id)
+        self.engine.withdraw_admission(tool_call_id, principal=agent, session_id=session_id)
 
     def end_run(self, session_id: str) -> None:
         """Drop the run the engine keeps for ``session_id`` (a call with no context around

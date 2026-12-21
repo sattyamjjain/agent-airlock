@@ -477,3 +477,108 @@ class TestTheRecordsLifetime:
         gate.check("send", SCHEMA, {"to": "x"}, tool_call_id="tu-1", session_id="s")
         gate.engine.end_run("s")
         assert guard.store.get("tu-1") is not None  # type: ignore[attr-defined]
+
+
+class TestAStrandsInterrupt:
+    """Strands asks a person through an interrupt and checks the call again on resume. The
+    first check gives its effect record back (the resume is the call's first attempt); the
+    resumed check keeps it, so the tool's run is recorded and a replay of its toolUseId is
+    refused; a person's refusal, or an approval that no longer covers the call, gives it
+    back. Strands' hook events are stubbed: the adapter's own hook runs."""
+
+    @staticmethod
+    def _hooks(monkeypatch: pytest.MonkeyPatch, policy: SecurityPolicy) -> Any:
+        import sys
+        import types
+
+        hooks_module = types.ModuleType("strands.hooks")
+        for event in (
+            "BeforeInvocationEvent",
+            "AfterInvocationEvent",
+            "BeforeToolCallEvent",
+            "AfterToolCallEvent",
+        ):
+            setattr(hooks_module, event, type(event, (), {}))
+        package = types.ModuleType("strands")
+        package.hooks = hooks_module  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "strands", package)
+        monkeypatch.setitem(sys.modules, "strands.hooks", hooks_module)
+        from agent_airlock.integrations.strands_agents import AirlockStrandsHooks
+
+        return AirlockStrandsHooks(policy, on_ask="interrupt")
+
+    @staticmethod
+    def _attempt(hooks: Any, use_id: str, answer: str, tool: Any = None) -> str:
+        """One call as Strands makes it: the hook; on its interrupt, the person's answer
+        and the hook again (the resume)."""
+        from agent_airlock.integrations.strands_agents import INTERRUPT_NAME
+
+        class Interrupted(Exception):
+            pass
+
+        answers: dict[tuple[str, str], str] = {}
+
+        class Tool:
+            tool_spec = {"inputSchema": {"json": SCHEMA}}
+
+        class Event:
+            agent = hooks
+
+            def __init__(self) -> None:
+                self.tool_use = {"name": "pay", "toolUseId": use_id, "input": {"to": "acct"}}
+                self.selected_tool = tool or Tool()
+                self.cancel_tool: Any = None
+
+            def interrupt(self, name: str, reason: Any = None) -> str:
+                if (use_id, name) in answers:
+                    return answers.pop((use_id, name))
+                raise Interrupted(reason)
+
+        first = Event()
+        try:
+            hooks._before_tool(first)
+        except Interrupted:
+            answers[(use_id, INTERRUPT_NAME)] = answer
+            resumed = Event()
+            hooks._before_tool(resumed)
+            return "ran" if resumed.cancel_tool is None else "refused on resume"
+        return "refused" if first.cancel_tool is not None else "ran, never asked"
+
+    def test_an_approved_calls_replay_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        guard = EffectGuard()
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "moves money"}, effect_guard=guard
+        )
+        hooks = self._hooks(monkeypatch, policy)
+        assert self._attempt(hooks, "tu-1", "yes") == "ran"
+        assert self._attempt(hooks, "tu-1", "yes") == "refused"  # the replay
+        assert self._attempt(hooks, "tu-2", "yes") == "ran"
+
+    def test_a_refused_call_is_asked_again_on_retry(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        policy = SecurityPolicy(
+            allowed_tools=["*"], escalate_tools={"pay": "moves money"}, effect_guard=EffectGuard()
+        )
+        hooks = self._hooks(monkeypatch, policy)
+        assert self._attempt(hooks, "tu-1", "no") == "refused on resume"
+        assert self._attempt(hooks, "tu-1", "yes") == "ran"  # a first attempt, asked again
+        assert self._attempt(hooks, "tu-1", "yes") == "refused"
+
+    def test_an_irreversible_tool_approved_is_recorded(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.effect_guard import reversibility
+
+        @reversibility("irreversible")
+        def pay(to: str) -> str:
+            return "paid"
+
+        class Tool:
+            _tool_func = staticmethod(pay)
+            tool_spec = {"inputSchema": {"json": SCHEMA}}
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], effect_guard=EffectGuard(require_approval_for_irreversible=True)
+        )
+        hooks = self._hooks(monkeypatch, policy)
+        assert self._attempt(hooks, "tu-1", "yes", Tool()) == "ran"
+        assert self._attempt(hooks, "tu-1", "yes", Tool()) == "refused"

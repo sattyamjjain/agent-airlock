@@ -935,6 +935,7 @@ class DecisionEngine:
         tags: Mapping[str, Any] | None = None,
         session_names_identity: bool = False,
         tenant: str | None = None,
+        resumed: bool = False,
     ) -> Verdict:
         """Decide one call.
 
@@ -965,6 +966,12 @@ class DecisionEngine:
                 the policy sees (a LiteLLM virtual key: each key's sessions and records
                 are its own, while the policy still sees ``airlock_agent_id``). Defaults to
                 the principal.
+            resumed: The caller checks again a call a person was asked about, and runs it
+                if they approved (a Strands interrupt's resume): an ``ask`` keeps the
+                call's effect record, so its run is recorded and a replay refused, where an
+                engine built with ``rechecks_asked_calls`` gives an asked call's record
+                back. The caller withdraws it (``withdraw_admission``) if the person
+                refuses.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
@@ -1052,7 +1059,9 @@ class DecisionEngine:
         try:
             self._join_run(call, request, ambient, own_run)
             joined = True
-            return self._run(request, contract, wrapped, request_id, input_digest, call, answer)
+            return self._run(
+                request, contract, wrapped, request_id, input_digest, call, answer, resumed
+            )
         except RunsFull as exc:
             refused = self._runs_full(request, exc, request_id, input_digest)
             self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
@@ -1320,6 +1329,7 @@ class DecisionEngine:
         input_digest: str,
         call: AirlockContext[Any],
         answer: _Answer,
+        resumed: bool = False,
     ) -> Verdict:
         captured: list[dict[str, Any]] = []
         asked: list[OversightRequest] = []
@@ -1362,9 +1372,12 @@ class DecisionEngine:
         except BaseException:
             _give_back(effect)
             raise
-        if verdict.decision == "allow" and effect is not None and call_id is not None:
+        kept = verdict.decision == "allow" or (verdict.decision == "ask" and resumed)
+        if kept and effect is not None and call_id is not None:
+            # Allowed, or asked again on a resume, after which the person's approval runs
+            # it: kept with the run, so a replay is refused and a refusal can withdraw it.
             self._runs.keep_effect(_keyed(call), session, call_id, _Admitted(effect))
-        elif verdict.decision == "deny" or self._rechecks_asked:
+        elif verdict.decision == "deny" or (self._rechecks_asked and not resumed):
             # Refused after the gates, or asked of a caller that checks the call again
             # before it runs it: the call has not run, so a retry under its tool_call_id is
             # a first attempt. A door's host asks the person and runs the tool with no
