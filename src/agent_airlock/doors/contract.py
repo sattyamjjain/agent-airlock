@@ -9,11 +9,13 @@ they check a Python tool:
 - ``type`` (one or a list), ``enum`` and ``const`` (compared as JSON values, so ``1`` is
   not ``true``, with the keywords beside them applied too; at the root, to the arguments
   object as they are sent on, :meth:`ToolContract.admits`), string ``minLength`` /
-  ``maxLength`` / ``pattern`` (since 1.3.10 also read as ECMA-262 reads it,
-  :mod:`._ecma_pattern`; a pattern it cannot read so is refused, whatever ``strict``
-  says), numeric ``minimum`` / ``maximum`` / ``exclusiveMinimum`` /
-  ``exclusiveMaximum``, array ``items`` / ``minItems`` / ``maxItems``, nested objects with
-  ``properties`` / ``required`` / ``additionalProperties`` (a generated pydantic model),
+  ``maxLength`` / ``pattern`` (since 1.3.10 a pattern the contract enforces is also read
+  as ECMA-262 reads it, :mod:`._ecma_pattern`, and one it cannot read so is refused,
+  whatever ``strict`` says; an in-process framework adapter's contract, built from the
+  schema pydantic generated for a Python tool, reads it as pydantic does only), numeric
+  ``minimum`` / ``maximum`` / ``exclusiveMinimum`` / ``exclusiveMaximum``, array
+  ``items`` / ``minItems`` / ``maxItems``, nested objects with ``properties`` /
+  ``required`` / ``additionalProperties`` (a generated pydantic model),
   ``anyOf`` / ``oneOf`` (a union), and local ``$ref`` into ``$defs`` / ``definitions``.
   With no ``type``, each of those keywords applies to the JSON kinds it governs, as JSON
   Schema reads it (a ``maximum`` to numbers only), and a value of another kind passes it;
@@ -179,6 +181,9 @@ class _Builder:
     strict: bool
     models: int = 0
     resolving: set[str] = field(default_factory=set)
+    #: Read a ``pattern`` as ECMA-262 does too (1.3.10); False reads it as pydantic does
+    #: only, as 1.3.9 did (an in-process adapter's schema, which pydantic generated).
+    ecma_patterns: bool = True
 
     def annotation(self, schema: Any, where: str, depth: int = 0) -> Any:  # noqa: PLR0911
         if depth > _MAX_DEPTH:
@@ -372,7 +377,7 @@ class _Builder:
         }
         bounds = {k: v for k, v in bounds.items() if v is not None}
         base = Annotated[str, StringConstraints(**bounds)] if bounds else str
-        if pattern is None:
+        if pattern is None or not self.ecma_patterns:
             return base
         try:
             checker = ecma_pattern(pattern)
@@ -567,6 +572,19 @@ class ToolContract:
             ContractError: The schema is not an object schema, refers outside itself, uses
                 a keyword ``strict`` cannot enforce, or nests too deeply.
         """
+        return cls._built(name, schema, strict=strict, ecma_patterns=True)
+
+    @classmethod
+    def _built(
+        cls,
+        name: str,
+        schema: Mapping[str, Any] | None,
+        *,
+        strict: bool,
+        ecma_patterns: bool,
+    ) -> ToolContract:
+        """:meth:`from_json_schema`, with ``ecma_patterns=False`` reading a ``pattern`` as
+        pydantic does only (1.3.10; private until a minor release)."""
         if not isinstance(name, str) or not name:
             raise ContractError("a tool contract needs the tool's name")
         schema = schema if schema is not None else {"type": "object", "properties": {}}
@@ -574,7 +592,7 @@ class ToolContract:
             raise ContractError(f"{name}: input schema is not an object")
         if schema.get("type", "object") != "object":
             raise ContractError(f"{name}: input schema's type is not object")
-        builder = _Builder(tool=name, root=schema, strict=strict)
+        builder = _Builder(tool=name, root=schema, strict=strict, ecma_patterns=ecma_patterns)
         builder._known_keywords(schema, "(root)")
         if "$ref" in schema:
             plain = {k: v for k, v in schema.items() if not (k == "type" and v == "object")}

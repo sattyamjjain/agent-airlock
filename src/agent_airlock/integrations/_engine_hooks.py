@@ -113,6 +113,10 @@ class ToolCallGate:
             # A call answered ask is checked again on resume, not run as asked.
             rechecks_asked_calls=True,
         )
+        # A Python tool's schema is what pydantic generated from its annotations, and the
+        # tool validates its arguments with pydantic's reading of a ``pattern``: the
+        # contract reads it that way only, as in 1.3.9, not also as ECMA-262 (1.3.10).
+        self.engine._ecma_patterns = False
 
     @property
     def config(self) -> AirlockConfig:

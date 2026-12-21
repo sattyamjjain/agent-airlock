@@ -569,6 +569,11 @@ class DecisionEngine:
         self.agent_id = agent_id
         self.agent_roles = tuple(agent_roles)
         self._strict = strict_contracts
+        # 1.3.10: a contract reads a schema's ``pattern`` as ECMA-262 does too, since a
+        # door's schema comes from a client. An in-process adapter (``ToolCallGate``) sets
+        # this False before its first check: its tool's schema is what pydantic generated
+        # from the tool's annotations, and the tool validates with pydantic's reading.
+        self._ecma_patterns = True
         self._keep_audit_path = keep_audit_path
         self._defer_to_host = defer_to_host
         self._state_dir = state_dir
@@ -905,7 +910,9 @@ class DecisionEngine:
         schema: Mapping[str, Any] | None,
         tags: Mapping[str, Any] | None = None,
     ) -> tuple[ToolContract, Any]:
-        contract = ToolContract.from_json_schema(name, schema, strict=self._strict)
+        contract = ToolContract._built(
+            name, schema, strict=self._strict, ecma_patterns=self._ecma_patterns
+        )
         tags = dict(tags or {})
         key = (name, contract.digest, tags_key(tags))
         config = self.config

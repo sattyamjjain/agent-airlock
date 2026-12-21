@@ -16,9 +16,11 @@ import json
 import random
 import shutil
 import subprocess
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
 import pytest
+from pydantic import StringConstraints
 
 from agent_airlock import SecurityPolicy
 from agent_airlock.doors import ContractError, DecisionEngine, ToolContract
@@ -495,3 +497,93 @@ class TestAgainstNode:
                 compared += 1
                 assert reading.admits(value) is matches, (pattern, value, matches)
         assert held > 150 and compared > 10_000
+
+
+#: (pattern, value) a Python tool's own pydantic validation accepts. The ECMA-262 reading
+#: refuses each value or the whole schema (round 2 of the 1.3.10 review).
+IN_PROCESS_ROWS: list[tuple[str, str]] = [
+    (r"^[\w\s]+$", "caf\u00e9 au lait"),
+    (r"^\w+$", "M\u00fcller"),
+    (r"^\d{4}$", "\u0661\u0662\u0663\u0664"),
+    (r"(?i)^(yes|no)$", "YES"),
+    (r"\A[a-z]+\z", "abc"),
+    (r"^\p{L}+$", "abc"),
+    (r"^(?P<user>[a-z]+)$", "abc"),
+]
+
+
+def _tool_schema(pattern: str) -> dict[str, Any]:
+    """The schema pydantic generates for a tool taking ``q: Annotated[str, Field(pattern)]``,
+    and a check that the tool's own validation reads ``pattern``."""
+    from pydantic import Field, create_model
+
+    model = create_model("search_args", q=(Annotated[str, Field(pattern=pattern)], ...))
+    return model.model_json_schema()
+
+
+class TestInProcessAdaptersReadAPatternAsPydanticDoes:
+    """The in-process framework adapters (``ToolCallGate``: LlamaIndex, Agno, Haystack, DSPy,
+    Strands, Semantic Kernel, Microsoft Agent Framework) check a Python tool against the
+    schema pydantic generated from its annotations, and the tool validates with pydantic's
+    reading. Their contracts read a pattern as pydantic does only, as in 1.3.9; the doors,
+    whose schemas come from a client, read it as ECMA-262 does too."""
+
+    @pytest.mark.parametrize(("pattern", "value"), IN_PROCESS_ROWS)
+    def test_the_gate_admits_what_the_tool_admits(
+        self, tmp_path: Path, pattern: str, value: str
+    ) -> None:
+        from pydantic import TypeAdapter
+
+        from agent_airlock import AirlockConfig
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        schema = _tool_schema(pattern)
+        TypeAdapter(Annotated[str, StringConstraints(pattern=pattern)]).validate_python(value)
+        gate = ToolCallGate(
+            SecurityPolicy(allowed_tools=["*"]),
+            host="test",
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.json"),
+        )
+        assert gate.check("search", schema, {"q": value}).decision == "allow"
+
+    @pytest.mark.parametrize(("pattern", "value"), IN_PROCESS_ROWS)
+    def test_through_the_llamaindex_adapter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str, value: str
+    ) -> None:
+        from agent_airlock import AirlockConfig
+        from agent_airlock.integrations import llamaindex
+
+        monkeypatch.setattr(llamaindex, "_sdk", lambda: (None,) * 5)
+        monkeypatch.setattr(llamaindex, "_check_version", lambda: None)
+        tools = llamaindex.AirlockLlamaIndexTools(
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.json"),
+        )
+        admitted, refusal = tools._decide("search", _tool_schema(pattern), {"q": value})
+        assert refusal is None and admitted == {"q": value}
+
+    @pytest.mark.parametrize(("pattern", "value"), IN_PROCESS_ROWS)
+    def test_through_the_agno_adapter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str, value: str
+    ) -> None:
+        from agent_airlock import AirlockConfig
+        from agent_airlock.integrations import agno
+
+        monkeypatch.setattr(agno, "_sdk", lambda: (None,) * 3)
+        monkeypatch.setattr(agno, "_check_version", lambda: None)
+        hook = agno.AirlockAgnoHook(
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.json"),
+        )
+        arguments = {"q": value}
+        hook._admit("search", _tool_schema(pattern), arguments, None, None)  # raises if refused
+        assert arguments == {"q": value}
+
+    @pytest.mark.parametrize(("pattern", "value"), IN_PROCESS_ROWS)
+    def test_a_door_still_refuses(self, engine: DecisionEngine, pattern: str, value: str) -> None:
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "search", "input_schema": _tool_schema(pattern)},
+            "arguments": {"q": value},
+        }
+        assert engine.check(request).decision == "deny"
