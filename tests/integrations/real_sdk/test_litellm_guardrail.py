@@ -121,7 +121,7 @@ class TestAirlockGuardrail:
         assert len(runs) == 0  # the key alone names an identity, not a run
         headers = {"Mcp-Session-Id": "S1", "Authorization": "Bearer sk-not-a-real-key"}
         await _call("lookup", {"city": "Pune"}, headers=headers)
-        assert list(runs._order) == [("litellm", "litellm-key:hashed-key:S1")]
+        assert list(runs._order) == [("litellm-key:hashed-key", "S1")]
 
     async def test_a_tool_name_over_256_characters_is_refused(
         self, guardrail: AirlockGuardrail

@@ -191,7 +191,7 @@ class TestARefusalOfTheGatewaysOwn:
             guardrail, "transfer", schema, arguments, "k" * 40, one
         )
         assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40, one)
-        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}:S1").halted
+        assert engine._runs.run(f"litellm-key:{'k' * 32}", "S1").halted
         other = {"mcp-session-id": "S2"}
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40, other) == "allow"
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40) == "allow"
@@ -224,7 +224,7 @@ class TestARefusalOfTheGatewaysOwn:
         session = {"x-litellm-session-id": "S1"}
         refused = _through_litellm(guardrail, "send", schema, arguments, "k" * 40, session)
         assert "AIRLOCK_BLOCK" in refused
-        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}:S1").halted is halted
+        assert engine._runs.run(f"litellm-key:{'k' * 32}", "S1").halted is halted
 
     def test_the_hook_doors_failed_check_halts_the_session(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

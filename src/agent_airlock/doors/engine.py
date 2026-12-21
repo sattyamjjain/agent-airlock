@@ -422,6 +422,12 @@ _READING_REFUSALS: dict[str, tuple[str, str]] = {
 }
 
 
+def _keyed(call: AirlockContext[Any]) -> str | None:
+    """The principal a door's run store, guard key and effect scope keep ``call`` under: its
+    tenant (``check(tenant=)``) when set, else its identity."""
+    return call._door_tenant if call._door_tenant is not None else call.agent_id
+
+
 def _readable_session(session_id: str | None) -> str | None:
     """``session_id`` when the request schema admits it (``CheckContext``: at most 256
     characters), else None: a session no request could name makes no run or held entry."""
@@ -928,6 +934,7 @@ class DecisionEngine:
         ambient: AirlockContext[Any] | None = None,
         tags: Mapping[str, Any] | None = None,
         session_names_identity: bool = False,
+        tenant: str | None = None,
     ) -> Verdict:
         """Decide one call.
 
@@ -953,6 +960,11 @@ class DecisionEngine:
                 every door call: nothing it does halts or carries to another call. The
                 session still keys the session-scoped guards (``runs.guard_key``) and the
                 effect guard's records.
+            tenant: The credential the call's run, its bounds, the session-scoped guards'
+                key and the effect records are kept under, when it is not the identity
+                the policy sees (a LiteLLM virtual key: each key's sessions and records
+                are its own, while the policy still sees ``airlock_agent_id``). Defaults to
+                the principal.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.
@@ -973,6 +985,7 @@ class DecisionEngine:
             self.audit_refusal(request.tool.name, refused, principal=principal)
             return refused
         recorded = call.agent_id
+        call._door_tenant = tenant
         answer = self._ask(call)
         self._refresh_config(answer)
         unapplied = self._unapplied_refusal(answer, request_id, input_digest)
@@ -1091,6 +1104,7 @@ class DecisionEngine:
         principal: str | None = None,
         session_id: str | None = None,
         run: AirlockContext[Any] | None = None,
+        tenant: str | None = None,
     ) -> None:
         """Halt the run ``principal`` (else the engine's agent) and ``session_id`` name when
         the policy's ``RunGuard`` says a refusal of ``tool`` with ``block_reason`` halts it:
@@ -1119,7 +1133,7 @@ class DecisionEngine:
                 run._run_state.halt(halt)
             elif session_id is not None:
                 try:
-                    self._runs.run(call.agent_id, session_id)._run_state.halt(halt)
+                    self._runs.run(tenant or call.agent_id, session_id)._run_state.halt(halt)
                 except RunsFull:  # as in _refused_outside: the session is refused anyway
                     logger.warning("door_halt_not_held", tool=tool)
                     return
@@ -1133,6 +1147,7 @@ class DecisionEngine:
         *,
         principal: str | None = None,
         session_id: str | None = None,
+        tenant: str | None = None,
     ) -> None:
         """A door refused a call ``check()`` had just allowed (its own reading of the
         arguments): give back the effect guard's record of it, since it never ran, so a
@@ -1143,7 +1158,7 @@ class DecisionEngine:
             return
         try:
             ticket = self._runs.withdraw_effect(
-                principal or self.agent_id, _readable_session(session_id), tool_call_id
+                tenant or principal or self.agent_id, _readable_session(session_id), tool_call_id
             )
         except Exception as exc:  # noqa: BLE001 - the refusal stands without it
             logger.error("door_withdraw_failed", error_type=type(exc).__name__)
@@ -1271,13 +1286,13 @@ class DecisionEngine:
             # An identity, or none (a gateway call naming no key or user): a run of its own,
             # as 1.3.9 decided every gateway call, never the runless path.
             if self._runs.guard_keys:
-                call._door_session_key = guard_key(call.agent_id, session)
+                call._door_session_key = guard_key(_keyed(call), session)
         elif session is None:
             call._not_a_run = True  # as a call with no context around it
             if self._runs.guard_keys:
-                call._door_session_key = guard_key(call.agent_id, None)
+                call._door_session_key = guard_key(_keyed(call), None)
         else:
-            join_run(call, self._runs.run(call.agent_id, session))
+            join_run(call, self._runs.run(_keyed(call), session))
         if ambient is not None:
             held = call._ceiling
             call._ceiling = (*held, *(p for p in ambient._ceiling if all(p is not q for q in held)))
@@ -1305,8 +1320,8 @@ class DecisionEngine:
             # kept under its principal, and a replay is refused, named a replay only when
             # this engine admitted that call in this session.
             if self._runs.guard_keys:
-                call._effect_scope = effect_scope(call.agent_id)
-            admitted = self._runs.admitted(call.agent_id, session, call_id)
+                call._effect_scope = effect_scope(_keyed(call))
+            admitted = self._runs.admitted(_keyed(call), session, call_id)
             call._replay_refusal = _replay_refusal(request.tool.name, admitted=admitted)
         tokens = (
             _CAPTURED.set(captured),
@@ -1335,7 +1350,7 @@ class DecisionEngine:
             _give_back(effect)
             raise
         if verdict.decision == "allow" and effect is not None and call_id is not None:
-            self._runs.keep_effect(call.agent_id, session, call_id, _Admitted(effect))
+            self._runs.keep_effect(_keyed(call), session, call_id, _Admitted(effect))
         elif verdict.decision == "deny" or self._rechecks_asked:
             # Refused after the gates, or asked of a caller that checks the call again
             # before it runs it: the call has not run, so a retry under its tool_call_id is

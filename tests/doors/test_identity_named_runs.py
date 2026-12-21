@@ -17,6 +17,8 @@ from typing import Any
 import pytest
 
 from agent_airlock import SecurityPolicy
+from agent_airlock.audit_summary import iter_audit_records
+from agent_airlock.config import AirlockConfig
 from agent_airlock.doors import runs
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.runs import RunStore
@@ -170,23 +172,79 @@ class TestLiteLLMsSession:
         guardrail = _litellm(engine, monkeypatch)
         assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "") == "allow"
 
+    def test_one_keys_halts_never_refuse_anothers_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard()),
+            agent_id="litellm",
+            state_dir=tmp_path / "s",
+            _runs=RunStore(max_held_per_principal=2),
+        )
+        guardrail = _litellm(engine, monkeypatch)
+        attacker, victim = "a" * 40, "v" * 40
+        for session in ("a-1", "a-2"):  # one unreadable call halts each session
+            sent = {"mcp-session-id": session}
+            assert "AIRLOCK_BLOCK" in _through_litellm(
+                guardrail, "read", READ, ["x"], attacker, sent
+            )
+        third = _through_litellm(
+            guardrail, "read", READ, {"x": "v"}, attacker, {"mcp-session-id": "a-3"}
+        )
+        assert "no new session" in third  # the attacker's own halts fill its bound
+        victims = {"mcp-session-id": "v-1"}
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, victim, victims) == "allow"
+        assert {key[0] for key in engine._runs._order} == {
+            f"litellm-key:{attacker[:32]}",
+            f"litellm-key:{victim[:32]}",
+        }
+
+    def test_each_keys_effect_records_are_its_own(self, tmp_path: Path) -> None:
+        from agent_airlock.effect_guard import EffectGuard
+
+        audit = tmp_path / "audit.jsonl"
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard()),
+            agent_id="litellm",
+            state_dir=tmp_path / "s",
+            config=AirlockConfig(audit_log_path=audit),
+        )
+
+        def send(tenant: str, session: str) -> str:
+            verdict = engine.check(
+                {
+                    "schema": "airlock.check/v1",
+                    "tool": {"name": "send", "input_schema": READ},
+                    "arguments": {"x": "v"},
+                    "context": {"session_id": session, "tool_call_id": "tu-1"},
+                },
+                tenant=tenant,
+            )
+            return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+        assert send("litellm-key:a", "s") == "allow"
+        assert send("litellm-key:b", "s") == "allow"  # another key's id is its own
+        assert send("litellm-key:a", "t") == "door_replay_not_admitted"
+        records = [r for r in iter_audit_records(audit) if r.get("tool_name") == "send"]
+        assert records and {r["agent_id"] for r in records} == {"litellm"}  # the identity
+
     def test_litellms_own_session_header_comes_first(self) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
 
         headers = {"mcp-session-id": "mcp", "x-litellm-session-id": "own"}
         data = {"user_api_key_hash": KEY, "metadata": {"headers": headers}}
-        assert _key_session(data) == (f"litellm-key:{KEY[:32]}:own", True)
-        assert _key_session({"user_api_key_hash": KEY}) == (f"litellm-key:{KEY[:32]}", False)
-        assert _key_session({"metadata": {"headers": headers}}) == (None, False)
+        assert _key_session(data) == (f"litellm-key:{KEY[:32]}", "own")
+        assert _key_session({"user_api_key_hash": KEY}) == (f"litellm-key:{KEY[:32]}", None)
+        assert _key_session({"metadata": {"headers": headers}}) == (None, "own")
         blank = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": " "}}}
-        assert _key_session(blank) == (f"litellm-key:{KEY[:32]}", False)
+        assert _key_session(blank) == (f"litellm-key:{KEY[:32]}", None)
 
     def test_a_long_session_is_named_by_its_digest(self) -> None:
         from agent_airlock.integrations.litellm_guardrail import _key_session
 
         def named(value: str) -> str | None:
             data = {"user_api_key_hash": KEY, "metadata": {"headers": {"mcp-session-id": value}}}
-            return _key_session(data)[0]
+            return _key_session(data)[1]
 
         long_one, long_two = "a" * 300, "a" * 299 + "b"
         assert named(long_one) != named(long_two)

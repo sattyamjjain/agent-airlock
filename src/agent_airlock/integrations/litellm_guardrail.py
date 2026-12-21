@@ -25,13 +25,15 @@ argument from is refused. An escalation is refused: no person can be asked. Anyt
 goes wrong inside the check refuses the call.
 
 The identity is ``airlock_agent_id`` (default ``litellm``); the LiteLLM key's user and team
-ids, which LiteLLM authenticated, go into the call's metadata. A call whose request names a
-session (the ``x-litellm-session-id`` header, else MCP's ``mcp-session-id``, read from the
-request's headers LiteLLM passes on) belongs to that session's run under its key: the run
-carries from call to call and a refusal halts it as other doors halt theirs. A call naming
-no session is decided in a run of its own, under its key's hash (``session_id``), so
-per-run limits count per key; its refusals are recorded, and halt nothing, as a key is
-shared by every run made with it. Without LiteLLM installed the module imports, and the
+ids, which LiteLLM authenticated, go into the call's metadata. Each virtual key is a
+tenant of its own (``check(tenant=)``, ``litellm-key:<hash>``): its runs, their bounds,
+the per-run limits and the effect records are its own, so no key's traffic refuses or
+replays another's, while the policy still sees ``airlock_agent_id``. A call whose request
+names a session (the ``x-litellm-session-id`` header, else MCP's ``mcp-session-id``, read
+from the request's headers LiteLLM passes on) belongs to that session's run under its key:
+the run carries from call to call and a refusal halts it as other doors halt theirs. A call
+naming no session, or made with no key, is decided in a run of its own, so per-run limits
+count per key; its refusals are recorded, and halt nothing. Without LiteLLM installed the module imports, and the
 class refuses to be built (``pip install 'litellm[proxy]'``).
 
 Checked against LiteLLM 1.112.2 (``litellm/proxy/utils.py`` ``_convert_mcp_to_llm_format``,
@@ -110,16 +112,13 @@ def _client_session(data: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _key_session(data: Mapping[str, Any]) -> tuple[str | None, bool]:
-    """The session a call is decided under, and whether it names a run: the request's own
-    session under its virtual key (a run), else the key's hash alone (an identity, which
-    every run made with the key shares), else none (no key)."""
+def _key_session(data: Mapping[str, Any]) -> tuple[str | None, str | None]:
+    """The tenant a call is kept under (its virtual key's hash, ``litellm-key:<32>``) and the
+    session its request names, either None: each key's runs, bounds, guard keys and effect
+    records are its own, and a call naming no session is decided in a run of its own."""
     key_hash = data.get("user_api_key_hash")
-    if not isinstance(key_hash, str) or not key_hash:
-        return None, False
-    key = f"litellm-key:{key_hash[:32]}"
-    session = _client_session(data)
-    return (key, False) if session is None else (f"{key}:{session}", True)
+    key = f"litellm-key:{key_hash[:32]}" if isinstance(key_hash, str) and key_hash else None
+    return key, _client_session(data)
 
 
 def _hooks(event_hook: Any) -> set[str]:
@@ -239,8 +238,8 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         return {**data, "modified_arguments": dict(updated)}
 
     def _audit(self, tool: Any, text: str, rule_id: str, data: Mapping[str, Any]) -> None:
-        """Audit a refusal the guardrail made itself, and halt the key's run when the
-        policy's ``RunGuard`` says so, as the engine does for its own."""
+        """Audit a refusal the guardrail made itself, and halt the session's run under its
+        key when the policy's ``RunGuard`` says so, as the engine does for its own."""
         from ..doors.schema import Verdict
 
         name = tool if isinstance(tool, str) and tool else "<tool>"
@@ -255,13 +254,13 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             input_digest="-",
         )
         self.airlock_engine.audit_refusal(name, refused)
-        session, names_run = _key_session(data)
-        if not names_run:
-            return  # a key's own run is decided call by call: nothing to halt
+        tenant, session = _key_session(data)
+        if session is None:
+            return  # a call naming no session is decided in a run of its own: nothing to halt
         # A call every argument of which the checks would strip is decided, not undecided:
         # halted as arguments the schema refuses, so only irreversible_tools halts on it.
         halts_as = "validation_error" if rule_id == _ALL_STRIPPED else refused.block_reason
-        self.airlock_engine.halt_on_refusal(name, halts_as, session_id=session)
+        self.airlock_engine.halt_on_refusal(name, halts_as, session_id=session, tenant=tenant)
 
     def _verdict(self, data: Mapping[str, Any]) -> Any:
         name = data.get("mcp_tool_name")
@@ -280,7 +279,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             "mcp_server": data.get("mcp_server_name"),
         }
         context: dict[str, Any] = {"metadata": {k: v for k, v in metadata.items() if v}}
-        session, names_run = _key_session(data)
+        tenant, session = _key_session(data)
         if session is not None:
             context["session_id"] = session
         return self.airlock_engine.check(
@@ -291,5 +290,6 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 "arguments": dict(arguments),
                 "context": context,
             },
-            session_names_identity=not names_run,
+            session_names_identity=session is None,
+            tenant=tenant,
         )

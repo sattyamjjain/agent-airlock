@@ -144,6 +144,9 @@ class AirlockContext(Generic[T]):
     # The key a door run's session-scoped guards keep its trace under
     # (doors.runs.guard_key): set on a door run, shared like _ceiling.
     _door_session_key: str | None = field(default=None, repr=False)
+    # The credential a door's run store, guard key and effect scope key this call under,
+    # when it is not the call's identity (a LiteLLM virtual key; DecisionEngine.check(tenant=)).
+    _door_tenant: str | None = field(default=None, repr=False)
     # Set by a door (doors.engine) on the context it sets around one call, and read there
     # by step 6.5 (core._admit_effect): the scope the effect guard keeps the call's record
     # under (its principal and session, doors.runs.effect_scope), and the refusal a replay
