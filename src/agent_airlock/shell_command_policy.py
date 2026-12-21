@@ -134,6 +134,7 @@ the check cannot follow (``python -c ...``) included: only enforcing mode stops 
 from __future__ import annotations
 
 import bisect
+import copy
 import fnmatch
 import functools
 import ipaddress
@@ -16237,8 +16238,10 @@ class ShellCommandPolicy:
                 # `*/.env`. A value the shell supplies whole (`cat $F`) is not known here.
                 variants = _with_values(candidate, walk.values, walk.arrays)
                 if variants is None:
+                    # (1.3.10) a value the shell computes is held, and the word as written
+                    # is still read: `${X%x}/.env` meets `*/.env`
                     held = True
-                    continue
+                    variants = [candidate]
                 candidates += [(variant, split or variant != candidate) for variant in variants]
         for candidate, unsure in dict.fromkeys(candidates):
             # A value put in, or a word split out of shell text, is globbed when unquoted:
@@ -17042,6 +17045,16 @@ class _InterpreterPlace(NamedTuple):
 #: (1.3.10) an entry of :attr:`_Walk._interpreters`
 _Interpreted = tuple[_Interpreter, list[str], tuple[int, ...] | None, bool, int, _InterpreterPlace]
 
+#: (1.3.10) What :class:`_Walk` records of the line's shell variables, and the caches worked
+#: out from it: put back after the commands a Python module runs are walked, as a module
+#: sets no shell variable (:meth:`_Walk._walk_commands`).
+_VARIABLE_STATE = (
+    *("values", "arrays", "assigned", "assignments", "reset", "reset_all", "sure"),
+    *("read_sure", "plain_places", "assign_places", "reset_places", "reset_all_places"),
+    *("value_places", "functions", "make_risky", "body_line", "_places_sorted"),
+    "_name_lengths",
+)
+
 
 @dataclass
 class _Walk:
@@ -17545,9 +17558,12 @@ class _Walk:
         self, place: _InterpreterPlace, at: tuple[int, ...] | None, commands: list[Inner]
     ) -> None:
         """(1.3.10) Walk ``commands`` as :meth:`command` walks what an interpreter at
-        ``place`` runs."""
+        ``place`` runs. A Python module sets no shell variable, so what the walk records of
+        the line's variables (:data:`_VARIABLE_STATE`) is put back as it was: ``python3
+        $NOPE -m mapfile X && cat $X/.env`` still reads ``$X/.env`` as written."""
         named, starts = self.find_named, self.find_starts
         self.find_named, self.find_starts = place.find_named, place.find_starts
+        state = {name: copy.deepcopy(getattr(self, name)) for name in _VARIABLE_STATE}
         try:
             for item in commands:
                 if isinstance(item, str) and place.marker and place.marker in item:
@@ -17570,6 +17586,9 @@ class _Walk:
                     )
         finally:
             self.find_named, self.find_starts = named, starts
+            for name, kept in state.items():
+                setattr(self, name, kept)
+            self._may_set = None
 
     def _interpreter_values_again(self, entries: list[_Interpreted]) -> None:
         """Read each interpreter's ``$`` words again once the whole line is walked (1.3.3),
