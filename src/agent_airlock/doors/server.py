@@ -421,17 +421,20 @@ class DoorServer:
         return 200, json.loads(verdict.to_json())
 
     def contract(self) -> dict[str, Any]:
-        """The answer to ``GET /v1/contract``.
+        """The answer to ``GET /v1/contract``. ``not_applied`` names the settings the policy
+        sets that this door starts under but does not apply (``capability_policy``), so a
+        self-test or an operator can see them.
 
         Raises:
-            DoorPolicyError: Every call is refused (the policy sets what no door applies); the
-                route answers 503 with the reason, so a self-test fails.
+            DoorPolicyError: Every call is refused (the policy sets what every door refuses);
+                the route answers 503 with the reason, so a self-test fails.
         """
         from .. import __version__
 
         return {
             "version": __version__,
             "policy_digest": self.engine.policy_digest(),
+            "not_applied": list(self.engine.not_applied()),
             "schemas": {name: json.loads(text) for name, text in schema_texts().items()},
             "hosts": sorted(self.hooks),
         }

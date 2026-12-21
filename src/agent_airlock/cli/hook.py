@@ -8,11 +8,13 @@ Augment, Devin, and through Airlock's plugins Amp, OpenCode and Kilo Code (0.18.
 ``airlock-hook`` script does); otherwise it decides in this process under ``--policy`` or
 ``$AIRLOCK_POLICY_FILE``. One process per call cannot keep counts across calls, so a
 policy with rate limits, sequence or run guards, budgets or the effect guard is refused
-in-process unless ``--stateless-ok``, and one that sets what no door applies
-(``data_flow_policy``, ``capability_policy``) is refused whatever the flags say, here and
-under ``airlock serve``.
+in-process unless ``--stateless-ok``, and one that sets what every door refuses
+(``data_flow_policy``) is refused whatever the flags say, here and under ``airlock serve``.
+One that sets ``capability_policy``, which no door applies either, is decided as usual, and
+``hook.log`` says once per process that it is not applied.
 Any failure is the host's refusal, never an allow,
-and logs go to ``<state dir>/hook.log``, never to the streams the host reads. Either way
+and logs go to ``<state dir>/hook.log``, never to the streams the host reads; a refusal
+before the call is decided is logged there with its reason. Either way
 ``--timeout`` bounds the whole decision, the exchange with ``airlock serve`` included
 (0.18.0), so a slow or trickling answer is refused before the host's own hook timeout.
 
@@ -39,7 +41,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
+from .._log import structlog
+
 __all__ = ["main"]
+
+logger = structlog.get_logger("agent-airlock.cli.hook")
 
 _T = TypeVar("_T")
 
@@ -163,7 +169,9 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
     state = default_state_dir()
     logs_to_file(state / "hook.log")
 
-    def refuse(why: str) -> tuple[int, str, str]:
+    def refuse(why: str, **detail: str) -> tuple[int, str, str]:
+        # The host shows the model only the refusal: the operator reads why in hook.log.
+        logger.warning("hook_refused", host=args.host, why=why, policy=args.policy, **detail)
         answer = adapter.deny(f"AIRLOCK_BLOCK: {why}, so the call is refused.")
         return answer.exit_code, answer.stdout, answer.stderr
 
@@ -171,8 +179,8 @@ def _in_process(args: argparse.Namespace, raw: bytes) -> tuple[int, str, str]:
         return refuse("Airlock has no policy (set AIRLOCK_POLICY_FILE or AIRLOCK_SERVE_URL)")
     try:
         loaded = load_policy_file(args.policy)
-    except PolicyFileError:
-        return refuse("Airlock's policy file did not load")
+    except PolicyFileError as exc:
+        return refuse("Airlock's policy file did not load", error=str(exc))
     unapplied = _unapplied(loaded.policy, loaded.config)
     if unapplied:  # first: no advice to run airlock serve, which refuses it too
         return refuse(f"Airlock's policy sets {', '.join(unapplied)}, which no door applies")

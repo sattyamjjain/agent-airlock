@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from ..doors.engine import DecisionEngine, _unapplied
+    from ..doors.engine import DecisionEngine, _say_not_applied, _unapplied, _warned
     from ..doors.wire import logs_to_stderr
     from ..mcp.permission_prompt import permission_prompt_server
     from ..policy import AgentIdentity
@@ -79,6 +79,14 @@ def main(argv: list[str] | None = None) -> int:
         # reason: by name alone, the [airlock] table would not be read at all.
         if not args.no_screen_input or unapplied:
             engine = DecisionEngine(policy, agent_id=args.agent_id, refuse_at_start=False)
+        else:
+            # By name, the server says what the policy sets that it does not apply; what
+            # only the [airlock] table sets is said here (it is not read at all).
+            only_in_config = tuple(
+                name for name in _warned(None, policy.config) if name not in _warned(policy.policy)
+            )
+            if only_in_config:
+                _say_not_applied(only_in_config)
         server = permission_prompt_server(policy.policy, name=args.name, agent=agent, engine=engine)
     except ImportError as exc:
         print(f"airlock permission-prompt: {exc}", file=sys.stderr)

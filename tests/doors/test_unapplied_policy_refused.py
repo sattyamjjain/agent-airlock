@@ -1,4 +1,4 @@
-"""A door refuses a policy that sets what no door can apply.
+"""What no door applies: refused (``data_flow_policy``) or warned (``capability_policy``).
 
 ``data_flow_policy`` (``@Airlock`` step 2.4) reads the ``@source`` / ``@sink`` tags on the
 tool's own Python function, and ``capability_policy`` (step 4, on the policy or in the
@@ -6,11 +6,16 @@ tool's own Python function, and ``capability_policy`` (step 4, on the policy or 
 built from the tool's JSON Schema, which carries none of them, so under a door both gates
 never ran and a policy that set them was accepted without a word.
 
-Every door now refuses such a policy. A door whose host runs on without it when it fails to
-start (the ContextForge plug-in, Claude Code's permission-prompt server) starts and refuses
-every call with the reason; every other door refuses to start. A reload that adds one
-refuses every call, with the reason and an audit record, until the file drops it, and the
-contract a self-test reads is refused meanwhile.
+Every door refuses a policy that sets ``data_flow_policy``. A door whose host runs on
+without it when it fails to start (the ContextForge plug-in, Claude Code's permission-prompt
+server) starts and refuses every call with the reason; every other door refuses to start. A
+reload that adds it refuses every call, with the reason and an audit record, until the file
+drops it, and the contract a self-test reads is refused meanwhile.
+
+``capability_policy`` is set by Airlock's own postures (``STRICT_POLICY``,
+``READ_ONLY_POLICY``, ``CAMOUFLAGE_RESISTANT_POLICY``), so a door starts under it and says
+once, where its operator reads it, that it is not applied there; the contract names it, and
+no call is refused because of it.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from agent_airlock import AirlockConfig, DataFlowPolicy, SecurityPolicy
 from agent_airlock.audit_summary import iter_audit_records
 from agent_airlock.capabilities import Capability, CapabilityPolicy
 from agent_airlock.doors import DecisionEngine, DoorPolicyError
+from agent_airlock.doors import engine as engine_module
 from agent_airlock.doors.server import DoorServer, ServeOptions
 from agent_airlock.doors.wire import stateful_features
 from agent_airlock.policy_file import PolicyFile
@@ -45,11 +51,12 @@ WITH_AIRLOCK_CAPABILITIES = PLAIN + '\n[airlock.capabilities]\ndenied = ["PROCES
 SCHEMA = {"type": "object", "properties": {"to": {"type": "string"}}, "required": ["to"]}
 TOKEN = "t" * 40
 
-VARIANTS = [
-    pytest.param("data_flow_policy", WITH_DATA_FLOW, id="data_flow_policy"),
-    pytest.param("capability_policy", WITH_CAPABILITY, id="capability_policy"),
-    pytest.param("capability_policy", WITH_AIRLOCK_CAPABILITIES, id="airlock-capabilities"),
+VARIANTS = [pytest.param("data_flow_policy", WITH_DATA_FLOW, id="data_flow_policy")]
+WARNED = [
+    pytest.param(WITH_CAPABILITY, id="capability_policy"),
+    pytest.param(WITH_AIRLOCK_CAPABILITIES, id="airlock-capabilities"),
 ]
+NOT_APPLIED_EVENT = "door_setting_not_applied"
 STATELESS = pytest.mark.parametrize(
     "extra", [[], ["--stateless-ok"]], ids=["plain", "stateless-ok"]
 )
@@ -77,6 +84,32 @@ def _names_the_setting(text: str, name: str = "data_flow_policy") -> None:
 
 def _audit(tmp_path: Path) -> list[dict[str, Any]]:
     return list(iter_audit_records(tmp_path / "state" / "audit.jsonl"))
+
+
+def _warnings(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """What the engine module logs at warning level, in place of its logger."""
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    class _Recorder:
+        def __getattr__(self, level: str) -> Any:
+            if level == "warning":
+                return lambda event, **fields: events.append((event, fields))
+            return lambda *args, **kwargs: None
+
+    monkeypatch.setattr(engine_module, "logger", _Recorder())
+    return events
+
+
+def _said_not_applied(events: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    said = [fields for event, fields in events if event == NOT_APPLIED_EVENT]
+    for fields in said:
+        assert fields["settings"] == "capability_policy"
+        assert "@requires" in fields["why"]
+    return said
+
+
+def _lines_saying_not_applied(text: str) -> list[str]:
+    return [line for line in text.splitlines() if NOT_APPLIED_EVENT in line]
 
 
 @pytest.fixture(autouse=True)
@@ -119,33 +152,14 @@ def _ask(server: Any, tool: str = "Bash") -> dict[str, Any]:
 
 
 class TestTheEngine:
-    @pytest.mark.parametrize(
-        ("name", "policy", "config"),
-        [
-            ("data_flow_policy", SecurityPolicy(data_flow_policy=DataFlowPolicy()), None),
-            (
-                "capability_policy",
-                SecurityPolicy(capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)),
-                None,
-            ),
-            (
-                "capability_policy",
-                SecurityPolicy(),
-                AirlockConfig(capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)),
-            ),
-        ],
-        ids=["data_flow_policy", "capability_policy", "config-capability_policy"],
-    )
-    def test_a_policy_that_sets_one_is_refused_at_construction(
-        self, tmp_path: Path, name: str, policy: SecurityPolicy, config: AirlockConfig | None
-    ) -> None:
-        policy = SecurityPolicy(**{**policy._public_kwargs(), "allowed_tools": ["*"]})
+    def test_a_policy_that_sets_it_is_refused_at_construction(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
         with pytest.raises(DoorPolicyError) as raised:
-            DecisionEngine(policy, config=config, state_dir=tmp_path)
-        _names_the_setting(str(raised.value), name)
-        assert raised.value.settings == (name,)
+            DecisionEngine(policy, state_dir=tmp_path)
+        _names_the_setting(str(raised.value))
+        assert raised.value.settings == ("data_flow_policy",)
 
-    def test_both_are_named_together(self, tmp_path: Path) -> None:
+    def test_only_the_refused_setting_is_named_when_both_are_set(self, tmp_path: Path) -> None:
         policy = SecurityPolicy(
             allowed_tools=["*"],
             data_flow_policy=DataFlowPolicy(),
@@ -153,7 +167,7 @@ class TestTheEngine:
         )
         with pytest.raises(DoorPolicyError) as raised:
             DecisionEngine(policy, state_dir=tmp_path)
-        assert raised.value.settings == ("data_flow_policy", "capability_policy")
+        assert raised.value.settings == ("data_flow_policy",)
 
     def test_the_error_is_not_a_value_error(self) -> None:
         """LiteLLM starts the proxy without a guardrail whose constructor raises
@@ -243,7 +257,8 @@ class TestTheEngine:
         assert (refused.decision, refused.rule_id) == ("deny", "door_policy_unapplied")
 
     def test_neither_is_a_setting_that_counts_across_calls(self) -> None:
-        """A one-shot door must not advise ``airlock serve`` for them: serve refuses both."""
+        """A one-shot door must not advise ``airlock serve`` for them: serve applies
+        neither."""
         policy = SecurityPolicy(
             allowed_tools=["*"],
             data_flow_policy=DataFlowPolicy(),
@@ -614,7 +629,14 @@ class TestTheCommands:
         _names_the_setting(capsys.readouterr().err, name)
 
     @pytest.mark.parametrize("output", ["text", "json", "sarif"])
-    @pytest.mark.parametrize(("name", "text"), VARIANTS)
+    @pytest.mark.parametrize(
+        ("name", "text"),
+        [
+            *VARIANTS,
+            pytest.param("capability_policy", WITH_CAPABILITY, id="capability_policy"),
+            pytest.param("capability_policy", WITH_AIRLOCK_CAPABILITIES, id="airlock-caps"),
+        ],
+    )
     def test_red_team_runs_and_says_what_it_did_not_exercise(
         self,
         tmp_path: Path,
@@ -631,17 +653,22 @@ class TestTheCommands:
         code = red_team.main([str(tools), "--policy", str(policy), "--output", output])
         out, err = capsys.readouterr()
         assert code in (0, 1)
-        shown = err if output == "sarif" else out
-        notes = [line for line in shown.splitlines() if "single-call" in line]
+        if output == "sarif":
+            log = json.loads(out)
+            assert log["version"] == "2.1.0"
+            (invocation,) = log["runs"][0]["invocations"]
+            shown = [n["message"]["text"] for n in invocation["toolConfigurationNotifications"]]
+            assert "single-call" not in err
+        else:
+            shown = out.splitlines()
+        notes = [line for line in shown if "single-call" in line]
         assert len(notes) == 1 and name in notes[0]
         if output == "json":
             assert any(name in warning for warning in json.loads(out)["warnings"])
-        if output == "sarif":
-            assert json.loads(out)["version"] == "2.1.0"
 
 
 @pytest.mark.parametrize("in_config", [False, True], ids=["policy", "config"])
-def test_the_python_red_team_runs_without_them(tmp_path: Path, in_config: bool) -> None:
+def test_the_python_red_team_runs_and_names_both(tmp_path: Path, in_config: bool) -> None:
     from agent_airlock.red_team import red_team
 
     caps = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
@@ -654,6 +681,547 @@ def test_the_python_red_team_runs_without_them(tmp_path: Path, in_config: bool) 
     report = red_team([{"name": "send_email", "inputSchema": SCHEMA}], policy=policy, config=config)
     assert report.tools and report.tools[0].baseline_allowed
     (note,) = [w for w in report.warnings if "single-call" in w]
-    assert "data_flow_policy, capability_policy" in note
+    assert "data_flow_policy (left out" in note
+    assert "capability_policy (not applied" in note
     with pytest.raises(DoorPolicyError):  # the door engine itself still refuses the policy
         DecisionEngine(policy, state_dir=tmp_path)
+
+
+def test_the_python_red_team_names_a_warned_setting_alone(tmp_path: Path) -> None:
+    from agent_airlock.red_team import red_team
+
+    policy = SecurityPolicy(
+        allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+    )
+    report = red_team([{"name": "send_email", "inputSchema": SCHEMA}], policy=policy)
+    (note,) = [w for w in report.warnings if "single-call" in w]
+    assert "capability_policy (not applied" in note and "data_flow_policy" not in note
+
+
+class TestWhatADoorWarnsAbout:
+    """``capability_policy`` is not applied in a door; a door starts under it and says so
+    once, where its operator reads it."""
+
+    @pytest.mark.parametrize("where", ["policy", "config"])
+    def test_an_engine_starts_under_it_and_says_so_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+    ) -> None:
+        events = _warnings(monkeypatch)
+        caps = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=caps if where == "policy" else None
+        )
+        config = AirlockConfig(capability_policy=caps) if where == "config" else None
+        engine = DecisionEngine(policy, config=config, state_dir=tmp_path)
+        assert len(_said_not_applied(events)) == 1
+        assert engine.check(_request()).decision == "allow"
+        assert engine.check(_request()).decision == "allow"
+        assert len(_said_not_applied(events)) == 1
+        assert engine.not_applied() == ("capability_policy",)
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_a_policy_file_that_sets_it_starts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+    ) -> None:
+        events = _warnings(monkeypatch)
+        engine = DecisionEngine(PolicyFile(_policy_file(tmp_path, text)), state_dir=tmp_path)
+        assert len(_said_not_applied(events)) == 1
+        assert engine.check(_request()).decision == "allow"
+        assert isinstance(engine.policy_digest(), str)
+
+    @pytest.mark.parametrize(
+        "posture", ["STRICT_POLICY", "READ_ONLY_POLICY", "CAMOUFLAGE_RESISTANT_POLICY"]
+    )
+    def test_airlocks_own_postures_start_in_a_door_and_an_adapter(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posture: str
+    ) -> None:
+        import agent_airlock.policy as policy_module
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        policy = getattr(policy_module, posture)
+        assert policy.capability_policy is not None
+        events = _warnings(monkeypatch)
+        DecisionEngine(policy, state_dir=tmp_path)
+        ToolCallGate(policy, host="strands", config=AirlockConfig(audit_log_path=None))
+        assert len(_said_not_applied(events)) == 2  # once for each
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_a_reload_that_adds_it_says_so_once_and_refuses_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+    ) -> None:
+        path = _policy_file(tmp_path, PLAIN)
+        engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "state")
+        sibling = engine.without_deferral()
+        events = _warnings(monkeypatch)
+        assert engine.check(_request()).decision == "allow"
+        assert _said_not_applied(events) == []
+        path.write_text(text, encoding="utf-8")
+        for door in (engine, sibling, engine, sibling):
+            assert door.check(_request()).decision == "allow"
+        assert len(_said_not_applied(events)) == 1
+        assert engine.not_applied() == ("capability_policy",)
+        assert [r["blocked"] for r in _audit(tmp_path)] == [False] * 5
+
+    def test_the_standards_sibling_does_not_say_it_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events = _warnings(monkeypatch)
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+        )
+        engine = DecisionEngine(policy, state_dir=tmp_path)
+        engine.without_deferral().check(_request())
+        assert len(_said_not_applied(events)) == 1
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_the_contract_names_it(
+        self,
+        serving: tuple[DoorServer, Path, PolicyFile],
+        monkeypatch: pytest.MonkeyPatch,
+        text: str,
+    ) -> None:
+        door, path, resolver = serving
+        status, body = _call(door, "/v1/contract")
+        assert (status, body["not_applied"]) == (200, [])
+        path.write_text(text, encoding="utf-8")
+        assert resolver.reload()
+        events = _warnings(monkeypatch)
+        status, body = _call(door, "/v1/contract")
+        assert (status, body["not_applied"]) == (200, ["capability_policy"])
+        assert len(_said_not_applied(events)) == 1  # the read after the reload says it
+        status, body = _call(door, "/v1/check", _request())
+        assert (status, body["decision"]) == (200, "allow")
+
+
+class TestTheCommandsSayItOnce:
+    def _stdin(self, monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(data)))
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_check(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        text: str,
+    ) -> None:
+        from agent_airlock.cli.check import main
+
+        self._stdin(monkeypatch, json.dumps(_request()).encode())
+        assert main(["--policy", str(_policy_file(tmp_path, text))]) == 0
+        out, err = capsys.readouterr()
+        assert json.loads(out)["decision"] == "allow"
+        assert len(_lines_saying_not_applied(err)) == 1
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_serve(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        text: str,
+    ) -> None:
+        from agent_airlock.cli import serve
+        from agent_airlock.doors import server
+
+        built: list[DecisionEngine] = []
+
+        class _Door:
+            address = "test"
+
+            def __init__(self, engine: DecisionEngine, *args: Any, **kwargs: Any) -> None:
+                built.append(engine)
+
+            def serve_forever(self) -> None:
+                return None
+
+            def shutdown(self) -> None:
+                return None
+
+        monkeypatch.setattr(server, "DoorServer", _Door)
+        monkeypatch.setattr(server, "install_signals", lambda door: None)
+        sock = tmp_path / "sock"
+        sock.mkdir(mode=0o700)
+        policy = _policy_file(tmp_path, text)
+        assert serve.main(["--policy", str(policy), "--socket", str(sock / "s.sock")]) == 0
+        assert len(built) == 1
+        assert len(_lines_saying_not_applied(capsys.readouterr().err)) == 1
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_run(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        text: str,
+    ) -> None:
+        from agent_airlock.cli import run as run_cli
+
+        def started(*args: Any, **kwargs: Any) -> Any:
+            raise OSError("stopped by the test")
+
+        monkeypatch.setattr(run_cli.subprocess, "Popen", started)
+        policy = _policy_file(tmp_path, text)
+        argv = ["--policy", str(policy), "--no-package-check", "--", "python3", "server.py"]
+        assert run_cli.main(argv) == 2
+        err = capsys.readouterr().err
+        assert "cannot start the server: stopped by the test" in err  # past the policy
+        assert len(_lines_saying_not_applied(err)) == 1
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_ext_mcp(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        text: str,
+    ) -> None:
+        from agent_airlock.cli import ext_mcp
+        from agent_airlock.doors import ext_mcp as ext_mcp_door
+
+        def listened(*args: Any, **kwargs: Any) -> Any:
+            raise RuntimeError("stopped by the test")
+
+        monkeypatch.setattr(ext_mcp_door, "serve_ext_mcp", listened)
+        assert ext_mcp.main(["--policy", str(_policy_file(tmp_path, text))]) == 2
+        err = capsys.readouterr().err
+        assert "stopped by the test" in err  # past the policy
+        assert len(_lines_saying_not_applied(err)) == 1
+
+    @pytest.mark.parametrize("self_test", [[], ["--self-test"]], ids=["call", "self-test"])
+    @pytest.mark.parametrize("text", WARNED)
+    def test_the_in_process_hook_says_it_in_hook_log(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        text: str,
+        self_test: list[str],
+    ) -> None:
+        from agent_airlock.cli.hook import main
+
+        payload = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(tmp_path)}
+        self._stdin(monkeypatch, b"" if self_test else json.dumps(payload).encode())
+        policy = _policy_file(tmp_path, text)
+        host = "opencode" if self_test else "claude-code"
+        assert main(["--host", host, "--policy", str(policy), *self_test]) == 0
+        assert _lines_saying_not_applied(capsys.readouterr().err) == []
+        log = (tmp_path / "state" / "hook.log").read_text(encoding="utf-8")
+        assert len(_lines_saying_not_applied(log)) == 1
+
+    @pytest.mark.parametrize("extra", [[], ["--no-screen-input"]], ids=["screened", "by-name"])
+    @pytest.mark.parametrize("text", WARNED)
+    def test_permission_prompt(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        fake_fastmcp: list[Any],
+        extra: list[str],
+        text: str,
+    ) -> None:
+        from agent_airlock.cli import permission_prompt
+
+        policy = _policy_file(tmp_path, text)
+        assert permission_prompt.main(["--policy", str(policy), *extra]) == 0
+        (server,) = fake_fastmcp
+        assert server.ran
+        assert len(_lines_saying_not_applied(capsys.readouterr().err)) == 1
+        assert _ask(server)["behavior"] == "allow"
+
+    @pytest.mark.parametrize(
+        ("extra", "after"),
+        [([], "deny"), (["--no-screen-input"], "allow")],
+        ids=["screened", "by-name"],
+    )
+    def test_permission_prompt_by_name_decides_from_its_start_time_policy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        fake_fastmcp: list[Any],
+        extra: list[str],
+        after: str,
+    ) -> None:
+        """By name it holds the policy it started with; screened, its engine follows the
+        file, a reload that adds data_flow_policy included."""
+        from agent_airlock import policy_file as policy_file_module
+        from agent_airlock.cli import permission_prompt
+
+        class _Eager(PolicyFile):  # reads the file again on every call, not every 2 seconds
+            def __init__(self, path: Any, **kwargs: Any) -> None:
+                super().__init__(path, check_interval=0, **kwargs)
+
+        monkeypatch.setattr(policy_file_module, "PolicyFile", _Eager)
+        policy = _policy_file(tmp_path, PLAIN)
+        assert permission_prompt.main(["--policy", str(policy), *extra]) == 0
+        (server,) = fake_fastmcp
+        assert _ask(server)["behavior"] == "allow"
+        policy.write_text(WITH_DATA_FLOW + "# edited\n", encoding="utf-8")
+        os.utime(policy, (os.stat(policy).st_atime + 5, os.stat(policy).st_mtime + 5))
+        assert _ask(server)["behavior"] == after
+
+    @pytest.mark.parametrize("text", WARNED)
+    def test_contextforge_plugin(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        text: str,
+    ) -> None:
+        from agent_airlock.cli import contextforge_plugin
+        from agent_airlock.doors import contextforge
+
+        engines: list[DecisionEngine] = []
+
+        class _Served:
+            def run(self) -> None:
+                return None
+
+        def serve(engine: DecisionEngine, plugin_name: str = "AirlockPolicy") -> Any:
+            engines.append(engine)
+            return _Served()
+
+        monkeypatch.setattr(contextforge, "contextforge_server", serve)
+        assert contextforge_plugin.main(["--policy", str(_policy_file(tmp_path, text))]) == 0
+        assert len(_lines_saying_not_applied(capsys.readouterr().err)) == 1
+        payload = {"name": "send_email", "args": {"to": "bob@example.com"}}
+        context = {"global_context": {"metadata": {"tool": {"input_schema": SCHEMA}}}}
+        answer = contextforge.invoke_hook(
+            engines[0], "tool_pre_invoke", "AirlockPolicy", payload, context
+        )
+        assert answer["result"]["continue_processing"] is True
+
+
+class TestTheRedTeamCopy:
+    """red-team strips only the refused setting, and its copy keeps everything else: the
+    class, the freeze and the runtime state the policy carries."""
+
+    @staticmethod
+    def _strip(policy: SecurityPolicy) -> SecurityPolicy:
+        stripped, found = engine_module._without_unapplied(policy)
+        assert found == ("data_flow_policy",) and stripped.data_flow_policy is None
+        assert isinstance(stripped, SecurityPolicy)
+        return stripped
+
+    def test_a_frozen_policy_stays_frozen(self) -> None:
+        frozen = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()).freeze()
+        stripped = self._strip(frozen)
+        assert stripped.is_frozen()
+        stripped.verify_frozen()
+
+    def test_a_subclass_stays_itself(self) -> None:
+        class Mine(SecurityPolicy):
+            pass
+
+        stripped = self._strip(Mine(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()))
+        assert type(stripped) is Mine
+
+    def test_capability_policy_is_kept(self) -> None:
+        caps = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        policy = SecurityPolicy(
+            allowed_tools=["*"], data_flow_policy=DataFlowPolicy(), capability_policy=caps
+        )
+        assert self._strip(policy).capability_policy is caps
+        warned_only = SecurityPolicy(allowed_tools=["*"], capability_policy=caps)
+        assert engine_module._without_unapplied(warned_only) == (warned_only, ())
+
+    def test_a_spent_rate_limit_stays_spent(self) -> None:
+        from agent_airlock.policy import PolicyViolation
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"], rate_limits={"*": "1/hour"}, data_flow_policy=DataFlowPolicy()
+        )
+        policy.check("t")
+        stripped = self._strip(policy)
+        with pytest.raises(PolicyViolation):
+            stripped.check("t")
+
+    def test_a_revoked_grant_stays_revoked(self) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        policy._revoked_grants.add("grant-1")
+        stripped = self._strip(policy)
+        assert "grant-1" in stripped._revoked_grants
+        policy._revoked_grants.add("grant-2")  # shared, as the door's own copies share it
+        assert "grant-2" in stripped._revoked_grants
+
+
+class TestAResolverThatDependsOnTheCall:
+    """A resolver that returns ``data_flow_policy`` only for some calls is refused by name,
+    as every other path refuses it, not as a failed resolver."""
+
+    @staticmethod
+    def _flow_for_alice(ctx: Any) -> SecurityPolicy:
+        if ctx is not None and ctx.agent_id == "alice":
+            return SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        return SecurityPolicy(allowed_tools=["*"])
+
+    @staticmethod
+    def _needs_a_context(ctx: Any) -> SecurityPolicy:
+        if ctx is None:
+            raise RuntimeError("needs a context")
+        return SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+
+    @pytest.mark.parametrize("resolver", ["_flow_for_alice", "_needs_a_context"])
+    def test_the_refusal_names_the_setting(self, tmp_path: Path, resolver: str) -> None:
+        engine = DecisionEngine(getattr(self, resolver), state_dir=tmp_path / "state")
+        refused = engine.check(_request(), principal="alice")
+        assert (refused.decision, refused.rule_id) == ("deny", "door_policy_unapplied")
+        _names_the_setting(refused.reason)
+        assert [(r["blocked"], r.get("rule_id")) for r in _audit(tmp_path)] == [
+            (True, "door_policy_unapplied")
+        ]
+
+    def test_another_caller_is_decided_as_usual(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(self._flow_for_alice, state_dir=tmp_path / "state")
+        assert engine.check(_request(), principal="bob").decision == "allow"
+
+
+class TestTheHookLogSaysWhy:
+    """The in-process hook's refusals before a call is decided reach the host as a refusal
+    only: ``hook.log`` says why, at warning level."""
+
+    @pytest.mark.parametrize("extra", [[], ["--stateless-ok"]], ids=["plain", "stateless-ok"])
+    def test_a_refusal_at_start_is_logged_with_its_reason(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str]
+    ) -> None:
+        from agent_airlock.cli.hook import main
+
+        payload = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(tmp_path)}
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode())))
+        policy = _policy_file(tmp_path, WITH_DATA_FLOW)
+        assert main(["--host", "claude-code", "--policy", str(policy), *extra]) == 2
+        log = (tmp_path / "state" / "hook.log").read_text(encoding="utf-8")
+        (line,) = [line for line in log.splitlines() if "hook_refused" in line]
+        assert "warning" in line and "data_flow_policy" in line
+
+    def test_a_refusal_raised_by_the_engine_is_logged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The engine's own refusal at construction (a check that raced the first one)."""
+        from agent_airlock.cli.hook import main
+        from agent_airlock.doors import engine as engine_module
+
+        payload = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(tmp_path)}
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode())))
+
+        class _Refused:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                raise DoorPolicyError(("data_flow_policy",))
+
+        monkeypatch.setattr(engine_module, "DecisionEngine", _Refused)
+        policy = _policy_file(tmp_path, PLAIN)
+        assert main(["--host", "claude-code", "--policy", str(policy)]) == 2
+        log = (tmp_path / "state" / "hook.log").read_text(encoding="utf-8")
+        (line,) = [line for line in log.splitlines() if "hook_refused" in line]
+        assert "warning" in line and "data_flow_policy" in line
+
+    def test_a_policy_file_that_does_not_load_is_logged_with_why(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.cli.hook import main
+
+        payload = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(tmp_path)}
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode())))
+        policy = _policy_file(tmp_path, "schema_version = 1\nallowed_tools = [\n")
+        assert main(["--host", "claude-code", "--policy", str(policy)]) == 2
+        log = (tmp_path / "state" / "hook.log").read_text(encoding="utf-8")
+        (line,) = [line for line in log.splitlines() if "hook_refused" in line]
+        assert "did not load" in line and str(policy) in line
+
+
+@pytest.fixture
+def answering() -> Iterator[tuple[str, list[tuple[int, bytes]]]]:
+    """A local server that answers every request with the next (status, body) queued."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    queued: list[tuple[int, bytes]] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def _answer(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            status, body = queued.pop(0)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - base signature
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", queued
+    server.shutdown()
+    server.server_close()
+
+
+class TestTheHookClientReadsADeepBody:
+    """A body nested deeper than the JSON reader recurses raises ``RecursionError``, not
+    ``ValueError``: the client still answers with its own error, naming the status."""
+
+    DEEP = b"[" * 200_000 + b"]" * 200_000
+
+    def test_a_refusal_with_a_deep_body_still_reports_its_status(
+        self, answering: tuple[str, list[tuple[int, bytes]]]
+    ) -> None:
+        url, queued = answering
+        queued.append((503, self.DEEP))
+        with pytest.raises(airlock_hook_client.HookClientError, match="HTTP 503"):
+            airlock_hook_client.self_test("opencode", url, TOKEN, 5.0)
+
+    def test_a_deep_contract_is_not_json(
+        self, answering: tuple[str, list[tuple[int, bytes]]]
+    ) -> None:
+        url, queued = answering
+        queued.append((200, self.DEEP))
+        with pytest.raises(airlock_hook_client.HookClientError, match="not JSON"):
+            airlock_hook_client.self_test("opencode", url, TOKEN, 5.0)
+
+    def test_a_deep_answer_is_not_json(
+        self, answering: tuple[str, list[tuple[int, bytes]]]
+    ) -> None:
+        url, queued = answering
+        queued.append((200, self.DEEP))
+        with pytest.raises(airlock_hook_client.HookClientError, match="not JSON"):
+            airlock_hook_client.forward("claude-code", b"{}", url, TOKEN, 5.0)
+
+
+class TestTheRedTeamSarif:
+    """SARIF carries the report's warnings in the run's invocation (2.1.0 has a place for
+    them: ``toolConfigurationNotifications``), not on stderr."""
+
+    def test_no_policy_is_a_configuration_notification(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from agent_airlock.cli import red_team
+
+        tools = tmp_path / "tools.json"
+        tools.write_text(json.dumps({"tools": [{"name": "send_email", "inputSchema": SCHEMA}]}))
+        red_team.main([str(tools), "--output", "sarif"])
+        out, err = capsys.readouterr()
+        (invocation,) = json.loads(out)["runs"][0]["invocations"]
+        assert invocation["executionSuccessful"] is True
+        notes = invocation["toolConfigurationNotifications"]
+        assert [n["message"]["text"] for n in notes] == [
+            "no policy: only Airlock's defaults were attacked"
+        ]
+        assert all(n["level"] == "warning" for n in notes)
+        assert "toolExecutionNotifications" not in invocation
+        assert err == ""
+
+    def test_a_skipped_definition_is_an_execution_notification(self) -> None:
+        from agent_airlock.red_team import red_team, to_sarif
+
+        report = red_team(
+            [{"name": "send_email", "inputSchema": SCHEMA}, {"description": "no name"}],
+            policy=SecurityPolicy(allowed_tools=["*"]),
+        )
+        (invocation,) = to_sarif(report, version="0", source="t.json")["runs"][0]["invocations"]
+        (note,) = invocation["toolExecutionNotifications"]
+        assert note["message"]["text"].startswith("skipped a tool")
+        assert "toolConfigurationNotifications" not in invocation

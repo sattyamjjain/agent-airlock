@@ -138,38 +138,113 @@ class TestTheReplay:
         assert (tally.tasks, tally.tasks_hit) == (3, 1)
         assert list(tally.reasons) == ["deny search: rate_limit (*)"]
 
-    def test_what_no_door_applies_is_left_out(self, tmp_path: Path) -> None:
-        """The door engine refuses a policy that sets ``data_flow_policy`` or
-        ``capability_policy``, and neither could act on a replayed call, so an arm's policy
-        is replayed without them."""
+    def test_only_what_a_door_refuses_is_left_out(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The door engine refuses a policy that sets ``data_flow_policy``, which could not
+        act on a replayed call, so an arm's policy is replayed without it; the engine starts
+        under ``capability_policy`` (not applied in a door, and warned about), so it stays."""
         from agent_airlock import DataFlowPolicy
         from agent_airlock.capabilities import Capability, CapabilityPolicy
+        from agent_airlock.doors import engine as engine_module
 
+        caps = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
         policy = SecurityPolicy(
-            allowed_tools=["*"],
-            data_flow_policy=DataFlowPolicy(),
-            capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+            allowed_tools=["*"], data_flow_policy=DataFlowPolicy(), capability_policy=caps
         )
+        replayed: list[SecurityPolicy] = []
+        built = engine_module.DecisionEngine
+
+        def engine(source: SecurityPolicy, **kwargs: Any) -> Any:
+            replayed.append(source)
+            return built(source, **kwargs)
+
+        monkeypatch.setattr(engine_module, "DecisionEngine", engine)
         arm = run.Arm("both", lambda _task: policy)
         with run._stub_lookups():
             tally = run.replay(arm, [_task("a", 3)], tmp_path)[("Synthetic", "suite")]
         assert (tally.calls, tally.denied, tally.tasks_hit) == (3, 0, 0)
-        assert policy.capability_policy is not None, "the arm's own policy is not changed"
+        assert policy.data_flow_policy is not None, "the arm's own policy is not changed"
+        (replayed_policy,) = replayed
+        assert replayed_policy.data_flow_policy is None
+        assert replayed_policy.capability_policy is caps
 
-    @pytest.mark.parametrize(
-        "name",
-        [
-            "gtg_1002_defense_policy",
-            "mex_gov_2026_policy",
-            "owasp_mcp_top_10_2026_policy",
-            "eu_ai_act_article_15_policy",
-            "india_dpdp_2023_policy",
-        ],
-    )
-    def test_the_presets_that_set_capability_policy_replay(self, tmp_path: Path, name: str) -> None:
-        built = policy_presets.build_preset(name)
-        assert built.capability_policy is not None
-        arm = run.Arm(name, lambda _task: policy_presets.build_preset(name))
+    def test_a_policy_with_nothing_refused_is_replayed_as_it_is(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.capabilities import Capability, CapabilityPolicy
+        from agent_airlock.doors import engine as engine_module
+
+        policy = SecurityPolicy(
+            allowed_tools=["*"],
+            capability_policy=CapabilityPolicy(denied=Capability.FILESYSTEM_READ),
+        )
+        replayed: list[SecurityPolicy] = []
+        built = engine_module.DecisionEngine
+
+        def engine(source: SecurityPolicy, **kwargs: Any) -> Any:
+            replayed.append(source)
+            return built(source, **kwargs)
+
+        monkeypatch.setattr(engine_module, "DecisionEngine", engine)
+        with run._stub_lookups():
+            run.replay(run.Arm("caps", lambda _task: policy), [_task("a", 1)], tmp_path)
+        assert replayed == [policy] and replayed[0] is policy
+
+    def test_an_arm_says_once_that_capability_policy_is_not_applied(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each task gets an engine of its own; the arm, not each engine, says it."""
+        from agent_airlock.capabilities import Capability, CapabilityPolicy
+        from agent_airlock.doors import engine as engine_module
+
+        said: list[str] = []
+
+        class _Recorder:
+            def __getattr__(self, level: str) -> Any:
+                if level == "warning":
+                    return lambda event, **fields: said.append(event)
+                return lambda *args, **kwargs: None
+
+        monkeypatch.setattr(engine_module, "logger", _Recorder())
+        caps = CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        arm = run.Arm(
+            "caps", lambda _task: SecurityPolicy(allowed_tools=["*"], capability_policy=caps)
+        )
+        tasks = [_task(name, 1) for name in ("a", "b", "c")]
+        with run._stub_lookups():
+            run.replay(arm, tasks, tmp_path)
+            run.replay(arm, tasks, tmp_path)
+        assert said.count(engine_module.NOT_APPLIED_EVENT) == 2  # once for each replay
+
+    SIX = [
+        "apply_india_dpdp_2023",
+        "eu_ai_act_article_15_policy",
+        "gtg_1002_defense_policy",
+        "india_dpdp_2023_policy",
+        "mex_gov_2026_policy",
+        "owasp_mcp_top_10_2026_policy",
+    ]
+
+    def test_six_arms_set_capability_policy(self) -> None:
+        """The note in RESULTS.md names the arms whose policy sets it: keep them in step."""
+        arms, _ = run.preset_arms()
+        task = _task("a", 1)
+        setting = sorted(
+            arm.name for arm in arms if getattr(arm.build(task), "capability_policy", None)
+        )
+        assert setting == self.SIX
+        results = (Path(run.__file__).parent / "RESULTS.md").read_text(encoding="utf-8")
+        note = results[results.index("**The capability check is not in these rows.**") :]
+        note = note[: note.index("\n\n")]
+        assert note.split("**")[2].lstrip().startswith("Six ")
+        for name in self.SIX:
+            assert f"`{name}`" in note
+
+    @pytest.mark.parametrize("name", SIX)
+    def test_the_arms_that_set_capability_policy_replay(self, tmp_path: Path, name: str) -> None:
+        (arm,) = [arm for arm in run.preset_arms()[0] if arm.name == name]
+        assert arm.build(_task("a", 1)).capability_policy is not None
         with run._stub_lookups():
             tally = run.replay(arm, [_task("a", 1)], tmp_path)[("Synthetic", "suite")]
         assert tally.calls == 1

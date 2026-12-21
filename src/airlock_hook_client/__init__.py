@@ -245,7 +245,7 @@ def forward(
         raise HookClientError(f"airlock serve answered HTTP {status}")
     try:
         answer = json.loads(data)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # nested past the reader's depth
         raise HookClientError("airlock serve's answer is not JSON") from exc
     if not isinstance(answer, dict):
         raise HookClientError("airlock serve's answer is not an object")
@@ -282,7 +282,7 @@ def self_test(host: str, url: str, token: str | None, timeout: float) -> str:
         raise HookClientError(f"airlock serve answered HTTP {status}{_why(data)}")
     try:
         contract = json.loads(data)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # nested past the reader's depth
         raise HookClientError("airlock serve's contract is not JSON") from exc
     hosts = contract.get("hosts") if isinstance(contract, dict) else None
     if not isinstance(hosts, list):
@@ -298,7 +298,7 @@ def _why(data: bytes) -> str:
     """``": <error>"`` from a refusal's JSON body (printable, at most 300 characters), or ""."""
     try:
         body = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):  # a body nested past the reader's depth: status only
         return ""
     error = body.get("error") if isinstance(body, dict) else None
     if not isinstance(error, str):

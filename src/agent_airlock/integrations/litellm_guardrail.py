@@ -100,8 +100,9 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             other than ``pre_mcp_call``, or ``run_in_parallel`` / ``scan_raw_request``,
             under which LiteLLM drops the guardrail's changed arguments.
         PolicyFileError: The policy file does not load.
-        DoorPolicyError: The policy sets what no door applies (``data_flow_policy``,
-            ``capability_policy``).
+        DoorPolicyError: The policy sets what every door refuses (``data_flow_policy``).
+            One that sets ``capability_policy``, which no door applies either, starts with
+            a warning on Airlock's logger.
     """
 
     def __init__(

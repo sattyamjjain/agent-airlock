@@ -399,8 +399,9 @@ def stateful_features(policy: SecurityPolicy) -> list[str]:
     A long-lived door keeps them per principal and session (``runs.py``).
 
     ``data_flow_policy`` and ``capability_policy`` are not among them: no door applies
-    either, ``airlock serve`` included, so every door refuses them
-    (``engine.NOT_APPLIED_IN_A_DOOR``)."""
+    either, ``airlock serve`` included, so every door refuses the first
+    (``engine.NOT_APPLIED_IN_A_DOOR``) and warns about the second
+    (``engine.WARNED_IN_A_DOOR``)."""
     found = []
     if policy.rate_limits:
         found.append("rate_limits")

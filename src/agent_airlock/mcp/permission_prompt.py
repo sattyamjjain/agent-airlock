@@ -125,7 +125,8 @@ async def decide(
         tool_use_id: Its ``tool_use_id``, passed on to the approver.
         agent: The identity the policy checks: the server's own.
         engine: Decide with this door engine instead, screening the input too (0.14.0).
-            Without one, a ``policy`` that sets what no door applies denies every request.
+            Without one, a ``policy`` that sets what every door refuses
+            (``data_flow_policy``) denies every request.
 
     Returns:
         The result object, ``{"behavior": "allow", "updatedInput": ...}`` or
@@ -311,11 +312,12 @@ def permission_prompt_server(
             request's input too (0.14.0).
         engine: The door engine to decide with (implies ``screen_input``).
 
-    A ``policy`` that sets what no door applies (``data_flow_policy``,
-    ``capability_policy``: the server decides through the door engine or by tool name, and
-    neither reads the tags they need) still gets a server, which denies every request with
-    the reason: whether Claude Code runs on without a permission-prompt server that exits
-    is not verified.
+    A ``policy`` that sets what every door refuses (``data_flow_policy``: the server decides
+    through the door engine or by tool name, and neither reads the tags it needs) still gets
+    a server, which denies every request with the reason: whether Claude Code runs on
+    without a permission-prompt server that exits is not verified. One that sets
+    ``capability_policy``, which no door applies either, is logged once, at warning level,
+    and decides as usual.
 
     Raises:
         ImportError: FastMCP is not installed (``pip install "agent-airlock[mcp]"``).
@@ -335,6 +337,12 @@ def permission_prompt_server(
             agent_roles=tuple(agent.roles) if agent is not None else (),
             refuse_at_start=False,  # it denies each request with the reason instead
         )
+    elif engine is None:  # by name: an engine would have said it when built
+        from ..doors.engine import _say_not_applied, _warned
+
+        warned = _warned(policy)
+        if warned:
+            _say_not_applied(warned)
 
     async def permission_prompt(
         tool_name: Any = None, input: Any = None, tool_use_id: Any = None
