@@ -40,7 +40,7 @@ A run is dropped whole: what remains of a session afterwards starts a new run.
 
 A run also keeps the tool calls the engine admitted in it under an effect guard
 (:meth:`RunStore.keep_effect`): a retry of one is refused by name (``effect_replayed``),
-any other replay of a recorded ``tool_call_id`` as ``door_not_admitted``. A run keeps at
+any other replay of a recorded ``tool_call_id`` as ``door_replay_not_admitted``. A run keeps at
 most :data:`MAX_EFFECTS_PER_RUN`; a call that joined no run of the store (it names no
 session, or an in-process adapter's call joined its host's run) is kept with its
 principal and session among at most :data:`MAX_RUNS` such groups. In a door's store
@@ -116,9 +116,10 @@ def effect_scope(principal: str | None, session_id: str | None) -> str:
     return json.dumps(["door-effect", principal, session_id])
 
 
-def guard_key(principal: str | None, session_id: str) -> str:
+def guard_key(principal: str | None, session_id: str | None) -> str:
     """The key the session-scoped guards keep a door run's trace under: the principal and
-    the session together, written so that no two pairs give one key."""
+    the session together, written so that no two pairs give one key. With no session (a
+    door's call that names none, and so joins no run), the principal's own key."""
     return json.dumps(["door-run", principal, session_id])
 
 

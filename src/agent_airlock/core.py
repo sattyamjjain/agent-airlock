@@ -2337,9 +2337,25 @@ def _share_run_state(context: AirlockContext[Any]) -> AirlockContext[Any] | None
     """
     run = _run_context(context)
     if run is None:
+        _join_runless_call(context)
         return None
     join_run(context, run)
     return run
+
+
+def _join_runless_call(context: AirlockContext[Any]) -> None:
+    """Give a call decided in a door's runless call context (``_not_a_run``: the context
+    ``DecisionEngine`` sets around its proxy for a call naming no session) that context's
+    metadata under its own and its guard key (``doors.runs.guard_key``), as
+    :func:`join_run` gives a run's call, and no run state: a run guard or reauth policy
+    still refuses the call, as one made with no context around it."""
+    ambient = get_current_context()
+    if ambient is None or ambient is context or not ambient._not_a_run:
+        return
+    if ambient.agent_id and context.agent_id and ambient.agent_id != context.agent_id:
+        return
+    context.metadata = {**ambient.metadata, **context.metadata}
+    context._door_session_key = ambient._door_session_key
 
 
 def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
@@ -4950,8 +4966,8 @@ class Airlock:
             return None
 
         decision = guard.record_and_check(
-            # A door run's key (doors/runs.py): two principals naming one session have two
-            # runs, so two ledgers.
+            # A door's key (doors/runs.guard_key): two principals naming one session have
+            # two runs, so two ledgers, and a door's calls naming no session one each.
             session_key=context._door_session_key or context.session_id,
             tool_name=func_name,
             input_tokens=input_tokens,
@@ -6011,8 +6027,9 @@ class Airlock:
         # deployments without identity still record (just all into one
         # bucket).
         if context._door_session_key is not None:
-            # A door run (doors/runs.py): the door's principal is a credential many
-            # sessions share, so the trace is the principal's session, whatever the kind.
+            # A door's call (doors/runs.guard_key): the door's principal is a credential
+            # many sessions share, so the trace is the principal's session (or, with no
+            # session, the principal's own), whatever the kind.
             session_key = context._door_session_key
         elif guard.session_key_kind == "session_id":
             session_key = context.session_id or context.agent_id or "__anonymous__"
@@ -6113,8 +6130,9 @@ class Airlock:
 
         gate = resolved_policy.action_contradiction_gate
 
-        # Resolve the session key the same way the sequence guard does: a door run's
-        # key, else caller-preferred id first, fall back, fall back to anonymous.
+        # Resolve the session key the same way the sequence guard does: a door's key
+        # (per principal and session), else caller-preferred id first, fall back, fall
+        # back to anonymous.
         if context._door_session_key is not None:
             session_key = context._door_session_key
         elif gate.session_key_kind == "session_id":

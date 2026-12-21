@@ -78,7 +78,7 @@ from ..policy_file import PolicyFile
 from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, BlockReason, handle_validation_error
 from .contract import ToolContract
-from .runs import RunsFull, RunStore, effect_scope
+from .runs import RunsFull, RunStore, effect_scope, guard_key
 from .schema import CheckRequest, Verdict
 from .wire import ArgumentProblem, argument_problem
 
@@ -1168,9 +1168,12 @@ class DecisionEngine:
         run (``core.ambient_run``); else, as with no context around the call, the run the
         principal and the request's session name (:class:`.runs.RunStore`), or, with no
         session, none: ``_not_a_run`` makes the proxy's call runless. Shared by reference
-        (``core.join_run``). An ``ambient`` context that is not the call's run (it names
-        another agent, or belongs to no run) still lends its delegation ceiling, as
-        ``delegation.ceiling_chain`` reads the context set around an ``@Airlock`` call."""
+        (``core.join_run``). A door's runless call still keys the session-scoped guards on
+        its principal (``runs.guard_key(principal, None)``), so one principal's calls never
+        spend another's amplification budget nor trip another's contradiction gate. An
+        ``ambient`` context that is not the call's run (it names another agent, or belongs
+        to no run) still lends its delegation ceiling, as ``delegation.ceiling_chain`` reads
+        the context set around an ``@Airlock`` call."""
         if ambient is not None:
             run = ambient_run(call, ambient)
             if run is not None:
@@ -1179,6 +1182,8 @@ class DecisionEngine:
         session = request.context.session_id
         if session is None:
             call._not_a_run = True  # as a call with no context around it
+            if self._runs.guard_keys:
+                call._door_session_key = guard_key(call.agent_id, None)
         else:
             join_run(call, self._runs.run(call.agent_id, session))
         if ambient is not None:
@@ -1329,8 +1334,10 @@ def _replay_refusal(tool: str, *, admitted: bool) -> AirlockResponse:
     """What a door answers a call whose ``tool_call_id`` the effect guard holds as done (it
     has no result to hand back): ``effect_replayed`` when this engine admitted that call in
     the same principal's session, and the host has the first attempt's outcome; else
-    ``door_not_admitted``, since what the record holds was never this door's to admit (a
-    call admitted before a restart, or by another process sharing the store)."""
+    ``door_replay_not_admitted``, since what the record holds was never this door's to
+    admit (a call admitted before a restart, or by another process sharing the store).
+    Both are ``policy_violation``. ``door_not_admitted`` (``policy_indeterminate``) is the
+    other answer: a call the proxy saw neither admitted nor refused (:meth:`_denied`)."""
     if admitted:
         refusal = AirlockResponse.blocked_response(
             BlockReason.POLICY_VIOLATION,
@@ -1350,7 +1357,7 @@ def _replay_refusal(tool: str, *, admitted: bool) -> AirlockResponse:
             f"AIRLOCK_BLOCK: the effect guard holds a call of '{tool}' under this "
             "tool_call_id that this door did not admit, so it is not admitted",
             ["A new call gets a new tool_call_id"],
-            rule_id="door_not_admitted",
+            rule_id="door_replay_not_admitted",
             policy_layer="6.5:effect_guard",
         )
     refusal.retryable = False

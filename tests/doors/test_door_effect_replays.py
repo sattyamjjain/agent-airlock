@@ -16,6 +16,7 @@ from agent_airlock.doors import runs
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
 from agent_airlock.effect_guard import EffectGuard, SQLiteEffectStore
+from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
 from agent_airlock.integrations._engine_hooks import ToolCallGate
 
 SCHEMA = {"type": "object", "properties": {"to": {"type": "string"}}, "required": ["to"]}
@@ -71,7 +72,7 @@ class TestWhoseCallIdItIs:
         policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
         first, restarted = _engine(tmp_path, policy), _engine(tmp_path, policy)
         assert _says(first, "c1") == "allow"
-        assert _says(restarted, "c1") == "door_not_admitted"
+        assert _says(restarted, "c1") == "door_replay_not_admitted"
 
     def test_the_record_is_kept_under_the_principal_and_session(self, tmp_path: Path) -> None:
         store = SQLiteEffectStore(tmp_path / "effects.db")
@@ -85,6 +86,53 @@ def runs_scoped(principal: str, session: str | None, call_id: str) -> str:
     import json
 
     return json.dumps([runs.effect_scope(principal, session), call_id])
+
+
+def _verdict(engine: DecisionEngine, call_id: str, tool: str = "send_email") -> Any:
+    return engine.check(
+        {
+            "schema": "airlock.check/v1",
+            "tool": {"name": tool, "input_schema": SCHEMA},
+            "arguments": {"to": "x"},
+            "context": {"tool_call_id": call_id, "session_id": "s1"},
+        },
+        principal="alice",
+    )
+
+
+class TestTheNotAdmittedAnswers:
+    """A replay the effect guard refuses is a policy violation, named for what the door
+    knows of the first attempt; ``door_not_admitted`` keeps its own meaning, a call the
+    proxy saw neither admitted nor refused."""
+
+    def test_a_replay_this_engine_admitted_is_effect_replayed(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        assert _verdict(engine, "c1").decision == "allow"
+        replay = _verdict(engine, "c1")
+        assert (replay.rule_id, replay.block_reason) == ("effect_replayed", "policy_violation")
+        assert (replay.policy_layer, replay.retryable) == ("6.5:effect_guard", False)
+
+    def test_a_replay_of_a_record_it_did_not_admit_has_its_own_rule(self, tmp_path: Path) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], effect_guard=EffectGuard())
+        first, restarted = _engine(tmp_path, policy), _engine(tmp_path, policy)
+        assert _verdict(first, "c1").decision == "allow"
+        replay = _verdict(restarted, "c1")
+        assert replay.rule_id == "door_replay_not_admitted"
+        assert replay.block_reason == "policy_violation"
+        assert (replay.policy_layer, replay.retryable) == ("6.5:effect_guard", False)
+
+    def test_a_call_answered_by_a_honeypot_is_not_admitted(self, tmp_path: Path) -> None:
+        engine = _engine(
+            tmp_path,
+            SecurityPolicy(allowed_tools=["read"], effect_guard=EffectGuard()),
+            config=AirlockConfig(honeypot_config=HoneypotConfig(strategy=BlockStrategy.HONEYPOT)),
+        )
+        verdict = _verdict(engine, "c1")
+        assert verdict.decision == "deny"
+        assert (verdict.rule_id, verdict.block_reason) == (
+            "door_not_admitted",
+            "policy_indeterminate",
+        )
 
 
 class TestACallThatDidNotRun:
