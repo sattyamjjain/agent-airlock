@@ -7676,6 +7676,12 @@ CoSAI's MCP taxonomy, Microsoft's agent failure-mode taxonomy and the 2026 CVE r
   the audit log and the startup-hook warning are on by default. Tool names are checked only
   under a <code>SecurityPolicy</code>; since 0.20.0 its empty <code>allowed_tools</code> refuses every tool unless
   <code>default_deny=False</code>.</li>
+<li><strong>Objects the host builds are trusted to report their own value.</strong> Arguments a model
+  writes arrive as JSON: plain strings, lists and mappings. An object the host's own code
+  passes in is read through its own methods, so a <code>list</code> or <code>dict</code> subclass whose iteration
+  leaves items out, or a <code>bytes</code> subclass whose <code>__bytes__</code> returns other bytes, is read as
+  it says. Pass plain types from host code
+  (see <a href="../../getting-started/configuration/#what-the-call-path-checks-cannot-see">what the call-path checks cannot see</a>).</li>
 <li><strong>It is not a sandbox.</strong> <code>@Airlock(sandbox=True)</code> dispatches to E2B; agent-airlock does
   not isolate processes itself.</li>
 <li><strong>Coverage claims are bounded by the benchmarks.</strong> Each benchmark row in the README states

@@ -8313,6 +8313,12 @@ its own. Since 0.10.41:</p>
   connect itself, so a record that changes between the two lookups is not seen. Clients that
   look up first and connect to the address (<code>socket.create_connection</code>, <code>urllib</code>, <code>requests</code>,
   <code>httpx</code>) are not exposed to that.</li>
+<li>The checks read an argument the host builds through its own methods. The argument walk
+  behind steps 2.7, 2.75, 2.76, 3 and 5 iterates a <code>list</code> or <code>dict</code> subclass with its own
+  <code>__iter__</code> and <code>items()</code>, and step 5 and a bound <code>SSRFEgressGuard</code> read a <code>bytes</code> subclass
+  through its <code>__bytes__</code>, so one whose methods leave out or replace a value is read as it
+  says. A model cannot build one (tool arguments arrive as JSON: plain <code>str</code>, <code>list</code>,
+  <code>dict</code>); pass plain types from host code.</li>
 </ul>
 <h2 id="capability-gating-v040">Capability Gating (V0.4.0)<a class="headerlink" href="#capability-gating-v040" title="Permanent link">&para;</a></h2>
 <p>Configure fine-grained permissions per tool. <code>@requires</code> declares what a tool needs;
