@@ -367,6 +367,7 @@ class TestTheFirstReview:
         assert TRUSTED.decide(line).verdict == "allow", line
         assert ALLOW.decide(line).verdict == "allow", line
 
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("shape", "small"),
         [
@@ -528,6 +529,7 @@ class TestTheSecondReview:
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
 
+    @pytest.mark.timing
     def test_unclosed_mysql_comments_stay_linear(self) -> None:
         _assert_linear(lambda n: "mysql -e '" + "/*a" * n + "'", 2500)
 
@@ -638,6 +640,7 @@ class TestTheThirdFailOpenReview:
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
 
+    @pytest.mark.timing
     def test_many_tool_words_after_a_runner_stay_linear(self) -> None:
         _assert_linear(lambda n: "echo x | ssh h " + "psql " * n + "-c x", 1000)
 
@@ -701,6 +704,7 @@ class TestTheThirdBugReview:
     def test_it_is_still_allowed(self, line: str) -> None:
         assert ALLOW.decide(line).verdict == "allow", line
 
+    @pytest.mark.timing
     def test_many_assignments_before_many_makes_stay_linear(self) -> None:
         _assert_linear(
             lambda n: ";".join(f"V{i}=x" for i in range(n)) + ";" + ";".join(["make all"] * n),

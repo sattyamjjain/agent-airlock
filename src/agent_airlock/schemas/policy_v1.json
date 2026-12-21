@@ -976,6 +976,21 @@
       "default": null,
       "title": "Guards"
     },
+    "identity_keys": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Identity Keys"
+    },
     "model_tier_budget": {
       "anyOf": [
         {

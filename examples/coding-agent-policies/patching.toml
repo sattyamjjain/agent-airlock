@@ -1,0 +1,74 @@
+# patching: a coding agent that edits a repository's code to fix an issue, through Claude
+# Code's hooks (`airlock hook --host claude-code --policy <this file>`).
+# Guide: docs/guide/coding-agent-policies.md.
+#
+# It changes code; it does not run it (validation.toml does, in a VM) and it does not
+# publish (no push, no gh, no network). Start the hook in the checkout: "." below is the
+# directory the process that loads this file starts in, read once when it loads. Keep this
+# file outside the checkout (the doors pages keep policies in ~/.config/airlock), where
+# allowed_roots already puts it out of the agent's reach.
+#
+# What it enforces, for each call the hook sees:
+# - Write, Edit, MultiEdit and NotebookEdit write only below ".", through links that stay
+#   below it, and never a verifier file: CI workflows, the test runner's and the coverage
+#   tool's configuration, the files that name the test command, and a policy kept inside
+#   the checkout. deny_patterns are matched against the path as written, the path it
+#   resolves to and each link met on the way, so a write through a link to
+#   .github/workflows/ci.yml is refused as a write to that file is.
+# - Bash runs only readers: rg, cat, ls, find (no -exec or -ok), head, tail, wc, and git
+#   status, diff, log and show. redirect_deny = ["*"] refuses every place a redirection or a
+#   writer's argument would write, the default list's places included (.git/hooks,
+#   ~/.bashrc, .mcp.json), so Write and Edit are the only way to change a file. cp, mv,
+#   tee, dd, ln, install, rsync and sed -i are refused by name as well, so a rule added to
+#   `allow` later cannot let them in; git checkout, restore and apply are refused because
+#   no rule allows them.
+# - No push: git push and gh are refused by name, git_remotes = [] refuses a git command
+#   that names a remote or a URL, and WebFetch, WebSearch and MCP tools are refused.
+# - The shell's read_deny and internal_urls defaults stay (`cat .env` is refused).
+#
+# What it does not enforce:
+# - policy_v1 has no per-tool path rules, so deny_patterns refuse Read, Grep and Glob on
+#   the verifier files too. The agent can still read them with `cat` through Bash, which
+#   cannot write them.
+# - Test files are writable on purpose, since a fix may need a test. A patch can still make
+#   a test pass by changing what it imports or what it checks: review the diff, and run the
+#   tests (validation.toml) with verifier files the patch could not touch.
+# - The verifier list is a starting point: add your project's own (a Makefile, a
+#   pre-commit config, a CODEOWNERS file outside .github).
+# - The read limits in discovery.toml apply here too.
+
+schema_version = 1
+default_deny = true
+allowed_tools = ["Read", "Grep", "Glob", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"]
+denied_tools = ["WebFetch", "WebSearch", "mcp__*"]
+
+[shell_command_policy]
+allow = [
+    "rg", "cat", "ls", "find", "head", "tail", "wc",
+    "git status", "git diff", "git log", "git show",
+]
+deny = [
+    "git push", "gh", "find -exec*", "find -ok*", "rg --pre*",
+    "cp", "mv", "tee", "dd", "ln", "install", "rsync", "sed -i*", "sed --in-place*",
+]
+default = "deny"
+redirect_deny = ["*"]
+git_remotes = []
+internal_urls = "deny"
+
+[airlock.filesystem]
+allowed_roots = ["."]
+allow_symlinks = true
+deny_patterns = [
+    # secrets
+    "**/.env*", "**/.git/**", "**/*.pem", "**/*.key", "**/.ssh/**", "**/.aws/**",
+    "**/.npmrc", "**/.pypirc", "**/.netrc",
+    # CI
+    "**/.github/**", "**/.gitlab-ci.yml", "**/.circleci/**",
+    # test and coverage configuration, and the files that name the test command
+    "**/pytest.ini", "**/conftest.py", "**/tox.ini", "**/noxfile.py", "**/setup.cfg",
+    "**/pyproject.toml", "**/.coveragerc", "**/codecov.yml", "**/.codecov.yml",
+    "**/package.json", "**/jest.config.*", "**/vitest.config.*", "**/.mocharc*",
+    # Airlock's policy, if you keep it inside the checkout
+    "**/.config/airlock/**", "**/.airlock/**",
+]

@@ -64,6 +64,12 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`fastmcp_integration.py`](fastmcp_integration.py) | FastMCP server with all security features |
 | [`airlock_run/`](airlock_run/) | `airlock run` in front of a FastMCP stdio server: a policy file, a client, one call refused |
 
+### Coding-agent hooks
+
+| File | Description |
+|------|-------------|
+| [`coding-agent-policies/`](coding-agent-policies/) | Five policy files for `airlock hook --host claude-code`, one per role (discovery, validation, patching, reporting, a CI review of an untrusted pull request), each commented with what it enforces and what it does not ([guide](../docs/guide/coding-agent-policies.md)) |
+
 ### Framework Integrations
 
 | File | Framework | Key Features |
@@ -84,6 +90,7 @@ Agent-Airlock preserves `__signature__` and `__annotations__` so frameworks can 
 | [`agno_integration.py`](agno_integration.py) | Agno | `AirlockAgnoHook`, `ScriptedModel` (no API key), refused call |
 | [`microsoft_agent_framework_integration.py`](microsoft_agent_framework_integration.py) | Microsoft Agent Framework | `AirlockFunctionMiddleware`, scripted client (no API key), refused call |
 | [`claude_agent_sdk_integration.py`](claude_agent_sdk_integration.py) | Claude Agent SDK | `wrap_tools`, `create_sdk_mcp_server` (no API key), PII masking, refused calls |
+| [`litellm_guardrail_integration.py`](litellm_guardrail_integration.py) | LiteLLM Proxy | `AirlockGuardrail`, `pre_mcp_call` (no API key), ghost-arg stripping, refused calls |
 
 ## Common Patterns
 

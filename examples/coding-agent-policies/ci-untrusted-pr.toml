@@ -1,0 +1,57 @@
+# ci-untrusted-pr: a coding agent that reviews a pull request whose author you do not trust,
+# in CI, through Claude Code's hooks (`airlock hook --host claude-code --policy <this file>`).
+# Guide: docs/guide/coding-agent-policies.md.
+#
+# The pull request's title, body, comments, commits and files are the attacker's, and the
+# review the agent writes is read by people (often posted as a comment), so anything the
+# agent reads can leave through it. The agent reads the checkout and the diff, and nothing
+# else: no shell, no writes, no network, no MCP tools. Give the job no secrets and a
+# read-only token as well; this file is one layer, not the whole boundary.
+#
+# Before the agent starts, the workflow writes the diff where the pull request cannot reach:
+#
+#   mkdir /tmp/airlock-review        # fails if it exists, so nothing planted is reused
+#   git diff --no-color "$BASE_SHA"...HEAD > /tmp/airlock-review/pr.diff
+#
+# Start the hook in the checkout: "." below is the directory the process that loads this
+# file starts in, read once when it loads.
+#
+# What it enforces, for each call the hook sees:
+# - Only Read, Grep and Glob run. Bash, Write, Edit, MultiEdit, NotebookEdit, WebFetch,
+#   WebSearch and every MCP tool are refused by name, and default_deny refuses every other
+#   tool (Task included). With no Bash there is no `env`, `printenv`, `ps auxeww`, git or
+#   gh call to refuse one by one.
+# - Read, Grep and Glob reach only the checkout and the diff, through no symbolic link, and
+#   never the files deny_patterns names: /proc/self/environ, ~/.aws/credentials and
+#   /etc/passwd are outside both roots, and .env and .git/config match a pattern.
+# - No writes at all. policy_v1 has no per-tool path rules (allowed_roots bounds reads and
+#   writes alike), so it cannot let Write reach a report directory while Read reads the
+#   checkout. The review is the agent's final answer, which the workflow captures.
+#
+# What it does not enforce:
+# - A Grep or Glob of a directory is checked by the directory it names, not by each file
+#   the host's search then opens below it, so deny_patterns do not hold inside a search of
+#   ".". actions/checkout keeps a token in .git/config unless the step sets
+#   persist-credentials: false: set it.
+# - What the agent writes in its review. It can repeat anything it read, and the pull
+#   request can steer what it says; a person or a trusted step decides what to do with it.
+#
+# Bash is refused by name rather than limited to read-only git. Even read-only git commands
+# read outside the checkout: `git diff /some/file /dev/null` reads any file once a path is
+# outside the work tree (no --no-index needed), and git's global options (-C, --git-dir)
+# reach other repositories, which a shell rule cannot refuse (the shell guide says rules
+# skip them). The shell policy also reads a command's words, not the links on disk.
+
+schema_version = 1
+default_deny = true
+allowed_tools = ["Read", "Grep", "Glob"]
+denied_tools = ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*"]
+
+[airlock.filesystem]
+# allow_symlinks = false refuses a path that passes through a link, so a link the pull
+# request adds (notes.md -> /proc/self/environ, linkdir -> src) is never followed.
+# On macOS /tmp is itself a link to /private/tmp, so allow_symlinks = false refuses the
+# diff there: name /private/tmp/airlock-review in the workflow and here.
+allowed_roots = [".", "/tmp/airlock-review"]
+allow_symlinks = false
+deny_patterns = ["**/.env*", "**/.git/**", "**/*.pem", "**/*.key", "**/.ssh/**", "**/.aws/**", "**/.npmrc", "**/.pypirc", "**/.netrc"]

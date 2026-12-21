@@ -110,6 +110,15 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   for that command only; raw results stay in the run store and `--write` appends a round
   block of aggregates to `RESULTS.md` and `summary.json`. Exit codes: 0 done, 1 a pilot
   request rejected, 2 bad arguments or environment, 3 a budget cap refused the job.
+- **`model_checks/`** — Airlock in front of any OpenAI-compatible endpoint (OpenRouter by
+  default): `scenarios` (five examples and the demo, verdict per scenario) and `injection`
+  (the repo's injection fixtures as one-call tasks with forbidden tools, a benign twin per
+  carrier). Plan only by default; `--stub` runs the loop against a scripted loopback server
+  and prints the cost estimate; `--run` needs `--i-accept-spend`, `--budget-usd` and the key
+  in the env var `--api-key-env` names. `--provider` pins an OpenRouter endpoint slug with
+  fallbacks off; a response served elsewhere is `misrouted`, never pooled. The HTTP client is
+  stdlib, not the `openai` SDK, which falls back to `OPENAI_API_KEY` when given no key. Prices
+  are a dated snapshot in `routing.py`; a paid run meters `usage.cost`. Nothing is published.
 - **`_claude/`** — not a harness but the shared plumbing for credit-funded Claude API runs:
   an append-only, file-locked spend ledger; a budget guard that admits a job only if its
   worst case fits under both the per-command `--budget-usd` and the ledger's cumulative
@@ -189,6 +198,8 @@ suite is a different thing: `tests/benchmarks/`, run by `make bench`.
   image; it writes into `~/.docker/mcp/catalogs/`) and plain `python -m benchmarks.blockrate`
   when `[sandbox]` is installed and `E2B_API_KEY` set (its sandbox arm sends the benign
   probes and every policy item the allow-list admits to E2B).
+- **`model_checks --run` spends the maintainer's OpenRouter credit — ask before starting
+  one.** Its gates are in `benchmarks/model_checks/README.md`; never read or print the key.
 - **Runs through `_claude/` spend the Claude API credit — ask before starting one too:**
   `mcptox fresh --run`, `fix_hints --run`, `agentdojo --model <claude id> --run` and
   `scripts/smoke_frameworks.py --run` (each sends nothing without `--run`; `--run` needs

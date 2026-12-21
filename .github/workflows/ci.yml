@@ -137,6 +137,7 @@ jobs:
           pytest tests/test_redis_rate_limit.py tests/kill_switch/test_kill_switch_wiring.py \
             tests/scan/test_mcp_tool_annotations.py \
             tests/test_mcp_integration_0_10_18.py tests/test_identity.py \
+            tests/test_signed_identity_call_path_1_4_0.py \
             tests/test_effect_guard_0_10_29.py \
             tests/test_attested_admission.py tests/test_result_masking_0_10_29.py \
             tests/test_mcp_tool_pins_0_10_29.py tests/test_permission_prompt_0_10_29.py \
@@ -347,15 +348,15 @@ jobs:
     # under strict mode, and its tests run every shared door vector through a real
     # airlock serve (started from this checkout) and read the verdicts back through the
     # client, so the client and the Python decision cannot drift apart.
-    name: typescript (node ${{ matrix.node }})
+    # One job per Node version, each with a fixed name, not a matrix: a matrix job its
+    # `if` skips reports under the unexpanded name, so the required checks
+    # `typescript (node 20)` and `typescript (node 22)` never arrived and a pull
+    # request that changes no client could not merge. Keep the two jobs' steps the same.
+    name: typescript (node 20)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ["20", "22"]
     defaults:
       run:
         working-directory: clients/typescript
@@ -366,7 +367,41 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: "20"
+      - name: Install agent-airlock (the server the tests talk to)
+        working-directory: .
+        run: |
+          pip install -e .
+      - name: Install, type-check and test
+        env:
+          AIRLOCK_PYTHON: python
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+
+  typescript-node22:
+    # 0.16.0: the TypeScript client for airlock serve (clients/typescript). It type-checks
+    # under strict mode, and its tests run every shared door vector through a real
+    # airlock serve (started from this checkout) and read the verdicts back through the
+    # client, so the client and the Python decision cannot drift apart.
+    # The same job as `typescript`, on Node 22.
+    name: typescript (node 22)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.clients == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
       - name: Install agent-airlock (the server the tests talk to)
         working-directory: .
         run: |

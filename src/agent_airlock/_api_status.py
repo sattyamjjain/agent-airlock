@@ -858,6 +858,9 @@ SUBMODULES: Final[dict[str, Submodule]] = {
         "schemas under `schemas/door/v1/` are covered on their own",
     ),
     "agent_airlock.effect_guard": Submodule("provisional", "at-most-once dispatch (step 6.5)"),
+    "agent_airlock.identity": Submodule(
+        "provisional", "Ed25519-signed agent identity and its call-path check (1.4.0)"
+    ),
     "agent_airlock.integrations.agent_commerce_caps": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.agno": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.anthropic": Submodule("provisional", _ADAPTER),
@@ -872,6 +875,7 @@ SUBMODULES: Final[dict[str, Submodule]] = {
     "agent_airlock.integrations.haystack": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.langchain": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.langgraph": Submodule("provisional", _ADAPTER),
+    "agent_airlock.integrations.litellm_guardrail": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.llamaindex": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.microsoft_agent_framework": Submodule("provisional", _ADAPTER),
     "agent_airlock.integrations.openai_agents": Submodule("provisional", _ADAPTER),

@@ -162,6 +162,11 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
   approved it or a managed config installed it; an agent must not write that approval
   itself, since the gate exists so an agent cannot set up auto-running code. For the live
   check on 2026-12-08 Sattyam granted a scoped permission rule.
+- **Role policies.** `examples/coding-agent-policies/` (five Claude Code roles, held by
+  `tests/test_coding_agent_policies.py`) works within `policy_v1` as it is: `allowed_roots`
+  bounds reads and writes alike (no per-tool path rules), and a shell list in a file
+  replaces its default (`redirect_deny = ["*"]` is used, `read_deny` is left unset), so
+  each file's comments say what it cannot express rather than adding a field.
 - **`airlock hook-lint`** checks a host's hook config fails closed, looking inside
   `bash -c` wrappers: Droid needs `onFailure: block`; Augment, Devin, Codex and Gemini need
   `|| exit 2` or the launcher. Kiro is linted only in its V3 list shape.

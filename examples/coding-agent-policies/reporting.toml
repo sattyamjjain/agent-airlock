@@ -1,0 +1,34 @@
+# reporting: a coding agent that turns the findings of an earlier step into a report,
+# through Claude Code's hooks (`airlock hook --host claude-code --policy <this file>`).
+# Guide: docs/guide/coding-agent-policies.md.
+#
+# It reads and writes only reports/: put its inputs there (a findings file, a diff) before
+# it starts, and read the report from there after. Start the hook in the checkout:
+# "reports" below is read from the directory the process that loads this file starts in,
+# once, when it loads.
+#
+# What it enforces, for each call the hook sees:
+# - Read, Grep, Glob, Write and Edit reach only reports/, through no symbolic link
+#   (allow_symlinks = false refuses a path that passes through one, so a link
+#   reports/out -> ../src is refused, and so is reports/../src).
+# - No Bash, MultiEdit or NotebookEdit, no WebFetch, WebSearch or MCP tool: it cannot run a
+#   program, reach the network or post the report itself, and default_deny refuses every
+#   other tool.
+#
+# What it does not enforce:
+# - policy_v1 has no per-tool path rules, so allowed_roots bounds reads and writes alike:
+#   this agent cannot read the source. If the report needs it, run discovery.toml first and
+#   give this step its output.
+# - Glob's pattern is read as a path from the working directory, not from Glob's path
+#   argument: write `reports/*.md`, since a bare `*.md` is read as ./*.md and refused.
+# - What the report says. Text copied from the findings can carry instructions meant for
+#   whoever, or whatever, reads the report next.
+
+schema_version = 1
+default_deny = true
+allowed_tools = ["Read", "Grep", "Glob", "Write", "Edit"]
+denied_tools = ["Bash", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*"]
+
+[airlock.filesystem]
+allowed_roots = ["reports"]
+allow_symlinks = false

@@ -172,6 +172,7 @@ Keep the private key out of the repository and out of the agent's reach.
   ML-DSA-signed tokens. No mainstream identity provider issues them yet.
 - **Releases.** PyPI's attestations for agent-airlock are made by PyPI Trusted Publishing with
   Sigstore, which signs with ECDSA P-256. A post-quantum path for them does not exist yet.
-- **Signed agent identity** stays Ed25519, and nothing on the call path verifies it.
+- **Signed agent identity** stays Ed25519, whether the host verifies it or, since 1.4.0,
+  `SecurityPolicy(identity_keys=...)` does on the call path.
 - **SLH-DSA, FN-DSA and HQC** are not supported: `cryptography` has no SLH-DSA, and FN-DSA and
   HQC have no final NIST standard.

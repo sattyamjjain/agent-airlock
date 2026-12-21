@@ -1,0 +1,64 @@
+# validation: a coding agent that runs a project's tests and reports the result, through
+# Claude Code's hooks (`airlock hook --host claude-code --policy <this file>`).
+# Guide: docs/guide/coding-agent-policies.md.
+#
+# A test run executes the code under test, a pull request's if it came from one: pytest
+# imports conftest.py, npm test runs a script from package.json, go test and cargo test
+# build and run the code and may download dependencies. Airlock checks each call before it
+# runs; it does not sandbox Bash or see what a test does once it starts. Run this agent in
+# a VM or container with no secrets in its environment or files and no network access the
+# tests do not need. This file is one layer, not the boundary.
+#
+# Start the hook in the checkout: "." below is the directory the process that loads this
+# file starts in, read once when it loads.
+#
+# What it enforces, for each call the hook sees:
+# - Bash runs only the test runners and readers `allow` lists (`python -m pytest` and
+#   `env pytest` count as pytest). Every other program is refused (default = "deny").
+#   Network clients, gh, git's network commands and package installs are also refused by
+#   name, so a rule added to `allow` later cannot let them in.
+# - internal_urls = "deny" with no allow_internal_hosts refuses a command that names a
+#   cloud-metadata, private, link-local or loopback address
+#   (`pytest --base-url http://169.254.169.254/`, `--url http://127.0.0.1:8080/`).
+# - No shell writes (redirect_deny = ["*"], so `pytest > results.txt` is refused; read the
+#   output instead), no Write or Edit, no WebFetch, WebSearch or MCP tool.
+# - The shell's read_deny defaults stay (`cat .env`, `cat /proc/self/environ` are refused),
+#   and printenv, env and ps are refused because no rule allows them.
+# - Read, Grep and Glob read only below ".", through links that stay below it, and never
+#   the files deny_patterns names.
+#
+# What it does not enforce:
+# - Anything the test run does: the code it runs can read the environment, open sockets and
+#   write files. That is the VM's job.
+# - A path a test runner writes through its own options (`pytest --junitxml=/tmp/x.xml`):
+#   the shell check reads redirections and the writers it knows, not every program's
+#   options. `pytest -p NAME` loads a plugin.
+# - The read limits in discovery.toml apply here too: Bash reads outside the checkout that
+#   read_deny does not name, a recursive search reads what lies below it, and an existing
+#   link is not followed by the shell check.
+
+schema_version = 1
+default_deny = true
+allowed_tools = ["Read", "Grep", "Glob", "Bash"]
+denied_tools = ["Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "mcp__*"]
+
+[shell_command_policy]
+allow = [
+    "pytest", "npm test", "go test", "cargo test",
+    "rg", "cat", "ls", "head", "tail", "wc",
+    "git status", "git diff", "git log",
+]
+deny = [
+    "curl", "wget", "nc", "ncat", "socat", "telnet", "ftp", "ssh", "scp", "sftp", "rsync",
+    "gh", "git push", "git fetch", "git pull", "git clone", "git remote",
+    "pip install", "npm install", "npm publish",
+]
+default = "deny"
+redirect_deny = ["*"]
+git_remotes = []
+internal_urls = "deny"
+
+[airlock.filesystem]
+allowed_roots = ["."]
+allow_symlinks = true
+deny_patterns = ["**/.env*", "**/.git/**", "**/*.pem", "**/*.key", "**/.ssh/**", "**/.aws/**", "**/.npmrc", "**/.pypirc", "**/.netrc"]
