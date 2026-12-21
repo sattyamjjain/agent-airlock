@@ -134,7 +134,6 @@ the check cannot follow (``python -c ...``) included: only enforcing mode stops 
 from __future__ import annotations
 
 import bisect
-import copy
 import fnmatch
 import functools
 import ipaddress
@@ -17063,6 +17062,27 @@ class _InterpreterPlace(NamedTuple):
     find_starts: tuple[str, ...] | None
 
 
+#: (1.3.10) The characters of command text the walk of a line's readings' modules may walk,
+#: per character of the line, and at least: past them the line is refused
+#: (:meth:`_Walk._first_walk`). One walk of each reading's commands is what a line with a
+#: few interpreters needs; a value per depth of a nested module chain is quadratic.
+_MODULE_WORK = 4
+_MODULE_WORK_FLOOR = 1024
+
+
+def _copied(value: Any) -> Any:
+    """(1.3.10) A copy of one of :data:`_VARIABLE_STATE`, as deep as the walk changes it:
+    its lists, sets and dicts, and the lists, sets and dicts they hold, never the strings
+    and tuples (one ``copy.deepcopy`` per reading cost more than its walk)."""
+    if isinstance(value, dict):
+        return {key: _copied(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copied(item) for item in value]
+    if isinstance(value, set):
+        return set(value)
+    return value
+
+
 #: (1.3.10) an entry of :attr:`_Walk._interpreters`
 _Interpreted = tuple[_Interpreter, list[str], tuple[int, ...] | None, bool, int, _InterpreterPlace]
 
@@ -17226,6 +17246,24 @@ class _Walk:
         default_factory=list, repr=False
     )
     _walked: set[tuple[object, ...]] = field(default_factory=set, repr=False)
+    #: (1.3.10) while the commands a reading's module runs are walked (:meth:`command`):
+    #: each command walked with the walk as it began it, by its words and place, with the
+    #: least depth it was walked at and how much deeper it went; whether the walk is still
+    #: as it began this module's commands (no variable recorded, no text tokenized); how
+    #: often text was tokenized; the walk's variables as it began the round; the deepest
+    #: command; the characters of command text still to walk; and the length of the line
+    _module_walk: bool = field(default=False, repr=False)
+    _module_walked: dict[tuple[object, ...], tuple[int, int]] = field(
+        default_factory=dict, repr=False
+    )
+    _module_clean: bool = field(default=False, repr=False)
+    _module_texts: int = field(default=0, repr=False)
+    _module_mark: tuple[object, ...] = field(default=(), repr=False)
+    _module_deepest: int = field(default=0, repr=False)
+    _module_work: int = field(default=0, repr=False)
+    _line_length: int = field(default=0, repr=False)
+    #: (1.3.10) while a find action that runs elsewhere (``-execdir``) is walked
+    _elsewhere: bool = field(default=False, repr=False)
     #: (1.3.4) the functions the lines the walk scanned define (:attr:`_Line.functions`)
     functions: set[str] = field(default_factory=set)
     #: (1.3.4) The variables each command has the shell evaluate again
@@ -17466,8 +17504,10 @@ class _Walk:
         walk.stdin_fed = stdin_fed
         walk.lenient_vars = lenient_vars
         if isinstance(command, str):
+            walk._line_length = len(command)
             segments = _segments(command, walk)
         elif isinstance(command, list | tuple) and all(isinstance(a, str) for a in command):
+            walk._line_length = _length(list(command))
             segments = [list(command)]
         else:
             raise _Unanalyzable(f"it is a {type(command).__name__}, not text or an argv list")
@@ -17536,13 +17576,19 @@ class _Walk:
         Links they make are read as the line's are (:func:`_refuse_descriptor_links`)."""
         links, commands = len(self.links), len(self.everything)
         budget = [2 * _MAX_VARIANTS * (1 + len(self._interpreters))]
+        self._module_work = _MODULE_WORK * self._line_length + _MODULE_WORK_FLOOR
         start = 0
+        values: dict[str, list[str]] | None = None
         while start < len(self._interpreters):
             entries = self._interpreters[start:]
             start = len(self._interpreters)
             self._interpreter_values_again(entries)
-            self._interpreter_run_time_words(entries)
+            values = self._interpreter_run_time_words(entries)
+            self._module_mark = self._variable_mark()
             self._walk_readings(budget)
+        if values is not None:
+            # once, with every interpreter: per round it was quadratic in a nested chain
+            self._hold_valued_globs(values)
         if self.links and (len(self.links) > links or len(self.everything) > commands):
             _refuse_descriptor_links(self)
 
@@ -17585,10 +17631,21 @@ class _Walk:
         """(1.3.10) Walk ``commands`` as :meth:`command` walks what an interpreter at
         ``place`` runs. A Python module sets no shell variable, so what the walk records of
         the line's variables (:data:`_VARIABLE_STATE`) is put back as it was: ``python3
-        $NOPE -m mapfile X && cat $X/.env`` still reads ``$X/.env`` as written."""
+        $NOPE -m mapfile X && cat $X/.env`` still reads ``$X/.env`` as written. A command
+        walked already at that place, here or nearer the line, is not walked again
+        (:meth:`_first_walk`)."""
         named, starts = self.find_named, self.find_starts
         self.find_named, self.find_starts = place.find_named, place.find_starts
-        state = {name: copy.deepcopy(getattr(self, name)) for name in _VARIABLE_STATE}
+        walking, self._module_walk, self._module_clean = self._module_walk, True, True
+        context = (place.fed, place.extended, place.marker, at, place.scope, place.beside)
+        if all(
+            isinstance(item, list) and self._walked_already(item, place.depth + 1, context)
+            for item in commands
+        ):  # each walked already: a walk that records no variable leaves them as they were
+            self.find_named, self.find_starts = named, starts
+            self._module_walk, self._module_clean = walking, False
+            return
+        state = {name: _copied(getattr(self, name)) for name in _VARIABLE_STATE}
         try:
             for item in commands:
                 if isinstance(item, str) and place.marker and place.marker in item:
@@ -17598,6 +17655,8 @@ class _Walk:
                 pieces = (
                     _segments(item, self, None, place.beside) if isinstance(item, str) else [item]
                 )
+                if isinstance(item, str):
+                    self._tokenized()
                 for segment in pieces:
                     self.command(
                         segment,
@@ -17611,9 +17670,63 @@ class _Walk:
                     )
         finally:
             self.find_named, self.find_starts = named, starts
+            self._module_walk, self._module_clean = walking, False
             for name, kept in state.items():
                 setattr(self, name, kept)
             self._may_set = None
+
+    def _variable_mark(self) -> tuple[object, ...]:
+        """(1.3.10) The size of what the walk records of the line's variables
+        (:data:`_VARIABLE_STATE`): each grows only, between the points it is put back, so an
+        equal mark is the same record."""
+        sizes: list[object] = [self.reset_all, self.make_risky, self.body_line]
+        for name in _VARIABLE_STATE:
+            value = getattr(self, name)
+            if isinstance(value, dict):
+                sizes += [len(value), sum(len(item) for item in value.values())]
+            elif isinstance(value, list | set):
+                sizes.append(len(value))
+        return tuple(sizes)
+
+    def _tokenized(self) -> None:
+        """(1.3.10) Text was tokenized while a module's commands are walked: what the walk
+        records of words (``$`` words, globs, functions, arrays) may have grown, so no
+        command walked before is taken as walked again (:meth:`_walked_already`)."""
+        if self._module_walk:
+            self._module_texts += 1
+            self._module_clean = False
+
+    def _module_key(self, argv: list[str], context: tuple[object, ...]) -> tuple[object, ...]:
+        """(1.3.10) A command :meth:`command` walks, by its words, its place and the walk
+        as it begins it."""
+        segment = (
+            (argv.at, argv.plain, argv.scope, argv.loose, argv.body_line)
+            if isinstance(argv, _Segment)
+            else None
+        )
+        return (
+            tuple(argv),
+            segment,
+            context,
+            self.find_named,
+            self.find_starts,
+            self._elsewhere,
+            self._module_texts,
+            self._module_mark,
+        )
+
+    def _walked_already(self, argv: list[str], depth: int, context: tuple[object, ...]) -> bool:
+        """(1.3.10) Whether ``argv`` was walked already, while a module's commands are
+        walked, at ``depth`` or nearer the line, with the walk as it is now: everything it
+        records is recorded then. Raises where walking it here would nest too deep."""
+        if not (self._module_walk and self._module_clean):
+            return False
+        seen = self._module_walked.get(self._module_key(argv, context))
+        if seen is None or seen[0] > depth:
+            return False
+        if depth + seen[1] > _MAX_DEPTH:
+            raise _Unanalyzable("its wrappers nest too deep")
+        return True
 
     def _interpreter_values_again(self, entries: list[_Interpreted]) -> None:
         """Read each interpreter's ``$`` words again once the whole line is walked (1.3.3),
@@ -17657,16 +17770,19 @@ class _Walk:
                     added = True
         return values, added
 
-    def _interpreter_run_time_words(self, entries: list[_Interpreted]) -> None:
+    def _interpreter_run_time_words(
+        self, entries: list[_Interpreted]
+    ) -> dict[str, list[str]] | None:
         """(1.3.4) Refuse what the shell gives an interpreter's option words when it runs
         from words the line holds, and read them in every text the shell may make of them
         (:func:`_refuse_run_time_options`), once the whole line is walked; then hold a glob
         any value the line gives may put among its options (:meth:`_hold_valued_globs`). An
         element a line assigns, a loop's words and a literal here-string a ``read`` takes
         are read as values (:func:`_interpreter_values`). Since 1.3.10 only ``entries``,
-        and the readings that run a module are kept for :meth:`_walk_readings`."""
+        the readings that run a module are kept for :meth:`_walk_readings`, and the values
+        read are returned for :meth:`_read_interpreters` to hold globs with, once."""
         if not entries:
-            return
+            return None
         run_time, fed = self._run_time()
         values, added = self._line_values()
         for name, value in fed:
@@ -17690,7 +17806,7 @@ class _Walk:
                 stdin_fed=self.stdin_fed,
             )
             self._readings += [(place, at, reading) for reading in found]
-        self._hold_valued_globs(values)
+        return values
 
     def _hold_valued_globs(self, values: dict[str, list[str]]) -> None:
         """(1.3.4) Hold each glob a value may put among an interpreter's options
@@ -17834,9 +17950,48 @@ class _Walk:
         """Walk one command. ``marker`` is the text ``find -exec`` (``{}``) or ``xargs -I``
         puts its input in place of, inherited by what the command runs (1.2.1): a shell
         line holding it is decided by that input, so it is refused. ``at`` is where the
-        command sits: a :class:`_Segment`'s own, else the command that runs it."""
+        command sits: a :class:`_Segment`'s own, else the command that runs it.
+
+        (1.3.10) While a module's commands are walked, a command walked already with the
+        walk as it is now, at this depth or nearer the line, is not walked again
+        (:meth:`_walked_already`), and each walk spends the command's characters from
+        :attr:`_module_work`: past it the line is refused, as the readings left would go
+        unread (``X=v1; ...; X=v31; python3 -m python3 ... $X`` walks the chain once per
+        value and depth)."""
+        if not self._module_walk:
+            self._command(argv, depth, fed, extended, marker, at, scope, beside_walk)
+            return
+        context = (fed, extended, marker, at, scope, beside_walk)
+        if self._walked_already(argv, depth, context):
+            return
+        key = self._module_key(argv, context) if self._module_clean else None
+        self._module_work -= _length(argv) + 1
+        if self._module_work < 0:
+            raise _Unanalyzable("its readings run more modules than the policy reads")
+        deepest, self._module_deepest = self._module_deepest, depth
+        try:
+            self._command(argv, depth, fed, extended, marker, at, scope, beside_walk)
+            reached = self._module_deepest
+        finally:
+            self._module_deepest = max(deepest, self._module_deepest)
+        if key is not None and self._module_clean:
+            self._module_walked[key] = (depth, reached - depth)
+
+    def _command(
+        self,
+        argv: list[str],
+        depth: int,
+        fed: bool,
+        extended: bool,
+        marker: str | None,
+        at: tuple[int, ...] | None,
+        scope: tuple[int, ...],
+        beside_walk: bool,
+    ) -> None:
+        """:meth:`command`'s walk of one command."""
         if depth > _MAX_DEPTH:
             raise _Unanalyzable("its wrappers nest too deep")
+        self._module_deepest = max(self._module_deepest, depth)
         plain = loose = False
         if isinstance(argv, _Segment):
             at, plain, scope, loose = argv.at, argv.plain, argv.scope, argv.loose
@@ -17909,6 +18064,19 @@ class _Walk:
                 break
             if word == "function":
                 self.functions |= _function_keyword_names(argv[index + 1 :])
+        if self._module_clean and (
+            ((loose or plain) and at is not None)
+            or (isinstance(argv, _Segment) and argv.body_line)
+            or compound
+            or unread
+            or resets
+            or "function" in argv
+            or _assigned_names(argv)
+            or _assignments(argv)
+            or _loop_values(argv)
+            or _unset_names(argv)
+        ):
+            self._module_clean = False  # (1.3.10) it recorded a variable
         argv = _command_words(argv, launched, lenient=self.lenient_vars)
         if self.decode:
             undecoded = argv
@@ -17985,6 +18153,7 @@ class _Walk:
                 # (1.2.1) text that may set any variable: a sourced file, or eval of a
                 # value the shell expands (`eval "$G"`; eval's own quoted text is walked)
                 self.reset_all = True
+                self._module_clean = False
                 if loose and at is not None:
                     self.reset_all_places.setdefault(scope, []).append(at)
             new_reader = program in _NEW_READERS or other_shell or runner
@@ -18212,9 +18381,15 @@ class _Walk:
                 placed = within if own else None
                 beside = beside_walk or (new_reader and own)
                 pieces = _segments(item, self, placed, beside) if isinstance(item, str) else [item]
+                if isinstance(item, str):
+                    self._tokenized()
                 start = len(self.writes)
-                for segment in pieces:
-                    self.command(segment, depth + 1, feeds, appended, marker, at, scope, beside)
+                away, self._elsewhere = self._elsewhere, self._elsewhere or item in elsewhere
+                try:
+                    for segment in pieces:
+                        self.command(segment, depth + 1, feeds, appended, marker, at, scope, beside)
+                finally:
+                    self._elsewhere = away
                 if item in elsewhere:
                     self.writes[start:] = [
                         replace(write, elsewhere=True) for write in self.writes[start:]

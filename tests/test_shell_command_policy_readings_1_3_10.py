@@ -7,11 +7,19 @@ a module; its commands are walked where the interpreter sits. Each refusal here 
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
+from agent_airlock import shell_command_policy as module
 from agent_airlock.policy_presets import shell_command_defaults
-from agent_airlock.shell_command_policy import ShellCommandPolicy, _Walk
+from agent_airlock.shell_command_policy import (
+    ShellCommandPolicy,
+    _InterpreterPlace,
+    _Unanalyzable,
+    _Walk,
+)
 
 ALLOW = shell_command_defaults(default="allow")["shell_policy"]
 OPEN = ShellCommandPolicy(default="allow")
@@ -92,6 +100,8 @@ class TestShadowKeepsTheUrlReason:
             "python3 $A $B $C $D -m http.server",
             "python3 ${A[0]} $* ${NOPE:-} -m $A -e a.tar .git/hooks",
             "python3 $NOPE -m sh",
+            " ".join(f"X=v{i};" for i in range(31)) + " python3 " + "-m python3 " * 14 + "$X",
+            "python3 $NOPE -m runpy " + "env " * 20 + "true",
         ],
     )
     def test_an_unreadable_host_is_refused_in_shadow_mode(self, reading: str) -> None:
@@ -114,3 +124,81 @@ class TestShadowKeepsTheUrlReason:
     def test_without_one_the_reading_s_refusal_stands(self) -> None:
         decision = OPEN.decide("curl https://example.com/; python3 $A $B $C $D -m http.server")
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable")
+
+
+_VALUES = " ".join(f"X=v{i};" for i in range(31)) + " "
+_CHAIN = "python3 " + "-m python3 " * 14 + "$X"
+_HOOK = ".git/hooks/pre-commit"
+
+
+def _place(depth: int) -> _InterpreterPlace:
+    return _InterpreterPlace(depth, False, False, None, (), False, None, None)
+
+
+def _module_walk(walk: _Walk, depth: int, commands: list[object]) -> None:
+    if hasattr(walk, "_variable_mark"):
+        walk._module_mark = walk._variable_mark()
+    walk._walk_commands(_place(depth), None, commands)  # type: ignore[arg-type]
+
+
+class TestReadingsWorkIsBounded:
+    """A line's readings walk each module's commands once at a place, and walk at most a
+    few times the line's length of command text: past it the line is refused."""
+
+    def test_a_nested_chain_with_many_values_is_refused_quickly(self) -> None:
+        line = _VALUES + "; ".join([_CHAIN] * 20)
+        started = time.perf_counter()
+        decision = OPEN.decide(line)
+        elapsed = time.perf_counter() - started
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable")
+        assert "its readings run more modules than the policy reads" in decision.detail
+        assert elapsed < 3.0, elapsed
+
+    def test_a_chain_walked_once_is_not_walked_at_each_depth(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(module, "_MODULE_WORK", 10**6, raising=False)
+        walked = [0]
+        command = _Walk.command
+
+        def counted(self: _Walk, *args: object, **kwargs: object) -> None:
+            walked[0] += 1
+            command(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(_Walk, "command", counted)
+        assert OPEN.decide(_VALUES + _CHAIN).verdict == "allow"
+        assert walked[0] < 1000, walked[0]
+
+    def test_a_short_line_s_readings_are_walked(self) -> None:
+        for line in [
+            "for v in 3.10 3.11 3.12; do python$v -m venv .venv$v; done",
+            "X=-m; python3 $X venv .venv && python3 $NOPE -m pip --version",
+        ]:
+            assert OPEN.decide(line).rule != "unanalyzable", line
+
+
+class TestAWalkOnceIsOnlyAWalkAlike:
+    """A command a module's walk met before is walked again where the walk has changed
+    since: a variable recorded, text tokenized, or a depth it would nest too deep from."""
+
+    @pytest.mark.parametrize("setter", [["X=cp"], "X=cp"])
+    def test_a_value_recorded_before_it_is_read(self, setter: object) -> None:
+        walk = _Walk.of("X=true; true")
+        _module_walk(walk, 0, [["$X", "a", _HOOK]])
+        assert not any(write.target == _HOOK for write in walk.writes)
+        _module_walk(walk, 0, [setter, ["$X", "a", _HOOK]])
+        assert any(write.target == _HOOK for write in walk.writes)
+
+    def test_a_walk_too_deep_from_here_is_refused(self) -> None:
+        walk = _Walk.of("true")
+        nested = ["env"] * 6 + ["true"]
+        _module_walk(walk, 0, [nested])
+        with pytest.raises(_Unanalyzable, match="nest too deep"):
+            _module_walk(walk, 12, [nested])
+
+    def test_a_glob_tokenized_text_shows_is_read_after_it(self) -> None:
+        walk = _Walk.of("true")
+        _module_walk(walk, 0, [["node", "*", "x.js"]])
+        assert not walk.planted
+        _module_walk(walk, 0, ["ls * | cat", ["node", "*", "x.js"]])
+        assert ("node", "*", None, False) in walk.planted
