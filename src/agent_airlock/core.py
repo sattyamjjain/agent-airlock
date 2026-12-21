@@ -2377,6 +2377,14 @@ def join_run(context: AirlockContext[Any], run: AirlockContext[Any]) -> None:
 _RETIRED_CONTROL_ARGUMENTS = ("_airlock_tier", "_airlock_input_tokens")
 
 
+def _held_unscoped(guard: Any, call_id: str) -> bool:
+    """Whether ``guard``'s store holds a record under the bare ``call_id``, which a door
+    keys under its principal and session instead. A store that cannot be read by id (one
+    without ``get``) is not looked in."""
+    lookup = getattr(guard.store, "get", None)
+    return callable(lookup) and lookup(call_id) is not None
+
+
 def _call_metadata(context: AirlockContext[Any], key: str) -> Any:
     """A tag a host set on this call: the call's own context metadata first, then the context
     set around the call with ``with AirlockContext(metadata={...})``.
@@ -5246,6 +5254,16 @@ class Airlock:
         door = get_current_context()
         scope = door._effect_scope if door is not None else None
         if call_id is not None and scope is not None:
+            if _held_unscoped(guard, call_id):
+                # Kept under the bare tool_call_id (by a door before 1.3.10, or by an
+                # @Airlock call on a shared store): a call this door did not admit.
+                refused = door._replay_refusal if door is not None else None
+                logger.warning("effect_replay_refused", function=func_name, unscoped=True)
+                if isinstance(refused, AirlockResponse):
+                    return self._effect_refused(func_name, refused.error or "", refused)
+                return self._effect_refused(
+                    func_name, "the effect guard already holds a call under this tool_call_id"
+                )
             call_id = json.dumps([scope, call_id])
         try:
             ticket = guard.admit(

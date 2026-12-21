@@ -17,7 +17,13 @@ from agent_airlock.audit_summary import iter_audit_records
 from agent_airlock.doors import runs
 from agent_airlock.doors.engine import DecisionEngine
 from agent_airlock.doors.hosts import HOSTS, decide_hook
-from agent_airlock.effect_guard import EffectGuard, SQLiteEffectStore
+from agent_airlock.effect_guard import (
+    EffectGuard,
+    EffectRecord,
+    EffectStatus,
+    SQLiteEffectStore,
+    idempotency_key,
+)
 from agent_airlock.honeypot import BlockStrategy, HoneypotConfig
 from agent_airlock.integrations._engine_hooks import ToolCallGate
 
@@ -135,6 +141,21 @@ class TestTheNotAdmittedAnswers:
             "door_not_admitted",
             "policy_indeterminate",
         )
+
+
+class TestARecordUnderTheBareCallId:
+    """A record kept under the bare ``tool_call_id`` (a 1.3.9 door's on a durable store, or
+    an ``@Airlock`` call's on a shared one) is a call this door did not admit."""
+
+    @pytest.mark.parametrize("kind", ["memory", "sqlite"])
+    def test_refuses_its_replay(self, tmp_path: Path, kind: str) -> None:
+        guard = _guard(tmp_path, kind)
+        key = idempotency_key("send_email", {"to": "x"})
+        guard.store.begin(EffectRecord("c1", "send_email", key), rerun=False)
+        guard.store.finish("c1", EffectStatus.COMMITTED, "sent")
+        engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["*"], effect_guard=guard))
+        assert _says(engine, "c1") == "door_replay_not_admitted"
+        assert _says(engine, "c2") == "allow"
 
 
 class TestACallThatDidNotRun:
