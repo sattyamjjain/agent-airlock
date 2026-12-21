@@ -70,6 +70,7 @@ from ._base_dir import (
     current_base,
     file_uri_paths,
     file_uri_prose,
+    names_a_local_entry,
     path_texts,
     under_base,
 )
@@ -245,7 +246,8 @@ def checked_facts(call: GuardCall) -> dict[str, Any]:
                 host = _fact_host(url)
                 if host is not None:
                     hosts.append(host)
-                if not (is_path and scheme == "file"):
+                local = isinstance(value, str) and names_a_local_entry(url)
+                if not (is_path and (scheme == "file" or local)):
                     continue
                 # (1.3.10) a file: URI in a path argument names a path, a fact too
             # (1.3.8) a URL a WHATWG client reads that the reading above does not: one

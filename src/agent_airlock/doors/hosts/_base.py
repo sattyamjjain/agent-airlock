@@ -725,7 +725,10 @@ def _hook_verdict(
     derived = set(call.derived)
     anchor = engine.checks_paths()
     step3 = _step3_roles(engine, call, schema) if anchor else None
-    checked = _checked_arguments(call, schema, anchor=anchor, step3_roles=step3)
+    # (1.3.10) the door reads under the hook's cwd too: whether a string holding ``://``
+    # names an entry there (``_base_dir.names_a_local_entry``) never reads its own directory
+    with reading_under(call.cwd or ""):
+        checked = _checked_arguments(call, schema, anchor=anchor, step3_roles=step3)
     if isinstance(checked, str):
         refused = _ANCHOR_REFUSALS[checked](call)
         _refused(engine, adapter.name, call, refused, principal)

@@ -44,6 +44,7 @@ __all__ = [
     "current_base",
     "file_uri_paths",
     "file_uri_prose",
+    "names_a_local_entry",
     "path_texts",
     "reading_under",
     "trimmed",
@@ -288,6 +289,31 @@ def reading_under(directory: str | None) -> Iterator[BaseDirectory]:
 def current_base() -> BaseDirectory | None:
     """The base directory of the call in progress, or None when its host set none."""
     return _BASE.get()
+
+
+#: Where the first part of a path ends.
+_FIRST_SEPARATOR = re.compile(r"[/\\]")
+
+
+def names_a_local_entry(text: str) -> bool:
+    """(1.3.10) Whether the part of ``text`` up to its first ``/`` or ``\\`` names an entry
+    (a file, a directory, or a link, a dangling one too) where the call's tool opens a
+    relative path: under the call's base directory when a door set one, else in this
+    process's working directory.
+
+    A string holding ``://`` is a path to such a tool when it does, ``xy://creds`` opening
+    ``xy:/creds`` beside a directory named ``xy:``, and a URL when it does not. Nothing else
+    decides: no list of schemes, so ``s3:`` and ``https:`` are read alike. A door whose host
+    named no usable directory leaves nothing to look in, and the string is read as a URL, as
+    in 1.3.9.
+    """
+    first = _FIRST_SEPARATOR.split(text, maxsplit=1)[0]
+    if not first:
+        return False
+    base = _BASE.get()
+    if base is None:
+        return os.path.lexists(first)
+    return bool(base.path) and os.path.lexists(os.path.join(base.path, first))
 
 
 def under_base(path: str) -> str:

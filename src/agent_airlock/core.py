@@ -97,7 +97,14 @@ from ._arg_walk import (
     without_arguments,
     without_injected,
 )
-from ._base_dir import BaseDirectory, current_base, file_uri_paths, file_uri_prose, path_texts
+from ._base_dir import (
+    BaseDirectory,
+    current_base,
+    file_uri_paths,
+    file_uri_prose,
+    names_a_local_entry,
+    path_texts,
+)
 from ._coro import is_coroutine_function
 from ._log import structlog
 from ._path_segment import segment_problem
@@ -933,8 +940,9 @@ def _shaped_like_a_path(value: str) -> bool:
 
     # Relative paths with separators
     if "/" in value or "\\" in value:
-        # Exclude URLs
-        return "://" not in value
+        # Exclude URLs, but (1.3.10) not a string whose first part names an entry where the
+        # tool opens it: ``xy://creds`` opens ``xy:/creds`` beside a directory ``xy:``
+        return "://" not in value or names_a_local_entry(value)
 
     # Common file extensions
     return any(
@@ -1028,12 +1036,16 @@ def _looks_like_nested_path(key: str, value: str) -> bool:
 
 def _nested_path_text(key: str, value: str) -> bool:
     """:func:`_looks_like_nested_path`'s separator and extension tests, for one text (1.3.10:
-    each text a host may read the value as)."""
+    each text a host may read the value as). A string holding ``://`` is one when its first
+    part names an entry where the tool opens it (``_base_dir.names_a_local_entry``), with no
+    file extension needed; else it is a URL."""
+    if "://" in value:
+        return names_a_local_entry(value)
     has_separator = "/" in value or "\\" in value
     has_extension = value.lower().endswith(_PATH_EXTENSIONS)
     if key.lower() in PATH_PARAM_NAMES:
-        return (has_separator or has_extension) and "://" not in value
-    return has_separator and has_extension and "://" not in value
+        return has_separator or has_extension
+    return has_separator and has_extension
 
 
 def _prose(item: ArgumentValue, role: str | None, text: str) -> bool:
@@ -1252,14 +1264,22 @@ def _with_argument_names(
         yield item, role_for(item, roles)
 
 
+#: (1.3.10) An ``http`` or ``https`` URL, which ``bind_resolved_paths`` passes as given.
+_WEB_URL = re.compile(r"[\x00-\x20]*https?://", re.IGNORECASE)
+
+
 def _bound_path_value(value: Any, path: str, resolved: Path) -> Any:
     """What ``FilesystemPolicy(bind_resolved_paths=True)`` hands the tool for ``value``.
 
     A plain path string becomes the absolute path it resolved to, a ``pathlib`` path the
     same, in its own class. None (passed as given): a ``file:`` URI, whose string is not
-    the path, and any other ``os.PathLike``, whose type cannot be rebuilt.
+    the path, any other ``os.PathLike``, whose type cannot be rebuilt, and (1.3.10) an
+    ``http`` or ``https`` URL, read as a path only beside a directory so named: the tool
+    gets the URL. A string of another scheme so read is bound.
     """
     if isinstance(value, str):
+        if _WEB_URL.match(value):
+            return None
         return str(resolved) if str.__eq__(value, path) is True else None
     if isinstance(value, PurePath):
         return type(value)(resolved)
