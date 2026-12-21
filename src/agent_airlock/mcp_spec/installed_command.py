@@ -61,6 +61,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from .._log import structlog
+from .install_command import _launcher_words, _python_name
 
 logger = structlog.get_logger("agent-airlock.mcp_spec.installed_command")
 
@@ -816,6 +817,11 @@ class _Reader:
         else:
             for program in self._which(argv[0], context):
                 self._program(program)
+            # (1.3.10) a Python only the shared fold reads (`py -3.12 -m srv`, `python3-dbg
+            # srv.py`) is judged as one too: its own file stays judged, as before
+            words = _launcher_words(argv) if _python_name(argv[0]) is not None else None
+            if words:
+                self._python(argv[0], words[1:], context)
 
     def _which(self, word: str, context: _Context) -> list[str]:
         """Where ``word`` is found: as a path from the command's directory, or on the
@@ -1099,10 +1105,16 @@ def _interpreter_of(path: str) -> str | None:
         return launcher.group(1) if launcher else None
     if _program_name(words[0]) == "env":
         names = [word for word in words[1:] if not word.startswith("-") and "=" not in word]
-        if not names or not _PYTHON.fullmatch(_program_name(names[0])):
+        if not names or not _runs_python(names[0]):
             return None
         return shutil.which(names[0])
-    return words[0] if _PYTHON.fullmatch(_program_name(words[0])) else None
+    return words[0] if _runs_python(words[0]) else None
+
+
+def _runs_python(word: str) -> bool:
+    """Whether a first line's program is a Python: by this module's name pattern, or
+    (1.3.10) by the shared fold (``python3-dbg``, ``python3.12d``)."""
+    return bool(_PYTHON.fullmatch(_program_name(word))) or _python_name(word) is not None
 
 
 def _launcher_shebang(path: str) -> bytes | None:

@@ -166,6 +166,7 @@ from .filesystem import (
     _without_kernel_prefixes,
     short_name_forms,
 )
+from .mcp_spec.install_command import _launcher_words, _python_name
 from .mcp_spec.subprocess_arg_guard import (  # nosec B404 - a constant, not subprocess
     _DEFAULT_DANGEROUS_ENV_VARS,
 )
@@ -5421,24 +5422,25 @@ def _wrapper(program: str) -> _Wrapper | None:
     return _WRAPPERS.get(stem if stem is not None else program)
 
 
-def _free_threaded(name: str) -> str | None:
-    """(1.3.10) The Python a free-threaded build's name is without its ``t``
-    (``python3.13t``, ``python3t``), or None."""
-    if name[-1:] == "t" and name[-2:-1].isdigit() and _is_python(name[:-1]):
-        return name[:-1]
-    return None
-
-
 def _named_interpreter(word: str) -> _Interpreter | None:
     """(1.3.10) The interpreter a program word names by a path :func:`_program` keeps
-    whole (``./venv/bin/python``), read by its file's name, or by a free-threaded Python's
-    name (``python3.13t``); None for any other word. :meth:`_Walk.command` reads it as that
-    interpreter, but it stays no wrapper: a rule for ``python`` admits no such program, and
-    an allow rule reads its command as written."""
+    whole (``./venv/bin/python``), read by its file's name, or a Python named in any
+    spelling ``_python_name`` folds (``python3.13t``, ``PYTHON3``, ``python.exe``,
+    ``C:\\Python312\\python.exe``, ``python3-dbg``, the launcher ``py``); None for any other
+    word. :meth:`_Walk.command` reads it as that interpreter (the launcher's words through
+    ``_launcher_words``), but it stays no wrapper: a rule for ``python`` admits no such
+    program, and an allow rule reads its command as written."""
+    if _python_name(word) is not None:
+        return _PYTHON
     _directory, slash, name = word.rpartition("/")
-    plain = _free_threaded(name)
-    reader = _wrapper(plain or name) if (slash and name) or plain else None
+    reader = _wrapper(name) if slash and name else None
     return reader if isinstance(reader, _Interpreter) else None
+
+
+def _interpreter_named(word: str) -> _Wrapper | None:
+    """(1.3.10) The reader of a program word as the writers' table names it
+    (:func:`_writer_name`), or the interpreter :func:`_named_interpreter` reads it as."""
+    return _wrapper(_writer_name(word)) or _named_interpreter(word)
 
 
 def _names_an_interpreter(word: str) -> bool:
@@ -13038,9 +13040,10 @@ def _python_module_writes(argv: list[str], extended: bool) -> list[_Destination]
     """(1.3.4) Where a Python's ``-m MODULE`` writes (:func:`_python_cli_writes`), its
     options read with :data:`_PYTHON_GRAMMAR`; and, where xargs or find adds words to a
     module that writes, an undecided target. Python is no :data:`_WRITERS` program: that
-    would hold every ``$`` word of ``python3 x.py $X``."""
+    would hold every ``$`` word of ``python3 x.py $X``. (1.3.10) A Python in any spelling
+    ``_python_name`` folds; the launcher's words come as ``_launcher_words`` gives them."""
     name = _writer_name(argv[0]) if argv else ""
-    if not _is_python(name) and _free_threaded(name) is None:  # (1.3.10) `python3.13t`
+    if not _is_python(name) and (not argv or _python_name(argv[0]) is None):
         return []
     args = argv[1:]
     index = 0
@@ -13311,7 +13314,7 @@ def _planted_globs(argv: list[str], globbed: AbstractSet[str]) -> tuple[str, lis
     :data:`_PLANTED_PATHS` and is no interpreter (``python3.12`` is one)."""
     for part in _coreutils_argvs(argv):
         program = _writer_name(part[0]) if part else ""
-        reader = _wrapper(program)
+        reader = _interpreter_named(part[0]) if part else None  # (1.3.10) `py *`
         if (
             program not in _PLANTED_HELD
             and program not in _PLANTED_PATHS
@@ -13372,7 +13375,7 @@ def _valued_globs(
     as :func:`_planted_globs` reads ``node *.js``: the shell expands it before the
     interpreter reads its options, so it may expand to a file named like one. A value with
     :data:`_PATTERN_SYNTAX` (``shopt -s extglob; X='@(-e1|x)'; node $X``) is held whole."""
-    reader = _wrapper(_writer_name(argv[0])) if argv else None
+    reader = _interpreter_named(argv[0]) if argv else None
     if not isinstance(reader, _Interpreter):
         return []
     args = argv[1:]
@@ -13416,7 +13419,7 @@ def _shifting_words(
     with :data:`_PATTERN_SYNTAX`, which zsh's ``EXTENDED_GLOB`` reads as a pattern (``^x``
     matches a file named ``-e1``). Held only where the line may turn the option on
     (:meth:`_Walk._hold_shifting_words`)."""
-    reader = _wrapper(_writer_name(argv[0])) if argv else None
+    reader = _interpreter_named(argv[0]) if argv else None
     if not isinstance(reader, _Interpreter):
         return [], []
     args = argv[1:]
@@ -17424,6 +17427,9 @@ class _Walk:
     #: install checks read them (:func:`_innermost_argvs`); allow rules read the command
     #: as written, as before
     beside_leaves: list[tuple[list[str], bool]] = field(default_factory=list)
+    #: (1.3.10) the first refusal such an interpreter meets: :meth:`of` raises it once the
+    #: line is walked (:meth:`_defer`)
+    _deferred: _Unanalyzable | None = field(default=None, repr=False)
     #: (1.3.10) in a reading that drops keywords and precommand words, the values the words
     #: after them assign (``{ X=-e1``, ``then M=-m``): an interpreter's readings read them
     #: (:meth:`_line_values`), as the first reading does from the words with the keywords
@@ -17677,8 +17683,13 @@ class _Walk:
             raise _Unanalyzable(f"it is a {type(command).__name__}, not text or an argv list")
         if not any(_command_words(segment) for segment in segments):
             raise _Unanalyzable("it is empty")
-        for segment in segments:
-            walk.command(segment, 0)
+        try:
+            for segment in segments:
+                walk.command(segment, 0)
+        except _Unanalyzable:
+            if walk._deferred is None:
+                raise
+        walk._raise_deferred()
         if walk.links:
             _refuse_descriptor_links(walk)
         try:
@@ -17686,6 +17697,7 @@ class _Walk:
         except _Unanalyzable as why:
             why.walk = walk  # (1.3.10) the hosts it names are read for the reason
             raise
+        walk._raise_deferred()
         walk._refuse_re_evaluated()
         walk._hold_shifting_words()
         return walk
@@ -17870,6 +17882,21 @@ class _Walk:
         if self._module_walk:
             self._module_texts += 1
             self._module_clean = False
+
+    def _defer(self, why: _Unanalyzable) -> None:
+        """(1.3.10) Keep the first refusal an interpreter named by a path or another spelling
+        of Python's name meets (in its words, its readings or what it runs) and walk on:
+        :meth:`of` raises it once the line is walked, so a URL whose host no reading can
+        judge, anywhere in the line, stays the reason, which shadow mode never waives, as it
+        was while such a program was read as no interpreter."""
+        if self._deferred is None:
+            self._deferred = why
+
+    def _raise_deferred(self) -> None:
+        """(1.3.10) Raise the refusal :meth:`_defer` kept, with this walk for its hosts."""
+        if self._deferred is not None:
+            self._deferred.walk = self
+            raise self._deferred
 
     def _module_key(self, argv: list[str], context: tuple[object, ...]) -> tuple[object, ...]:
         """(1.3.10) A command :meth:`command` walks, by its words, its place and the walk
@@ -18466,12 +18493,16 @@ class _Walk:
                     late=True,
                 )
                 for command in commands
-                for found in _python_module_writes(command, extended)
+                for found in _python_module_writes(_launcher_words(command) or [], extended)
             ]
             self.links += [
                 link._replace(at=at) for command in commands for link in _links_made(command)
             ]
-            planted = _planted_globs(argv, self.globbed)
+            # (1.3.10) the words a Python reads: `py -3.12 -m venv DIR` without the
+            # launcher's pick; None for its listing (`py -0`), which starts no Python
+            python_words = _launcher_words(argv)
+            read = python_words or argv
+            planted = _planted_globs(read, self.globbed)
             if planted is not None:
                 held_program, globs = planted
                 self.planted += [
@@ -18479,9 +18510,9 @@ class _Walk:
                 ]
             self.planted += [
                 (program, glob, at, False)
-                for glob in _valued_globs(argv, self.values, self.globbed)
+                for glob in _valued_globs(read, self.values, self.globbed)
             ]
-            vanishing, patterns = _shifting_words(argv, self.values, self.globbed)
+            vanishing, patterns = _shifting_words(read, self.values, self.globbed)
             self.vanishing += [(program, word, at) for word in vanishing]
             self.patterns += [(program, word, at) for word in patterns]
             if _array_program(argv, self.arrays):
@@ -18492,12 +18523,19 @@ class _Walk:
             self.extended.append(extended)
             wrapper = _wrapper(program)
             inner = wrapper(argv) if wrapper is not None else []
-            # (1.3.10) `.venv/bin/python -c 1`, `python3.13t -`: an interpreter named by a
-            # path or a free-threaded name refuses where its name does, and what it runs is
-            # walked beside it; it stays no wrapper, so allow rules read it as written
-            path_reader = _named_interpreter(argv[0]) if wrapper is None else None
+            # (1.3.10) `.venv/bin/python -c 1`, `python3.13t -`, `PYTHON3 -`, `py -3 -c 1`:
+            # an interpreter named by a path or another spelling of Python's name refuses
+            # where its name does, and what it runs is walked beside it; it stays no wrapper,
+            # so allow rules read it as written
+            path_reader = None
+            if wrapper is None and python_words is not None:
+                path_reader = _named_interpreter(argv[0])
             if path_reader is not None:
-                named_inner = path_reader(argv)
+                try:
+                    named_inner = path_reader(read)
+                except _Unanalyzable as why:
+                    self._defer(why)
+                    path_reader = None
             # (1.3.10) where an interpreter's readings run their modules: where `inner` runs
             place = _InterpreterPlace(
                 depth,
@@ -18514,17 +18552,23 @@ class _Walk:
             # (1.3.10) `./venv/bin/python $NOPE -m venv DIR`: read as the Python it names
             interpreter = wrapper if wrapper is not None else path_reader
             if isinstance(interpreter, _Interpreter):
-                if (
-                    marker
-                    and self.find_starts is None  # find's paths start with where it looks
-                    and _marker_among_options(interpreter, argv, marker)
-                ):
-                    raise _Unanalyzable(f"xargs gives {program} options from its input")
-                readings = _interpreter_values(interpreter, argv, self.values, self.arrays)
-                if any("$" in word for word in argv[1:]):
-                    self._interpreters.append((interpreter, argv, at, plain, id(argv), place))
-                    self._walked.add((place, at, _commands_key(inner), None))
-                    self._readings += [(place, at, reading) for reading in readings]
+                try:
+                    if (
+                        marker
+                        and self.find_starts is None  # find's paths start with where it looks
+                        and _marker_among_options(interpreter, read, marker)
+                    ):
+                        raise _Unanalyzable(f"xargs gives {program} options from its input")
+                    readings = _interpreter_values(interpreter, read, self.values, self.arrays)
+                    if any("$" in word for word in read[1:]):
+                        entry = (interpreter, read, at, plain, id(argv), place)
+                        self._interpreters.append(entry)
+                        self._walked.add((place, at, _commands_key(inner), None))
+                        self._readings += [(place, at, reading) for reading in readings]
+                except _Unanalyzable as why:
+                    if wrapper is not None:
+                        raise
+                    self._defer(why)
             for form in _program_values(argv, self.values, self.arrays):
                 # (1.3.4) `X=node; true -e1; $X $_`: an interpreter a value the line gives
                 reader = _wrapper(_program(form[0]))
@@ -18611,6 +18655,10 @@ class _Walk:
                 try:
                     for segment in pieces:
                         self.command(segment, depth + 1, feeds, appended, marker, at, scope, beside)
+                except _Unanalyzable as why:
+                    if items is not named_inner:
+                        raise
+                    self._defer(why)
                 finally:
                     self._elsewhere, self._fed_stdin = away, stdin
                 if item in elsewhere:

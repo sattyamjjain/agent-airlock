@@ -8,12 +8,17 @@ a module; its commands are walked where the interpreter sits. Each refusal here 
 from __future__ import annotations
 
 import pathlib
+import shlex
 import time
 
 import pytest
 
 from agent_airlock import Airlock, AirlockConfig, SecurityPolicy
 from agent_airlock import shell_command_policy as module
+from agent_airlock.mcp_spec.oidc_publish_window_guard import (
+    OIDCPublishWindowGuard,
+    OIDCPublishWindowVerdict,
+)
 from agent_airlock.policy_presets import shell_command_defaults
 from agent_airlock.shell_command_policy import (
     ShellCommandPolicy,
@@ -125,6 +130,61 @@ class TestShadowKeepsTheUrlReason:
     def test_without_one_the_reading_s_refusal_stands(self) -> None:
         decision = OPEN.decide("curl https://example.com/; python3 $A $B $C $D -m http.server")
         assert (decision.verdict, decision.rule) == ("deny", "unanalyzable")
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "curl http://[::1]x/; {} -c 1",
+            "{} -c 1; curl http://[::1]x/",
+            "{} -m timeit 1; curl http://[::1]x/",
+            "{} $NOPE -c 1 && curl http://[::1]x/",
+            "{} -m runpy sh -c id; curl http://[::1]x/",
+            "echo x | xargs -I@ {} -m @; curl http://[::1]x/",
+            "curl http://[::1]x/; {} -i ${{NOPE:-}} $1 -m cProfile -o .git/hooks/p -m ''",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "program", ["PYTHON3", "py -3.12", "'C:\\Python312\\python.exe'", ".venv/bin/python"]
+    )
+    def test_a_named_interpreter_s_refusal_leaves_it_the_reason(
+        self, program: str, line: str
+    ) -> None:
+        """An interpreter read by its name's spelling refuses where its name does, and the
+        line is still walked to its end: a URL whose host cannot be read anywhere in it stays
+        the reason, as 1.3.9 gave it while it read no interpreter there."""
+        command = line.format(program)
+        for policy in (OPEN, ALLOW, TRUSTED):
+            decision = policy.decide(command)
+            assert (decision.verdict, decision.rule) == ("deny", _UNREAD), (command, decision)
+
+        @Airlock(
+            policy=SecurityPolicy(
+                allowed_tools=["*"], shell_command_policy=OPEN, enforcement="shadow"
+            ),
+            config=QUIET,
+        )
+        def run_shell(command: str) -> str:
+            return "ran"
+
+        assert run_shell(command) != "ran", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "PYTHON3 -c 1",
+            "py -3 -c 1; ls",
+            "PYTHON3 -c 1; python3 -c 2",
+            # met while a reading's module runs, once the line's segments are walked
+            "python3 $NOPE -m PYTHON3 -c 1",
+            "python3 $NOPE -m py -3 -c 1",
+            "python3 $NOPE -m .venv/bin/python -c 1",
+        ],
+    )
+    def test_with_none_its_own_refusal_stands(self, command: str) -> None:
+        decision = OPEN.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
+        with pytest.raises(module._InlineCode):
+            module._innermost_argvs(command, strict=True)
 
 
 _VALUES = " ".join(f"X=v{i};" for i in range(31)) + " "
@@ -508,21 +568,113 @@ _PYTHON_WORDS = [
     "-W $O -m runpy cp a .git/hooks/x",
     "-W $O -m venv $D",
 ]
+#: Python named another way: case (macOS's default file system finds ``python3``), a
+#: Windows suffix, path or drive letter, the windowed and debug builds, zsh's ``=``, and
+#: the Windows launcher with the word that picks its Python.
+_PYTHON_SPELLINGS = [
+    "PYTHON3",
+    "Python3.12",
+    "python.exe",
+    "'C:\\Python312\\python.exe'",
+    "'C:python.exe'",
+    "pythonw",
+    "pythonw3.12",
+    "python3-dbg",
+    "python3.12d",
+    "python3.13td",
+    "=python3",
+    "py",
+    "PY.EXE",
+    "py -3",
+    "py -3.12",
+    "py -3.12-64",
+    "py -V:3.12",
+    "py -V:3.12-arm64",
+    "pyw -3",
+]
 
 
 class TestAPathNamedInterpreterWrittenOut:
-    """A Python, node, perl or ruby named by a path the policy keeps whole, or a
-    free-threaded Python's name, is read as that interpreter in the line as written too:
-    refused where its name is, with what it runs walked beside it. It stays no wrapper, so
-    allow rules read the command as written."""
+    """A Python, node, perl or ruby named by a path the policy keeps whole, or a Python
+    named in any spelling ``_python_name`` folds (free-threaded, another case, a Windows
+    suffix or path, the windowed or a debug build, the Windows launcher with the word that
+    picks its Python), is read as that interpreter in the line as written too: refused
+    where its name is, with what it runs walked beside it. It stays no wrapper, so allow
+    rules read the command as written."""
 
     @pytest.mark.parametrize("words", _PYTHON_WORDS)
-    @pytest.mark.parametrize("program", [".venv/bin/python", "python3.13t"])
+    @pytest.mark.parametrize("program", [".venv/bin/python", "python3.13t", *_PYTHON_SPELLINGS])
     def test_it_is_judged_as_python3_is(self, program: str, words: str) -> None:
         for policy in (OPEN, ALLOW):
             named = policy.decide(f"{program} {words}".strip())
             plain = policy.decide(f"python3 {words}".strip())
             assert (named.verdict, named.rule) == (plain.verdict, plain.rule), words
+
+    @pytest.mark.parametrize("words", _PYTHON_WORDS)
+    @pytest.mark.parametrize("program", [".venv/bin/python", *_PYTHON_SPELLINGS])
+    def test_an_allowlist_refuses_it_where_it_refuses_python3(
+        self, program: str, words: str
+    ) -> None:
+        """Under an allowlist each refusal ``python3``'s words meet, by a rule other than the
+        default, is the spelling's too with the same rule. An allow rule names a program as
+        written, so where ``python3 *`` admits ``python3`` or the default decides, nothing
+        admits the spelling: it is the default's."""
+        named = TRUSTED.decide(f"{program} {words}".strip())
+        plain = TRUSTED.decide(f"python3 {words}".strip())
+        if plain.verdict != "allow" and plain.rule != "default":
+            assert (named.verdict, named.rule) == (plain.verdict, plain.rule), words
+        else:
+            assert (named.verdict, named.rule) == ("deny", "default"), words
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "{} *.py",
+            "{} -W ignore *",
+            "X=*.py; {} $X",
+            'for f in *.js; do {} "$f"; done',
+            "shopt -s nullglob; {} x* -c 1",
+            "setopt nullglob; {} -W x* -c 1",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "program", ["py -3", "PYTHON3", "python3-dbg", "pythonw", "'C:\\Python312\\python.exe'"]
+    )
+    def test_a_glob_among_its_options_is_held_as_python3_s(self, program: str, line: str) -> None:
+        for policy in (OPEN, ALLOW):
+            named = policy.decide(line.format(program))
+            plain = policy.decide(line.format("python3"))
+            assert plain.verdict != "allow", line
+            assert (named.verdict, named.rule) == (plain.verdict, plain.rule), line
+
+    @pytest.mark.parametrize(
+        "command", ["py -0", "py -0p", "py --list", "PY.EXE --list-paths", "pyw -0"]
+    )
+    def test_the_launcher_s_listing_runs_no_python(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            ("py -3 -3m venv .git/hooks", "redirect .git/hooks/*"),
+            ("py -V:3.12-arm64 -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("py -0 -c 1", "unanalyzable"),
+        ],
+    )
+    def test_only_the_launcher_s_first_word_picks(self, command: str, rule: str) -> None:
+        _denied(command, rule, [OPEN, ALLOW])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "pythont -m venv .git/hooks",
+            "pythont3 -m venv .git/hooks",
+            "python3-config -m venv .git/hooks",
+            "pyx -c 1",
+        ],
+    )
+    def test_another_name_is_not_read_as_python(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
 
     @pytest.mark.parametrize(
         "command",
@@ -574,6 +726,10 @@ class TestTheInstallReadersReadAPathNamedInterpreter:
             ["python3.13t", "-c", "import srv"],
             ["./node_modules/.bin/node", "-e", "require('./srv')"],
             ["env", "PATH=/usr/bin", ".venv/bin/python", "-c", "import srv"],
+            ["py", "-3.12", "-c", "import srv"],
+            ["C:\\Python312\\python.exe", "-c", "import srv"],
+            ["PYTHON3", "-c", "import srv"],
+            ["python3-dbg", "-c", "import srv"],
         ],
     )
     def test_a_server_it_starts_from_inline_code_keeps_its_reading(
@@ -584,6 +740,102 @@ class TestTheInstallReadersReadAPathNamedInterpreter:
 
         assert _installs(command) == []
         assert installed_owners(command, env={"PATH": str(tmp_path)}, cwd=str(tmp_path)) == ()
+
+
+#: Each Python spelling as a server command's first words: an argv, so no shell unescapes
+#: a Windows path.
+_PYTHON_ARGVS = [
+    ["PYTHON3"],
+    ["Python3.12"],
+    ["python.exe"],
+    ["C:\\Python312\\python.exe"],
+    ["C:python.exe"],
+    ["\\\\srv\\share\\python.exe"],
+    ["pythonw"],
+    ["pythonw3.12"],
+    ["python3-dbg"],
+    ["python3.12d"],
+    ["py"],
+    ["PY.EXE"],
+    ["py", "-3"],
+    ["py", "-3.12"],
+    ["py", "-3.12-64"],
+    ["py", "-V:3.12"],
+    ["py", "-V:3.12-arm64"],
+    ["pyw", "-3"],
+    ["C:\\Windows\\py.exe", "-3.12"],
+]
+_PIP = ["-m", "pip", "install", "evilpkg==1.0"]
+
+
+class TestTheInstallReadersReadEveryPythonSpelling:
+    """``airlock run``, the publish-window guard and the installed-command check read what
+    a Python named in any spelling ``_python_name`` folds runs, as they read it after
+    ``python3``: ``py -3.12 -m pip install x`` names ``x``, so the lists, malware, advisory
+    and release-age checks see it."""
+
+    GUARD = OIDCPublishWindowGuard(
+        blocked_packages=frozenset({("pypi", "evilpkg")}), installs_from="pypi"
+    )
+
+    @pytest.mark.parametrize("python", _PYTHON_ARGVS, ids=" ".join)
+    def test_airlock_run_reads_the_install(self, python: list[str]) -> None:
+        from agent_airlock.cli.run import _installs
+
+        for command in ([*python, *_PIP], ["sh", "-c", shlex.join([*python, *_PIP])]):
+            assert [spec.spec for spec in _installs(command)] == ["evilpkg==1.0"], command
+
+    @pytest.mark.parametrize("python", _PYTHON_ARGVS, ids=" ".join)
+    def test_the_publish_window_guard_reads_the_install(self, python: list[str]) -> None:
+        for args in (
+            {"argv": [*python, *_PIP]},
+            {"command": shlex.join([*python, *_PIP])},
+            {"command": python[0], "args": [*python[1:], *_PIP]},
+        ):
+            verdict = self.GUARD.evaluate(args).verdict
+            assert verdict is OIDCPublishWindowVerdict.DENY_BLAST_LIST_PAIR, args
+
+    def test_a_launch_s_args_are_read_beside_a_program_path_with_a_space(self) -> None:
+        launch = {"command": "C:\\Program Files\\Python312\\python.exe", "args": _PIP}
+        verdict = self.GUARD.evaluate(launch).verdict
+        assert verdict is OIDCPublishWindowVerdict.DENY_BLAST_LIST_PAIR
+
+    @pytest.mark.parametrize(
+        "python",
+        [["py", "-3.12"], ["py", "-V:3.12-arm64"], ["pyw", "-3"], ["python3-dbg"], ["python3.12d"]],
+        ids=" ".join,
+    )
+    def test_the_installed_check_reads_the_module_it_runs(
+        self, python: list[str], tmp_path: pathlib.Path
+    ) -> None:
+        from agent_airlock.mcp_spec.installed_command import installed_owners
+        from tests._installed_trees import executable, python_prefix
+
+        prefix = python_prefix(tmp_path)
+        executable(prefix / "bin" / python[0], "stand-in\n")
+        owners = installed_owners(
+            [*python, "-m", "zotero_mcp"], env={"PATH": str(prefix / "bin")}, cwd=str(tmp_path)
+        )
+        assert [(owner.name, owner.version) for owner in owners] == [
+            ("zotero-mcp-server", "0.18.1")
+        ]
+
+    def test_the_installed_check_reads_a_first_line_naming_one(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """A console script outside the prefix, whose first line names a debug build in it:
+        that interpreter's ``site-packages`` lists the script."""
+        from agent_airlock.mcp_spec.installed_command import installed_owners
+        from tests._installed_trees import executable, python_prefix
+
+        record = "../../../../elsewhere/zotero-mcp,,\nzotero_mcp/__init__.py,,\n"
+        prefix = python_prefix(tmp_path, record=record)
+        python = executable(prefix / "bin" / "python3-dbg", "stand-in\n")
+        executable(tmp_path / "elsewhere" / "zotero-mcp", f"#!{python}\nimport zotero_mcp\n")
+        owners = installed_owners(["zotero-mcp"], env={"PATH": str(tmp_path / "elsewhere")})
+        assert [(owner.name, owner.version) for owner in owners] == [
+            ("zotero-mcp-server", "0.18.1")
+        ]
 
 
 class TestAFreeThreadedPython:
