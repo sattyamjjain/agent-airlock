@@ -419,3 +419,36 @@ class TestAReadingFindRunsElsewhere:
     def test_find_s_own_directory_is_placed(self) -> None:
         line = "find .git -name config -exec python3 $NOPE -m zipfile -e /tmp/h.zip hooks \\;"
         assert OPEN.decide(line).verdict == "allow"
+
+
+class TestAWrapperAValueNames:
+    """A ``$`` program whose value the line gives names a wrapper (env, nice, timeout,
+    sudo, a shell, find, xargs): the command the wrapper runs is walked where the ``$``
+    word sits, in the directory the line has changed to, as the line written with the
+    value is."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "X=env; cd .git && $X python3 -m venv hooks",
+            'X="env -i"; cd .git && $X python3 -m venv hooks',
+            'X="nice -n 5"; cd .git && $X python3 -m venv hooks',
+            "X=nice; cd .git && $X python3 -m zipfile -e /tmp/h.zip hooks",
+            "X=sudo; cd .git && $X python3 -m venv hooks",
+            "X=timeout; cd .git && $X 5 cp a hooks/pre-commit",
+            'X=bash; cd .git && $X -c "cp a hooks/pre-commit"',
+            "X=xargs; cd .git && echo a | $X -I{} cp {} hooks/pre-commit",
+        ],
+    )
+    def test_it_is_judged_where_the_line_runs_it(self, command: str) -> None:
+        _denied(command, "redirect .git/hooks/*", [ALLOW, OPEN])
+        written = command.split("; ", 1)[1].replace("$X", command[2:].split(";")[0].strip('"'))
+        assert ALLOW.decide(written).rule == "redirect .git/hooks/*", written
+
+    def test_find_s_elsewhere_is_kept(self) -> None:
+        line = "X=find; $X /tmp -execdir cp a hooks/pre-commit \\;"
+        assert ALLOW.decide(line).rule == "redirect (undecided target)"
+
+    @pytest.mark.parametrize("command", ["X=env; cd /tmp && $X python3 -m venv v", "X=nice; $X ls"])
+    def test_a_harmless_command_is_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command

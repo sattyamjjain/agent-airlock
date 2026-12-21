@@ -18235,6 +18235,7 @@ class _Walk:
             # a system directory's program spelled another way, read as that file (1.2.1)
             argv = [_aliased_program(word) or word for word in argv]
         inner: list[Inner] = []
+        valued: list[Inner] = []  # (1.3.10) what a `$` program's wrapper value runs here
         feeds, appends = fed, extended
         program = ""
         new_reader = False
@@ -18475,6 +18476,10 @@ class _Walk:
                 reader = _wrapper(_program(form[0]))
                 if isinstance(reader, _Interpreter) and any("$" in w for w in form[1:]):
                     self._interpreters.append((reader, form, at, plain, id(argv), place))
+                elif reader is not None and not isinstance(reader, _Interpreter):
+                    # (1.3.10) `X=env; cd .git && $X python3 -m venv hooks`: a wrapper the
+                    # value names runs its command here, in the line's directory
+                    valued.append(form)
             first = inner[0] if inner and isinstance(inner[0], list) else None
             # Counted on the words as written: git's global options are not in `argv` now.
             sliced = first is not None and len(first) < len(raw) and raw[-len(first) :] == first
@@ -18529,7 +18534,7 @@ class _Walk:
             self.find_named = None  # an xargs marker is stdin's now
             self.find_starts = _find_starts(argv) if finding else None
         elsewhere = _find_elsewhere(argv) if finding else []
-        for items, appended in ((inner, appends), (launched, False)):
+        for items, appended in ((inner, appends), (launched, False), (valued, appends)):
             for item in items:
                 if isinstance(item, str) and marker and marker in item:
                     raise _Unanalyzable(
