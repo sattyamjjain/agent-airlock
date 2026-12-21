@@ -496,6 +496,25 @@ class TestACallContextThatCannotBeBuilt:
             verdict = gate.check("tool", SCHEMA, {"x": "v"})
         assert (verdict.decision, verdict.rule_id) == ("deny", "door_error")
 
+    def test_leaves_none_of_the_engines_context_variables_set(self) -> None:
+        """The engine's per-call ContextVars are set only once the call's context is built,
+        and reset whatever happens after, so a check that failed leaves the host's context
+        as it found it."""
+        from agent_airlock.core import _REFUSAL_OBSERVER
+        from agent_airlock.doors import engine as door_engine
+
+        names = ("_CAPTURED", "_ASKED", "_POLICY_USED", "_RESOLVED")
+        variables = [_REFUSAL_OBSERVER] + [
+            getattr(door_engine, name) for name in names if hasattr(door_engine, name)
+        ]
+        gate = _gate(SecurityPolicy(allowed_tools=["*"]), agent_id="mine")
+        broken = AirlockContext(agent_id="theirs")
+        broken.metadata = None  # type: ignore[assignment]
+        with broken:
+            verdict = gate.check("tool", SCHEMA, {"x": "v"})
+            assert verdict.decision == "deny"
+            assert [variable.get() for variable in variables] == [None] * len(variables)
+
 
 class TestAHostContextOfAnotherAgent:
     """A context set around the call that names another agent is not the call's run, as
