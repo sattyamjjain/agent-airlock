@@ -395,3 +395,27 @@ class TestAnXargsMarkerAmongOptions:
     )
     def test_an_operand_or_a_found_path_is_not(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestAReadingFindRunsElsewhere:
+    """What a reading of an interpreter's words writes, where ``find -execdir`` or
+    ``-okdir`` runs it in the directory of each file found, is held as the words written
+    that way are: the directory is not placed."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "find .git -name config -execdir python3 $NOPE -m zipfile -e /tmp/h.zip hooks \\;",
+            "find .git -name config -okdir python3 $NOPE -m zipfile -e /tmp/h.zip hooks \\;",
+            "find .git -name config -execdir python3 $A -m runpy cp a hooks/pre-commit \\;",
+            "find .git -name config -exec python3 $A -m runpy cp a hooks/pre-commit \\; "
+            "-execdir python3 $B -m runpy cp a hooks/pre-commit \\;",
+        ],
+    )
+    def test_its_writes_are_held(self, command: str) -> None:
+        _denied(command, "redirect (undecided target)", [OPEN])
+        assert ALLOW.decide(command).rule == "redirect (undecided target)", command
+
+    def test_find_s_own_directory_is_placed(self) -> None:
+        line = "find .git -name config -exec python3 $NOPE -m zipfile -e /tmp/h.zip hooks \\;"
+        assert OPEN.decide(line).verdict == "allow"

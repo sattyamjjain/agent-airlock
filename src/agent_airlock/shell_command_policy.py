@@ -17159,8 +17159,9 @@ class _InterpreterPlace(NamedTuple):
     """(1.3.10) Where :meth:`_Walk.command` met an interpreter command, as it walks the
     commands the command runs: the depth, the input a wrapper adds (``fed``,
     ``extended``, ``marker``), the scope, whether it is walked beside the line, and the
-    names and starts ``find`` gives ``{}`` there; and whether a command that starts it
-    feeds its stdin (``split --filter=CMD``, ``git -c core.pager=CMD``)."""
+    names and starts ``find`` gives ``{}`` there; whether a command that starts it feeds
+    its stdin (``split --filter=CMD``, ``git -c core.pager=CMD``); and whether it runs in
+    a directory find goes to (``-execdir``), where what it writes is not placed."""
 
     depth: int
     fed: bool
@@ -17171,6 +17172,7 @@ class _InterpreterPlace(NamedTuple):
     find_named: tuple[str, ...] | None
     find_starts: tuple[str, ...] | None
     stdin: bool = False
+    elsewhere: bool = False
 
 
 #: (1.3.10) The characters of command text the walk of a line's readings' modules may walk,
@@ -17740,6 +17742,7 @@ class _Walk:
                         writer=True,
                         directory=found.directory,
                         late=True,
+                        elsewhere=place.elsewhere,
                     )
                     for found in _python_module_writes(reading.words, place.extended)
                 ]
@@ -17758,6 +17761,7 @@ class _Walk:
         self.find_named, self.find_starts = place.find_named, place.find_starts
         walking, self._module_walk, self._module_clean = self._module_walk, True, True
         stdin, self._fed_stdin = self._fed_stdin, place.stdin
+        away, self._elsewhere = self._elsewhere, place.elsewhere
         context = (place.fed, place.extended, place.marker, at, place.scope, place.beside)
         if all(
             isinstance(item, list) and self._walked_already(item, place.depth + 1, context)
@@ -17765,9 +17769,10 @@ class _Walk:
         ):  # each walked already: a walk that records no variable leaves them as they were
             self.find_named, self.find_starts = named, starts
             self._module_walk, self._module_clean = walking, False
-            self._fed_stdin = stdin
+            self._fed_stdin, self._elsewhere = stdin, away
             return
         state = {name: _copied(getattr(self, name)) for name in _VARIABLE_STATE}
+        written = len(self.writes)
         try:
             for item in commands:
                 if isinstance(item, str) and place.marker and place.marker in item:
@@ -17793,7 +17798,11 @@ class _Walk:
         finally:
             self.find_named, self.find_starts = named, starts
             self._module_walk, self._module_clean = walking, False
-            self._fed_stdin = stdin
+            self._fed_stdin, self._elsewhere = stdin, away
+            if place.elsewhere:  # (1.3.10) run where find goes: what it writes is not placed
+                self.writes[written:] = [
+                    replace(write, elsewhere=True) for write in self.writes[written:]
+                ]
             for name, kept in state.items():
                 setattr(self, name, kept)
             self._may_set = None
@@ -18447,6 +18456,7 @@ class _Walk:
                 self.find_named,
                 self.find_starts,
                 self._fed_stdin,
+                self._elsewhere,
             )
             if isinstance(wrapper, _Interpreter):
                 if (
