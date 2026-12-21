@@ -11,6 +11,7 @@ import contextlib
 import contextvars
 import ctypes
 import enum
+import errno
 import io
 import json
 import logging
@@ -19,6 +20,7 @@ import os
 import pickle
 import sqlite3
 import threading
+import time
 import types
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -499,11 +501,16 @@ grant_id = "sg-ops"
 """
 
 
-def _write(path: Path, text: str) -> None:
-    """Replace ``path`` whole, as a rename does: no reader sees part of it."""
+def _write(path: Path, text: str, *, settled: bool = True) -> None:
+    """Replace ``path`` whole, as a rename does: no reader sees part of it. ``settled``
+    dates it a minute back, so the next check loads it at once (a fresh one waits a check,
+    :class:`TestAChangeLoadsOnceItSettles`)."""
     staged = path.with_name(path.name + ".new")
     staged.write_text(text, encoding="utf-8")
     os.chmod(staged, 0o600)
+    if settled:
+        written = time.time_ns() - 60_000_000_000
+        os.utime(staged, ns=(written, written))
     os.replace(staged, path)
 
 
@@ -655,7 +662,9 @@ class TestAFileReadWhileItChanges:
         self._reading(monkeypatch, path, rewritten)
         policy = files()
         assert policy is not None and policy.denied_tools == ["x_tool_old"]  # kept: no mix
-        policy = files()  # the next check reads it whole
+        policy = files()  # B, written in place just now, waits one check to settle
+        assert policy is not None and policy.denied_tools == ["x_tool_old"]
+        policy = files()  # then it is read whole
         assert policy is not None and policy.denied_tools == ["b_tool_two"]
 
     def test_a_rewrite_a_coarse_clock_hides(
@@ -739,6 +748,273 @@ class _Confined(PolicyFile):
 
 class _Both(_PerAgent, _Confined):
     """Overrides both."""
+
+
+OPEN = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["noop__"]\n'
+TIGHT = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["deploy"]\n'
+
+
+def _denies_deploy(files: PolicyFile) -> bool:
+    policy = files()
+    assert policy is not None
+    return "deploy" in (policy.denied_tools or [])
+
+
+def _failing_reads(monkeypatch: pytest.MonkeyPatch, path: Path, times: int) -> None:
+    """The next ``times`` loads of ``path`` fail to read it, as a busy process does."""
+    real = Path.read_bytes
+    left = [times]
+
+    def read_bytes(self: Path) -> bytes:
+        if self == path and left[0]:
+            left[0] -= 1
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+
+
+class TestAFailedReloadIsTriedAgain:
+    """A reload that fails is tried again at the next check, not only when the file next
+    changes: a passing read error kept the old policy until then."""
+
+    def test_a_read_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, TIGHT)
+        _failing_reads(monkeypatch, path, 1)
+        assert not _denies_deploy(files)  # the read failed: the last good policy
+        assert files._broken
+        assert _denies_deploy(files)
+        assert not files._broken
+
+    def test_under_deny(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        _write(path, TIGHT)
+        _failing_reads(monkeypatch, path, 2)
+        for _ in range(2):
+            with pytest.raises(PolicyFileError):
+                files()
+        assert _denies_deploy(files)
+
+    def test_at_once_after_a_fresh_change(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The failed load already waited for the file to settle: it is not made to wait
+        again."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, TIGHT, settled=False)
+        _failing_reads(monkeypatch, path, 1)
+        assert not _denies_deploy(files)  # seen, not yet settled
+        assert not _denies_deploy(files)  # settled; the load failed
+        assert _denies_deploy(files)
+
+    def test_when_the_loaded_stamp_comes_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """After a failure nothing counts as loaded: the file reading as it did when it last
+        loaded is loaded again, and the refusal ends."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        loaded = files._stamp
+        assert loaded is not None
+        other = (*loaded[:5], "0" * 64)
+        stamps = iter([other, loaded])
+        monkeypatch.setattr(files, "_file_stamp", lambda: next(stamps))
+        _failing_reads(monkeypatch, path, 1)
+        with pytest.raises(PolicyFileError):
+            files()
+        assert not _denies_deploy(files)
+
+
+class TestTheFirstLoad:
+    def test_an_edit_during_it_is_loaded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The stamp is taken before the first load: an edit landing during it is a change
+        the next check loads (stamped after, it counted as loaded)."""
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        real = policy_file.load_policy_file
+        first = [True]
+
+        def load(*args: Any, **kwargs: Any) -> Any:
+            loaded = real(*args, **kwargs)
+            if first[0]:
+                first[0] = False
+                _write(path, TIGHT)
+            return loaded
+
+        monkeypatch.setattr(policy_file, "load_policy_file", load)
+        files = PolicyFile(path, check_interval=0)
+        assert files.policy.denied_tools == ["noop__"]
+        assert _denies_deploy(files)
+
+    def test_is_not_delayed(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, TIGHT, settled=False)
+        assert _denies_deploy(PolicyFile(path, check_interval=0))
+
+
+class TestARewriteInTheSameTick:
+    """Same size, same inode, the mtime set back: only the bytes show the change."""
+
+    def test_is_loaded(self, tmp_path: Path) -> None:
+        assert len(OPEN) == len(TIGHT)
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        before = path.stat()
+        with open(path, "r+", encoding="utf-8") as handle:  # in place: the same inode
+            handle.write(TIGHT)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert path.stat().st_ino == before.st_ino
+        assert _denies_deploy(files)
+
+    def test_by_its_bytes_alone(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Whatever the file system's clock shows: here every time stays as it was."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        frozen = path.stat()
+        real = os.fstat
+
+        def fstat(handle: int) -> Any:
+            info = real(handle)
+            if info.st_ino != frozen.st_ino:
+                return info
+            fields = ("st_mode", "st_ino", "st_dev", "st_size")
+            return types.SimpleNamespace(
+                **{name: getattr(info, name) for name in fields},
+                st_mtime_ns=frozen.st_mtime_ns,
+                st_ctime_ns=frozen.st_ctime_ns,
+            )
+
+        monkeypatch.setattr(os, "fstat", fstat)
+        files = PolicyFile(path, check_interval=0)
+        with open(path, "r+", encoding="utf-8") as handle:
+            handle.write(TIGHT)
+        assert _denies_deploy(files)
+
+
+class TestAChangeLoadsOnceItSettles:
+    """A save written in place is loaded only once it has settled: the same at two
+    consecutive checks, or written two seconds or more ago. A fresh change loads one check
+    later than before; the first load and an explicit reload are not delayed."""
+
+    OLD = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["drop_db"]\n'
+    NEW = 'schema_version = 1\nallowed_tools = ["*"]\ndenied_tools = ["drop_db", "rm"]\n'
+
+    def test_a_save_cut_short_is_not_loaded(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, self.OLD)
+        files = PolicyFile(path, check_interval=0)
+        cut = self.NEW.index("denied_tools")
+        with open(path, "w", encoding="utf-8") as handle:  # an editor saving in place
+            handle.write(self.NEW[:cut])
+            handle.flush()
+            os.fsync(handle.fileno())
+            mid = files()
+            handle.write(self.NEW[cut:])
+        assert mid is not None and mid.denied_tools == ["drop_db"]
+        after = files()  # the whole save, seen once
+        assert after is not None and after.denied_tools == ["drop_db"]
+        after = files()
+        assert after is not None and after.denied_tools == ["drop_db", "rm"]
+
+    def test_a_file_still_changing_waits(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        for text in (TIGHT, OPEN.replace("noop__", "noop_2"), TIGHT.replace("deploy", "deplo2")):
+            _write(path, text, settled=False)
+            assert files().denied_tools == ["noop__"]  # type: ignore[union-attr]
+        assert files().denied_tools == ["deplo2"]  # type: ignore[union-attr]
+
+    def test_one_check_interval_later(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        now = [0.0]
+        files = PolicyFile(path, check_interval=5.0, clock=lambda: now[0])
+        _write(path, TIGHT, settled=False)
+        now[0] = 5.0
+        assert not _denies_deploy(files)
+        now[0] = 9.0
+        assert not _denies_deploy(files)  # within the interval: not checked
+        now[0] = 10.0
+        assert _denies_deploy(files)
+
+    def test_a_settled_change_loads_at_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, TIGHT, settled=False)
+        written = path.stat().st_mtime_ns
+        monkeypatch.setattr(policy_file, "_wall_ns", lambda: written + 1_999_999_999)
+        assert not _denies_deploy(files)  # just under two seconds: seen
+        _write(path, TIGHT.replace("deploy", "deplo2"), settled=False)
+        written = path.stat().st_mtime_ns
+        monkeypatch.setattr(policy_file, "_wall_ns", lambda: written + 2_000_000_000)
+        assert files().denied_tools == ["deplo2"]  # type: ignore[union-attr]
+
+    def test_a_change_undone_is_seen_afresh(self, tmp_path: Path) -> None:
+        """A change seen once, then undone, then made again, waits again."""
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        loaded = path.stat()
+
+        def rewrite(text: str, like: os.stat_result | None = None) -> os.stat_result:
+            with open(path, "w", encoding="utf-8") as handle:  # in place: the same inode
+                handle.write(text)
+            if like is not None:
+                os.utime(path, ns=(like.st_atime_ns, like.st_mtime_ns))
+            return path.stat()
+
+        changed = rewrite(TIGHT)
+        assert not _denies_deploy(files)  # seen
+        rewrite(OPEN, loaded)  # as it was loaded
+        assert not _denies_deploy(files)
+        assert rewrite(TIGHT, changed).st_mtime_ns == changed.st_mtime_ns
+        assert not _denies_deploy(files)  # seen again, not taken as seen before
+        assert _denies_deploy(files)
+
+    def test_a_loaded_change_is_not_loaded_again(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, TIGHT, settled=False)
+        files()
+        loaded = files()
+        assert loaded is not None and "deploy" in loaded.denied_tools
+        assert files() is loaded and files() is loaded
+
+    def test_an_explicit_reload_is_not_delayed(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        _write(path, TIGHT, settled=False)
+        assert files.reload()
+        assert _denies_deploy(files)
+
+    def test_a_missing_file_is_refused_at_the_next_check(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        path.unlink()
+        with pytest.raises(PolicyFileError):
+            files()
 
 
 class _Edited:
