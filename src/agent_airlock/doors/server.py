@@ -5,6 +5,11 @@ answer), ``POST /v1/hooks/<host>`` (a coding agent's own hook payload, answered 
 host's shape; ``hosts/``), ``GET /v1/healthz`` and ``GET /v1/contract`` (the wire schemas,
 the version and the current policy digest).
 
+Serve never reads a relative path from the directory it runs in (1.3.10): it reads one
+under ``X-Airlock-Cwd``, the directory the client's tool opens it in (an absolute path,
+else 400), and refuses it when the request names none. A hook payload's own ``cwd``
+comes first.
+
 Every request a client cannot trust the answer to gets a non-200 status, and a client
 treats any non-200 as deny. In order:
 
@@ -45,6 +50,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .._base_dir import reading_under
 from .._log import structlog
 from ..exceptions import AirlockError
 from ..mcp_spec.bind_address_guard import BindAddressGuardConfig, validate_bind_address
@@ -410,12 +416,17 @@ class DoorServer:
                 self._standards = self.engine.without_deferral()
             return self._standards
 
-    def check_body(self, document: Any, principal: str | None) -> tuple[int, dict[str, Any]]:
-        """The answer to ``POST /v1/check``."""
+    def check_body(
+        self, document: Any, principal: str | None, cwd: str | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        """The answer to ``POST /v1/check``. A relative path in it is read under ``cwd``
+        (``X-Airlock-Cwd``) and refused with none (1.3.10): the client opens it there,
+        never in the directory serve runs in."""
         from pydantic import ValidationError
 
         try:
-            verdict = self.engine.check(document, principal=principal)
+            with reading_under(cwd or ""):
+                verdict = self.engine.check(document, principal=principal)
         except ValidationError as exc:
             return 400, {"error": f"not an airlock.check/v1 request: {exc.errors()[0]['msg']}"}
         return 200, json.loads(verdict.to_json())
@@ -438,6 +449,19 @@ class DoorServer:
             "schemas": {name: json.loads(text) for name, text in schema_texts().items()},
             "hosts": sorted(self.hooks),
         }
+
+
+#: A route's work: (parsed body, principal, X-Airlock-Cwd) to (status, body).
+_Route = Callable[[Any, str | None, str | None], tuple[int, dict[str, Any]]]
+
+
+def _read_under(
+    cwd: str | None, work: Callable[[], tuple[int, dict[str, Any]]]
+) -> tuple[int, dict[str, Any]]:
+    """``work``, its calls' relative paths read under ``cwd`` (1.3.10), or refused with
+    none; it runs on a decision thread, which the base directory must be set on."""
+    with reading_under(cwd or ""):
+        return work()
 
 
 def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
@@ -556,23 +580,34 @@ def _handler_for(door: DoorServer) -> type[BaseHTTPRequestHandler]:
             self._send(status, body)
 
         def _route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
-            if self.path == "/v1/check":
-                return door.check_body
-            standard = self._standard_route()
-            if standard is not None:
-                return standard
-            hook = door.hooks.get(self.path[10:]) if self.path.startswith("/v1/hooks/") else None
-            if hook is None:
+            route = self._known_route()
+            if route is None:
                 return None
-            # The directory relative paths are read from when the payload names none
-            # (airlock-hook --cwd): an MCP gateway sends no working directory.
+            # The directory the client opens the call's relative paths in: a hook route
+            # reads it when the payload names none (airlock-hook --cwd; an MCP gateway
+            # sends no working directory), and since 1.3.10 /v1/check and the standards
+            # routes read it too. Serve never reads a relative path from its own directory:
+            # with no header one is refused.
             cwd = self.headers.get("X-Airlock-Cwd") if self.headers else None
             if cwd is not None and (not os.path.isabs(cwd) or any(ord(c) < 32 for c in cwd)):
                 return lambda _document, _principal: (
                     400,
                     {"error": "X-Airlock-Cwd must be an absolute path"},
                 )
-            return lambda document, principal: hook(door.engine, document, principal, cwd)
+            return lambda document, principal: route(document, principal, cwd)
+
+        def _known_route(self) -> _Route | None:
+            if self.path == "/v1/check":
+                return door.check_body
+            standard = self._standard_route()
+            if standard is not None:
+                return lambda document, principal, cwd: _read_under(
+                    cwd, lambda: standard(document, principal)
+                )
+            hook = door.hooks.get(self.path[10:]) if self.path.startswith("/v1/hooks/") else None
+            if hook is None:
+                return None
+            return lambda document, principal, cwd: hook(door.engine, document, principal, cwd)
 
         def _standard_route(self) -> Callable[[Any, str | None], tuple[int, dict[str, Any]]] | None:
             from .standards import acs_guardian, authzen_evaluation, authzen_evaluations

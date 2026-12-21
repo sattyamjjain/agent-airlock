@@ -415,6 +415,199 @@ class TestAnEngineSubclassReadsUnderTheWorkingDirectory:
         assert _exit(engine, _mcp({"opts": {"path": "lnk/config"}}, work)) == 2
 
 
+_PATH_SCHEMA = {"type": "object", "properties": {"path": {"type": "string"}}}
+_TOKEN = "t" * 40
+
+
+def _fs_engine(tmp_path: Path, work: Path, **settings: Any) -> DecisionEngine:
+    fs = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+    return DecisionEngine(
+        SecurityPolicy(allowed_tools=["*"]),
+        config=AirlockConfig(filesystem_policy=fs),
+        state_dir=tmp_path / "state",
+        **settings,
+    )
+
+
+class _Serve:
+    def __init__(self, engine: DecisionEngine) -> None:
+        from agent_airlock.doors.server import DoorServer, ServeOptions
+
+        self.door = DoorServer(
+            engine, ServeOptions(port=0, tokens={_TOKEN: "alice"}), hooks=HOOK_HANDLERS
+        )
+        threading.Thread(target=self.door.serve_forever, daemon=True).start()
+
+    def post(self, route: str, body: Any, cwd: str | None = None) -> tuple[int, dict[str, Any]]:
+        import http.client
+
+        port = int(self.door.server.server_address[1])  # type: ignore[index]
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        headers = {"Authorization": f"Bearer {_TOKEN}", "Content-Type": "application/json"}
+        if cwd is not None:
+            headers["X-Airlock-Cwd"] = cwd
+        conn.request("POST", route, body=json.dumps(body), headers=headers)
+        response = conn.getresponse()
+        return response.status, json.loads(response.read())
+
+
+@pytest.fixture
+def serve(tmp_path: Path, work: Path) -> Any:
+    server = _Serve(_fs_engine(tmp_path, work))
+    yield server
+    server.door.shutdown()
+
+
+def _check(path: str) -> dict[str, Any]:
+    return {
+        "schema": "airlock.check/v1",
+        "tool": {"name": "read", "input_schema": _PATH_SCHEMA},
+        "arguments": {"path": path},
+    }
+
+
+def _authzen(path: str) -> dict[str, Any]:
+    return {
+        "subject": {"type": "identity", "id": "alice@example.com"},
+        "action": {"name": "tools/call"},
+        "resource": {"type": "tool", "id": "read", "properties": {"input_schema": _PATH_SCHEMA}},
+        "context": {"arguments": {"path": path}},
+    }
+
+
+def _acs(path: str) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0", "id": "1", "method": "steps/toolCallRequest",
+        "params": {
+            "acs_version": "0.1.0", "request_id": "r", "timestamp": "2026-12-21T10:00:00Z",
+            "metadata": {"agent_id": "a", "session_id": "s"},
+            "payload": {"tool": {"name": "read", "input_schema": _PATH_SCHEMA},
+                        "arguments": {"path": {"value": path}}},
+        },
+    }  # fmt: skip
+
+
+def _allowed(route: str, body: dict[str, Any]) -> bool:
+    if route == "/v1/check":
+        return bool(body["decision"] == "allow")
+    if route == "/v1/acs":
+        return bool(body["result"]["decision"] == "allow")
+    return body["decision"] is True
+
+
+class TestEveryDoorReadsUnderTheDirectoryItsHostNames:
+    """(1.3.10) No door reads a relative path from the directory it runs in, bar those
+    that run where their host's tools do (``airlock check``, ``airlock run``, the
+    permission-prompt server, the in-process adapters)."""
+
+    @pytest.mark.parametrize(
+        ("route", "body"),
+        [("/v1/check", _check), ("/access/v1/evaluation", _authzen), ("/v1/acs", _acs)],
+    )
+    def test_serve_reads_under_the_cwd_header(
+        self, serve: _Serve, work: Path, monkeypatch: pytest.MonkeyPatch, route: str, body: Any
+    ) -> None:
+        monkeypatch.chdir(work)  # serve runs where the path would be allowed
+        status, answer = serve.post(route, body("docs/a.txt"))
+        assert status == 200 and not _allowed(route, answer)
+        assert _allowed(route, serve.post(route, body("docs/a.txt"), str(work))[1])
+        assert not _allowed(route, serve.post(route, body("lnk/config"), str(work))[1])
+
+    def test_check_says_why(self, serve: _Serve, work: Path) -> None:
+        from agent_airlock._base_dir import RELATIVE_PATH_HINT
+
+        answer = serve.post("/v1/check", _check("docs/a.txt"))[1]
+        assert answer["fix_hints"] == [RELATIVE_PATH_HINT]
+        assert serve.post("/v1/check", _check(str(work / "docs" / "a.txt")))[1]["decision"] == (
+            "allow"
+        )
+
+    @pytest.mark.parametrize(
+        ("route", "body"),
+        [("/v1/check", _check), ("/access/v1/evaluation", _authzen), ("/v1/acs", _acs)],
+    )
+    def test_a_relative_header_is_400(self, serve: _Serve, route: str, body: Any) -> None:
+        assert serve.post(route, body("docs/a.txt"), "rel/dir")[0] == 400
+        assert serve.post(route, body("docs/a.txt"), "/a/b\x01c")[0] == 400
+
+    def test_contextforge(
+        self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors.contextforge import invoke_hook
+
+        monkeypatch.chdir(work)
+        context = {"state": {}, "global_context": {"request_id": "r", "user": "u",
+                   "metadata": {"tool": {"name": "read", "input_schema": _PATH_SCHEMA}}}}  # fmt: skip
+        engine = _fs_engine(tmp_path, work)
+
+        def invoke(path: str) -> dict[str, Any]:
+            payload = {"name": "read", "args": {"path": path}}
+            return invoke_hook(engine, "tool_pre_invoke", "P", payload, context)["result"]
+
+        assert invoke(str(work / "docs" / "a.txt")) == {"continue_processing": True}
+        assert invoke("docs/a.txt")["continue_processing"] is False
+
+    def test_agentgateway(
+        self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors.ext_mcp import ExtMcpPolicy, _length_delimited, decode_result
+
+        monkeypatch.chdir(work)
+        policy = ExtMcpPolicy(_fs_engine(tmp_path, work, defer_to_host=False))
+
+        def call(path: str) -> dict[str, Any]:
+            body = json.dumps({"name": "read", "arguments": {"path": path}}).encode()
+            raw = (
+                _length_delimited(1, b"s") + _length_delimited(2, b"tools/call")
+                + _length_delimited(4, body)
+            )  # fmt: skip
+            return decode_result(policy.check_request(raw))
+
+        assert call(str(work / "docs" / "a.txt")) == {"pass": True}
+        assert "error" in call("docs/a.txt")
+
+    def test_the_litellm_guardrail(
+        self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from types import SimpleNamespace
+
+        from agent_airlock.integrations.litellm_guardrail import AirlockGuardrail
+
+        monkeypatch.chdir(work)
+        guardrail = SimpleNamespace(airlock_engine=_fs_engine(tmp_path, work))
+
+        def verdict(path: str) -> str:
+            data = {"mcp_tool_name": "read", "mcp_arguments": {"path": path},
+                    "mcp_input_schema": _PATH_SCHEMA}  # fmt: skip
+            return str(AirlockGuardrail._verdict(guardrail, data).decision)
+
+        assert verdict(str(work / "docs" / "a.txt")) == "allow"
+        assert verdict("docs/a.txt") == "deny"
+
+    @pytest.mark.parametrize("paths_policy", [False, True], ids=["policy-engine", "step-3"])
+    def test_the_permission_prompt_reads_the_session_directory(
+        self, tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch, paths_policy: bool
+    ) -> None:
+        from agent_airlock.mcp.permission_prompt import _screened
+
+        binding = GuardBinding(ExternalPolicyGuard(_NoPathIn("/.ssh/")), tools=("*",))
+        fs = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], guards=() if paths_policy else (binding,)),
+            config=AirlockConfig(filesystem_policy=fs if paths_policy else None),
+            state_dir=tmp_path / "state",
+        )
+        monkeypatch.chdir(work)  # Claude Code starts the server in the session's directory
+        assert (
+            _screened(engine, "mcp__fs__read", {"path": "docs/a.txt"}, None, None)[0]["behavior"]
+            == "allow"
+        )
+        assert (
+            _screened(engine, "mcp__fs__read", {"path": "lnk/config"}, None, None)[0]["behavior"]
+            == "deny"
+        )
+
+
 class TestACallOutsideADoorReadsPathsAsBefore:
     def test_no_base_directory_is_set(self) -> None:
         from agent_airlock._base_dir import current_base

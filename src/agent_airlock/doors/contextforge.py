@@ -45,6 +45,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from .._base_dir import reading_under
 from .._log import structlog
 from .engine import DecisionEngine
 from .pins import PinStore
@@ -131,16 +132,19 @@ def _decide(engine: DecisionEngine, payload: Any, context: Any) -> tuple[str, Ve
     request_context: dict[str, Any] = {"metadata": {k: v for k, v in metadata.items() if v}}
     if user:
         request_context["session_id"] = f"contextforge-user:{user}"[:256]
-    verdict = engine.check(
-        {
-            "schema": "airlock.check/v1",
-            "host": "contextforge",
-            "tool": {"name": name, "input_schema": dict(schema)},
-            "arguments": dict(arguments),
-            "context": request_context,
-        },
-        session_names_identity=True,
-    )
+    # (1.3.10) the gateway names no directory its tools open relative paths in, so a
+    # relative path is refused, never read from the directory the gateway runs in
+    with reading_under(""):
+        verdict = engine.check(
+            {
+                "schema": "airlock.check/v1",
+                "host": "contextforge",
+                "tool": {"name": name, "input_schema": dict(schema)},
+                "arguments": dict(arguments),
+                "context": request_context,
+            },
+            session_names_identity=True,
+        )
     return name, verdict
 
 

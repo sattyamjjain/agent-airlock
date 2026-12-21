@@ -42,7 +42,9 @@ take their argument roles from the host snapshot and any other tool is pinned on
 use. One decision charges one rate token, and a refused request gives it back. An
 escalation goes to the policy's approver; with none it is denied, since a permission
 prompt cannot ask again. Changed arguments (a masked secret) come back as
-``updatedInput``. Guard your own tools with ``@Airlock`` as well.
+``updatedInput``. A request names no working directory: a relative path in it is read
+under this server's own, the session's directory, where Claude Code starts it (1.3.10).
+Guard your own tools with ``@Airlock`` as well.
 """
 
 from __future__ import annotations
@@ -50,6 +52,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
@@ -177,6 +180,14 @@ async def decide(
     return _decided(_allow(tool_input), label, tool_use_id, "policy")
 
 
+def _session_dir() -> str | None:
+    """This process's working directory, the session's (None when it cannot be read)."""
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
 def _screened(
     engine: DecisionEngine,
     tool: str,
@@ -187,7 +198,9 @@ def _screened(
     """The engine's decision on the request, as a permission-prompt answer."""
     from ..doors.hosts import HOSTS, HookCall, hook_verdict, model_text
 
-    call = HookCall(tool=tool, arguments=tool_input, tool_call_id=tool_use_id)
+    # (1.3.10) a request names no working directory: Claude Code starts this server in the
+    # session's directory, where its tools open relative paths
+    call = HookCall(tool=tool, arguments=tool_input, tool_call_id=tool_use_id, cwd=_session_dir())
     principal = agent.agent_id if agent is not None else None
     try:
         verdict = hook_verdict(engine, HOSTS["claude-code"], call, principal)

@@ -979,10 +979,11 @@ class DecisionEngine:
                 the request. Every reader of a path argument reads a relative one there
                 (``_base_dir``); an empty or relative one names none, and a relative path a
                 reader needs is then refused. None keeps the base directory set around
-                the call (``_base_dir.reading_under``, as the hook routes set it, so an
-                engine subclass that overrides this method gets it too) and, with none set
-                (``airlock check``, ``/v1/check``, the in-process adapters), reads relative
-                paths from this process's working directory, as ``@Airlock`` does.
+                the call: every door sets it there (``_base_dir.reading_under``), so an
+                engine subclass that overrides this method reads under it too. With none
+                set (``airlock check``, ``airlock run``, the in-process adapters) a relative
+                path is read from this process's working directory, as ``@Airlock`` reads
+                it.
 
         Raises:
             pydantic.ValidationError: ``request`` is not an ``airlock.check/v1`` request.

@@ -47,6 +47,7 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
+from .._base_dir import reading_under
 from .._log import structlog
 from ..exceptions import AirlockError
 
@@ -290,14 +291,17 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
         tenant, session = _key_session(data)
         if session is not None:
             context["session_id"] = session
-        return self.airlock_engine.check(
-            {
-                "schema": "airlock.check/v1",
-                "host": "litellm",
-                "tool": {"name": name, "input_schema": dict(schema)},
-                "arguments": dict(arguments),
-                "context": context,
-            },
-            session_names_identity=session is None,
-            tenant=tenant,
-        )
+        # (1.3.10) the proxy names no directory its MCP servers open relative paths in, so
+        # a relative path is refused, never read from the directory the proxy runs in
+        with reading_under(""):
+            return self.airlock_engine.check(
+                {
+                    "schema": "airlock.check/v1",
+                    "host": "litellm",
+                    "tool": {"name": name, "input_schema": dict(schema)},
+                    "arguments": dict(arguments),
+                    "context": context,
+                },
+                session_names_identity=session is None,
+                tenant=tenant,
+            )

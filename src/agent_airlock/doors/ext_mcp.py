@@ -44,6 +44,7 @@ import threading
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from .._base_dir import reading_under
 from .._log import structlog
 from .engine import DecisionEngine
 from .pins import PinStore
@@ -293,15 +294,18 @@ class ExtMcpPolicy:
             if pinned is None:
                 return name, f"'{name}' was called with arguments its pinned shape does not cover"
             schema = pinned
-        verdict = self.engine.check(
-            {
-                "schema": "airlock.check/v1",
-                "host": "agentgateway",
-                "tool": {"name": name, "input_schema": dict(schema)},
-                "arguments": dict(arguments),
-                "context": {"metadata": {"agentgateway_backend": service} if service else {}},
-            }
-        )
+        # (1.3.10) the gateway names no directory its backends open relative paths in, so
+        # a relative path is refused, never read from the directory this server runs in
+        with reading_under(""):
+            verdict = self.engine.check(
+                {
+                    "schema": "airlock.check/v1",
+                    "host": "agentgateway",
+                    "tool": {"name": name, "input_schema": dict(schema)},
+                    "arguments": dict(arguments),
+                    "context": {"metadata": {"agentgateway_backend": service} if service else {}},
+                }
+            )
         return name, verdict
 
     def _warn_pinning(self, service: str, name: str) -> None:
