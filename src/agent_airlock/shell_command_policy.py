@@ -4854,6 +4854,10 @@ def _expansion_texts(
         giving = _GIVING.fullmatch(groups[4]) if groups[4] and not computed else None
         if giving is not None and giving.group(2) == "+":
             return [giving.group(3), ""]  # set (``$!`` may not be): its word
+        if name == "!" and not computed:
+            # (1.3.10) bash leaves `$!` unset before a background job: `python3 $! -m venv`
+            rest = groups[4] or ""
+            return list(dict.fromkeys([whole, *_unset_forms(rest, computed)]))
         return [whole]
     if (groups[3] is not None and groups[1] in ("#", "+")) or (
         groups[6] is not None and ("#" in groups[5] or "+" in groups[5])

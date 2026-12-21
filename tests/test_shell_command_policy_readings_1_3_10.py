@@ -350,3 +350,22 @@ class TestAValueAfterAKeyword:
 
     def test_a_value_that_runs_nothing_is_allowed(self) -> None:
         assert OPEN.decide("{ X=a; }; ! node $X x.js").verdict == "allow"
+
+
+class TestTheLastBackgroundJob:
+    """bash leaves ``$!`` empty before a background job, so an interpreter's readings read
+    it gone as well as set."""
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            ("python3 $! -m venv .git/hooks", "redirect .git/hooks/*"),
+            ("node ${!} -e1", "unanalyzable"),
+        ],
+    )
+    def test_it_is_read_empty(self, command: str, rule: str) -> None:
+        _denied(command, rule, [ALLOW, OPEN])
+
+    @pytest.mark.parametrize("command", ["sleep 1 & node $! x.js", "kill $!", "node ${!:-x} x.js"])
+    def test_a_word_it_leaves_a_script_is_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
