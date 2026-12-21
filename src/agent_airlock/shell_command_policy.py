@@ -577,6 +577,13 @@ class _InlineCode(_Unanalyzable):
     a line they cannot read."""
 
 
+class _NamesNoModule(_Unanalyzable):
+    """(1.3.10) A ``-m`` that names no module (``python3 -m``, ``python3 -m cProfile -m``):
+    refused, and told apart so a reading with unset variables empty (:func:`_read_unset`)
+    passes over it, since Python stops there and runs nothing. Any other refusal such a
+    reading meets, a nesting limit included, refuses the line."""
+
+
 def _refuse_substitution_in(words: Iterable[str]) -> None:
     """Refuse a substitution marker anywhere in ``words``, quoted or not: for text a shell
     the scanner never sees will read (a heredoc, ``eval``'s arguments)."""
@@ -3985,7 +3992,7 @@ class _Interpreter:
                 attached = arg[position + 1 :]
                 module = attached or (args[index + 1] if index + 1 < len(args) else "")
                 if not module:
-                    raise _Unanalyzable(f"its -{letter} names no module")
+                    raise _NamesNoModule(f"its -{letter} names no module")
                 return 0, list(_python_module(module, args[index + (1 if attached else 2) :]))
             if letter in self.values:
                 return (1 if arg[position + 1 :] else 2), None
@@ -4034,7 +4041,7 @@ def _python_module(module: str, rest: list[str], depth: int = 0) -> list[list[st
                 inner = word[2:] or (rest[index + 1] if index + 1 < len(rest) else "")
                 after = rest[index + (1 if word[2:] else 2) :]
                 if not inner:
-                    raise _Unanalyzable(f"python -m {name} -m names no module")
+                    raise _NamesNoModule(f"python -m {name} -m names no module")
                 return [[module, *rest], *_python_module(inner, after, depth + 1)]
             index += 2 if word in _PYTHON_PROFILERS[name] else 1
     return [[module, *rest]]
@@ -4944,7 +4951,10 @@ def _read_unset(
     whole and split, every such word together, and refuse inline code, and a program read
     from stdin where the line feeds stdin (``node $NOPE <<< CODE``). A line with more than
     :data:`_MAX_VARIANTS` readings is refused when one of its words could run code or the
-    line feeds stdin, and one with a word of more texts than the policy reads, always."""
+    line feeds stdin, and one with a word of more texts than the policy reads, always.
+    Since 1.3.10 any other refusal a reading meets (modules nested past the limit) refuses
+    the line, as it refuses the line written that way; a ``-m`` naming no module, where
+    Python runs nothing, does not (:class:`_NamesNoModule`)."""
     places: list[tuple[int, list[list[str]]]] = []
     readings = 1
     for index in indexes:
@@ -4977,13 +4987,11 @@ def _read_unset(
                 words[index : index + 1] = replacement
         try:
             reader(words)
-        except _InlineCode:
-            raise
         except _ReadsStdin:
             if stdin_fed:
                 raise
-        except _Unanalyzable:
-            continue
+        except _NamesNoModule:
+            continue  # Python stops at a `-m` that names no module: this reading runs nothing
 
 
 #: (1.3.4) A run of name characters that may start a variable's name: one

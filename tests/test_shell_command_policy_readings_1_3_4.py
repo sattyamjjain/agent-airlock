@@ -203,6 +203,40 @@ class TestUnsetWords:
     def test_ordinary_use_is_allowed(self, command: str) -> None:
         _allowed(command)
 
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $NOPE -m " + "runpy " * 17 + "timeit -n1 -r1 'print(1)'",
+            "python3 $NOPE -m " + "runpy " * 17 + "x",
+            'python3 "$NOPE" -m ' + "runpy " * 20 + "x",
+            "python3 $A $B -m " + "cProfile -m " * 17 + "x",
+            "python3 ${NOPE}-m " + "runpy " * 17 + "x",
+        ],
+    )
+    @pytest.mark.parametrize("policy", POLICIES, ids=IDS)
+    def test_a_reading_past_a_nesting_limit_is_refused(
+        self, policy: ShellCommandPolicy, command: str
+    ) -> None:
+        """A reading with the variables unset that nests past a limit is refused as the
+        line without them is."""
+        decision = policy.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
+        assert "nest too deep" in decision.detail, decision
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $SCRIPT -m",
+            'python3 "$SCRIPT" -m',
+            "python3 $SCRIPT -m ''",
+            "python3 $SCRIPT -m cProfile -m",
+        ],
+    )
+    def test_a_reading_where_python_names_no_module_is_allowed(self, command: str) -> None:
+        """Python runs nothing for a ``-m`` with no module, so that reading adds no
+        refusal; the line as written runs the script."""
+        _allowed(command)
+
     def test_more_readings_than_the_budget_are_refused_quickly(self) -> None:
         start = time.perf_counter()
         decision = OPEN.decide("node " + " ".join(["$X"] * 1300) + " -e1")
