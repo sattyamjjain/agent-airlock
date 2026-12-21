@@ -687,7 +687,7 @@ class _Reader:
         from ..shell_command_policy import (
             _InlineCode,
             _innermost_argvs,
-            _names_an_interpreter,
+            _runs_inline_code,
             _Unanalyzable,
         )
 
@@ -701,7 +701,7 @@ class _Reader:
         try:
             leaves = [list(leaf) for leaf, _fed in _innermost_argvs(argv, strict=True)]
         except _InlineCode:
-            if not _names_an_interpreter(argv[0]):
+            if not _runs_inline_code(argv):
                 self._unread(argv, "inline code inside a line")
             return
         except _Unanalyzable as why:
@@ -731,7 +731,7 @@ class _Reader:
         from ..shell_command_policy import (
             _InlineCode,
             _innermost_argvs,
-            _names_an_interpreter,
+            _runs_inline_code,
             _SetsVariable,
             _Unanalyzable,
         )
@@ -741,7 +741,7 @@ class _Reader:
         except _SetsVariable:
             return  # `env PATH=...`: the walk above follows it with that PATH
         except _InlineCode:
-            if _names_an_interpreter(argv[0]):
+            if _runs_inline_code(argv):
                 return  # inline code: the interpreter, judged above, is what runs
             self._unread(argv, "inline code inside a line")
             return

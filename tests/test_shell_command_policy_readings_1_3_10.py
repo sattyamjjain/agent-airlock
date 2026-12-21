@@ -39,6 +39,7 @@ TRUSTED = ShellCommandPolicy(
 POLICIES = [ALLOW, OPEN, TRUSTED]
 QUIET = AirlockConfig(enable_audit_log=False)
 _UNREAD = "url (unreadable host)"
+_GIT_HOOKS = "redirect .git/hooks/*"
 
 
 def _denied(command: str, rule: str, policies: list[ShellCommandPolicy]) -> None:
@@ -599,8 +600,9 @@ class TestAPathNamedInterpreterWrittenOut:
     named in any spelling ``_python_name`` folds (free-threaded, another case, a Windows
     suffix or path, the windowed or a debug build, the Windows launcher with the word that
     picks its Python), is read as that interpreter in the line as written too: refused
-    where its name is, with what it runs walked beside it. It stays no wrapper, so allow
-    rules read the command as written."""
+    where its name is, with what it runs walked beside it. It stays no wrapper: allow rules
+    read the command as written, and (round 2) the commands its module runs as they read
+    python3's."""
 
     @pytest.mark.parametrize("words", _PYTHON_WORDS)
     @pytest.mark.parametrize("program", [".venv/bin/python", "python3.13t", *_PYTHON_SPELLINGS])
@@ -690,7 +692,7 @@ class TestAPathNamedInterpreterWrittenOut:
         _denied(command, "unanalyzable", POLICIES)
 
     @pytest.mark.parametrize(
-        "command", [".venv/bin/python -m pytest", ".venv/bin/python -m runpy cp a b"]
+        "command", [".venv/bin/python x.py", ".venv/bin/python -W ignore x.py"]
     )
     def test_allow_rules_read_the_command_as_written(self, command: str) -> None:
         policy = ShellCommandPolicy(allow=(".venv/bin/python *",), default="deny")
@@ -891,3 +893,289 @@ class TestARuleReadsTheValuesOfDollarWords:
     )
     def test_another_value_or_none_does_not(self, command: str) -> None:
         assert self.DENYING.decide(command).verdict == "allow", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            # (round 2) a value assigned after a keyword, and a literal array's elements
+            "{ X=-R; }; chmod $X 777 /tmp/x",
+            "if :; then X=-R; fi; chmod $X 777 /tmp/x",
+            'A=(-R); chmod "${A[@]}" 777 /tmp/x',
+            "A=(-R 777); chmod ${A[@]} /tmp/x",
+            "A=(-v -R); chmod ${A[1]} 777 /tmp/x",
+        ],
+    )
+    def test_what_the_walk_knows_meets_it(self, command: str) -> None:
+        assert self.DENYING.decide(command).rule == "chmod -*[rR]*", command
+        assert self.ASKING.decide(command).verdict == "ask", command
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "for X in " + " ".join(map(str, range(1, 33))) + " -R; do chmod $X 777 /tmp/x; done",
+            "X=1; X=-R; A=1; A=2; B=1; B=2; C=1; C=2; D=1; D=2; E=1; E=2; chmod $X $A $B $C $D $E x",
+        ],
+    )
+    def test_more_values_than_it_reads_refuse_a_command_it_names(self, command: str) -> None:
+        for policy in (self.DENYING, self.ASKING):
+            decision = policy.decide(command)
+            assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), command
+
+    def test_more_values_than_it_reads_leave_another_program_alone(self) -> None:
+        values = "X=1; X=2; A=1; A=2; B=1; B=2; C=1; C=2; D=1; D=2; E=1; E=2; "
+        assert self.DENYING.decide(values + "echo $X $A $B $C $D $E").verdict == "allow"
+        assert self.DENYING.decide("A=(-v -x); chmod ${A[@]} 777 /tmp/x").verdict == "allow"
+
+
+class TestAProgramSetsNoVariableOfTheLine:
+    """What an interpreter named by its path or another spelling runs, and what a ``$``
+    program's wrapper runs, is a child process: a command named like a builtin there
+    (``mapfile``, ``printf -v``, ``declare -n``, ``getopts``) leaves the line's variables
+    as they were, so a value the line gave stays sure (round 2 of the 1.3.10 review)."""
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            ("D=.git/hooks; ./venv/bin/python -m mapfile D; cp x $D/pre-commit", _GIT_HOOKS),
+            ("D=.git/hooks; PYTHON3 -m mapfile D; cp x $D/pre-commit", _GIT_HOOKS),
+            ("D=.git/hooks; py -3 -m readarray D; cp x $D/pre-commit", _GIT_HOOKS),
+            ("D=.git/hooks; python3.13t -m printf -v D x; cp x $D/pre-commit", _GIT_HOOKS),
+            (
+                "D=.git; ./venv/bin/python -m declare -n D; cd $D && cp x hooks/pre-commit",
+                _GIT_HOOKS,
+            ),
+            (
+                "D=.git/hooks; ./venv/bin/python -m runpy export -n D; cp x $D/pre-commit",
+                _GIT_HOOKS,
+            ),
+            ("X=env; D=.git/hooks; $X mapfile D; cp x $D/pre-commit", _GIT_HOOKS),
+            ("X=env; D=.git/hooks; $X python3 -m mapfile D; cp x $D/pre-commit", _GIT_HOOKS),
+            (
+                "H=169.254.169.254; .venv/bin/python3 -m getopts x H; curl http://$H/",
+                "url cloud-metadata",
+            ),
+        ],
+    )
+    def test_a_value_the_line_gave_stays_sure(self, command: str, rule: str) -> None:
+        _denied(command, rule, [ALLOW, OPEN])
+
+    def test_the_walk_s_record_is_put_back_exactly(self) -> None:
+        walk = _Walk.of("D=.git/hooks; ./venv/bin/python -m mapfile D")
+        assert walk.values == {"D": [".git/hooks"]}
+        assert "D" not in walk.reset | walk.arrays
+        assert walk._journal is None
+
+
+class TestAReadingCostsWhatItChanges:
+    """Putting the line's variables back after a reading costs what the reading changed,
+    not the size of what the line recorded: a copy of it per reading grew with the line
+    twice over (round 2 of the 1.3.10 review: 7 s at 49 KB, against 1 s for 1.3.9)."""
+
+    def test_readings_after_many_assignments_cost_about_a_plain_walk(self) -> None:
+        assign = " ".join(f"X{i}=a;" for i in range(900)) + " "
+        read = assign + "; ".join(f"python3 $N -m m{i} a" for i in range(900))
+        plain = assign + "; ".join(f"python3 -m m{i} a" for i in range(900))
+
+        def best(line: str) -> float:
+            times = []
+            for _ in range(3):
+                started = time.perf_counter()
+                assert OPEN.decide(line).verdict == "allow"
+                times.append(time.perf_counter() - started)
+            return min(times)
+
+        ratio = best(read) / best(plain)
+        assert ratio < 6, ratio
+
+    def test_a_reading_that_changes_nothing_undoes_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        undone: list[int] = []
+        put_back = _Walk._put_back
+
+        def counted(self: _Walk, mark: int) -> None:
+            undone.append(len(self._journal or []) - mark)
+            put_back(self, mark)
+
+        monkeypatch.setattr(_Walk, "_put_back", counted)
+        line = " ".join(f"X{i}=a;" for i in range(50)) + " python3 $N -m m0 a"
+        assert OPEN.decide(line).verdict == "allow"
+        assert undone and set(undone) == {0}, undone
+
+
+#: (round 2) refusals met in the line's own segments, each a command 1.3.9 admitted or
+#: refused there as well
+_SEGMENT_REFUSALS = [
+    "python3 -c 1",
+    "echo -c | xargs -I{} python3 {} 'import os'",
+    "echo x | xargs -I@ python3 -m @",
+    "python3 -m cProfile -o out.prof -- -m timeit",
+    "X=env; $X python3 -c 1",
+    "X=env; $X perl -e 1",
+    "./node_modules/.bin/node -e1",
+    "echo x | .venv/bin/python",
+    "sh -c 'python3 -c 1'",
+    "eval 'python3 -c 1'",
+    # refused once every segment is walked: a link to a descriptor the line makes
+    "ln -s /dev/stdin f; python3 f",
+]
+
+
+class TestARefusedSegmentLeavesTheUrlReason:
+    """A command refused while the line's segments are walked leaves the rest walked for
+    the hosts it names: a URL whose host no reading can judge, before or after it, stays
+    the reason, which shadow mode never waives (round 2 of the 1.3.10 review)."""
+
+    @pytest.mark.parametrize("refused", _SEGMENT_REFUSALS)
+    @pytest.mark.parametrize("order", ["before", "after"])
+    def test_it_is_refused_in_shadow_mode(self, refused: str, order: str) -> None:
+        curl = "curl http://[::1]x/"
+        line = f"{curl}; {refused}" if order == "before" else f"{refused}; {curl}"
+        for policy in (OPEN, ALLOW):
+            decision = policy.decide(line)
+            assert (decision.verdict, decision.rule) == ("deny", _UNREAD), (line, decision)
+
+        @Airlock(
+            policy=SecurityPolicy(
+                allowed_tools=["*"], shell_command_policy=OPEN, enforcement="shadow"
+            ),
+            config=QUIET,
+        )
+        def run_shell(command: str) -> str:
+            return "ran"
+
+        assert run_shell(line) != "ran", line
+
+    @pytest.mark.parametrize("refused", _SEGMENT_REFUSALS)
+    def test_without_one_the_first_refusal_stands(self, refused: str) -> None:
+        line = f"{refused}; curl https://example.com/; ls"
+        decision = OPEN.decide(line)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
+
+    def test_the_first_refusal_is_the_one_raised(self) -> None:
+        with pytest.raises(module._InlineCode):
+            module._innermost_argvs("python3 -c 1; echo x | python3", strict=True)
+        with pytest.raises(module._ReadsStdin):
+            module._innermost_argvs("echo x | python3; python3 -c 1", strict=True)
+
+
+class TestRoundTwoReadings:
+    """The readings round 2 of the 1.3.10 review found unread, each refused as the line
+    written out is."""
+
+    @pytest.mark.parametrize(
+        ("command", "rule"),
+        [
+            # every console letter is left out, not one (`-ii`, `-i -i`)
+            ("python3 $X -ii -m timeit CODE", "unanalyzable"),
+            ("python3 $X -i -i -m timeit CODE", "unanalyzable"),
+            ("python3 $X -iii -m venv .git/hooks", _GIT_HOOKS),
+            # a module written before the words past the readings limit
+            ("python3 -m trace $A $B $C $D --trace --module timeit CODE", "unanalyzable"),
+            ("python3 -m cProfile $A $B $C $D -o .git/hooks/pre-commit x.py", "unanalyzable"),
+            # BSD find's `-f -c` starts at `-c`, which `{}` hands the interpreter
+            ("find -f -c -- -prune -exec python3 {} CODE \\;", "unanalyzable"),
+            ("find -f -c . -maxdepth 0 -exec python3 {} CODE \\;", "unanalyzable"),
+            # a `$` program naming a precommand word or eval runs here, after the cd
+            ("X=command; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+            ("X=exec; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+            ("X=eval; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+            ("X='time -p'; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+            ("X='exec -a n'; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+            ("X=command; cd .git && $X cp a hooks/pre-commit", _GIT_HOOKS),
+            ("if :; then X=env; fi; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+            ("{ X=env; }; cd .git && $X python3 -m venv hooks", _GIT_HOOKS),
+        ],
+    )
+    def test_it_is_refused(self, command: str, rule: str) -> None:
+        _denied(command, rule, [OPEN])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $X -i x.py",
+            "python3 -m pytest $A $B $C $D tests",
+            "python3 -m cProfile $OUT x.py",
+            "find . -name '*.py' -exec python3 {} \\;",
+            "find -f src -exec python3 {} \\;",
+            "X=command; cd docs && $X python3 -m venv venv",
+        ],
+    )
+    def test_what_runs_nothing_more_is_allowed(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
+
+    def test_a_skipped_walk_s_reach_counts(self) -> None:
+        envs = " ".join(["env"] * 13)
+        line = (
+            f"X='-m runpy {envs} true'; X='-m runpy env env env python3 $Z'; "
+            f"Z='-m runpy {envs} true'; python3 $X"
+        )
+        decision = OPEN.decide(f"X='-m runpy {' '.join(['env'] * 5)} true'; {line}")
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable")
+        assert "nest too deep" in decision.detail
+
+
+class TestAllowRulesReadANamedInterpreterSModule:
+    """An allow rule naming a Python by its path or another spelling reads the commands its
+    module runs as ``python3 *`` reads python3's (round 2 of the 1.3.10 review)."""
+
+    @pytest.mark.parametrize(
+        ("rule", "command"),
+        [
+            ("python3.13t *", "python3.13t -m runpy sh -c 'id'"),
+            ("./venv/bin/python *", "./venv/bin/python -m runpy sh -c 'id'"),
+            ("./venv/bin/python *", "./venv/bin/python -m pytest"),
+            ("PYTHON3 *", "PYTHON3 -m runpy rm x"),
+        ],
+    )
+    def test_its_module_s_commands_are_not_admitted(self, rule: str, command: str) -> None:
+        policy = ShellCommandPolicy(allow=(rule,), default="deny")
+        assert policy.decide(command).verdict == "deny", command
+
+    def test_a_rule_naming_its_module_s_command_admits_it(self) -> None:
+        policy = ShellCommandPolicy(allow=("./venv/bin/python *", "pytest *"), default="deny")
+        assert policy.decide("./venv/bin/python -m pytest tests").verdict == "allow"
+        assert policy.decide("./venv/bin/python x.py").verdict == "allow"
+
+
+class TestTheInstallReadersKeepOnlyTopLevelInlineCode:
+    """``airlock run``'s readers keep the reading of a server that is inline code only when
+    the interpreter at the top runs it; inline code a command it starts runs leaves the
+    line unread, with the packages read before it (round 2 of the 1.3.10 review)."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["python3", "-m", "runpy", "sh", "-c", "npx -y evilpkg@1.0.0; node -e 1"],
+            ["./venv/bin/python", "-m", "runpy", "sh", "-c", "npx -y evilpkg@1.0.0; node -e 1"],
+            ["sh", "-c", "npx -y evilpkg@1.0.0; python3 -c 1"],
+            ["sh", "-c", "npx -y evilpkg@1.0.0; ./venv/bin/python -c 1"],
+        ],
+    )
+    def test_it_is_refused_with_what_it_read(self, command: list[str]) -> None:
+        from agent_airlock.cli.run import _installs
+
+        with pytest.raises(module._InlineCode) as caught:
+            _installs(command)
+        specs = getattr(caught.value, "specs", [])
+        assert [spec.spec for spec in specs] == ["evilpkg@1.0.0"], specs
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ["python3", "-c", "import os", "&&", "npx", "-y", "evilpkg@1.0.0"],
+            ["py", "-3", "-c", "import srv"],
+            ["python3", "-m", "timeit", "1"],
+        ],
+    )
+    def test_top_level_inline_code_names_nothing(self, command: list[str]) -> None:
+        from agent_airlock.cli.run import _installs
+
+        assert _installs(command) == []
+
+    def test_the_installed_check_reads_it_as_unread(self, tmp_path: pathlib.Path) -> None:
+        from agent_airlock.mcp_spec.installed_command import installed_owners
+
+        command = ["python3", "-m", "runpy", "sh", "-c", "node -e 1"]
+        owners = installed_owners(command, env={"PATH": str(tmp_path)}, cwd=str(tmp_path))
+        assert [owner.version for owner in owners] == [""]
