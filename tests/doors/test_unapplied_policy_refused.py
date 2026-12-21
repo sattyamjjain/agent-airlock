@@ -27,6 +27,7 @@ import json
 import os
 import sys
 import threading
+import time
 import types
 from collections.abc import Iterator
 from pathlib import Path
@@ -67,6 +68,14 @@ def _policy_file(tmp_path: Path, text: str, name: str = "policy.toml") -> Path:
     path.write_text(text, encoding="utf-8")
     os.chmod(path, 0o600)
     return path
+
+
+def _rewrite(path: Path, text: str) -> None:
+    """Rewrite a policy file dated a minute back, so the next check loads it: since 1.3.10
+    a fresh change waits one check to settle (``PolicyFile``)."""
+    path.write_text(text, encoding="utf-8")
+    dated = time.time() - 60
+    os.utime(path, (dated, dated))
 
 
 def _request(tool: str = "send_email") -> dict[str, Any]:
@@ -191,7 +200,7 @@ class TestTheEngine:
         engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "state")
         assert engine.check(_request()).decision == "allow"
 
-        path.write_text(text, encoding="utf-8")
+        _rewrite(path, text)
         refused = engine.check(_request())
         assert (refused.decision, refused.rule_id) == ("deny", "door_policy_unapplied")
         _names_the_setting(refused.reason, name)
@@ -199,7 +208,7 @@ class TestTheEngine:
         with pytest.raises(DoorPolicyError):
             engine.policy_digest()  # what /v1/contract and a self-test read
 
-        path.write_text(PLAIN + "# fixed\n", encoding="utf-8")
+        _rewrite(path, PLAIN + "# fixed\n")
         assert engine.check(_request()).decision == "allow"
         assert isinstance(engine.policy_digest(), str)
 
@@ -959,8 +968,7 @@ class TestTheCommandsSayItOnce:
         assert permission_prompt.main(["--policy", str(policy), *extra]) == 0
         (server,) = fake_fastmcp
         assert _ask(server)["behavior"] == "allow"
-        policy.write_text(WITH_DATA_FLOW + "# edited\n", encoding="utf-8")
-        os.utime(policy, (os.stat(policy).st_atime + 5, os.stat(policy).st_mtime + 5))
+        _rewrite(policy, WITH_DATA_FLOW + "# edited\n")
         assert _ask(server)["behavior"] == after
 
     @pytest.mark.parametrize("text", WARNED)
@@ -1258,12 +1266,12 @@ class TestTheRefusalIsLoggedOnce:
         path = _policy_file(tmp_path, PLAIN)
         engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "state")
         events = _errors(monkeypatch)
-        path.write_text(WITH_DATA_FLOW, encoding="utf-8")
+        _rewrite(path, WITH_DATA_FLOW)
         for _ in range(3):
             assert engine.check(_request()).rule_id == "door_policy_unapplied"
         assert _logged_refusals(events) == 1
 
-        path.write_text(WITH_DATA_FLOW.replace('["*"]', '["*", "other"]'), encoding="utf-8")
+        _rewrite(path, WITH_DATA_FLOW.replace('["*"]', '["*", "other"]'))
         for _ in range(2):
             assert engine.check(_request()).rule_id == "door_policy_unapplied"
         assert _logged_refusals(events) == 2
@@ -1626,7 +1634,7 @@ class TestTheRefusalIsLoggedAgain:
         events = _errors(monkeypatch)
         decided = []
         for text in (WITH_DATA_FLOW, PLAIN, WITH_DATA_FLOW):
-            path.write_text(text, encoding="utf-8")
+            _rewrite(path, text)
             decided += [engine.check(_request()).decision for _ in range(3)]
         assert decided == ["deny"] * 3 + ["allow"] * 3 + ["deny"] * 3
         assert _logged_refusals(events) == 2
