@@ -76,9 +76,9 @@ from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import PolicyMutationError, SecurityPolicy
 from ..policy_file import PolicyFile
 from ..roles import ROLES_ATTRIBUTE, merge_roles
-from ..self_heal import AirlockResponse, handle_validation_error
+from ..self_heal import AirlockResponse, BlockReason, handle_validation_error
 from .contract import ToolContract
-from .runs import RunsFull, RunStore
+from .runs import RunsFull, RunStore, effect_scope
 from .schema import CheckRequest, Verdict
 from .wire import ArgumentProblem, argument_problem
 
@@ -766,7 +766,8 @@ class DecisionEngine:
             if captured is not None:
                 call = get_current_context()
                 shadow = list(call._shadow_refusals) if call is not None else []
-                captured.append({"arguments": dict(kwargs), "shadow": shadow})
+                effect = call._effect if call is not None else None
+                captured.append({"arguments": dict(kwargs), "shadow": shadow, "effect": effect})
             return NOT_RUN
 
         proxy: Any = body
@@ -1045,6 +1046,29 @@ class DecisionEngine:
         except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
             logger.error("door_halt_failed", tool=tool, error_type=type(exc).__name__)
 
+    def withdraw_admission(
+        self,
+        tool_call_id: str | None,
+        *,
+        principal: str | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        """A door refused a call ``check()`` had just allowed (its own reading of the
+        arguments): give back the effect guard's record of it, since it never ran, so a
+        retry under its ``tool_call_id`` is a first attempt rather than a replay. Only
+        right after that allow: a call admitted before would have been refused as a
+        replay. Never raises."""
+        if not tool_call_id:
+            return
+        try:
+            ticket = self._runs.withdraw_effect(
+                principal or self.agent_id, session_id, tool_call_id
+            )
+        except Exception as exc:  # noqa: BLE001 - the refusal stands without it
+            logger.error("door_withdraw_failed", error_type=type(exc).__name__)
+            return
+        _give_back(ticket)
+
     def _check_failed(
         self,
         request: CheckRequest,
@@ -1176,6 +1200,17 @@ class DecisionEngine:
         asked: list[OversightRequest] = []
         refusals: list[AirlockResponse] = []
         used: list[SecurityPolicy] = []
+        call_id = call.metadata.get("tool_call_id")
+        call_id = call_id if isinstance(call_id, str) and call_id else None
+        session = request.context.session_id
+        if call_id is not None:
+            # The effect guard's terms for a door's call (core._admit_effect): its record is
+            # kept under its principal and session, and a replay is refused, named a replay
+            # only when this engine admitted that call.
+            if self._runs.release_effects:
+                call._effect_scope = effect_scope(call.agent_id, session)
+            admitted = self._runs.admitted(call.agent_id, session, call_id)
+            call._replay_refusal = _replay_refusal(request.tool.name, admitted=admitted)
         tokens = (
             _CAPTURED.set(captured),
             _ASKED.set(asked),
@@ -1185,7 +1220,7 @@ class DecisionEngine:
         )
         try:
             with call:
-                result = wrapped(**request.arguments)
+                wrapped(**request.arguments)
         finally:
             for var, token in zip(
                 (_CAPTURED, _ASKED, _REFUSAL_OBSERVER, _POLICY_USED, _RESOLVED),
@@ -1193,14 +1228,37 @@ class DecisionEngine:
                 strict=True,
             ):
                 var.reset(token)  # type: ignore[attr-defined]
+        effect = captured[0]["effect"] if captured else None
+        try:
+            verdict = self._verdict(
+                request, contract, request_id, input_digest, call, answer,
+                (captured, asked, refusals, used),
+            )  # fmt: skip
+        except BaseException:
+            _give_back(effect)
+            raise
+        if verdict.decision == "allow" and effect is not None and call_id is not None:
+            self._runs.keep_effect(call.agent_id, session, call_id, _Admitted(effect))
+        elif verdict.decision != "allow":
+            # Asked or refused after the gates: the call has not run, so a retry under its
+            # tool_call_id is a first attempt.
+            _give_back(effect)
+        return verdict
+
+    def _verdict(
+        self,
+        request: CheckRequest,
+        contract: ToolContract,
+        request_id: str,
+        input_digest: str,
+        call: AirlockContext[Any],
+        answer: _Answer,
+        seen: tuple[list[dict[str, Any]], list[OversightRequest], list[AirlockResponse], list[Any]],
+    ) -> Verdict:
+        """The verdict on what the proxy saw: a refusal, nothing admitted, the arguments
+        its schema's const / enum does not list, an ask, or an allow."""
+        captured, asked, refusals, used = seen
         policy_digest = used[0]._compute_policy_digest() if used else None
-        if not refusals and not captured and isinstance(result, str) and result == NOT_RUN:
-            # Only the effect guard answers with a value the body returned before: this
-            # tool_call_id was admitted once already (step 6.5 is the last gate).
-            refused = _replayed(request, request_id, input_digest, policy_digest)
-            logger.warning("door_effect_replay_refused", tool=request.tool.name)
-            self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
-            return refused
         if refusals or not captured:
             return self._denied(refusals, request_id, input_digest, policy_digest)
         received = contract.to_wire(captured[0]["arguments"])
@@ -1267,30 +1325,62 @@ class DecisionEngine:
         )
 
 
-def _replayed(
-    request: CheckRequest, request_id: str, input_digest: str, policy_digest: str | None
-) -> Verdict:
-    """The answer to a call whose ``tool_call_id`` the effect guard already admitted: a door
-    has no stored result to hand back, and the host already has the first attempt's."""
-    return Verdict(
-        request_id=request_id,
-        decision="deny",
-        reason=(
-            f"AIRLOCK_BLOCK: '{request.tool.name}' was already admitted once under this "
-            "tool_call_id, so it is not admitted again"
-        ),
-        fix_hints=[
-            "The first attempt under this tool_call_id was admitted: use its outcome rather "
-            "than run the tool again",
-            "A new call gets a new tool_call_id",
-        ],
-        block_reason="policy_violation",
-        rule_id="effect_replayed",
-        policy_layer="6.5:effect_guard",
-        retryable=False,
-        policy_digest=policy_digest,
-        input_digest=input_digest,
-    )
+def _replay_refusal(tool: str, *, admitted: bool) -> AirlockResponse:
+    """What a door answers a call whose ``tool_call_id`` the effect guard holds as done (it
+    has no result to hand back): ``effect_replayed`` when this engine admitted that call in
+    the same principal's session, and the host has the first attempt's outcome; else
+    ``door_not_admitted``, since what the record holds was never this door's to admit (a
+    call admitted before a restart, or by another process sharing the store)."""
+    if admitted:
+        refusal = AirlockResponse.blocked_response(
+            BlockReason.POLICY_VIOLATION,
+            f"AIRLOCK_BLOCK: '{tool}' was already admitted once under this tool_call_id, so "
+            "it is not admitted again",
+            [
+                "The first attempt under this tool_call_id was admitted: use its outcome "
+                "rather than run the tool again",
+                "A new call gets a new tool_call_id",
+            ],
+            rule_id="effect_replayed",
+            policy_layer="6.5:effect_guard",
+        )
+    else:
+        refusal = AirlockResponse.blocked_response(
+            BlockReason.POLICY_VIOLATION,
+            f"AIRLOCK_BLOCK: the effect guard holds a call of '{tool}' under this "
+            "tool_call_id that this door did not admit, so it is not admitted",
+            ["A new call gets a new tool_call_id"],
+            rule_id="door_not_admitted",
+            policy_layer="6.5:effect_guard",
+        )
+    refusal.retryable = False
+    return refusal
+
+
+class _Admitted:
+    """What a run keeps of a call the engine admitted under an effect guard: enough to give
+    its record back (``released``), and no more, since a run keeps up to
+    ``runs.MAX_EFFECTS_PER_RUN`` of them."""
+
+    __slots__ = ("_store", "_call_id")
+
+    def __init__(self, ticket: Any) -> None:
+        self._store = ticket.guard.store if ticket.recorded else None
+        self._call_id: str = ticket.tool_call_id
+
+    def released(self) -> None:
+        if self._store is not None:
+            self._store.release(self._call_id)
+
+
+def _give_back(effect: Any) -> None:
+    """Give back the effect guard's record of a call that did not run. Never raises."""
+    if effect is None:
+        return
+    try:
+        effect.released()
+    except Exception as exc:  # noqa: BLE001 - a store that fails keeps the record
+        logger.error("door_effect_release_failed", error_type=type(exc).__name__)
 
 
 def _ask_reason(asked: list[OversightRequest]) -> str:

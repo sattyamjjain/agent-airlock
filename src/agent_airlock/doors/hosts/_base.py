@@ -693,6 +693,12 @@ def hook_verdict(
     if verdict.decision != "deny":
         door = _door_reading_refusal(engine, call, anchoring, clash)
         if door is not None:
+            if verdict.decision == "allow":
+                engine.withdraw_admission(
+                    call.tool_call_id,
+                    principal=principal or engine.agent_id,
+                    session_id=call.session_id,
+                )
             _refused(engine, call, door, principal)
             logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                            decision="deny", rule_id=door.rule_id)  # fmt: skip

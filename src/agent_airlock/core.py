@@ -54,6 +54,7 @@ import copy
 import dataclasses
 import functools
 import inspect
+import json
 import numbers
 import re
 import threading
@@ -5221,10 +5222,17 @@ class Airlock:
         if guard is None:
             return None
         call_id = _call_metadata(context, "tool_call_id")
+        call_id = call_id if isinstance(call_id, str) and call_id else None
+        # A door's call: its record is kept under its principal and session, and a replay
+        # is refused by the door's answer (the context the door set around the call).
+        door = get_current_context()
+        scope = door._effect_scope if door is not None else None
+        if call_id is not None and scope is not None:
+            call_id = json.dumps([scope, call_id])
         try:
             ticket = guard.admit(
                 tool_name=func_name,
-                tool_call_id=call_id if isinstance(call_id, str) and call_id else None,
+                tool_call_id=call_id,
                 arguments=call.arguments,
                 kind=get_reversibility(tool),
             )
@@ -5236,6 +5244,10 @@ class Airlock:
                 "key can be built for it",
             )
         if ticket.refusal is None:
+            refused = door._replay_refusal if door is not None else None
+            if ticket.replay is not None and isinstance(refused, AirlockResponse):
+                logger.warning("effect_replay_refused", function=func_name, rule_id=refused.rule_id)
+                return self._effect_refused(func_name, refused.error or "", refused)
             context._effect = ticket
             if ticket.replay is not None:
                 logger.info("effect_replayed", function=func_name, tool_call_id=call_id)

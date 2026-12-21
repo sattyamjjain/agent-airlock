@@ -144,6 +144,13 @@ class AirlockContext(Generic[T]):
     # The key a door run's session-scoped guards keep its trace under
     # (doors.runs.guard_key): set on a door run, shared like _ceiling.
     _door_session_key: str | None = field(default=None, repr=False)
+    # Set by a door (doors.engine) on the context it sets around one call, and read there
+    # by step 6.5 (core._admit_effect): the scope the effect guard keeps the call's record
+    # under (its principal and session, doors.runs.effect_scope), and the refusal a replay
+    # of an admitted tool_call_id gets, since a door has no result to hand back. Per call:
+    # never shared with a run or a with_metadata() clone.
+    _effect_scope: str | None = field(default=None, repr=False)
+    _replay_refusal: Any = field(default=None, repr=False)
     # V0.12.0: one entry per approval fact on this call (an approver's answer, a ledger
     # claim, a standing grant), in the order they happened, for the audit and decision
     # records. Per call: never shared with the run or a with_metadata() clone.
