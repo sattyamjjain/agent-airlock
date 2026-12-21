@@ -93,6 +93,58 @@ class TestTheCountBounds:
         assert len(store) == 1
 
 
+class TestAnAdaptersStore:
+    """An in-process adapter's agent id is the application's, not a tenant's credential, so
+    its store has no per-principal bound and never refuses a new session."""
+
+    def test_has_no_per_principal_bound(self) -> None:
+        store, _ = _store(guard_keys=False, max_per_principal=2, max_runs=8)
+        kept = [store.run("app", str(index)) for index in range(5)]
+        assert len(store) == 5 and store.run("app", "0") is kept[0]
+
+    def test_drops_a_run_holding_nothing_first(self) -> None:
+        store, _ = _store(guard_keys=False, max_runs=3)
+        halted = store.run("app", "1")
+        halted.halt("stop")
+        quiet = store.run("app", "2")
+        store.run("app", "3")
+        store.run("app", "4")
+        assert store.run("app", "1") is halted
+        assert store.run("app", "2") is not quiet
+
+    def test_drops_the_least_recently_used_when_every_run_refuses(self) -> None:
+        store, _ = _store(guard_keys=False, max_runs=2)
+        first, second = store.run("app", "1"), store.run("app", "2")
+        for run in (first, second):
+            run.halt("stop")
+        fresh = store.run("app", "3")
+        assert not fresh.halted and len(store) == 2
+        assert store.run("app", "2") is second
+        assert store.run("app", "1") is not first
+
+    def test_is_the_engine_adapters_build(self, tmp_path: Path) -> None:
+        from agent_airlock.integrations._engine_hooks import ToolCallGate
+
+        policy = SecurityPolicy(
+            allowed_tools=["read", "wipe"],
+            denied_tools=["wipe"],
+            run_guard=RunGuard(irreversible_tools=["wipe"]),
+        )
+        gate = ToolCallGate(policy, host="agno", agent_id="support-bot")
+        gate.engine._runs = RunStore(guard_keys=False, max_runs=4)
+        for index in range(4):
+            gate.check("wipe", SCHEMA, {"x": "v"}, session_id=f"halted-{index}")
+        assert gate.check("read", SCHEMA, {"x": "v"}, session_id="new").decision == "allow"
+        assert gate.engine._runs.tenants is False
+        assert DecisionEngine(policy, state_dir=tmp_path / "door")._runs.tenants is True
+
+    def test_a_door_store_can_be_built_as_one(self) -> None:
+        store, _ = _store(guard_keys=False, tenants=True, max_per_principal=1)
+        store.run("p", "1").halt("stop")
+        with pytest.raises(runs.RunsFull):
+            store.run("p", "2")
+
+
 class TestACountedLoop:
     def test_is_state_that_refuses(self) -> None:
         store, _ = _store()

@@ -31,6 +31,10 @@ The bounds, per engine (a ``without_deferral()`` sibling shares its engine's sto
   When it would have to, the new session is refused (:class:`RunsFull`): a principal
   whose runs all hold such state gets no new session until one of them expires or the
   host ends it.
+- An in-process adapter's store (``tenants=False``: its agent id is the application's, not
+  a tenant's credential) has no per-principal bound, and at :data:`MAX_RUNS` drops the
+  least recently used run holding no such state, else the least recently used run, with a
+  warning: an adapter's new session is never refused.
 - A run unused for :data:`IDLE_SECONDS` is dropped, unless it holds such state: that run
   is kept until it has been unused for :data:`KEPT_SECONDS`. A model can make a run go
   quiet (one slow tool call), so the state that refuses outlasts any tool's run time a
@@ -139,6 +143,12 @@ class RunStore:
             trace per principal and session (a door, whose principal is a credential that
             many sessions share). False keeps the guard's own keying (an in-process
             adapter, whose agent id names one agent).
+        tenants: Each principal is a tenant (a door's token): it keeps at most
+            ``max_per_principal`` runs, and a new session that would drop a run holding
+            state that refuses calls is refused (:class:`RunsFull`). False (an in-process
+            adapter, whose agent id is the application's): no per-principal bound, and the
+            store-wide bound drops the least recently used run holding no such state, else
+            the least recently used run, with a warning. Defaults to ``guard_keys``.
         clock: Seconds, for the idle bounds (tests pass a fake).
     """
 
@@ -146,6 +156,7 @@ class RunStore:
         self,
         *,
         guard_keys: bool = True,
+        tenants: bool | None = None,
         max_runs: int = MAX_RUNS,
         max_per_principal: int = MAX_RUNS_PER_PRINCIPAL,
         idle_seconds: float = IDLE_SECONDS,
@@ -155,6 +166,7 @@ class RunStore:
         if max_runs < 1 or max_per_principal < 1:
             raise ValueError("a run store keeps at least one run")
         self.guard_keys = guard_keys
+        self.tenants = guard_keys if tenants is None else tenants
         self._max_runs = max_runs
         self._max_per_principal = max_per_principal
         self._idle = idle_seconds
@@ -250,10 +262,14 @@ class RunStore:
     def _add(self, key: RunKey, now: float) -> _Entry:
         principal, session_id = key
         own = self._by_principal.get(principal, OrderedDict())
-        if len(own) >= self._max_per_principal:
-            self._drop((principal, self._droppable(principal, own)))
-        if len(self._order) >= self._max_runs:
-            self._drop(self._droppable_anywhere(principal, len(own)))
+        if not self.tenants:
+            if len(self._order) >= self._max_runs:
+                self._drop(self._least_recently_used())
+        else:
+            if len(own) >= self._max_per_principal:
+                self._drop((principal, self._droppable(principal, own)))
+            if len(self._order) >= self._max_runs:
+                self._drop(self._droppable_anywhere(principal, len(own)))
         run: AirlockContext[Any] = AirlockContext(agent_id=principal, session_id=session_id)
         if self.guard_keys:
             run._door_session_key = guard_key(principal, session_id)
@@ -287,6 +303,17 @@ class RunStore:
                 if not holds_refusals(entry.run):
                     return owner, session_id
         raise RunsFull(principal)
+
+    def _least_recently_used(self) -> RunKey:
+        """The run an adapter's store drops for a new session: the least recently used
+        holding no state that refuses calls, else the least recently used, said in a
+        warning, since an in-process adapter's new session is never refused."""
+        for key, entry in self._order.items():
+            if not holds_refusals(entry.run):
+                return key
+        key = next(iter(self._order))
+        logger.warning("run_dropped_holding_refusals", principal=key[0], session_id=key[1])
+        return key
 
     def _expired(self, entry: _Entry, now: float) -> bool:
         idle = now - entry.used
