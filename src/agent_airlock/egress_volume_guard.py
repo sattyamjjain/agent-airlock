@@ -169,20 +169,49 @@ def _pieces(flat: memoryview, start: int = 0) -> Iterator[bytes]:
         yield flat[at : at + step].tobytes()
 
 
+def _row_pieces(view: memoryview) -> Iterator[bytes]:
+    """A multi-dimensional view no byte view can be cast from (not contiguous), in C
+    order: a few of its first-axis rows at a time, about :data:`_URL_READ_BYTES` each, so
+    only the rows read are copied (one row may be more, when a row alone is larger)."""
+    rows = view.shape[0] if view.shape else 0
+    row = view.nbytes // rows if rows else 0
+    step = max(1, _URL_READ_BYTES // max(row, 1))
+    for at in range(0, rows, step):
+        part = view[at : at + step]
+        try:
+            flat = part.cast("B")
+        except (TypeError, ValueError):
+            yield part.tobytes()
+        else:
+            yield from _pieces(flat)
+
+
 def _may_start_a_web_url(view: memoryview, encoding: str) -> bool:
     """Whether a buffer's text, read as far as its start, may begin with an http(s) URL as
     a client reads one: after the spaces and controls it skips, ``http:`` or ``https:`` in
     any case, tabs and newlines dropped. Linear in the leading blanks, reading a piece at
-    a time; a text that starts otherwise is no URL to any reading of the guard."""
-    flat = _flat(view)
-    start = 0
-    if encoding == "utf-8" and flat.itemsize == 1:
-        with contextlib.suppress(TypeError, ValueError, BufferError):
-            blanks = _ASCII_BLANKS.match(flat)
-            start = blanks.end() if blanks else 0
+    a time and copying no more than it reads (a view that is not contiguous in more than
+    one dimension a few rows at a time, :func:`_row_pieces`); a text that starts otherwise
+    is no URL to any reading of the guard."""
+    pieces: Iterator[bytes]
+    flat: memoryview | None = view
+    if view.ndim != 1:
+        try:
+            flat = view.cast("B") if view.ndim else memoryview(view.tobytes())
+        except (TypeError, ValueError):
+            flat = None
+    if flat is None:
+        pieces = _row_pieces(view)
+    else:
+        start = 0
+        if encoding == "utf-8" and flat.itemsize == 1:
+            with contextlib.suppress(TypeError, ValueError, BufferError):
+                blanks = _ASCII_BLANKS.match(flat)
+                start = blanks.end() if blanks else 0
+        pieces = _pieces(flat, start)
     decoder = codecs.getincrementaldecoder(encoding)("replace")
     kept, leading = "", True
-    for piece in itertools.chain(_pieces(flat, start), [None]):
+    for piece in itertools.chain(pieces, [None]):
         text = decoder.decode(b"", final=True) if piece is None else decoder.decode(piece)
         if leading:
             text = text.lstrip(_BLANK)

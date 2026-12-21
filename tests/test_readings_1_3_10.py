@@ -438,6 +438,24 @@ class TestALongBufferIsNotCopied:
         assert result.allowed
         assert peak < 2 << 20 and took < 2.0
 
+    @staticmethod
+    def _every_other_row(head: bytes) -> pickle.PickleBuffer:
+        """8 MiB of rows, every other one taken: a view not contiguous in two dimensions
+        (in a ``PickleBuffer``, a leaf the argument walk does not copy)."""
+        rows, cols = 4_096, 2_048
+        store = bytearray(b"x" * (rows * cols))
+        store[: len(head)] = head
+        return pickle.PickleBuffer(memoryview(store).cast("B", [rows, cols])[::2])
+
+    @pytest.mark.parametrize("head", [b"https://example.com/", b"plain text"])
+    def test_one_not_contiguous_in_two_dimensions(self, head: bytes) -> None:
+        """Until the round-2 review it was copied whole (``tobytes``) to read its start."""
+        body = self._every_other_row(head)
+        result, took, peak = self._checked(url=URL, body=body)
+        url = head.startswith(b"http")
+        assert (result.rule == "egress_unreadable") is url
+        assert peak < 1 << 20 and took < 2.0
+
     @pytest.mark.parametrize(
         "head",
         [
