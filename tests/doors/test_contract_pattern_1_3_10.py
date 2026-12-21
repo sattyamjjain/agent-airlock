@@ -166,7 +166,7 @@ UNREADABLE: list[tuple[str, str]] = [
     ("(?<n>a)(?<n>b)", "used twice"),
     ("(?<1n>a)", "group name"),
     ("a{1234567890}", "too large"),
-    (".{1,100000}", "cannot compile"),
+    ("(?:.){1,100000}", "cannot compile"),
     ("(" * 65 + ")" * 65, "nested more than 64"),
 ]
 
@@ -294,6 +294,94 @@ class TestUnreadablePatterns:
         ToolContract.from_json_schema("t", _schema(pattern))
 
 
+#: A counted repetition of one unit between units that are not repeated, as length caps are
+#: written: each must build wherever pydantic's own reading of it builds.
+COUNTED_SHAPES = [
+    "^.{1,%d}$",
+    "^.{0,%d}$",
+    "^.{%d,}$",
+    r"^[\s\S]{1,%d}$",
+    r"^[^\n]{1,%d}$",
+    '^[^"]{1,%d}$',
+    "^https://.{1,%d}$",
+    r"^.{1,%d}\.txt$",
+    r"^[A-Z]-.{0,%d}-[0-9]$",
+    ".{1,%d}",
+    "^.{1,%d}",
+    ".{1,%d}$",
+]
+
+
+def _pydantic_builds(pattern: str) -> bool:
+    from pydantic_core import SchemaValidator, core_schema
+
+    try:
+        SchemaValidator(core_schema.str_schema(pattern=pattern))
+    except Exception:  # noqa: BLE001 - any failure to build is the answer
+        return False
+    return True
+
+
+class TestCountedRepetitions:
+    """A long length cap (``^.{1,10000}$``) is matched without its count, so it builds
+    wherever pydantic's own reading builds, as every such pattern did in 1.3.9."""
+
+    @pytest.mark.parametrize("count", [10_000, 10_082])
+    @pytest.mark.parametrize("shape", COUNTED_SHAPES)
+    def test_builds_where_pydantic_builds(self, shape: str, count: int) -> None:
+        from agent_airlock.doors._ecma_pattern import ecma_pattern
+
+        pattern = shape % count
+        if _pydantic_builds(pattern):
+            ecma_pattern(pattern)
+            ToolContract.from_json_schema("t", _schema(pattern))
+
+    def test_a_door_checks_the_length(self, engine: DecisionEngine) -> None:
+        schema = _schema("^.{1,10000}$")
+        assert _decision(engine, schema, "x" * 10_000) == "allow"
+        assert _decision(engine, schema, "x" * 10_001) == "deny"
+        assert _decision(engine, schema, "") == "deny"
+        assert _decision(engine, schema, "a\nb") == "deny"
+
+    @pytest.mark.parametrize(
+        ("pattern", "value", "matches"),
+        [
+            ("^.{1,2}$", "\U0001f600", True),  # two code units
+            ("^.{1,2}$", "\U0001f600a", False),  # three
+            ("^.{3,}$", "ab", False),
+            ("^.{3,}$", "abc", True),
+            ("^.{2,2}$", "ab", True),
+            ("^.{2,2}$", "abc", False),
+            ("^ab.{1,3}c$", "abxc", True),
+            ("^ab.{1,3}c$", "abc", False),
+            ("^ab.{1,3}c$", "abxxxxc", False),
+            ("^ab.{1,3}c$", "zbxc", False),
+            ("^ab.{1,3}c$", "abxd", False),
+            ("^[a-z]{0,3}$", "", True),
+            ("^[a-z]{0,3}$", "ab1", False),
+            ("^[]{0,2}$", "", True),
+            ("^[]{0,2}$", "a", False),
+            (".{2,5}", "\n\nab\n", True),
+            (".{2,5}", "a\nb", False),
+            ("x.{2,5}", "zzxabcdefgh", True),
+            (".{2,5}y$", "abcdefgy", True),
+            ("^a.{2,5}", "abcdefgh", True),
+            ("^a.{2,5}", "ab", False),
+            ("a.{2,3}b", "axxxxb", False),
+            ("a.{2,3}b", "axxxb", True),
+            ("a.{2,3}b$", "axxxb", True),
+            ("^a.{2,3}b", "axxxb", True),
+            ("^a*.{1,2}$", "aaaa", True),
+            ("^(?:ab){1,2}$", "abab", True),
+            ("^a{2}.{1,3}$", "aaxyz", True),
+        ],
+    )
+    def test_matches_as_ecma_262_does(self, pattern: str, value: str, matches: bool) -> None:
+        from agent_airlock.doors._ecma_pattern import ecma_pattern
+
+        assert ecma_pattern(pattern).admits(value) is matches
+
+
 #: Node reads each line ``{"p": pattern, "s": [values]}`` and prints ``RegExp(p).test`` for
 #: each value, or null when the pattern is no ECMA-262 pattern.
 _NODE_SCRIPT = """
@@ -367,3 +455,43 @@ class TestAgainstNode:
                 compared += 1
                 assert reading.admits(value) is matches, (pattern, value, matches)
         assert built > 300 and compared > 3000
+
+    def test_counted_repetitions_match_as_node_does(self) -> None:
+        """Patterns :func:`_uncounted` reads without the count, against values of every
+        length around it."""
+        from agent_airlock.doors._ecma_pattern import PatternUnreadable, ecma_pattern
+
+        rnd = random.Random(13102)
+        units = [atom for atom in _ATOMS if atom not in ("^", "$", r"\b", r"\B")]
+        units = [atom for atom in units if not atom.startswith("(") and len(atom) < 12]
+        units.remove("\U0001f600")  # two code units: two units
+        cases = []
+        for _ in range(600):
+            low = rnd.randint(0, 3)
+            count = rnd.choice(
+                [f"{{{low}}}", f"{{{low},}}", f"{{{low},{low + rnd.randint(0, 3)}}}"]
+            )
+            pattern = "".join(rnd.choices(units, k=rnd.randint(0, 2)))
+            pattern += rnd.choice(units) + count + rnd.choice(["", "?"])
+            pattern += "".join(rnd.choices(units, k=rnd.randint(0, 2)))
+            pattern = ("^" if rnd.random() < 0.6 else "") + pattern
+            pattern += "$" if rnd.random() < 0.6 else ""
+            values = ["".join(rnd.choices(_CHARS, k=rnd.randint(0, 9))) for _ in range(12)]
+            values += ["".join(rnd.choices("aZ0_- .", k=rnd.randint(0, 9))) for _ in range(12)]
+            cases.append((pattern, values))
+        lines = "".join(json.dumps({"p": p, "s": s}) + "\n" for p, s in cases)
+        answer = subprocess.run(
+            ["node", "-e", _NODE_SCRIPT], input=lines, capture_output=True, text=True, check=True
+        ).stdout.splitlines()
+        held = compared = 0
+        for (pattern, values), line in zip(cases, answer, strict=True):
+            try:
+                reading = ecma_pattern(pattern)
+            except PatternUnreadable:
+                continue
+            held += reading.lengths is not None
+            assert line != "null", f"node refuses {pattern!r}, which the check reads"
+            for value, matches in zip(values, json.loads(line), strict=True):
+                compared += 1
+                assert reading.admits(value) is matches, (pattern, value, matches)
+        assert held > 150 and compared > 10_000

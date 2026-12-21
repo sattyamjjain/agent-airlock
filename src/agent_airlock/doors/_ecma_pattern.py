@@ -21,6 +21,13 @@ plain characters, an escaped ASCII letter (``\A``, ``\Z``, ``\p``: ECMA-262 with
 ``u`` flag reads it as the letter), an unescaped ``{`` that is no quantifier, a ``[``
 inside a class, a class escape as a range end, ``(?`` syntax other than a non-capturing,
 named or lookaround group, and a pattern the engine cannot compile within its size limit.
+
+A pattern that is one unit (a character, a class, ``.``) repeated a counted number of times
+between units that are not repeated is read without the count where that matches the same
+strings (:func:`_uncounted`): anchored at both ends, ``^P.{m,n}S$`` is held to its length in
+code units and matched as ``^P.*S$``; open at the repetition's end, ``.{m,n}S`` is matched as
+``.{m}S``. Its compiled size then does not grow with the count, so a long length cap such as
+``^.{1,10000}$`` builds wherever pydantic's own reading builds.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ from __future__ import annotations
 import functools
 import re
 from dataclasses import dataclass
-from typing import NoReturn
+from typing import Literal, NoReturn
 
 from pydantic_core import SchemaError, SchemaValidator, ValidationError, core_schema
 
@@ -46,6 +53,8 @@ _MAX_DEPTH = 64
 _MAX_COUNT_DIGITS = 9
 
 _Ranges = tuple[tuple[int, int], ...]
+#: The least and most code units a value may hold (None: no most).
+_Lengths = tuple[int, int | None]
 
 _DIGITS: _Ranges = ((0x30, 0x39),)
 _WORD: _Ranges = ((0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A))
@@ -170,6 +179,77 @@ def _class(ranges: _Ranges) -> str:
     return "[" + "".join(_hex(a) if a == b else f"{_hex(a)}-{_hex(b)}" for a, b in mapped) + "]"
 
 
+_Kind = Literal["unit", "group", "start", "end", "boundary"]
+
+
+@dataclass(frozen=True)
+class _Term:
+    r"""One term of an alternative, written as a Rust ``regex`` pattern.
+
+    Attributes:
+        atom: The atom, as Rust writes it.
+        kind: ``unit`` matches one code unit, ``group`` is a group, ``start`` and ``end``
+            are ``^`` and ``$``, ``boundary`` is ``\b`` or ``\B``.
+        quantifier: Its quantifier as Rust writes it, or "".
+        count: A counted quantifier's least and most (None: no most).
+    """
+
+    atom: str
+    kind: _Kind
+    quantifier: str = ""
+    count: _Lengths | None = None
+
+    @property
+    def text(self) -> str:
+        return self.atom + self.quantifier
+
+    @property
+    def single(self) -> bool:
+        """It matches exactly one code unit."""
+        return self.kind == "unit" and not self.quantifier
+
+
+def _uncounted(terms: list[_Term]) -> tuple[str, _Lengths | None] | None:
+    """The pattern ``terms`` make (one alternative, the whole pattern) without its one
+    counted repetition, where that matches the same strings; or None.
+
+    The terms must be an optional ``^``, units, one unit with a counted quantifier ``{m,n}``
+    or ``{m,}``, units, and an optional ``$``. Anchored at both ends, a match holds exactly
+    one run of the repeated unit, as long as the value is less the units around it, so the
+    pattern is matched with ``*`` and the value's length (in code units) held to the count.
+    Open at the run's end (no anchor and no unit on that side), a run of more than ``m`` holds
+    one of exactly ``m`` that matches too, so the count is ``{m}``.
+    """
+    counted = [at for at, term in enumerate(terms) if term.count is not None]
+    if len(counted) != 1:
+        return None
+    at = counted[0]
+    repeated = terms[at]
+    if repeated.kind != "unit" or repeated.count is None:
+        return None
+    low, high = repeated.count
+    starts = terms[0].kind == "start"
+    ends = terms[-1].kind == "end"
+    before = terms[1 if starts else 0 : at]
+    after = terms[at + 1 : len(terms) - 1 if ends else len(terms)]
+    if not all(term.single for term in before + after):
+        return None
+    if starts and ends:
+        fixed = len(before) + len(after)
+        units = "".join(term.atom for term in before) + repeated.atom + "*"
+        units += "".join(term.atom for term in after)
+        return r"\A" + units + r"\z", (low + fixed, None if high is None else high + fixed)
+    if (not starts and not before) or (not ends and not after):
+        texts = [term.text for term in terms]
+        texts[at] = f"{repeated.atom}{{{low}}}"
+        return "".join(texts), None
+    return None
+
+
+def _joined(alternatives: list[list[_Term]]) -> str:
+    return "|".join("".join(term.text for term in terms) for terms in alternatives)
+
+
 class _Parser:
     """One pattern's code units, parsed as ECMA-262 without the ``u`` flag (Annex B where it
     is unambiguous) and written as a Rust ``regex`` pattern."""
@@ -195,36 +275,44 @@ class _Parser:
     def refuse(construct: str) -> NoReturn:
         raise PatternUnreadable(construct)
 
-    def parse(self) -> str:
-        text = self.disjunction()
+    def parse(self) -> tuple[str, _Lengths | None]:
+        """The Rust pattern, and the length a value must have (None: any)."""
+        alternatives = self.disjunction()
         if self.at < len(self.units):
             self.refuse("an unmatched )")
-        return text
+        if len(alternatives) == 1:
+            uncounted = _uncounted(alternatives[0])
+            if uncounted is not None:
+                return uncounted
+        return _joined(alternatives), None
 
-    def disjunction(self) -> str:
-        parts = [self.alternative()]
+    def disjunction(self) -> list[list[_Term]]:
+        alternatives = [self.alternative()]
         while self.peek() == ord("|"):
             self.at += 1
-            parts.append(self.alternative())
-        return "|".join(parts)
+            alternatives.append(self.alternative())
+        return alternatives
 
-    def alternative(self) -> str:
-        terms: list[str] = []
+    def alternative(self) -> list[_Term]:
+        terms: list[_Term] = []
         while (unit := self.peek()) is not None and unit not in (ord("|"), ord(")")):
             terms.append(self.term())
-        return "".join(terms)
+        return terms
 
-    def term(self) -> str:
-        atom, quantifiable = self.atom()
-        quantifier = self.quantifier()
-        if quantifier is None:
-            return atom
-        if not quantifiable:
+    def term(self) -> _Term:
+        atom, kind = self.atom()
+        quantified = self.quantifier()
+        if quantified is None:
+            return _Term(atom, kind)
+        if kind not in ("unit", "group"):
             self.refuse("a quantifier on an assertion (^, $, \\b or \\B)")
-        return atom + quantifier
+        return _Term(atom, kind, *quantified)
 
-    def quantifier(self) -> str | None:
+    def quantifier(self) -> tuple[str, _Lengths | None] | None:
+        """The quantifier at the cursor, consumed, as Rust writes it and, when counted, its
+        least and most; or None."""
         unit = self.peek()
+        count: _Lengths | None = None
         if unit in (ord("*"), ord("+"), ord("?")):
             self.at += 1
             text = chr(unit)
@@ -232,12 +320,13 @@ class _Parser:
             braced = self.braces()
             if braced is None:
                 return None  # Annex B reads a literal {; the next term refuses it
-            text = braced
+            count = braced
+            text = f"{{{count[0]},}}" if count[1] is None else f"{{{count[0]},{count[1]}}}"
         else:
             return None
         if self.peek() == ord("?"):
             self.at += 1  # lazy: it matches the same strings
-        return text
+        return text, count
 
     def _digits(self) -> str:
         digits = ""
@@ -246,9 +335,9 @@ class _Parser:
             self.at += 1
         return digits
 
-    def braces(self) -> str | None:
-        """``{n}``, ``{n,}`` or ``{n,m}`` at the cursor, consumed, or None (nothing
-        consumed) when the brace starts no quantifier."""
+    def braces(self) -> _Lengths | None:
+        """``{n}``, ``{n,}`` or ``{n,m}`` at the cursor, consumed, as its least and most (None:
+        no most), or None (nothing consumed) when the brace starts no quantifier."""
         start = self.at
         self.at += 1
         low = self._digits()
@@ -263,41 +352,41 @@ class _Parser:
         if len(low) > _MAX_COUNT_DIGITS or len(high) > _MAX_COUNT_DIGITS:
             self.refuse("a repetition count too large")
         if not high:
-            return f"{{{int(low)},}}"
+            return int(low), None
         if int(high) < int(low):
             self.refuse("a repetition {n,m} with n greater than m")
-        return f"{{{int(low)},{int(high)}}}"
+        return int(low), int(high)
 
-    def atom(self) -> tuple[str, bool]:
+    def atom(self) -> tuple[str, _Kind]:
         unit = self.take()
         if unit == ord("^"):
-            return r"\A", False
+            return r"\A", "start"
         if unit == ord("$"):
-            return r"\z", False
+            return r"\z", "end"
         if unit == ord("."):
-            return _class(_complement(_LINE_TERMINATORS)), True
+            return _class(_complement(_LINE_TERMINATORS)), "unit"
         if unit == ord("("):
-            return self.group(), True
+            return self.group(), "group"
         if unit == ord("["):
-            return self.char_class(), True
+            return self.char_class(), "unit"
         if unit == ord("\\"):
             return self.atom_escape()
         if unit in (ord("*"), ord("+"), ord("?")):
             self.refuse("a quantifier with nothing to repeat")
         if unit == ord("{"):
             self.refuse("an unescaped { (write \\{ for the character)")
-        return _class(((unit, unit),)), True
+        return _class(((unit, unit),)), "unit"
 
-    def atom_escape(self) -> tuple[str, bool]:
+    def atom_escape(self) -> tuple[str, _Kind]:
         letter = chr(self.take_escaped())
         if letter == "b":
-            return r"(?-u:\b)", False
+            return r"(?-u:\b)", "boundary"
         if letter == "B":
-            return r"(?-u:\B)", False
+            return r"(?-u:\B)", "boundary"
         if letter in _CLASS_ESCAPES:
-            return _class(_CLASS_ESCAPES[letter]), True
+            return _class(_CLASS_ESCAPES[letter]), "unit"
         unit = self.character_escape(letter)
-        return _class(((unit, unit),)), True
+        return _class(((unit, unit),)), "unit"
 
     def take_escaped(self) -> int:
         if self.peek() is None:
@@ -408,7 +497,7 @@ class _Parser:
             else:
                 self.refuse("(? syntax ECMA-262 does not define (an inline flag, a Python group)")
         self.depth += 1
-        body = self.disjunction()
+        body = _joined(self.disjunction())
         self.depth -= 1
         if self.peek() != ord(")"):
             self.refuse("an unclosed (")
@@ -435,16 +524,24 @@ class EcmaPattern:
     Attributes:
         source: The pattern as the schema writes it.
         rust: The same pattern in the Rust ``regex`` crate's syntax, over :func:`code_units`.
+        lengths: The least and most code units a matching value holds, when ``rust`` leaves
+            a counted repetition to them (:func:`_uncounted`), else None.
     """
 
     source: str
     rust: str
     validator: SchemaValidator
+    lengths: _Lengths | None = None
 
     def admits(self, value: str) -> bool:
         """Whether ``value`` matches the pattern anywhere, as ECMA-262 reads both."""
+        units = code_units(value)
+        if self.lengths is not None:
+            least, most = self.lengths
+            if len(units) < least or (most is not None and len(units) > most):
+                return False
         try:
-            self.validator.validate_python(code_units(value))
+            self.validator.validate_python(units)
         except ValidationError:
             return False
         return True
@@ -469,7 +566,7 @@ def ecma_pattern(source: str) -> EcmaPattern:
     Raises:
         PatternUnreadable: A construct it cannot read exactly, named.
     """
-    rust = _Parser(source).parse()
+    rust, lengths = _Parser(source).parse()
     try:
         validator = SchemaValidator(core_schema.str_schema(pattern=rust))
     except SchemaError as exc:
@@ -478,4 +575,4 @@ def ecma_pattern(source: str) -> EcmaPattern:
             "a pattern the linear-time engine cannot compile"
             + (f" ({lines[-1][:120]})" if lines else "")
         ) from None
-    return EcmaPattern(source, rust, validator)
+    return EcmaPattern(source, rust, validator, lengths)
