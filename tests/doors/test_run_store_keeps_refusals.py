@@ -54,6 +54,26 @@ def _check(
     return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
 
 
+def _recorded_warnings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The events the engine's module logger warns of from now on (Airlock's log does not
+    reach caplog: the module logger is recorded)."""
+    from agent_airlock.doors import engine as engine_module
+
+    logged: list[str] = []
+    real = engine_module.logger
+
+    class Recorder:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(real, name)
+
+        def warning(self, event: str, **fields: Any) -> None:
+            logged.append(event)
+            real.warning(event, **fields)
+
+    monkeypatch.setattr(engine_module, "logger", Recorder())
+    return logged
+
+
 class TestARunIsAlwaysDroppable:
     def test_a_principal_past_its_bound_drops_a_run_holding_nothing_first(self) -> None:
         store, _ = _store(max_per_principal=2)
@@ -234,20 +254,7 @@ class TestTheHoldsTable:
         """Once a principal's own halts fill its bound, a further session of it gets no
         new run until its oldest halt expires, and that session's own halt is logged
         (``door_halt_not_held``) and not kept past then: the bound stays a bound."""
-        from agent_airlock.doors import engine as engine_module
-
-        logged: list[str] = []
-        real = engine_module.logger
-
-        class Recorder:
-            def __getattr__(self, name: str) -> Any:
-                return getattr(real, name)
-
-            def warning(self, event: str, **fields: Any) -> None:
-                logged.append(event)
-                real.warning(event, **fields)
-
-        monkeypatch.setattr(engine_module, "logger", Recorder())
+        logged = _recorded_warnings(monkeypatch)
         now = [0.0]
         engine = DecisionEngine(
             WIPE,
@@ -266,6 +273,28 @@ class TestTheHoldsTable:
         assert _check(engine, "3") == "door_runs_full"  # no new run meanwhile
         now[0] = runs.KEPT_SECONDS + 1  # the oldest halts expire
         assert _check(engine, "3") == "allow"  # and session 3's own halt was not kept
+
+    def test_a_doors_own_refusal_at_the_bound_is_logged_not_held(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The same through ``halt_on_refusal``, the hook and standards doors' path: a
+        refusal in a new session of a principal whose own halts fill its bound is logged
+        (``door_halt_not_held``), holds nothing, and the session is refused new runs until
+        the principal's oldest halt expires, and is not halted after that."""
+        logged = _recorded_warnings(monkeypatch)
+        now = [0.0]
+        engine = DecisionEngine(
+            WIPE,
+            state_dir=tmp_path,
+            _runs=RunStore(max_held_per_principal=2, clock=lambda: now[0]),
+        )
+        assert [_check(engine, s, tool="wipe") for s in ("1", "2")] == ["wipe", "wipe"]
+        engine.halt_on_refusal("wipe", "policy_violation", principal="p", session_id="3")
+        assert "door_halt_not_held" in logged
+        assert ("p", "3") not in engine._runs._held and ("p", "3") not in engine._runs._order
+        assert _check(engine, "3") == "door_runs_full"
+        now[0] = runs.KEPT_SECONDS + 1
+        assert _check(engine, "3") == "allow"
 
     def test_a_table_of_halts_refuses_only_the_principal_holding_the_most(self) -> None:
         store, _ = _store(max_held=3, max_held_per_principal=3)
