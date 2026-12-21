@@ -199,6 +199,29 @@ class TestLiteLLMsSession:
             f"litellm-key:{victim[:32]}",
         }
 
+    def test_one_keys_session_state_never_reaches_another_keys_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors.runs import guard_key
+
+        engine = DecisionEngine(
+            SecurityPolicy(
+                allowed_tools=["*"], run_guard=RunGuard(loop_repeats=3, max_loop_period=1)
+            ),
+            agent_id="litellm",
+            state_dir=tmp_path / "s",
+        )
+        guardrail = _litellm(engine, monkeypatch)
+        same = {"mcp-session-id": "s"}  # two keys' clients naming one session
+        polls = [
+            _through_litellm(guardrail, "read", READ, {"x": "v"}, "a" * 40, same) for _ in range(3)
+        ]
+        assert "AIRLOCK_BLOCK" in polls[-1]  # key a's loop
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "b" * 40, same) == "allow"
+        for key in ("a" * 40, "b" * 40):
+            tenant = f"litellm-key:{key[:32]}"
+            assert engine._runs.run(tenant, "s")._door_session_key == guard_key(tenant, "s")
+
     def test_each_keys_effect_records_are_its_own(self, tmp_path: Path) -> None:
         from agent_airlock.effect_guard import EffectGuard
 

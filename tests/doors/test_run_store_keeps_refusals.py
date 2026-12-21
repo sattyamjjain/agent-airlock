@@ -201,6 +201,72 @@ class TestTheHoldsTable:
         assert _check(engine, "1") == "run_halted"  # a held session is not a new one
         assert _check(engine, "q1", principal="q") == "allow"
 
+    def test_its_counters_stay_in_step_with_its_entries(self) -> None:
+        def in_step(store: RunStore) -> None:
+            halts: dict[str | None, int] = {}
+            counts: dict[str | None, int] = {}
+            for (principal, _), held in store._held.items():
+                if held.halted is not None:
+                    halts[principal] = halts.get(principal, 0) + 1
+                else:
+                    counts[principal] = counts.get(principal, 0) + len(held.counts)
+            assert store._halts_of == halts
+            assert store._counts == sum(counts.values())
+            assert store._counts_of == {p: n for p, n in counts.items() if n}
+
+        store, now = _store(max_per_principal=1)
+        first = store.run("p", "s")
+        first.untrusted_reinvocation_count["t"] = 1
+        store.run("p", "other")  # s held as counts
+        in_step(store)
+        first.halt("late")  # the dropped run is halted: its entry becomes a halt
+        in_step(store)
+        assert store.run("p", "s").halted  # restored
+        in_step(store)
+        now[0] = runs.KEPT_SECONDS + runs.IDLE_SECONDS
+        store.run("p", "fresh")  # a sweep: the halt is over
+        in_step(store)
+        assert store._halts_of == {} and not store.run("p", "s").halted
+
+    def test_a_principal_at_its_halt_bound_keeps_no_further_halt(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Once a principal's own halts fill its bound, a further session of it gets no
+        new run until its oldest halt expires, and that session's own halt is logged
+        (``door_halt_not_held``) and not kept past then: the bound stays a bound."""
+        from agent_airlock.doors import engine as engine_module
+
+        logged: list[str] = []
+        real = engine_module.logger
+
+        class Recorder:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(real, name)
+
+            def warning(self, event: str, **fields: Any) -> None:
+                logged.append(event)
+                real.warning(event, **fields)
+
+        monkeypatch.setattr(engine_module, "logger", Recorder())
+        now = [0.0]
+        engine = DecisionEngine(
+            WIPE,
+            state_dir=tmp_path,
+            _runs=RunStore(max_held_per_principal=2, clock=lambda: now[0]),
+        )
+        assert [_check(engine, s, tool="wipe") for s in ("1", "2")] == ["wipe", "wipe"]
+        limited = {
+            "type": "object",
+            "properties": {"x": {"type": "string", "x-airlock": {"allow_hosts": ["a.example"]}}},
+        }
+        now[0] = 3600.0
+        refused = _check(engine, "3", tool="wipe", x="https://b.example/", schema=limited)
+        assert refused == "x-airlock"  # answered as itself
+        assert "door_halt_not_held" in logged  # its halt cannot be held past the bound
+        assert _check(engine, "3") == "door_runs_full"  # no new run meanwhile
+        now[0] = runs.KEPT_SECONDS + 1  # the oldest halts expire
+        assert _check(engine, "3") == "allow"  # and session 3's own halt was not kept
+
     def test_a_table_of_halts_refuses_only_the_principal_holding_the_most(self) -> None:
         store, _ = _store(max_held=3, max_held_per_principal=3)
         for session in ("1", "2"):

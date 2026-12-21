@@ -296,8 +296,11 @@ class RunStore:
         self._by_principal: dict[str | None, OrderedDict[str, _Entry]] = {}
         # Admitted calls that joined no run of this store, by (principal, session).
         self._loose: OrderedDict[EffectKey, OrderedDict[str, Any]] = OrderedDict()
-        # The holds table: every halted session, and the dropped runs' other state.
+        # The holds table: every halted session, and the dropped runs' other state. Each
+        # entry is counted as what it was held as (a halt, or the counts it held then), so
+        # a later change to the entry's object never puts the counts out of step.
         self._held: dict[RunKey, _Held] = {}
+        self._held_as: dict[RunKey, int | None] = {}  # None: a halt; else its count total
         self._soft: OrderedDict[RunKey, None] = OrderedDict()  # entries holding no halt
         self._soft_of: dict[str | None, OrderedDict[str, None]] = {}
         self._halts_of: dict[str | None, int] = {}
@@ -442,10 +445,12 @@ class RunStore:
         """A run of this store was halted (``RunState.on_halt``): hold the halt, and halt
         the session's live run too when the halted one was dropped meanwhile."""
         with self._lock:
-            held = self._held.get(key) or _Held(seen=self._clock())
-            if held.halted is None:
-                held.halted, held.halted_at = state.halt_reason, state.halted_at
-            self._hold(key, held)
+            held = self._held.get(key)
+            if held is None or held.halted is None:  # a halted session keeps only its halt
+                held = _Held(
+                    seen=self._clock(), halted=state.halt_reason, halted_at=state.halted_at
+                )
+                self._hold(key, held)
             live = self._order.get(key)
             if live is not None and live.run._run_state is not state:
                 live.run._run_state.restore(halted=held.halted, halted_at=held.halted_at)
@@ -459,13 +464,10 @@ class RunStore:
             self._drop(key, now)
         for key, held in list(self._held.items()):
             if held.halted is not None and self._halt_over(held, now):
-                live = self._order.get(key)
-                if live is not None:
+                if key in self._order:
                     self._drop(key, now)  # its halt is over: the session starts anew
-                    continue
-                held.halted = held.halted_at = None
-                self._hold(key, held) if held.soft() else self._unhold(key)
-            if key in self._held and held.halted is None and self._soft_over(held, now):
+                self._unhold(key)  # a halted entry held only its halt
+            elif held.halted is None and self._soft_over(held, now):
                 self._unhold(key)
 
     # The holds table.
@@ -535,20 +537,23 @@ class RunStore:
         self._unhold(key)
         self._held[key] = held
         if held.halted is not None:
+            self._held_as[key] = None
             self._halts_of[principal] = self._halts_of.get(principal, 0) + 1
         else:
+            counted = len(held.counts)
+            self._held_as[key] = counted
             self._soft[key] = None
             self._soft_of.setdefault(principal, OrderedDict())[session_id] = None
-            self._counts_of[principal] = self._counts_of.get(principal, 0) + len(held.counts)
-            self._counts += len(held.counts)
+            self._counts_of[principal] = self._counts_of.get(principal, 0) + counted
+            self._counts += counted
         self._make_room(principal)
 
     def _unhold(self, key: RunKey) -> None:
-        held = self._held.pop(key, None)
-        if held is None:
+        if self._held.pop(key, None) is None:
             return
         principal, session_id = key
-        if held.halted is not None:
+        counted = self._held_as.pop(key)
+        if counted is None:  # held as a halt
             left = self._halts_of.get(principal, 0) - 1
             if left > 0:
                 self._halts_of[principal] = left
@@ -561,8 +566,8 @@ class RunStore:
             own.pop(session_id, None)
             if not own:
                 del self._soft_of[principal]
-        self._counts -= len(held.counts)
-        left = self._counts_of.get(principal, 0) - len(held.counts)
+        self._counts -= counted
+        left = self._counts_of.get(principal, 0) - counted
         if left > 0:
             self._counts_of[principal] = left
         else:
