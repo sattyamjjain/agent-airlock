@@ -652,7 +652,10 @@ class TestTheReadersOfABaseDirectory:
         with pytest.raises(PathValidationError):
             validate_path("docs/a.txt", policy)  # this process is elsewhere
 
-    @pytest.mark.parametrize("directory", [None, "", "rel/dir", "/a\x00b", 7])
+    @pytest.mark.parametrize(
+        "directory",
+        [None, "", "rel/dir", "/a\x00b", 7, "/a/../b", "/a/b/..", "/a\nb", "/a\tb", "/a\x1fb"],
+    )
     def test_an_unusable_directory_names_none(self, directory: Any) -> None:
         from agent_airlock._base_dir import NoBaseDirectory, reading_under, under_base
 
@@ -730,3 +733,93 @@ class TestTheReadersOfABaseDirectory:
             with reading_under(""):
                 refused = save(path="docs/a.md")
         assert refused["metadata"]["violation_type"] == "lease_scope"
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "~/.ssh/authorized_keys",  # a tool may write it in its home
+            " ~/.ssh/authorized_keys",
+            " ../outside/a.md",  # a host that trims it writes outside the directory
+            "\ufeff../outside/a.md",
+        ],
+    )
+    def test_a_write_lease_covers_every_place_a_tool_writes(self, work: Path, path: str) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.capability_caps import (
+            Capability,
+            CapabilityCapEngine,
+            CapabilityRulesConfig,
+            Lease,
+        )
+        from agent_airlock.lease_scope import lease_scoped
+
+        engine = CapabilityCapEngine(CapabilityRulesConfig(rules=()))
+        engine.grant_lease(
+            "writer",
+            Lease(lease_id="w", capability="write_file", categories=frozenset(),
+                  target=f"{work}/*"),
+        )  # fmt: skip
+
+        @Airlock()
+        @lease_scoped(arg="path", capability=Capability.WRITE_FILE, engine=engine)
+        def save(path: str) -> str:
+            return f"saved {path}"
+
+        with AirlockContext(agent_id="writer"), reading_under(str(work)):
+            assert save(path="docs/a.md") == "saved docs/a.md"
+            assert save(path=" docs/a.md") == "saved  docs/a.md"  # both places are leased
+            refused = save(path=path)
+        assert refused["metadata"]["violation_type"] == "lease_scope"
+
+    def test_a_base_directory_with_a_parent_segment_names_none(self, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.capability_caps import (
+            Capability,
+            CapabilityCapEngine,
+            CapabilityRulesConfig,
+            Lease,
+        )
+        from agent_airlock.lease_scope import lease_scoped
+
+        engine = CapabilityCapEngine(CapabilityRulesConfig(rules=()))
+        engine.grant_lease(
+            "writer",
+            Lease(lease_id="w", capability="write_file", categories=frozenset(),
+                  target=f"{work}/docs/*"),
+        )  # fmt: skip
+
+        @Airlock()
+        @lease_scoped(arg="path", capability=Capability.WRITE_FILE, engine=engine)
+        def save(path: str) -> str:
+            return f"saved {path}"
+
+        with AirlockContext(agent_id="writer"):
+            with reading_under(str(work / "docs")):
+                assert save(path="a.md") == "saved a.md"
+            with reading_under(f"{work}/docs/.."):
+                refused = save(path="config.py")  # the tool writes {work}/config.py
+        assert refused["metadata"]["violation_type"] == "lease_scope"
+
+    @pytest.mark.parametrize("cwd", ["{work}/docs/..", "{work}\n", None])
+    def test_the_door_refuses_first_where_the_engine_could_read_nothing(
+        self, tmp_path: Path, work: Path, cwd: str | None
+    ) -> None:
+        from agent_airlock.doors.hosts._base import HookCall, hook_verdict
+
+        engine = _engine(tmp_path, work)
+        directory = cwd.format(work=work) if cwd else None
+        call = HookCall(tool="mcp__srv__t", arguments={"path": "docs/a.txt"}, cwd=directory)
+        assert hook_verdict(engine, HOSTS["claude-code"], call).rule_id == "door_relative_path"
+
+    @pytest.mark.parametrize("paths_policy", [False, True], ids=["policy-engine", "step-3"])
+    @pytest.mark.parametrize("cwd", ["{work}/docs/..", "{work}\n"])
+    def test_a_hook_directory_a_reader_cannot_use_names_none(
+        self, tmp_path: Path, work: Path, paths_policy: bool, cwd: str
+    ) -> None:
+        engine = _policy_engine(tmp_path, paths_policy)
+        directory = cwd.format(work=work)
+        assert _exit(engine, _mcp({"path": "docs/a.txt"}, directory)) == 2
+        assert _exit(engine, _mcp({"o": {"path": "docs/a.txt"}}, directory, "mcp__srv__u")) == 2
+        assert _exit(engine, _mcp({"files": "~/x.txt"}, directory, "mcp__srv__w")) == 2
+        assert _exit(engine, _mcp({"path": "docs/a.txt"}, work, "mcp__srv__v")) == 0
+        assert _exit(engine, _mcp({"files": "~/x.txt"}, work, "mcp__srv__w")) == 0

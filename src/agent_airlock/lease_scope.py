@@ -15,7 +15,9 @@ A lease counts for ``capability=Capability.WRITE_FILE`` when its ``capability`` 
 the filesystem guard's to resolve (step 3). Since 1.3.10 a relative ``WRITE_FILE`` target is
 matched where its host opens it, under the call's base directory when the host set one
 (``_base_dir``), and refused when the host named none; with none set it is matched as
-written.
+written. Under a base directory the target as a host that trims it reads it must fall
+within a lease too, and a ``~`` target is refused: a tool may write it in its home or,
+as written, under that directory, and one lease covers one place.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from ._base_dir import NoBaseDirectory, under_base
+from ._base_dir import NoBaseDirectory, current_base, trimmed, under_base
 from .capabilities import _airlock_wrappers_beneath
 from .capability_caps import Capability
 
@@ -121,8 +123,10 @@ def _refuse(scope: LeaseScope, reason: str) -> LeaseRefusal:
 
 def _target(
     scope: LeaseScope, arguments: Mapping[str, Any], defaults: Mapping[str, Any]
-) -> str | LeaseRefusal:
-    """The value ``scope``'s argument takes in this call, its default when not passed."""
+) -> tuple[str, ...] | LeaseRefusal:
+    """The value ``scope``'s argument takes in this call, its default when not passed, in
+    every form a lease must cover (one, but for a ``WRITE_FILE`` target under a base
+    directory: :func:`_written`)."""
     if scope.arg in arguments:
         value = arguments[scope.arg]
     elif scope.arg in defaults:
@@ -134,14 +138,26 @@ def _target(
     text = str.__str__(value)
     if "\x00" in text or ".." in _SEPARATORS.split(text):
         return _refuse(scope, "it has a '..' segment or a NUL character")
-    if scope.capability is Capability.WRITE_FILE:
-        # (1.3.10) a file a tool writes: a relative one where its host opens it, under the
-        # call's base directory (``_base_dir``); none set, it is matched as written
-        try:
-            return under_base(text)
-        except NoBaseDirectory:
-            return _refuse(scope, "it is a relative path and the call names no working directory")
-    return text
+    if scope.capability is Capability.WRITE_FILE and current_base() is not None:
+        return _written(scope, text)
+    return (text,)
+
+
+def _written(scope: LeaseScope, text: str) -> tuple[str, ...] | LeaseRefusal:
+    """(1.3.10) A file a tool writes, where its host opens it: under the call's base
+    directory (``_base_dir``), as written and as a host that trims it reads it. A ``~``
+    path is refused: the tool may write it in its home or, as written, under the base
+    directory."""
+    forms = [form for form in dict.fromkeys((text, trimmed(text))) if form]
+    for form in forms:
+        if ".." in _SEPARATORS.split(form):
+            return _refuse(scope, "it has a '..' segment or a NUL character")
+        if form.startswith("~"):
+            return _refuse(scope, "it starts with ~, which a tool may write in more than one place")
+    try:
+        return tuple(under_base(form) for form in forms)
+    except NoBaseDirectory:
+        return _refuse(scope, "it is a relative path and the call names no working directory")
 
 
 def _outside(scope: LeaseScope, agent_id: str, target: str) -> LeaseRefusal | None:
@@ -175,13 +191,14 @@ def check_lease_scopes(
         return _refuse(scopes[0], "the call names no agent, so it holds no lease")
     targets: list[tuple[LeaseScope, str]] = []
     for scope in scopes:
-        target = _target(scope, arguments, defaults)
-        if isinstance(target, LeaseRefusal):
-            return target
-        refusal = _outside(scope, agent_id, target)
-        if refusal is not None:
-            return refusal
-        targets.append((scope, target))
+        forms = _target(scope, arguments, defaults)
+        if isinstance(forms, LeaseRefusal):
+            return forms
+        for form in forms:
+            refusal = _outside(scope, agent_id, form)
+            if refusal is not None:
+                return refusal
+        targets.append((scope, forms[0]))
     for scope, target in targets:
         decision = scope.engine.check_and_use(agent_id, scope.capability, target)
         if not decision.allowed:

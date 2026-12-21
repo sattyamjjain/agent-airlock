@@ -36,6 +36,7 @@ __all__ = [
     "reading_under",
     "trimmed",
     "under_base",
+    "usable_directory",
 ]
 
 #: The fix hint of every refusal of a relative path no directory was named for.
@@ -59,9 +60,8 @@ class BaseDirectory:
     """The directory a host opens a call's relative paths in.
 
     Attributes:
-        path: An absolute directory, or ``""`` when the host named none that is usable (no
-            directory, an empty or relative one, or one holding a NUL): then no relative
-            path can be read.
+        path: An absolute directory, or ``""`` when the host named none that is usable
+            (:func:`usable_directory`): then no relative path can be read.
     """
 
     path: str
@@ -80,20 +80,25 @@ class NoBaseDirectory(AirlockError):
         )
 
 
+def usable_directory(directory: object) -> str:
+    """``directory`` when a relative path can be read under it, else ``""``: it must be an
+    absolute path with no control character (as ``--cwd`` and ``X-Airlock-Cwd`` must) and
+    no ``..`` segment, under which a path joined onto it reads, as text, as inside a
+    directory it is not in (a lease's pattern matches it so)."""
+    if not isinstance(directory, str) or not os.path.isabs(directory):
+        return ""
+    if any(ord(char) < 32 for char in directory):
+        return ""
+    text = directory.replace(os.altsep, os.sep) if os.altsep else directory
+    return "" if ".." in text.split(os.sep) else directory
+
+
 @contextmanager
 def reading_under(directory: str | None) -> Iterator[BaseDirectory]:
     """Read the enclosed call's relative paths under ``directory``, the host's working
-    directory. One that is missing, empty, relative or holds a NUL names none: every
-    relative path a reader needs is then refused."""
-    usable = (
-        directory
-        if isinstance(directory, str)
-        and directory
-        and os.path.isabs(directory)
-        and "\x00" not in directory
-        else ""
-    )
-    base = BaseDirectory(usable)
+    directory. One that :func:`usable_directory` refuses names none: every relative path
+    a reader needs is then refused."""
+    base = BaseDirectory(usable_directory(directory))
     token = _BASE.set(base)
     try:
         yield base

@@ -20,7 +20,7 @@ from importlib import resources
 from typing import Any, ClassVar
 
 from ..._arg_walk import ArgumentValue
-from ..._base_dir import reading_under
+from ..._base_dir import reading_under, usable_directory
 from ..._base_dir import trimmed as _trimmed
 from ..._log import structlog
 from ...core import _file_uri_path, _filesystem_path, _looks_like_path
@@ -452,7 +452,8 @@ def _checked_arguments(
     anchoring for :func:`hook_verdict`. With ``anchor`` False (no filesystem policy, so no
     path is checked at step 3) the door reads no path itself."""
     arguments = {**call.arguments, **call.derived}
-    usable = bool(call.cwd) and os.path.isabs(call.cwd or "")
+    # (1.3.10) usable as the engine's base directory is (``_base_dir.usable_directory``)
+    usable = bool(usable_directory(call.cwd))
     anchoring = _Anchoring(cwd=call.cwd or "", usable=usable)
     if not anchor:
         return arguments, anchoring
@@ -600,13 +601,13 @@ def _door_reading_refusal(
             except PathValidationError as problem:
                 return _door_read_refusal(call, problem)
     for home in anchoring.homes:
-        if not (call.cwd and os.path.isabs(call.cwd)):
+        if not anchoring.usable:
             return _relative_refusal(call)
         if policy is not None:
             # as written and as a host that trims it opens it
             for form in dict.fromkeys((home, _trimmed(home))):
                 try:
-                    validate_path(os.path.join(call.cwd, form), policy)
+                    validate_path(os.path.join(anchoring.cwd, form), policy)
                 except PathValidationError as problem:
                     return _home_path_refusal(call, problem)
     return None
