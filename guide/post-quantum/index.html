@@ -2716,6 +2716,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../coding-agent-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coding-agent role policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/plugins/" class="md-nav__link">
         
   
@@ -2787,10 +2815,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_16" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_17" >
         
           
-          <label class="md-nav__link" for="__nav_5_16" id="__nav_5_16_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5_17" id="__nav_5_17_label" tabindex="0">
             
   
   
@@ -2808,8 +2836,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_16_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_16">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_17">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -7916,7 +7944,8 @@ public key (<code>-pubout</code>) loads either way, so a trust root needs no con
   ML-DSA-signed tokens. No mainstream identity provider issues them yet.</li>
 <li><strong>Releases.</strong> PyPI's attestations for agent-airlock are made by PyPI Trusted Publishing with
   Sigstore, which signs with ECDSA P-256. A post-quantum path for them does not exist yet.</li>
-<li><strong>Signed agent identity</strong> stays Ed25519, and nothing on the call path verifies it.</li>
+<li><strong>Signed agent identity</strong> stays Ed25519, whether the host verifies it or, since 1.4.0,
+  <code>SecurityPolicy(identity_keys=...)</code> does on the call path.</li>
 <li><strong>SLH-DSA, FN-DSA and HQC</strong> are not supported: <code>cryptography</code> has no SLH-DSA, and FN-DSA and
   HQC have no final NIST standard.</li>
 </ul>

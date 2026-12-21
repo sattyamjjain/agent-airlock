@@ -2750,6 +2750,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../coding-agent-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coding-agent role policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../doors/plugins/" class="md-nav__link">
         
   
@@ -2821,10 +2849,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_16" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_17" >
         
           
-          <label class="md-nav__link" for="__nav_5_16" id="__nav_5_16_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5_17" id="__nav_5_17_label" tabindex="0">
             
   
   
@@ -2842,8 +2870,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_16_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_16">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_17">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -7901,7 +7929,12 @@ audiences beside this server, a client id among them. Refused, under <code>deny<
 <li>a string <code>aud</code> that is not a URI, or is malformed (a port out of range, an unclosed
   IPv6 bracket); until 0.10.28 a malformed one raised out of the call under <code>warn</code> and
   <code>deny</code> alike;</li>
-<li>claims that are not a mapping, and no claims at all.</li>
+<li>claims that are not a mapping, and no claims at all;</li>
+<li>since 1.4.0, an <code>exp</code> more than 30 seconds past, an <code>nbf</code> more than 30 seconds ahead,
+  and an <code>exp</code> or <code>nbf</code> that is not a finite number (an integer too large for a float
+  included). A token with neither claim is judged by its audience alone, as before. A
+  call that waited on an approver is checked again after the answer, so a token that
+  expired while a person decided is refused.</li>
 </ul>
 <h3 id="modes">Modes<a class="headerlink" href="#modes" title="Permanent link">&para;</a></h3>
 <table>
@@ -7930,7 +7963,8 @@ audiences beside this server, a client id among them. Refused, under <code>deny<
 does not attach claims yet: set the audience, read the warnings, then switch to <code>deny</code>.</p>
 <p>A refusal is the usual blocked response: <code>block_reason</code> <code>"token_audience"</code>, an <code>error</code> and
 <code>fix_hints</code> for the model, and <code>metadata.violation</code>, one of <code>no_claims</code>,
-<code>claims_unreadable</code> or <code>audience_mismatch</code>. The audience the token named is in the
+<code>claims_unreadable</code>, <code>audience_mismatch</code>, or (1.4.0) <code>token_expired</code> or
+<code>token_not_yet_valid</code>. The audience the token named is in the
 <code>on_blocked</code> reason and the log, not in the text the model reads.</p>
 <p>The <code>policy_presets.token_audience_defaults(expected_audience=...)</code> preset returns the
 same check as a <code>check(claims)</code> callable that raises <code>TokenAudienceError</code>, and an

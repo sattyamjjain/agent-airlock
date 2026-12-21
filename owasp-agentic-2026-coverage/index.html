@@ -2578,6 +2578,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../guide/coding-agent-policies/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Coding-agent role policies
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../doors/plugins/" class="md-nav__link">
         
   
@@ -2649,10 +2677,10 @@
         
           
         
-        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_16" >
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5_17" >
         
           
-          <label class="md-nav__link" for="__nav_5_16" id="__nav_5_16_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_5_17" id="__nav_5_17_label" tabindex="0">
             
   
   
@@ -2670,8 +2698,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_16_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_16">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_17_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_17">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4617,6 +4645,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agentic Top 10
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -4633,6 +4679,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-partial-row-leaves-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a Partial row leaves out
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -7489,6 +7565,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-partial-row-leaves-out" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What a Partial row leaves out
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -7628,6 +7723,15 @@ Last verified (global): 2026-12-20</p>
 </tr>
 </tbody>
 </table>
+<h2 id="what-a-partial-row-leaves-out">What a Partial row leaves out<a class="headerlink" href="#what-a-partial-row-leaves-out" title="Permanent link">&para;</a></h2>
+<p>ASI03 Identity and Privilege Abuse:</p>
+<ul>
+<li>Clearing an agent's memory and cached credentials between tasks or users: the host keeps them (MemoryWriteGate checks writes only)</li>
+<li>Token intent beyond audience and time: step 0.6 reads aud, exp and nbf, not the token's subject or purpose</li>
+<li>Device-code phishing that binds a tenant to an attacker's scopes across agents</li>
+<li>Issuing, rotating and revoking the keys SecurityPolicy.identity_keys trusts: an identity platform's job</li>
+<li>Permissions an agent gains outside a DelegationLease, and requests between agents that reach no guarded tool</li>
+</ul>
 
 
 
