@@ -5645,6 +5645,8 @@ class Airlock:
                     return self._refuse_path(
                         func_name, item.path, "uninspectable_argument", reason, str(e)
                     )
+                except (ValueError, UnicodeError) as e:
+                    return self._unreadable_path(func_name, item, e)
                 for path in paths:
                     checked = policy
                     if policy.allowed_roots and _bytes_word(item, path):
@@ -5721,11 +5723,33 @@ class Airlock:
                     func_name, e.path, e.violation_type, e.details, e.message, argument=item.path
                 )
             return self._refuse_path(func_name, e.path, e.violation_type, e.details, e.message)
+        except (ValueError, UnicodeError) as e:
+            return self._unreadable_path(func_name, item, e)
         if bind and bindings is not None and item.depth == 0 and not item.is_key:
             bound = _bound_path_value(item.value, path, resolved)
             if bound is not None and not _opened_as_sent(path, resolved, directory):
                 bindings[item.path] = (item.key, bound)
         return None
+
+    def _unreadable_path(
+        self, func_name: str, item: ArgumentValue, error: ValueError | UnicodeError
+    ) -> AirlockResponse:
+        """(1.3.10) The refusal of a value whose path step 3 cannot read (a ``file:`` URI no
+        URL parser reads, ``file://[x``), whatever its role or name: a refusal the call
+        returns and the audit log records, never an exception out of the call. Refused
+        under a soft-blocking honeypot too, as unreadable bytes are. It names the argument,
+        never the value."""
+        logger.warning(
+            "path_validation_failed",
+            function=func_name,
+            argument=masked_for_log(item.path),
+            violation_type="uninspectable_argument",
+            error=type(error).__name__,
+        )
+        reason = {"reason": "its path could not be read"}
+        return self._refuse_path(
+            func_name, item.path, "uninspectable_argument", reason, type(error).__name__
+        )
 
     def _refuse_path(
         self,

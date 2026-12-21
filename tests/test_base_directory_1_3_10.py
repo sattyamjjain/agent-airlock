@@ -10,6 +10,7 @@ reads paths as before.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import pickle
@@ -1064,3 +1065,58 @@ class TestTheReadersOfABaseDirectory:
         assert _exit(engine, _mcp({"files": "~/x.txt"}, directory, "mcp__srv__w")) == 2
         assert _exit(engine, _mcp({"path": "docs/a.txt"}, work, "mcp__srv__v")) == 0
         assert _exit(engine, _mcp({"files": "~/x.txt"}, work, "mcp__srv__w")) == 0
+
+
+class TestAPathStepThreeCannotReadIsRefused:
+    """(1.3.10) A value whose path no URL parser reads (``file://[x``) is a refusal the call
+    returns and the audit log records, under any role or name, never a raised error."""
+
+    @pytest.mark.parametrize("value", ["file://[x/etc/passwd", " file://[x/etc/passwd"])
+    @pytest.mark.parametrize("base", [False, True], ids=["in-process", "base"])
+    def test_every_shape(
+        self, tmp_path: Path, work: Path, value: str, base: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.conformance.decision_log import DecisionLog
+        from agent_airlock.roles import argument_roles
+
+        monkeypatch.chdir(work)  # the value as written is inside the roots
+        audit = tmp_path / "audit.jsonl"
+        log = DecisionLog(tmp_path / "decisions.jsonl")
+        config = AirlockConfig(
+            filesystem_policy=FilesystemPolicy(allowed_roots=[work]),
+            audit_log_path=audit,
+            decision_log=log,
+        )
+
+        @Airlock(config=config)
+        @argument_roles(target="path")
+        def by_role(target: str) -> str:
+            return "ran"
+
+        @Airlock(config=config)
+        def by_name(path: Any) -> str:
+            return "ran"
+
+        @Airlock(config=config)
+        def nested(opts: dict[str, Any]) -> str:
+            return "ran"
+
+        calls = [
+            lambda: by_role(target=value),
+            lambda: by_name(path=value),
+            lambda: by_name(path=[value]),
+            lambda: by_name(path=value.encode()),
+            lambda: nested(opts={"x": value}),
+        ]
+        for index, call in enumerate(calls):
+            with reading_under(str(work)) if base else contextlib.nullcontext():
+                refused = call()
+            assert isinstance(refused, dict) and refused["block_reason"] == "path_violation", index
+            assert refused["metadata"]["violation_type"] == "uninspectable_argument", index
+            assert "[x" not in refused["error"], index
+        lines = audit.read_text(encoding="utf-8").splitlines()
+        records = [json.loads(line) for line in lines if not line.startswith("#")]
+        assert len(records) == len(calls) and all(record["blocked"] for record in records)
+        layers = [d["layer"] for d in (r.details or {} for r in log.records())]
+        assert layers == ["3:filesystem_paths"] * len(calls)

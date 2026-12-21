@@ -1121,12 +1121,14 @@ _UNPARSABLE = [
 ]
 
 
-_UNPARSABLE_RULE = {False: "door_error", True: "ssrf:deny_malformed_authority"}
+#: (1.3.10) without the SSRF guard, step 3's own refusal: until then it raised, and the
+#: engine refused the call as ``door_error``
+_UNPARSABLE_RULE = {False: "uninspectable_argument", True: "ssrf:deny_malformed_authority"}
 
 
 class TestAFileUriNoParserReadsIsRefusedAsBefore:
-    """The engine refuses it as 1.3.8's did (``door_error``, or the SSRF guard's rule when one
-    is bound), with one audit record, through the hook and the permission prompt alike."""
+    """The engine refuses it (step 3, or the SSRF guard's rule when one is bound), with one
+    audit record, through the hook and the permission prompt alike."""
 
     @pytest.mark.parametrize("ssrf", [False, True])
     @pytest.mark.parametrize("arguments", _UNPARSABLE)
