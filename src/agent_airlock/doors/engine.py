@@ -90,6 +90,11 @@ MAX_CACHED_CONTRACTS = 512
 #: What the proxy's body returns: it never runs the tool.
 NOT_RUN = "airlock door: checked, not run"
 
+#: How many (settings, policy digest) pairs one engine remembers having logged a refusal of
+#: what every door refuses, oldest first out: a resolver with endless answers cannot grow
+#: it without bound (one it forgot is logged again).
+MAX_LOGGED_REFUSALS = 64
+
 _CAPTURED: ContextVar[list[dict[str, Any]] | None] = ContextVar(
     "airlock_door_captured", default=None
 )
@@ -403,6 +408,7 @@ class DecisionEngine:
         self._lock = threading.Lock()
         self._notice = _SHARED_NOTICE.get() or _NotAppliedNotice()
         self._notice.note(_warned(held, config or self._config_from))
+        self._logged_refusals: OrderedDict[tuple[str, str | None], None] = OrderedDict()
         self._tools: OrderedDict[tuple[Any, ...], tuple[ToolContract, Callable[..., Any]]] = (
             OrderedDict()
         )
@@ -668,7 +674,7 @@ class DecisionEngine:
         if not found:
             return None
         names = ", ".join(found)
-        logger.error("door_policy_unapplied", settings=names)
+        self._log_refusal(names, current)
         return Verdict(
             request_id=request_id,
             decision="deny",
@@ -681,6 +687,23 @@ class DecisionEngine:
             retryable=False,
             input_digest=input_digest,
         )
+
+    def _log_refusal(self, names: str, policy: SecurityPolicy | None) -> None:
+        """Log that ``names`` refuse every call, once for each (settings, policy digest):
+        after start, after a reload, for each resolver answer that differs. Every refused
+        call still gets its verdict and audit record."""
+        try:
+            digest = policy._compute_policy_digest() if policy is not None else None
+        except Exception:  # noqa: BLE001 - logged, rather than lost to a digest that failed
+            digest = None
+        key = (names, digest)
+        with self._lock:
+            if key in self._logged_refusals:
+                return
+            self._logged_refusals[key] = None
+            while len(self._logged_refusals) > MAX_LOGGED_REFUSALS:
+                self._logged_refusals.popitem(last=False)
+        logger.error("door_policy_unapplied", settings=names, policy_digest=digest)
 
     def check(
         self,

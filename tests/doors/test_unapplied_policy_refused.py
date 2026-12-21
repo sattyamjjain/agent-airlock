@@ -1225,3 +1225,103 @@ class TestTheRedTeamSarif:
         (note,) = invocation["toolExecutionNotifications"]
         assert note["message"]["text"].startswith("skipped a tool")
         assert "toolConfigurationNotifications" not in invocation
+
+
+def _errors(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """What the engine module logs at error level, in place of its logger."""
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    class _Recorder:
+        def __getattr__(self, level: str) -> Any:
+            if level == "error":
+                return lambda event, **fields: events.append((event, fields))
+            return lambda *args, **kwargs: None
+
+    monkeypatch.setattr(engine_module, "logger", _Recorder())
+    return events
+
+
+def _logged_refusals(events: list[tuple[str, dict[str, Any]]]) -> int:
+    return sum(event == "door_policy_unapplied" for event, _ in events)
+
+
+class TestTheRefusalIsLoggedOnce:
+    """Every refused call keeps its verdict and audit record; the log line comes once per
+    engine for each distinct (settings, policy digest)."""
+
+    def test_three_refused_calls_then_a_reload_to_another_such_policy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _policy_file(tmp_path, PLAIN)
+        engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "state")
+        events = _errors(monkeypatch)
+        path.write_text(WITH_DATA_FLOW, encoding="utf-8")
+        for _ in range(3):
+            assert engine.check(_request()).rule_id == "door_policy_unapplied"
+        assert _logged_refusals(events) == 1
+
+        path.write_text(WITH_DATA_FLOW.replace('["*"]', '["*", "other"]'), encoding="utf-8")
+        for _ in range(2):
+            assert engine.check(_request()).rule_id == "door_policy_unapplied"
+        assert _logged_refusals(events) == 2
+        records = _audit(tmp_path)
+        assert [(r["blocked"], r.get("rule_id")) for r in records] == [
+            (True, "door_policy_unapplied")
+        ] * 5
+
+    def test_an_engine_started_anyway_logs_it_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        engine = DecisionEngine(policy, state_dir=tmp_path / "state", refuse_at_start=False)
+        events = _errors(monkeypatch)
+        for _ in range(3):
+            assert engine.check(_request()).decision == "deny"
+        assert _logged_refusals(events) == 1
+        assert len(_audit(tmp_path)) == 3
+
+    def test_a_resolver_logs_once_for_each_answer_that_differs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        answers = {
+            "a": SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()),
+            "b": SecurityPolicy(allowed_tools=["*", "b"], data_flow_policy=DataFlowPolicy()),
+        }
+        current = ["a"]
+        engine = DecisionEngine(lambda _ctx: answers[current[0]], state_dir=tmp_path / "state")
+        events = _errors(monkeypatch)
+        for answer in ("a", "a", "b", "b", "a"):
+            current[0] = answer
+            assert engine.check(_request()).rule_id == "door_policy_unapplied"
+        assert _logged_refusals(events) == 2
+        assert len(_audit(tmp_path)) == 5
+
+    def test_each_engine_logs_its_own(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        policy = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy())
+        events = _errors(monkeypatch)
+        for _ in range(2):
+            engine = DecisionEngine(policy, state_dir=tmp_path / "state", refuse_at_start=False)
+            engine.check(_request())
+            engine.check(_request())
+        assert _logged_refusals(events) == 2
+
+    def test_what_it_remembers_is_bounded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A resolver with endless answers cannot grow the memory: the oldest answer is
+        forgotten, and logged again when it comes back."""
+        monkeypatch.setattr(engine_module, "MAX_LOGGED_REFUSALS", 2)
+        answers = {
+            name: SecurityPolicy(allowed_tools=["*", name], data_flow_policy=DataFlowPolicy())
+            for name in ("a", "b", "c")
+        }
+        current = ["a"]
+        engine = DecisionEngine(lambda _ctx: answers[current[0]], state_dir=tmp_path / "state")
+        events = _errors(monkeypatch)
+        for answer in ("a", "b", "c", "a", "c"):
+            current[0] = answer
+            engine.check(_request())
+        assert _logged_refusals(events) == 4
+        assert len(engine._logged_refusals) == 2
