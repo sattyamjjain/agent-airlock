@@ -4912,13 +4912,16 @@ def _run_time_places(
     args: list[str],
     values: Mapping[str, list[str]],
     sure: AbstractSet[str],
+    modules: list[tuple[int, str | None]] | None = None,
 ) -> tuple[set[int], set[int]]:
     """(1.3.4) Where in an interpreter's ``args`` a ``$`` word may stand for an option, and
     where for an option's value: read with its grammar from the start. A ``$`` word may be
     gone, one option, or an option and its value, so the two words after it are read as
     either (``X=-r; node $X mod $1``); each text it may take (:func:`_unset_texts`) that is
     an option taking the next word makes a ``$`` word there a value. An option that takes
-    the next word is also read with that word gone."""
+    the next word is also read with that word gone. (1.3.10) Each option as written that
+    names a module is added to ``modules``: the index after it, and the module's name when
+    the option holds it (``-mrunpy``)."""
     reach = {0}
     options: set[int] = set()
     valued: set[int] = set()
@@ -4950,6 +4953,9 @@ def _run_time_places(
                     taken = (1, 2)
             else:
                 cluster = grammar.cluster(text, after)
+                if cluster.module and text == word and modules is not None and grammar.module:
+                    attached = word[word.index(grammar.module, 1) + 1 :]
+                    modules.append((index + 1, attached or None))
                 if cluster.inline or cluster.module:
                     continue
                 taken = (cluster.words,)
@@ -4959,6 +4965,32 @@ def _run_time_places(
                     valued.add(index + 1)
                     reach.add(index + 3)
     return options, valued
+
+
+def _module_places(
+    args: list[str], start: int, name: str | None = None, depth: int = 0
+) -> set[int]:
+    """(1.3.10) Where in a Python's ``args`` a ``$`` word may change which module runs or
+    what runs it, from ``start``: the module's name (``name`` when its option holds it,
+    then the words from ``start`` are the module's; else ``args[start]``), and where it is
+    ``runpy``, a profiler or ``trace``, the words that name the module or script it runs. A ``$`` word there may be gone, a module or
+    an option (``python3 -m runpy $NOPE timeit CODE``), so every ``$`` word after it is
+    read too."""
+    if depth > _MAX_DEPTH:
+        return set()
+    if name is None:
+        if start >= len(args):
+            return set()
+        name, start = args[start], start + 1
+        if "$" in name:
+            start -= 1
+    later = {index for index in range(start, len(args)) if "$" in args[index]}
+    module = name.removesuffix(".__main__")
+    if "$" in module or module in _PYTHON_PROFILERS or module == "trace":
+        return later
+    if module == "runpy":
+        return _module_places(args, start, None, depth + 1)
+    return set()
 
 
 def _may_run_code(
@@ -5156,21 +5188,30 @@ def _refuse_run_time_options(
     if grammar is None:
         return []
     args = argv[1:]
-    options, valued = _run_time_places(grammar, args, values, sure)
+    modules: list[tuple[int, str | None]] = []
+    options, valued = _run_time_places(grammar, args, values, sure, modules)
+    # (1.3.10) the words that name the module Python runs, and what runpy, a profiler or
+    # trace runs (`python3 -m $A tarfile`, `python3 -m runpy $NOPE timeit CODE`)
+    named: set[int] = set()
+    for start, name in modules:
+        named |= _module_places(args, start, name)
+    named -= options | valued
     program = _program(argv[0])
-    for index in sorted(options | valued):
+    for index in sorted(options | valued | named):
         word = args[index]
+        what = f"a word naming what {program} runs" if index in named else f"an option of {program}"
         if index in options and _spelled_by_shell(grammar, word):
             raise _InlineCode(f"the shell spells the options {program} reads")
         if "${" in _RUN_TIME_EXPANSION.sub("", word):  # zsh's `${:-x}`, `${${X}:-x}`
-            raise _Unanalyzable(f"an option of {program} takes an expansion it does not read")
-        value = index in valued or word.startswith("-")
+            raise _Unanalyzable(f"{what} takes an expansion it does not read")
+        value = index in valued or index in named or word.startswith("-")
         for name, computed in _expansion_names_through(word, values):
             if computed and name in values:
-                raise _Unanalyzable(f"an option of {program} takes a value the shell computes")
+                raise _Unanalyzable(f"{what} takes a value the shell computes")
             if run_time.gives(name, computed, owner, value=value, plain=plain):
-                raise _Unanalyzable(f"an option of {program} takes a value the shell gives it")
-    return _read_unset(reader, grammar, argv, sorted(options | valued), values, sure, stdin_fed)
+                raise _Unanalyzable(f"{what} takes a value the shell gives it")
+    indexes = sorted(options | valued | named)
+    return _read_unset(reader, grammar, argv, indexes, values, sure, stdin_fed)
 
 
 def _expansion_names_through(word: str, values: Mapping[str, list[str]]) -> list[tuple[str, bool]]:

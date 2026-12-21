@@ -285,3 +285,48 @@ class TestALaunchedCommandReadsTheStdinItIsFed:
     )
     def test_a_stdin_nothing_feeds_reads_nothing(self, command: str) -> None:
         assert OPEN.decide(command).verdict == "allow", command
+
+
+class TestTheWordsNamingWhatPythonRuns:
+    """A ``$`` word that names the module Python runs, or sits where runpy, a profiler or
+    trace reads what it runs, is read in every text it may take, with the values the shell
+    gives at run time refused, as one among the options is."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 -m $A tarfile -e a.tar .git/hooks",
+            "python3 -m runpy $A tarfile -e a.tar .git/hooks",
+            "python3 -mrunpy $A tarfile -e a.tar .git/hooks",
+            "python3 -m runpy $NOPE venv .git/hooks",
+        ],
+    )
+    def test_the_module_it_may_name_is_judged(self, command: str) -> None:
+        _denied(command, "redirect .git/hooks/*", [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 -m cProfile -m $A tarfile -e a.tar .git/hooks",
+            "python3 -m runpy $NOPE timeit \"__import__('os').system('id')\"",
+            "python3 -m cProfile $NOPE -m timeit 1",
+            "python3 -mcProfile -o out.prof $NOPE -m timeit 1",
+            "python3 -m cProfile ${NOPE:+-o} -m timeit 1",
+            "set -- timeit; python3 -m runpy $1 1",
+            "echo x | python3 -m runpy $NOPE sqlite3 db",
+        ],
+    )
+    def test_what_it_may_run_is_refused_as_written(self, command: str) -> None:
+        _denied(command, "unanalyzable", [ALLOW, OPEN])
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 -m pytest $A $B $C $D $E $F $G",
+            "python3 -m $MOD",
+            "M=http.server; python3 -m $M 8000",
+            "python3 -m runpy pytest $A $B $C $D $E $F",
+        ],
+    )
+    def test_a_module_s_own_words_are_its_own(self, command: str) -> None:
+        assert OPEN.decide(command).verdict == "allow", command
