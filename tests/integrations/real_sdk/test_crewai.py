@@ -18,6 +18,7 @@ from crewai import Agent, Crew, Task  # noqa: E402
 from crewai.tools import tool  # noqa: E402
 
 from agent_airlock import SecurityPolicy  # noqa: E402
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.integrations.crewai import CrewAIAdapter  # noqa: E402
 
 RAN: list[Any] = []
@@ -67,4 +68,27 @@ class TestRealCrew:
         agent = _crew(SecurityPolicy(allowed_tools=["*"]))
         with pytest.raises(Exception, match="limit"):
             agent.tools[0].run(city="Pune", limit="many")
+        assert RAN == []
+
+
+class TestDeclarations:
+    """A declaration on the tool's function reaches ``@Airlock`` through the walker's proxy."""
+
+    def test_a_capability_the_policy_denies_is_refused(self) -> None:
+        @tool("shell")
+        @requires(Capability.PROCESS_SHELL)
+        def shell(command: str) -> str:
+            """Run a command."""
+            RAN.append(command)
+            return "ran"
+
+        agent = Agent(role="r", goal="g", backstory="b", tools=[shell], llm="gpt-4o-mini")
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            CrewAIAdapter().wrap_agent(agent, policy=policy)
+        result = agent.tools[0].run(command="ls")
+        assert "AIRLOCK_BLOCK" in str(result) and "PROCESS_SHELL" in str(result)
         assert RAN == []

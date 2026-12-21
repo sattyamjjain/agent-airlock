@@ -39,6 +39,7 @@ from google.genai import types  # noqa: E402
 import agent_airlock.core as core  # noqa: E402
 from agent_airlock import AirlockConfig, SecurityPolicy  # noqa: E402
 from agent_airlock.amplification import AmplificationBudget  # noqa: E402
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.context import get_current_context  # noqa: E402
 from agent_airlock.integrations.google_adk import GoogleADKAdapter  # noqa: E402
 from agent_airlock.integrations.google_adk_plugin import (  # noqa: E402
@@ -187,3 +188,29 @@ class TestEachInvocationIsItsOwnRun:
         assert runs[0][1] == [{"result": "found a"}]
         assert runs[1][1][0]["block_reason"] == "amplification_exceeded"
         assert [query for query, _ in ran] == ["a"]
+
+
+class TestDeclarations:
+    def test_a_declaration_on_a_tool_context_tool_is_read(self) -> None:
+        """A tool taking ``tool_context`` runs through the adapter's relaxed shim; the
+        function's ``@requires`` still reaches ``@Airlock``."""
+        from google.adk.tools import FunctionTool
+        from google.adk.tools.tool_context import ToolContext
+
+        ran: list[str] = []
+
+        @requires(Capability.PROCESS_SHELL)
+        def shell(command: str, tool_context: ToolContext) -> str:
+            ran.append(command)
+            return "ran"
+
+        tool = FunctionTool(shell)
+        agent = LlmAgent(name="a", model=_script([]), tools=[tool])
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            GoogleADKAdapter().wrap_agent(agent, policy=policy)
+        result = agent.tools[0].func(command="ls", tool_context=None)
+        assert result["block_reason"] == "capability_denied" and ran == []

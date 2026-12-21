@@ -18,6 +18,7 @@ pytest.importorskip("claude_agent_sdk")
 from claude_agent_sdk import create_sdk_mcp_server, tool  # noqa: E402
 
 from agent_airlock import SecurityPolicy  # noqa: E402
+from agent_airlock.capabilities import Capability, CapabilityPolicy, requires  # noqa: E402
 from agent_airlock.integrations.anthropic_claude_agent_sdk import wrap_tools  # noqa: E402
 
 CALLS: list[dict[str, Any]] = []
@@ -64,3 +65,24 @@ class TestRealTools:
     def test_the_guarded_tool_builds_a_server(self) -> None:
         server = create_sdk_mcp_server(name="orders", tools=[_guarded()])
         assert server["name"] == "orders"
+
+
+@tool("shell", "Run a command", {"command": str})
+@requires(Capability.PROCESS_SHELL)
+async def shell(args: dict[str, Any]) -> dict[str, Any]:
+    CALLS.append(args)
+    return {"content": [{"type": "text", "text": "ran"}]}
+
+
+class TestDeclarations:
+    async def test_a_capability_the_policy_denies_is_refused(self) -> None:
+        """A declaration on the handler reaches ``@Airlock`` through the spread proxy."""
+        policy = SecurityPolicy(
+            allowed_tools=["*"], capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL)
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            (guarded,) = wrap_tools([shell], policy=policy)
+        reply = await guarded.handler({"command": "ls"})
+        assert reply["is_error"] is True and "PROCESS_SHELL" in _text(reply)
+        assert CALLS == []

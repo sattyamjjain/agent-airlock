@@ -38,8 +38,8 @@ from typing import Any, get_type_hints
 
 from .._arg_walk import INJECTED_PARAMS_ATTR
 from .._log import structlog
+from .._tool_tags import carry_tags
 from ..exceptions import AirlockError
-from ..roles import ROLES_ATTRIBUTE
 
 logger = structlog.get_logger("agent-airlock.integrations._tool_proxy")
 
@@ -142,6 +142,7 @@ def named_tool_proxy(
     *,
     name: str,
     relaxed_params: Collection[str] = (),
+    tool: Any = None,
 ) -> Callable[..., Any]:
     """Return a proxy named ``name`` that calls ``forward`` and carries its contract.
 
@@ -153,10 +154,15 @@ def named_tool_proxy(
             a run context. Their runtime types have no Pydantic schema, so they are
             annotated ``Any``; every other parameter keeps its annotation and stays
             strictly validated.
+        tool: The framework's tool object ``forward`` belongs to, when it is another
+            object: a declaration applied to it (``@sink`` above a framework's ``@tool``)
+            is carried too.
 
     Returns:
         A proxy that is ``async`` exactly when ``forward`` is, whose ``__signature__``
-        and ``__annotations__`` are ``forward``'s with forward references resolved.
+        and ``__annotations__`` are ``forward``'s with forward references resolved, and
+        which carries every declaration the call path reads from the tool
+        (:func:`agent_airlock._tool_tags.carry_tags`).
 
     Raises:
         AirlockError: ``forward`` has no readable signature. A proxy without one would
@@ -164,7 +170,9 @@ def named_tool_proxy(
     """
     signature, annotations = _contract(forward, name=name, relaxed=frozenset(relaxed_params))
     proxy = _async_proxy(forward) if _is_async(forward) else _sync_proxy(forward)
-    _adopt_identity(proxy, forward, name=name, signature=signature, annotations=annotations)
+    _adopt_identity(
+        proxy, forward, name=name, signature=signature, annotations=annotations, tool=tool
+    )
     # V0.10.29: the framework's injected context is no argument an approval binds to.
     setattr(proxy, INJECTED_PARAMS_ATTR, frozenset(relaxed_params))
     return proxy
@@ -177,12 +185,20 @@ def _adopt_identity(
     name: str,
     signature: inspect.Signature,
     annotations: dict[str, Any],
+    tool: Any = None,
 ) -> None:
-    """Carry the tool's name and contract onto ``proxy``.
+    """Carry the tool's name, contract and declarations onto ``proxy``.
 
     ``proxy`` is typed ``Any`` so the dunder assignments need no inline ignores, as in
     ``google_adk._adopt_identity``. ``__wrapped__`` is deliberately not set: introspection
-    that unwraps would then reach ``forward`` and read its un-relaxed annotations.
+    that unwraps would then reach ``forward`` and read its un-relaxed annotations. So
+    every declaration ``@Airlock`` reads down a ``__wrapped__`` chain (argument roles,
+    ``@source`` / ``@sink``, ``@requires``, ``@lease_scoped``, ``@reversibility``) is
+    copied from ``tool``, ``forward`` and the function behind ``forward`` (a partial's or a
+    callable object's), merged as ``@Airlock`` merges a chain.
+
+    Raises:
+        TypeError, ValueError: A roles attribute there is not a role map.
     """
     proxy.__name__ = name
     proxy.__qualname__ = name
@@ -190,10 +206,8 @@ def _adopt_identity(
     proxy.__module__ = getattr(_hint_source(forward), "__module__", None) or proxy.__module__
     proxy.__signature__ = signature
     proxy.__annotations__ = annotations
-    # (1.3.0) the tool's argument roles, or @Airlock reads none and a role is dropped
-    declared = getattr(forward, ROLES_ATTRIBUTE, None)
-    if declared is not None:
-        setattr(proxy, ROLES_ATTRIBUTE, declared)
+    if forward is not proxy:
+        carry_tags(proxy, tool, forward, _hint_source(forward))
 
 
 def _contract(

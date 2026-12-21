@@ -196,7 +196,8 @@ def wrap_langchain_tool(
             continue
         # setattr: the attribute is a pydantic field (func, coroutine) or a method shadowed
         # on the instance (_run, _arun), which static analysis would otherwise flag.
-        setattr(tool, attr, _guard(forward, name=name, airlock=airlock, settings=settings))  # noqa: B010
+        guarded_entry = _guard(forward, name=name, airlock=airlock, settings=settings, tool=tool)
+        setattr(tool, attr, guarded_entry)  # noqa: B010
         guarded += 1
 
     logger.debug(
@@ -257,6 +258,7 @@ def _guard(
     name: str,
     airlock: Airlock,
     settings: tuple[object, ...],
+    tool: Any = None,
 ) -> Callable[..., Any]:
     """``forward`` behind ``airlock``, re-tagged with the tool's name and contract.
 
@@ -264,9 +266,10 @@ def _guard(
     parameters, and is async exactly when ``forward`` is, so an ``async`` tool gets the
     async wrapper (awaited, then audited and sanitised). LangChain still finds what it
     injects by name (``run_manager``, ``callbacks``) or by type (a ``RunnableConfig``
-    parameter keeps its annotation).
+    parameter keeps its annotation). It also carries the declarations of ``forward`` and
+    ``tool`` (``named_tool_proxy``).
     """
-    proxy = named_tool_proxy(forward, name=name, relaxed_params=_filled_params(forward))
+    proxy = named_tool_proxy(forward, name=name, relaxed_params=_filled_params(forward), tool=tool)
     guarded: Callable[..., Any] = airlock(proxy)
     mark_guarded(guarded, *settings, beneath=forward)
     return guarded

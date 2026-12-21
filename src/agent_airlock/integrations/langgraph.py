@@ -54,6 +54,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from .._log import structlog
+from .._tool_tags import tags_key, tool_tags
 from ..approvals import ApprovalLedger, args_digest
 from ..config import AirlockConfig
 from ..core import Airlock
@@ -346,7 +347,7 @@ class _Gate:
     approvals: InterruptApprovals | None
     grant_ttl_seconds: float = 60.0
     _built: dict[
-        tuple[str, bool, str, tuple[tuple[str, str], ...]],
+        tuple[str, bool, str, tuple[tuple[str, Any], ...]],
         tuple[Any, Callable[..., Any], frozenset[str] | None],
     ] = field(default_factory=dict, repr=False)
 
@@ -364,14 +365,20 @@ class _Gate:
     ) -> tuple[Callable[..., Any], frozenset[str] | None]:
         schema = _input_schema(tool)
         digest = _schema_digest(schema)
-        # (1.3.0) the tool function's argument roles, and those its schema declares
+        # Every declaration the tool or its function carries (@source / @sink, @requires,
+        # @lease_scoped, @reversibility), and (1.3.0) the function's argument roles merged
+        # with those its schema declares: the proxy has no ``__wrapped__`` to read them from.
+        tags = tool_tags(tool, getattr(tool, "func", None), getattr(tool, "coroutine", None))
+        tags.pop(ROLES_ATTRIBUTE, None)
         roles = merge_roles(_schema_declared_roles(name, schema), _tool_roles(tool))
-        key = (name, is_async, digest, tuple(sorted(roles.items()))) if digest is not None else None
+        if roles:
+            tags[ROLES_ATTRIBUTE] = roles
+        key = (name, is_async, digest, tags_key(tags)) if digest is not None else None
         built = self._built.get(key) if key is not None else None
         if built is None or not (built[0] is schema or built[0] == schema):
             proxy, declared = _spread(name, schema, is_async=is_async)
-            if roles:
-                setattr(proxy, ROLES_ATTRIBUTE, roles)
+            for attribute, value in tags.items():
+                setattr(proxy, attribute, value)
             airlock = Airlock(policy=self.policy, config=self.config)
             built = (schema, airlock(proxy), declared)
             if key is not None:  # a schema that cannot be keyed is checked, never cached
