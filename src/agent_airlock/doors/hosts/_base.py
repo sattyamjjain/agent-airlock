@@ -20,10 +20,11 @@ from importlib import resources
 from typing import Any, ClassVar
 
 from ..._arg_walk import ArgumentValue
+from ..._base_dir import file_uri_path as _file_uri_path
 from ..._base_dir import reading_under, usable_directory
 from ..._base_dir import trimmed as _trimmed
 from ..._log import structlog
-from ...core import _file_uri_path, _filesystem_path, _looks_like_path
+from ...core import _filesystem_path, _looks_like_path
 from ...exceptions import AirlockError
 from ...filesystem import PathValidationError, validate_path
 from ...honeypot import should_soft_block

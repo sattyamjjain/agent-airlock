@@ -974,6 +974,44 @@ class TestTheReadersOfABaseDirectory:
             refused = save(path=path)
         assert refused["metadata"]["violation_type"] == "lease_scope"
 
+    def test_a_write_lease_reads_the_path_a_file_uri_names(self, work: Path) -> None:
+        from agent_airlock._base_dir import reading_under
+        from agent_airlock.capability_caps import (
+            Capability,
+            CapabilityCapEngine,
+            CapabilityRulesConfig,
+            Lease,
+        )
+        from agent_airlock.lease_scope import lease_scoped
+
+        engine = CapabilityCapEngine(CapabilityRulesConfig(rules=()))
+        engine.grant_lease(
+            "writer",
+            Lease(lease_id="w", capability="write_file", categories=frozenset(),
+                  target=f"{work}/*"),
+        )  # fmt: skip
+
+        @Airlock()
+        @lease_scoped(arg="path", capability=Capability.WRITE_FILE, engine=engine)
+        def save(path: str) -> str:
+            return f"saved {path}"
+
+        inside = f"file://{work}/docs/a.md"
+        with AirlockContext(agent_id="writer"), reading_under(str(work)):
+            assert save(path=inside) == f"saved {inside}"
+            for path in (
+                "file:///etc/passwd",
+                "file://localhost/etc/passwd",
+                " file:///etc/passwd",
+                f"file://{work}/%2e%2e/x",
+            ):
+                refused = save(path=path)
+                assert isinstance(refused, dict), path
+                assert refused["metadata"]["violation_type"] == "lease_scope", path
+            # relative: the tool may resolve it under its own directory or the base
+            refused = save(path="file:docs/a.md")
+        assert "names no single absolute path" in refused["error"]
+
     def test_a_base_directory_with_a_parent_segment_names_none(self, work: Path) -> None:
         from agent_airlock._base_dir import reading_under
         from agent_airlock.capability_caps import (

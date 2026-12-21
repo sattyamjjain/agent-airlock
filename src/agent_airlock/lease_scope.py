@@ -15,20 +15,22 @@ A lease counts for ``capability=Capability.WRITE_FILE`` when its ``capability`` 
 the filesystem guard's to resolve (step 3). Since 1.3.10 a relative ``WRITE_FILE`` target is
 matched where its host opens it, under the call's base directory when the host set one
 (``_base_dir``), and refused when the host named none; with none set it is matched as
-written. Under a base directory the target as a host that trims it reads it must fall
-within a lease too, and a ``~`` target is refused: a tool may write it in its home or,
-as written, under that directory, and one lease covers one place.
+written. Under a base directory the target as a host that trims it reads it, and the path
+a ``file:`` URI names, must fall within a lease too; a ``~`` target and a relative
+``file:`` URI are refused: a tool may write either in two places (its home or its own
+directory, or under the base directory), and one lease covers one place.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from ._base_dir import NoBaseDirectory, current_base, trimmed, under_base
+from ._base_dir import NoBaseDirectory, current_base, file_uri_path, trimmed, under_base
 from .capabilities import _airlock_wrappers_beneath
 from .capability_caps import Capability
 
@@ -145,17 +147,24 @@ def _target(
 
 def _written(scope: LeaseScope, text: str) -> tuple[str, ...] | LeaseRefusal:
     """(1.3.10) A file a tool writes, where its host opens it: under the call's base
-    directory (``_base_dir``), as written and as a host that trims it reads it. A ``~``
-    path is refused: the tool may write it in its home or, as written, under the base
-    directory."""
+    directory (``_base_dir``), as written and as a host that trims it reads it, and, for a
+    ``file:`` URI, the path it names. A ``~`` path is refused: the tool may write it in its
+    home or, as written, under the base directory. So is a relative ``file:`` URI, which a
+    tool may resolve against either its own directory or the base."""
     forms = [form for form in dict.fromkeys((text, trimmed(text))) if form]
+    places: list[str] = []
     for form in forms:
         if ".." in _SEPARATORS.split(form):
             return _refuse(scope, "it has a '..' segment or a NUL character")
         if form.startswith("~"):
             return _refuse(scope, "it starts with ~, which a tool may write in more than one place")
+        uri = file_uri_path(form)
+        if uri is not None:
+            if not os.path.isabs(uri) or ".." in _SEPARATORS.split(uri):
+                return _refuse(scope, "it is a file: URI that names no single absolute path")
+            places.append(uri)
     try:
-        return tuple(under_base(form) for form in forms)
+        return tuple(dict.fromkeys([*(under_base(form) for form in forms), *places]))
     except NoBaseDirectory:
         return _refuse(scope, "it is a relative path and the call names no working directory")
 

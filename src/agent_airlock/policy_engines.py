@@ -62,6 +62,7 @@ from typing import Any, Protocol
 
 from ._arg_walk import iter_argument_values, path_text, url_text
 from ._base_dir import RELATIVE_PATH_HINT, NoBaseDirectory, current_base, trimmed, under_base
+from ._base_dir import file_uri_path as _file_uri_path
 from ._url_host import (
     UnreadableURL,
     host_spellings,
@@ -72,7 +73,6 @@ from ._url_host import (
     whatwg_ipv4,
     whatwg_trimmed,
 )
-from .core import _file_uri_path
 from .guards import GuardCall, GuardResult
 
 __all__ = [

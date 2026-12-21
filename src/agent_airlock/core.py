@@ -76,8 +76,6 @@ from os import PathLike
 from pathlib import Path, PurePath
 from types import MappingProxyType
 from typing import Any, Literal, ParamSpec, TypeVar, overload
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 from pydantic import BaseModel, ValidationError
 
@@ -100,6 +98,7 @@ from ._arg_walk import (
     without_injected,
 )
 from ._base_dir import BaseDirectory, current_base, trimmed
+from ._base_dir import file_uri_path as _file_uri_path
 from ._coro import is_coroutine_function
 from ._log import structlog
 from ._path_segment import segment_problem
@@ -983,20 +982,11 @@ def _looks_like_url(key: str, value: Any) -> bool:
 # clients accept `HTTP://` and a leading space, and `file://` or `gopher://` reach a host or
 # a file just as surely; deny-by-default reads them all.
 _URL_SCHEME_PREFIX = re.compile(r"\s*[A-Za-z][A-Za-z0-9+.\-]*://")
-_FILE_URI_PREFIX = re.compile(r"\s*file:", re.IGNORECASE)
 _DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/]")
 # Home-relative by shape: a bare `~`, `~/...` or `~user/...` (a separator after the name).
 # Not `~5` or `~ 10 minutes`: approximations in free text are not paths.
 _HOME_RELATIVE = re.compile(r"~(?:[A-Za-z0-9._-]*[\\/]|$)")
 _PATH_EXTENSIONS = (".txt", ".json", ".yaml", ".yml", ".env", ".py")
-
-
-def _file_uri_path(value: str) -> str | None:
-    """The path a ``file:`` URI names (``file:///etc/passwd`` -> ``/etc/passwd``), else None."""
-    if _FILE_URI_PREFIX.match(value) is None:
-        return None
-    parsed = urlparse(value.strip())
-    return url2pathname(parsed.path) or "/"
 
 
 def _is_absolute_or_escaping(value: str) -> bool:

@@ -14,16 +14,22 @@ directory leaves every relative path unreadable: a reader that needs one refuses
 With none set (``@Airlock`` in process, ``airlock check``) a relative path is read from this
 process's working directory, as before.
 
+The other forms a tool may open a path in are read here too: as a host that trims it
+(:func:`trimmed`) and as the path a ``file:`` URI names (:func:`file_uri_path`).
+
 Stdlib only, like the other underscore helpers.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from .exceptions import AirlockError
 
@@ -33,6 +39,7 @@ __all__ = [
     "BaseDirectory",
     "NoBaseDirectory",
     "current_base",
+    "file_uri_path",
     "reading_under",
     "trimmed",
     "under_base",
@@ -53,6 +60,17 @@ TRIM = "".join(char for char in map(chr, range(0x3001)) if char.isspace()) + "\u
 def trimmed(text: str) -> str:
     """``text`` as a host that trims a path reads it (:data:`TRIM`)."""
     return text.strip(TRIM)
+
+
+_FILE_URI_PREFIX = re.compile(r"\s*file:", re.IGNORECASE)
+
+
+def file_uri_path(value: str) -> str | None:
+    """The path a ``file:`` URI names (``file:///etc/passwd`` -> ``/etc/passwd``), else None."""
+    if _FILE_URI_PREFIX.match(value) is None:
+        return None
+    parsed = urlparse(value.strip())
+    return url2pathname(parsed.path) or "/"
 
 
 @dataclass(frozen=True)
