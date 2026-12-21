@@ -276,6 +276,11 @@ _EXPECTED_SHA256: ContextVar[str | None] = ContextVar(
     "airlock_policy_expected_sha256", default=None
 )
 
+#: What a reload expects when its check found no readable file: a digest no bytes have, so a
+#: file that appears before the read (a writer that removes and writes it again) is refused
+#: and loads only once a later check sees it settle.
+_NO_FILE = "no file"
+
 
 def _stamp(info: os.stat_result) -> tuple[int, int, int, int, int, int]:
     """What a change to a file changes: its inode, device, size, mode, mtime and ctime (the
@@ -851,6 +856,11 @@ def load_policy_file(
     file_path = Path(path)
     raw, digest = _read(file_path)
     expected = _EXPECTED_SHA256.get()
+    if expected == _NO_FILE:
+        raise _ChangedWhileRead(
+            f"{file_path}: appeared after a check found no readable file; it loads once a "
+            "later check sees it settled"
+        )
     if expected is not None and digest != expected:
         raise _ChangedWhileRead(
             f"{file_path}: changed after the check that found it settled, before it was read; "
@@ -1172,7 +1182,7 @@ class PolicyFile:
         # 1.3.10: the load reads the bytes ``stamp`` saw, or refuses them, so the stamp
         # recorded below is the stamp of what was loaded (a save that started after the
         # check was loaded part-written, and a rollback to the checked bytes never loaded).
-        token = _EXPECTED_SHA256.set(None if stamp is None else stamp[-1])
+        token = _EXPECTED_SHA256.set(_NO_FILE if stamp is None else stamp[-1])
         try:
             self._loaded = load_policy_file(
                 self.path, refs=self._refs, previous=self._loaded.policy

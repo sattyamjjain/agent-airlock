@@ -1149,6 +1149,44 @@ class TestARewriteInTheSameTick:
         assert _denies_deploy(files)
 
 
+class TestACheckThatFindsNoFile:
+    """A check that finds no readable file loads nothing unsettled: a file that appears
+    before the read (a writer that removes it and writes it again) is refused, and loads
+    once a later check sees it settle. Until round 3 such a check reloaded with no expected
+    bytes, loaded the file as it was found, cut short included, and recorded no stamp."""
+
+    @pytest.mark.parametrize("mode", ["keep", "deny"])
+    def test_a_file_written_again_after_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+    ) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error=mode)  # type: ignore[arg-type]
+        real = PolicyFile._file_stamp
+        writer: list[Any] = []
+
+        def stamped(self: PolicyFile) -> Any:
+            found = real(self)
+            if found is None and not writer:  # the writer creates it again, first lines first
+                writer.append(open(path, "w", encoding="utf-8"))  # noqa: SIM115
+                writer[0].write(TIGHT[: TIGHT.index("denied_tools")])
+                writer[0].flush()
+            return found
+
+        monkeypatch.setattr(PolicyFile, "_file_stamp", stamped)
+        path.unlink()
+        try:
+            caught = files().denied_tools  # type: ignore[union-attr]
+        except PolicyFileError:
+            caught = "refused"
+        assert caught == ("refused" if mode == "deny" else ["noop__"])  # never the cut, []
+        assert files._stamp is not None
+        writer[0].write(TIGHT[TIGHT.index("denied_tools") :])
+        writer[0].close()
+        served = [_served(files) for _ in range(2)]
+        assert served[-1] == "deploy"
+
+
 class TestAFailedReloadEndsTheWait:
     """A failed reload ends the wait for the change it tried: the next change waits to
     settle afresh. Until round 3 the wait's start was kept, so the next change was past
