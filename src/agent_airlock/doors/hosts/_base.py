@@ -765,6 +765,5 @@ def decide_hook(
             "door_hook_failed", host=adapter.name, error_type=type(exc).__name__, error=str(exc)
         )
         text = "AIRLOCK_BLOCK: Airlock could not check this call, so it is refused."
-        engine.audit_refusal(call.tool, _door_refusal(text, "door_hook_failed"),
-                             principal=principal)  # fmt: skip
+        _refused(engine, call, _door_refusal(text, "door_hook_failed"), principal)
         return adapter.deny(text)

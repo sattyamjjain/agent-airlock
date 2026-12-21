@@ -117,6 +117,94 @@ class TestARefusalInCheck:
         assert len(engine._runs) == 0
 
 
+def _litellm(engine: DecisionEngine, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The LiteLLM guardrail on ``engine``, with LiteLLM's refusal class stubbed when
+    LiteLLM is not installed (the guardrail's own logic is what is checked here)."""
+    import importlib.util
+    import sys
+    import types
+
+    from agent_airlock.integrations.litellm_guardrail import AirlockGuardrail
+
+    if importlib.util.find_spec("litellm") is None:
+
+        class GuardrailRaisedException(Exception):
+            def __init__(self, guardrail_name: Any = None, message: str = "", **_: Any) -> None:
+                super().__init__(message)
+
+        exceptions = types.ModuleType("litellm.exceptions")
+        exceptions.GuardrailRaisedException = GuardrailRaisedException  # type: ignore[attr-defined]
+        package = types.ModuleType("litellm")
+        package.exceptions = exceptions  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "litellm", package)
+        monkeypatch.setitem(sys.modules, "litellm.exceptions", exceptions)
+    guardrail = AirlockGuardrail.__new__(AirlockGuardrail)
+    guardrail.airlock_engine = engine
+    guardrail.guardrail_name = "airlock"
+    return guardrail
+
+
+def _through_litellm(guardrail: Any, tool: str, schema: Any, arguments: Any, key: str) -> str:
+    import asyncio
+
+    data = {
+        "mcp_tool_name": tool,
+        "mcp_arguments": arguments,
+        "mcp_input_schema": schema,
+        "user_api_key_hash": key,
+    }
+    try:
+        asyncio.run(guardrail.async_pre_call_hook(None, None, data, "call_mcp_tool"))
+    except Exception as exc:  # noqa: BLE001 - LiteLLM's refusal
+        return str(exc)
+    return "allow"
+
+
+class TestARefusalOfTheGatewaysOwn:
+    GUARDED = SecurityPolicy(
+        allowed_tools=["transfer", "read"], run_guard=RunGuard(irreversible_tools=["transfer"])
+    )
+
+    @pytest.mark.parametrize(
+        ("schema", "arguments"),
+        [(READ, ["x"]), ({"type": "object", "properties": {}}, {"x": "v"})],
+        ids=["litellm_check_failed", "litellm_all_arguments_stripped"],
+    )
+    def test_litellms_halts_the_keys_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schema: Any, arguments: Any
+    ) -> None:
+        engine = DecisionEngine(self.GUARDED, agent_id="litellm", state_dir=tmp_path / "s")
+        guardrail = _litellm(engine, monkeypatch)
+        assert "AIRLOCK_BLOCK" in _through_litellm(
+            guardrail, "transfer", schema, arguments, "k" * 40
+        )
+        assert "halted" in _through_litellm(guardrail, "read", READ, {"x": "v"}, "k" * 40)
+        assert engine._runs.run("litellm", f"litellm-key:{'k' * 32}").halted
+        assert _through_litellm(guardrail, "read", READ, {"x": "v"}, "j" * 40) == "allow"
+
+    def test_the_hook_doors_failed_check_halts_the_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from agent_airlock.doors.hosts import _base
+
+        engine = _engine(tmp_path, SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard()))
+        payload = {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "/w/a.txt"},
+            "session_id": "S",
+            "cwd": "/w",
+        }
+
+        def broken(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(_base, "hook_verdict", broken)
+            assert decide_hook(engine, HOSTS["claude-code"], payload).exit_code == 2
+        assert engine._runs.run("svc", "S").halted
+
+
 class TestARefusalBeforeCheck:
     def test_a_hooks_pin_mismatch_halts_the_session(self, tmp_path: Path) -> None:
         engine = _engine(tmp_path)

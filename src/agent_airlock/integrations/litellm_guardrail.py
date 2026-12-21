@@ -79,6 +79,14 @@ def _refuse(guardrail_name: str | None, text: str, *, judged: bool = True) -> Ex
     return error
 
 
+def _key_session(data: Mapping[str, Any]) -> str | None:
+    """The run a call belongs to: one per virtual key (its hash), else none."""
+    key_hash = data.get("user_api_key_hash")
+    if isinstance(key_hash, str) and key_hash:
+        return f"litellm-key:{key_hash[:32]}"
+    return None
+
+
 def _hooks(event_hook: Any) -> set[str]:
     hooks = event_hook if isinstance(event_hook, list | tuple | set) else [event_hook]
     return {str(getattr(hook, "value", hook)) for hook in hooks if hook is not None}
@@ -172,7 +180,7 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 "litellm_guardrail_failed", tool=name, error_type=type(exc).__name__, error=str(exc)
             )
             text = f"AIRLOCK_BLOCK: Airlock could not check this call ({exc})"
-            self._audit(name, text, "litellm_check_failed")
+            self._audit(name, text, "litellm_check_failed", data)
             raise _refuse(self.guardrail_name, text, judged=False) from exc
         if verdict.decision != "allow":
             from ..self_heal import refusal_text
@@ -191,25 +199,29 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
                 f"AIRLOCK_BLOCK: every argument of '{name}' would be stripped, so the call is "
                 "refused"
             )
-            self._audit(name, text, "litellm_all_arguments_stripped")
+            self._audit(name, text, "litellm_all_arguments_stripped", data)
             raise _refuse(self.guardrail_name, text)
         return {**data, "modified_arguments": dict(updated)}
 
-    def _audit(self, tool: Any, text: str, rule_id: str) -> None:
+    def _audit(self, tool: Any, text: str, rule_id: str, data: Mapping[str, Any]) -> None:
+        """Audit a refusal the guardrail made itself, and halt the key's run when the
+        policy's ``RunGuard`` says so, as the engine does for its own."""
         from ..doors.schema import Verdict
 
-        self.airlock_engine.audit_refusal(
-            tool if isinstance(tool, str) and tool else "<tool>",
-            Verdict(
-                request_id="litellm",
-                decision="deny",
-                reason=text,
-                block_reason="policy_indeterminate",
-                rule_id=rule_id,
-                policy_layer="contract",
-                retryable=False,
-                input_digest="-",
-            ),
+        name = tool if isinstance(tool, str) and tool else "<tool>"
+        refused = Verdict(
+            request_id="litellm",
+            decision="deny",
+            reason=text,
+            block_reason="policy_indeterminate",
+            rule_id=rule_id,
+            policy_layer="contract",
+            retryable=False,
+            input_digest="-",
+        )
+        self.airlock_engine.audit_refusal(name, refused)
+        self.airlock_engine.halt_on_refusal(
+            name, refused.block_reason, session_id=_key_session(data)
         )
 
     def _verdict(self, data: Mapping[str, Any]) -> Any:
@@ -223,15 +235,15 @@ class AirlockGuardrail(_Base):  # type: ignore[misc]
             raise ValueError("the arguments are not an object")
         if not isinstance(schema, Mapping):
             raise ValueError("LiteLLM passed no input schema for the tool")
-        key_hash = data.get("user_api_key_hash")
         metadata = {
             "litellm_user_id": data.get("user_api_key_user_id"),
             "litellm_team_id": data.get("user_api_key_team_id"),
             "mcp_server": data.get("mcp_server_name"),
         }
         context: dict[str, Any] = {"metadata": {k: v for k, v in metadata.items() if v}}
-        if isinstance(key_hash, str) and key_hash:
-            context["session_id"] = f"litellm-key:{key_hash[:32]}"
+        session = _key_session(data)
+        if session is not None:
+            context["session_id"] = session
         return self.airlock_engine.check(
             {
                 "schema": "airlock.check/v1",
