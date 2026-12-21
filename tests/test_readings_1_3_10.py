@@ -1445,30 +1445,38 @@ BROKEN = 'schema_version = 1\nallowed_tools = ["*"\n'
 
 
 class _Rewriter:
-    """A thread that rewrites a policy file in place every few milliseconds, as a sync loop
+    """A thread that rewrites a policy file in place before every check, as a sync loop
     (``cp`` without ``-p``) or a template renderer does: each write gets a fresh mtime.
-    ``texts`` is cycled, so one text rewrites the same bytes and several change them."""
+    ``texts`` is cycled, so one text rewrites the same bytes and several change them. Each
+    rewrite is whole before the check runs (:meth:`rewrite` waits for it), so the test
+    reads settling, not a read that meets a write."""
 
     def __init__(self, path: Path, *texts: str) -> None:
         self.path, self.texts = path, texts
-        self.stop = threading.Event()
+        self.asked, self.done, self.stop = threading.Event(), threading.Event(), False
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def _run(self) -> None:
         n = 0
-        while not self.stop.is_set():
+        while self.asked.wait() and not self.stop:
+            self.asked.clear()
             with open(self.path, "w", encoding="utf-8") as handle:
                 handle.write(self.texts[n % len(self.texts)])
             n += 1
-            self.stop.wait(0.005)
+            self.done.set()
+
+    def rewrite(self) -> None:
+        self.done.clear()
+        self.asked.set()
+        assert self.done.wait(5)
 
     def __enter__(self) -> _Rewriter:
         self.thread.start()
-        time.sleep(0.05)
         return self
 
     def __exit__(self, *_: object) -> None:
-        self.stop.set()
+        self.stop = True
+        self.asked.set()
         self.thread.join()
 
 
@@ -1480,11 +1488,14 @@ def _served(files: PolicyFile) -> str:
         return "refused"
 
 
-def _calls(files: PolicyFile, count: int, step: Callable[[], None] = lambda: None) -> list[str]:
-    """What ``count`` calls 20 ms apart get, ``step`` run after each."""
+def _calls(
+    files: PolicyFile, rewriter: _Rewriter, count: int, step: Callable[[], None] = lambda: None
+) -> list[str]:
+    """What ``count`` calls get, the file rewritten before each and ``step`` run after."""
     seen = []
     for _ in range(count):
-        time.sleep(0.02)
+        rewriter.rewrite()
+        time.sleep(0.002)  # a later mtime than the check before saw
         seen.append(_served(files))
         step()
     return seen
@@ -1501,16 +1512,16 @@ class TestAFileRewrittenBeforeEveryCheck:
         path = tmp_path / "policy.toml"
         _write(path, OPEN)
         files = PolicyFile(path, check_interval=0, on_reload_error=mode)  # type: ignore[arg-type]
-        with _Rewriter(path, TIGHT):
-            seen = _calls(files, 40)
+        with _Rewriter(path, TIGHT) as rewriter:
+            seen = _calls(files, rewriter, 20)
         assert "deploy" in seen and seen[-1] == "deploy"
 
     def test_the_same_broken_bytes_are_refused_under_deny(self, tmp_path: Path) -> None:
         path = tmp_path / "policy.toml"
         _write(path, OPEN)
         files = PolicyFile(path, check_interval=0, on_reload_error="deny")
-        with _Rewriter(path, BROKEN):
-            seen = _calls(files, 40)
+        with _Rewriter(path, BROKEN) as rewriter:
+            seen = _calls(files, rewriter, 20)
         assert seen[-1] == "refused"
 
     @pytest.mark.parametrize("mode", ["keep", "deny"])
@@ -1530,8 +1541,8 @@ class TestAFileRewrittenBeforeEveryCheck:
         def tick() -> None:
             now[0] += 1.0
 
-        with _Rewriter(path, *(TIGHT + f"# {n}\n" for n in range(7))):
-            seen = _calls(files, 30, tick)
+        with _Rewriter(path, *(TIGHT + f"# {n}\n" for n in range(7))) as rewriter:
+            seen = _calls(files, rewriter, 30, tick)
         assert "deploy" in seen
         assert seen.index("deploy") <= policy_file._PENDING_LIMIT_SECONDS + 3
 
@@ -1544,8 +1555,8 @@ class TestAFileRewrittenBeforeEveryCheck:
         def tick() -> None:
             now[0] += 1.0
 
-        with _Rewriter(path, *(BROKEN + f"# {n}\n" for n in range(7))):
-            seen = _calls(files, 30, tick)
+        with _Rewriter(path, *(BROKEN + f"# {n}\n" for n in range(7))) as rewriter:
+            seen = _calls(files, rewriter, 30, tick)
         assert seen[-1] == "refused"
 
     def test_a_wait_is_logged_once_per_change(
