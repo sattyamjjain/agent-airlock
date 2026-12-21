@@ -6,6 +6,11 @@ gateway's own extension point so that every `tools/call` is decided before the g
 forwards it. Each section below follows that gateway's source, pinned to a commit, and
 says what the gateway cannot do: there, Airlock refuses rather than allows.
 
+None of these gateways sends the agent's working directory. A relative path that a path
+check needs (a filesystem policy, a policy engine's `paths`) is therefore refused, except
+under Docker MCP Gateway when `--cwd` names the directory the server reads it in: the
+plug-in's own directory says nothing about where a tool opens a path.
+
 ## Docker MCP Gateway
 
 The gateway runs a `before` interceptor on every `tools/call` (every other MCP method

@@ -16,6 +16,15 @@ which a hook run once per call cannot do. Command-line reference: [`airlock serv
 
 A client must treat any status but 200 as deny. `airlock-hook` does.
 
+A relative path in a request is read in the directory the client's tool opens it in:
+the hook payload's own `cwd`, else the `X-Airlock-Cwd` header. The header is sent once,
+as UTF-8 bytes naming an absolute path with no surrounding whitespace, control character
+(C0, DEL or C1) or `..` segment; any other is 400, so the client sees why. This holds on
+every route since 1.3.10. With neither, a relative path that a path check needs (a
+filesystem policy, a policy engine's `paths`) is refused as `relative_path`: the service
+runs in a directory of its own, which says nothing about the client's. `airlock-hook
+--cwd` sends the header, as UTF-8.
+
 ## What it defends against
 
 The service decides whether code may run, so the requests it must not trust are other

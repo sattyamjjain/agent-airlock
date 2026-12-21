@@ -297,6 +297,20 @@ of 8.3 short-name spellings is refused as `SHORT_NAME_LIMIT`. On Windows, where 
 resolves through `os.path.realpath`, the patterns read the written and the resolved path
 only.
 
+Since 1.3.10 step 3 reads a path in each form a tool may open it: as sent, as a host that
+trims it reads it (surrounding whitespace or a byte-order mark gone), as a WHATWG URL parser
+prepares it (tabs and newlines removed, leading control characters stripped), and, for a
+`file:` URI, each path the URI names to Python and to a WHATWG client such as Node
+(`file:etc/passwd` is `/etc/passwd` to Node). A value one of those forms makes a path is
+read as one. Each must pass, a relative one read where the tool opens it (under a door's
+base directory, else the working directory), and a refusal names the path as sent. A
+`file:` URI that names no single absolute path (a relative or empty one, one with a host
+other than `localhost`, one the two readers read differently) is refused, and so is a value step 3 cannot read at
+all: the call gets a refusal, never an error. Outside an argument with the `path` role or
+a path-named key, text with whitespace right after `file:` (`File: report.pdf attached`)
+is prose, not a URI: a WHATWG client would open it only under a directory named by that
+whitespace, never the path written after it.
+
 That check is not atomic. `validate_path` checks a path as it resolves when the check runs
 and holds nothing open, so a component swapped between the check and the tool's own
 `open()` (a directory replaced by a symlink to somewhere outside the root,

@@ -105,25 +105,28 @@ $ airlock hook pins approve --host codex mcp__db__query --schema query.schema.js
 $ airlock hook pins revoke --host claude-code mcp__github__create_issue
 ```
 
-When the policy checks filesystem paths (`[airlock.filesystem]`), each path among a call's
-arguments is checked where the host will resolve it: against the hook's `cwd` (Cursor's
-first workspace root when it sends none). Since 1.3.9 that covers every place the path
-check reads one: an argument with the `path` role, and at any depth (nested objects and
-lists, mapping keys, an argument's own name) a value shaped like a path under any role but
-`free_text` and `command`. With no absolute `cwd` such a call is refused. A `~` path is read
-as a home path and under `cwd`, a string led or ended by whitespace or U+FEFF also
-trimmed, and a `file:` URI as the path it names and, as a tool that opens it as a path would, as
-written under `cwd` (a `url` role keeps only the first reading); a relative `file:` URI is
-refused, and so is one no URL parser reads (`file://[x`). The engine's checks run first,
-on the arguments 1.3.8 gave them (a top-level relative path made absolute against `cwd`),
-and these readings refuse only a call the engine admits, so a refusal the engine makes keeps
-its reason and its records (alerts, quarantine, run budget, sequence history, decision log).
-The host gets back the arguments as it sent them. A Codex `apply_patch` is checked by the
-files its headers name (`*** Add File:`, `Update File:`, `Delete File:`, `Move to:`, read
-after trimming the line), and so is a patch Codex's shell hands to `apply_patch` (argv or
-heredoc); a patch with a `***` line that is no known marker, or that names no file, is
-refused, and so is a call whose own argument of the same name differs from the files the
-patch names.
+Every argument reaches the checks as the host sent it. Whatever reads a path (the
+filesystem policy, `[airlock.filesystem]`, or a policy engine's `paths`) reads a relative
+one where the host will resolve it: under the hook's `cwd` (Cursor's first workspace root
+when it sends none). That covers an argument with the `path` role and, at any depth (nested
+objects and lists, mapping keys, an argument's own name), a value shaped like a path under
+any role but `free_text` and `command`. With no usable `cwd` (an absolute path with no
+control character and no `..` segment) such a call is refused. A `~` path is read as a home
+path and under `cwd`, a string led or ended by whitespace or U+FEFF also trimmed, and a
+`file:` URI as the path it names and, as a tool that opens it as a path would, as written
+under `cwd` (a `url` role keeps only the first reading); a relative `file:` URI is refused,
+and so is one no URL parser reads (`file://[x`). These readings of the door's own refuse
+only a call the engine admits, so a refusal the engine makes keeps its reason and its
+records (alerts, quarantine, run budget, sequence history, decision log). The host gets
+back the path as it sent it, except under `bind_resolved_paths`: there a top-level path
+that resolves to something other than what was sent (written with `./`, `//`, `..`, `.`, a
+trailing `/` or `~`, or reached through a link) comes back as the absolute path it
+resolved to, so Claude Code asks with the changed call and every other host refuses it.
+A Codex `apply_patch` is checked by the files its headers name (`*** Add File:`,
+`Update File:`, `Delete File:`, `Move to:`, read after trimming the line), and so is a
+patch Codex's shell hands to `apply_patch` (argv or heredoc); a patch with a `***` line
+that is no known marker, or that names no file, is refused, and so is a call that carries
+an argument of its own named `files`, the name the door gives the files a patch names.
 
 Copilot's camelCase payloads name tools in lower case (`bash`, `edit`); those are not in
 the snapshot, so they are pinned and read by shape, and a policy written for `Bash` does not

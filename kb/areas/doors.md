@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-12
+last_verified: 2026-12-21
 ---
 # Doors
 
@@ -127,20 +127,42 @@ like every other ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
   also skips Cursor's own prompt, and an answer with no decision probably blocks, so the
   docs say so plainly ([why](../decisions/2026-12-06-cursor-hook-answers-allow.md)). No live
   Cursor session has checked it; that is a documented known limit.
-- **Relative paths.** A relative path with no working directory in the payload is refused.
-  Relative paths in arguments are anchored to the hook's cwd only when the policy checks
-  filesystem paths ([why](../decisions/2026-12-06-relative-paths-anchored-only-under-a-path-policy.md)).
-- **The engine decides first.** Since 1.3.9 the engine runs on the arguments 1.3.8 gave it
-  (a top-level relative path made absolute against `cwd`), and the door's own readings
+- **Relative paths.** Every argument reaches the engine as the host sent it. The directory
+  the host opens paths in is the call's base directory (`_base_dir`), set by the door
+  around `DecisionEngine.check`, and each reader of a path (step 3, `bind_resolved_paths`,
+  a policy engine's `paths`, a `WRITE_FILE` lease, the door's own readings) reads a
+  relative path under it, each in the forms the one reader in `_base_dir` gives
+  (`path_texts`, `file_uri_paths`). A door that runs apart from the agent reads under what the host
+  names, else refuses: the hook routes (the payload's cwd, then `--cwd` or
+  `X-Airlock-Cwd`), `/v1/check` and the AuthZEN and ACS routes (`X-Airlock-Cwd`), and the
+  ContextForge, agentgateway and LiteLLM plug-ins (none: their gateways send no directory).
+  A cwd that is relative or holds a control character (any of category Cc: C0, DEL, C1)
+  or a `..` segment names none; serve answers 400 for such an `X-Airlock-Cwd`, for one with
+  surrounding whitespace, for one sent more than once, and for one whose bytes are not
+  UTF-8, so the client sees why. Serve reads the header's bytes as UTF-8 (`http.server`
+  decodes them as Latin-1, which names another directory), and `airlock-hook --cwd` sends
+  UTF-8. Under a
+  filesystem policy a top-level relative path with none is refused before the engine. Four
+  read the process's working directory instead, because it is where the tool opens the
+  path: `airlock check` (one run, started by its caller where it chooses),
+  `airlock run` (the MCP server it starts inherits its directory), `airlock
+  permission-prompt` (started by `claude -p` in the session's directory) and the in-process
+  adapters (the tool runs in that process). A path that resolves where the host opens it as
+  sent is not rebound, so the host gets its arguments back; under `bind_resolved_paths` one
+  that resolves elsewhere (a link, `./`, `//`, `..`, `~`) comes back rewritten
+  ([why](../decisions/2026-12-21-door-arguments-as-sent-under-a-base-directory.md)).
+- **The engine decides first.** The door's own readings
   (`hosts/_base._door_reading_refusal`) refuse only a call the engine admitted, so an engine
   refusal keeps its reason and reaches alerts, quarantine, the run budget, sequence history
   and the decision log. Those readings take every path among the arguments where the host
   opens it: nested, as a key or an argument's name, under every role the path check reads,
   `~` also under `cwd`, a string also trimmed of whitespace and U+FEFF, and a `file:` URI
-  also as written; what they cannot read is refused (`door_path_unreadable`). A derived
-  argument (a Codex patch's `files`) that differs from the call's own is refused. Do not move
-  a door refusal ahead of the engine: a call the engine also refuses would skip its records.
-  Only a top-level relative path with no working directory is refused first, as in 1.3.8
+  also as written; what they cannot read is refused (`door_path_unreadable`). A path string
+  step 3 reads as written under the same `cwd` is left to step 3. A call that carries an
+  argument of the name the door derives (a Codex patch's `files`) is refused
+  (`door_derived_argument`). Do not move a door refusal ahead of the engine: a call the
+  engine also refuses would skip its records. Only a top-level relative path with no
+  usable working directory is refused first, as in 1.3.8
   ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
 - **Built-in tool schemas** come from a dated snapshot,
   `data/host_tool_schemas_2026_12_06.json`, with a role on each argument. Amp, OpenCode and

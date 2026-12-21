@@ -1,6 +1,6 @@
 ---
 owners: [Sattyam Jain]
-last_verified: 2026-12-12
+last_verified: 2026-12-21
 ---
 # Argument value gates
 
@@ -399,6 +399,36 @@ out: they reach internal addresses as routine work.
   one compiled expression; keep a new pattern form expressible there or the fast path and the
   per-pattern match disagree. Windows reads the written and the resolved path only
   ([why](../decisions/2026-12-20-door-readings-139-advisory-scope.md)).
+- Since 1.3.10 a relative path is read where its host opens it: under the call's base
+  directory when a door set one (`_base_dir`: step 3 and `bind_resolved_paths` through
+  `core._path_base` and `validate_path(base=)`, `policy_engines.checked_facts` and a
+  `WRITE_FILE` lease through `under_base`), refused as `relative_path` when the door's host
+  named no usable directory (`usable_directory`), and from the process's working directory
+  when none is set (`@Airlock` in process). A new reader of a path argument reads it the
+  same way, never by rewriting the argument. A reader checks every form a tool may open,
+  not one, and every reader takes them from the one reader in `_base_dir`: `path_texts`
+  (as sent, trimmed, as a WHATWG URL parser prepares it) and `file_uri_paths` (each
+  `file:` URI among them as Python's `urllib` and a WHATWG client read it). Never add a
+  reader of its own: four of them read `file:` URIs four ways until 1.3.10, and a Node
+  tool opened files none of them read. A `file:` URI that names no single absolute path
+  (relative or empty, a host, two readings that differ) is refused by every reader, in
+  process too. Outside an argument with the path role or a path-named key, text with
+  whitespace right after `file:` is prose (`file_uri_prose`) to step 3 and `paths`, so
+  `File: report.pdf attached` keeps 1.3.9's verdict; the hook door's own reading still
+  refuses it there, as 1.3.9's did. Step 3 selects a value by those texts too, reads it in each, and names the
+  path as sent when one fails; a value whose path it cannot read is a refusal
+  (`uninspectable_argument`), never an exception. A policy engine's `paths` holds those
+  forms resolved, a `~` path expanded and (under a base) as a directory named `~`, for each
+  value under a path role or path-named key and, under any key, each value step 3 reads as
+  a path by what it is (a `file:` URI, an `os.PathLike`, an absolute, home-relative or
+  traversing shape); a relative value shaped only by a separator or extension is a fact
+  only under a path role or path-named key; a rule
+  that judges where a path lands reads `paths`, while `arguments` holds what the host
+  sent. A `WRITE_FILE` lease must cover every form and refuses a `~` target under a base.
+  A guard that compares a path argument with roots reads a relative one under the base
+  too (the GitPilot preset, `StdioCommandInjectionGuard`'s `cwd_allowlist`), and refuses
+  it with none, as it did before doors handed it over unchanged
+  ([why](../decisions/2026-12-21-door-arguments-as-sent-under-a-base-directory.md)).
 - Each agent-config name was checked against its vendor's own docs; `~/.claude.json` and
   `~/.config/git/config` were added that way. The 1.3.5 names are the ones `hook-lint` and
   the `docs/doors/` pages give, plus the vendors' own docs for Amp, Kiro, Droid, Copilot

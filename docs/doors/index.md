@@ -16,6 +16,10 @@ limits, escalations) and answers allow, ask or deny.
 All of them share one engine (`agent_airlock.doors.DecisionEngine`) and one wire format
 ([decision API](decision-api.md)), and load the policy from a
 [policy file](../guide/policy-file.md).
+Since 1.3.10 the hooks, `airlock serve` and the gateway plug-ins set the directory a call's
+relative paths are read under (the hook's working directory, serve's `X-Airlock-Cwd`
+header, else none, which refuses them) around `DecisionEngine.check`, so a subclass that
+overrides `check` and calls the base class's `check` reads under it unchanged.
 
 ## Quick start: Claude Code
 

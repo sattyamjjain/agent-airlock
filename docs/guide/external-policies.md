@@ -8,11 +8,11 @@ differently from the tool):
 | Fact | What it holds |
 | --- | --- |
 | `tool`, `agent_id`, `session_id` | the call and its caller |
-| `paths` | every path value (in an argument with `x-airlock-role: path`, or named like one; nested values, lists and `os.PathLike` objects included), with `~`, `..` and symlinks resolved: `/srv/data/../../etc/passwd` arrives as `/etc/passwd`. A relative path resolves against the working directory of the process checking the call (a door that knows the agent's directory anchors it first) |
+| `paths` | every path value (in an argument with `x-airlock-role: path`, or named like one; nested values, lists and `os.PathLike` objects included; since 1.3.10 also, under any key, each value step 3 reads as a path by what it is: a `file:` URI, an `os.PathLike`, or an absolute, home-relative or traversing path; text there with whitespace right after `file:` is prose, not a URI), with `~`, `..` and symlinks resolved: `/srv/data/../../etc/passwd` arrives as `/etc/passwd`. Each form a tool may open is there (1.3.10): the value as sent, trimmed of whitespace and as a WHATWG URL parser prepares it, a `~` path expanded and, in a door's call, also as a directory named `~` under the host's working directory, and each path a `file:` URI names to Python and to a WHATWG client such as Node (a `file:` URI that names no single absolute path, a relative one among them, is refused). A relative path resolves where the host opens it: under a hook's `cwd` or `airlock serve`'s `X-Airlock-Cwd` header (since 1.3.10; a door call with neither is refused as `relative_path`, under a shadow-mode policy too), else, in process, against the working directory of the process checking the call |
 | `hosts` | the lower-cased host of every http(s) URL anywhere in the arguments (URL objects too), read as every common parser reads it |
 | `schemes` | the scheme of every URL-shaped value (`file`, `gopher`, `https`), so a policy can refuse what is not web |
 | `roles` | argument name to its declared role |
-| `arguments` | the arguments, JSON-safe |
+| `arguments` | the arguments as the host sent them, JSON-safe: a relative path is not resolved here, so a rule that judges where a path lands reads `paths` |
 
 Each runs as a call guard (step 2.78). A policy that raises, cannot be reached, or returns
 anything but an allow refuses the call (`policy_unevaluable`, `policy_denied`). So does a
