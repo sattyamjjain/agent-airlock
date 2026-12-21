@@ -1210,6 +1210,141 @@ class TestAChangeLoadsOnceItSettles:
             files()
 
 
+BROKEN = 'schema_version = 1\nallowed_tools = ["*"\n'
+
+
+class _Rewriter:
+    """A thread that rewrites a policy file in place every few milliseconds, as a sync loop
+    (``cp`` without ``-p``) or a template renderer does: each write gets a fresh mtime.
+    ``texts`` is cycled, so one text rewrites the same bytes and several change them."""
+
+    def __init__(self, path: Path, *texts: str) -> None:
+        self.path, self.texts = path, texts
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        n = 0
+        while not self.stop.is_set():
+            with open(self.path, "w", encoding="utf-8") as handle:
+                handle.write(self.texts[n % len(self.texts)])
+            n += 1
+            self.stop.wait(0.005)
+
+    def __enter__(self) -> _Rewriter:
+        self.thread.start()
+        time.sleep(0.05)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.stop.set()
+        self.thread.join()
+
+
+def _served(files: PolicyFile) -> str:
+    """What one call gets: ``deploy`` when the policy denies it, ``open``, or ``refused``."""
+    try:
+        return "deploy" if _denies_deploy(files) else "open"
+    except PolicyFileError:
+        return "refused"
+
+
+def _calls(files: PolicyFile, count: int, step: Callable[[], None] = lambda: None) -> list[str]:
+    """What ``count`` calls 20 ms apart get, ``step`` run after each."""
+    seen = []
+    for _ in range(count):
+        time.sleep(0.02)
+        seen.append(_served(files))
+        step()
+    return seen
+
+
+class TestAFileRewrittenBeforeEveryCheck:
+    """A file whose mtime moves before every check settles once its bytes stay the same at
+    two checks; one whose bytes never do loads after ``_PENDING_LIMIT_SECONDS``. Until the
+    round-2 review it settled only on a stamp seen twice whole, mtime included, so it never
+    loaded and nothing was logged."""
+
+    @pytest.mark.parametrize("mode", ["keep", "deny"])
+    def test_the_same_bytes_load(self, tmp_path: Path, mode: str) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error=mode)  # type: ignore[arg-type]
+        with _Rewriter(path, TIGHT):
+            seen = _calls(files, 40)
+        assert "deploy" in seen and seen[-1] == "deploy"
+
+    def test_the_same_broken_bytes_are_refused_under_deny(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny")
+        with _Rewriter(path, BROKEN):
+            seen = _calls(files, 40)
+        assert seen[-1] == "refused"
+
+    @pytest.mark.parametrize("mode", ["keep", "deny"])
+    def test_changing_bytes_load_once_pending_long_enough(self, tmp_path: Path, mode: str) -> None:
+        import agent_airlock.policy_file as policy_file
+
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        now = [0.0]
+        files = PolicyFile(
+            path,
+            check_interval=0,
+            on_reload_error=mode,  # type: ignore[arg-type]
+            clock=lambda: now[0],
+        )
+
+        def tick() -> None:
+            now[0] += 1.0
+
+        with _Rewriter(path, *(TIGHT + f"# {n}\n" for n in range(7))):
+            seen = _calls(files, 30, tick)
+        assert "deploy" in seen
+        assert seen.index("deploy") <= policy_file._PENDING_LIMIT_SECONDS + 3
+
+    def test_changing_broken_bytes_are_refused_under_deny(self, tmp_path: Path) -> None:
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        now = [0.0]
+        files = PolicyFile(path, check_interval=0, on_reload_error="deny", clock=lambda: now[0])
+
+        def tick() -> None:
+            now[0] += 1.0
+
+        with _Rewriter(path, *(BROKEN + f"# {n}\n" for n in range(7))):
+            seen = _calls(files, 30, tick)
+        assert seen[-1] == "refused"
+
+    def test_a_wait_is_logged_once_per_change(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import agent_airlock.policy_file as policy_file
+
+        events: list[str] = []
+
+        class _Recorder:
+            def _record(self, event: str, **_: Any) -> None:
+                events.append(event)
+
+            debug = info = warning = error = _record
+
+        monkeypatch.setattr(policy_file, "logger", _Recorder())
+        path = tmp_path / "policy.toml"
+        _write(path, OPEN)
+        files = PolicyFile(path, check_interval=0)
+        for text in (TIGHT, TIGHT.replace("deploy", "deplo2"), TIGHT.replace("deploy", "deplo3")):
+            _write(path, text, settled=False)
+            files()
+        assert events.count("policy_file_change_pending") == 1
+        files()  # the same bytes as the check before: loaded
+        assert events.count("policy_file_reloaded") == 1
+        _write(path, TIGHT, settled=False)
+        files()
+        assert events.count("policy_file_change_pending") == 2
+
+
 class _Edited:
     """The clock of a policy file another writer replaces just before its ``at``-th read:
     each read of the file (a call it resolves) asks the clock once, first."""
