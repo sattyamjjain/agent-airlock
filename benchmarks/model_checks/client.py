@@ -152,13 +152,13 @@ class ChatClient:
             EndpointError: HTTP error, unreadable body or an error object.
         """
         data = json.dumps(body).encode("utf-8")
-        request = urllib.request.Request(self._url, data=data, method="POST")  # noqa: S310
+        request = urllib.request.Request(self._url, data=data, method="POST")  # noqa: S310 - the base URL passed check_base_url
         request.add_header("Content-Type", "application/json")
         request.add_header("Authorization", f"Bearer {self._key}")
         for name, value in {**self._headers, **(headers or {})}.items():
             request.add_header(name, value)
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as resp:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=self._timeout) as resp:  # noqa: S310 - the base URL passed check_base_url
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read()[:500].decode("utf-8", "replace").replace(self._key, "[key]")
