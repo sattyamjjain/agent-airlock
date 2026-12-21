@@ -197,6 +197,13 @@ class SSRFEgressDecision:
             check never saw. Empty on a denial, and on an allow that checked no
             address (``deny_on_resolution_failure=False`` admitting a host that did not
             resolve, or an allowlisted name that did not resolve).
+        pins: On an allow from :meth:`check` (1.4.0), ``(host, checked_ips)`` for every
+            URL it admitted, in the order read; a host it admitted without checking an
+            address (``deny_on_resolution_failure=False``, an allowlisted name that did
+            not resolve, a value read only by its shape that did not resolve) has no
+            addresses. ``@Airlock`` pins the tool's lookups of those hosts to them while
+            it runs, when the guard is bound to the policy (``SecurityPolicy.guards``), so
+            a host with none fails its lookup. Empty elsewhere.
     """
 
     allowed: bool
@@ -207,6 +214,7 @@ class SSRFEgressDecision:
     explain: list[str] = field(default_factory=list)
     fix_hints: list[str] = field(default_factory=list)
     checked_ips: tuple[str, ...] = ()
+    pins: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 class SSRFEgressBlocked(AirlockError):
@@ -670,8 +678,10 @@ class SSRFEgressGuard:
             and since 1.3.8 as :class:`_CandidateWalk` reads it: a web scheme with no
             ``//``, a bare target with a host's shape under a URL-named key, a
             scheme-relative ``//host``. A value read only by its shape is not refused
-            for a name that does not resolve. The allow carries no ``checked_ips``: to
-            pin the addresses for a fetch, call :meth:`check_url` on the URL you fetch.
+            for a name that does not resolve. The allow carries no ``checked_ips``; since
+            1.4.0 it lists each checked host's addresses in ``pins``, which ``@Airlock``
+            holds the tool's lookups to while it runs. Outside ``@Airlock``, call
+            :meth:`check_url` on the URL you fetch and pin that.
 
         Honest scope (1.3.8): a non-dict mapping that gives the same false answer from
         every view, a ``SimpleNamespace`` or plain object, an ``Enum`` whose value is not a
@@ -695,6 +705,7 @@ class SSRFEgressGuard:
             # should from any code (the refusal fails closed all the same).
             return self._deny_uninspectable(walk.argument, f"{type(exc).__name__} while reading")
         first: SSRFEgressDecision | None = None
+        pins: list[tuple[str, tuple[str, ...]]] = []
         for candidate, by_shape in candidates:
             if first is not None:
                 # (1.3.8) after a refusal, the rest are read for an unreadable value alone (no
@@ -706,8 +717,15 @@ class SSRFEgressGuard:
                 continue
             decision = self.check_url(candidate)
             if decision.allowed:
+                if decision.host:
+                    # (1.4.0) an allow that checked no address (deny_on_resolution_failure
+                    # off, an allowlisted name that did not resolve) pins the host to
+                    # nothing: the tool's own lookup could answer anything
+                    pins.append((decision.host, decision.checked_ips))
                 continue
             if by_shape and decision.verdict is SSRFEgressVerdict.DENY_UNRESOLVABLE:
+                if decision.host:
+                    pins.append((decision.host, ()))  # (1.4.0) admitted unchecked: no lookup
                 # (1.3.8) a value read only by its shape (a bare target under a URL-named
                 # key, a scheme-relative `//host`) whose name no resolver knows is a
                 # relative link (`index.html`), not a host a client connects to
@@ -715,7 +733,9 @@ class SSRFEgressGuard:
             if decision.verdict in _UNREAD_VERDICTS:
                 return decision
             first = decision
-        return first or SSRFEgressDecision(allowed=True, verdict=SSRFEgressVerdict.ALLOW)
+        return first or SSRFEgressDecision(
+            allowed=True, verdict=SSRFEgressVerdict.ALLOW, pins=tuple(pins)
+        )
 
     def enforce(self, url: str) -> None:
         """Raise :class:`SSRFEgressBlocked` if ``url`` is a denied target."""

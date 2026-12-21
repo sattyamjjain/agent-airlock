@@ -69,6 +69,17 @@ them. This is the rule most past fail-opens broke.
 - **Caller identity** comes from a run wrapper that `ContextExtractor.run_wrapper` accepts, or
   from the `AirlockContext` set around the call. A bare `AirlockContext` passed as the first
   argument is not read. `STRICT_POLICY` requires an identity.
+- **A signed identity** (`SecurityPolicy.identity_keys`, 1.4.0) comes from context metadata
+  under `signed_identity`, never an argument, and is checked in `_check_resolved_policy`
+  before reauth and `policy.check()`, so a forged call spends no rate token and reaches no
+  approver; every delegation-chain policy is checked the same way. It refuses a missing
+  expiry rather than reading it as "never expires", and the refusal names the problem, never
+  an identity value ([why](../decisions/2026-12-20-signed-identity-on-the-call-path.md)).
+  A call that collected an approval is checked again beside the late 0.7 check, token time
+  too, since a person can take longer than an identity lives.
+- **Token time (0.6, 1.4.0)**: `exp` and `nbf` are read beside `aud`, with 30 seconds of
+  leeway; a token with neither is judged by its audience alone, so a host that sends only
+  `aud` keeps working.
 
 ## Run state and identity
 

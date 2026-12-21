@@ -158,6 +158,7 @@ nav:
     - .NET client: clients/dotnet.md
     - Client registries: distribution/client-registries.md
     - Coding-agent hooks: doors/hooks.md
+    - Coding-agent role policies: guide/coding-agent-policies.md
     - Plugins and extensions: doors/plugins.md
     - Managed settings: doors/managed-settings.md
     - More coding agents:
@@ -281,6 +282,7 @@ nav:
     - LlamaIndex: integrations/llamaindex.md
   - CLI:
     - Check: cli/check.md
+    - Doctor: cli/doctor.md
     - Red team: cli/red-team.md
     - Scan skills: cli/scan-skills.md
     - Quarantine: cli/quarantine.md

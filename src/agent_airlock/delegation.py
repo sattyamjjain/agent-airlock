@@ -258,6 +258,17 @@ def _pq_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None:
     return None
 
 
+def _identity_keys_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None:
+    """Signed identity (1.4.0): a parent's keys bind the child, which may trust fewer."""
+    if not parent.identity_keys:
+        return None
+    if not child.identity_keys:
+        return "identity_keys: the child admits calls whose identity no key signed"
+    if not set(child.identity_keys) <= set(parent.identity_keys):
+        return "identity_keys: the child trusts a key its parent does not"
+    return None
+
+
 def _enforcement_problem(child: SecurityPolicy, parent: SecurityPolicy) -> str | None:
     """Shadow mode (0.13.0): a child of an enforcing parent enforces too."""
     if parent.enforcement == "enforce" and child.enforcement != "enforce":
@@ -334,6 +345,7 @@ _RULES: tuple[Callable[[SecurityPolicy, SecurityPolicy], str | None], ...] = (
     _identity_problem,
     _reauth_problem,
     _pq_problem,
+    _identity_keys_problem,
     _enforcement_problem,
     _escalation_problem,
     _budget_problem,
@@ -354,6 +366,7 @@ _COMPARED = frozenset(
         "reauth_on_untrusted_reinvocation",
         "untrusted_reinvocation_threshold",
         "require_pq_key_exchange",
+        "identity_keys",
         "enforcement",
         "escalate_tools",
         "approver",

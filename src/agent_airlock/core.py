@@ -54,6 +54,7 @@ import copy
 import dataclasses
 import functools
 import inspect
+import math
 import numbers
 import re
 import threading
@@ -161,6 +162,7 @@ from .lease_scope import LeaseRefusal, check_lease_scopes, lease_scopes
 from .nested_runs import RunBudgetExhausted
 from .network import NetworkBlockedError, network_airgap
 from .oversight import _ApproverOutcome, _await_with_deadline, _call_with_deadline
+from .pinned_dns import _merge_pins, _pinned_keys
 from .policy import (
     AgentIdentity,
     PolicyEscalation,
@@ -780,6 +782,21 @@ def _effect_done(context: AirlockContext[Any] | None, value: _T, *, deferred: bo
         ticket.committed(value, deferred=deferred)
     return value
 
+
+#: What the model reads for each signed-identity problem (1.4.0): no identity value.
+_IDENTITY_PROBLEMS = {
+    "identity_missing": "the call carries no signed agent identity",
+    "identity_malformed": "its signed identity cannot be read",
+    "identity_crypto_missing": "this server cannot check signatures without the [crypto] extra",
+    "identity_unknown_signer": "no trusted key signed its identity",
+    "identity_bad_signature": "its identity signature does not verify",
+    "identity_no_expiry": "its signed identity carries no expiry",
+    "identity_expired": "its signed identity has expired",
+    "identity_not_yet_valid": "its signed identity is not valid yet",
+    "identity_mismatch": (
+        "the call runs as an agent, session or role its signed identity does not name"
+    ),
+}
 
 #: Policy violations that refuse the tool itself, whatever the call: never retryable.
 _TOOL_DENIALS = frozenset(
@@ -1744,15 +1761,34 @@ def _call_scope(
     """
     token = set_current_context(context) if context is not None else None
     try:
-        with reentered_known_secrets(secrets):
-            if config.network_policy is not None:
-                with network_airgap(config.network_policy):
-                    yield
-            else:
-                yield
+        with reentered_known_secrets(secrets), _execution_scope(config, context):
+            yield
     finally:
         if token is not None:
             reset_context(token)
+
+
+def _dns_pins(context: AirlockContext[Any] | None) -> contextlib.AbstractContextManager[None]:
+    """The DNS pins the call's guards set (``GuardResult.pins``, 1.4.0), held while the
+    tool runs: its lookups of a pinned name return only the addresses a guard checked."""
+    pins = getattr(context, "_dns_pins", None) if context is not None else None
+    if not pins:
+        return contextlib.nullcontext()
+    # Imported with the module: a guarded stream closed at interpreter exit reaches here
+    # when imports may already fail.
+    return _pinned_keys(pins)
+
+
+@contextlib.contextmanager
+def _execution_scope(config: AirlockConfig, context: AirlockContext[Any] | None) -> Iterator[None]:
+    """Where the tool's body runs: inside its guards' DNS pins (1.4.0) and, whenever
+    ``network_policy`` is set, the network airgap, which checks the pinned answers."""
+    with _dns_pins(context):
+        if config.network_policy is not None:
+            with network_airgap(config.network_policy):
+                yield
+        else:
+            yield
 
 
 #: Told about an exception a deferred result raised while producing a value, before it
@@ -2521,7 +2557,10 @@ def _token_audience_problem(claims: Any, expected_audience: str) -> tuple[str, s
     Returns:
         ``(code, detail)``: ``no_claims`` when the host attached none, ``claims_unreadable``
         when they are not a mapping, ``audience_mismatch`` when
-        ``validate_access_token_audience`` refuses them; ``detail`` is for the operator.
+        ``validate_access_token_audience`` refuses them, and (1.4.0) ``token_expired`` /
+        ``token_not_yet_valid`` when an ``exp`` has passed or an ``nbf`` has not, or
+        ``claims_unreadable`` when either is not a finite number; ``detail`` is for the
+        operator. A token with neither claim is judged by its audience alone, as before.
     """
     from .mcp_spec.oauth import (
         ResourceURIError,
@@ -2544,6 +2583,32 @@ def _token_audience_problem(claims: Any, expected_audience: str) -> tuple[str, s
         validate_access_token_audience(dict(claims), expected_audience=expected_audience)
     except (TokenAudienceError, ResourceURIError) as exc:
         return "audience_mismatch", str(exc)
+    return _token_time_problem(claims, time.time())
+
+
+#: Seconds of clock difference allowed on a token's ``exp`` and ``nbf`` (1.4.0).
+_TOKEN_LEEWAY_SECONDS = 30.0
+
+
+def _token_time_problem(claims: Mapping[str, Any], now: float) -> tuple[str, str] | None:
+    """Why the claims' ``exp`` / ``nbf`` refuse a call at ``now`` (1.4.0, OWASP ASI03's
+    workflow authorization drift: a token checked once and used after it expired)."""
+    for name in ("exp", "nbf"):
+        if name not in claims:
+            continue
+        value = claims[name]
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return "claims_unreadable", f"the token's {name} is not a number"
+        try:
+            seconds = float(value)  # a JSON integer past float range raises here
+        except OverflowError:
+            return "claims_unreadable", f"the token's {name} is out of range"
+        if not math.isfinite(seconds):
+            return "claims_unreadable", f"the token's {name} is not finite"
+        if name == "exp" and now > seconds + _TOKEN_LEEWAY_SECONDS:
+            return "token_expired", "the access token's exp has passed"
+        if name == "nbf" and now + _TOKEN_LEEWAY_SECONDS < seconds:
+            return "token_not_yet_valid", "the access token's nbf has not been reached"
     return None
 
 
@@ -3309,6 +3374,32 @@ class Airlock:
                 context._refused_at = "2:approval_binding"
                 return kwargs, start_time, context, changed_error, None, None
 
+            # Steps 0.6 and 2's signed identity again (1.4.0, OWASP ASI03's workflow
+            # authorization drift): an approver can take minutes, and a token or signed
+            # identity that expired while it decided refuses the call.
+            if context._approvals:
+                late_token_error = self._check_token_audience(func_name, context)
+                if late_token_error is not None:
+                    context._refused_at = "0.6:token_audience"
+                    return kwargs, start_time, context, late_token_error, None, None
+                late_identity_error = (
+                    None
+                    if resolved_policy is None
+                    else self._identity_refusal(
+                        func_name, resolved_policy, context, "SecurityPolicy"
+                    )
+                )
+                if late_identity_error is not None:
+                    context._refused_at = "2:policy"
+                    if not self._shadowed(func_name, context, resolved_policy, late_identity_error):
+                        return kwargs, start_time, context, late_identity_error, None, None
+                late_ceiling_error = self._late_ceiling_identity_refusal(
+                    func_name, resolved_policy, context
+                )
+                if late_ceiling_error is not None:
+                    context._refused_at = "2.1:delegation_ceiling"
+                    return kwargs, start_time, context, late_ceiling_error, None, None
+
             # Step 0.7 again: a run halted while this call waited (on an approver, or a
             # serialize_batch wait) refuses it before it is dispatched.
             late_halt_error = self._check_run_halt(func_name, context)
@@ -3834,20 +3925,9 @@ class Airlock:
                     # (a ContextVar), so it holds across awaits without touching the
                     # host's other coroutines. Any NetworkPolicy is applied: until 0.10.28
                     # only one with allow_egress=False was, so allowlists were ignored.
-                    if self.config.network_policy is not None:
-                        with network_airgap(self.config.network_policy):
-                            if self.sandbox:
-                                # V0.10.6: validate in the parent before dispatching. On failure the
-                                # ValidationError propagates to the shared `except Exception` below,
-                                # which routes to _handle_error and returns the same AirlockResponse,
-                                # BlockReason and fix_hints the non-sandbox path returns.
-                                v_args, v_kwargs = validate_sandbox_args(call_args, cleaned_kwargs)
-                                result = await self._execute_in_sandbox_async(
-                                    func, *v_args, **v_kwargs
-                                )
-                            else:
-                                result = await validated_func(*call_args, **cleaned_kwargs)  # type: ignore[misc]
-                    else:
+                    # Since 1.4.0 the call's guards' DNS pins are held beneath it
+                    # (_execution_scope); a pin is per task too.
+                    with _execution_scope(self.config, context):
                         if self.sandbox:
                             # V0.10.6: validate in the parent before dispatching. On failure the
                             # ValidationError propagates to the shared `except Exception` below,
@@ -4062,19 +4142,9 @@ class Airlock:
                 try:
                     # V0.3.0: Apply network airgap if configured. Any NetworkPolicy is
                     # applied: until 0.10.28 only one with allow_egress=False was, so
-                    # allowlists were ignored.
-                    if self.config.network_policy is not None:
-                        with network_airgap(self.config.network_policy):
-                            if self.sandbox:
-                                # V0.10.6: validate in the parent before dispatching. On failure the
-                                # ValidationError propagates to the shared `except Exception` below,
-                                # which routes to _handle_error and returns the same AirlockResponse,
-                                # BlockReason and fix_hints the non-sandbox path returns.
-                                v_args, v_kwargs = validate_sandbox_args(call_args, cleaned_kwargs)
-                                result = self._execute_in_sandbox(func, *v_args, **v_kwargs)
-                            else:
-                                result = validated_func(*call_args, **cleaned_kwargs)
-                    else:
+                    # allowlists were ignored. Since 1.4.0 the call's guards' DNS pins are
+                    # held beneath it (_execution_scope).
+                    with _execution_scope(self.config, context):
                         if self.sandbox:
                             # V0.10.6: validate in the parent before dispatching. On failure the
                             # ValidationError propagates to the shared `except Exception` below,
@@ -4454,11 +4524,11 @@ class Airlock:
             agent_id=context.agent_id,
             session_id=context.session_id,
         )
-        refused = (
-            "the access token on this call was not issued for this server"
-            if code == "audience_mismatch"
-            else "the call carries no access token claims this server can check"
-        )
+        refused = {
+            "audience_mismatch": "the access token on this call was not issued for this server",
+            "token_expired": "the access token on this call has expired",  # nosec B105 - a refusal message, not a password
+            "token_not_yet_valid": "the access token on this call is not valid yet",  # nosec B105 - a refusal message, not a password
+        }.get(code, "the call carries no access token claims this server can check")
         response = AirlockResponse.blocked_response(
             reason=BlockReason.TOKEN_AUDIENCE,
             error=f"AIRLOCK_BLOCK: '{func_name}' refused: {refused}",
@@ -4655,6 +4725,12 @@ class Airlock:
         drift = self._frozen_policy_drift(func_name, policy, policy_name)
         if drift is not None:
             return drift
+        # 1.4.0 (OWASP ASI03): a policy with identity_keys judges a call only by an agent
+        # identity the host signed, so its roles, rate limits and approver never see a
+        # forged one. Before check(), which charges the rate limit and reads the roles.
+        unverified = self._identity_refusal(func_name, policy, context, policy_name)
+        if unverified is not None:
+            return unverified
         try:
             if policy.reauth_on_untrusted_reinvocation and run_context is None:
                 raise PolicyViolation(
@@ -4691,6 +4767,72 @@ class Airlock:
         except PolicyViolation as e:
             return self._policy_violation_response(func_name, e, policy_name)
         return None
+
+    def _late_ceiling_identity_refusal(
+        self,
+        func_name: str,
+        resolved_policy: SecurityPolicy | None,
+        context: AirlockContext[Any],
+    ) -> AirlockResponse | None:
+        """Step 2.1's signed-identity check again, for a call that waited on an approver
+        (1.4.0): the first delegation-chain policy whose identity no longer admits it."""
+        for ceiling in ceiling_chain(context):
+            if ceiling is resolved_policy:
+                continue
+            refusal = self._identity_refusal(func_name, ceiling, context, "DelegationCeiling")
+            if refusal is not None:
+                return refusal
+        return None
+
+    def _identity_refusal(
+        self,
+        func_name: str,
+        policy: SecurityPolicy,
+        context: AirlockContext[Any],
+        policy_name: str,
+    ) -> AirlockResponse | None:
+        """The refusal for a call whose signed identity ``policy.identity_keys`` does not
+        admit (1.4.0), else None. The identity is the host's, on the call's context metadata
+        under ``signed_identity`` (``_call_metadata``); a tool argument never counts. The
+        refusal names the problem, never an identity value."""
+        if not policy.identity_keys:
+            return None
+        from .identity import SIGNED_IDENTITY_KEY, call_identity_problem
+
+        try:
+            problem = call_identity_problem(
+                _call_metadata(context, SIGNED_IDENTITY_KEY),
+                policy.identity_keys,
+                _caller_identity(context),
+            )
+        except Exception as exc:  # an identity that breaks the check is refused, never run
+            logger.warning(
+                "signed_identity_check_failed", function=func_name, error=type(exc).__name__
+            )
+            problem = "identity_malformed"
+        if problem is None:
+            return None
+        violation = ViolationType.IDENTITY_UNVERIFIED.value
+        logger.warning(
+            "signed_identity_refused", function=func_name, policy=policy_name, problem=problem
+        )
+        reason = (
+            f"'{func_name}' runs only for an agent identity the host signed, and "
+            f"{_IDENTITY_PROBLEMS.get(problem, 'it could not be verified')} ({problem})"
+        )
+        response = handle_policy_violation(
+            func_name, policy_name=policy_name, reason=reason, violation_type=violation
+        )
+        response.rule_id = f"{violation}:{problem}"
+        response.retryable = False  # only the host can sign or correct the identity
+        self._safe_invoke_callback(
+            self.config.on_blocked,
+            "on_blocked",
+            func_name,
+            reason,
+            {"violation_type": violation, "policy": policy_name, "problem": problem},
+        )
+        return response
 
     def _frozen_policy_drift(
         self, func_name: str, policy: SecurityPolicy, policy_name: str
@@ -6484,6 +6626,13 @@ class Airlock:
                 )
                 return _guard_indeterminate(func_name, binding)
             if result.allowed:
+                if result.pins and not binding.shadowed and not policy_shadow:
+                    # (1.4.0) the addresses an enforcing guard checked: the tool's lookups
+                    # of those names return only them while it runs (_execution_scope). A
+                    # name one guard pinned twice keeps every address it checked; a name two
+                    # guards pinned keeps what both checked. A shadow binding or policy only
+                    # records, so it changes no lookup.
+                    context._dns_pins = _merge_pins(context._dns_pins, result.pins)
                 if result.note:
                     # An admitting guard's notes (an unknown status it was told to allow)
                     # reach the audit record too (0.19.0); a later refusal replaces them.

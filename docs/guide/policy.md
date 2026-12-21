@@ -187,6 +187,62 @@ Until 0.10.13 `@Airlock` passed no identity to the policy: `require_agent_id` re
 every call, however the caller identified itself, and `allowed_roles` was never
 enforced.
 
+## Signed agent identity
+
+`require_agent_id` and `allowed_roles` judge a call by the identity on its
+`AirlockContext`, and anything that can set a context can name any agent. Since 1.4.0
+`identity_keys` makes the policy judge a call only by an identity the host signed:
+
+```python
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from agent_airlock import Airlock, AirlockContext, SecurityPolicy
+from agent_airlock.identity import SIGNED_IDENTITY_KEY, sign_identity
+from agent_airlock.policy import AgentIdentity
+
+key = Ed25519PrivateKey.generate()  # the host's; keep it out of the agent's reach
+policy = SecurityPolicy(
+    allowed_tools=["transfer_funds"],
+    allowed_roles=["payer"],
+    identity_keys=[key.public_key().public_bytes_raw().hex()],
+)
+
+@Airlock(policy=policy)
+def transfer_funds(account: str, amount: int) -> str:
+    ...
+
+# In the host, once per agent session: a short-lived signed identity.
+identity = AgentIdentity(agent_id="billing-agent", session_id="s-1", roles=["payer"])
+signed = sign_identity(identity, key, expires_in=900)
+
+with AirlockContext(
+    agent_id="billing-agent", session_id="s-1", roles=["payer"],
+    metadata={SIGNED_IDENTITY_KEY: signed},
+):
+    transfer_funds(account="ops", amount=10)
+```
+
+The call is refused (`policy_violation`, `identity_unverified`, not retryable) when the
+identity is missing or unreadable, no listed key signed it, the signature fails, it has
+no `expires_at` or it has passed (30 seconds of leeway, and a `not_before` is honoured),
+or the call runs as another agent, another session than the one signed, or a role the
+signature does not grant. Fewer roles than signed are fine. The refusal names the
+problem, never an identity value. The check runs before the roles, rate limits and
+approver, so a forged call spends no rate token and reaches no approver. A call that
+waited on an approver is checked again after the answer, so an identity that expired
+while a person decided is refused.
+
+Only the `@Airlock` call path reads the host's metadata. The permission prompt without
+input screening and `ManagedAgentToolGate` run `policy.check()` alone, so under a policy
+with `identity_keys` (or `require_pq_key_exchange`) they refuse every call. The doors
+(`airlock serve`, `check`, the hooks) carry no signed identity either, so such a policy
+refuses every call they decide.
+
+A host in another process passes `signed.to_dict()`, plain strings, and the check reads
+it back with `SignedAgentIdentity.from_mapping`. Verification needs the `[crypto]` extra:
+without it every call is refused. Issuing, rotating and revoking the keys is the job of
+your identity platform; to drop a key, drop it from `identity_keys`.
+
 ## Post-quantum key exchange on the transport
 
 Since 0.11.0, `require_pq_key_exchange=True` refuses calls whose host has not declared a

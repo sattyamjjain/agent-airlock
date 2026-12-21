@@ -311,6 +311,11 @@ def join_url(parts: tuple[str, str, str, str, str]) -> str:
     return f"{scheme}://{user}{host}{port}{tail}"
 
 
+def swap_ascii_case(text: str) -> str:
+    """Swap ASCII letters only; other characters, including IDNA input, stay as drawn."""
+    return "".join(c.swapcase() if c.isascii() and c.isalpha() else c for c in text)
+
+
 #: A web URL whose host is mostly private, loopback or metadata, in any spelling.
 URLS = url_parts().map(join_url)
 
@@ -360,6 +365,15 @@ ENDPOINT_POLICIES = (
     EndpointPolicy(resolve_hostnames=False),
 )
 SAFE_URL = SafeURLValidator(allowed_schemes=["http", "https", "ws", "wss"])
+#: The allowlist branches: both names are also reachable in other letter cases.
+ALLOWLIST_POLICY = EndpointPolicy(
+    resolver=system_like_resolver,
+    allowed_endpoints=["example.com", "api.example.com"],
+)
+ALLOWLIST_SAFE_URL = SafeURLValidator(
+    allowed_schemes=["http", "https", "ws", "wss"],
+    allowed_hosts=["example.com", "api.example.com"],
+)
 
 
 def endpoint_admits(url: str, policy: EndpointPolicy) -> bool:
@@ -373,6 +387,14 @@ def endpoint_admits(url: str, policy: EndpointPolicy) -> bool:
 def safe_url_admits(url: str) -> bool:
     try:
         SAFE_URL(url)
+    except SafeURLValidationError:
+        return False
+    return True
+
+
+def allowlist_safe_url_admits(url: str) -> bool:
+    try:
+        ALLOWLIST_SAFE_URL(url)
     except SafeURLValidationError:
         return False
     return True
@@ -725,3 +747,31 @@ class TestAdmitImpliesTheReferenceAgrees:
         assert GUARD.check_url(url).allowed
         assert all(endpoint_admits(url, policy) for policy in ENDPOINT_POLICIES)
         assert safe_url_admits(url)
+
+
+class TestSchemeAndHostCase:
+    @example(parts=("HTTP", "", "EXAMPLE.COM", "", "/x"))
+    @given(parts=url_parts())
+    def test_case_never_changes_a_verdict(self, parts: tuple[str, str, str, str, str]) -> None:
+        scheme, user, host, port, tail = parts
+        url = join_url(parts)
+        swapped = join_url((swap_ascii_case(scheme), user, swap_ascii_case(host), port, tail))
+        assert GUARD.check_url(url).allowed == GUARD.check_url(swapped).allowed, (
+            url,
+            swapped,
+        )
+        assert GUARD.check({"url": url}).allowed == GUARD.check({"url": swapped}).allowed, (
+            url,
+            swapped,
+        )
+        for policy in (*ENDPOINT_POLICIES, ALLOWLIST_POLICY):
+            assert endpoint_admits(url, policy) == endpoint_admits(swapped, policy), (
+                url,
+                swapped,
+                policy,
+            )
+        assert safe_url_admits(url) == safe_url_admits(swapped), (url, swapped)
+        assert allowlist_safe_url_admits(url) == allowlist_safe_url_admits(swapped), (
+            url,
+            swapped,
+        )

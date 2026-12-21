@@ -58,6 +58,7 @@ EXTRA_BACKED_FILES = (
     "tests/scan/test_mcp_tool_annotations.py",
     "tests/test_mcp_integration_0_10_18.py",
     "tests/test_identity.py",
+    "tests/test_signed_identity_call_path_1_4_0.py",
     "tests/test_effect_guard_0_10_29.py",
     "tests/test_attested_admission.py",
     "tests/test_result_masking_0_10_29.py",

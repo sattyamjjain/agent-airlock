@@ -159,6 +159,7 @@ SCALAR_FIELDS: tuple[str, ...] = (
     "escalation_channel",
     "escalation_timeout_seconds",
     "require_pq_key_exchange",
+    "identity_keys",
     "enforcement",
 )
 
@@ -211,6 +212,7 @@ class PolicyDocument(_Strict):
     escalation_channel: str | None = None
     escalation_timeout_seconds: float | None = None
     require_pq_key_exchange: bool | None = None
+    identity_keys: list[str] | None = None
     enforcement: Literal["enforce", "shadow"] | None = None
     capability_policy: dict[str, Any] | None = None
     model_tier_budget: dict[str, Any] | None = None

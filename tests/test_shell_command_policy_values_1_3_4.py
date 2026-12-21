@@ -520,22 +520,27 @@ class TestComputedPositionals:
 
 
 class TestLongLines:
+    @pytest.mark.timing
     def test_many_suffixes_are_read_quickly(self) -> None:
         suffixes = " ".join(f"--add-suffix=s{i}" for i in range(400))
         files = " ".join(f"f{i}.py" for i in range(400))
         _quick(f"python3 -m lib2to3 -w {suffixes} {files}", "allow")
 
+    @pytest.mark.timing
     def test_an_unclosed_expansion_is_read_quickly(self) -> None:
         _quick('node "${' + "a" * 16000 + '"', "deny")
 
+    @pytest.mark.timing
     def test_many_defaults_are_read_quickly(self) -> None:
         defaults = " ".join(f"${{f:-v{i}}}" for i in range(1500))
         _quick(f"node {defaults} " + " ".join(["$f"] * 1500), "deny")
 
+    @pytest.mark.timing
     def test_many_reads_are_read_quickly(self) -> None:
         reads = " ".join(f"read X{i} <<< v{i};" for i in range(2000))
         _quick(reads + " " + " ".join(f"node $X{i};" for i in range(2000)), "allow")
 
+    @pytest.mark.timing
     def test_many_sqlite_outputs_under_directories_are_read_quickly(self) -> None:
         outputs = " ".join(f"o{i}" for i in range(20000))
         _quick(f"sqlite3 db '.cd a' '.cd b' '.cd c' '.cd d' '.cd e' '.output {outputs}'", "deny")
@@ -792,6 +797,7 @@ class TestFunctionsNamedLikePrefixes:
 
 
 class TestNestedLines:
+    @pytest.mark.timing
     @pytest.mark.parametrize(
         ("command", "verdict"),
         [

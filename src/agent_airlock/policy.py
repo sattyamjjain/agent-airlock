@@ -135,6 +135,9 @@ class ViolationType(str, Enum):
     # V0.11.0 (require_pq_key_exchange): the host declared no post-quantum hybrid key
     # exchange for the call's transport.
     PQ_KEY_EXCHANGE_REQUIRED = "pq_key_exchange_required"
+    # 1.4.0 (identity_keys): the call's signed agent identity is missing, unsigned by a
+    # trusted key, expired, or names another agent, session or fewer roles.
+    IDENTITY_UNVERIFIED = "identity_unverified"
 
 
 class PolicyEscalation(PolicyViolation):
@@ -460,6 +463,30 @@ class AgentIdentity:
         return role in self.roles
 
 
+def _identity_keys(keys: object) -> tuple[str, ...]:
+    """``SecurityPolicy.identity_keys`` checked and lower-cased (1.4.0).
+
+    Raises:
+        TypeError: Not a list or tuple of str.
+        ValueError: A key that is not 64 hex characters (a raw 32-byte Ed25519 key).
+    """
+    if not isinstance(keys, list | tuple):
+        raise TypeError("SecurityPolicy.identity_keys must be a list or tuple of hex keys")
+    normalized: list[str] = []
+    for key in keys:
+        if not isinstance(key, str):
+            raise TypeError("SecurityPolicy.identity_keys entries must be str")
+        text = key.strip().lower()
+        if len(text) != 64 or any(c not in "0123456789abcdef" for c in text):
+            raise ValueError(
+                "SecurityPolicy.identity_keys entries must be raw Ed25519 public keys, "
+                "64 hex characters"
+            )
+        if text not in normalized:
+            normalized.append(text)
+    return tuple(normalized)
+
+
 #: Guard fields whose objects hold run state (sequence traces, contradiction signals, an
 #: effect store, an amplification budget's identity, which keys the run ledgers), kept
 #: across a policy-file reload when every setting is provably the same
@@ -559,6 +586,10 @@ class SecurityPolicy:
         require_pq_key_exchange: V0.11.0 - If True, refuse a call unless the host declared a
                        post-quantum hybrid key exchange for its transport on the call's
                        context metadata (``transport.key_exchange``; Step 2.2).
+        identity_keys: 1.4.0 - Hex raw Ed25519 public keys. When set, refuse a call
+                       unless the host's ``signed_identity`` on the call's context metadata
+                       is signed by one of them, unexpired, and names the call's agent,
+                       session and roles (Step 2, before the roles are read).
     """
 
     allowed_tools: list[str] = field(default_factory=list)
@@ -720,6 +751,14 @@ class SecurityPolicy:
     # host's declaration; a tool argument never counts. OFF by default (False preserves
     # prior behavior exactly).
     require_pq_key_exchange: bool = False
+    # 1.4.0 signed agent identity (OWASP ASI03). Hex raw Ed25519 public keys. When set,
+    # step 2 refuses a call unless the host put a SignedAgentIdentity on the call's context
+    # metadata under ``signed_identity`` (``identity.SIGNED_IDENTITY_KEY``), signed by one
+    # of these keys, unexpired (``sign_identity(..., expires_in=)``), naming the agent the
+    # call runs as, its session when it signs one, and at least the roles the call claims.
+    # It runs before the roles, rate limits and approver are read. Needs the [crypto] extra
+    # at call time; without it every call is refused. EMPTY by default (no check).
+    identity_keys: tuple[str, ...] = ()
     # 0.13.0 call guards (``agent_airlock.guards``). Step 2.78 runs each GuardBinding whose
     # ``tools`` match the call over its arguments, in order; the first refusal wins
     # (``guard_denied``), and a guard that raises or returns no GuardResult refuses as
@@ -803,6 +842,7 @@ class SecurityPolicy:
                 "SecurityPolicy.require_pq_key_exchange must be a bool, not "
                 f"{type(self.require_pq_key_exchange).__name__}"
             )
+        self.identity_keys = _identity_keys(self.identity_keys)
         timeout = self.escalation_timeout_seconds
         if timeout != timeout or timeout < 0:  # timeout != timeout: NaN
             raise ValueError(
@@ -1239,6 +1279,21 @@ class SecurityPolicy:
             model_id=model_id,
         )
 
+    def _call_metadata_requirement(self) -> str | None:
+        """What this policy reads only from the host's call metadata, or None (1.4.0).
+
+        ``@Airlock`` reads a signed agent identity (``identity_keys``) and the transport's
+        key exchange (``require_pq_key_exchange``) from the call's context metadata. A
+        caller that runs only :meth:`check` (the permission prompt without input
+        screening, ``ManagedAgentToolGate``) has none to read, so it refuses every call
+        under such a policy rather than skip the requirement.
+        """
+        if self.identity_keys:
+            return "a signed agent identity (identity_keys)"
+        if self.require_pq_key_exchange:
+            return "the transport's post-quantum key exchange (require_pq_key_exchange)"
+        return None
+
     def reset_run(self, session_key: str) -> None:
         """Drop one run's entries from the per-run state this policy keeps (V0.10.29).
 
@@ -1341,6 +1396,10 @@ class SecurityPolicy:
         # the digest. Present only when set, so a policy without it keeps its 0.10.41 one.
         if self.require_pq_key_exchange:
             payload["require_pq_key_exchange"] = True
+        # 1.4.0: dropping or swapping a trusted identity key after freeze() must move the
+        # digest; present only when set, so a policy without keys keeps its digest.
+        if self.identity_keys:
+            payload["identity_keys"] = sorted(self.identity_keys)
         # 0.13.0: these guards were outside the digest, so clearing one after freeze() (or
         # changing its settings) still passed verify_frozen(). Each is present only when
         # set, so a policy without them keeps its earlier digest.
