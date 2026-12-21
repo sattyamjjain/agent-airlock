@@ -4,7 +4,7 @@ decided_by: Sattyam Jain
 recorded_by: Claude session
 area: output-audit-telemetry
 status: accepted
-source: session 2026-12-20, LFD126 Phase 1; session 2026-12-21 (review round 2)
+source: session 2026-12-20, LFD126 Phase 1 (item 6); the mechanics below were settled in the 2026-12-21 review rounds
 ---
 Airlock creates every audit log and decision log file owner-only. Each writer opens the file
 with `opener=_owner_only.owner_only`, which calls `os.open` with mode 0600, so a file the
@@ -32,20 +32,10 @@ commerce caps, CIMD pins) is pre-created empty and 0600 before `sqlite3.connect`
 link at the path is resolved, and SQLite gives its `-wal` and `-shm` files the database's
 mode. A name that starts with `file:` is a path, since no store opens with `uri=True`. The
 stores that connect per call (effect guard, quarantine, AP2 mandates) pre-create before
-every connect, so one removed under a running process comes back 0600. The reports
-`airlock audit summarize` and `export`, `airlock access-review report`,
+every connect, so one removed under a running process is created again 0600, empty. The
+reports `airlock audit summarize` and `export`, `airlock access-review report`,
 `airlock-conformance export` and `airlock attest receipt emit` write with `--output` are
 created 0600 too. An existing file keeps its mode in every case.
-
-A file several accounts share stays 0600 when Airlock creates it, decided on 2026-12-21,
-because each way that shows fails closed. Under a shared-group umask (002) Airlock used to
-create a log 0664. Now another account's appends fail with `EACCES`, each record dropped
-with only `audit_log_write_failed`; `airlock quarantine add` / `release` and `airlock
-access-review record` exit 2 and change nothing; and a SQLite store raises when that account
-opens it, so nothing that needs it is built. The rule the docs state: create a store or log that
-several accounts share yourself, with the mode and group you want; Airlock keeps an
-existing file's mode. Under a Linux default ACL a 0600 create masks the named entries, so
-the retention guide says to pre-create the file or use `logrotate`'s `create`.
 
 Why: an audit record names the tool, the agent, the session and refused argument values,
 and the decision log is the tamper evidence. Under the usual 022 umask both were created

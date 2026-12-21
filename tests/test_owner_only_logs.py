@@ -334,6 +334,38 @@ class TestRotationKeepsTheLogsModeAndGroup:
         assert events[0][1]["path"] == str(path)
         assert "x" * 64 in (tmp_path / "audit.jsonl.1").read_text(encoding="utf-8")
 
+    def test_the_owner_keeps_read_and_write_across_rotation(self, tmp_path: Path) -> None:
+        # A log another account owns and this one writes through its group bits (0460):
+        # the new live log is this account's, so the copied mode must not lock it out.
+        path, logger = self._rotating(tmp_path)
+        path.chmod(0o460)
+        logger.log("first_after", blocked=False)
+        logger.log("second_after", blocked=False)
+        assert _mode(path) == 0o660
+        # Every write here rotates (max_bytes=32): the first record is in .1 by now.
+        assert '"second_after"' in path.read_text(encoding="utf-8")
+        assert '"first_after"' in (tmp_path / "audit.jsonl.1").read_text(encoding="utf-8")
+
+
+class TestKeepModeAndGroup:
+    """The helper every replacing writer uses: the old file's mode and group, and the owner
+    always keeps read and write on the file it now owns."""
+
+    @pytest.mark.parametrize(("held", "expected"), [(0o460, 0o660), (0o060, 0o660), (0o640, 0o640)])
+    def test_the_owner_keeps_read_and_write(self, tmp_path: Path, held: int, expected: int) -> None:
+        from agent_airlock._owner_only import OWNER_ONLY, keep_mode_and_group
+
+        old = tmp_path / "old"
+        old.write_text("x", encoding="utf-8")
+        old.chmod(held)
+        new = tmp_path / "new"
+        fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, OWNER_ONLY)
+        try:
+            keep_mode_and_group(fd, old.stat(), new)
+        finally:
+            os.close(fd)
+        assert _mode(new) == expected
+
 
 def _other_group(path: Path) -> int | None:
     """A group of this user's that ``path`` is not in and that ``chown`` may give it."""

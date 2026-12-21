@@ -173,7 +173,9 @@ and group by `_owner_only.keep_mode_and_group`, through its descriptor (`fchown`
 never by path, so a link swapped in after the close is not followed. Where the group cannot
 be kept (no `os.fchown`, as on Windows, or it raises), the group bits are dropped and
 `owner_only_group_not_kept` names the file: they would go to whatever group the new file
-got. The audit header is written with `open(..., "x")` and `O_APPEND`
+got. The owner always keeps read and write on the new file (`| S_IRUSR | S_IWUSR`): the
+old file may have been another account's that this one wrote through its group bits.
+The audit header is written with `open(..., "x")` and `O_APPEND`
 (`owner_only_append`), only into a log this process creates and after anything another
 process appended between the create and the write, so a log another process created, or
 appended to right after a rotation's rename, keeps every record.
@@ -189,12 +191,14 @@ before every connect. The sequence guard's baseline is written through `tempfile
 `airlock-conformance export` and `airlock attest receipt emit` write `--output` through
 `write_owner_only`.
 
-A file several accounts share stays 0600 when Airlock creates it, because each failure is
-closed: another account's audit appends get `EACCES` and are dropped with only
-`audit_log_write_failed`, `airlock quarantine add` / `release` and `airlock access-review
-record` exit 2 and change nothing, and a SQLite store raises when it is opened. The operator
-creates a shared store or log with the mode and group wanted (`logrotate`'s `create`), and
-Airlock keeps it ([why](../decisions/2026-12-20-logs-created-owner-only.md)).
+A file several accounts share is still created 0600 (an implementation choice from the
+2026-12-21 review rounds, not a recorded ruling): another account's audit appends get
+`EACCES` and are dropped with only `audit_log_write_failed` (the call still runs),
+`airlock quarantine add` / `release` and `airlock access-review record` exit 2 and change
+nothing, and a SQLite store raises when it is opened. The operator creates a shared store
+or log with the mode and group wanted (`logrotate`'s `create`), and Airlock keeps it. A
+file an earlier release created 0644 keeps that mode through rotation and prune; the
+retention guide tells upgraders to `chmod 600` once.
 
 ## Telemetry
 

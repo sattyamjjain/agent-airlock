@@ -59,9 +59,11 @@ def keep_mode_and_group(fd: int, held: os.stat_result, path: str | os.PathLike[s
     Where the group cannot be kept (no ``os.fchown``, as on Windows, or it raises: this user
     is not a member of it), the group bits are dropped, since they would go to whatever
     group the new file got, and a warning names ``path``. Without ``os.fchmod`` the file
-    keeps the mode it was created with.
+    keeps the mode it was created with. The owner always keeps read and write: this
+    account owns the new file, and the old one may have been another account's that this
+    one wrote through its group bits (0460), which copied as they are would lock it out.
     """
-    mode = stat.S_IMODE(held.st_mode)
+    mode = stat.S_IMODE(held.st_mode) | stat.S_IRUSR | stat.S_IWUSR
     if os.fstat(fd).st_gid != held.st_gid and not _give_group(fd, held.st_gid):
         if mode & _GROUP_BITS:
             logger.warning(
