@@ -4757,10 +4757,6 @@ class Airlock:
                 )
             )
         except PolicyViolation as e:
-            if e.violation_type == ViolationType.REAUTH_REQUIRED.value and run_context is not None:
-                # The run's state, shared by reference: a door's run store keeps a run whose
-                # reauth guard refused a call (doors.runs.holds_refusals); counts alone do not.
-                run_context._run_state.mark_reauth_refused()
             return self._policy_violation_response(func_name, e, policy_name)
         return None
 
@@ -5874,7 +5870,12 @@ class Airlock:
         self, func_name: str, context: AirlockContext[Any], refusal: AirlockResponse
     ) -> None:
         """Halt the run when ``refusal`` is a hard stop under the call's ``RunGuard``: its
-        block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``."""
+        block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``. Also
+        mark the run when its reauth guard refused the call: every refusal the call returns
+        comes here, a shadowed one never does, and the mark lands on the run's state, shared
+        by reference, which a door's run store reads (``doors.runs.holds_refusals``)."""
+        if refusal.rule_id == ViolationType.REAUTH_REQUIRED.value:
+            context._run_state.mark_reauth_refused()
         policy = context._resolved_policy
         if policy is None and isinstance(self.policy, SecurityPolicy):
             policy = self.policy  # a refusal before step 2 resolved nothing

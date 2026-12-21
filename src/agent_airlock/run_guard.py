@@ -126,6 +126,9 @@ class RunState:
         self._reauth_refused = False
         # The clock a halt is timed by: a door's run store sets its own, which it reads.
         self.clock: Callable[[], float] = time.monotonic
+        # Called once, outside the lock, when the run is first halted: a door's run store
+        # records the halt in its holds table, so the halt outlives the run's memory.
+        self.on_halt: Callable[[], None] | None = None
 
     @property
     def halted(self) -> bool:
@@ -147,9 +150,28 @@ class RunState:
     def halt(self, reason: str) -> None:
         """Halt the run. A run already halted keeps its first reason and time."""
         with self._lock:
-            if self._halted is None:
-                self._halted = reason
-                self._halted_at = self.clock()
+            if self._halted is not None:
+                return
+            self._halted = reason
+            self._halted_at = self.clock()
+        if self.on_halt is not None:
+            self.on_halt()
+
+    def restore(
+        self,
+        *,
+        halted: str | None = None,
+        halted_at: float | None = None,
+        trips: int = 0,
+        reauth_refused: bool = False,
+    ) -> None:
+        """Give a new run the refusing state a door's run store held for its session: a
+        halt with the time it was set, loop trips, a reauth refusal. Calls no ``on_halt``."""
+        with self._lock:
+            if halted is not None and self._halted is None:
+                self._halted, self._halted_at = halted, halted_at
+            self._trips = max(self._trips, trips)
+            self._reauth_refused = self._reauth_refused or reauth_refused
 
     @property
     def reauth_refused(self) -> bool:

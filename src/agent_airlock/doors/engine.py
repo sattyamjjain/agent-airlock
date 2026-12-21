@@ -79,7 +79,7 @@ from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, BlockReason, handle_validation_error
 from .contract import ToolContract
 from .runs import RunsFull, RunStore, effect_scope, guard_key
-from .schema import CheckRequest, Verdict
+from .schema import CheckContext, CheckRequest, Verdict
 from .wire import ArgumentProblem, argument_problem
 
 __all__ = [
@@ -420,6 +420,17 @@ _READING_REFUSALS: dict[str, tuple[str, str]] = {
         "Send the arguments as plain JSON values",
     ),
 }
+
+
+def _readable_session(session_id: str | None) -> str | None:
+    """``session_id`` when the request schema admits it (``CheckContext``: at most 256
+    characters), else None: a session no request could name makes no run or held entry."""
+    if session_id is None:
+        return None
+    try:
+        return CheckContext.model_validate({"session_id": session_id}).session_id
+    except ValidationError:
+        return None
 
 
 class DecisionEngine:
@@ -1058,7 +1069,13 @@ class DecisionEngine:
             halt = refusal_halt_reason(answer.policy, request.tool.name, refused.block_reason)
             if halt is not None:
                 if not joined:
-                    self._join_run(call, request, ambient, own_run)
+                    try:
+                        self._join_run(call, request, ambient, own_run)
+                    except RunsFull:
+                        # The principal's halts fill its bound: holding one more would
+                        # break it, and the session is refused until a halt expires.
+                        logger.warning("door_halt_not_held", tool=request.tool.name)
+                        return refused
                 call._run_state.halt(halt)
                 logger.warning("run_halted", function=request.tool.name, halt_reason=halt)
         except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
@@ -1081,7 +1098,9 @@ class DecisionEngine:
         the host's context an in-process adapter's call is decided in as its run
         (``ToolCallGate.host_run``), is halted in place of the engine's own. A call that
         names no session and has no such run belongs to no run, so nothing is halted.
-        Never raises."""
+        Never raises. A session the request schema would refuse (over 256 characters)
+        names no run: nothing is made or held for it."""
+        session_id = _readable_session(session_id)
         if run is None and session_id is None:
             return
         try:
@@ -1098,7 +1117,11 @@ class DecisionEngine:
             if run is not None:
                 run._run_state.halt(halt)
             elif session_id is not None:
-                self._runs.run(call.agent_id, session_id)._run_state.halt(halt)
+                try:
+                    self._runs.run(call.agent_id, session_id)._run_state.halt(halt)
+                except RunsFull:  # as in _refused_outside: the session is refused anyway
+                    logger.warning("door_halt_not_held", tool=tool)
+                    return
             logger.warning("run_halted", function=tool, halt_reason=halt)
         except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
             logger.error("door_halt_failed", tool=tool, error_type=type(exc).__name__)
@@ -1119,7 +1142,7 @@ class DecisionEngine:
             return
         try:
             ticket = self._runs.withdraw_effect(
-                principal or self.agent_id, session_id, tool_call_id
+                principal or self.agent_id, _readable_session(session_id), tool_call_id
             )
         except Exception as exc:  # noqa: BLE001 - the refusal stands without it
             logger.error("door_withdraw_failed", error_type=type(exc).__name__)
@@ -1156,16 +1179,15 @@ class DecisionEngine:
     def _runs_full(
         request: CheckRequest, exc: RunsFull, request_id: str, input_digest: str
     ) -> Verdict:
-        """The refusal of a session no run can be kept for (rule ``door_runs_full``): every
-        run the bounds would drop for it holds state that refuses calls."""
+        """The refusal of a session no run can be made for (rule ``door_runs_full``): the
+        principal's halted sessions fill the holds table's bound (``runs.RunsFull``)."""
         logger.warning("door_runs_full", tool=request.tool.name, principal=exc.principal)
         return Verdict(
             request_id=request_id,
             decision="deny",
             reason=(
-                "AIRLOCK_BLOCK: no new session is opened while every run it would replace "
-                "holds state that refuses calls (a halt, a counted loop, a taint or a reauth "
-                "refusal)"
+                "AIRLOCK_BLOCK: no new session is opened while this principal's halted "
+                "sessions fill the bound a new session needs"
             ),
             fix_hints=[
                 "Continue in an existing session, or wait until one of its runs expires",

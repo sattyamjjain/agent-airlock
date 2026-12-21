@@ -340,8 +340,17 @@ class TestTheStore:
         now[0] = runs.IDLE_SECONDS
         assert store.run("p", "s") is not run
 
-    @pytest.mark.parametrize("state", ["halted", "tainted", "reauth_refused"])
-    def test_an_idle_run_that_refuses_is_kept_for_longer(self, state: str) -> None:
+    @pytest.mark.parametrize(
+        ("state", "lasts"),
+        [
+            ("halted", runs.KEPT_SECONDS),
+            ("tainted", runs.KEPT_SECONDS),
+            ("reauth_refused", runs.IDLE_SECONDS),
+        ],
+    )
+    def test_an_idle_runs_refusing_state_is_held_for_its_time(
+        self, state: str, lasts: float
+    ) -> None:
         store, now = self._store()
         run = store.run("p", "s")
         if state == "halted":
@@ -352,10 +361,11 @@ class TestTheStore:
             run.untrusted_reinvocation_count["send"] = 2
             run._run_state.mark_reauth_refused()
         assert holds_refusals(run)
-        now[0] = runs.KEPT_SECONDS - 1
-        assert store.run("p", "s") is run
-        now[0] += runs.KEPT_SECONDS
-        assert store.run("p", "s") is not run
+        now[0] = lasts - 1
+        back = store.run("p", "s")
+        assert holds_refusals(back)  # a new run once idle past the hour, its state restored
+        now[0] += lasts + 1
+        assert not holds_refusals(store.run("p", "s"))
 
     def test_an_idle_run_holding_only_reauth_counts_is_dropped_after_an_hour(self) -> None:
         store, now = self._store()
@@ -368,12 +378,11 @@ class TestTheStore:
     def test_a_sweep_frees_idle_runs_no_call_names(self) -> None:
         store, now = self._store()
         store.run("p", "old")
-        kept = store.run("p", "halted")
-        kept.halt("stop")
+        store.run("p", "halted").halt("stop")
         now[0] = runs.IDLE_SECONDS + 1
         store.run("p", "new")
-        assert len(store) == 2
-        assert store.run("p", "halted") is kept
+        assert set(store._order) == {("p", "new")}  # every idle run's memory freed
+        assert store.held() == 1 and store.run("p", "halted").halted  # the halt held
 
     def test_an_ended_run_starts_again(self) -> None:
         store, _ = self._store()
