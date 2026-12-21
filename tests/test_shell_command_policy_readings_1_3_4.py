@@ -248,3 +248,112 @@ class TestUnsetWords:
         decision = OPEN.decide("node " + " ".join(["$X"] * 1300))
         assert decision.verdict == "allow", decision
         assert time.perf_counter() - start < 5 * _SLOWDOWN
+
+
+#: (1.3.10) The rule and detail of a write the default ``redirect_deny`` refuses.
+_HOOKS = ("deny", "redirect .git/hooks/*", "the command writes to a path it may not write")
+
+
+class TestReadingModules:
+    """(1.3.10) The modules a reading of an interpreter's words runs, with its variables
+    unset or given the line's values, are walked where the interpreter sits: in the
+    directory the line has changed to, with the stdin it feeds."""
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $NOPE -m zipfile -e a.zip .git/hooks",
+            "python3 ${NOPE} -m zipfile -e a.zip .git/hooks",
+            'python3 "$@" -m zipfile -e a.zip .git/hooks',
+            "python3 $1 -m zipfile -e a.zip .git/hooks",
+            "python3 $* -m venv .git/hooks",
+            'python3 "$*" -m venv .git/hooks',
+            "python3 ${A[0]} -m venv .git/hooks",
+            "python3 $NOPE -m venv .git/hooks",
+            "python3 $NOPE -m runpy zipfile -e a.zip .git/hooks",
+            "python3 $NOPE -m runpy sqlite3 .git/hooks/x.db .tables",
+            "env python3 $NOPE -m venv .git/hooks",
+            "timeout 5 python3 $NOPE -m venv .git/hooks",
+        ],
+    )
+    @pytest.mark.parametrize("policy", [ALLOW, OPEN], ids=["allow", "open"])
+    def test_where_a_reading_s_module_writes_is_read(
+        self, policy: ShellCommandPolicy, command: str
+    ) -> None:
+        decision = policy.decide(command)
+        assert (decision.verdict, decision.rule, decision.detail) == _HOOKS, decision
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cd .git && python3 $NOPE -m zipfile -e a.zip hooks",
+            "cd .git; python3 $NOPE -m venv hooks",
+            "cd .git && python3 $1 -m runpy zipfile -e a.zip hooks",
+            "cd .git && python3 $NOPE -m runpy sqlite3 hooks/x.db .tables",
+            "cd .git && (python3 $NOPE -m venv hooks)",
+        ],
+    )
+    @pytest.mark.parametrize("policy", [ALLOW, OPEN], ids=["allow", "open"])
+    def test_a_reading_s_module_writes_in_the_line_s_directory(
+        self, policy: ShellCommandPolicy, command: str
+    ) -> None:
+        decision = policy.decide(command)
+        assert (decision.verdict, decision.rule, decision.detail) == _HOOKS, decision
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "echo x | python3 $NOPE -m runpy sqlite3 db",
+            "echo x | python3 ${NOPE-} -m runpy sqlite3 db",
+            "echo x | python3 $* -m runpy sqlite3 db",
+            "echo x | python3 ${A[0]} -m runpy sqlite3 db",
+            "python3 $NOPE -m runpy sqlite3 db < cmds.sql",
+            "X=-m; echo x | python3 $X runpy sqlite3 db",
+            "echo x | (X=-m; python3 $X runpy sqlite3 db)",
+            "for X in -m; do echo x | python3 $X runpy sqlite3 db; done",
+            "echo x | sh -c 'python3 $1 -m runpy sqlite3 db' sh",
+            "echo x | env python3 $NOPE -m runpy sqlite3 db",
+            "X=python3; echo x | $X -m runpy sqlite3 db",
+            "T=sqlite3; echo x | python3 -m runpy $T db",
+            "X=sqlite3; echo x | $X db",
+        ],
+    )
+    @pytest.mark.parametrize("policy", [ALLOW, OPEN], ids=["allow", "open"])
+    def test_a_reading_s_module_reads_the_line_s_stdin(
+        self, policy: ShellCommandPolicy, command: str
+    ) -> None:
+        decision = policy.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
+        assert decision.detail.endswith("may read its commands from stdin"), decision
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $A $B $C $D -m zipfile -e a.zip .git/hooks",
+            "python3 $A $B $C $D $E -m pytest tests",
+        ],
+    )
+    @pytest.mark.parametrize("policy", POLICIES, ids=IDS)
+    def test_more_readings_than_it_reads_with_a_module_are_refused(
+        self, policy: ShellCommandPolicy, command: str
+    ) -> None:
+        """Past the readings the policy reads, a module one of them may run goes unread."""
+        decision = policy.decide(command)
+        assert (decision.verdict, decision.rule) == ("deny", "unanalyzable"), decision
+        assert "more readings than the policy reads" in decision.detail, decision
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "python3 $NOPE -m pytest tests",
+            "cd src && python3 $OPTS -m pytest -x tests",
+            "X=-m; python3 $X pytest tests",
+            "for t in a b; do python3 -m pytest $t; done",
+            "echo x | python3 $SCRIPT -m pytest",
+            "python3 $NOPE -m http.server 8000",
+            "python3 $SCRIPT $IN $OUT",
+            "X=python3; $X -m pytest tests",
+        ],
+    )
+    def test_ordinary_module_runs_are_allowed(self, command: str) -> None:
+        _allowed(command)
