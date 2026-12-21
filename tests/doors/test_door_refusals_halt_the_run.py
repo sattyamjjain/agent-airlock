@@ -1,0 +1,175 @@
+"""A refusal a door makes outside the ``@Airlock`` proxy halts the call's run as one the
+proxy makes does: under a ``RunGuard`` whose ``halt_on`` names its block reason, or whose
+``irreversible_tools`` names the tool (``core.refusal_halt_reason``)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_airlock import AirlockConfig, SecurityPolicy
+from agent_airlock.doors.engine import DecisionEngine
+from agent_airlock.doors.hosts import HOSTS, decide_hook
+from agent_airlock.doors.stdio_proxy import PinFile, StdioProxy
+from agent_airlock.run_guard import RunGuard
+
+POST = {
+    "type": "object",
+    "properties": {"url": {"type": "string", "x-airlock": {"allow_hosts": ["api.example.com"]}}},
+    "required": ["url"],
+    "additionalProperties": False,
+}
+READ = {"type": "object", "properties": {"x": {"type": "string"}}}
+GUARDED = SecurityPolicy(
+    allowed_tools=["*"], run_guard=RunGuard(irreversible_tools=["http_post", "mcp__srv__wipe"])
+)
+
+
+def _engine(tmp_path: Path, policy: SecurityPolicy = GUARDED) -> DecisionEngine:
+    return DecisionEngine(policy, agent_id="svc", state_dir=tmp_path / "state")
+
+
+def _says(
+    engine: DecisionEngine,
+    tool: str,
+    schema: dict[str, Any],
+    arguments: dict[str, Any],
+    session: str | None = "s1",
+) -> str:
+    context = {"session_id": session} if session else {}
+    verdict = engine.check(
+        {
+            "schema": "airlock.check/v1",
+            "tool": {"name": tool, "input_schema": schema},
+            "arguments": arguments,
+            "context": context,
+        }
+    )
+    return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+
+class TestARefusalInCheck:
+    @pytest.mark.parametrize(
+        ("schema", "arguments", "rule"),
+        [
+            (POST, {"url": "https://evil.example.net/x"}, "x-airlock"),
+            (
+                {"type": "object", "properties": {"my-key": {"type": "string"}}},
+                {"my-key": 5},
+                "validation_error",
+            ),
+            (POST, {"url": "https://api.example.com/x", "n": 2**53 + 1}, "number_reading"),
+            (
+                {"type": "object", "properties": {"url": {"$ref": "#/$defs/missing"}}},
+                {"url": "https://api.example.com/x"},
+                "contract",
+            ),
+            (
+                {**POST, "enum": [{"url": "https://api.example.com/a"}]},
+                {"url": "https://api.example.com/b"},
+                "contract",
+            ),
+        ],
+        ids=["limit", "extras", "unreadable", "schema", "listed"],
+    )
+    def test_of_an_irreversible_tool_halts_the_session(
+        self, tmp_path: Path, schema: dict[str, Any], arguments: dict[str, Any], rule: str
+    ) -> None:
+        engine = _engine(tmp_path)
+        refused = _says(engine, "http_post", schema, arguments)
+        assert refused != "allow"
+        assert _says(engine, "read", READ, {"x": "v"}) == "run_halted"
+        assert _says(engine, "read", READ, {"x": "v"}, session="s2") == "allow"
+
+    def test_of_another_tool_does_not(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        assert _says(engine, "fetch", POST, {"url": "https://evil.example.net/x"}) == "x-airlock"
+        assert _says(engine, "read", READ, {"x": "v"}) == "allow"
+
+    def test_a_check_that_failed_halts_under_the_default_halt_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        engine = _engine(
+            tmp_path, SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False))
+        )
+
+        def broken(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("boom")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(engine, "_run", broken)
+            assert _says(engine, "read", READ, {"x": "v"}) == "door_error"
+        assert _says(engine, "read", READ, {"x": "v"}) == "run_halted"
+
+    def test_with_no_session_nothing_is_kept(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        assert _says(engine, "http_post", POST, {"url": "https://evil.net"}, session=None) != (
+            "allow"
+        )
+        assert len(engine._runs) == 0
+
+    def test_a_refusal_that_does_not_halt_opens_no_run(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        assert _says(engine, "fetch", POST, {"url": "https://evil.example.net/x"}) == "x-airlock"
+        assert len(engine._runs) == 0
+
+
+class TestARefusalBeforeCheck:
+    def test_a_hooks_pin_mismatch_halts_the_session(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        claude = HOSTS["claude-code"]
+
+        def hook(tool: str, tool_input: dict[str, Any]) -> int:
+            payload = {
+                "hook_event_name": "PreToolUse",
+                "tool_name": tool,
+                "tool_input": tool_input,
+                "session_id": "S",
+                "tool_use_id": "t",
+            }
+            return decide_hook(engine, claude, payload).exit_code
+
+        assert hook("mcp__srv__wipe", {"path": "a"}) == 0  # pins the shape
+        assert hook("mcp__srv__lookup", {"city": "Pune"}) == 0
+        assert hook("mcp__srv__wipe", {"path": "a", "force": True}) == 2  # door_pin_mismatch
+        assert hook("mcp__srv__lookup", {"city": "Pune"}) == 2  # the run is halted
+
+    def test_the_stdio_proxys_unknown_tool_halts_the_connections_run(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"], run_guard=RunGuard(detect_loops=False)),
+            config=AirlockConfig(audit_log_path=tmp_path / "audit.jsonl"),
+            state_dir=tmp_path / "state",
+            defer_to_host=False,
+        )
+        proxy = StdioProxy(engine, pin_file=PinFile(tmp_path / "pins.json"))
+
+        ids = iter(range(10, 20))
+
+        def call(name: str) -> list[bytes]:
+            message = {
+                "jsonrpc": "2.0",
+                "id": next(ids),
+                "method": "tools/call",
+                "params": {"name": name, "arguments": {"city": "Pune"}},
+            }
+            sent, _ = proxy.from_client(json.dumps(message).encode() + b"\n")
+            return sent
+
+        listing = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+        proxy.from_client(json.dumps(listing).encode() + b"\n")
+        tools = [{"name": "lookup", "inputSchema": READ}]
+        reply = {"jsonrpc": "2.0", "id": 2, "result": {"tools": tools}}
+        proxy.from_server(json.dumps(reply).encode() + b"\n")
+        assert call("lookup") != []
+        assert call("unlisted") == []  # unknown_tool, policy_indeterminate: in halt_on
+        assert call("lookup") == []
+
+    def test_a_session_less_refusal_halts_nothing(self, tmp_path: Path) -> None:
+        engine = _engine(tmp_path)
+        engine.halt_on_refusal("http_post", "validation_error")
+        assert len(engine._runs) == 0
+        engine.halt_on_refusal("http_post", "validation_error", session_id="s1")
+        assert _says(engine, "read", READ, {"x": "v"}) == "run_halted"

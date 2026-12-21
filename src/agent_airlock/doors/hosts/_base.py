@@ -660,7 +660,7 @@ def hook_verdict(
         schema, _ = PinStore(engine.state_dir).admit(key, call.arguments)
         if schema is None:
             refused = _pin_refusal(call, adapter.name)
-            engine.audit_refusal(call.tool, refused, principal=principal)
+            _refused(engine, call, refused, principal)
             logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                            decision="deny", rule_id=refused.rule_id)  # fmt: skip
             return refused
@@ -668,7 +668,7 @@ def hook_verdict(
     checked = _checked_arguments(call, schema, anchor=engine.checks_paths())
     if isinstance(checked, str):
         refused = _ANCHOR_REFUSALS[checked](call)
-        engine.audit_refusal(call.tool, refused, principal=principal)
+        _refused(engine, call, refused, principal)
         logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                        decision="deny", rule_id=refused.rule_id)  # fmt: skip
         return refused
@@ -693,7 +693,7 @@ def hook_verdict(
     if verdict.decision != "deny":
         door = _door_reading_refusal(engine, call, anchoring, clash)
         if door is not None:
-            engine.audit_refusal(call.tool, door, principal=principal)
+            _refused(engine, call, door, principal)
             logger.warning("door_hook_decided", host=adapter.name, tool=call.tool,
                            decision="deny", rule_id=door.rule_id)  # fmt: skip
             return door
@@ -715,6 +715,17 @@ def hook_verdict(
         rule_id=verdict.rule_id,
     )
     return verdict
+
+
+def _refused(
+    engine: DecisionEngine, call: HookCall, refused: Verdict, principal: str | None
+) -> None:
+    """Audit a refusal the door made itself and halt the call's run when the policy's
+    ``RunGuard`` says so, as the engine does for its own (``halt_on_refusal``)."""
+    engine.audit_refusal(call.tool, refused, principal=principal)
+    engine.halt_on_refusal(
+        call.tool, refused.block_reason, principal=principal, session_id=call.session_id
+    )
 
 
 def decide_hook(

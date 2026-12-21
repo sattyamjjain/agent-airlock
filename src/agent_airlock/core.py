@@ -2292,6 +2292,25 @@ def _run_context(context: AirlockContext[Any]) -> AirlockContext[Any] | None:
     return ambient_run(context, get_current_context())
 
 
+def refusal_halt_reason(
+    policy: SecurityPolicy | None, func_name: str, block_reason: str | None
+) -> str | None:
+    """Why a refusal of ``func_name`` halts its run under ``policy``'s ``RunGuard``: its
+    block reason is in ``halt_on``, or the tool is one of ``irreversible_tools``. None when
+    it does not halt (no run guard, or a refusal of an already halted run). Shared by
+    ``@Airlock`` and ``DecisionEngine``, which applies it to the refusals a door makes
+    outside the proxy."""
+    guard = policy.run_guard if policy is not None else None
+    if guard is None or policy is None or block_reason == BlockReason.RUN_HALTED.value:
+        return None
+    reason = block_reason or ""
+    if reason in guard.halt_on:
+        return reason
+    if any(policy._matches_pattern(func_name, glob) for glob in guard.irreversible_tools):
+        return f"a call of irreversible '{func_name}' was refused ({reason})"
+    return None
+
+
 def ambient_run(
     context: AirlockContext[Any], ambient: AirlockContext[Any] | None
 ) -> AirlockContext[Any] | None:
@@ -5808,16 +5827,11 @@ class Airlock:
         policy = context._resolved_policy
         if policy is None and isinstance(self.policy, SecurityPolicy):
             policy = self.policy  # a refusal before step 2 resolved nothing
-        guard = policy.run_guard if policy is not None else None
-        if guard is None or refusal.block_reason is BlockReason.RUN_HALTED:
+        reason = refusal.block_reason.value if refusal.block_reason is not None else None
+        halt = refusal_halt_reason(policy, func_name, reason)
+        if halt is None:
             return
-        reason = refusal.block_reason.value if refusal.block_reason is not None else ""
-        if reason in guard.halt_on:
-            context._run_state.halt(reason)
-        elif any(policy._matches_pattern(func_name, glob) for glob in guard.irreversible_tools):
-            context._run_state.halt(f"a call of irreversible '{func_name}' was refused ({reason})")
-        else:
-            return
+        context._run_state.halt(halt)
         logger.warning("run_halted", function=func_name, halt_reason=context._run_state.halt_reason)
 
     def _check_data_flow(

@@ -63,7 +63,14 @@ from .._log import structlog
 from .._tool_tags import tags_key
 from ..config import _DEFAULT_AUDIT_LOG_PATH, AirlockConfig
 from ..context import AirlockContext, get_current_context
-from ..core import _REFUSAL_OBSERVER, Airlock, ambient_run, inherit_identity_from, join_run
+from ..core import (
+    _REFUSAL_OBSERVER,
+    Airlock,
+    ambient_run,
+    inherit_identity_from,
+    join_run,
+    refusal_halt_reason,
+)
 from ..exceptions import AirlockError
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
 from ..policy import PolicyMutationError, SecurityPolicy
@@ -904,7 +911,9 @@ class DecisionEngine:
         try:
             call = self._context_for(request, principal, ambient)
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
-            return self._check_failed(request, exc, request_id, input_digest, principal)
+            refused = self._check_failed(request, exc, request_id, input_digest)
+            self.audit_refusal(request.tool.name, refused, principal=principal)
+            return refused
         recorded = call.agent_id
         answer = self._ask(call)
         self._refresh_config(answer)
@@ -912,12 +921,13 @@ class DecisionEngine:
         if unapplied is not None:
             self.audit_refusal(request.tool.name, unapplied, principal=recorded)
             return unapplied
+        # A refusal below, made outside the proxy, halts the call's run as one the proxy
+        # made would (_refused_outside).
         problem = argument_problem(request.arguments)
         if problem is not None:
             refused = self._unreadable(problem, request_id, input_digest)
             logger.warning("door_reading_refused", tool=request.tool.name, problem=problem[1])
-            self.audit_refusal(request.tool.name, refused, principal=recorded)
-            return refused
+            return self._refused_outside(request, refused, call, ambient, answer)
         try:
             contract, wrapped = self._tool(request.tool.name, request.tool.input_schema, tags)
         except Exception as exc:  # noqa: BLE001 - a schema that does not build is refused
@@ -939,8 +949,7 @@ class DecisionEngine:
                 retryable=False,
                 input_digest=input_digest,
             )
-            self.audit_refusal(request.tool.name, refused, principal=recorded)
-            return refused
+            return self._refused_outside(request, refused, call, ambient, answer)
         try:
             contract.check_extras(request.arguments)
         except ValidationError as exc:
@@ -948,8 +957,7 @@ class DecisionEngine:
             refusal = handle_validation_error(exc, contract.name)
             logger.warning("door_arguments_refused", tool=request.tool.name)
             refused = self._denied([refusal], request_id, input_digest, None)
-            self.audit_refusal(request.tool.name, refused, principal=recorded)
-            return refused
+            return self._refused_outside(request, refused, call, ambient, answer)
         limits = contract.limit_violations(request.arguments)
         if limits:
             # The schema's own x-airlock limits, before any gate spends a token.
@@ -968,13 +976,70 @@ class DecisionEngine:
                 input_digest=input_digest,
             )
             logger.warning("door_limits_refused", tool=request.tool.name, count=len(limits))
-            self.audit_refusal(request.tool.name, refused, principal=recorded)
-            return refused
+            return self._refused_outside(request, refused, call, ambient, answer)
+        joined = False
         try:
             self._join_run(call, request, ambient)
+            joined = True
             return self._run(request, contract, wrapped, request_id, input_digest, call, answer)
         except Exception as exc:  # noqa: BLE001 - a check that failed never allows
-            return self._check_failed(request, exc, request_id, input_digest, recorded)
+            refused = self._check_failed(request, exc, request_id, input_digest)
+            return self._refused_outside(request, refused, call, ambient, answer, joined=joined)
+
+    def _refused_outside(
+        self,
+        request: CheckRequest,
+        refused: Verdict,
+        call: AirlockContext[Any],
+        ambient: AirlockContext[Any] | None,
+        answer: _Answer,
+        *,
+        joined: bool = False,
+    ) -> Verdict:
+        """Audit a refusal ``check()`` made outside the proxy, and halt the call's run when
+        the policy's ``RunGuard`` says so (``core.refusal_halt_reason``), as ``@Airlock``
+        halts its run on a refusal. A run the call has not joined yet is joined to halt it.
+        The refusal stands whatever the halt does."""
+        self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
+        try:
+            halt = refusal_halt_reason(answer.policy, request.tool.name, refused.block_reason)
+            if halt is not None:
+                if not joined:
+                    self._join_run(call, request, ambient)
+                call._run_state.halt(halt)
+                logger.warning("run_halted", function=request.tool.name, halt_reason=halt)
+        except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
+            logger.error("door_halt_failed", tool=request.tool.name, error_type=type(exc).__name__)
+        return refused
+
+    def halt_on_refusal(
+        self,
+        tool: str,
+        block_reason: str | None,
+        *,
+        principal: str | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        """Halt the run ``principal`` (else the engine's agent) and ``session_id`` name when
+        the policy's ``RunGuard`` says a refusal of ``tool`` with ``block_reason`` halts it:
+        for a refusal a door makes before or after ``check()`` (an unknown or app-only
+        tool, a pin mismatch, a relative path), as ``check()`` does for its own. A call that
+        names no session belongs to no run, so nothing is halted. Never raises."""
+        if session_id is None:
+            return
+        try:
+            call: AirlockContext[Any] = AirlockContext(
+                agent_id=principal or self.agent_id,
+                roles=list(self.agent_roles),
+                session_id=session_id,
+            )
+            halt = refusal_halt_reason(self._ask(call).policy, tool, block_reason)
+            if halt is None:
+                return
+            self._runs.run(call.agent_id, session_id)._run_state.halt(halt)
+            logger.warning("run_halted", function=tool, halt_reason=halt)
+        except Exception as exc:  # noqa: BLE001 - the refusal stands without the halt
+            logger.error("door_halt_failed", tool=tool, error_type=type(exc).__name__)
 
     def _check_failed(
         self,
@@ -982,9 +1047,8 @@ class DecisionEngine:
         exc: Exception,
         request_id: str,
         input_digest: str,
-        recorded: str | None,
     ) -> Verdict:
-        """The refusal of a call Airlock could not check (rule ``door_error``), audited."""
+        """The refusal of a call Airlock could not check (rule ``door_error``)."""
         logger.error(
             "door_check_failed",
             tool=request.tool.name,
@@ -1001,7 +1065,6 @@ class DecisionEngine:
             retryable=False,
             input_digest=input_digest,
         )
-        self.audit_refusal(request.tool.name, refused, principal=recorded)
         return refused
 
     @staticmethod
@@ -1128,8 +1191,7 @@ class DecisionEngine:
                 input_digest=input_digest,
             )
             logger.warning("door_listed_arguments_refused", tool=request.tool.name)
-            self.audit_refusal(request.tool.name, refused, principal=call.agent_id)
-            return refused
+            return self._refused_outside(request, refused, call, None, answer, joined=True)
         sent = json.loads(json.dumps(request.arguments, default=str))
         return Verdict(
             request_id=request_id,

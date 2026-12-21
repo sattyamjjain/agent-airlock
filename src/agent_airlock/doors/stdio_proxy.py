@@ -482,18 +482,18 @@ class StdioProxy:
                 f"AIRLOCK_BLOCK: tool '{name[:MAX_TOOL_NAME]}' was not in a tools/list this proxy "
                 "admitted, so its contract is unknown and the call is refused"
             )
-            self._audit(name[:MAX_TOOL_NAME], text, "unknown_tool")
+            self._refuse_call(name[:MAX_TOOL_NAME], text, "unknown_tool")
             return [], [_refused(request_id, refusal_text({"error": text}))]
         if name in self._app_only and not self.allow_app_only_tools:
             text = (
                 f"AIRLOCK_BLOCK: tool '{name}' is for the server's UI only (MCP Apps visibility "
                 "'app'), and this proxy cannot tell the UI's calls from the model's"
             )
-            self._audit(name, text, "app_only_tool")
+            self._refuse_call(name, text, "app_only_tool")
             return [], [_refused(request_id, text)]
         if not isinstance(arguments, Mapping):
             text = f"AIRLOCK_BLOCK: the arguments of '{name}' are not an object"
-            self._audit(name, text, "unreadable_arguments")
+            self._refuse_call(name, text, "unreadable_arguments")
             return [], [_refused(request_id, text)]
         verdict = self.engine.check(
             {
@@ -762,6 +762,13 @@ class StdioProxy:
         if what == _FROM_SERVER and entry is None:
             return []
         return [_error(request_id, _INTERNAL_ERROR, "airlock: could not check this message")]
+
+    def _refuse_call(self, tool: str, text: str, rule_id: str) -> None:
+        """A ``tools/call`` the proxy refused before the engine saw it: audited, and the
+        connection's run halted when the policy's ``RunGuard`` says so, as the engine halts
+        it for its own refusals. Never raises."""
+        self._audit(tool, text, rule_id)
+        self.engine.halt_on_refusal(tool, "policy_indeterminate", session_id=self.session_id)
 
     def _audit(
         self, tool: str, text: str, rule_id: str, *, block_reason: str = "policy_indeterminate"
