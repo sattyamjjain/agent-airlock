@@ -1329,14 +1329,23 @@ _FEFF_PLACES = {
 
 
 class TestAValueLedByAByteOrderMarkIsReadTrimmed:
-    """The engine's readers trim only Python whitespace, so to them a ``file:`` URI, ``~``
-    path or absolute path led by U+FEFF is no path; a host that trims it opens the path."""
+    """A ``file:`` URI, ``~`` path or absolute path led by U+FEFF is the path a host that
+    trims it opens. Until 1.3.10 only the door's own reading read it so; since then step 3
+    selects and reads it too (``_base_dir.path_texts``), as sent and trimmed."""
 
     @pytest.fixture
     def setup(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> tuple[DecisionEngine, Path, str]:
-        engine, work = _door(tmp_path, [])
+        _, work = _door(tmp_path, [])
+        # (1.3.10) step 3 also reads such a value as sent, a relative path under the hook's
+        # cwd, which doubles the depth of this deep temporary directory: room for it
+        fs = FilesystemPolicy(allowed_roots=[work], max_path_depth=64)
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]),
+            config=AirlockConfig(filesystem_policy=fs),
+            state_dir=tmp_path / "state2",
+        )
         home = (tmp_path / "home").resolve()
         (home / ".ssh").mkdir(parents=True)
         (home / ".ssh" / "id_rsa").write_text("k")

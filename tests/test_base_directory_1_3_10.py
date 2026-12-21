@@ -1430,3 +1430,91 @@ class TestEveryReaderReadsAFileUriAlike:
             refused = save(path=value)
         assert isinstance(refused, dict), value
         assert refused["metadata"]["violation_type"] == "lease_scope", value
+
+
+class TestAValueAHostTrimsIntoAPathIsSelectedAsOne:
+    """(1.3.10) Step 3's shape tests read each text a host may read a value as (trimmed of
+    whitespace and U+FEFF, prepared as a WHATWG URL parser prepares one), so a value one of
+    them makes a path is read as a path."""
+
+    _NESTED = (
+        {"opts": {"x": "\ufeff/etc/passwd"}},
+        {"opts": {"x": "\ufeff~/.ssh/id_rsa"}},
+        {"opts": {"x": "\x01/etc/passwd"}},
+        {"opts": {"x": "\ufeff..\ufeff"}},
+        {"items": ["\ufeff/etc/passwd"]},
+        {"opts": {"\ufeff/etc/passwd": 1}},
+    )
+
+    @pytest.mark.parametrize("arguments", _NESTED)
+    def test_under_a_base_directory(
+        self, tmp_path: Path, work: Path, arguments: dict[str, Any]
+    ) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        (key,) = arguments
+        kind = "array" if isinstance(arguments[key], list) else "object"
+        schema = {"type": "object", "properties": {key: {"type": kind}}}
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "t", "input_schema": schema},
+            "arguments": arguments,
+        }
+        with reading_under(str(work)):
+            assert _fs_engine(tmp_path, work).check(request).decision == "deny"
+
+    @pytest.mark.parametrize("arguments", _NESTED)
+    def test_in_process(
+        self, work: Path, arguments: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(work)
+        policy = FilesystemPolicy(allowed_roots=[work], deny_patterns=["**/.ssh/**"])
+
+        @Airlock(config=AirlockConfig(filesystem_policy=policy))
+        def tool(opts: Any = None, items: Any = None) -> str:
+            return "ran"
+
+        assert isinstance(tool(**arguments), dict)
+
+    def test_text_that_is_no_path_is_still_not_read(self, work: Path) -> None:
+        policy = FilesystemPolicy(allowed_roots=[work])
+
+        @Airlock(config=AirlockConfig(filesystem_policy=policy))
+        def tool(opts: Any) -> str:
+            return "ran"
+
+        for text in ("\ufeffhello world", "application/json\ufeff", " and/or ", "\ufeffv1.2"):
+            assert tool(opts={"x": text}) == "ran", text
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"x": "leak.txt\ufeff"},  # a file extension only once trimmed
+            {"x": "leak.txt\x01"},  # only as a WHATWG parser prepares it
+            {"opts": {"x": "out/secret.txt\ufeff"}},  # a separator and an extension
+        ],
+    )
+    def test_a_name_or_extension_only_a_host_reads(
+        self, tmp_path: Path, work: Path, arguments: dict[str, Any], monkeypatch: Any
+    ) -> None:
+        from agent_airlock._base_dir import reading_under
+
+        outside = _outside(tmp_path, work)
+        (work / "leak.txt").symlink_to(outside / "secret.txt")
+        (key,) = arguments
+        kind = "string" if isinstance(arguments[key], str) else "object"
+        schema = {"type": "object", "properties": {key: {"type": kind}}}
+        request = {
+            "schema": "airlock.check/v1",
+            "tool": {"name": "t", "input_schema": schema},
+            "arguments": arguments,
+        }
+        with reading_under(str(work)):
+            assert _fs_engine(tmp_path, work).check(request).decision == "deny"
+        monkeypatch.chdir(work)
+
+        @Airlock(config=AirlockConfig(filesystem_policy=FilesystemPolicy(allowed_roots=[work])))
+        def tool(x: Any = None, opts: Any = None) -> str:
+            return "ran"
+
+        assert isinstance(tool(**arguments), dict)

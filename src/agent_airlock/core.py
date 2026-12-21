@@ -906,7 +906,9 @@ def _looks_like_path(key: str, value: Any) -> bool:
     Uses heuristics based on:
     - Parameter name patterns
     - Value patterns (absolute, drive-rooted, home-relative or traversing shape, path
-      separators, common file extensions)
+      separators, common file extensions), read since 1.3.10 in each text a host may read
+      the value as (``_base_dir.path_texts``: trimmed of whitespace and U+FEFF, prepared
+      as a WHATWG URL parser prepares one), so ``\ufeff/etc/passwd`` is a path
     """
     if not isinstance(value, str):
         return False
@@ -915,14 +917,18 @@ def _looks_like_path(key: str, value: Any) -> bool:
     if key.lower() in PATH_PARAM_NAMES:
         return True
 
-    # Check value patterns
+    return any(_shaped_like_a_path(form) for form in path_texts(value))
+
+
+def _shaped_like_a_path(value: str) -> bool:
+    """:func:`_looks_like_path`'s value patterns, for one text."""
     value_lower = value.lower()
 
     # Absolute, drive-rooted, home-relative or parent-traversing by shape: the test the
     # nested walk applies. Until 0.10.26 only the first two were read here, so a bare
     # ``~`` or ``..`` under a parameter not named like a path had no separator to match
     # and never reached the filesystem gate, while the same value inside a list did.
-    if _is_absolute_or_escaping(value):
+    if _absolute_or_escaping_text(value.strip()):
         return True
 
     # Relative paths with separators
@@ -989,8 +995,12 @@ _PATH_EXTENSIONS = (".txt", ".json", ".yaml", ".yml", ".env", ".py")
 
 
 def _is_absolute_or_escaping(value: str) -> bool:
-    """An absolute, drive-rooted, home-relative or parent-traversing path, by its shape."""
-    stripped = value.strip()
+    """An absolute, drive-rooted, home-relative or parent-traversing path, by its shape, in
+    any text a host may read it as (1.3.10, ``_base_dir.path_texts``)."""
+    return any(_absolute_or_escaping_text(form.strip()) for form in path_texts(value))
+
+
+def _absolute_or_escaping_text(stripped: str) -> bool:
     return (
         stripped.startswith(("/", "\\"))
         or _HOME_RELATIVE.match(stripped) is not None
@@ -1008,10 +1018,17 @@ def _looks_like_nested_path(key: str, value: str) -> bool:
     nested string is a path when its shape is absolute, home-relative or traversing, or
     when it sits under a path-named key and has a separator or a file extension, or when
     it has both a separator and a file extension. A MIME type (``application/json``),
-    ``and/or`` in prose, or a bare word under ``source`` is not.
+    ``and/or`` in prose, or a bare word under ``source`` is not. Since 1.3.10 each test
+    reads every text a host may read the value as (``_base_dir.path_texts``).
     """
     if _is_absolute_or_escaping(value):
         return True
+    return any(_nested_path_text(key, form) for form in path_texts(value))
+
+
+def _nested_path_text(key: str, value: str) -> bool:
+    """:func:`_looks_like_nested_path`'s separator and extension tests, for one text (1.3.10:
+    each text a host may read the value as)."""
     has_separator = "/" in value or "\\" in value
     has_extension = value.lower().endswith(_PATH_EXTENSIONS)
     if key.lower() in PATH_PARAM_NAMES:
