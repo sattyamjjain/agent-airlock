@@ -22,8 +22,10 @@ door applies them. A policy that sets the source-to-sink gate (:data:`NOT_APPLIE
 refuses every call, with the reason and an audit record, while its policy sets one (a
 reloaded policy file, a resolver); :meth:`DecisionEngine.policy_digest` raises too. A policy
 that sets the capability gate (:data:`WARNED_IN_A_DOOR`, ``@requires``; Airlock's own
-postures do) is run without it: the engine says once, in a warning, that it is not applied,
-and again when a reload adds it back, and :meth:`DecisionEngine.not_applied` names it.
+postures do) is run without it: the engine says, in a warning, that it is not applied, once
+for each policy that sets it and again when a reload adds it back, and
+:meth:`DecisionEngine.not_applied` names it. A copy the engine makes of a policy keeps its
+class and its freeze (:func:`_rebuilt`); a subclass it cannot copy is refused.
 
 The caller's identity comes from the engine's configuration or the serve token's
 principal, never from the request. An in-process adapter (``integrations._engine_hooks``)
@@ -64,7 +66,7 @@ from ..context import AirlockContext, get_current_context
 from ..core import _REFUSAL_OBSERVER, Airlock, ambient_run, inherit_identity_from, join_run
 from ..exceptions import AirlockError
 from ..oversight import OversightRequest, OversightResponse, OversightVerdict
-from ..policy import SecurityPolicy
+from ..policy import PolicyMutationError, SecurityPolicy
 from ..policy_file import PolicyFile
 from ..roles import ROLES_ATTRIBUTE, merge_roles
 from ..self_heal import AirlockResponse, handle_validation_error
@@ -90,9 +92,10 @@ MAX_CACHED_CONTRACTS = 512
 #: What the proxy's body returns: it never runs the tool.
 NOT_RUN = "airlock door: checked, not run"
 
-#: How many (settings, policy digest) pairs one engine remembers having logged a refusal of
-#: what every door refuses, oldest first out: a resolver with endless answers cannot grow
-#: it without bound (one it forgot is logged again).
+#: How many (settings, policy digest) pairs one engine remembers having logged, for a
+#: refusal of what every door refuses and, apart, for a warning about what a door does not
+#: apply; oldest first out: a resolver with endless answers cannot grow either without
+#: bound (one forgotten is logged again).
 MAX_LOGGED_REFUSALS = 64
 
 _CAPTURED: ContextVar[list[dict[str, Any]] | None] = ContextVar(
@@ -131,23 +134,37 @@ WARNED_IN_A_DOOR: dict[str, str] = {
     ),
 }
 
-#: The structlog event a door's warning is logged as: once at start, and once each time a
-#: reload adds a setting back.
+#: The structlog event a door's warning is logged as: once for each policy that sets a
+#: setting, and again after a reload adds one back.
 NOT_APPLIED_EVENT = "door_setting_not_applied"
 
 
 class DoorPolicyError(AirlockError):
-    """The policy sets what no door applies (:data:`NOT_APPLIED_IN_A_DOOR`).
+    """The policy sets what no door applies (:data:`NOT_APPLIED_IN_A_DOOR`), or is a
+    ``SecurityPolicy`` subclass a door cannot copy.
 
     Not a ``ValueError``: LiteLLM starts its proxy without a guardrail whose constructor
     raises a ``ValueError`` or ``TypeError``.
 
     Attributes:
-        settings: The settings the policy sets that no door applies.
+        settings: The settings the policy sets that no door applies (empty for a class a
+            door cannot copy).
+        policy_class: The ``SecurityPolicy`` subclass a door could not rebuild from
+            ``SecurityPolicy``'s fields; None for a refused setting.
     """
 
-    def __init__(self, settings: tuple[str, ...]) -> None:
+    def __init__(self, settings: tuple[str, ...] = (), *, policy_class: type | None = None) -> None:
         self.settings = settings
+        self.policy_class = policy_class
+        if policy_class is not None:
+            name = f"{policy_class.__module__}.{policy_class.__qualname__}"
+            super().__init__(
+                f"the policy is a {name}, which a door cannot rebuild from SecurityPolicy's "
+                "fields (its constructor takes others), so it cannot copy the policy and keep "
+                "the class's own checks; give the door a SecurityPolicy, or a subclass whose "
+                "constructor takes SecurityPolicy's fields"
+            )
+            return
         why = "; ".join(f"{name}: {NOT_APPLIED_IN_A_DOOR[name]}" for name in settings)
         super().__init__(f"the policy sets {', '.join(settings)}, which no door applies ({why})")
 
@@ -187,25 +204,45 @@ def _say_not_applied(found: tuple[str, ...]) -> None:
     )
 
 
+def _digest_of(policy: SecurityPolicy | None) -> str | None:
+    """``policy``'s digest, None for no policy or one whose digest cannot be worked out."""
+    if policy is None:
+        return None
+    try:
+        return policy._compute_policy_digest()
+    except Exception:  # noqa: BLE001 - said without a digest rather than not at all
+        return None
+
+
 class _NotAppliedNotice:
-    """What one door last said it does not apply, so it says it once: at start, then when a
-    reload adds a setting back. An engine and its :meth:`DecisionEngine.without_deferral`
-    sibling share one, so the sibling never says it again."""
+    """What one door has said it does not apply, so it says each once: a bounded set of
+    (settings, policy digest), oldest first out, so callers whose policies differ get one
+    warning each, not one per switch between them. Cleared only when the policy source
+    reloads (a ``PolicyFile``'s load) or the ``[airlock]`` table the engine follows changes:
+    then a setting a reload adds back is said again. An engine and its
+    :meth:`DecisionEngine.without_deferral` sibling share one, so the sibling never says it
+    again."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._current: tuple[str, ...] = ()
+        self._said: OrderedDict[tuple[str, str | None], None] = OrderedDict()
+        self._load: object | None = None
 
-    @property
-    def current(self) -> tuple[str, ...]:
-        return self._current
-
-    def note(self, found: tuple[str, ...]) -> None:
+    def note(
+        self, found: tuple[str, ...], policy: SecurityPolicy | None, load: object | None
+    ) -> None:
+        """Say ``found`` unless said since ``load`` (what the source last loaded) for a
+        policy with ``policy``'s digest."""
+        key = (", ".join(found), _digest_of(policy)) if found else None
         with self._lock:
-            added = any(name not in self._current for name in found)
-            self._current = found
-        if added:
-            _say_not_applied(found)
+            if load is not self._load:
+                self._load, self._said = load, OrderedDict()
+            if key is None or key in self._said:
+                return
+            self._said[key] = None
+            while len(self._said) > MAX_LOGGED_REFUSALS:
+                self._said.popitem(last=False)
+        _say_not_applied(found)
 
 
 #: The notice a sibling engine is built to share (set only while :meth:`without_deferral`
@@ -232,23 +269,56 @@ def _without_unapplied(
     that gate anyway (``red_team``, the benign-cost replay): the engine still refuses the
     original. No ``AirlockConfig`` field is on that list, so a config needs no copy.
 
-    The copy is the policy in every other respect, as :meth:`DecisionEngine._with_deferral`'s
-    is: the same class, frozen when the policy was, and its runtime state (rate-limit
-    buckets, revoked grants, amplification ledgers) shared by reference.
+    The copy is the policy in every other respect (:func:`_rebuilt`, as the engine's own
+    copy is): its class, its runtime state, and its freeze, a frozen policy changed since
+    ``freeze()`` included, which stays refused (``frozen_policy_digest``).
+
+    Raises:
+        DoorPolicyError: The policy is a subclass whose constructor does not take
+            ``SecurityPolicy``'s fields.
     """
     if not isinstance(policy, SecurityPolicy):
         return policy, ()
     found = _unapplied(policy)
     if not found:
         return policy, ()
-    kwargs: dict[str, Any] = dict(policy._public_kwargs())
-    kwargs.update((name, None) for name in found)
-    stripped = type(policy)(**kwargs)
-    stripped._share_state(policy)
-    if policy.is_frozen():
-        # What freeze() does, minus its rebuild as a plain SecurityPolicy.
-        stripped._frozen_digest = stripped._compute_policy_digest()
-    return stripped, found
+    return _rebuilt(policy, **dict.fromkeys(found)), found
+
+
+#: The prefix of the digest a copy of a frozen policy changed after ``freeze()`` stores in
+#: place of its own: no digest it works out equals it, so the copy stays refused as the
+#: policy is (``frozen_policy_digest``), never frozen afresh over the change.
+_CHANGED_AFTER_FREEZE = "changed-after-freeze:"
+
+
+def _rebuilt(source: SecurityPolicy, **changes: Any) -> SecurityPolicy:
+    """A copy of ``source`` with ``changes`` to its public fields, built as ``source``'s own
+    class (so a subclass's overridden ``check()`` keeps applying, never a plain
+    ``SecurityPolicy`` in its place), sharing its runtime state by reference (rate-limit
+    buckets, revoked grants, amplification ledgers: ``SecurityPolicy._share_state``).
+
+    A frozen ``source`` gives a frozen copy, its digest set here rather than by
+    ``freeze()``, which rebuilds as a plain ``SecurityPolicy``. A frozen ``source`` changed
+    since ``freeze()`` gives a copy that does not verify either: the change is refused in
+    the copy as in the policy, not frozen into it.
+
+    Raises:
+        DoorPolicyError: ``source``'s class cannot be built from ``SecurityPolicy``'s
+            fields (its constructor takes others).
+    """
+    try:
+        copy = type(source)(**{**source._public_kwargs(), **changes})
+    except Exception as exc:  # noqa: BLE001 - refused by name, never rebuilt as another class
+        raise DoorPolicyError(policy_class=type(source)) from exc
+    copy._share_state(source)
+    if source.is_frozen():
+        try:
+            source.verify_frozen()
+        except PolicyMutationError:
+            copy._frozen_digest = f"{_CHANGED_AFTER_FREEZE}{source._frozen_digest}"
+        else:
+            copy._frozen_digest = copy._compute_policy_digest()
+    return copy
 
 
 def default_state_dir() -> Path:
@@ -352,13 +422,16 @@ class DecisionEngine:
 
     Raises:
         DoorPolicyError: With ``refuse_at_start``, the policy, a ``PolicyFile``'s last load or
-            the config sets what every door refuses (:data:`NOT_APPLIED_IN_A_DOOR`). One that
-            a resolver returns, or a reload adds, later refuses each call.
+            the config sets what every door refuses (:data:`NOT_APPLIED_IN_A_DOOR`), or the
+            policy is a subclass the engine cannot copy to defer an escalation to the host
+            (its constructor does not take ``SecurityPolicy``'s fields). One that a resolver
+            returns, or a reload adds, later refuses each call.
 
     A policy, a ``PolicyFile``'s last load or a config that sets what a door does not apply
-    but starts under (:data:`WARNED_IN_A_DOOR`) is logged once, at warning level, when the
-    engine is built; one that a resolver returns, or a reload adds, when a call first meets
-    it. No call is refused for it.
+    but starts under (:data:`WARNED_IN_A_DOOR`) is logged, at warning level, when the engine
+    is built; one that a resolver returns, or a reload adds, when a call first meets it:
+    once for each policy that sets it, until the policy source reloads. No call is refused
+    for it.
 
     Every engine refuses arguments that readers of the same JSON would read differently
     (:func:`.wire.argument_problem`), in-process adapters' too: a tool an adapter hands on
@@ -406,14 +479,18 @@ class DecisionEngine:
             _refuse_unapplied(None, config or self._config_from)
         self.config = self._placed(config or self._config_from or AirlockConfig())
         self._lock = threading.Lock()
-        self._notice = _SHARED_NOTICE.get() or _NotAppliedNotice()
-        self._notice.note(_warned(held, config or self._config_from))
         self._logged_refusals: OrderedDict[tuple[str, str | None], None] = OrderedDict()
         self._tools: OrderedDict[tuple[Any, ...], tuple[ToolContract, Callable[..., Any]]] = (
             OrderedDict()
         )
         self._derived: dict[int, tuple[weakref.ref[SecurityPolicy], SecurityPolicy]] = {}
         self._runs = _runs if _runs is not None else RunStore(guard_keys=door_session_guards)
+        if refuse_at_start and held is not None:
+            # A subclass the door cannot copy to defer to the host is refused now, by name
+            # (DoorPolicyError), rather than on every call as a failed resolver.
+            self._with_deferral(held)
+        self._notice = _SHARED_NOTICE.get() or _NotAppliedNotice()
+        self._notice.note(_warned(held, config or self._config_from), held, self._load())
 
     # -- configuration ------------------------------------------------------------------
 
@@ -437,6 +514,14 @@ class DecisionEngine:
             return None
         config = getattr(self._source, "config", None)
         return config if isinstance(config, AirlockConfig) else None
+
+    def _load(self) -> object | None:
+        """What the policy source last loaded, for the notice to clear on a reload: a
+        ``PolicyFile``'s last load, else the ``[airlock]`` table this engine follows (None
+        for a policy given as is, or a resolver with none)."""
+        if isinstance(self._source, PolicyFile):
+            return self._source.loaded
+        return self._config_from
 
     def _refresh_config(self) -> None:
         """Follow a reloaded policy file's ``[airlock]`` table: the proxies are rebuilt
@@ -539,8 +624,9 @@ class DecisionEngine:
             Exception: Whatever the policy resolver raises.
         """
         self._refresh_config()
-        found = _warned(self._current(None), self.config)
-        self._notice.note(found)
+        current = self._current(None)
+        found = _warned(current, self.config)
+        self._notice.note(found, current, self._load())
         return found
 
     def _current(self, context: AirlockContext[Any] | None) -> SecurityPolicy | None:
@@ -564,19 +650,23 @@ class DecisionEngine:
 
     def _with_deferral(self, source: SecurityPolicy) -> SecurityPolicy:
         """``source``, or, when it names no approver of its own, a copy whose approver
-        defers to the host. One copy per source policy, sharing the source's runtime state
-        by reference (``SecurityPolicy._share_state``), so a resolver that alternates
-        between policies, or a reloaded one, never hands a call a fresh bucket."""
+        defers to the host. One copy per source policy (:func:`_rebuilt`: ``source``'s own
+        class, its freeze, a change since ``freeze()`` still refused), sharing the source's
+        runtime state by reference (``SecurityPolicy._share_state``), so a resolver that
+        alternates between policies, or a reloaded one, never hands a call a fresh bucket.
+
+        Raises:
+            DoorPolicyError: ``source`` is a subclass whose constructor does not take
+                ``SecurityPolicy``'s fields: refused when the engine is built, and as a
+                failed resolver for a policy a resolver returns.
+        """
         if source.approver is not None or not self._defer_to_host:
             return source
         with self._lock:
             entry = self._derived.get(id(source))
             if entry is not None and entry[0]() is source:
                 return entry[1]
-            derived = SecurityPolicy(**{**source._public_kwargs(), "approver": _DeferToHost()})
-            if source.is_frozen():
-                derived = derived.freeze()
-            derived._share_state(source)
+            derived = _rebuilt(source, approver=_DeferToHost())
             self._derived = {k: v for k, v in self._derived.items() if v[0]() is not None}
             self._derived[id(source)] = (weakref.ref(source), derived)
             return derived
@@ -635,7 +725,8 @@ class DecisionEngine:
     def audit_refusal(self, tool: str, verdict: Verdict, *, principal: str | None = None) -> None:
         """Write the audit record of a refusal no gate wrote: a schema the check cannot
         build, arguments refused before the gates, a check that failed, or a door's own
-        refusal (a pin mismatch, a relative path, an unreadable payload). Never raises."""
+        refusal (a pin mismatch, a relative path, an unreadable payload), with the verdict's
+        policy digest when it names one. Never raises."""
         from ..audit import AuditLogger
 
         config = self.config
@@ -651,6 +742,7 @@ class DecisionEngine:
                 error=verdict.reason,
                 rule_id=verdict.rule_id,
                 policy_layer=verdict.policy_layer or "contract",
+                policy_digest=verdict.policy_digest,
             )
         except Exception as exc:  # noqa: BLE001 - the refusal stands without its record
             logger.error("door_refusal_unaudited", tool=tool, error_type=type(exc).__name__)
@@ -662,19 +754,30 @@ class DecisionEngine:
     ) -> Verdict | None:
         """The refusal of every call while the policy or the ``[airlock]`` table sets what
         every door refuses (an engine started anyway, a reload that added it, a resolver's
-        answer for this call); None otherwise. The resolver is asked with the context the
-        call runs under, so one that answers by caller is judged on this caller's policy.
-        What a door does not apply but starts under is logged once instead."""
+        answer for this call), naming the policy's digest; None otherwise. The resolver is
+        asked inside the context the call runs under, passed and entered, so one that
+        answers by caller is judged on this caller's policy whether it reads its argument
+        or ``get_current_context()``. What a door does not apply but starts under is logged
+        once instead (:class:`_NotAppliedNotice`)."""
+        current: SecurityPolicy | None = None
+        read = False
         try:
-            current = self._current(self._context_for(request, principal))
+            with self._context_for(request, principal) as context:
+                current = self._current(context)
+            read = True
         except Exception:  # noqa: BLE001 - the call's own check refuses a failing resolver
             current = None
-        self._notice.note(_warned(current, self.config))
+        self._notice.note(_warned(current, self.config), current, self._load())
         found = _unapplied(current, self.config)
         if not found:
+            if read and self._logged_refusals:
+                # Read and refused nothing: a later refusal is logged again.
+                with self._lock:
+                    self._logged_refusals.clear()
             return None
         names = ", ".join(found)
-        self._log_refusal(names, current)
+        digest = _digest_of(current)
+        self._log_refusal(names, digest)
         return Verdict(
             request_id=request_id,
             decision="deny",
@@ -685,17 +788,15 @@ class DecisionEngine:
             rule_id="door_policy_unapplied",
             policy_layer="contract",
             retryable=False,
+            policy_digest=digest,
             input_digest=input_digest,
         )
 
-    def _log_refusal(self, names: str, policy: SecurityPolicy | None) -> None:
-        """Log that ``names`` refuse every call, once for each (settings, policy digest):
-        after start, after a reload, for each resolver answer that differs. Every refused
-        call still gets its verdict and audit record."""
-        try:
-            digest = policy._compute_policy_digest() if policy is not None else None
-        except Exception:  # noqa: BLE001 - logged, rather than lost to a digest that failed
-            digest = None
+    def _log_refusal(self, names: str, digest: str | None) -> None:
+        """Log that ``names`` refuse every call, once for each (settings, policy digest)
+        until a call's policy, read, sets none of them: so "refused, allowed, refused again"
+        logs twice, and each resolver answer that differs is logged. A resolver that fails
+        clears nothing. Every refused call still gets its verdict and audit record."""
         key = (names, digest)
         with self._lock:
             if key in self._logged_refusals:

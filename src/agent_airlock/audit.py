@@ -171,8 +171,13 @@ class AuditRecord:
     # (``GuardResult.note``; a quarantine's kind, value, reason, who set it and when); on a
     # record ``airlock quarantine add`` or ``release`` writes, that action and the same
     # facts. Never shown to the model. None otherwise, so other records keep their bytes;
-    # last, so the keys before it keep their order.
+    # after the fields before it, so their keys keep their order.
     guard_note: dict[str, str] | None = None
+    # The digest of the policy a door refused the call under, when the door wrote the
+    # record itself and its verdict names one (``DecisionEngine.audit_refusal``). None
+    # otherwise, so other records keep their bytes; last, so the keys before it keep their
+    # order.
+    policy_digest: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary, excluding None values."""
@@ -484,6 +489,7 @@ class AuditLogger:
         delegation_chain: list[str] | None = None,
         shadow_refusals: list[dict[str, Any]] | None = None,
         guard_note: dict[str, str] | None = None,
+        policy_digest: str | None = None,
     ) -> None:
         """Write an audit record to the log file.
 
@@ -526,6 +532,8 @@ class AuditLogger:
                 (0.13.0). Recorded only when non-empty.
             guard_note: The operator facts of the guard that refused the call, or of an
                 ``airlock quarantine`` action (0.18.3). Recorded only when non-empty.
+            policy_digest: The digest of the policy a door refused the call under, on a
+                record the door writes itself. Recorded only when set.
         """
         from .telemetry import note_record
 
@@ -584,6 +592,7 @@ class AuditLogger:
             guard_note=dict(guard_note) if guard_note else None,
             trace_id=ids["trace_id"] if ids else None,
             span_id=ids["span_id"] if ids else None,
+            policy_digest=policy_digest,
         )
 
         self._write_record(record)

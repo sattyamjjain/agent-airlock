@@ -241,6 +241,18 @@ class TestTheReplay:
         for name in self.SIX:
             assert f"`{name}`" in note
 
+    def test_the_six_are_policy_presets(self) -> None:
+        """``apply_india_dpdp_2023`` builds a bundle, but it is a ``policy`` preset like the
+        other five, and the note says so."""
+        from agent_airlock.policy_presets import _PRESET_REGISTRY
+
+        assert {_PRESET_REGISTRY[name].surface for name in self.SIX} == {"policy"}
+        results = (Path(run.__file__).parent / "RESULTS.md").read_text(encoding="utf-8")
+        note = results[results.index("**The capability check is not in these rows.**") :]
+        note = " ".join(note[: note.index("\n\n")].split())
+        assert "`call`" not in note
+        assert "Six arms set `capability_policy`, all `policy` presets" in note
+
     @pytest.mark.parametrize("name", SIX)
     def test_the_arms_that_set_capability_policy_replay(self, tmp_path: Path, name: str) -> None:
         (arm,) = [arm for arm in run.preset_arms()[0] if arm.name == name]

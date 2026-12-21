@@ -596,13 +596,15 @@ def red_team(
     ``data_flow_policy`` nor ``capability_policy``: the first is left out of the policy and
     config the attacks run under (the engine refuses a policy that sets it), the second
     stays and is not applied, and one warning names both. The rest of the policy is used as
-    it is: its class, a freeze and its runtime state (rate limits spent, grants revoked). A
+    it is: its class, a freeze (a frozen policy changed since ``freeze()`` stays refused, so
+    no attack is tested) and its runtime state (rate limits spent, grants revoked). A
     resolver is used as it is.
 
     Raises:
         DoorPolicyError: ``policy`` is a ``PolicyFile`` whose last load sets
             ``data_flow_policy``, which the door engine refuses (a resolver that returns one
-            has every attack refused).
+            has every attack refused), or a policy that sets it is a subclass whose
+            constructor does not take ``SecurityPolicy``'s fields.
     """
     from .doors.engine import DecisionEngine, _warned, _without_unapplied
     from .policy import SecurityPolicy
@@ -721,7 +723,10 @@ def to_sarif(report: RedTeamReport, *, version: str, source: str) -> dict[str, A
     """A SARIF 2.1.0 log: one error per attack that got through, one warning per tool that
     was skipped, went untested or had attacks a rate limit or budget decided.
 
-    The run's one ``invocation`` carries the report's warnings: what the attacks ran under
+    The run's one ``invocation`` carries the run's exit status (``exitCode``, as
+    :attr:`RedTeamReport.exit_code`), whether it was complete (``executionSuccessful`` is
+    false when a tool was skipped or untested, or a rate limit or budget decided attacks:
+    :attr:`RedTeamReport.incomplete`) and the report's warnings: what the attacks ran under
     (no policy; a setting no door applies) as ``toolConfigurationNotifications``, the rest
     (a definition skipped or read with a note) as ``toolExecutionNotifications``. SARIF
     2.1.0's ``invocation`` requires ``executionSuccessful``, and a ``notification`` requires
@@ -760,7 +765,10 @@ def to_sarif(report: RedTeamReport, *, version: str, source: str) -> dict[str, A
         for rule_id, (family, text) in sorted(used.items())
     ]
     driver = {"name": "airlock red-team", "version": version, "rules": rules}
-    invocation: dict[str, Any] = {"executionSuccessful": True}
+    invocation: dict[str, Any] = {
+        "exitCode": report.exit_code,
+        "executionSuccessful": not report.incomplete,
+    }
     for key, notes in (
         (
             "toolConfigurationNotifications",

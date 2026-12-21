@@ -422,8 +422,8 @@ class DoorServer:
 
     def contract(self) -> dict[str, Any]:
         """The answer to ``GET /v1/contract``. ``not_applied`` names the settings the policy
-        sets that this door starts under but does not apply (``capability_policy``), so a
-        self-test or an operator can see them.
+        sets that this door starts under but does not apply (``capability_policy``), so an
+        operator can see them.
 
         Raises:
             DoorPolicyError: Every call is refused (the policy sets what every door refuses);

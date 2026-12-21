@@ -1325,3 +1325,330 @@ class TestTheRefusalIsLoggedOnce:
             engine.check(_request())
         assert _logged_refusals(events) == 4
         assert len(engine._logged_refusals) == 2
+
+
+def _flow(*allowed: str) -> SecurityPolicy:
+    return SecurityPolicy(allowed_tools=["*", *allowed], data_flow_policy=DataFlowPolicy())
+
+
+def _caps(*allowed: str) -> SecurityPolicy:
+    return SecurityPolicy(
+        allowed_tools=["*", *allowed],
+        capability_policy=CapabilityPolicy(denied=Capability.PROCESS_SHELL),
+    )
+
+
+def _ambient_agent() -> str | None:
+    """The agent of the context set around the resolver call, as a resolver that reads
+    ``get_current_context()`` instead of its argument sees it."""
+    from agent_airlock.context import get_current_context
+
+    context = get_current_context()
+    return context.agent_id if context is not None else None
+
+
+class TestAResolverReadingTheAmbientContext:
+    """A resolver that reads ``get_current_context()`` rather than its argument is asked
+    inside the call's context, so it is judged on the caller's policy: the refusal comes by
+    name and the warning is said."""
+
+    def test_the_refusal_names_the_setting(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(
+            lambda _ctx: (
+                _flow() if _ambient_agent() == "alice" else SecurityPolicy(allowed_tools=["*"])
+            ),
+            agent_id="alice",
+            state_dir=tmp_path / "state",
+        )
+        refused = engine.check(_request())
+        assert (refused.decision, refused.rule_id) == ("deny", "door_policy_unapplied")
+        _names_the_setting(refused.reason)
+
+    def test_the_warning_is_said(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        events = _warnings(monkeypatch)
+        engine = DecisionEngine(
+            lambda _ctx: (
+                _caps() if _ambient_agent() == "alice" else SecurityPolicy(allowed_tools=["*"])
+            ),
+            agent_id="alice",
+            state_dir=tmp_path / "state",
+        )
+        assert engine.check(_request()).decision == "allow"
+        assert len(_said_not_applied(events)) == 1
+
+
+class TestAFrozenPolicyChangedAfterFreeze:
+    """A copy of a frozen policy that changed since ``freeze()`` does not verify either, so
+    the change stays refused (``frozen_policy_digest``) instead of being frozen afresh: in
+    red-team's copy and in the copy a door makes to defer to the host."""
+
+    @staticmethod
+    def _changed(**fields: Any) -> SecurityPolicy:
+        frozen = SecurityPolicy(allowed_tools=["*"], denied_tools=["send_email"], **fields)
+        frozen = frozen.freeze()
+        frozen.denied_tools.clear()  # after freeze(): the digest no longer verifies
+        return frozen
+
+    def test_red_teams_copy_does_not_verify(self) -> None:
+        from agent_airlock.policy import PolicyMutationError
+
+        stripped, found = engine_module._without_unapplied(
+            self._changed(data_flow_policy=DataFlowPolicy())
+        )
+        assert found == ("data_flow_policy",) and stripped.is_frozen()
+        with pytest.raises(PolicyMutationError):
+            stripped.verify_frozen()
+
+    def test_red_teams_baseline_is_refused_for_the_change(self, tmp_path: Path) -> None:
+        from agent_airlock.red_team import red_team
+
+        report = red_team(
+            [{"name": "send_email", "inputSchema": SCHEMA}],
+            policy=self._changed(data_flow_policy=DataFlowPolicy()),
+            state_dir=tmp_path,
+        )
+        (tool,) = report.tools
+        assert not tool.baseline_allowed
+        assert "mutated after freeze()" in str(tool.baseline_reason)
+        assert tool.results == [] and tool.gaps == []
+
+    @pytest.mark.parametrize("defer_to_host", [True, False])
+    def test_a_door_refuses_it(self, tmp_path: Path, defer_to_host: bool) -> None:
+        engine = DecisionEngine(
+            self._changed(), state_dir=tmp_path / "state", defer_to_host=defer_to_host
+        )
+        refused = engine.check(_request())
+        assert (refused.decision, refused.rule_id) == ("deny", "frozen_policy_digest")
+
+    def test_a_change_the_copy_would_undo_stays_refused(self, tmp_path: Path) -> None:
+        """Frozen with an approver, then the approver dropped: the door's copy puts its own
+        approver back, which the digest reads as "has an approver" again. It still does not
+        verify."""
+        frozen = SecurityPolicy(allowed_tools=["*"], approver=lambda request: None).freeze()
+        frozen.approver = None
+        engine = DecisionEngine(frozen, state_dir=tmp_path / "state")
+        refused = engine.check(_request())
+        assert (refused.decision, refused.rule_id) == ("deny", "frozen_policy_digest")
+
+    def test_an_unchanged_frozen_policy_still_verifies(self, tmp_path: Path) -> None:
+        frozen = SecurityPolicy(allowed_tools=["*"], data_flow_policy=DataFlowPolicy()).freeze()
+        stripped, _ = engine_module._without_unapplied(frozen)
+        stripped.verify_frozen()
+        engine = DecisionEngine(
+            SecurityPolicy(allowed_tools=["*"]).freeze(), state_dir=tmp_path / "state"
+        )
+        copy = engine._with_deferral(engine._source)  # type: ignore[arg-type]
+        assert copy.is_frozen() and isinstance(copy.approver, engine_module._DeferToHost)
+        copy.verify_frozen()
+        assert engine.check(_request()).decision == "allow"
+
+
+class TestASecurityPolicySubclass:
+    """A door copies a policy that names no approver to defer to the host: the copy is the
+    subclass, so its own ``check()`` keeps applying; a subclass it cannot rebuild from
+    ``SecurityPolicy``'s fields is refused by name, never copied as a plain policy."""
+
+    @staticmethod
+    def _no_send() -> SecurityPolicy:
+        from dataclasses import dataclass
+
+        from agent_airlock.policy import PolicyViolation
+
+        @dataclass
+        class NoSend(SecurityPolicy):
+            def check(self, tool_name: str, *args: Any, **kwargs: Any) -> Any:
+                if tool_name == "send_email":
+                    raise PolicyViolation("send is refused by the subclass", "tool_denied")
+                return super().check(tool_name, *args, **kwargs)
+
+        return NoSend(allowed_tools=["*"])
+
+    @staticmethod
+    def _tenanted() -> SecurityPolicy:
+        class Tenanted(SecurityPolicy):
+            def __init__(self, tenant: str) -> None:
+                super().__init__(allowed_tools=["*"])
+                self.tenant = tenant
+
+        return Tenanted("acme")
+
+    @pytest.mark.parametrize("defer_to_host", [True, False])
+    def test_its_own_check_applies(self, tmp_path: Path, defer_to_host: bool) -> None:
+        engine = DecisionEngine(
+            self._no_send(), state_dir=tmp_path / "state", defer_to_host=defer_to_host
+        )
+        refused = engine.check(_request())
+        assert (refused.decision, refused.rule_id) == ("deny", "tool_denied")
+        assert engine.check(_request("lookup")).decision == "allow"
+
+    def test_the_copy_is_the_subclass(self, tmp_path: Path) -> None:
+        policy = self._no_send()
+        engine = DecisionEngine(policy, state_dir=tmp_path / "state")
+        copy = engine._with_deferral(policy)
+        assert type(copy) is type(policy) and copy is not policy
+        assert isinstance(copy.approver, engine_module._DeferToHost)
+
+    def test_one_it_cannot_rebuild_is_refused_at_construction(self, tmp_path: Path) -> None:
+        policy = self._tenanted()
+        with pytest.raises(DoorPolicyError) as raised:
+            DecisionEngine(policy, state_dir=tmp_path / "state")
+        assert raised.value.policy_class is type(policy)
+        assert raised.value.settings == ()
+        assert "Tenanted" in str(raised.value)
+
+    def test_one_that_needs_no_copy_starts(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(self._tenanted(), state_dir=tmp_path / "state", defer_to_host=False)
+        assert engine.check(_request()).decision == "allow"
+
+    def test_a_resolvers_is_refused_per_call(self, tmp_path: Path) -> None:
+        policy = self._tenanted()
+        engine = DecisionEngine(lambda _ctx: policy, state_dir=tmp_path / "state")
+        refused = engine.check(_request())
+        assert (refused.decision, refused.rule_id) == ("deny", "policy_resolver_error")
+
+
+class TestTheNoticeRemembersWhatItSaid:
+    """The warning about ``capability_policy`` comes once for each (settings, policy digest)
+    an engine meets, until the policy source reloads."""
+
+    def test_alternating_callers_warn_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events = _warnings(monkeypatch)
+        caps, plain = _caps(), SecurityPolicy(allowed_tools=["*"])
+        engine = DecisionEngine(
+            lambda ctx: caps if ctx is not None and ctx.agent_id == "alice" else plain,
+            state_dir=tmp_path / "state",
+        )
+        for turn in range(10):
+            who = "alice" if turn % 2 == 0 else "bob"
+            assert engine.check(_request(), principal=who).decision == "allow"
+        assert len(_said_not_applied(events)) == 1
+
+    def test_each_policy_that_sets_it_is_said_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events = _warnings(monkeypatch)
+        answers = {name: _caps(name) for name in ("a", "b")}
+        current = ["a"]
+        engine = DecisionEngine(lambda _ctx: answers[current[0]], state_dir=tmp_path / "state")
+        for answer in ("a", "b", "a", "b"):
+            current[0] = answer
+            engine.check(_request())
+        assert len(_said_not_applied(events)) == 2
+
+    def test_a_reload_that_adds_it_back_says_it_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _policy_file(tmp_path, WITH_CAPABILITY)
+        events = _warnings(monkeypatch)
+        engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "state")
+        for text in (PLAIN, WITH_CAPABILITY, WITH_CAPABILITY + "# again\n"):
+            path.write_text(text, encoding="utf-8")
+            engine.check(_request())
+            engine.check(_request())
+        assert len(_said_not_applied(events)) == 3
+
+    def test_what_it_remembers_is_bounded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(engine_module, "MAX_LOGGED_REFUSALS", 2)
+        events = _warnings(monkeypatch)
+        answers = {name: _caps(name) for name in ("a", "b", "c")}
+        current = ["a"]
+        engine = DecisionEngine(lambda _ctx: answers[current[0]], state_dir=tmp_path / "state")
+        for answer in ("a", "b", "c", "a", "c"):
+            current[0] = answer
+            engine.check(_request())
+        assert len(_said_not_applied(events)) == 4
+        assert len(engine._notice._said) == 2
+
+
+class TestTheRefusalIsLoggedAgain:
+    """The refusal's error line is remembered until a call's policy, read, sets none of the
+    refused settings: refused, allowed, refused again logs twice."""
+
+    def test_refused_allowed_refused_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _policy_file(tmp_path, PLAIN)
+        engine = DecisionEngine(PolicyFile(path, check_interval=0), state_dir=tmp_path / "state")
+        events = _errors(monkeypatch)
+        decided = []
+        for text in (WITH_DATA_FLOW, PLAIN, WITH_DATA_FLOW):
+            path.write_text(text, encoding="utf-8")
+            decided += [engine.check(_request()).decision for _ in range(3)]
+        assert decided == ["deny"] * 3 + ["allow"] * 3 + ["deny"] * 3
+        assert _logged_refusals(events) == 2
+
+    def test_a_failing_resolver_clears_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        policy = _flow()
+        # One answer per resolver call; a fixed config, so only the check asks it: refused,
+        # then a failed read (the call's own check then refuses it as a failed resolver),
+        # then refused again.
+        answers: list[SecurityPolicy | None] = [policy, None, policy, policy]
+
+        def flaky(_ctx: Any) -> SecurityPolicy:
+            answer = answers.pop(0)
+            if answer is None:
+                raise RuntimeError("policy service timeout")
+            return answer
+
+        engine = DecisionEngine(flaky, config=AirlockConfig(), state_dir=tmp_path / "state")
+        events = _errors(monkeypatch)
+        rules = [engine.check(_request()).rule_id for _ in range(3)]
+        assert rules == ["door_policy_unapplied", "policy_resolver_error", "door_policy_unapplied"]
+        assert answers == []
+        assert _logged_refusals(events) == 1
+
+
+class TestTheRefusalNamesThePolicy:
+    """The ``door_policy_unapplied`` verdict and its audit record carry the policy digest."""
+
+    def test_verdict_and_record(self, tmp_path: Path) -> None:
+        policy = _flow()
+        engine = DecisionEngine(policy, state_dir=tmp_path / "state", refuse_at_start=False)
+        refused = engine.check(_request())
+        assert refused.rule_id == "door_policy_unapplied"
+        assert refused.policy_digest == policy._compute_policy_digest()
+        (record,) = _audit(tmp_path)
+        assert record["policy_digest"] == refused.policy_digest
+
+    def test_a_record_without_one_has_no_key(self, tmp_path: Path) -> None:
+        engine = DecisionEngine(SecurityPolicy(allowed_tools=["*"]), state_dir=tmp_path / "state")
+        refused = engine.check({**_request(), "arguments": {"to": 1}})
+        assert refused.decision == "deny"
+        assert all("policy_digest" not in record for record in _audit(tmp_path))
+
+
+class TestTheRedTeamSarifInvocation:
+    """The invocation carries the run's exit status, and ``executionSuccessful`` says
+    whether the run was complete."""
+
+    @pytest.mark.parametrize(
+        ("fields", "exit_code", "complete"),
+        [
+            pytest.param({"allowed_tools": ["other"]}, 0, True, id="refused"),
+            pytest.param({"allowed_tools": ["*"]}, 1, True, id="gaps"),
+            pytest.param(
+                {"allowed_tools": ["*"], "rate_limits": {"send_email": "1/hour"}},
+                2,
+                False,
+                id="incomplete",
+            ),
+        ],
+    )
+    def test_exit_code_and_completeness(
+        self, fields: dict[str, Any], exit_code: int, complete: bool
+    ) -> None:
+        from agent_airlock.red_team import red_team, to_sarif
+
+        report = red_team(
+            [{"name": "send_email", "inputSchema": SCHEMA}], policy=SecurityPolicy(**fields)
+        )
+        assert report.exit_code == exit_code
+        (invocation,) = to_sarif(report, version="0", source="t.json")["runs"][0]["invocations"]
+        assert invocation["exitCode"] == exit_code
+        assert invocation["executionSuccessful"] is complete
