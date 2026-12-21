@@ -314,6 +314,51 @@ class TestReauthCounts:
         assert _reauth_check(engine, "s2") == "allow"
         assert _reauth_check(engine, "s1") == "allow"  # a new run: the cost of admitting s2
 
+    def test_a_run_counts_at_most_max_counted_tools(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(runs, "MAX_COUNTED_TOOLS", 3)
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path)
+
+        def call(tool: str) -> str:
+            verdict = engine.check(
+                {
+                    "schema": "airlock.check/v1",
+                    "tool": {"name": tool, "input_schema": SCHEMA},
+                    "arguments": {"x": "v"},
+                    "context": {"session_id": "s"},
+                }
+            )
+            return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+        assert [call(tool) for tool in ("t0", "t1", "t2", "t3")] == ["allow"] * 4
+        run = engine._runs.run(None, "s")
+        assert list(run.untrusted_reinvocation_count) == ["t1", "t2", "t3"]
+        assert call("t3") == "reauth_required"
+        assert call("t0") == "allow"  # its count was the least recently counted, dropped
+
+    def test_a_run_counts_at_most_256_tools(self, tmp_path: Path) -> None:
+        assert runs.MAX_COUNTED_TOOLS == 256
+        engine = DecisionEngine(REAUTH, state_dir=tmp_path)
+
+        def call(tool: str) -> str:
+            verdict = engine.check(
+                {
+                    "schema": "airlock.check/v1",
+                    "tool": {"name": tool, "input_schema": SCHEMA},
+                    "arguments": {"x": "v"},
+                    "context": {"session_id": "s"},
+                }
+            )
+            return "allow" if verdict.decision == "allow" else str(verdict.rule_id)
+
+        tools = [f"tool-{index}" for index in range(257)]
+        assert {call(tool) for tool in tools} == {"allow"}
+        counted = engine._runs.run(None, "s").untrusted_reinvocation_count
+        assert len(counted) == 256 and list(counted) == tools[1:]
+        assert call(tools[-1]) == "reauth_required"
+        assert call(tools[0]) == "allow"  # its count was the least recently counted, dropped
+
     def test_the_guard_marks_the_run_set_around_an_airlock_call(self) -> None:
         @Airlock(policy=REAUTH)
         def read(x: str) -> str:

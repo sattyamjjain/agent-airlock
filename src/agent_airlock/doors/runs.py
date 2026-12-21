@@ -43,6 +43,8 @@ The bounds, per engine (a ``without_deferral()`` sibling shares its engine's sto
   least recently used run holding nothing, else the least recently used holding only reauth
   counts, else the least recently used run, with a warning: an adapter's new session is
   never refused.
+- A run keeps reauth counts for at most :data:`MAX_COUNTED_TOOLS` tools; counting one more
+  drops the count of the tool counted least recently.
 - A run unused for :data:`IDLE_SECONDS` is dropped, reauth counts and all, unless it holds
   state that refuses calls: that run is kept until it has been unused for
   :data:`KEPT_SECONDS`. A model can make a run go
@@ -95,12 +97,34 @@ KEPT_SECONDS = 86400.0
 #: The admitted tool calls a run keeps, as many as its call history: past it the oldest is
 #: forgotten here (the effect guard keeps its record, so its replay is still refused).
 MAX_EFFECTS_PER_RUN = 1000
+#: The tools a run keeps a reauth count for: counting one more drops the count of the tool
+#: counted least recently, so that tool's next call in the session needs no grant, as in
+#: 1.3.9, whose doors kept no count across calls. About 0.3 KiB a count with 256-character
+#: tool names, so about 75 KiB a run and 0.3 GiB for :data:`MAX_RUNS` full runs.
+MAX_COUNTED_TOOLS = 256
 #: How often, at most, the store looks for idle runs to drop. A run is also checked for
 #: idleness when a call names it, so this only frees memory sooner.
 _SWEEP_SECONDS = 60.0
 
 RunKey = tuple[str | None, str]
 EffectKey = tuple[str | None, str | None]
+
+
+class _Counts(dict[str, int]):
+    """A run's reauth counts (``AirlockContext.untrusted_reinvocation_count``, shared by
+    reference with each call that joins the run): at most :data:`MAX_COUNTED_TOOLS` tools,
+    the one counted least recently dropped past the bound."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+
+    def __setitem__(self, key: str, value: int) -> None:
+        with self._lock:
+            super().pop(key, None)
+            super().__setitem__(key, value)
+            while len(self) > MAX_COUNTED_TOOLS:
+                super().__delitem__(next(iter(self)))
 
 
 class RunsFull(AirlockError):
@@ -309,7 +333,9 @@ class RunStore:
                 self._drop((principal, self._droppable(principal, own)))
             if len(self._order) >= self._max_runs:
                 self._drop(self._droppable_anywhere(principal, len(own)))
-        run: AirlockContext[Any] = AirlockContext(agent_id=principal, session_id=session_id)
+        run: AirlockContext[Any] = AirlockContext(
+            agent_id=principal, session_id=session_id, untrusted_reinvocation_count=_Counts()
+        )
         run._run_state.clock = self._clock  # a halt is timed as the store times its runs
         if self.guard_keys:
             run._door_session_key = guard_key(principal, session_id)
